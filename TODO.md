@@ -5,6 +5,18 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+Animation delivery b582b97 passed hosted run
+[38826195435](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38826195435):
+all three jobs, 64 foundation tests on each of Windows/Linux and 69 isolated HA
+tests, zero failed/skipped required tests. Both shared-vector consumers pass;
+the normal HA event loop also passes preview completion and close/drain. Source
+e461f38 has 96 Core tests locally; broader Release/Debug execution is tracked by
+[38826184656](https://github.com/bradleymauk/VestaHome/actions/runs/38826184656),
+not inferred from Core-only validation. Preview remains an in-memory foundation,
+not an HA entity/action or hardware-timing verification. Earlier pending notes
+below are individual pass history. Next: HA-003 entities/actions/visualization
+and HA-002 bounded send, keeping current board state distinct from preview.
+
 SPEC-006 animation slice (2026-10-15): owner approved commits/pushes in both
 repositories and CI verification after local checks. Source e461f38 owns shared
 activation, flap and exact-tick timeline recipes. Python now independently plans
