@@ -5,6 +5,17 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+Refresh/lifecycle delivery 4a2b291 passed hosted run
+[38812300356](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38812300356):
+all three jobs, 38 foundation tests on each of Windows/Linux and 47 actual HA
+tests, no failed/skipped required tests. This verifies listener-driven timing,
+polling opt-out/manual refresh, batching, stale-state recovery, active-read drain,
+late-result rejection and entry setup cancellation with synthetic inputs only.
+The native HA runtime_data deletion assertion is corrected without runtime or
+quality-gate changes. No real HA/board/credentials were used. HA-002 remains open
+for reauth/reconfiguration; no entities, user-facing refresh action or live-device
+parity is claimed. Earlier pending/retry notes below are checkpoint history.
+
 Refresh checkpoint e9321fa passed both foundation jobs in hosted run 38812098709;
 46 HA tests passed, with one unload assertion and its fixture cleanup failing.
 The pinned HA config_entries.py explicitly deletes runtime_data after successful
@@ -148,17 +159,17 @@ normalized to LF without changing hash-pinned contract bytes.
 
 ## Next slices, in order
 
-1. HA-002: add coordinator lifecycle and ongoing/manual refresh, failed-read stale
-   state and cancellation/unload checks. Setup-only read transport is implemented;
-   no polling or entity is claimed. Keep actual HA tests fake-only and isolated.
-2. HA-002: reauthentication/reconfiguration with validated atomic replacement,
-   duplicate-origin guards and no failed-save/secret leaks. Then HA-001 HACS
-   metadata/brand assets/installability review alongside working entities/actions;
-   the initial manifest alone is not release readiness. Keep all three CI jobs.
-3. SPEC-006 / HA-003: text/error/warning, VBML/template and animation consumers
+1. HA-002: reauthentication/reconfiguration with validated atomic replacement,
+   duplicate-origin guards and no failed-save/secret leaks. Refresh lifecycle is
+   verified; keep all three jobs and fake-only isolation for the next slice.
+2. SPEC-006 / HA-003: text/error/warning, VBML/template and animation consumers
    of the same pinned vectors; preview and current state remain distinct.
-4. HA-003: entities/actions and visualizer/composer; then separately authorized
-   live HA/device testing. No physical board is currently available.
+3. HA-003: entities/actions, user-facing refresh and visualizer/composer. Review
+   HA-001 HACS metadata/brand assets/installability alongside working entities;
+   the initial manifest alone is not release readiness.
+4. Separately authorized disposable HA installation testing, then real HA/device
+   testing when available. No physical board is currently available. Distribution
+   readiness remains deferred; test installation does not authorize publication.
 
 Windows gateway BACK-055 and cross-application sync BACK-054/056 are separate.
 AI, search, OnAir migration and release distribution remain deferred.
