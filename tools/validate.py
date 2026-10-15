@@ -33,6 +33,8 @@ def check_toolchain():
         )
     if importlib.metadata.version("ruff") != toolchain["ruff"]:
         raise ValueError("Use the hash-locked Ruff release.")
+    if importlib.metadata.version("PyYAML") != toolchain["pyyaml"]:
+        raise ValueError("Use the hash-locked YAML parser release.")
     for arguments in (("check", "--no-cache"), ("format", "--check", "--no-cache")):
         subprocess.run(
             [
@@ -49,6 +51,19 @@ def check_toolchain():
             check=True,
             timeout=60,
         )
+
+
+def parse_workflow(text):
+    # Lazy import keeps the socket-guard child usable without third-party sites.
+    import yaml
+
+    try:
+        document = yaml.load(text, Loader=yaml.BaseLoader)
+    except yaml.YAMLError:
+        raise ValueError("Workflow YAML syntax is invalid.") from None
+    if not isinstance(document, dict) or not document.get("on") or not document.get("jobs"):
+        raise ValueError("Workflow must declare triggers and jobs.")
+    return document
 
 
 def check_text():
@@ -73,6 +88,8 @@ def check_text():
             raise ValueError("Source text policy failed: " + relative)
         if path.suffix == ".py":
             ast.parse(text, filename=relative)
+        if relative.startswith(".github/workflows/") and path.suffix in {".yaml", ".yml"}:
+            parse_workflow(text)
 
 
 def passed_required_tests(result):

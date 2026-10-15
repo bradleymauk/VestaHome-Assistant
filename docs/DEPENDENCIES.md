@@ -16,6 +16,12 @@ requirements-dev.lock; upgrades are reviewed changes, never floating installs.
   release at review time; this is an observation, not an ongoing audit guarantee.
 - Foundation tests use standard-library unittest. No test-framework dependency
   graph is needed for this slice.
+- PyYAML 6.0.3, MIT, zero runtime dependencies, added after hosted CI exposed a
+  workflow syntax error not covered by string checks. Only hash-pinned CPython
+  3.14 Windows/Linux x64 wheels are accepted. BaseLoader parses workflow structure
+  without arbitrary object construction or YAML 1.1 boolean coercion of `on`.
+  PyPI listed no vulnerability records at review time. This parser validates YAML
+  syntax/structure, not the complete GitHub Actions expression/action schema.
 
 Sources:
 
@@ -23,6 +29,7 @@ Sources:
 - https://docs.python.org/3/license.html
 - https://pypi.org/pypi/ruff/0.17.1/json
 - https://github.com/astral-sh/ruff/blob/0.17.1/LICENSE
+- https://pypi.org/pypi/PyYAML/6.0.3/json
 
 ## Selected HA baseline, not yet installed
 

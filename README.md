@@ -10,7 +10,7 @@ implemented. No network, credentials or HA installation is needed for these test
 ## Offline development
 
 The domain/tests use the Python standard library. The required development
-runtime is exact CPython 3.14.8, with hash-locked Ruff 0.17.1. Home Assistant
+runtime is exact CPython 3.14.8, with hash-locked Ruff and YAML validation tools. Home Assistant
 2026.10.1 is the selected integration baseline, but is not installed by this
 foundation workflow. See [dependency review](docs/DEPENDENCIES.md).
 

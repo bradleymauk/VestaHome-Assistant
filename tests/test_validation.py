@@ -93,7 +93,7 @@ print(json.dumps(blocked))
         ):
             self.assertIn(required, workflow)
 
-    def test_requirements_are_exactly_the_reviewed_zero_dependency_linter(self):
+    def test_requirements_are_exactly_the_reviewed_zero_dependency_tools(self):
         toolchain = json.loads((validate.ROOT / "toolchain.json").read_text(encoding="utf-8"))
         lock = (validate.ROOT / "requirements-dev.lock").read_text(encoding="utf-8")
         declarations = [
@@ -101,8 +101,22 @@ print(json.dumps(blocked))
             for line in lock.splitlines()
             if line and not line.startswith("#") and not line.strip().startswith("--hash")
         ]
-        self.assertEqual(declarations, ["ruff==" + toolchain["ruff"] + " \\"])
-        self.assertEqual(len(re.findall(r"--hash=sha256:[a-f0-9]{64}", lock)), 2)
+        self.assertEqual(
+            declarations,
+            ["ruff==" + toolchain["ruff"] + " \\", "PyYAML==" + toolchain["pyyaml"] + " \\"],
+        )
+        self.assertEqual(len(re.findall(r"--hash=sha256:[a-f0-9]{64}", lock)), 4)
+
+    def test_workflow_yaml_parser_rejects_the_actual_prejob_failure(self):
+        with self.assertRaises(ValueError):
+            validate.parse_workflow(
+                "on: push\njobs:\n  check:\n    run: pip --only-binary=:all: --no-deps\n"
+            )
+        workflow = (validate.ROOT / ".github/workflows/validation.yml").read_text(encoding="utf-8")
+        parsed = validate.parse_workflow(workflow)
+        self.assertIn("push", parsed["on"])
+        self.assertIn("offline-foundation", parsed["jobs"])
+        self.assertIsInstance(parsed["jobs"]["offline-foundation"]["steps"][-2]["run"], str)
 
     def test_python_bootstrap_requires_hash_before_extraction_or_execution(self):
         script = (validate.ROOT / "tools/bootstrap_windows.ps1").read_text(encoding="utf-8")

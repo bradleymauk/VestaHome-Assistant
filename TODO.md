@@ -5,6 +5,13 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+Delivered foundation: 37e1cf7 on main; Windows handoff: 48bfba5. First hosted run
+38800717081 failed before jobs started. A local YAML parser reproduced the
+dependency command's unquoted `: ` syntax failure. Corrected to a folded block
+scalar and added reviewed hash-locked PyYAML 6.0.3 plus a required parser and
+regression case. This follow-up is part of the approved checkpoint validation;
+no prior CI success or HA runtime parity is claimed.
+
 Owner authorized commit/push of the reviewed foundation on 2026-10-15, followed
 by continued HA-002 work. Earlier uncommitted/unauthorized statements below are
 pass-time history, superseded for this checkpoint. Run the exact local gate,

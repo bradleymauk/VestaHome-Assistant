@@ -31,6 +31,7 @@ jobs:
         with:
           python-version-file: .python-version
       - name: Install hash-locked foundation tooling
-        run: python -m pip --isolated --disable-pip-version-check --no-cache-dir install --require-hashes --only-binary=:all: --no-deps -r requirements-dev.lock
+        run: >-
+          python -m pip --isolated --disable-pip-version-check --no-cache-dir install --require-hashes --only-binary=:all: --no-deps -r requirements-dev.lock
       - name: Run offline foundation gate
         run: python -B -W error tools/validate.py
