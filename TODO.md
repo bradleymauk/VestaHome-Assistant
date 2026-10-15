@@ -5,6 +5,16 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+SPEC-006 text delivery 8af245e passed hosted run
+[38821320033](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38821320033):
+all three jobs, 46 foundation tests on each of Windows/Linux and 67 isolated HA
+tests, no failed/skipped required tests. All 16 shared text vectors compile/throw
+independently with full 132-cell, warning and typed error/index assertions. New
+edge tests pass on both platforms; existing HA read/edit/lifecycle tests remain
+green. No live API, device, key or production data access. Text slice verified;
+SPEC-006 remains incomplete for VBML/templates and animation. Earlier pending
+execution notes below are checkpoint history, not current state.
+
 SPEC-006 text slice (2026-10-15): owner approved commit/push and CI verification.
 Pure logical formatter independently consumes all 16 pinned text vectors (12
 successes, four typed failures), complete cells/round trips and ordered warnings
@@ -190,15 +200,14 @@ normalized to LF without changing hash-pinned contract bytes.
 
 ## Next slices, in order
 
-1. SPEC-006 / HA-003: text/error/warning, VBML/template and animation consumers
-   of the same pinned vectors; preview and current state remain distinct. Begin
-   with logical text formatting and vector parity; do not claim all compilers
-   from serializer round trips. Keep all three CI jobs and fake-only isolation.
+1. SPEC-006 / HA-003: VBML/template compilers and animation sequencing against
+   pinned shared contracts/vectors. Text formatting is verified; VBML/template
+   expected-message round trips do not establish compiler parity. Keep all three
+   CI jobs and fake-only isolation; preview/current state remain distinct.
 2. HA-003 / HA-002: entities/actions, user-facing refresh and visualizer/composer,
    including bounded publish transport and its own fake-response/compatibility
    evidence. Read/refresh/edit foundation is verified; sending is not implemented.
-3. Review
-   HA-001 HACS metadata/brand assets/installability alongside working entities;
+3. HA-001: review HACS metadata/brand assets/installability alongside working entities;
    the initial manifest alone is not release readiness.
 4. Separately authorized disposable HA installation testing, then real HA/device
    testing when available. No physical board is currently available. Distribution
