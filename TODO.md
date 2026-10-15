@@ -5,6 +5,12 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+Retry 38808410682 advanced past the first upstream warning, then stopped on
+backoff 2.2.1's asyncio.iscoroutinefunction deprecation during HA import. Added only
+that measured exact warning/module/category with a backoff-version guard, retaining
+fatal application warnings. Dependency installation and both foundation lanes
+passed again; actual fixture execution is still pending this correction.
+
 First Linux environment checkpoint 8d1ade2 installed its complete strict dependency
 graph successfully in hosted run 38808126512. Both foundation lanes passed. HA
 fixture collection stopped on the exact upstream HomeAssistantApplication/aiohttp

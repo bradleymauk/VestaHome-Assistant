@@ -10,7 +10,11 @@ from tools import bootstrap_ha, review_ha_lock, run_ha_tests
 
 class HaEnvironmentPolicyTests(unittest.TestCase):
     def test_upstream_warning_exception_does_not_hide_other_warnings(self):
-        with patch.object(run_ha_tests.importlib.metadata, "version", return_value="2026.10.1"):
+        with patch.object(
+            run_ha_tests.importlib.metadata,
+            "version",
+            side_effect={"homeassistant": "2026.10.1", "backoff": "2.2.1"}.__getitem__,
+        ):
             with warnings.catch_warnings():
                 warnings.simplefilter("error")
                 run_ha_tests.configure_upstream_warning_filter()
@@ -20,6 +24,13 @@ class HaEnvironmentPolicyTests(unittest.TestCase):
                     "synthetic.py",
                     156,
                     module="homeassistant.components.http.server",
+                )
+                warnings.warn_explicit(
+                    "'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead",
+                    DeprecationWarning,
+                    "synthetic.py",
+                    201,
+                    module="backoff._decorator",
                 )
                 with self.assertRaises(DeprecationWarning):
                     warnings.warn_explicit(

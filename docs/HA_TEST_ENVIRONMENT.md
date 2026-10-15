@@ -56,6 +56,11 @@ exempt only its exact message, DeprecationWarning category and http.server modul
 the runtime guard rejects other HA versions until this exception is re-reviewed.
 A local regression proves unrelated warnings remain fatal. This upstream-only
 exception does not suppress warnings in VestaHome code.
+The next measured import failure is backoff 2.2.1's use of
+asyncio.iscoroutinefunction on Python 3.14. Its exact removal-warning message and
+backoff._decorator module receive the same category-scoped exception; a backoff
+version change requires re-review. No broad Python/asyncio deprecation filter is
+used. Both exceptions are covered by the unrelated-warning failure regression.
 
 ## Runtime test isolation
 

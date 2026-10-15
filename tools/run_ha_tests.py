@@ -49,13 +49,22 @@ def configure_upstream_warning_filter():
     # HA 2026.10.1 defines this aiohttp subclass during harness import. Its own
     # implementation, not VestaHome, triggers this known upstream deprecation.
     # Re-review on a baseline upgrade; all other warnings remain fatal.
-    if importlib.metadata.version("homeassistant") != "2026.10.1":
+    if (
+        importlib.metadata.version("homeassistant") != "2026.10.1"
+        or importlib.metadata.version("backoff") != "2.2.1"
+    ):
         raise ValueError("Re-review the upstream warning exception for a new HA baseline.")
     warnings.filterwarnings(
         "ignore",
         message=r"^Inheritance class HomeAssistantApplication from web\.Application is discouraged$",
         category=DeprecationWarning,
         module=r"^homeassistant\.components\.http\.server$",
+    )
+    warnings.filterwarnings(
+        "ignore",
+        message=r"^'asyncio\.iscoroutinefunction' is deprecated and slated for removal in Python 3\.16; use inspect\.iscoroutinefunction\(\) instead$",
+        category=DeprecationWarning,
+        module=r"^backoff\._decorator$",
     )
 
 
