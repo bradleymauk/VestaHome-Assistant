@@ -5,6 +5,7 @@ from datetime import timedelta
 from unittest.mock import Mock, patch
 
 import pytest
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
@@ -27,7 +28,7 @@ async def loaded(hass, request):
     with patch(VERIFY, return_value=BLANK):
         assert await hass.config_entries.async_setup(entry.entry_id)
     yield entry.runtime_data, entry
-    if entry.runtime_data is not None:
+    if entry.state is ConfigEntryState.LOADED:
         await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -139,7 +140,8 @@ async def test_unload_cancels_and_drains_active_read_before_dropping_runtime(has
         assert await hass.config_entries.async_unload(entry.entry_id)
         await refresh
         assert released.is_set()
-        assert entry.runtime_data is None
+        assert entry.state is ConfigEntryState.NOT_LOADED
+        assert not hasattr(entry, "runtime_data")
         assert coordinator.data == BLANK
         notify.assert_not_called()
         await coordinator.async_refresh()

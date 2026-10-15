@@ -5,6 +5,14 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+Refresh checkpoint e9321fa passed both foundation jobs in hosted run 38812098709;
+46 HA tests passed, with one unload assertion and its fixture cleanup failing.
+The pinned HA config_entries.py explicitly deletes runtime_data after successful
+unload; tests incorrectly expected None. Corrected to assert NOT_LOADED and absent
+runtime_data, and use entry state for cleanup. The read had drained successfully;
+no runtime behavior, isolation or required test gate was weakened. Hosted retry
+must pass before this lifecycle slice is declared verified.
+
 HA-002 refresh lifecycle slice (2026-10-15): BoardCoordinator and synthetic HA
 regressions are implemented locally. HA owns listener-driven 30-minute timers,
 manual debounce, first-refresh admission and stale/availability transitions;
