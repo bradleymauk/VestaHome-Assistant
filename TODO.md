@@ -5,6 +5,20 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+Isolated HA environment delivered in 3811a5f. Hosted run
+[38809677882](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38809677882)
+passed all three jobs: 33 foundation tests on each of Windows/Linux and six
+actual HA fixture health tests on Linux. Local foundation gate also passed all
+33 tests. No failed/skipped required tests; the documented resolver experimental
+warning and narrowly guarded upstream deprecation exceptions remain visible policy,
+not a claim of a warning-free third-party dependency graph. The reviewed graph
+contains 152 exact artifacts, including two explicitly reviewed source builds.
+No real HA server, board, credentials or production data were used. This closes
+test-environment admission only; config flow, transport, coordinator and HACS
+installability remain incomplete.
+
+## Checkpoint investigation history (superseded status, retained evidence)
+
 Run 38809125100 confirmed that the harness records every socket rejection and
 rejects any such attempt at teardown, independently of caught exceptions/warnings.
 The deliberate socket/DNS probe now runs in a minimal isolated child under the
@@ -94,13 +108,13 @@ normalized to LF without changing hash-pinned contract bytes.
 
 ## Next slices, in order
 
-1. HA-001 / ENG-001 delivery gate: foundation toolchain/CI is implemented locally;
-   review/commit/push only when authorized, then inspect hosted Windows/Linux CI.
-   Hosted execution has not run. Actual HACS/manifest metadata and brand assets
-   belong with a working setup, not a claim of current installability.
-2. HA-002: review/lock the selected HA/test-harness transitive Linux environment,
-   then config flow with fake-only validation, endpoint/credential handling,
-   bounded asynchronous Local API transport and coordinator lifecycle.
+1. HA-002: implement actual config flow with fake-only validation and tests for
+   endpoint/credential handling, failed setup and duplicate endpoints. Use the
+   admitted isolated Linux HA fixtures; do not use a real server or credentials.
+2. HA-002: bounded asynchronous Local API transport and coordinator lifecycle,
+   including cancellation, errors, refresh and unload. HA-001 HACS/manifest
+   metadata and brand assets belong with a working setup, not a claim of current
+   installability. Keep all three CI jobs required for this development work.
 3. SPEC-006 / HA-003: text/error/warning, VBML/template and animation consumers
    of the same pinned vectors; preview and current state remain distinct.
 4. HA-003: entities/actions and visualizer/composer; then separately authorized
