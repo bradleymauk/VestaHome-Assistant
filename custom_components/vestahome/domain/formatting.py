@@ -94,7 +94,7 @@ def _normalize(text, policy):
             consumed = units = 2
         # Python full casing can expand one scalar (e.g. sharp-S) into multiple
         # cells. .NET invariant char casing never expands or maps dotless-i to I.
-        candidate = character.upper() if character != "\u0131" else character
+        candidate = _uppercase_character(character)
         if candidate == "\t":
             candidate = " "
         if candidate == "\n" or candidate in _TEXT_VALUES:
@@ -107,6 +107,23 @@ def _normalize(text, policy):
         position += consumed
         source_index += units
     return "".join(normalized), tuple(warnings)
+
+
+def _uppercase_character(character):
+    return character.upper() if character != "\u0131" else character
+
+
+def parse_text_character(character: str) -> str:
+    """Convert one supported glyph to a logical value, without native codes.
+
+    Unlike composition, this does not interpret line breaks or tabs as layout.
+    """
+    if type(character) is not str or len(character) != 1:
+        raise TextFormattingError("invalid_text_input")
+    value = _TEXT_VALUES.get(_uppercase_character(character))
+    if value is None:
+        raise TextFormattingError("unsupported_character", 0)
+    return value
 
 
 def _wrap(text):

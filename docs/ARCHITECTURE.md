@@ -51,10 +51,11 @@ Linux. Neither Windows nor standard-library tests alone prove HA compatibility.
 ## Evidence boundary
 
 Shared invalid-message vectors prove rejection parity for their listed cases.
-Text vectors now compile independently through the Python formatter, including
-typed failures and ordered warnings. VBML/template expected-cell round trips
-remain serialization evidence only, not compiler parity. Those compilers and
-animation/publish/push behavior remain separate. Private native decoding and
+All 19 pinned composition vectors now compile independently through Python text,
+VBML or safe-template implementations, including text failures and warnings.
+Only two shared VBML successes and one template success exist at this baseline;
+broader VBML/template negatives and animation/publish/push remain separate.
+Private native decoding and
 HA lifecycle behavior have their own synthetic tests, not hardware proof.
 Only read-only Local API transport exists; pairing, enablement and sync do not.
 
@@ -71,7 +72,7 @@ The existing pinned playground-v1.json is consumed directly for all 16 text case
 12 complete-message successes (including default/no warnings and ordered warnings)
 and four typed failures with nullable UTF-16 source offsets. No expected messages
 or error records are regenerated from the implementation. VBML/templates in the
-same file remain serializer-only evidence until their compilers are implemented.
+same file now have separate compiler consumers as described below.
 Pinned formatting.md/errors.md are additional byte-identical imports at the same
 source revision; no upstream vector or contract is edited or reinterpreted.
 
@@ -97,6 +98,62 @@ The local input ceiling is 128 Ki Python string characters as defensive policy,
 not a new shared wire/firmware limit. Input/options failures have local validation
 codes; shared text_overflow/unsupported_character codes and source positions remain
 unchanged. Public options are validated strictly rather than silently defaulting.
+
+## SPEC-006 VBML and safe templates
+
+`vestahome/vbml.py` is the syntax/protocol adapter for the reviewed Flagship VBML
+subset; its public result is a logical message. Official code literals/raw grids
+are decoded through a separately generated private VBML mapping, not interpreted
+by HA consumers or passed into domain messages. VBML admits Filled for preview;
+the independent Local API decoder still rejects it. Heart is not a Flagship glyph.
+Mappings derive from the same authenticated bit-values contract; generated files
+are not edited manually. No official package code/dependency was copied/installed.
+
+The adapter supports string props before code decoding, rawCharacters precedence,
+relative left-to-right flow with tallest-row advancement, absolute overlays after
+relative content and source-order absolute precedence. Every region, raw grid and
+wrapped template is bounds checked; no cropping. Justified horizontal layout uses
+the longest-line common inset; vertical justified layout has lower-half odd bias.
+Component blank regions erase prior content, matching reviewed Windows behavior.
+The shared logical glyph parser centralizes ordinary-character conversion without
+allocating 132-cell boards per glyph. VBML whitespace/word wrapping intentionally
+differs from plain-text formatting, as in the existing Windows implementation.
+
+`domain/templates.py` renders only caller-provided string/null values and simple
+non-nested conditionals. Dot-containing names are literal dictionary keys, not
+object access. Missing variables in selected branches fail; discarded branches
+need no values. Inserted values are never reparsed. Conditions treat missing/null,
+whitespace, empty, case-insensitive false and exact 0 as false, without trimming
+otherwise truthy values. There is no eval, expression engine, HA state lookup,
+external retrieval or automatic publish. Rendered text/VBML must still go through
+the appropriate normal compiler; this renderer does not JSON-escape substitutions.
+
+Both compilers return payload-free typed errors. VBML carries structured JSON
+paths; path fields can include caller property names and must not be logged as
+redacted diagnostic text. Private source is not embedded in exception strings.
+Input/expanded output are capped at 128 Ki characters; VBML allows at most 128
+components and templates at most 4096 values with a bounded total value budget.
+These are local defensive limits, not shared wire/firmware constraints. A linear
+template delimiter scanner avoids regex blowups on unclosed braces.
+
+Parity evidence is bounded: two shared VBML vectors and one template vector now
+compile every cell, rather than loading expected messages. Additional authored
+tests cover props/code ordering, mapping, justified behavior, raw precedence,
+mixed-height flow, overlays, strict errors/paths, scalar types, malformed JSON,
+overflow, truthy/false branches, injection and limits. These authored tests are not
+new cross-platform vectors or proof of exhaustive Windows/reference parity.
+Python rejects duplicate VBML members and malformed/executable-looking template
+constructs per standing safety policy. The Windows renderer is permissive for
+some malformed/unselected syntax; shared negative vectors and reconciliation are
+still needed before full negative-case compatibility can be claimed. No broader
+official VBML features or native-code fixture/service-oracle parity is asserted.
+Animation sequencing is not implemented by this slice.
+
+Sources rechecked 2026-10-15 without compose/API calls:
+
+- https://docs.vestaboard.com/docs/vbml/introduction/
+- https://docs.vestaboard.com/docs/charactercodes/
+- Pinned spec/vbml.md and spec/templates.md and the existing Windows compiler.
 
 ## HA-002 setup-input preparation
 

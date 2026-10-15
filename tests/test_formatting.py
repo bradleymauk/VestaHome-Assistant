@@ -9,6 +9,7 @@ from custom_components.vestahome.domain.formatting import (
     MAX_TEXT_CHARACTERS,
     TextFormattingError,
     format_text,
+    parse_text_character,
 )
 from custom_components.vestahome.domain.message import LogicalMessage
 
@@ -97,6 +98,7 @@ class TextFormattingTests(unittest.TestCase):
                 with self.subTest(character=character):
                     result = format_text(character, unsupported_character_policy="Reject")
                     self.assertEqual(result.message.bits[0][0], name)
+                    self.assertEqual(parse_text_character(character), name)
                     self.assertEqual(result.warnings, ())
 
     def test_utf16_positions_surrogates_crlf_and_no_full_case_expansion(self):

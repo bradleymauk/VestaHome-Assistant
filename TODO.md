@@ -5,6 +5,20 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+SPEC-006 VBML/template slice (2026-10-15): owner approved commit/push and isolated
+CI verification. All 19 existing composition vectors now compile independently
+through text, VBML or templates, with complete logical-cell assertions. The new
+local gate passes 56 tests. Extra tests cover strict input/errors/paths, props
+before decoding, raw precedence, overlays, flow, justified layout, all private
+VBML values and Local API Filled exclusion, template branches/injection/limits.
+Added authenticated VBML/template contracts at the unchanged source revision;
+private code generation separates VBML and Local API maps. No new dependency,
+official package reuse, live compose/API call, key, board or production data.
+Hosted execution is pending. Full SPEC-006 remains open: animation and broader
+shared negative vectors/Windows reconciliation are still required. Python rejects
+duplicate VBML members and malformed/nested template constructs; Windows has
+permissive cases, so these authored safety tests are not full negative-case parity.
+
 SPEC-006 text delivery 8af245e passed hosted run
 [38821320033](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38821320033):
 all three jobs, 46 foundation tests on each of Windows/Linux and 67 isolated HA

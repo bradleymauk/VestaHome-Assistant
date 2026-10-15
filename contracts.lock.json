@@ -3,6 +3,8 @@
   "repository": "https://github.com/bradleymauk/VestaHome.git",
   "revision": "05e63a4561b1b9bc0079210f165fef5b0e5f8c83",
   "files": {
+    "spec/vbml.md": "ce233be52e0a6da9eaab62e900c87bd198ef3472e71191957d5c93a9a8d3d461",
+    "spec/templates.md": "de2d55299774982b9c39302f387d058aefe3c95e9dafac620be8f3825f183a91",
     "spec/formatting.md": "a4529e8723e1dbdcc275590ac9fdda3dd44b4ccd7ee811cc044f8bbfec89ffe2",
     "spec/errors.md": "4bb6e3a853f1d2366087303052e0634ef353a30b6c0098192dd1752f27ffc6e0",
     "spec/bit-values.json": "b4ac0f8b9c246d92a90b597262e59debb1c7925b2a4d8924efd74b0bc1be29ae",

@@ -15,6 +15,8 @@ PATHS = frozenset(
         "spec/bit-values.json",
         "spec/formatting.md",
         "spec/errors.md",
+        "spec/vbml.md",
+        "spec/templates.md",
         "spec/test-vectors/portable-message-invalid-v1.json",
         "spec/test-vectors/playground-v1.json",
     }
@@ -105,21 +107,26 @@ def generated_native_values(contents):
     """Derive the private Flagship decoder, never a public/native input API."""
     document = json.loads(contents["spec/bit-values.json"])
     mapping = {}
+    vbml_mapping = {}
     for value in document["values"]:
-        if not value["localApiSupported"] or "Flagship" not in value.get("devices", ["Flagship"]):
+        if "Flagship" not in value.get("devices", ["Flagship"]):
             continue
         code, name = value["nativeCode"], value["name"]
-        if type(code) is not int or code in mapping or not name.isidentifier():
+        if type(code) is not int or code in vbml_mapping or not name.isidentifier():
             raise ValueError("Invalid private native mapping.")
-        mapping[code] = name
+        vbml_mapping[code] = name
+        if value["localApiSupported"]:
+            mapping[code] = name
     lines = [
-        '"""Generated private Flagship Local API mapping; do not edit manually."""',
+        '"""Generated private Flagship protocol mappings; do not edit manually."""',
         "",
         "from types import MappingProxyType",
         "",
         "NATIVE_VALUES = MappingProxyType({",
     ]
     lines.extend(f"    {code}: {name!r}," for code, name in sorted(mapping.items()))
+    lines.extend(["})", "", "VBML_VALUES = MappingProxyType({"])
+    lines.extend(f"    {code}: {name!r}," for code, name in sorted(vbml_mapping.items()))
     return ("\n".join(lines) + "})\n").encode("utf-8")
 
 
