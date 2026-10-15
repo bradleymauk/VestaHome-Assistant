@@ -5,6 +5,13 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+Run 38809125100 confirmed that the harness records every socket rejection and
+rejects any such attempt at teardown, independently of caught exceptions/warnings.
+The deliberate socket/DNS probe now runs in a minimal isolated child under the
+same audit guard. The HA process makes no attempts and its tracker/assertions are
+unchanged. No sockets/DNS were admitted by the previous failures. All other five
+health checks continued passing. The complete health gate remains required.
+
 Hosted run 38808886618 reached actual HA tests: five passed. The network-denial
 test observed the intended harness warning emitted before SocketBlockedError, so
 fatal warnings stopped that deliberate rejection case. The test now asserts the
