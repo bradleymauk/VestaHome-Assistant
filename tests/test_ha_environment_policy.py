@@ -32,6 +32,13 @@ class HaEnvironmentPolicyTests(unittest.TestCase):
                     201,
                     module="backoff._decorator",
                 )
+                warnings.warn_explicit(
+                    "'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead",
+                    DeprecationWarning,
+                    "synthetic.py",
+                    11,
+                    module="backoff._async",
+                )
                 with self.assertRaises(DeprecationWarning):
                     warnings.warn_explicit(
                         "Unrelated",

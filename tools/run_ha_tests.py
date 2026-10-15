@@ -64,7 +64,7 @@ def configure_upstream_warning_filter():
         "ignore",
         message=r"^'asyncio\.iscoroutinefunction' is deprecated and slated for removal in Python 3\.16; use inspect\.iscoroutinefunction\(\) instead$",
         category=DeprecationWarning,
-        module=r"^backoff\._decorator$",
+        module=r"^backoff\.(?:_decorator|_async)$",
     )
 
 

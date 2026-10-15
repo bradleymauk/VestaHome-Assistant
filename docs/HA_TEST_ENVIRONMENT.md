@@ -58,9 +58,12 @@ A local regression proves unrelated warnings remain fatal. This upstream-only
 exception does not suppress warnings in VestaHome code.
 The next measured import failure is backoff 2.2.1's use of
 asyncio.iscoroutinefunction on Python 3.14. Its exact removal-warning message and
-backoff._decorator module receive the same category-scoped exception; a backoff
+backoff._decorator/_async modules receive the same category-scoped exception; a backoff
 version change requires re-review. No broad Python/asyncio deprecation filter is
 used. Both exceptions are covered by the unrelated-warning failure regression.
+The pinned wheel was inspected after the next trace reached _async: every use of
+this deprecated API in that release is confined to these two modules. No other
+backoff/Python module is included by the filter.
 
 ## Runtime test isolation
 

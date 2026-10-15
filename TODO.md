@@ -5,6 +5,12 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+Retry 38808698484 reached backoff._async, a second caller of the same deprecated
+API. Before changing the scope, inspected all matching call sites in the exact
+hash-verified wheel: only _decorator and _async use it. The same exact warning is
+now scoped to those two modules, with both exercised by the local regression;
+unrelated/application warnings remain fatal. Actual HA health remains pending.
+
 Retry 38808410682 advanced past the first upstream warning, then stopped on
 backoff 2.2.1's asyncio.iscoroutinefunction deprecation during HA import. Added only
 that measured exact warning/module/category with a backoff-version guard, retaining
