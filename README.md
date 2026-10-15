@@ -1,2 +1,64 @@
-# VestaHome-Assistant
-Independent Python/HACS Home Assistant integration for VestaHome, governed by shared logical contracts.
+# VestaHome Assistant
+
+Independent Python/Home Assistant implementation for Vestaboard Flagship,
+governed by VestaHome's shared logical contracts. It does not load .NET code.
+
+This is a development foundation, **not an installable integration or HACS
+release**. Setup, connections, entities, actions and visualization are not yet
+implemented. No network, credentials or HA installation is needed for these tests.
+
+## Offline development
+
+The domain/tests use the Python standard library. The required development
+runtime is exact CPython 3.14.8, with hash-locked Ruff 0.17.1. Home Assistant
+2026.10.1 is the selected integration baseline, but is not installed by this
+foundation workflow. See [dependency review](docs/DEPENDENCIES.md).
+
+Windows x64, PowerShell 7 (explicit network-enabled developer-tool setup):
+
+```powershell
+pwsh -NoProfile -File tools/bootstrap_windows.ps1
+```
+
+This verifies the official runtime archive hash and installs only hash-locked
+binary developer tools beneath ignored `artifacts/tooling`, without changing
+system Python, PATH or registry. Then run the offline gate:
+
+```powershell
+.\artifacts\tooling\python-3.14.8\python.exe -B -W error tools/validate.py
+```
+
+On Linux x64, use exact Python from `.python-version`, then install
+`python -m pip --isolated --disable-pip-version-check --no-cache-dir install --require-hashes --only-binary=:all: --no-deps -r requirements-dev.lock`
+and run `python -B -W error tools/validate.py`. CI uses the same installation
+flags and gate on Windows/Linux. Bootstrap installation is network-enabled;
+validation and tests are offline. Other runtime versions fail rather than silently
+falling back to an unverified interpreter.
+
+Run from this repository's root. This gate enforces runtime/linter pins, Ruff
+lint/format checks, source-text/contract integrity, fatal warnings and all required
+tests. It blocks socket operations and rejects skipped/expected-failure/empty
+test runs. Inputs are
+synthetic logical messages only. Generated contract/value files must not be edited
+by hand. `python -B tools/import_contracts.py --check` is the smaller drift check;
+direct unittest discovery alone does not establish the full gate.
+
+## Contract delivery
+
+`contracts.lock.json` pins the authoritative VestaHome Git commit and SHA-256 of
+each selected contract. `contracts/` contains byte-for-byte LF snapshots, not a
+second specification owner. Normal tests/checks never download or update them.
+An explicit offline import reads committed Git blobs from a supplied source checkout:
+
+```powershell
+python -B tools/import_contracts.py --source C:\Dev\Vestaboard
+```
+
+The source path is an argument, not a build dependency. Another clean checkout
+needs only the committed snapshots. Updating the baseline requires reviewing the
+source commit/hashes and all imported changes together; neither floating branches
+nor automatic fixture acceptance is allowed. The tool generates the packaged
+logical-value vocabulary from the pinned schema, excluding native API mappings.
+
+See [architecture](docs/ARCHITECTURE.md), [work status](TODO.md) and
+[contributor instructions](AGENTS.md).

@@ -1,0 +1,24 @@
+# VestaHome Assistant contributor instructions
+
+Read README.md, docs/ARCHITECTURE.md and TODO.md before changes. Resolve the
+repository root with git rev-parse --show-toplevel. Do not commit or push unless
+explicitly authorized. Preserve user changes.
+
+- This is independent Python, never a .NET DLL consumer.
+- VestaHome/spec is authoritative; contracts.lock.json pins imported evidence.
+  Never edit imported contracts or generated logical values manually.
+- Public consumers use logical values, never native character codes.
+- Flagship is exactly 6 by 22. Reject overflow, malformed messages, unknown
+  values and duplicate JSON members; never silently truncate.
+- Keep domain logic independent of Home Assistant and network/persistence code.
+- Keep credentials and private messages out of logs, repr and errors.
+- Test with fakes/synthetic input only. Do not access real HA, devices, credentials,
+  production configuration or logs without explicit integration-test permission.
+- Use apply_patch for edits; LF, UTF-8 without BOM, four-space Python indentation.
+- Run the README's offline checks after changes. Do not imply those checks prove
+  HA runtime integration, packaging, deployment or device parity.
+- Use exact .python-version and requirements-dev.lock through the documented
+  bootstrap/gate. Do not bypass lint, formatting, warning or no-skip gates.
+- Do not install dependencies or copy community implementation code without a
+  reviewed license/provenance and pinned dependency plan.
+- BACK/RMAP/HA/SPEC IDs come from VestaHome's backlog; do not renumber them here.

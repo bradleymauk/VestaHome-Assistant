@@ -1,0 +1,194 @@
+{
+  "schemaVersion": 1,
+  "description": "Portable offline Playground vectors. Unlisted cells are Blank.",
+  "vectors": [
+    {
+      "id": "text-centered",
+      "kind": "text",
+      "input": "HI",
+      "options": { "horizontalAlignment": "Center", "verticalAlignment": "Center", "unsupportedCharacterPolicy": "Reject" },
+      "expectedCells": [
+        { "row": 2, "column": 10, "value": "H" },
+        { "row": 2, "column": 11, "value": "I" }
+      ]
+    },
+    {
+      "id": "text-degree-asterisk",
+      "kind": "text",
+      "input": "*",
+      "options": { "horizontalAlignment": "Left", "verticalAlignment": "Top", "unsupportedCharacterPolicy": "Reject" },
+      "expectedCells": [
+        { "row": 0, "column": 0, "value": "Degree" }
+      ]
+    },
+    {
+      "id": "text-empty",
+      "kind": "text", "input": "",
+      "options": { "horizontalAlignment": "Left", "verticalAlignment": "Top", "unsupportedCharacterPolicy": "Reject" },
+      "expectedCells": []
+    },
+    {
+      "id": "text-whitespace-and-line-endings",
+      "kind": "text", "input": " a\tb\r\nc\rD ",
+      "options": { "horizontalAlignment": "Left", "verticalAlignment": "Top", "unsupportedCharacterPolicy": "Reject" },
+      "expectedCells": [
+        { "row": 0, "column": 0, "value": "A" }, { "row": 0, "column": 2, "value": "B" },
+        { "row": 1, "column": 0, "value": "C" }, { "row": 2, "column": 0, "value": "D" }
+      ]
+    },
+    {
+      "id": "text-exact-row-boundary",
+      "kind": "text", "input": "ABCDEFGHIJKLMNOPQRSTUV",
+      "options": { "horizontalAlignment": "Left", "verticalAlignment": "Top", "unsupportedCharacterPolicy": "Reject" },
+      "expectedCells": [
+        { "row": 0, "column": 0, "value": "A" }, { "row": 0, "column": 1, "value": "B" },
+        { "row": 0, "column": 2, "value": "C" }, { "row": 0, "column": 3, "value": "D" },
+        { "row": 0, "column": 4, "value": "E" }, { "row": 0, "column": 5, "value": "F" },
+        { "row": 0, "column": 6, "value": "G" }, { "row": 0, "column": 7, "value": "H" },
+        { "row": 0, "column": 8, "value": "I" }, { "row": 0, "column": 9, "value": "J" },
+        { "row": 0, "column": 10, "value": "K" }, { "row": 0, "column": 11, "value": "L" },
+        { "row": 0, "column": 12, "value": "M" }, { "row": 0, "column": 13, "value": "N" },
+        { "row": 0, "column": 14, "value": "O" }, { "row": 0, "column": 15, "value": "P" },
+        { "row": 0, "column": 16, "value": "Q" }, { "row": 0, "column": 17, "value": "R" },
+        { "row": 0, "column": 18, "value": "S" }, { "row": 0, "column": 19, "value": "T" },
+        { "row": 0, "column": 20, "value": "U" }, { "row": 0, "column": 21, "value": "V" }
+      ]
+    },
+    {
+      "id": "text-long-word-splits-without-hyphen",
+      "kind": "text", "input": "AAAAAAAAAAAAAAAAAAAAAAB",
+      "options": { "horizontalAlignment": "Left", "verticalAlignment": "Top", "unsupportedCharacterPolicy": "Reject" },
+      "expectedCells": [
+        { "row": 0, "column": 0, "value": "A" }, { "row": 0, "column": 1, "value": "A" },
+        { "row": 0, "column": 2, "value": "A" }, { "row": 0, "column": 3, "value": "A" },
+        { "row": 0, "column": 4, "value": "A" }, { "row": 0, "column": 5, "value": "A" },
+        { "row": 0, "column": 6, "value": "A" }, { "row": 0, "column": 7, "value": "A" },
+        { "row": 0, "column": 8, "value": "A" }, { "row": 0, "column": 9, "value": "A" },
+        { "row": 0, "column": 10, "value": "A" }, { "row": 0, "column": 11, "value": "A" },
+        { "row": 0, "column": 12, "value": "A" }, { "row": 0, "column": 13, "value": "A" },
+        { "row": 0, "column": 14, "value": "A" }, { "row": 0, "column": 15, "value": "A" },
+        { "row": 0, "column": 16, "value": "A" }, { "row": 0, "column": 17, "value": "A" },
+        { "row": 0, "column": 18, "value": "A" }, { "row": 0, "column": 19, "value": "A" },
+        { "row": 0, "column": 20, "value": "A" }, { "row": 0, "column": 21, "value": "A" },
+        { "row": 1, "column": 0, "value": "B" }
+      ]
+    },
+    {
+      "id": "text-word-boundary-wrap",
+      "kind": "text", "input": "A B C D E F G H I J K L",
+      "options": { "horizontalAlignment": "Left", "verticalAlignment": "Top", "unsupportedCharacterPolicy": "Reject" },
+      "expectedCells": [
+        { "row": 0, "column": 0, "value": "A" }, { "row": 0, "column": 2, "value": "B" },
+        { "row": 0, "column": 4, "value": "C" }, { "row": 0, "column": 6, "value": "D" },
+        { "row": 0, "column": 8, "value": "E" }, { "row": 0, "column": 10, "value": "F" },
+        { "row": 0, "column": 12, "value": "G" }, { "row": 0, "column": 14, "value": "H" },
+        { "row": 0, "column": 16, "value": "I" }, { "row": 0, "column": 18, "value": "J" },
+        { "row": 0, "column": 20, "value": "K" }, { "row": 1, "column": 0, "value": "L" }
+      ]
+    },
+    {
+      "id": "text-explicit-blank-row",
+      "kind": "text", "input": "A\n\nB",
+      "options": { "horizontalAlignment": "Left", "verticalAlignment": "Top", "unsupportedCharacterPolicy": "Reject" },
+      "expectedCells": [{ "row": 0, "column": 0, "value": "A" }, { "row": 2, "column": 0, "value": "B" }]
+    },
+    {
+      "id": "text-right-bottom",
+      "kind": "text", "input": "A\nBC",
+      "options": { "horizontalAlignment": "Right", "verticalAlignment": "Bottom", "unsupportedCharacterPolicy": "Reject" },
+      "expectedCells": [
+        { "row": 4, "column": 21, "value": "A" },
+        { "row": 5, "column": 20, "value": "B" }, { "row": 5, "column": 21, "value": "C" }
+      ]
+    },
+    {
+      "id": "text-center-odd-padding",
+      "kind": "text", "input": "ABC",
+      "options": { "horizontalAlignment": "Center", "verticalAlignment": "Center", "unsupportedCharacterPolicy": "Reject" },
+      "expectedCells": [
+        { "row": 2, "column": 9, "value": "A" }, { "row": 2, "column": 10, "value": "B" },
+        { "row": 2, "column": 11, "value": "C" }
+      ]
+    },
+    {
+      "id": "text-digits-punctuation-degree",
+      "kind": "text", "input": "0!?°",
+      "options": { "horizontalAlignment": "Left", "verticalAlignment": "Top", "unsupportedCharacterPolicy": "Reject" },
+      "expectedCells": [
+        { "row": 0, "column": 0, "value": "Zero" }, { "row": 0, "column": 1, "value": "ExclamationMark" },
+        { "row": 0, "column": 2, "value": "QuestionMark" }, { "row": 0, "column": 3, "value": "Degree" }
+      ]
+    },
+    {
+      "id": "text-autoreplace-utf16-warning-indices",
+      "kind": "text", "input": "A😀éB",
+      "options": { "horizontalAlignment": "Left", "verticalAlignment": "Top", "unsupportedCharacterPolicy": "AutoReplace" },
+      "expectedCells": [
+        { "row": 0, "column": 0, "value": "A" }, { "row": 0, "column": 1, "value": "QuestionMark" },
+        { "row": 0, "column": 2, "value": "QuestionMark" }, { "row": 0, "column": 3, "value": "B" }
+      ],
+      "expectedWarnings": [
+        { "sourceIndex": 1, "sourceText": "😀", "replacementCharacter": "?" },
+        { "sourceIndex": 3, "sourceText": "é", "replacementCharacter": "?" }
+      ]
+    },
+    {
+      "id": "text-reject-supplementary-scalar",
+      "kind": "text", "input": "A😀_",
+      "options": { "horizontalAlignment": "Left", "verticalAlignment": "Top", "unsupportedCharacterPolicy": "Reject" },
+      "expectedCells": [], "expectedErrorCode": "unsupported_character", "expectedSourceIndex": 1
+    },
+    {
+      "id": "text-reject-index-after-crlf",
+      "kind": "text", "input": "A\r\nB_",
+      "options": { "horizontalAlignment": "Left", "verticalAlignment": "Top", "unsupportedCharacterPolicy": "Reject" },
+      "expectedCells": [], "expectedErrorCode": "unsupported_character", "expectedSourceIndex": 4
+    },
+    {
+      "id": "text-reject-accent-without-transliteration",
+      "kind": "text", "input": "é",
+      "options": { "horizontalAlignment": "Left", "verticalAlignment": "Top", "unsupportedCharacterPolicy": "Reject" },
+      "expectedCells": [], "expectedErrorCode": "unsupported_character", "expectedSourceIndex": 0
+    },
+    {
+      "id": "text-overflow-never-truncates",
+      "kind": "text", "input": "1\n2\n3\n4\n5\n6\n7",
+      "options": { "horizontalAlignment": "Left", "verticalAlignment": "Top", "unsupportedCharacterPolicy": "Reject" },
+      "expectedCells": [], "expectedErrorCode": "text_overflow"
+    },
+    {
+      "id": "vbml-color-position",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"rawCharacters\":[[63,64]],\"style\":{\"height\":1,\"width\":2,\"absolutePosition\":{\"x\":10,\"y\":3}}}]}",
+      "expectedCells": [
+        { "row": 3, "column": 10, "value": "Red" },
+        { "row": 3, "column": 11, "value": "Orange" }
+      ]
+    },
+    {
+      "id": "vbml-component-row-flow",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"style\":{\"width\":11,\"height\":1},\"template\":\"A\"},{\"style\":{\"width\":11,\"height\":1},\"template\":\"B\"},{\"style\":{\"width\":22,\"height\":1},\"template\":\"C\"}]}",
+      "expectedCells": [
+        { "row": 0, "column": 0, "value": "A" },
+        { "row": 0, "column": 11, "value": "B" },
+        { "row": 1, "column": 0, "value": "C" }
+      ]
+    },
+    {
+      "id": "template-conditional",
+      "kind": "template",
+      "input": "{{#if active}}ON{{else}}OFF{{/if}} {{name}}",
+      "data": { "active": "true", "name": "AIR" },
+      "expectedText": "ON AIR",
+      "options": { "horizontalAlignment": "Center", "verticalAlignment": "Center", "unsupportedCharacterPolicy": "Reject" },
+      "expectedCells": [
+        { "row": 2, "column": 8, "value": "O" },
+        { "row": 2, "column": 9, "value": "N" },
+        { "row": 2, "column": 11, "value": "A" },
+        { "row": 2, "column": 12, "value": "I" },
+        { "row": 2, "column": 13, "value": "R" }
+      ]
+    }
+  ]
+}

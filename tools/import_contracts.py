@@ -1,0 +1,109 @@
+"""Explicit offline contract import/check; never fetches or executes source."""
+
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = "https://github.com/bradleymauk/VestaHome.git"
+PATHS = frozenset(
+    {
+        "spec/message.schema.json",
+        "spec/test-vectors/portable-message-invalid-v1.json",
+        "spec/test-vectors/playground-v1.json",
+    }
+)
+VALUES = ROOT / "custom_components/vestahome/domain/values.py"
+
+
+def load_lock():
+    lock = json.loads((ROOT / "contracts.lock.json").read_text(encoding="utf-8"))
+    if (
+        lock["schemaVersion"] != 1
+        or lock["repository"] != SOURCE
+        or not re.fullmatch(r"[a-f0-9]{40}", lock["revision"])
+        or set(lock["files"]) != PATHS
+        or any(not re.fullmatch(r"[a-f0-9]{64}", value) for value in lock["files"].values())
+    ):
+        raise ValueError("Invalid contract lock.")
+    return lock
+
+
+def authenticate(contents, lock):
+    if set(contents) != PATHS:
+        raise ValueError("Incomplete contract baseline.")
+    for path, data in contents.items():
+        if hashlib.sha256(data).hexdigest() != lock["files"][path]:
+            raise ValueError("Contract hash mismatch; baseline is not updated automatically.")
+
+
+def generated_values(contents):
+    schema = json.loads(contents["spec/message.schema.json"])
+    properties = schema["properties"]
+    names = properties["bits"]["items"]["items"]["enum"]
+    if (
+        len(names) != len(set(names))
+        or "Blank" not in names
+        or any(type(name) is not str or not name.isidentifier() for name in names)
+    ):
+        raise ValueError("Invalid logical vocabulary.")
+    lines = [
+        '"""Generated from the pinned logical schema; do not edit manually."""',
+        "",
+        f"VERSION = {properties['version']['const']}",
+        f"ROWS = {properties['rows']['const']}",
+        f"COLUMNS = {properties['columns']['const']}",
+        "LOGICAL_VALUES = frozenset((",
+    ]
+    lines.extend(f"    {name!r}," for name in names)
+    return ("\n".join(lines) + "))\n").encode("utf-8")
+
+
+def import_or_check(source=None):
+    lock = load_lock()
+    contents = {}
+    for path in sorted(PATHS):
+        if source is None:
+            data = (ROOT / "contracts" / path).read_bytes()
+        else:
+            result = subprocess.run(
+                ["git", "-C", str(source), "show", lock["revision"] + ":" + path],
+                capture_output=True,
+                timeout=15,
+                check=False,
+            )
+            if result.returncode:
+                raise ValueError("Pinned source blob unavailable; Git output omitted.")
+            data = result.stdout
+        contents[path] = data
+    authenticate(contents, lock)
+    values = generated_values(contents)
+    if source is None:
+        if VALUES.read_bytes() != values:
+            raise ValueError("Generated logical vocabulary drifted.")
+    else:
+        # Validate the complete batch before changing any destination. Partial
+        # filesystem writes are detected on the next check, never accepted.
+        for path, data in contents.items():
+            destination = ROOT / "contracts" / path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(data)
+        VALUES.parent.mkdir(parents=True, exist_ok=True)
+        VALUES.write_bytes(values)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--check", action="store_true")
+    group.add_argument("--source", type=Path)
+    arguments = parser.parse_args()
+    import_or_check(arguments.source)
+    print("Pinned contracts and generated logical vocabulary verified (offline).")
+
+
+if __name__ == "__main__":
+    main()

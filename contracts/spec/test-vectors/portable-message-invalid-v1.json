@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "description": "Portable logical message inputs that every implementation must reject.",
+  "cases": [
+    { "id": "numeric-logical-value", "mutation": "replace-first-value", "value": 1 },
+    { "id": "combined-logical-value", "mutation": "replace-first-value", "value": "A, B" },
+    { "id": "padded-logical-value", "mutation": "replace-first-value", "value": " A " },
+    { "id": "wrong-case-logical-value", "mutation": "replace-first-value", "value": "blank" },
+    { "id": "unknown-logical-value", "mutation": "replace-first-value", "value": "Unknown" },
+    { "id": "null-logical-value", "mutation": "replace-first-value", "value": null },
+    { "id": "missing-version", "mutation": "remove-property", "property": "version" },
+    { "id": "missing-rows", "mutation": "remove-property", "property": "rows" },
+    { "id": "missing-columns", "mutation": "remove-property", "property": "columns" },
+    { "id": "missing-bits", "mutation": "remove-property", "property": "bits" },
+    { "id": "duplicate-version", "mutation": "duplicate-property", "property": "version" },
+    { "id": "wrong-case-property", "mutation": "rename-property", "property": "version", "value": "Version" },
+    { "id": "unknown-member", "mutation": "add-unknown-property" },
+    { "id": "wrong-row-count-metadata", "mutation": "replace-dimension", "property": "rows", "value": 5 },
+    { "id": "wrong-column-count-metadata", "mutation": "replace-dimension", "property": "columns", "value": 21 },
+    { "id": "five-bit-rows", "mutation": "remove-row" },
+    { "id": "twenty-one-bit-columns", "mutation": "remove-column" },
+    { "id": "null-bit-row", "mutation": "null-row" }
+  ]
+}
