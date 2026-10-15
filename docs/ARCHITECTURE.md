@@ -54,11 +54,45 @@ Shared invalid-message vectors prove rejection parity for their listed cases.
 All 19 pinned composition vectors now compile independently through Python text,
 VBML or safe-template implementations, including text failures and warnings.
 Only two shared VBML successes and one template success exist at this baseline;
-41 shared rejection vectors now supplement them. Animation/publish/push and
+41 shared rejection vectors now supplement them. Shared animation preview recipes
+also have independent consumers. Publish/push and
 unlisted malformed-input behavior remain separate.
 Private native decoding and
 HA lifecycle behavior have their own synthetic tests, not hardware proof.
 Only read-only Local API transport exists; pairing, enablement and sync do not.
+
+## SPEC-006 preview animation
+
+`domain/animation.py` owns pure logical group sequencing and forward flap planning.
+`animation_player.py` owns in-memory async waits, current rendered state, newer-
+target generation fencing and task cancellation/drain. Neither imports HA or does
+I/O. They are not wired into an entity, service or device send. The presentation
+owner must review event-loop execution/budgets when integrating this planner.
+
+Authenticated animation-v1.json recipes are authored in VestaHome and consumed
+independently by both languages. They cover all six strategies, random activation
+invariants rather than exact random ordering, full reviewed flap order, finish
+aliases, repeated-cell serialization, parallel cells and minimum group offsets.
+Ticks are exact 100-nanosecond integers during planning; only waits convert to
+seconds. The default 18 ms is simulated preview timing, never measured motor speed.
+Physical direction/timing remain unverified without hardware. Existing logical
+Heart/Degree preview aliasing does not permit Heart in Flagship provider payloads.
+
+The local planner rejects more than 132 target groups, more than 33,792 flap changes
+or signed-64-bit tick overflow without returning a partial plan. These are local
+defensive budgets, not firmware limits. Immutable frames prevent external mutation.
+Replacement input is validated before cancelling the active preview. No await
+separates source capture and generation replacement. After each wait, stale/closed/
+cancelling work cannot publish a frame, even if an old wait swallowed cancellation.
+Close prevents new admission, invalidates pending work and drains owned tasks;
+the production wait is cooperative asyncio.sleep. Tests use synthetic event gates,
+not wall-clock timing assertions. There are no callbacks, UI windows or HA state
+notifications in this slice; runtime ownership/integration remains HA-003.
+The foundation lifecycle tests use a test-only socket-free coroutine loop with
+I/O registration and cross-thread wake-ups forbidden. This preserves the existing
+deny-all-sockets audit (Windows normally creates a socket pair for its loop).
+Separate isolated HA tests exercise completion and cancellation/drain on the
+normal host loop; no production loop policy or network gate is changed.
 
 ## SPEC-006 plain-text compiler
 

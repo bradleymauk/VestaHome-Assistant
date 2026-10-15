@@ -5,6 +5,22 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+SPEC-006 animation slice (2026-10-15): owner approved commits/pushes in both
+repositories and CI verification after local checks. Source e461f38 owns shared
+activation, flap and exact-tick timeline recipes. Python now independently plans
+them and provides an in-memory player with cancellation, generation fencing,
+rendered-state supersession and task drain. All 64 foundation tests and imported
+vectors pass locally under the unchanged no-network audit; two normal-host-loop
+tests await isolated HA CI. Core Release analyzer build
+and all 96 tests pass with zero warnings/errors/skips. No new dependencies,
+hardware/API/key/production-data access or local native UI. Preview is not wired
+to HA entities/actions and does not prove physical timing/direction. Earlier
+pending notes below are pass history, not current status.
+The initial full gate blocked Windows asyncio's internal socket pair as intended;
+the single-thread test loop now forbids I/O and needs no socket. Windows also
+rejects an empty select descriptor set, handled by the test-only no-I/O selector.
+Production asyncio and validation security policies remain unchanged.
+
 Shared rejection delivery: authoritative Windows commit 80dd40e and Python
 consumer 412cea2. HA run
 [38823479555](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38823479555)
@@ -252,17 +268,15 @@ normalized to LF without changing hash-pinned contract bytes.
 
 ## Next slices, in order
 
-1. SPEC-006 / HA-003: animation sequencing against shared contracts/vectors with
-   deterministic cancellation/order tests. Keep all three CI jobs and fake-only
-   isolation; preview/current state remain distinct. Composition now directly
-   consumes positive and typed negative vectors in both implementations; broaden
-   the corpus when new edge behavior is discovered, never infer exhaustive parity.
-2. HA-003 / HA-002: entities/actions, user-facing refresh and visualizer/composer,
+1. HA-003 / HA-002: entities/actions, user-facing refresh and visualizer/composer,
    including bounded publish transport and its own fake-response/compatibility
-   evidence. Read/refresh/edit foundation is verified; sending is not implemented.
-3. HA-001: review HACS metadata/brand assets/installability alongside working entities;
+   evidence. Connect preview lifecycle with explicit ownership; current device
+   state stays distinct. Read/refresh/edit foundation is verified; sending is not
+   implemented. Keep all three CI jobs and fake-only isolation. SPEC-006 corpus
+   expansion follows discovered edge cases, never a claim of exhaustive parity.
+2. HA-001: review HACS metadata/brand assets/installability alongside working entities;
    the initial manifest alone is not release readiness.
-4. Separately authorized disposable HA installation testing, then real HA/device
+3. Separately authorized disposable HA installation testing, then real HA/device
    testing when available. No physical board is currently available. Distribution
    readiness remains deferred; test installation does not authorize publication.
 

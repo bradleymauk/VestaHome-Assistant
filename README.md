@@ -11,8 +11,9 @@ actions and visualization are not yet implemented.
 No real network, credentials or HA installation is needed for tests.
 Pure logical text formatting now consumes all pinned shared text vectors,
 including typed errors, replacement warnings and UTF-16 offsets. Local VBML and
-safe-template compilers now consume the remaining composition vectors. Animation
-sequencing remains open under SPEC-006. Both implementations now consume 41 shared
+safe-template compilers now consume the remaining composition vectors. Pure
+animation planning and an in-memory cancellable player now have shared-vector
+and lifecycle tests; no HA entity/service is attached yet. Both implementations consume 41 shared
 VBML/template rejection cases with typed errors and declared source paths.
 
 ## Offline development

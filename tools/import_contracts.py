@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = "https://github.com/bradleymauk/VestaHome.git"
 PATHS = frozenset(
     {
+        "spec/animation.md",
+        "spec/test-vectors/animation-v1.json",
         "spec/message.schema.json",
         "spec/bit-values.json",
         "spec/formatting.md",
