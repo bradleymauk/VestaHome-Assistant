@@ -65,6 +65,18 @@ Required outcomes:
   codes. Native codes remain an internal translation/reference concern in this
   repository; .NET and Home Assistant public logical APIs do not require them.
 
+## Deterministic rejection baseline
+
+Duplicate JSON members at any depth, including escaped equivalent member names,
+are rejected as `vbml_json` with path `$`, never last-wins selection or an untyped
+dictionary exception. Shared `test-vectors/composition-invalid-v1.json` requires
+typed failure codes and the declared JSON paths for structural/shape failures,
+invalid numeric/code values, bounds and overflow. Style scalar type validation
+precedes wrapped-content overflow; unsupported template characters are decoded
+before layout. A malformed JSON case without expectedPath does not freeze the
+platform parser's lexical error path. These synthetic tests do not use a board
+or official service and do not claim every malformed-input priority is covered.
+
 ## Reviewed reference fixtures
 
 Five non-secret endpoint cases are reviewed under `tools/protocol-reference/` for

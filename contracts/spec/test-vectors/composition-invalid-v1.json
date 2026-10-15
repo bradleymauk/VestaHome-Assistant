@@ -1,0 +1,301 @@
+{
+  "schemaVersion": 1,
+  "description": "Synthetic shared VBML/template rejection cases. Typed code required; expectedPath is asserted when present. No partial result is permitted.",
+  "vectors": [
+    {
+      "id": "duplicate-root",
+      "kind": "vbml",
+      "input": "{\"components\":[],\"components\":[{\"template\":\"A\"}]}",
+      "expectedErrorCode": "vbml_json",
+      "expectedPath": "$"
+    },
+    {
+      "id": "duplicate-prop",
+      "kind": "vbml",
+      "input": "{\"props\":{\"x\":\"A\",\"x\":\"B\"},\"components\":[{\"template\":\"{{x}}\"}]}",
+      "expectedErrorCode": "vbml_json",
+      "expectedPath": "$"
+    },
+    {
+      "id": "duplicate-style",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"template\":\"A\",\"style\":{\"width\":1,\"width\":2}}]}",
+      "expectedErrorCode": "vbml_json",
+      "expectedPath": "$"
+    },
+    {
+      "id": "duplicate-escaped-member",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"template\":\"A\",\"templ\\u0061te\":\"B\"}]}",
+      "expectedErrorCode": "vbml_json",
+      "expectedPath": "$"
+    },
+    {
+      "id": "malformed-json",
+      "kind": "vbml",
+      "input": "{",
+      "expectedErrorCode": "vbml_json"
+    },
+    {
+      "id": "json-constant",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"rawCharacters\":[[NaN]]}]}",
+      "expectedErrorCode": "vbml_json"
+    },
+    {
+      "id": "root-array",
+      "kind": "vbml",
+      "input": "[]",
+      "expectedErrorCode": "vbml_shape",
+      "expectedPath": "$"
+    },
+    {
+      "id": "empty-components",
+      "kind": "vbml",
+      "input": "{\"components\":[]}",
+      "expectedErrorCode": "vbml_components",
+      "expectedPath": "$.components"
+    },
+    {
+      "id": "wrong-dimensions",
+      "kind": "vbml",
+      "input": "{\"style\":{\"width\":15},\"components\":[{\"template\":\"A\"}]}",
+      "expectedErrorCode": "vbml_dimensions",
+      "expectedPath": "$.style"
+    },
+    {
+      "id": "props-array",
+      "kind": "vbml",
+      "input": "{\"props\":[],\"components\":[{\"template\":\"A\"}]}",
+      "expectedErrorCode": "vbml_shape",
+      "expectedPath": "$.props"
+    },
+    {
+      "id": "non-string-prop",
+      "kind": "vbml",
+      "input": "{\"props\":{\"x\":1},\"components\":[{\"template\":\"{{x}}\"}]}",
+      "expectedErrorCode": "vbml_prop",
+      "expectedPath": "$.props.x"
+    },
+    {
+      "id": "missing-prop",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"template\":\"{{x}}\"}]}",
+      "expectedErrorCode": "vbml_prop_missing",
+      "expectedPath": "$.components[0].template"
+    },
+    {
+      "id": "style-array",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"template\":\"A\",\"style\":[]}]}",
+      "expectedErrorCode": "vbml_style",
+      "expectedPath": "$.components[0].style"
+    },
+    {
+      "id": "boolean-width",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"template\":\"A\",\"style\":{\"width\":true}}]}",
+      "expectedErrorCode": "vbml_number",
+      "expectedPath": "$.components[0].style.width"
+    },
+    {
+      "id": "float-width",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"template\":\"A\",\"style\":{\"width\":1.5}}]}",
+      "expectedErrorCode": "vbml_number",
+      "expectedPath": "$.components[0].style.width"
+    },
+    {
+      "id": "oversized-region",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"template\":\"A\",\"style\":{\"width\":23}}]}",
+      "expectedErrorCode": "vbml_bounds",
+      "expectedPath": "$.components[0].style"
+    },
+    {
+      "id": "invalid-position",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"template\":\"A\",\"style\":{\"absolutePosition\":[]}}]}",
+      "expectedErrorCode": "vbml_shape",
+      "expectedPath": "$.components[0].style.absolutePosition"
+    },
+    {
+      "id": "negative-position",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"template\":\"A\",\"style\":{\"absolutePosition\":{\"x\":-1}}}]}",
+      "expectedErrorCode": "vbml_bounds",
+      "expectedPath": "$.components[0].style"
+    },
+    {
+      "id": "raw-row-shape",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"rawCharacters\":[1]}]}",
+      "expectedErrorCode": "vbml_raw",
+      "expectedPath": "$.components[0].rawCharacters[0]"
+    },
+    {
+      "id": "raw-overflow",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"rawCharacters\":[[1,2]],\"style\":{\"width\":1,\"height\":1}}]}",
+      "expectedErrorCode": "vbml_overflow",
+      "expectedPath": "$.components[0].rawCharacters[0]"
+    },
+    {
+      "id": "raw-boolean",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"rawCharacters\":[[true]]}]}",
+      "expectedErrorCode": "vbml_character_code",
+      "expectedPath": "$.components[0].rawCharacters[0][0]"
+    },
+    {
+      "id": "raw-null",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"rawCharacters\":[[null]]}]}",
+      "expectedErrorCode": "vbml_character_code",
+      "expectedPath": "$.components[0].rawCharacters[0][0]"
+    },
+    {
+      "id": "raw-undefined",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"rawCharacters\":[[43]]}]}",
+      "expectedErrorCode": "vbml_character_code",
+      "expectedPath": "$.components[0].rawCharacters[0][0]"
+    },
+    {
+      "id": "literal-undefined",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"template\":\"{99}\"}]}",
+      "expectedErrorCode": "vbml_character_code",
+      "expectedPath": "$.components[0].template"
+    },
+    {
+      "id": "unsupported-glyph",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"template\":\"🙂\"}]}",
+      "expectedErrorCode": "vbml_character",
+      "expectedPath": "$.components[0].template"
+    },
+    {
+      "id": "height-overflow",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"template\":\"ONE TWO\",\"style\":{\"width\":3,\"height\":1}}]}",
+      "expectedErrorCode": "vbml_overflow",
+      "expectedPath": "$.components[0]"
+    },
+    {
+      "id": "style-type-precedes-overflow",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"template\":\"ONE TWO\",\"style\":{\"width\":3,\"height\":1,\"justify\":true}}]}",
+      "expectedErrorCode": "vbml_string",
+      "expectedPath": "$.components[0].style.justify"
+    },
+    {
+      "id": "unknown-align",
+      "kind": "vbml",
+      "input": "{\"components\":[{\"template\":\"A\",\"style\":{\"align\":\"middle\"}}]}",
+      "expectedErrorCode": "vbml_align",
+      "expectedPath": "$.components[0].style.align"
+    },
+    {
+      "id": "missing-variable",
+      "kind": "template",
+      "input": "{{missing}}",
+      "data": {},
+      "expectedErrorCode": "template_variable_missing"
+    },
+    {
+      "id": "call-expression",
+      "kind": "template",
+      "input": "{{value()}}",
+      "data": {},
+      "expectedErrorCode": "template_syntax"
+    },
+    {
+      "id": "arithmetic-expression",
+      "kind": "template",
+      "input": "{{value + 1}}",
+      "data": {},
+      "expectedErrorCode": "template_syntax"
+    },
+    {
+      "id": "unclosed-opening",
+      "kind": "template",
+      "input": "{{",
+      "data": {},
+      "expectedErrorCode": "template_syntax"
+    },
+    {
+      "id": "stray-closing",
+      "kind": "template",
+      "input": "}} {{name}}",
+      "data": {
+        "name": "A"
+      },
+      "expectedErrorCode": "template_syntax"
+    },
+    {
+      "id": "orphan-else",
+      "kind": "template",
+      "input": "{{else}}",
+      "data": {},
+      "expectedErrorCode": "template_syntax"
+    },
+    {
+      "id": "orphan-close",
+      "kind": "template",
+      "input": "{{/if}}",
+      "data": {},
+      "expectedErrorCode": "template_syntax"
+    },
+    {
+      "id": "unclosed-conditional",
+      "kind": "template",
+      "input": "{{#if x}}A",
+      "data": {
+        "x": "true"
+      },
+      "expectedErrorCode": "template_syntax"
+    },
+    {
+      "id": "duplicate-else",
+      "kind": "template",
+      "input": "{{#if x}}A{{else}}B{{else}}C{{/if}}",
+      "data": {},
+      "expectedErrorCode": "template_syntax"
+    },
+    {
+      "id": "nested-discarded",
+      "kind": "template",
+      "input": "{{#if x}}A{{else}}{{#if y}}B{{/if}}{{/if}}",
+      "data": {
+        "x": "true"
+      },
+      "expectedErrorCode": "template_syntax"
+    },
+    {
+      "id": "nested-false",
+      "kind": "template",
+      "input": "{{#if x}}{{#if y}}A{{/if}}{{/if}}",
+      "data": {},
+      "expectedErrorCode": "template_syntax"
+    },
+    {
+      "id": "invalid-in-discarded",
+      "kind": "template",
+      "input": "{{#if x}}A{{else}}{{value()}}{{/if}}",
+      "data": {
+        "x": "true"
+      },
+      "expectedErrorCode": "template_syntax"
+    },
+    {
+      "id": "control-not-whitespace",
+      "kind": "template",
+      "input": "{{#if active}}{{missing}}{{else}}OFF{{/if}}",
+      "data": {
+        "active": "\u001c"
+      },
+      "expectedErrorCode": "template_variable_missing"
+    }
+  ]
+}

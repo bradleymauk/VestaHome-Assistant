@@ -18,6 +18,28 @@ def compile_component(template, **style):
 
 
 class CompositionTests(unittest.TestCase):
+    def test_shared_negative_vectors_require_typed_codes_and_declared_paths(self):
+        document = json.loads(
+            (ROOT / "contracts/spec/test-vectors/composition-invalid-v1.json").read_bytes()
+        )
+        self.assertEqual(document["schemaVersion"], 1)
+        self.assertGreaterEqual(len(document["vectors"]), 40)
+        self.assertEqual(
+            len(document["vectors"]), len({vector["id"] for vector in document["vectors"]})
+        )
+        for vector in document["vectors"]:
+            with self.subTest(id=vector["id"]):
+                if vector["kind"] == "vbml":
+                    with self.assertRaises(VbmlError) as caught:
+                        compile_vbml(vector["input"])
+                    if "expectedPath" in vector:
+                        self.assertEqual(caught.exception.path, vector["expectedPath"])
+                else:
+                    self.assertEqual(vector["kind"], "template")
+                    with self.assertRaises(TemplateError) as caught:
+                        render_template(vector["input"], vector["data"])
+                self.assertEqual(caught.exception.code, vector["expectedErrorCode"])
+
     def test_all_pinned_vbml_and_template_vectors_compile_every_cell(self):
         vectors = json.loads(
             (ROOT / "contracts/spec/test-vectors/playground-v1.json").read_bytes()

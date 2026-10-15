@@ -12,7 +12,8 @@ No real network, credentials or HA installation is needed for tests.
 Pure logical text formatting now consumes all pinned shared text vectors,
 including typed errors, replacement warnings and UTF-16 offsets. Local VBML and
 safe-template compilers now consume the remaining composition vectors. Animation
-sequencing and broader negative-case parity remain open under SPEC-006.
+sequencing remains open under SPEC-006. Both implementations now consume 41 shared
+VBML/template rejection cases with typed errors and declared source paths.
 
 ## Offline development
 

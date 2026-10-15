@@ -26,3 +26,23 @@ user content or retrieve templates from a remote service.
   case-insensitively, or `0`; other values are true.
 - Nested conditionals and arbitrary expressions are rejected. Template input
   cannot execute code, access objects, or retrieve external data.
+
+## Deterministic safety and rejection
+
+All source syntax is validated, including unselected conditional branches.
+Orphan/repeated else markers, orphan closing markers, unmatched delimiters,
+invalid names/expressions and nested blocks produce `template_syntax`. Missing
+variables in a selected branch produce `template_variable_missing`; unselected
+branches need no supplied values. Inserted values are output only and are never
+rescanned as template source. Dot-containing variable names are literal dictionary
+keys, not property access. Whitespace uses Unicode White_Space semantics; ASCII
+file/group/record/unit separators U+001C–U+001F are not whitespace. False/0 tests
+do not trim nonempty values before comparing.
+
+Both implementations bound input, total data and output at 128 Ki characters
+and data at 4096 values as defensive application limits, not firmware constraints.
+Windows counts UTF-16 units and Python counts string characters for these local
+budgets; these limits are not a cross-platform serialized-size guarantee.
+Stable local limit codes are template_input, template_data and template_limit.
+No partial rendering is returned after a failure. Error strings omit input/data.
+Shared rejection cases live in `test-vectors/composition-invalid-v1.json`.

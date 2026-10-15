@@ -54,7 +54,8 @@ Shared invalid-message vectors prove rejection parity for their listed cases.
 All 19 pinned composition vectors now compile independently through Python text,
 VBML or safe-template implementations, including text failures and warnings.
 Only two shared VBML successes and one template success exist at this baseline;
-broader VBML/template negatives and animation/publish/push remain separate.
+41 shared rejection vectors now supplement them. Animation/publish/push and
+unlisted malformed-input behavior remain separate.
 Private native decoding and
 HA lifecycle behavior have their own synthetic tests, not hardware proof.
 Only read-only Local API transport exists; pairing, enablement and sync do not.
@@ -142,10 +143,17 @@ tests cover props/code ordering, mapping, justified behavior, raw precedence,
 mixed-height flow, overlays, strict errors/paths, scalar types, malformed JSON,
 overflow, truthy/false branches, injection and limits. These authored tests are not
 new cross-platform vectors or proof of exhaustive Windows/reference parity.
-Python rejects duplicate VBML members and malformed/executable-looking template
-constructs per standing safety policy. The Windows renderer is permissive for
-some malformed/unselected syntax; shared negative vectors and reconciliation are
-still needed before full negative-case compatibility can be claimed. No broader
+Python and Windows reject duplicate VBML members and malformed/executable-looking
+template constructs per standing safety policy. The pinned source revision now
+includes the Windows reconciliation and shared composition-invalid-v1.json:
+41 cases require typed codes and declared VBML paths in both implementations.
+The suite includes discarded nested/invalid syntax, escaped duplicate member
+names, whitespace/control distinctions and style-type/overflow precedence.
+Python condition whitespace now matches Unicode White_Space rather than accepting
+the extra ASCII separators classified by Python str.isspace; VBML style type
+validation precedes wrapping overflow in both implementations. Neither language
+is the oracle for the other's expected results. Unlisted failure ordering and
+parser lexical paths remain unfrozen; this is bounded vector parity. No broader
 official VBML features or native-code fixture/service-oracle parity is asserted.
 Animation sequencing is not implemented by this slice.
 

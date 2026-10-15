@@ -146,11 +146,11 @@ def _template(component, props, style, width, height, path):
         tokens.append(_native(int(match[1]), text_path))
         cursor = match.end()
     plain(text[cursor:])
-    lines = _wrap(tokens, width, height, path)
     justify, align = style.get("justify", "left"), style.get("align", "top")
     for field, value in (("justify", justify), ("align", align)):
         if type(value) is not str:
             raise VbmlError("vbml_string", path + ".style." + field)
+    lines = _wrap(tokens, width, height, path)
     if align not in ("top", "center", "bottom", "justified"):
         raise VbmlError("vbml_align", path + ".style.align")
     if justify not in ("left", "center", "right", "justified"):

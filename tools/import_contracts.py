@@ -19,6 +19,7 @@ PATHS = frozenset(
         "spec/templates.md",
         "spec/test-vectors/portable-message-invalid-v1.json",
         "spec/test-vectors/playground-v1.json",
+        "spec/test-vectors/composition-invalid-v1.json",
     }
 )
 VALUES = ROOT / "custom_components/vestahome/domain/values.py"

@@ -5,6 +5,19 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+SPEC-006 shared rejection slice (2026-10-15): owner approved reviewed commits/
+pushes and CI verification in both repositories. Authoritative source 80dd40e
+adds 41 composition-invalid-v1.json cases, recursive duplicate rejection and
+bounded full-source template scanning. Python authenticates that exact committed
+snapshot; all prior schema/value/vector hashes remain unchanged except the two
+owning specifications. Local Core analyzer build is warning/error-free with 95
+tests passing. Local Python gate passes 57 tests, including all 41 shared typed
+codes and declared paths plus all prior positive vectors. Hosted CI is pending.
+No device/API/key/production-data access, new dependency or native local UI run.
+Initial sandbox Git-fixture denial was resolved through approved-access workflow
+execution, not a gate change. First source push hit a transient GitHub commit_refs
+failure; remote tip was checked and the unchanged commit then pushed successfully.
+
 VBML/template delivery 922e2ca passed hosted run
 [38822360641](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38822360641):
 all three jobs, 56 foundation tests on each of Windows/Linux and 67 isolated HA

@@ -1,15 +1,16 @@
 {
   "schemaVersion": 1,
   "repository": "https://github.com/bradleymauk/VestaHome.git",
-  "revision": "05e63a4561b1b9bc0079210f165fef5b0e5f8c83",
+  "revision": "80dd40eb89fa17873660ff78230de68fa73a24cf",
   "files": {
-    "spec/vbml.md": "ce233be52e0a6da9eaab62e900c87bd198ef3472e71191957d5c93a9a8d3d461",
-    "spec/templates.md": "de2d55299774982b9c39302f387d058aefe3c95e9dafac620be8f3825f183a91",
+    "spec/vbml.md": "51df9a41055d62f09131c9b2206ee8f669eec0ae455eb5e2b106e5d1260a45ff",
+    "spec/templates.md": "227c4ebc87d62be2d3ad1a3d28ef9cb9712aed8aedbd1346bf86617b9918dcf4",
     "spec/formatting.md": "a4529e8723e1dbdcc275590ac9fdda3dd44b4ccd7ee811cc044f8bbfec89ffe2",
     "spec/errors.md": "4bb6e3a853f1d2366087303052e0634ef353a30b6c0098192dd1752f27ffc6e0",
     "spec/bit-values.json": "b4ac0f8b9c246d92a90b597262e59debb1c7925b2a4d8924efd74b0bc1be29ae",
     "spec/message.schema.json": "795be134abdcf5e8290d5f67bf75e2cac2f0749f4b9008a1e3d9fc548977bf28",
     "spec/test-vectors/portable-message-invalid-v1.json": "3e83ba8c5aa374a2ac77db548080ac33adbefffc84c8f290ec8fbba9da2cd9d0",
-    "spec/test-vectors/playground-v1.json": "5d18d67f565a4f6e30dc8b04a9d953eaba7d4281e96dfda40b350d53dc9e314a"
+    "spec/test-vectors/playground-v1.json": "5d18d67f565a4f6e30dc8b04a9d953eaba7d4281e96dfda40b350d53dc9e314a",
+    "spec/test-vectors/composition-invalid-v1.json": "9f20593af002533ab32d2e46296f651a43570a37ed51eeeb0692a4b8053ab3ca"
   }
 }

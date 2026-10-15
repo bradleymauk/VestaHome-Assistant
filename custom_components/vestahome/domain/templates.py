@@ -4,6 +4,7 @@ import re
 
 MAX_TEMPLATE_CHARACTERS = 128 * 1024
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_.-]*\Z")
+_WHITESPACE = "\t\n\v\f\r \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
 
 
 def _tokens(text):
@@ -64,13 +65,18 @@ def render_template(template: str, values: dict[str, str | None]) -> str:
     for start, end, token in _tokens(template):
         append(template[cursor:start])
         if token.startswith("#if"):
-            name = token[3:].lstrip()
-            if conditional is not None or not token[3:4].isspace() or not _NAME.fullmatch(name):
+            name = token[3:].lstrip(_WHITESPACE)
+            if (
+                conditional is not None
+                or not token[3:4]
+                or token[3] not in _WHITESPACE
+                or not _NAME.fullmatch(name)
+            ):
                 raise TemplateError("template_syntax")
             value = values.get(name)
             truthy = (
                 value is not None
-                and bool(value.strip())
+                and bool(value.strip(_WHITESPACE))
                 and value.lower() != "false"
                 and value != "0"
             )
