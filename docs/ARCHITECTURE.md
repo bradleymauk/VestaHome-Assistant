@@ -99,7 +99,9 @@ Config entries store only the normalized origin and API key after validation.
 This is standard HA-managed persistence, **not application-level encryption**.
 HA configuration/backups and HTTP LAN traffic may expose the key; protect host,
 backups and network. The initial form discloses these boundaries. Errors, logs,
-form suggestions and entry titles never include keys, upstream bodies or addresses.
+form suggestions and entry titles never include keys or upstream bodies. The
+saved origin is visible only in the connection-edit form; integration error text,
+logs and entry titles do not expose it.
 User-submitted input necessarily passes through HA's flow machinery; this is not
 a promise that arbitrary HA debug logging/export tools cannot expose inputs.
 Reauthentication/reconfiguration now verify changes before saving. Credential

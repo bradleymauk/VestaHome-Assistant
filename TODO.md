@@ -5,6 +5,17 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+Connection editing/key-replacement delivery ba4b4d6 passed hosted run
+[38819285746](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38819285746):
+all three jobs, 38 foundation tests on each of Windows/Linux and 67 isolated HA
+tests, no failed/skipped required tests. Verified optional key retention, required
+reauth key, failure/cancellation without save, duplicate rechecks, concurrent and
+abandoned forms, same-entry update and actual reload/old-coordinator release.
+This completes the planned fake-tested HA-002 setup/read/refresh/edit foundation,
+not full HA-002/live-device acceptance or HACS readiness. No real HA, board, key,
+production data, new dependency or shared-contract change was used. Prior pending
+execution notes below are retained checkpoint history, not current state.
+
 HA-002 connection-edit/reauth slice (2026-10-15): owner approved commit/push and
 isolated Linux verification. Implemented read-verified reconfigure and reauth,
 optional keep-key semantics for edits, required new key for reauth, same-entry
@@ -168,12 +179,14 @@ normalized to LF without changing hash-pinned contract bytes.
 
 ## Next slices, in order
 
-1. HA-002: reauthentication/reconfiguration with validated atomic replacement,
-   duplicate-origin guards and no failed-save/secret leaks. Refresh lifecycle is
-   verified; keep all three jobs and fake-only isolation for the next slice.
-2. SPEC-006 / HA-003: text/error/warning, VBML/template and animation consumers
-   of the same pinned vectors; preview and current state remain distinct.
-3. HA-003: entities/actions, user-facing refresh and visualizer/composer. Review
+1. SPEC-006 / HA-003: text/error/warning, VBML/template and animation consumers
+   of the same pinned vectors; preview and current state remain distinct. Begin
+   with logical text formatting and vector parity; do not claim all compilers
+   from serializer round trips. Keep all three CI jobs and fake-only isolation.
+2. HA-003 / HA-002: entities/actions, user-facing refresh and visualizer/composer,
+   including bounded publish transport and its own fake-response/compatibility
+   evidence. Read/refresh/edit foundation is verified; sending is not implemented.
+3. Review
    HA-001 HACS metadata/brand assets/installability alongside working entities;
    the initial manifest alone is not release readiness.
 4. Separately authorized disposable HA installation testing, then real HA/device
