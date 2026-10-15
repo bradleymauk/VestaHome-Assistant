@@ -5,6 +5,24 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-002 isolated Linux environment pass (2026-10-15): owner authorized committing/
+pushing this reviewed pass and verifying hosted Linux tests. Current local
+foundation/policy gate passes 32 tests. Exact Linux metadata resolution covers
+152 packages; license/advisory/artifact snapshot has no missing declarations or
+PyPI advisory records. Binary-only resolution exposed two upstream source-only
+dependencies; reviewed/pinned exceptions and a hash-constrained backend are
+documented, without weakening the foundation gate. No HA is installed on Windows.
+Six actual HA fixture health tests are prepared for the new Linux job; execution
+is pending the authorized checkpoint. Fake-response config-flow tests follow only
+after this fixture environment passes; no actual config flow/client is claimed yet.
+The uv build-hash experimental warning is retained, not reported as zero warnings.
+
+Checkpoint repair b516136 is pushed. Hosted run
+[38801130403](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38801130403)
+passed the exact foundation gate on Windows and Linux (21 tests), following the
+captured YAML failure. The new HA-002 preparation below is a separate local slice,
+not included in that hosted evidence.
+
 Delivered foundation: 37e1cf7 on main; Windows handoff: 48bfba5. First hosted run
 38800717081 failed before jobs started. A local YAML parser reproduced the
 dependency command's unquoted `: ` syntax failure. Corrected to a folded block
@@ -56,6 +74,26 @@ normalized to LF without changing hash-pinned contract bytes.
 
 Windows gateway BACK-055 and cross-application sync BACK-054/056 are separate.
 AI, search, OnAir migration and release distribution remain deferred.
+
+## HA-002 pure input preparation — 2026-10-15
+
+Added immutable/redacted existing-key input drafts and pure HTTP-origin/key
+validation. Five synthetic tests cover canonicalization, explicit port preservation,
+invalid/credential-bearing/control-character URLs, IPv4/hostname admission,
+header injection, safe repr/errors and immutability. All 26 current tests and
+lint/format/text/contract/YAML gates pass locally on pinned CPython, zero warnings/
+errors/failures/skips. This code is not an HA config flow or verification/client;
+no inputs are saved or transmitted. Official auth/networking docs were rechecked,
+without executing API examples. No real keys or production data were accessed.
+
+No Linux environment is installed locally (WSL was checked read-only; not installed
+or changed). Next review/lock the HA/test-harness transitive graph for hosted Linux
+and establish actual isolated HA fixtures before config-flow/platform imports.
+Do not install HA into Windows or claim the foundation workflow tested HA itself.
+Then implement fake-tested config flow, bounded transport and coordinator lifetimes,
+followed by SPEC-006 composition parity and HA-003 presentation/actions.
+This preparation and evidence update remain uncommitted after the delivered
+foundation checkpoint. Full HA-001/HACS installability and HA-002 stay incomplete.
 
 ## Toolchain foundation pass — 2026-10-15
 

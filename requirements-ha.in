@@ -1,0 +1,6 @@
+# Isolated Linux test environment only. Not the custom integration's requirements.
+homeassistant==2026.10.1
+pytest-homeassistant-custom-component==0.13.372
+# Exact reviewed source exceptions; never permit a future source version implicitly.
+mock-open==1.4.0
+PyRIC==0.1.6.3

@@ -77,7 +77,7 @@ print(json.dumps(blocked))
     def test_workflow_keeps_pinned_actions_same_gate_and_safe_permissions(self):
         workflow = (validate.ROOT / ".github/workflows/validation.yml").read_text(encoding="utf-8")
         uses = re.findall(r"uses: ([^\s]+)", workflow)
-        self.assertEqual(len(uses), 2)
+        self.assertEqual(len(uses), 4)
         self.assertTrue(all(re.fullmatch(r"actions/[a-z-]+@[a-f0-9]{40}", item) for item in uses))
         for required in (
             "contents: read",

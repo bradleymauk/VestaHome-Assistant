@@ -62,3 +62,12 @@ logical-value vocabulary from the pinned schema, excluding native API mappings.
 
 See [architecture](docs/ARCHITECTURE.md), [work status](TODO.md) and
 [contributor instructions](AGENTS.md).
+
+## Isolated Home Assistant tests
+
+The separate Linux-only environment installs the reviewed 152-package HA/test
+graph, not the Windows environment or a real HA installation. Its setup and
+network/file-log isolation are documented in
+[HA test environment](docs/HA_TEST_ENVIRONMENT.md). The ordinary foundation gate
+still runs without HA. Installing dependencies requires public package-download
+access; the actual HA test process forbids external network/DNS/service access.

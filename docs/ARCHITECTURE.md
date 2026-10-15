@@ -54,3 +54,29 @@ Success fixtures supply logical-message round trips only: loading their expected
 cells does not prove Python text, VBML or template compilation. Those compilers,
 native translation, polling/push, cancellation and actual HA tests remain separate.
 No network/client/pairing/token or sync implementation exists in this slice.
+
+## HA-002 setup-input preparation
+
+`domain/configuration.py` validates only an in-memory existing-key draft. It
+accepts an explicit HTTP hostname/IPv4 origin, normalizes case/root slash and
+outer spaces, and preserves the explicitly chosen port (it never silently adds
+7000). Credentials in URLs, paths, queries/fragments, control characters, malformed
+ports/hosts and IPv6 are rejected for the current Flagship/IPv4 slice. These are
+application admission rules, not a claim that firmware supports no other network
+configuration. No DNS, network scan, request, enablement, persistence or live
+verification occurs. A lexical origin is not proof of a LAN address, safe network
+destination, physical identity, finish or connectivity.
+
+Keys are opaque printable ASCII without whitespace/control characters. No
+speculative fixed-length/hex/UUID format is imposed. Origin/key character budgets
+are local defensive guards, not official protocol limits. Draft repr/str and
+validation exceptions redact values; callers must still never log fields, convert
+drafts to diagnostic dictionaries or treat immutable objects as encrypted storage.
+No final config-flow fields, token enablement workflow or at-rest HA credential/
+backup guarantee is implemented or decided by this helper.
+
+Official auth/network documentation was rechecked 2026-10-15:
+https://docs.vestaboard.com/docs/local-api/authentication/
+https://docs.vestaboard.com/docs/local-api/networking/
+Operational requests use the Local API key; enablement is a distinct explicit
+operation. The authoritative shared spec remains VestaHome/spec/local-api.md.

@@ -35,14 +35,62 @@ Sources:
 
 Home Assistant 2026.10.1 declares Python >=3.14.2 and Apache-2.0.
 pytest-homeassistant-custom-component 0.13.372 pins that exact HA release.
-Their full transitive platform/test graph is **not** approved, installed or locked
-in this foundation requirements file. Before HA-002 imports are added, review
-licenses/compatibility, resolve a hash-locked Linux test environment and add actual
-HA lifecycle/config-flow tests. Windows domain checks do not establish HA support
-on Windows. Do not install HA into the private Windows foundation runtime.
+The reviewed 152-package test graph and exact Linux artifact lock are separate
+from foundation requirements. See HA_TEST_ENVIRONMENT.md and ha-dependencies.json
+for license/advisory observations, two explicit source-only exceptions and runtime
+isolation. Windows domain checks do not establish HA support on Windows. Do not
+install HA into the private Windows foundation runtime.
 
 - https://pypi.org/pypi/homeassistant/2026.10.1/json
 - https://pypi.org/pypi/pytest-homeassistant-custom-component/0.13.372/json
+
+## Optional HA lock maintenance
+
+uv 0.13.1 (MIT OR Apache-2.0, no Python runtime dependencies) is approved only
+as a metadata resolver, through requirements-resolver.lock's exact Windows x64
+wheel hash. PyPI listed no vulnerability records at review on 2026-10-15.
+Resolve for Linux x64/CPython 3.14.8 explicitly, with public PyPI, disabled user
+configuration, no managed Python downloads and no source builds. Resolution does
+not authorize executing the HA graph; review the selected packages first. This
+optional tool is not needed by normal CI or the installed integration.
+
+The resolver's optional packaging 26.3 wheel-tag parser is Apache-2.0 OR BSD-2-Clause,
+with no runtime dependencies, pinned to its exact pure-Python wheel hash.
+
+Sources: https://pypi.org/pypi/uv/0.13.1/json
+https://pypi.org/pypi/packaging/26.3/json
+
+### Reviewed source-only test dependency exception
+
+The binary-only candidate resolver rejected mock-open 1.4.0, a mandatory exact
+dependency of the selected harness. Its sole published sdist is pinned SHA-256
+`c3ecb6b8c32a5899a4f5bf4495083b598b520c698bba00e1ce2ace6e9c239100`.
+The complete archive inventory, original MIT license, setup.py and setup.cfg were
+inspected without executing them. Setup imports setuptools/sys, reads relative
+.version/README and discovers src packages. No custom commands/build hooks or
+runtime dependencies apply to Python 3.14 (the legacy mock dependency is <3.3 only).
+For this exact test dependency only, permit source metadata/wheel preparation with
+hash-constrained MIT setuptools 84.0.0. No blanket source-build fallback: all other
+HA dependencies must still have usable wheels. Build requirements are hash-locked,
+user resolver config/keyrings/proxy environment are excluded and Python downloads
+disabled. This is a reviewed dependency exception, not an arbitrary-code sandbox.
+Foundation installation remains binary-only with its original strict gate.
+
+https://pypi.org/pypi/mock-open/1.4.0/json
+https://pypi.org/pypi/setuptools/84.0.0/json
+
+The next resolver obstruction was upstream HA Bluetooth's PyRIC 0.1.6.3, also
+source-only. Pin SHA-256
+`b539b01cafebd2406c00097f94525ea0f8ecd1dd92f7731f43eac0ef16c2ccc9`.
+Its original LICENSE declares GPLv3-or-later with additional wording retained in
+the archive; metadata says GPLv3. This is an upstream HA **test-environment**
+dependency, not copied code, a product license conclusion or distribution approval.
+Setup.py/setup.cfg and its imported pyric/__init__.py were inspected: standard
+setuptools discovery; metadata/constants/exception definitions; an in-process errno
+table update, but no device/network operations during that import. Runtime wireless
+functions must never be invoked by these tests. Permit metadata/build of this exact
+archive with the same pinned backend; no other source exception is approved.
+https://pypi.org/pypi/PyRIC/0.1.6.3/json
 
 ## Validation boundary
 

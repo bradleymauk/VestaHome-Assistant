@@ -1,0 +1,67 @@
+# Isolated Linux Home Assistant test environment
+
+HA-002 uses the released HA and harness pins from toolchain.json on exact
+CPython .python-version, Linux x64. It does not access the user's running HA,
+configuration, credentials, devices or network. GitHub's disposable Ubuntu runner
+is the execution environment; WSL was not installed or changed.
+
+## Reproducible setup and execution
+
+On a fresh Linux x64 checkout with the pinned Python:
+
+```sh
+python -m pip --isolated --disable-pip-version-check --no-cache-dir install --require-hashes --only-binary=:all: --no-deps -r requirements-resolver.lock
+python -B -W error tools/bootstrap_ha.py
+artifacts/ha-env/bin/python -B -W error tools/run_ha_tests.py
+```
+
+The installer refuses Windows, a wrong runtime/tool version, changed review/hash
+records, advisories in the reviewed snapshot, or an existing environment directory.
+It creates a fresh unseeded private venv, installs exact artifact hashes and checks
+dependency compatibility. It never starts a server or accepts setup input.
+Build subprocesses get a minimal environment and private HOME/cache. No global
+environment, registry, system Python or HA settings are changed. CI permissions
+remain read-only; installation and test steps have bounded deadlines.
+
+## Dependency admission
+
+requirements-ha.in defines exact HA/harness and source-exception versions.
+The optional pinned uv resolver produces an ignored candidate for explicit review;
+it does not rewrite the installed environment. tools/review_ha_lock.py verifies
+candidate hashes against version-specific public PyPI metadata, selects only
+CPython 3.14/Linux-compatible artifacts and records license declarations/advisory
+observations in ha-dependencies.json. requirements-ha-linux.lock admits one exact
+artifact per package, with its complete reviewed graph. The snapshot contains
+license declarations for all 152 packages and no PyPI advisory records at retrieval
+on 2026-10-15. Metadata is not a comprehensive security audit or legal opinion.
+
+Two mandatory upstream test-environment dependencies are source-only: mock-open
+1.4.0 and PyRIC 0.1.6.3. Original licenses, source/build metadata and imported setup
+code were inspected; exact source hashes and the single constrained build backend
+are documented in DEPENDENCIES.md. All other packages remain binary-only. The
+foundation gate/install policy was not relaxed. No source is copied into product
+code; this test graph is not a runtime redistribution/package license approval.
+GPL/LGPL/MPL/Artistic declarations among upstream HA dependencies remain recorded,
+not relabeled as permissive or erased. Future redistribution needs its own review.
+
+uv's required build-dependency-hash feature is experimental in the pinned version;
+its warning remains visible. This is not a warning-free tool-bootstrap claim.
+The application tests themselves use fatal warnings, strict configuration/markers
+and no skipped/expected-failure tests. No dependency override or assertion is used
+to bypass an incompatible graph.
+
+## Runtime test isolation
+
+The runner verifies all installed versions before importing HA/pytest. Every test
+uses the harness's temporary config fixture and memory-backed storage; application
+file logging is blocked before creation (pytest's null-device sink is allowed).
+Internet socket creation, DNS, bind/connect/send operations and external Unix
+service access are denied. A private Unix socketpair for asyncio's self-pipe is
+the sole creation exception. These controls are regression-tested defense in
+depth for reviewed test code, not an OS security sandbox for arbitrary packages.
+
+The first actual HA checks cover version admission, temporary config ownership,
+memory-backed storage, event-handler detachment, network denial and logging denial.
+They establish fixture health, not working config flow, client, UI, pairing, sync,
+physical-device behavior, or deployment. Those require subsequent tests and
+separately authorized real-system validation. TODO.md owns current execution status.

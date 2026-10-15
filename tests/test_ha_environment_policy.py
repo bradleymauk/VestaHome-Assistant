@@ -1,0 +1,58 @@
+"""Offline admission checks for Linux environment tooling; no HA imports."""
+
+import socket
+import unittest
+from unittest.mock import patch
+
+from tools import bootstrap_ha, review_ha_lock, run_ha_tests
+
+
+class HaEnvironmentPolicyTests(unittest.TestCase):
+    def test_complete_review_covers_exact_artifact_lock(self):
+        pins = bootstrap_ha.check_review()
+        self.assertEqual(pins["homeassistant"]["version"], "2026.10.1")
+        self.assertEqual(pins["pytest-homeassistant-custom-component"]["version"], "0.13.372")
+
+    def test_bad_lock_shapes_never_become_environment_requirements(self):
+        for text in (
+            "",
+            "thing>=1",
+            "thing @ https://example.invalid/package.whl",
+            "thing==1",
+            "thing==1 \\\n    --hash=sha256:" + "a" * 64 + "\nthing==2",
+        ):
+            with self.assertRaises(ValueError):
+                review_ha_lock.read_pins(text)
+
+    def test_metadata_identity_cannot_redirect_or_inject_url_content(self):
+        self.assertEqual(
+            review_ha_lock.metadata_url("homeassistant", "2026.10.1"),
+            "https://pypi.org/pypi/homeassistant/2026.10.1/json",
+        )
+        for name, version in (("../private", "1"), ("name", "1?secret"), ("name", "1/path")):
+            with self.assertRaises(ValueError):
+                review_ha_lock.metadata_url(name, version)
+
+    def test_changed_reviewed_lock_is_rejected(self):
+        original = bootstrap_ha.ROOT.joinpath("requirements-ha-linux.lock").read_bytes()
+        with patch("pathlib.Path.read_bytes", return_value=original + b" "):
+            with self.assertRaises(ValueError):
+                bootstrap_ha.check_review()
+
+    def test_unix_eventloop_socket_is_only_creation_exception(self):
+        for family in (socket.AF_INET, socket.AF_INET6):
+            with self.assertRaises(PermissionError):
+                run_ha_tests.deny_network("socket.__new__", (None, family, 1, 0))
+        # Windows policy tests need not create an actual Unix socket.
+        with patch.object(run_ha_tests, "UNIX_FAMILY", 1):
+            run_ha_tests.deny_network("socket.__new__", (None, 1, 1, 0))
+        for event in ("socket.connect", "socket.bind", "socket.getaddrinfo", "socket.sendto"):
+            with self.assertRaises(PermissionError):
+                run_ha_tests.deny_network(event, ())
+
+    def test_windows_cannot_start_linux_installer(self):
+        with patch.object(bootstrap_ha.platform, "system", return_value="Windows"):
+            with patch.object(bootstrap_ha.subprocess, "run") as command:
+                with self.assertRaises(ValueError):
+                    bootstrap_ha.main()
+                command.assert_not_called()
