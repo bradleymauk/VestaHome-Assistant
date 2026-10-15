@@ -45,8 +45,11 @@ async def test_event_subscription_detaches(hass):
 
 
 def test_network_socket_and_dns_never_reach_a_server():
-    with pytest.raises((PermissionError, pytest_socket.SocketBlockedError)):
-        socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    # The HA harness deliberately warns before raising its socket-block error.
+    # Assert both signals here; do not ignore network warnings globally.
+    with pytest.warns(UserWarning, match=r"^A test tried to use socket\.socket\.$"):
+        with pytest.raises(pytest_socket.SocketBlockedError):
+            socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     with pytest.raises(PermissionError):
         socket.getaddrinfo("synthetic.invalid", 7000)
 

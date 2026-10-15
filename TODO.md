@@ -5,6 +5,13 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+Hosted run 38808886618 reached actual HA tests: five passed. The network-denial
+test observed the intended harness warning emitted before SocketBlockedError, so
+fatal warnings stopped that deliberate rejection case. The test now asserts the
+exact warning plus exception, rather than suppressing warnings or weakening the
+network guard. Temporary config/storage, event detachment and logging denial had
+already passed; the full six-test health gate still requires a green hosted run.
+
 Retry 38808698484 reached backoff._async, a second caller of the same deprecated
 API. Before changing the scope, inspected all matching call sites in the exact
 hash-verified wheel: only _decorator and _async use it. The same exact warning is
