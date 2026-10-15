@@ -5,8 +5,9 @@ governed by VestaHome's shared logical contracts. It does not load .NET code.
 
 This is a development foundation, **not a HACS release or ready for live use**.
 An existing-key setup flow and read-only connection verification are implemented;
-entities, ongoing refresh, reauthentication, actions and visualization are not yet
-implemented. No real network, credentials or HA installation is needed for tests.
+listener-driven periodic/manual refresh and shutdown coordination are implemented.
+Entities, reauthentication, actions and visualization are not yet implemented.
+No real network, credentials or HA installation is needed for tests.
 
 ## Offline development
 

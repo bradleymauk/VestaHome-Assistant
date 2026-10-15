@@ -5,6 +5,19 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-002 refresh lifecycle slice (2026-10-15): BoardCoordinator and synthetic HA
+regressions are implemented locally. HA owns listener-driven 30-minute timers,
+manual debounce, first-refresh admission and stale/availability transitions;
+application shutdown cancels/drains a read and rejects late publication. No entity,
+manual UI action, reauth, send or real-system access is included. Local foundation
+gate passes 38 tests; owner authorized this pass's commit/push and isolated Linux
+verification. Hosted execution remains pending. Dependency pins and shared
+contract baseline are unchanged.
+
+Final setup-flow checkpoint d71b0dc passed hosted run 38810947658: all three jobs,
+38 foundation tests on each of Windows/Linux and 38 isolated HA tests. This
+supersedes the earlier whole-path-test pending note below.
+
 Setup-flow delivery 7f220de passed hosted run
 [38810729567](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38810729567):
 38 foundation tests on each of Windows/Linux and 37 actual HA tests, no required

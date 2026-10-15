@@ -13,7 +13,8 @@ uses this domain. Sources checked 2026-10-15:
 HACS requires one integration under custom_components with all runtime files
 inside its directory. The proposed layout follows that boundary, but does not
 claim readiness: initial manifest, config flow and read-only setup hooks now exist;
-ongoing refresh, reauthentication, entities, actions and brand assets do not.
+listener-driven refresh exists; reauthentication, entities, actions and brand
+assets do not.
 The community integration was inspected as a structural reference only. No code
 was copied, imported or executed; executable reuse still requires pinned source,
 license/dependency review and recorded hashes under BACK-001.
@@ -119,12 +120,45 @@ Flagship code 62; Heart/Filled are never admitted as Flagship Local API values.
 Malformed/unknown layouts fail; a complete supported 3 by 15 read reports a Note
 mismatch. Connection/layout verification does not prove serial identity or finish.
 
-Entry load repeats the read and keeps only the current logical message in
-`runtime_data`; unload releases that reference. Transient failures map to HA retry,
-authentication to HA auth failure, other invalid configuration/response to terminal
-setup error. No entity, background task, subscription, polling coordinator or
-publish service exists yet. Those remain the next HA-002/003 slices, not implied
-by a successful setup-only read or the manifest's intended local-polling class.
+Entry load owns a BoardCoordinator and requires HA's first-refresh admission
+before assigning `runtime_data`. Failed/cancelled setup shuts it down before
+propagating the failure. Transient failures map to HA retry, authentication to HA
+auth failure, other invalid configuration/response to terminal first-setup error.
+No entity or publish service exists yet; entities and reauth remain subsequent
+HA-002/003 slices, not implied by a successful read.
+
+## HA-002 refresh lifecycle
+
+BoardCoordinator uses HA 2026.10.1 DataUpdateCoordinator for subscription-driven
+polling, manual-refresh batching, first refresh, availability transitions and
+unchanged-value suppression. The provisional interval is 30 minutes, matching
+the conservative Windows monitoring default; this is application policy, not a
+firmware rate guarantee. No polling timer runs without subscribers, while HA's
+disable-polling preference suppresses automatic reads but not explicit requests.
+There are no entities yet, so normal setup does its first read only. A user-facing
+manual refresh action and interval options remain for the entity/options slices.
+
+All reads return immutable logical messages and are serialized. Connection or
+protocol failure retains last-good content with last_update_success false;
+unchanged failures do not repeatedly notify, and recovery notifies availability
+even if content is unchanged. Authentication failure uses HA's native auth-failure
+path and stops automatic retries; the reauth form remains the next slice.
+No private content, origin or key appears in coordinator names/error summaries.
+Fixed-cadence polling has no extra application retry/backoff loop in this slice.
+
+Shutdown closes read admission and cancels HA timer/debouncer work before
+cancelling/draining the tracked read task. A post-await closure/cancellation check
+rejects a late result even when a reader suppresses cancellation; closed
+coordinators cannot notify listeners or reschedule timers. The session's existing
+finally block detaches its private state; HA retains shared connector ownership.
+Unload drops runtime ownership only after drain succeeds. Shutdown is idempotent.
+The coordinator hook overrides are reviewed against the exact pinned HA release;
+upstream lifecycle changes require rechecking these integration tests.
+
+Additional references checked 2026-10-15:
+
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/helpers/update_coordinator.py
+- https://developers.home-assistant.io/docs/integration_fetching_data/
 
 Release-specific API references rechecked 2026-10-15:
 

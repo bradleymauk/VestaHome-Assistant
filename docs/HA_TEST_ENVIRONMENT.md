@@ -85,4 +85,11 @@ and retry. Happy-path flow tests stub entry setup separately; entry-hook tests
 exercise read/load/unload directly. No test starts a server, opens an external
 socket or supplies real keys. TODO.md owns current execution status; authoring a
 test is not evidence of a hosted Linux pass. Pairing, sync, entities, ongoing
-polling, reauthentication and deployment still need subsequent implementation.
+reauthentication and deployment still need subsequent implementation. Coordinator
+tests now use real HA entry setup/unload and deterministic harness timer advancement,
+not wall-clock waits or a real server. They cover listener-driven polling, disabled
+polling with manual reads, batching, stale/recovery/unchanged notifications, safe
+auth/protocol/connection failures, active-read drain and cancellation-resistant late
+responses. Entry setup cancellation is a real task cancellation, not just an
+exception injected into an otherwise uncancelled parent task. TODO.md distinguishes
+authored/local coverage from hosted execution evidence.
