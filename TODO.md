@@ -5,6 +5,17 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+VBML/template delivery 922e2ca passed hosted run
+[38822360641](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38822360641):
+all three jobs, 56 foundation tests on each of Windows/Linux and 67 isolated HA
+tests, no failed/skipped required tests. Every existing composition vector now
+has an independent compiler consumer: 16 text, two VBML and one safe template,
+including complete-cell/portable round-trip assertions. Extra authored safety and
+layout cases passed on both platforms; HA lifecycle/edit coverage remains green.
+This verifies the current bounded compiler slice, not full negative-case parity,
+animation, publish, hardware or installability. No live API/device/key access.
+Prior pending-execution notes below are retained checkpoint history.
+
 SPEC-006 VBML/template slice (2026-10-15): owner approved commit/push and isolated
 CI verification. All 19 existing composition vectors now compile independently
 through text, VBML or templates, with complete logical-cell assertions. The new
@@ -214,16 +225,20 @@ normalized to LF without changing hash-pinned contract bytes.
 
 ## Next slices, in order
 
-1. SPEC-006 / HA-003: VBML/template compilers and animation sequencing against
-   pinned shared contracts/vectors. Text formatting is verified; VBML/template
-   expected-message round trips do not establish compiler parity. Keep all three
-   CI jobs and fake-only isolation; preview/current state remain distinct.
-2. HA-003 / HA-002: entities/actions, user-facing refresh and visualizer/composer,
+1. SPEC-006: expand shared VBML/template negative vectors and reconcile Windows
+   permissive duplicate/malformed/nested-template cases with standing safety
+   contracts. Cover error/path/precedence as well as rejection; Python-authored
+   tests alone do not prove cross-platform failure parity. Current positive
+   composition vectors compile independently in both implementations.
+2. SPEC-006 / HA-003: animation sequencing against shared contracts/vectors with
+   deterministic cancellation/order tests. Keep all three CI jobs and fake-only
+   isolation; preview/current state remain distinct.
+3. HA-003 / HA-002: entities/actions, user-facing refresh and visualizer/composer,
    including bounded publish transport and its own fake-response/compatibility
    evidence. Read/refresh/edit foundation is verified; sending is not implemented.
-3. HA-001: review HACS metadata/brand assets/installability alongside working entities;
+4. HA-001: review HACS metadata/brand assets/installability alongside working entities;
    the initial manifest alone is not release readiness.
-4. Separately authorized disposable HA installation testing, then real HA/device
+5. Separately authorized disposable HA installation testing, then real HA/device
    testing when available. No physical board is currently available. Distribution
    readiness remains deferred; test installation does not authorize publication.
 
