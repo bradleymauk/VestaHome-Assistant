@@ -2,12 +2,37 @@
 
 import socket
 import unittest
+import warnings
 from unittest.mock import patch
 
 from tools import bootstrap_ha, review_ha_lock, run_ha_tests
 
 
 class HaEnvironmentPolicyTests(unittest.TestCase):
+    def test_upstream_warning_exception_does_not_hide_other_warnings(self):
+        with patch.object(run_ha_tests.importlib.metadata, "version", return_value="2026.10.1"):
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                run_ha_tests.configure_upstream_warning_filter()
+                warnings.warn_explicit(
+                    "Inheritance class HomeAssistantApplication from web.Application is discouraged",
+                    DeprecationWarning,
+                    "synthetic.py",
+                    156,
+                    module="homeassistant.components.http.server",
+                )
+                with self.assertRaises(DeprecationWarning):
+                    warnings.warn_explicit(
+                        "Unrelated",
+                        DeprecationWarning,
+                        "synthetic.py",
+                        156,
+                        module="homeassistant.components.http.server",
+                    )
+        with patch.object(run_ha_tests.importlib.metadata, "version", return_value="future"):
+            with self.assertRaises(ValueError):
+                run_ha_tests.configure_upstream_warning_filter()
+
     def test_complete_review_covers_exact_artifact_lock(self):
         pins = bootstrap_ha.check_review()
         self.assertEqual(pins["homeassistant"]["version"], "2026.10.1")

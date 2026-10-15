@@ -50,6 +50,13 @@ The application tests themselves use fatal warnings, strict configuration/marker
 and no skipped/expected-failure tests. No dependency override or assertion is used
 to bypass an incompatible graph.
 
+HA 2026.10.1's HomeAssistantApplication subclass produces the known aiohttp
+DeprecationWarning during harness import. The runner and pytest configuration
+exempt only its exact message, DeprecationWarning category and http.server module;
+the runtime guard rejects other HA versions until this exception is re-reviewed.
+A local regression proves unrelated warnings remain fatal. This upstream-only
+exception does not suppress warnings in VestaHome code.
+
 ## Runtime test isolation
 
 The runner verifies all installed versions before importing HA/pytest. Every test

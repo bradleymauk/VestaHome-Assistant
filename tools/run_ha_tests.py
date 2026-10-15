@@ -8,6 +8,7 @@ import platform
 import socket
 import sys
 import tempfile
+import warnings
 from pathlib import Path
 from unittest.mock import patch
 
@@ -44,8 +45,23 @@ def check_environment():
             raise ValueError("The installed HA test environment does not match its lock.")
 
 
+def configure_upstream_warning_filter():
+    # HA 2026.10.1 defines this aiohttp subclass during harness import. Its own
+    # implementation, not VestaHome, triggers this known upstream deprecation.
+    # Re-review on a baseline upgrade; all other warnings remain fatal.
+    if importlib.metadata.version("homeassistant") != "2026.10.1":
+        raise ValueError("Re-review the upstream warning exception for a new HA baseline.")
+    warnings.filterwarnings(
+        "ignore",
+        message=r"^Inheritance class HomeAssistantApplication from web\.Application is discouraged$",
+        category=DeprecationWarning,
+        module=r"^homeassistant\.components\.http\.server$",
+    )
+
+
 def main():
     check_environment()
+    configure_upstream_warning_filter()
     root = ROOT / "artifacts/ha-tests"
     root.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix="run-", dir=root))

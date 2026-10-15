@@ -5,6 +5,14 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+First Linux environment checkpoint 8d1ade2 installed its complete strict dependency
+graph successfully in hosted run 38808126512. Both foundation lanes passed. HA
+fixture collection stopped on the exact upstream HomeAssistantApplication/aiohttp
+subclass DeprecationWarning. Added an exact message/module/category exemption,
+guarded to HA 2026.10.1, with a regression proving unrelated warnings remain fatal.
+This is a documented upstream exception, not a warning-free upstream claim or
+permission to weaken the application's warning gate.
+
 HA-002 isolated Linux environment pass (2026-10-15): owner authorized committing/
 pushing this reviewed pass and verifying hosted Linux tests. Current local
 foundation/policy gate passes 32 tests. Exact Linux metadata resolution covers
