@@ -5,6 +5,15 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+Setup-flow delivery 7f220de passed hosted run
+[38810729567](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38810729567):
+38 foundation tests on each of Windows/Linux and 37 actual HA tests, no required
+skips/failures. A final whole-path test additionally joins the real flow validator,
+transport and decoder with only the HTTP/session boundary faked; its hosted result
+is pending this evidence checkpoint. Earlier pending-execution notes below are
+retained pass-time evidence, not current status. HA-002 remains incomplete until
+ongoing refresh/coordinator lifecycle and reauth/reconfiguration are implemented.
+
 HA-002 next slice (2026-10-15): owner authorized committing/pushing this reviewed
 setup-flow pass and verifying isolated Linux tests. Existing-key manual config
 flow, bounded read-only verification, generated private mapping, initial entry
@@ -118,13 +127,13 @@ normalized to LF without changing hash-pinned contract bytes.
 
 ## Next slices, in order
 
-1. HA-002: implement actual config flow with fake-only validation and tests for
-   endpoint/credential handling, failed setup and duplicate endpoints. Use the
-   admitted isolated Linux HA fixtures; do not use a real server or credentials.
-2. HA-002: bounded asynchronous Local API transport and coordinator lifecycle,
-   including cancellation, errors, refresh and unload. HA-001 HACS/manifest
-   metadata and brand assets belong with a working setup, not a claim of current
-   installability. Keep all three CI jobs required for this development work.
+1. HA-002: add coordinator lifecycle and ongoing/manual refresh, failed-read stale
+   state and cancellation/unload checks. Setup-only read transport is implemented;
+   no polling or entity is claimed. Keep actual HA tests fake-only and isolated.
+2. HA-002: reauthentication/reconfiguration with validated atomic replacement,
+   duplicate-origin guards and no failed-save/secret leaks. Then HA-001 HACS
+   metadata/brand assets/installability review alongside working entities/actions;
+   the initial manifest alone is not release readiness. Keep all three CI jobs.
 3. SPEC-006 / HA-003: text/error/warning, VBML/template and animation consumers
    of the same pinned vectors; preview and current state remain distinct.
 4. HA-003: entities/actions and visualizer/composer; then separately authorized

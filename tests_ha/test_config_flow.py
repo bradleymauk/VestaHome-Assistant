@@ -1,7 +1,8 @@
 """Actual HA flow manager with synthetic validators and isolated config storage."""
 
 import asyncio
-from unittest.mock import patch
+import json
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.config_entries import SOURCE_USER
@@ -48,6 +49,36 @@ async def test_verified_entry_saves_normalized_address_only_after_success(hass):
     assert result["data"] == DATA
     assert result["result"].unique_id is None
     assert verify.await_args.args[1].origin == DATA["origin"]
+
+
+async def test_flow_through_real_validator_transport_and_decoder_with_fake_http(hass):
+    async def stream(size):
+        yield json.dumps([[0] * 22 for _ in range(6)]).encode()
+
+    response = MagicMock(status=200, headers={})
+    response.content.iter_chunked.side_effect = stream
+    context = MagicMock()
+    context.__aenter__ = AsyncMock(return_value=response)
+    context.__aexit__ = AsyncMock(return_value=False)
+    session = MagicMock()
+    session.get.return_value = context
+    with (
+        patch(
+            "custom_components.vestahome.connection.async_create_clientsession",
+            return_value=session,
+        ),
+        patch("custom_components.vestahome.async_setup_entry", return_value=True),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}, data=DATA
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == DATA
+    session.get.assert_called_once()
+    session.post.assert_not_called()
+    session.detach.assert_called_once()
+    context.__aexit__.assert_awaited_once()
 
 
 @pytest.mark.parametrize(
