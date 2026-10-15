@@ -13,8 +13,8 @@ uses this domain. Sources checked 2026-10-15:
 HACS requires one integration under custom_components with all runtime files
 inside its directory. The proposed layout follows that boundary, but does not
 claim readiness: initial manifest, config flow and read-only setup hooks now exist;
-listener-driven refresh exists; reauthentication, entities, actions and brand
-assets do not.
+listener-driven refresh, reauthentication and connection editing exist; entities,
+actions and brand assets do not.
 The community integration was inspected as a structural reference only. No code
 was copied, imported or executed; executable reuse still requires pinned source,
 license/dependency review and recorded hashes under BACK-001.
@@ -102,8 +102,9 @@ backups and network. The initial form discloses these boundaries. Errors, logs,
 form suggestions and entry titles never include keys, upstream bodies or addresses.
 User-submitted input necessarily passes through HA's flow machinery; this is not
 a promise that arbitrary HA debug logging/export tools cannot expose inputs.
-Reauthentication/reconfiguration and credential diagnostics/export redaction must
-be implemented/reviewed before deployment. No diagnostic export is provided here.
+Reauthentication/reconfiguration now verify changes before saving. Credential
+diagnostics/export redaction still needs review before deployment; no diagnostic
+export is provided here.
 
 The transport uses a private HA-helper session over HA's shared IPv4 connector,
 with environment proxies disabled, no cookies/default credential headers, no
@@ -124,8 +125,8 @@ Entry load owns a BoardCoordinator and requires HA's first-refresh admission
 before assigning `runtime_data`. Failed/cancelled setup shuts it down before
 propagating the failure. Transient failures map to HA retry, authentication to HA
 auth failure, other invalid configuration/response to terminal first-setup error.
-No entity or publish service exists yet; entities and reauth remain subsequent
-HA-002/003 slices, not implied by a successful read.
+No entity or publish service exists yet; those remain HA-003 slices, not implied
+by a successful read.
 
 ## HA-002 refresh lifecycle
 
@@ -142,7 +143,7 @@ All reads return immutable logical messages and are serialized. Connection or
 protocol failure retains last-good content with last_update_success false;
 unchanged failures do not repeatedly notify, and recovery notifies availability
 even if content is unchanged. Authentication failure uses HA's native auth-failure
-path and stops automatic retries; the reauth form remains the next slice.
+path and stops automatic retries; the reauth form requires an explicit new key.
 No private content, origin or key appears in coordinator names/error summaries.
 Fixed-cadence polling has no extra application retry/backoff loop in this slice.
 
@@ -159,6 +160,38 @@ Additional references checked 2026-10-15:
 
 - https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/helpers/update_coordinator.py
 - https://developers.home-assistant.io/docs/integration_fetching_data/
+
+## HA-002 validated connection editing and reauthentication
+
+Reconfigure edits the explicit origin and optionally replaces the key. Omitted or
+empty key means keep the saved key; whitespace/control values fail validation.
+Reauthentication uses the existing origin and requires an explicitly entered new
+key. It never treats HA's initial saved-data callback as newly submitted input.
+Users must use Reconfigure to change an address; no physical-identity guarantee
+is inferred from successful authentication or a Flagship-shaped read.
+
+Both paths use the same validation/read admission as initial setup, never
+enablement, publish or automatic retry. Password fields have no stored-key default
+or suggestion. Failure/cancellation does not update entry data or schedule reload.
+The form's entry snapshot rejects stale edits if saved connection data changes
+while it is open or during verification. Active flow and entry ownership are
+rechecked after verification; a dismissed flow cannot save a late success.
+Duplicate normalized addresses exclude only the entry being edited and are checked
+before/after awaited verification. Host aliases remain an identity limitation.
+
+After success, HA's native update/reload helper updates origin/key together while
+preserving entry identity, user title, options and unrelated data. It schedules a
+reload even for the same values, allowing an explicit reauth attempt to recover.
+Old coordinator shutdown drains reads before the replacement coordinator loads.
+A later reload failure leaves the newly verified configuration saved and HA marks
+the entry unavailable/retry/auth failed; this is not a rollback transaction against
+a remote board changing after verification. No write or irreversible remote action
+occurs. Storage, backup and HTTP security limits above remain unchanged.
+
+Release-specific edit APIs and aborted-flow behavior were checked against:
+
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/config_entries.py
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/data_entry_flow.py
 
 Release-specific API references rechecked 2026-10-15:
 

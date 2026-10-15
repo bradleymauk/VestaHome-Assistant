@@ -2,6 +2,25 @@
   "title": "VestaHome Assistant",
   "config": {
     "step": {
+      "reconfigure": {
+        "title": "Edit board connection",
+        "description": "Verify a read before saving. Leave the key empty to keep the saved key; enter a replacement to change it. Failed verification leaves the saved connection unchanged. The address does not prove the physical board or finish. HA configuration/backups may contain the key; HTTP traffic is not encrypted.",
+        "data": {
+          "origin": "Board address",
+          "api_key": "Replacement Local API key"
+        },
+        "data_description": {
+          "origin": "Include http:// and the port.",
+          "api_key": "Optional. Leave empty to keep the existing key."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Replace Local API key",
+        "description": "Enter a replacement key for the saved board address. A successful read is required before replacement; no message is sent and the API is not enabled automatically. Use Reconfigure to change the address. HA configuration/backups may contain the key; HTTP traffic is not encrypted.",
+        "data": {
+          "api_key": "Replacement Local API key"
+        }
+      },
       "user": {
         "title": "Connect a Vestaboard Flagship",
         "description": "Use an existing Local API key. Verification reads the board; it does not send a message or enable the API. The key is stored in Home Assistant configuration and may be included in backups; protect access to both. HTTP traffic is not encrypted. The address does not prove the physical board or its finish.",
@@ -24,7 +43,8 @@
       "board_type_mismatch": "This address returned a 3 × 15 Note board. A 6 × 22 Flagship is required."
     },
     "abort": {
-      "already_configured": "This board address is already configured."
+      "already_configured": "This board address is already configured.",
+      "configuration_changed": "The saved connection changed or was removed. Start again to use its current settings."
     }
   }
 }

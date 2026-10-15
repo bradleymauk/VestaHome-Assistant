@@ -5,6 +5,15 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-002 connection-edit/reauth slice (2026-10-15): owner approved commit/push and
+isolated Linux verification. Implemented read-verified reconfigure and reauth,
+optional keep-key semantics for edits, required new key for reauth, same-entry
+update/reload, stale-form/entry/flow guards and duplicate rechecks. New actual HA
+tests are authored; local foundation gate passes 38 tests. Hosted execution is
+pending this delivery. No dependency/contract changes, real credentials/devices,
+enablement, send, sync or deployment. HA-002 delivery status remains partial until
+the full required isolated suite passes; no physical-board parity is claimed.
+
 Refresh/lifecycle delivery 4a2b291 passed hosted run
 [38812300356](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38812300356):
 all three jobs, 38 foundation tests on each of Windows/Linux and 47 actual HA

@@ -93,3 +93,11 @@ auth/protocol/connection failures, active-read drain and cancellation-resistant 
 responses. Entry setup cancellation is a real task cancellation, not just an
 exception injected into an otherwise uncancelled parent task. TODO.md distinguishes
 authored/local coverage from hosted execution evidence.
+
+Connection-edit tests use the actual HA reconfigure/reauth flow manager, synthetic
+keys and fake read verification. They cover password-field redaction, normalized
+data updates without duplicate entries, optional key retention, required reauth
+key, failed/cancelled/abandoned verification, before/after duplicate checks,
+concurrent edits and real entry reload with old-coordinator shutdown. Reload
+scheduling assertions and an actual isolated reload test are separate; no live
+network or production persistence is involved.
