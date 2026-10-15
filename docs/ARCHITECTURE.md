@@ -51,10 +51,52 @@ Linux. Neither Windows nor standard-library tests alone prove HA compatibility.
 ## Evidence boundary
 
 Shared invalid-message vectors prove rejection parity for their listed cases.
-Success fixtures supply logical-message round trips only: loading their expected
-cells does not prove Python text, VBML or template compilation. Those compilers,
-native translation, polling/push, cancellation and actual HA tests remain separate.
+Text vectors now compile independently through the Python formatter, including
+typed failures and ordered warnings. VBML/template expected-cell round trips
+remain serialization evidence only, not compiler parity. Those compilers and
+animation/publish/push behavior remain separate. Private native decoding and
+HA lifecycle behavior have their own synthetic tests, not hardware proof.
 Only read-only Local API transport exists; pairing, enablement and sync do not.
+
+## SPEC-006 plain-text compiler
+
+`domain/formatting.py` is pure, synchronous bounded composition with no HA import,
+native codes, I/O or dependency beyond the logical domain/standard library. Exact
+shared option names select horizontal/vertical alignment and AutoReplace/Reject.
+All 132 logical cells are returned immutably, with a tuple of immutable replacement
+warnings; any failure returns no partial board. Source text is available only in
+explicit warning fields as required by the contract, never in repr/error text.
+
+The existing pinned playground-v1.json is consumed directly for all 16 text cases:
+12 complete-message successes (including default/no warnings and ordered warnings)
+and four typed failures with nullable UTF-16 source offsets. No expected messages
+or error records are regenerated from the implementation. VBML/templates in the
+same file remain serializer-only evidence until their compilers are implemented.
+Pinned formatting.md/errors.md are additional byte-identical imports at the same
+source revision; no upstream vector or contract is edited or reinterpreted.
+
+CR/CRLF normalize to LF, tabs to spaces and supported lowercase to uppercase.
+Explicit blank/trailing rows and interior spaces survive; per-line edge spaces
+are trimmed. Word wrapping prefers the last space fitting the row, otherwise
+splits an unbroken word at 22 cells. Alignment centers toward upper/left for odd
+padding. Normalization validates the whole input before checking row overflow,
+preserving unsupported-character failure precedence. More than six rows always
+fails; no truncation or hyphen insertion occurs.
+
+Warnings count Unicode scalars but retain original zero-based UTF-16 positions.
+Supplementary scalars consume two UTF-16 units; explicit surrogate pairs are
+combined, while isolated surrogates are rejected/replaced individually. Python's
+multi-character uppercase expansions never generate multiple board cells, and
+dotless-i remains unsupported rather than becoming I. A read-only .NET 10.0.12
+invariant-casing probe confirmed the dotless-i/sharp-S/long-s distinctions and
+that long-s is the only non-ASCII BMP character mapping to an ASCII letter. This
+is targeted reference evidence, not a .NET solution build or exhaustive Unicode
+cross-platform verification. Edge-case tests protect these admitted rules.
+
+The local input ceiling is 128 Ki Python string characters as defensive policy,
+not a new shared wire/firmware limit. Input/options failures have local validation
+codes; shared text_overflow/unsupported_character codes and source positions remain
+unchanged. Public options are validated strictly rather than silently defaulting.
 
 ## HA-002 setup-input preparation
 

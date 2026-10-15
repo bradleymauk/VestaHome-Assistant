@@ -9,6 +9,9 @@ listener-driven periodic/manual refresh and shutdown coordination are implemente
 Read-verified reauthentication and connection editing are implemented. Entities,
 actions and visualization are not yet implemented.
 No real network, credentials or HA installation is needed for tests.
+Pure logical text formatting now consumes all pinned shared text vectors,
+including typed errors, replacement warnings and UTF-16 offsets. VBML, templates
+and animation compilation remain unimplemented; this is not full SPEC-006 parity.
 
 ## Offline development
 

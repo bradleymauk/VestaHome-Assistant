@@ -13,6 +13,8 @@ PATHS = frozenset(
     {
         "spec/message.schema.json",
         "spec/bit-values.json",
+        "spec/formatting.md",
+        "spec/errors.md",
         "spec/test-vectors/portable-message-invalid-v1.json",
         "spec/test-vectors/playground-v1.json",
     }

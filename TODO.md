@@ -5,6 +5,17 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+SPEC-006 text slice (2026-10-15): owner approved commit/push and CI verification.
+Pure logical formatter independently consumes all 16 pinned text vectors (12
+successes, four typed failures), complete cells/round trips and ordered warnings
+with UTF-16 source indices. Local gate passes 46 tests, including extra alignment,
+full supported text vocabulary, exact capacity/overflow, normalization, surrogate,
+invariant-casing, immutability/redaction and invalid-input/option checks. Formatting
+and error contracts are authenticated imports at the unchanged source revision;
+no new dependency, generated expected message, native public input, HA/board/key
+access or upstream spec edit. Hosted result remains pending. VBML/templates and
+animation remain outstanding; this is text parity, not completed SPEC-006.
+
 Connection editing/key-replacement delivery ba4b4d6 passed hosted run
 [38819285746](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38819285746):
 all three jobs, 38 foundation tests on each of Windows/Linux and 67 isolated HA
