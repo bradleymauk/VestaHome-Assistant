@@ -77,6 +77,12 @@ depth for reviewed test code, not an OS security sandbox for arbitrary packages.
 
 The first actual HA checks cover version admission, temporary config ownership,
 memory-backed storage, event-handler detachment, network denial and logging denial.
-They establish fixture health, not working config flow, client, UI, pairing, sync,
-physical-device behavior, or deployment. Those require subsequent tests and
-separately authorized real-system validation. TODO.md owns current execution status.
+They establish fixture health, not physical-device behavior or deployment.
+The next HA-002 tests exercise the actual HA flow manager with synthetic validators,
+fake HTTP streams/statuses, deadline/cancellation and private-session release,
+entry load/error/unload, duplicate and concurrent endpoint admission, failed setup
+and retry. Happy-path flow tests stub entry setup separately; entry-hook tests
+exercise read/load/unload directly. No test starts a server, opens an external
+socket or supplies real keys. TODO.md owns current execution status; authoring a
+test is not evidence of a hosted Linux pass. Pairing, sync, entities, ongoing
+polling, reauthentication and deployment still need subsequent implementation.

@@ -1,0 +1,12 @@
+{
+  "domain": "vestahome",
+  "name": "VestaHome Assistant",
+  "codeowners": ["@bradleymauk"],
+  "config_flow": true,
+  "documentation": "https://github.com/bradleymauk/VestaHome-Assistant",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/bradleymauk/VestaHome-Assistant/issues",
+  "requirements": [],
+  "version": "0.0.1"
+}

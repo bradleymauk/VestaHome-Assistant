@@ -3,16 +3,18 @@
 Independent Python/Home Assistant implementation for Vestaboard Flagship,
 governed by VestaHome's shared logical contracts. It does not load .NET code.
 
-This is a development foundation, **not an installable integration or HACS
-release**. Setup, connections, entities, actions and visualization are not yet
-implemented. No network, credentials or HA installation is needed for these tests.
+This is a development foundation, **not a HACS release or ready for live use**.
+An existing-key setup flow and read-only connection verification are implemented;
+entities, ongoing refresh, reauthentication, actions and visualization are not yet
+implemented. No real network, credentials or HA installation is needed for tests.
 
 ## Offline development
 
 The domain/tests use the Python standard library. The required development
 runtime is exact CPython 3.14.8, with hash-locked Ruff and YAML validation tools. Home Assistant
-2026.10.1 is the selected integration baseline, but is not installed by this
-foundation workflow. See [dependency review](docs/DEPENDENCIES.md).
+2026.10.1 is the selected integration baseline, installed only in the separate
+isolated Linux job, not the foundation workflow or Windows environment.
+See [dependency review](docs/DEPENDENCIES.md).
 
 Windows x64, PowerShell 7 (explicit network-enabled developer-tool setup):
 
@@ -59,6 +61,9 @@ needs only the committed snapshots. Updating the baseline requires reviewing the
 source commit/hashes and all imported changes together; neither floating branches
 nor automatic fixture acceptance is allowed. The tool generates the packaged
 logical-value vocabulary from the pinned schema, excluding native API mappings.
+The separately generated private Flagship decoder uses the pinned bit-values
+contract; only the transport layer interprets native codes. Public consumers
+receive complete logical messages.
 
 See [architecture](docs/ARCHITECTURE.md), [work status](TODO.md) and
 [contributor instructions](AGENTS.md).

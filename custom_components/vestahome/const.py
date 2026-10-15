@@ -1,0 +1,7 @@
+"""Product/configuration constants; no credentials or native codes."""
+
+DOMAIN = "vestahome"
+CONF_ORIGIN = "origin"
+DEFAULT_ORIGIN = "http://vestaboard.local:7000"
+REQUEST_TIMEOUT_SECONDS = 8
+MAX_RESPONSE_BYTES = 16 * 1024

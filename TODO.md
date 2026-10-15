@@ -5,6 +5,16 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-002 next slice (2026-10-15): owner authorized committing/pushing this reviewed
+setup-flow pass and verifying isolated Linux tests. Existing-key manual config
+flow, bounded read-only verification, generated private mapping, initial entry
+load/unload and synthetic regression tests are implemented. No enablement, send,
+polling, entities, reauth, sync or live-system access is included. Local foundation
+gate passes 38 tests; actual HA flow/client/entry execution awaits the authorized
+push. No new dependencies or dependency-lock changes. The existing contract
+revision now additionally imports authenticated bit-values.json, not edited values.
+Credential storage/backup/HTTP limits are explicit in the form and architecture.
+
 Isolated HA environment delivered in 3811a5f. Hosted run
 [38809677882](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38809677882)
 passed all three jobs: 33 foundation tests on each of Windows/Linux and six

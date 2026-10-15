@@ -12,11 +12,13 @@ SOURCE = "https://github.com/bradleymauk/VestaHome.git"
 PATHS = frozenset(
     {
         "spec/message.schema.json",
+        "spec/bit-values.json",
         "spec/test-vectors/portable-message-invalid-v1.json",
         "spec/test-vectors/playground-v1.json",
     }
 )
 VALUES = ROOT / "custom_components/vestahome/domain/values.py"
+NATIVE_VALUES = ROOT / "custom_components/vestahome/_native_values.py"
 
 
 def load_lock():
@@ -81,8 +83,9 @@ def import_or_check(source=None):
         contents[path] = data
     authenticate(contents, lock)
     values = generated_values(contents)
+    native_values = generated_native_values(contents)
     if source is None:
-        if VALUES.read_bytes() != values:
+        if VALUES.read_bytes() != values or NATIVE_VALUES.read_bytes() != native_values:
             raise ValueError("Generated logical vocabulary drifted.")
     else:
         # Validate the complete batch before changing any destination. Partial
@@ -93,6 +96,29 @@ def import_or_check(source=None):
             destination.write_bytes(data)
         VALUES.parent.mkdir(parents=True, exist_ok=True)
         VALUES.write_bytes(values)
+        NATIVE_VALUES.write_bytes(native_values)
+
+
+def generated_native_values(contents):
+    """Derive the private Flagship decoder, never a public/native input API."""
+    document = json.loads(contents["spec/bit-values.json"])
+    mapping = {}
+    for value in document["values"]:
+        if not value["localApiSupported"] or "Flagship" not in value.get("devices", ["Flagship"]):
+            continue
+        code, name = value["nativeCode"], value["name"]
+        if type(code) is not int or code in mapping or not name.isidentifier():
+            raise ValueError("Invalid private native mapping.")
+        mapping[code] = name
+    lines = [
+        '"""Generated private Flagship Local API mapping; do not edit manually."""',
+        "",
+        "from types import MappingProxyType",
+        "",
+        "NATIVE_VALUES = MappingProxyType({",
+    ]
+    lines.extend(f"    {code}: {name!r}," for code, name in sorted(mapping.items()))
+    return ("\n".join(lines) + "})\n").encode("utf-8")
 
 
 def main():
