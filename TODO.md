@@ -8,8 +8,15 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 HA-001 registration validation slice (2026-10-16): added actual non-listening
 HA HTTP/static-handler and panel-registry checks for packaged modules, denied
 paths, frontend startup order, idempotence and administrator-only panel listing.
-Local/hosted execution pending. No network guard changes, dependencies, live
-HA/key/board access. Owner approved commit/push. Full disposable browser install
+Delivery 96751c5 passed hosted run
+[38897076643](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38897076643):
+all five jobs; 195 isolated HA tests, 70 foundation and 16 frontend tests on each
+Windows/Linux runner, no failed/skipped required tests. Local lint/format/source
+and frontend gates pass. Initial hosted failures corrected test-only aiohttp
+assumptions: missing-file status is deferred until response preparation, which
+requires frozen application signals. Preparation uses memory writer doubles.
+No network guard changes, dependencies, live HA/key/board access. Owner approved
+commit/push. Full disposable browser install
 remains open: review pinned HA frontend assets and a separate loopback-only
 harness first (isolated HA only, no owner's key). HA-003 input/accessibility
 review follows (isolated browser/HA only). Live HA and physical-board checks need
