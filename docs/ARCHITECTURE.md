@@ -32,8 +32,9 @@ license/dependency review and recorded hashes under BACK-001.
   all inputs before writing, and derives the runtime vocabulary from the logical
   message schema. Runtime does not open a neighboring repository or contract file.
 - The domain message is immutable, defensively copied and always complete.
-  Heart/Filled names remain valid in the portable vocabulary. Physical Flagship
-  compatibility is a later provider boundary, not inferred from this serializer.
+  Heart/Filled names remain valid in the portable vocabulary. The private Flagship
+  encoder rejects them for Local API sending; portable admission is not hardware
+  compatibility.
 
 Portable parsing rejects duplicate/extra/missing/wrong-case properties, numeric
 or padded logical values, non-integer metadata and wrong geometry. Failures have
@@ -60,7 +61,8 @@ also have independent consumers. Publish/push and
 unlisted malformed-input behavior remain separate.
 Private native decoding and
 HA lifecycle behavior have their own synthetic tests, not hardware proof.
-Only read-only Local API transport exists; pairing, enablement and sync do not.
+Read transport and an explicit send backend exist; no user-facing send action,
+pairing, enablement or sync exists yet.
 
 ## SPEC-006 preview animation
 
@@ -304,6 +306,51 @@ upstream lifecycle changes require rechecking these integration tests.
 Additional references checked 2026-10-15:
 
 - https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/helpers/update_coordinator.py
+
+## HA-002 bounded send backend
+
+`async_send_message` accepts an immutable logical message and optional transition
+parameters; `_protocol.encode_message` owns private native translation using the
+authenticated Local API vocabulary. All 132 cells are validated before any HTTP
+request. Heart/Filled and non-message/native-matrix public inputs fail, rather
+than being substituted. Six published strategy names are admitted. Optional step
+size is a positive exact integer; interval is non-negative and zero is omitted as
+in Windows. Booleans/fractions and options without a strategy fail. The signed-
+32-bit option ceiling is local defensive policy, not a published firmware limit.
+Fixed Flagship geometry/vocabulary and bounded options bound request size.
+
+One POST uses request-scoped authentication and JSON content type, with redirects,
+ambient proxies, decompression and automatic status exceptions disabled. The
+eight-second total deadline covers response admission/consumption; successful
+response bodies are streamed with a 16-KiB budget. No acknowledgement schema is
+published, so empty/opaque bodies are admitted on HTTP 2xx without inventing JSON
+fields. Success means transport acknowledgement, not physical display completion.
+401/403 retain authentication errors; other non-2xx statuses retain safe protocol
+errors without consuming their bodies. No status implies permission to resend.
+
+Timeout/transport failure after attempting POST, compressed/oversized success
+responses or truncated response streams report `delivery_uncertain`. This is
+conservative even for connection failures: there is no reviewed device idempotency
+contract. No automatic retry or readback occurs. Caller cancellation propagates,
+releasing the response/session, and likewise does not prove non-delivery. A future
+operation owner must surface uncertainty before offering an explicit resend.
+All application exceptions omit body/key/origin/content and suppress upstream
+transport exception text from ordinary tracebacks.
+
+`async_publish_message` validates/encodes before allocating a private HA session.
+Read/send reuse the same session-policy owner: IPv4 shared connector, no ambient
+proxies/cookies/default credentials, finally detach without closing HA's connector.
+No new dependency or contract snapshot is introduced. These functions are not
+connected to coordinator state, entities/services, schedules or preview. HA-003
+must add serialized operation admission, unload/cancellation/stale-result guards,
+explicit acknowledgement versus observed-current state, and separate readback
+policy before exposing Send. This slice adds no optimistic current-board update
+or publication claim.
+
+Official endpoints/authentication rechecked 2026-10-15 (documentation reads only):
+
+- https://docs.vestaboard.com/docs/local-api/endpoints/
+- https://docs.vestaboard.com/docs/local-api/authentication/
 - https://developers.home-assistant.io/docs/integration_fetching_data/
 
 ## HA-002 validated connection editing and reauthentication

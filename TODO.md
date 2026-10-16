@@ -5,6 +5,18 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-002 bounded-send slice (2026-10-15): explicit logical-message encoder and one-
+attempt POST backend implemented, including six strategies and strict preflight
+validation. Unsupported Flagship glyphs fail before HTTP/session allocation.
+Request-scoped keys, no redirects/proxies, bounded deadline/body and safe typed
+errors retain isolation. Transport/ambiguous acknowledgement reports delivery
+uncertain, never an automatic resend or a physical-display success claim. Read/
+send session policy is centralized without changing connector ownership. Local
+foundation gate passes 68 tests; fake HTTP/session HA tests await hosted execution.
+Owner approved reviewed commit/push and CI verification. No real board, HA, key,
+production data, shared-contract edit or new dependency. This backend is not yet
+wired to a service/coordinator; full HA-002/003 remains open.
+
 HA-003 Connection/Refresh delivery 591d4b8 passed hosted run
 [38837389795](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38837389795):
 all three jobs, 64 foundation tests on each Windows/Linux and 78 isolated HA tests,
@@ -306,12 +318,12 @@ normalized to LF without changing hash-pinned contract bytes.
 
 ## Next slices, in order
 
-1. HA-002 / HA-003: bounded publish transport and its own fake-response/compatibility
-   evidence, then visualizer/composer and send controls. Connection/Refresh
-   platform verification is the current pass above. Connect preview lifecycle
-   with explicit ownership; current device
-   state stays distinct. Read/refresh/edit foundation is verified; sending is not
-   implemented. Keep all three CI jobs and fake-only isolation. SPEC-006 corpus
+1. HA-003 / HA-002: serialize send/read operations with unload/cancellation/stale-
+   result guards, acknowledge versus observed-current state and readback policy;
+   then expose send actions and visualizer/composer controls. The bounded-send
+   backend is the current pass above, not a user-ready Send feature. Connect
+   preview lifecycle with explicit ownership; current device state stays distinct.
+   Keep all three CI jobs and fake-only isolation. SPEC-006 corpus
    expansion follows discovered edge cases, never a claim of exhaustive parity.
 2. HA-001: review HACS metadata/brand assets/installability alongside working entities;
    the initial manifest alone is not release readiness.

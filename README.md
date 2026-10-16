@@ -8,7 +8,9 @@ An existing-key setup flow and read-only connection verification are implemented
 listener-driven periodic/manual refresh and shutdown coordination are implemented.
 Read-verified reauthentication and connection editing are implemented. A diagnostic
 Connection entity and read-only Refresh button now use the shared coordinator;
-visualization, composition controls and sending are not yet implemented.
+visualization, composition and send controls are not yet implemented. An explicit
+logical-message send backend now validates/encodes and makes one bounded POST;
+it is not yet wired to an entity/action or coordinator operation owner.
 No real network, credentials or HA installation is needed for tests.
 Pure logical text formatting now consumes all pinned shared text vectors,
 including typed errors, replacement warnings and UTF-16 offsets. Local VBML and

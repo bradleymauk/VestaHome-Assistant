@@ -4,9 +4,14 @@ import json
 import unittest
 from pathlib import Path
 
-from custom_components.vestahome._protocol import decode_message
+from custom_components.vestahome._protocol import decode_message, encode_message
 from custom_components.vestahome.domain.message import LogicalMessage
-from custom_components.vestahome.errors import BoardTypeMismatch, LocalApiError
+from custom_components.vestahome.errors import (
+    BoardTypeMismatch,
+    InvalidPublishMessage,
+    InvalidTransition,
+    LocalApiError,
+)
 from tools import import_contracts
 
 
@@ -15,6 +20,71 @@ def matrix(code=0, rows=6, columns=22):
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_all_supported_logical_values_encode_against_authenticated_contract(self):
+        contract = json.loads(
+            (import_contracts.ROOT / "contracts/spec/bit-values.json").read_bytes()
+        )
+        for value in contract["values"]:
+            if value["localApiSupported"]:
+                with self.subTest(value=value["name"]):
+                    message = LogicalMessage(tuple((value["name"],) * 22 for _ in range(6)))
+                    payload = encode_message(message)
+                    self.assertEqual(json.loads(payload), matrix(value["nativeCode"]))
+                    self.assertEqual(decode_message(payload), message)
+                    self.assertLess(len(payload), 1024)
+
+    def test_publish_rejects_unsupported_logical_values_and_non_messages(self):
+        for value in ("Heart", "Filled"):
+            with self.subTest(value=value), self.assertRaises(InvalidPublishMessage):
+                encode_message(LogicalMessage(tuple((value,) * 22 for _ in range(6))))
+        for value in (None, [], [[0] * 22 for _ in range(6)], "private-message"):
+            with self.subTest(value=value), self.assertRaises(InvalidPublishMessage) as caught:
+                encode_message(value)
+            self.assertEqual(str(caught.exception), "invalid_publish_message")
+
+    def test_transition_payloads_and_zero_interval_omission(self):
+        message = LogicalMessage.blank()
+        for strategy in (
+            "column",
+            "reverse-column",
+            "edges-to-center",
+            "row",
+            "diagonal",
+            "random",
+        ):
+            with self.subTest(strategy=strategy):
+                self.assertEqual(
+                    json.loads(
+                        encode_message(message, strategy=strategy, step_interval_ms=20, step_size=2)
+                    ),
+                    {
+                        "characters": matrix(),
+                        "strategy": strategy,
+                        "step_interval_ms": 20,
+                        "step_size": 2,
+                    },
+                )
+        self.assertEqual(
+            json.loads(encode_message(message, strategy="row", step_interval_ms=0)),
+            {"characters": matrix(), "strategy": "row"},
+        )
+        self.assertEqual(json.loads(encode_message(message)), matrix())
+
+    def test_transition_input_limits_fail_without_echoing_payload(self):
+        invalid = [
+            {"strategy": "PRIVATE"},
+            {"strategy": []},
+            {"step_size": 1},
+            {"step_interval_ms": 0},
+            {"strategy": "row", "step_size": 0},
+        ]
+        for key in ("step_interval_ms", "step_size"):
+            invalid.extend({"strategy": "row", key: value} for value in (-1, True, 1.5, "2", 2**31))
+        for options in invalid:
+            with self.subTest(options=options), self.assertRaises(InvalidTransition) as caught:
+                encode_message(LogicalMessage.blank(), **options)
+            self.assertEqual(str(caught.exception), "invalid_transition")
+
     def test_every_supported_contract_value_decodes_to_logical_name(self):
         contract = json.loads(
             (import_contracts.ROOT / "contracts/spec/bit-values.json").read_bytes()

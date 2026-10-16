@@ -20,3 +20,19 @@ class CannotConnect(LocalApiError):
 
 class BoardTypeMismatch(LocalApiError):
     code = "board_type_mismatch"
+
+
+class InvalidPublishMessage(LocalApiError):
+    """A logical message cannot be encoded for the Flagship Local API."""
+
+    code = "invalid_publish_message"
+
+
+class InvalidTransition(LocalApiError):
+    code = "invalid_transition"
+
+
+class DeliveryUncertain(LocalApiError):
+    """A POST was attempted but its acknowledgement could not be admitted."""
+
+    code = "delivery_uncertain"
