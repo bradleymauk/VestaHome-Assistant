@@ -94,25 +94,25 @@ installed assets plus VestaHome's package modules over real HTTP/WebSocket.
 Tests use a unique config directory beneath `artifacts/ha-frontend-tests`,
 memory-backed HA storage, generated synthetic-user authentication and fake board
 reads. Source-IP discovery is replaced with numeric loopback; there is no LAN
-probe, production configuration, real key or device access. Because HA's public config rejects port
-zero, a test-only server factory substitutes zero after schema validation and
+probe, production configuration, real key or device access. Because HA's public
+config rejects port zero, a test-only server factory substitutes zero after schema validation and
 asserts numeric loopback/no Supervisor socket. The actual HA server still binds,
 serves and shuts down normally; the audit rejects any nonzero bind, including a
-fallback to HA's default port. No reserve/close/rebind race is introduced. No browser executable
-is installed or launched by this gate. Serving HTML/modules is not proof of JS
+fallback to HA's default port. No reserve/close/rebind race is introduced. No
+browser executable is installed or launched by this gate. Serving HTML/modules is not proof of JS
 execution, screen rendering, HACS installation, real IME or physical delivery.
 
 Its independent audit policy admits IPv4 TCP creation, binding only numeric
 127.0.0.1 port zero, and connections only to ports actually bound by a socket
 owned by this process. It rejects pre-existing loopback services (including HA),
-LAN/Internet/IPv6, hostname DNS, datagrams and Unix service connections. The
+LAN/Internet/IPv6, hostname DNS, datagrams and Unix service connections.
 Python 3.14 asyncio `writelines` path uses `sendmsg` for TCP scatter/gather, not
 just datagrams. Addressless `sendmsg` is admitted only on connected IPv4 TCP
 streams whose numeric loopback endpoint is a currently owned listener. Other
 sendmsg/addressed/ancillary-service traffic remains denied. The child-process
 policy regression exercises both directions of real TCP scatter/gather on Linux;
 the raw HTTP probe additionally verifies actual status bytes reach the client.
-asyncio Unix self-pipe remains allowed. This is regression-tested defense in
+The asyncio Unix self-pipe remains allowed. This is regression-tested defense in
 depth for reviewed tests, not an OS sandbox. The original `run_ha_tests.py`
 deny-all-network policy is not changed. Shared result admission still rejects
 empty/skipped/expected-failure runs and file logging, with fatal warnings except
@@ -145,14 +145,18 @@ this without HA or sockets and disposes its own response. The invalid-auth wire
 test captures only its actual server response, requires it to be closed, verifies
 any heartbeat handle belongs to that exact response, then invokes its heartbeat
 disposer after server shutdown and transport drain, when no late close frame can
-rearm it again. No arbitrary loop handle/task is cancelled, no open-socket allowance is
-added, and the strict remaining-timer gate remains enabled. The production
+rearm it again. No arbitrary loop handle/task is cancelled, no open-socket
+allowance is added, and the strict remaining-timer gate remains enabled. The production
 integration does not patch aiohttp. This narrowly documented test cleanup does
 not certify unmodified upstream lifecycle behavior; baseline upgrade/fix review
 must precede a claim that this upstream defect is resolved.
 
 Source reviewed at the exact baseline:
 https://raw.githubusercontent.com/aio-libs/aiohttp/v3.14.4/aiohttp/web_ws.py
+
+Python TCP scatter/gather source reviewed at the exact runtime:
+https://raw.githubusercontent.com/python/cpython/v3.14.8/Lib/asyncio/selector_events.py
+https://raw.githubusercontent.com/python/cpython/v3.14.8/Modules/socketmodule.c
 
 The runner verifies all installed versions before importing HA/pytest. Every test
 uses the harness's temporary config fixture and memory-backed storage; application

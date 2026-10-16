@@ -9,13 +9,28 @@ HA-001 disposable HTTP/frontend environment slice (2026-10-16): reviewed the
 official baseline's exact frontend asset wheel and added optional hash-required
 Linux-only installation. Separate loopback-owned-port policy and HA HTTP tests
 exercise real frontend/dependency setup, served navigation/assets and authenticated
-WebSocket commands with synthetic auth/storage and fake board reads. Original
-socket-free runtime suite remains separate and unchanged in policy. Local and
-hosted verification pending; owner approves commit/push. No Windows HA/WSL/browser
-installation or live HA/key/board access. Next: dashboard resource configuration
-and actual browser rendering (isolated HA/browser only), then HA-003 mobile/IME,
-accessibility/theme/browser matrix. Live HA/physical board need separate permission;
-never retrieve locally stored HA keys.
+WebSocket commands with synthetic auth/storage and fake board reads. Explicit
+dashboard resource/card configuration round-trips; setup itself leaves resources
+untouched. Original socket-free suite remains separate and unchanged in policy.
+Delivery ba42227 passed hosted run
+[38901325275](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38901325275):
+all five jobs; 195 socket-free HA tests and 5 disposable HTTP/upstream-regression
+tests, plus 77 foundation and 16 frontend tests on each Windows/Linux runner.
+No failed/skipped required tests. Local lint/format/source and frontend gates pass.
+Owner approves commit/push. No Windows HA/WSL/browser installation or live
+HA/key/board access. Never retrieve locally stored HA keys.
+
+Prioritized next steps:
+1. Review browser/driver pins and add actual browser execution against disposable
+   HA: resource loading, custom elements, navigation and explicit send/current
+   separation (isolated Linux/browser only; no owner key or board).
+2. HA-003 mobile keyboard/IME, screen-reader, focus, themes and browser matrix
+   (isolated browser/HA only; native mobile evidence may need owner participation).
+3. Re-review the pinned upstream closed-heartbeat defect below before deployment
+   readiness; keep test cleanup distinct from a production fix (isolated Linux).
+4. Owner's HA installation verification (separate live authorization and a key
+   explicitly supplied for that task; no locally stored key retrieval).
+5. Actual publication/readback verification (physical board and separate approval).
 
 HA-001 upstream lifecycle follow-up: aiohttp 3.14.4 can rearm a closed WebSocket's
 heartbeat on a late auth-rejection close-frame callback. A required regression
