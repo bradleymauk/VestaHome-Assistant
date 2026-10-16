@@ -22,6 +22,10 @@ license/dependency review and recorded hashes under BACK-001.
 
 ## Ownership
 
+The proposed independent Library domain/transactional storage and desktop flow
+are in [LIBRARY_DESIGN.md](LIBRARY_DESIGN.md). That design is not implemented or
+an adopted sync schema. TODO.md owns approval and the implementation gates.
+
 HA-003's proposed dashboard/workspace layouts and review-before-frontend gate
 are owned by INTERFACE_DESIGN.md. Its mockup source is design evidence only,
 not a runtime frontend, dependency or installation instruction. TODO.md owns

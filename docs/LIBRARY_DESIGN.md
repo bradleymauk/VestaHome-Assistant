@@ -1,0 +1,345 @@
+# HA-003 saved Library design proposal
+
+This is the requested design/review pass, not an implemented Library, an approved
+storage migration or a frozen synchronization protocol. TODO.md owns approval,
+priority and delivery status. INTERFACE_DESIGN.md owns the surrounding desktop
+workspace; FRONTEND.md owns the existing editor. The recommendations below require
+owner approval before implementation. No live HA, local key or physical board is
+needed to design or fake-test them.
+
+## 1. Scope and non-goals
+
+1. One integration-owned content collection per HA installation, shared by its
+   authorized administrators, not one collection per physical board/config entry
+   or browser. Initially admit Flagship 6 by 22 logical boards only. Select/filter
+   by device family, not Black/White appearance or friendly physical-board name.
+2. First persistence slice: user-saved boards, categories, stable ordering and
+   recoverable Deleted items. A later catalog slice supplies bundled graphics,
+   immutable originals and user replacements using reviewed shared identities.
+   The first slice must not claim to include Windows' bundled catalog.
+3. Save belongs to the workspace. Library selects, previews, organizes, deletes,
+   restores and transfers existing content; it has no second new-board Save form.
+4. Library access/mutations do not require a healthy board or trigger a device
+   read. Retain content if a board entry is unloaded, reconfigured or removed.
+   Current production integration setup still requires a verified board read:
+   this proposal does not add board-free onboarding or a fake config entry.
+5. No search UI/semantics, templates/prompts/AI UI, mobile gestures, schedule
+   execution, History capture, content export/import, pairing or cross-app sync
+   is added by this slice. Preserve extension points without placeholder records,
+   speculative search fields or an unreviewed network protocol.
+
+## 2. Proposed desktop presentation
+
+Keep Current above editable Preview. Add Library and Save to the Preview heading's
+action area, using HA theme colors and existing control sizes. Do not recreate the
+removed Row/Column/Type/Copy/Undo/Redo row or add controls to Current that implicitly
+save its content. Save means the complete draft, never just the selected bits.
+
+| Surface | Proposed contents and explicit action |
+| --- | --- |
+| Save modal | Name, category picker, inline validation, Cancel and Save |
+| Duplicate confirmation | Existing name/category/type and large rendered existing board; recovery explanation; Cancel and Overwrite |
+| Library: Graphics | Category rail with counts; thumbnail carousel above a detailed board labeled Preview; initially user saves, later reviewed bundled graphics too |
+| Library: Saved | Flat saved-item list with name/category and the same selection/preview/actions; another view of the same IDs, not a second collection |
+| Library: Deleted | Recoverable items and their previews; explicit Restore or confirmed permanent deletion |
+| Library footer | Close and `use in playground`; applicable delete/restore actions, with save/error status kept distinct |
+
+The Library is a large HA-themed modal, not another application window. Category
+and content panes scroll independently within its usable bounds; thumbnails are
+lightweight and detailed previews reuse the read-only board renderer. Selection
+never changes the workspace draft. The transfer action is disabled with a useful
+reason unless exactly one compatible, validated board is selected. It loads into
+Preview as one undoable change, resets the caret, and closes Library. No Send,
+Refresh or schedule command follows. An intentional transfer can replace a dirty
+draft because its previous complete state is retained by editor undo.
+
+Focus enters the name field on Save and the selected item/first meaningful action
+on Library. Nested overwrite confirmation initially focuses Cancel. Escape unwinds
+confirmation, then its parent modal, without saving; returning from a nested
+confirmation retains name/category drafts. Modal content is inert beneath the
+active layer. Focus returns to the initiating control. Close clears transient
+selection, errors, category/name drafts and Library deletion-undo state, not
+durable content. Clear empty states, accessible names, status/error regions and
+minimum-size/normal desktop bounds are required; mobile control remains deferred.
+
+## 3. Save and duplicate-name rules
+
+1. Opening Save starts a fresh name and the protected Saved category, matching
+   Windows. Capture the draft's immutable 132-cell message, device family and
+   revision. The modal prevents underlying edits. Target/capture invalidation
+   must not silently save a different draft or device family.
+2. Trim leading/trailing name whitespace; require a nonempty bounded name. Match
+   names case-insensitively across every category for that device family. Category
+   changes cannot evade a collision. Physical-board configuration names belong
+   to a different subsystem; this work does not introduce their overwrite flow.
+3. Match Windows' 80 UTF-16-unit name limit and ordinal ignore-case behavior through
+   independently consumed shared vectors before implementation. Python casefold,
+   SQLite NOCASE and JavaScript locale comparison are not equivalent contracts.
+   Preserve display spelling and internal spaces. Trim/control-character and
+   supplementary-character cases need explicit parity/validation coverage; do not
+   silently normalize imported names or transliterate them into collisions.
+4. Save is disabled for blank/invalid input with accessible guidance. The server
+   validates again; client checks are not authority. A new name creates a new
+   stable ID and category reference in one durable operation. Report Saved and
+   close only after commit; Save never publishes.
+5. One active matching user item opens the overwrite review of that exact item.
+   Show its current category even if the user selected a different category.
+   Overwrite retains its ID, name, category, references and list/carousel position;
+   the save dialog's category does not silently move an overwritten item.
+6. In one transaction, archive a full prior version in Deleted with its own new
+   ID, then replace the target payload/capture metadata and advance its revision.
+   The recovery copy retains the prior payload, category and capture information.
+   A category move or rename is a separate explicit Library edit.
+7. Confirmation is bound to target ID/revision, relevant category/catalog state
+   and captured draft, not just a matching name. Revalidate under the write gate.
+   A competing save/rename/delete/replacement returns a visible stale/conflict
+   result and a fresh preview is required; never overwrite a newly found target.
+   More than one existing match preserves all records and requires explicit
+   rename/resolution rather than choosing the first match.
+8. Cancel/Escape changes nothing. Storage failure leaves the old durable record
+   and the draft intact, keeps the dialog/error/Retry path available and does not
+   report success. This write-through acknowledgement differs from Windows'
+   optimistic queue, while preserving its no-data-loss requirement.
+
+Inline rename uses the same namespace and rejects a collision; it does not offer
+an implicit overwrite. Moving categories and renaming retain item identity.
+Retry after a known rollback revalidates current state. An acknowledgement lost
+after commit is reconciled by operation ID; it is not an automatic new save.
+
+## 4. Categories, ordering and catalog originals
+
+Categories have stable IDs independent of their mutable names. Saved is protected,
+always present and last; empty user categories remain visible. Category names are
+trimmed, bounded and unique across the collection, including admitted catalog
+categories. Empty/duplicate Add remains disabled or gives inline feedback without
+closing the naming modal. Creating a category does not create or save a board.
+The Save picker contains existing categories; category creation/management belongs
+to Library, avoiding another nested save workflow in the first slice.
+
+Rename updates category metadata, not every board's stored name reference. Empty
+category deletion needs no confirmation. Nonempty deletion offers Cancel, Keep
+items (move to Saved), or Delete items (archive user boards/hide bundled items).
+All affected references, counts and ordering commit together. Category and item
+reordering use stable ordered identities, not array indexes as identities.
+Offer keyboard-accessible movement alongside drag; cancellation changes no order.
+Cross-category moves and drag-to-New-category are later presentation increments
+on the same atomic commands, not prerequisites for the first save/load slice.
+
+Bundled graphics, when admitted, occupy the same name namespace as user saves,
+including catalog names hidden by local overlays. Their canonical catalog payload
+never changes. A colliding save previews the original and offers explicit user
+replacement, with an association from stable catalog identity to saved ID. Repeated
+overwrite previews the active replacement and archives its prior version. Restore
+original archives the replacement and reveals the shipped original atomically.
+Rename-away detaches the replacement and reveals the original; Deleted recovery
+must not create a second visible item with that reserved name. Catalog upgrades
+retain overlays and expose incompatible changes for review.
+
+No bundled manifest currently ships in HA. Before adding one, define/authenticate
+its logical payloads, IDs, category registry and catalog revision in the owning
+shared source. Do not parse C# at runtime, regenerate identities from titles,
+copy thumbnails as authoritative content or assume the draft overlay schema
+already represents Windows' replacement links. On first catalog admission, any
+pre-existing user-name collision requires explicit reconciliation, never silent
+replacement, deletion or renaming.
+
+## 5. Delete, undo and recovery
+
+Delete key or context-menu Delete archives the selected user item with its ID,
+logical board, original category identity/name snapshot, ordering and timestamps.
+Deleted is durable across browser/HA restarts; there is no item-count cap or
+automatic retention expiry. Do not confuse it with a temporary undo stack.
+
+While Library is open, retain up to five deletion undo actions containing stable
+identities and expected revisions, not stale full content copies. Ctrl+Z in the
+Library item surface restores the most recent eligible deletion; text inputs keep
+their own native undo and the underlying editor history is not invoked. Closing
+Library clears only this stack. A purged or concurrently changed item cannot be
+resurrected from an old undo entry. Bulk mutations are atomic and restore only the
+explicit selection; bulk permanent deletion states its scope and requires consent.
+
+Restore preserves a user item's ID/content. If its name is active/reserved again,
+choose the first unused ` (restored N)` suffix within the same type's namespace,
+shortening only the base name at a valid Unicode boundary to retain the full suffix
+within the name bound.
+Never replace the newer item. Allocate/recheck the suffix inside the transaction;
+show the actual restored name. Undo follows this same collision rule. If the old
+category is missing, restore/recreate its stable identity when valid; if its name
+was reused for a different category, preserve the distinction with a unique
+restored category name rather than silently attaching to the unrelated identity.
+
+Confirmed permanent deletion removes the recovery payload but retains a minimal
+local deletion marker/identity revision for safe stale-command handling and future
+sync mapping. Marker data contains no board payload or credential. Do not implement
+a sync tombstone feed or automatic marker expiry now. Catalog-original hiding,
+restoration and purging are distinct from mutating the installed catalog files.
+
+## 6. Recommended storage and ownership
+
+Recommend a dedicated integration-owned SQLite file using Python's standard
+sqlite3 adapter, behind an async Library service and UI/network-independent domain
+validation. Proposed location: hass.config.path("vestahome", "library.sqlite3").
+This is a private candidate path, not a created file or a promise about deployed
+HA backups. Never use Recorder tables, another integration's .storage file, a
+Windows database over Samba or browser localStorage/IndexedDB as the durable owner.
+
+SQLite supports record-level transactional changes and future indexed retrieval.
+HA Store is appropriate for small independent metadata but would otherwise require
+whole-Library JSON rewrites. XML changes syntax, not this tradeoff. The choice is
+an engineering recommendation, not an HA requirement or a dependency admission.
+Do not share database schema/files between the independent applications.
+
+| Conceptual record | Required responsibility, not frozen SQL/wire fields |
+| --- | --- |
+| Collection metadata | Local schema version, stable collection identity and coherent generation |
+| Saved item | Stable UUID, device family, original display name, category ID, complete logical message, UTC capture metadata, revision and lifecycle |
+| Category/order | Stable category ID/name/protection, category order and local item order |
+| Recovery state | Complete trashed content, original reference/name snapshots and deletion metadata; distinct identity for overwrite backups |
+| Catalog overlay | Stable catalog asset/revision plus visibility, category/order override and explicit replacement association |
+| Operation receipt | Bounded request identity/result metadata committed with the mutation for lost-acknowledgement reconciliation |
+| Deletion marker | Minimal identity/revision needed to reject stale mutations after payload purge |
+
+Store indexable metadata as records and a validated logical board as one payload,
+not 132 independently synchronized cell rows or a single opaque Library snapshot.
+Add indexes only for current identity, namespace, lifecycle, category and stable
+paging workloads. Normalized comparison keys are derived/versioned and replaceable;
+do not choose FTS, ranking, tags, tokenizers or search scope now. No Saved/Deleted
+count cap, trimming or silent eviction. Bounded pages, byte budgets, caches and
+work queues control resource use; measure numerical budgets before admission.
+
+All filesystem access, SQLite connections, migrations, serialization and query
+work run off HA's event loop. Initially recommend serialized executor operations
+with a connection created/used/closed in the same worker invocation and one
+explicit transaction per mutation. Do not rely on HA executor thread affinity or
+disable sqlite3's same-thread check to share a connection. Parameterize SQL, enable
+foreign keys, explicitly select/test transaction, lock-timeout, journal and
+durability settings, and roll back failed units before closing the connection.
+Connection-per-operation versus a dedicated worker is an implementation benchmark
+gate; no additional worker/library is installed by this proposal.
+
+The HA-process Library owner is separate from board coordinators. Serialize
+initialization and writes, use immutable results and revision-checked changes,
+and publish new list generations only after durable commit. Reads use bounded
+stable pages; changed generations require refresh/restart of stale pagination.
+Do not hold an unbounded waiting queue. A metadata-only invalidation subscription
+may tell open clients to refetch; it must not broadcast private boards on HA's
+general event bus, create entities or depend on board polling.
+
+An executor await being cancelled does not prove its worker stopped or rolled
+back. An admitted transaction remains owned/tracked until its outcome is known;
+cancellation cannot release the write gate early. Browser detach discards stale
+UI replies but cannot claim a committed save was cancelled. Shutdown closes
+admission, drains tracked work and only then disposes resources. Timeout must not
+close a connection or restore a backup under a still-running worker. Test the
+committed-but-unacknowledged case and reconcile by the original operation ID.
+Receipt retention/size and explicit expired-result behavior are admission gates,
+not permission for an unbounded receipt table or blind replay after expiry.
+
+Missing store on proven first use may create a fresh Library. Unreadable/corrupt
+or future-version content must not become an empty successful Library. Preserve
+originals, disable mutations and show Retry/restore guidance. Before schema change,
+make and verify a coherent private backup; use SQLite backup facilities or a
+verified quiescent copy, not a live main-file-only copy. Validate migrations and
+restart interruption. Reset with backup is a separate explicit recovery action,
+never an automatic corruption fallback. Review actual HA backup inclusion and
+restore consistency on the selected HA baseline before deployment; no at-rest
+encryption guarantee is inferred from a private path. Never place user content
+or backups under publicly served www.
+
+## 7. Authenticated command and future sync boundaries
+
+Propose admin-only Library list/get/create/overwrite/rename/move/delete/restore/
+purge/category/order operations over the existing authenticated HA WebSocket
+boundary. Exact command names, envelopes, limits and schemas are not frozen here.
+Recheck authorization, collection lifetime, object revision and payload at each
+operation. Requests address content/category identities, not keys, endpoints or
+HA entity names. Saving/loading must not require a live board entry; sending
+still uses the separate existing coordinator and compatibility admission.
+
+Responses distinguish committed, conflict/stale, invalid, unavailable and known
+rollback/unknown acknowledgement; no private board/name/database exception enters
+logs or diagnostics. The frontend never records optimistic success, retries an
+unknown commit as a new operation or replaces an active modal/draft from a late
+response. Preserve HA debug/browser-frame privacy caveats from ARCHITECTURE.md.
+
+The parent spec remains authoritative. contracts.lock.json currently contains
+message/composition/animation contracts, not Library/sync schema or identities.
+Before portable Library adapters/catalogs are implemented, review and freeze the
+small applicable shared contract/vector subset and import it through the existing
+authenticated process. Do not copy the entire unfinished sync protocol or bump
+the baseline merely to make a proposed design look interoperable.
+
+Known gaps requiring that contract pass:
+
+1. Exact Unicode trim/comparison/name-length rules and restoration suffix cases.
+2. Stable Saved/category/catalog identity adoption and category-restoration rules.
+3. Saved-versus-bundled name ownership and catalog-to-replacement association:
+   the current candidate catalogOverlay payload lacks that explicit association.
+4. Recovery-copy identities, lifecycle/revisions, timestamps and grouped mutations.
+5. Local explicit ordering versus the candidate timestamp/ID display ordering;
+   overwriting must not unexpectedly move an item. Do not label local ranks synced.
+
+Library/storage operations remain independent from future pairing transport,
+credential provisioning and schedule execution. Preserve stable IDs/revisions
+through later migrations. Do not invent authoritative coordinator revisions or
+outbound sync messages now; when sync resumes, content/outbox and incoming-batch/
+checkpoint atomicity must be admitted together. Search choices remain deferred.
+
+## 8. Proposed implementation sequence and acceptance
+
+1. Owner approves this scope/presentation/storage recommendation. Complete the
+   small shared behavior/identity/vector admission above; no runtime storage or
+   schema adoption before that gate. No live access required.
+2. Build pure Library domain commands and a substitutable memory repository with
+   synthetic tests for names, IDs, duplicates, stale confirmation, recovery and
+   category references. Prototype Save/Library presentation with synthetic data;
+   clearly label it transient, not a browser-persisted Library. No live access.
+3. Implement/measure the private transactional adapter in temporary stores;
+   test failure/reopen/crash/cancellation/backup/migration cases. Use synthetic
+   1000/10000/50000-item workloads, not product caps. No owner content/live access.
+4. Add authenticated HA command ownership and wire desktop UI. Prove duplicate
+   creation races, atomic overwrite+recovery, idempotent lost-ack reconciliation,
+   stale/expired receipts, revocation, bounded paging/cache and shutdown drain.
+   Reuse existing isolated HA/Chromium/Firefox gates; no new browser project.
+5. Separately admit the bundled logical catalog and replacement flows after its
+   shared manifest/vectors exist. Test Candle across Saved/Birthday, hidden
+   originals, repeated overwrite, rename-away, restore original and purge/reopen.
+6. Owner reviews the static synthetic demo only after explicit approved file
+   update; actual private-store installation/backup/restart testing needs separate
+   live HA authorization. A physical board is unnecessary for Library behavior;
+   real Send/readback remains separate and still needs a board/permission.
+
+Across the slices require Cancel/Escape/focus/draft retention; 80-unit/Unicode and
+blank-name cases; all-category collisions; normal and minimum desktop geometry;
+no-op and failed saves; identity/category/order preservation; original recovery
+when names/categories were reused; five-deletion undo versus durable Deleted;
+purged/stale undo rejection; no partial bulk commit; no content/secret logging;
+and zero device reads/sends from every Library operation. Actual screen-reader
+and operating-system clipboard evidence stays distinct from synthetic CI results.
+
+## 9. Evidence and source references
+
+Design inspected 2026-10-16 against parent commit e828316 and HA commit 0163606.
+Parent references are read-only evidence, not HA runtime filesystem dependencies:
+
+- docs/architecture/STORAGE_AND_SYNC.md (named-save recovery and storage split).
+- docs/architecture/SDS-v1.md and requirements/NON_FUNCTIONAL_REQUIREMENTS.md.
+- spec/content-sync.md, content-sync-protocol-draft.md, content-sync.schema.json
+  and content-sync-identities-v1.json (draft, not an implemented protocol).
+- PlaygroundViewModel.SaveDialog.cs / GraphicOverrides.cs and
+  PlaygroundLibrarySession.cs / GraphicOverrides.cs (actual Windows behavior).
+- BACK-060 records the owner-approved duplicate/overwrite/recovery policy.
+
+Primary technical references checked without executing examples/installing tools:
+
+- [HA blocking-I/O guidance](https://developers.home-assistant.io/docs/asyncio_blocking_operations/):
+  off-loop blocking work; this is not endorsement of a particular Library engine.
+- [Pinned HA Store implementation](https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/helpers/storage.py):
+  versioned JSON storage and serialization options, not indexed record storage.
+- [Python sqlite3](https://docs.python.org/3.14/library/sqlite3.html): connection
+  thread ownership, explicit transactions, parameter binding and backup support.
+- [SQLite atomic commits](https://www.sqlite.org/atomiccommit.html) and
+  [backup API](https://www.sqlite.org/backup.html): transaction/backup mechanisms;
+  deployed filesystem, power-loss and HA-backup behavior still require validation.
+- [Python cancellation/shielding](https://docs.python.org/3.14/library/asyncio-task.html#asyncio.shield):
+  async caller cancellation is not evidence of executor transaction rollback.

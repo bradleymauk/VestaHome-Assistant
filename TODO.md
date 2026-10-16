@@ -5,6 +5,25 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 Library design pass (2026-10-16): owner requested next-step item 2 only.
+Added docs/LIBRARY_DESIGN.md with Save/Load presentation, all-category/family name
+matching, explicit preview-before-overwrite, stable identity/category/order and
+recovery copies, collision-safe restore/five-deletion undo, and immutable catalog
+originals/user replacements. Recommend one HA-instance content collection and a
+private record-level SQLite adapter rather than browser/Recorder/whole-snapshot
+storage. Documented executor/cancellation/transaction ownership, durability/error/
+backup gates and preserved future search/sync options. Identified shared-contract
+gaps (Unicode naming, identities, replacement links, lifecycle and ordering),
+without changing/importing draft schemas. No runtime implementation, dependency,
+demo deployment, live HA, key, production data or board access. Design/presentation
+approval remains required before implementation. Local documentation/text checks
+and the pinned 92-test offline foundation gate passed; no runtime/UI behavior
+changed and no new HA/browser execution is claimed. Next: owner approve the
+recommendations, then the small shared contract/vector admission and fake-only
+domain/UI prototype; live access is not required.
+BRAD: Approve the proposed Save/Library flow, user-saves-first/catalog-later scope
+and private SQLite recommendation in docs/LIBRARY_DESIGN.md before implementation.
+
 HA-003 desktop editor pass verified/deployed (2026-10-16): source 8d6c837 passed
 [hosted run 38971440833](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38971440833),
 all five jobs: 92 foundation and 31 frontend tests on each Windows/Linux lane,
