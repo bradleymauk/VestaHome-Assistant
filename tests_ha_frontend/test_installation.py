@@ -1,6 +1,8 @@
 """Actual HA frontend/dependencies and HTTP/WS, with synthetic auth/board I/O."""
 
+import asyncio
 from pathlib import Path
+from urllib.parse import urlsplit
 from unittest.mock import patch
 
 import aiohttp
@@ -69,6 +71,17 @@ async def installation(hass, hass_storage, hass_access_token):
 
 async def test_frontend_navigation_and_all_shipped_modules(installation):
     client, origin, _, _ = installation
+    # Independent wire probe distinguishes HTTP parser/keepalive failures from
+    # application routing. Only this fixture's owned listener can be contacted.
+    reader, writer = await asyncio.open_connection("127.0.0.1", urlsplit(origin).port)
+    try:
+        writer.write(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        await writer.drain()
+        wire = await asyncio.wait_for(reader.read(), 3)
+        assert wire.startswith(b"HTTP/1.1 200"), repr(wire[:256])
+    finally:
+        writer.close()
+        await writer.wait_closed()
     for path in ("/", "/vestahome", "/lovelace/default_view"):
         async with client.get(origin + path, allow_redirects=False) as response:
             assert response.status == 200
