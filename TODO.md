@@ -11,7 +11,20 @@ VestaboardMessageAlignment, including logical colors, preserved gaps, independen
 axes and top/left odd-center bias. Changed operations are undoable and reset the
 caret to bit one; blank/no-op operations do not add content history. Added pure
 all-six/edge/no-op/undo tests and extended existing desktop UI checks. Local/hosted
-verification pending. Command-bar functional parity is now an explicit direction;
+verification passed: delivery 7c15309 passed hosted run
+[38967342959](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38967342959),
+all five jobs, 195 HA tests, 7 HTTP/lifecycle checks, 48 Chromium/Firefox browser
+cases, 92 foundation/23 frontend tests on each Windows/Linux runner; zero failed
+or skipped required tests. Built package SHA-256
+`74614930226d3396055728eea0ae2d7f3ca8215600727bcc04f8955a9ab353f6`.
+With explicit owner permission, backed up and replaced exactly the five static
+demo files at www/vestahome-preview and verified every copied digest plus the
+public static page's source banner. Original five files remain recoverable at
+ignored artifacts/private-preview/backups/before-7c15309-71bea29c594e4a1e85e4ec1277f6accd.
+No other HA files/keys opened, integration installed or HA restart performed.
+New controls still need owner acceptance; earlier Windows checks apply to the old
+demo, not these additions. This passing checkpoint supersedes earlier pending
+execution entries below. Command-bar functional parity is now an explicit direction;
 Classic/default, step size/delay, preview transition and HA-owned schedules remain
 follow-ups. Multi-select/mobile control are not implemented or resumed by this pass.
 
@@ -282,23 +295,29 @@ Owner approves commit/push. No Windows HA/WSL/browser installation or live
 HA/key/board access. Never retrieve locally stored HA keys.
 
 Prioritized next steps:
-1. Desktop editor copy/transition/color controls and concrete owner feedback:
-   Windows review checks 1–5 passed for the initial demo. Verify/deploy the approved
-   five-file update after CI, then owner-check copy shortcuts, HTTP copy fallback,
-   single-bit palette and transition picker. No key/board needed.
+1. Owner-check deployed desktop editor: Windows review checks 1–5 passed for the
+   initial demo; the new update now includes copy shortcuts/HTTP copy fallback,
+   single-bit palette, graphical transition picker and six alignments. Hard-refresh
+   Firefox and confirm source 7c15309eb1cb. No key/board needed.
    iPhone/mobile control and testing are deferred until explicitly resumed.
-2. Saved HA library continuation: align stable identity/persistence contracts and
+2. Remaining desktop command-bar parity: review Classic/provider-default semantics,
+   step size/delay controls and local transition preview before implementation.
+   Current graphics are static ordering illustrations, not animation playback.
+   Use existing provider contracts and fake-only validation; no live access needed.
+3. Multi-bit selection: review desktop gestures, range copy/color/alignment and
+   undo grouping before implementation. No mobile scope or implicit send.
+4. Saved HA library continuation: align stable identity/persistence contracts and
    review the first save/load presentation before implementing durable storage.
    No browser-only pseudo-library or cross-application sync in this editor slice.
-3. Installed HA interface verification later: separate target/version/access and
+5. Installed HA interface verification later: separate target/version/access and
    restart approval. Current production setup requires a reachable physical board;
    no board-free config flow is implemented. Use only owner-supplied credentials
    for agent-led live access; never retrieve locally stored HA keys.
-4. Upstream closed-heartbeat defect remains a deployment gate: the current source
+6. Upstream closed-heartbeat defect remains a deployment gate: the current source
    re-review found no fix in latest 3.14.5 or the reviewed master snapshot. Revisit
    when a relevant upstream fix/compatible HA baseline exists, using the documented
    admission checks; test cleanup is not a production fix (isolated Linux only).
-5. Actual publication/readback verification (physical board and separate approval).
+7. Actual publication/readback verification (physical board and separate approval).
 
 Deferred: WebKit/additional browser infrastructure, public/HACS distribution,
 AI/search/OnAir migration and cross-application sync remain outside this pass.
