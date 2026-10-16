@@ -509,7 +509,7 @@ async def test_desktop_copy_fallback_snapshot_focus_and_round_trip(installation,
         )
         await page.keyboard.press("Escape")
         await expect(dialog).not_to_be_visible()
-        await expect(text).to_have_value("")
+        await expect(workspace.locator("[data-copy-text]")).to_have_value("")
         await expect(copy_preview).to_be_focused()
         await workspace.locator("[data-column]").select_option("0")
         await dispatch_paste(capture, content)
@@ -523,6 +523,54 @@ async def test_desktop_copy_fallback_snapshot_focus_and_round_trip(installation,
             await current_dialog.get_by_role("textbox", name="Board text").input_value()
         ).startswith("HELLO")
         await current_dialog.get_by_role("button", name="Close", exact=True).click()
+        assert await workspace.locator("[data-current]").inner_text() == observed
+        publish.assert_not_awaited()
+
+
+async def test_desktop_color_context_copy_event_and_transition_picker(installation, browser_page):
+    workspace = await open_workspace(installation, browser_page)
+    page, _ = browser_page
+    capture = workspace.locator("[data-input]")
+    cells = workspace.locator("[data-draft] .cell")
+    observed = await workspace.locator("[data-current]").inner_text()
+    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        await workspace.locator("[data-type]").click()
+        await page.keyboard.insert_text("HELLO")
+        copied = await capture.evaluate("""element=>{
+            const event=new ClipboardEvent('copy',{clipboardData:new DataTransfer(),dataType:'text/plain',data:'',bubbles:true,cancelable:true});
+            element.dispatchEvent(event);
+            return {prevented:event.defaultPrevented,text:event.clipboardData.getData('text/plain')};
+        }""")
+        assert copied["prevented"] and copied["text"].startswith("HELLO")
+        await workspace.locator("[data-column]").select_option(index=0)
+        await capture.focus()
+        await page.keyboard.press("Shift+F10")
+        palette = workspace.get_by_role("dialog", name="Bit color", exact=True)
+        await expect(palette).to_be_visible()
+        await palette.get_by_role("button", name="Red", exact=True).click()
+        await expect(cells.nth(0)).to_have_attribute("data-color", "Red")
+        await expect(capture).to_be_focused()
+        await page.keyboard.press("Control+z")
+        await expect(cells.nth(0)).to_have_text("H")
+        rect = await cells.nth(2).bounding_box()
+        await page.mouse.click(
+            rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2, button="right"
+        )
+        await expect(palette).to_be_visible()
+        await palette.get_by_role("button", name="Blue", exact=True).click()
+        await expect(cells.nth(2)).to_have_attribute("data-color", "Blue")
+        picker = workspace.locator(".transition-picker")
+        await picker.locator("summary").click()
+        await expect(picker.locator(".transition-options button")).to_have_count(6)
+        await expect(picker.locator(".transition-options .transition-graphic span")).to_have_count(
+            396
+        )
+        await picker.locator('[data-value="reverse-column"]').click()
+        await expect(picker.locator("summary")).to_contain_text("Drift")
+        await expect(workspace.locator("[data-strategy]")).to_have_value("reverse-column")
+        await picker.locator("summary").click()
+        await page.keyboard.press("Escape")
+        await expect(picker).not_to_have_attribute("open", "")
         assert await workspace.locator("[data-current]").inner_text() == observed
         publish.assert_not_awaited()
 

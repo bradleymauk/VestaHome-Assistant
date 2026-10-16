@@ -89,6 +89,24 @@ overflow/unsupported input still rejects atomically. Mobile control is deferred.
 
 Browser API reference: https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText
 
+With the Preview typing field focused, native Ctrl+C/Command+C exports the entire
+draft through the copy event's write-only data channel. Ctrl+V continues to paste
+at the caret atomically. This does not read the clipboard programmatically or add
+cut/range selection. The explicit Copy buttons retain their HTTP fallback.
+
+Desktop right-click selects the bit under the pointer and opens a color palette
+with the eight existing colors plus Blank. Shift+F10/the context-menu key opens
+it for the current caret; arrows/Home/End navigate choices. A choice changes only
+that bit, retains the caret and creates one undo step; choosing its existing value
+is a no-op. Escape/Cancel changes no content and returns focus to typing. It does
+not change Current or publish. Multi-select and mobile gestures are not included.
+
+The transition disclosure replaces the plain native selector with six themed
+choices, descriptions and static 6x11 illustrations matching Windows' ordering
+visuals. Keyboard Enter/Space opens it, Tab/arrows navigate, Enter selects, Escape
+closes and restores the trigger. Choice changes only the existing send strategy;
+it does not animate/publish or claim physical timing. No new strategy is admitted.
+
 ## Send and lifecycle
 
 Current/read health and delivery notices use atomic polite status regions. The

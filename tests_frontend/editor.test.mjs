@@ -1,9 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Draft, validateMessage, boardText, writeCopy } from '../custom_components/vestahome/frontend/editor.js';
+import { Draft, validateMessage, boardText, writeCopy, COLOR_VALUES, TRANSITIONS, transitionIntensity } from '../custom_components/vestahome/frontend/editor.js';
 
 const glyphs = Object.fromEntries([... ' ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'].map(c=>[c,c===' '?'Blank':c.toUpperCase()]));
 const values = new Set(['Blank', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ']);
+
+test('single-bit color painting is validated, undoable and does not advance or duplicate history', () => {
+  const draft=new Draft(glyphs);draft.select(25);draft.paint('Red');
+  assert.equal(draft.cells[25],'Red');assert.equal(draft.caret,25);
+  draft.paint('Red');assert.equal(draft.undoStack.length,1);
+  draft.history();assert.equal(draft.cells[25],'Blank');draft.history(true);assert.equal(draft.cells[25],'Red');
+  for(const value of COLOR_VALUES) {draft.paint(value);assert.equal(draft.cells[25],value);}
+  assert.throws(()=>draft.paint('Heart'));draft.caret=132;assert.throws(()=>draft.paint('Blue'));
+});
+
+test('transition descriptors and illustrations retain all six existing strategies', () => {
+  assert.deepEqual(TRANSITIONS.map(item=>item.value),['column','reverse-column','edges-to-center','row','diagonal','random']);
+  for(const choice of TRANSITIONS) {
+    assert.ok(choice.name&&choice.description);
+    for(let row=0;row<6;row++)for(let column=0;column<11;column++) {
+      const intensity=transitionIntensity(choice.value,row,column);assert.ok(intensity>=.15&&intensity<=1);
+    }
+  }
+  assert.ok(transitionIntensity('column',0,0)>transitionIntensity('column',0,10));
+  assert.equal(transitionIntensity('column',0,0),transitionIntensity('reverse-column',0,10));
+  assert.equal(transitionIntensity('edges-to-center',0,0),transitionIntensity('edges-to-center',0,10));
+  assert.throws(()=>transitionIntensity('unknown',0,0));
+});
 
 test('plain-text copy retains six rows, blanks and characters without native codes', () => {
   const cells=Array(132).fill('Blank'); cells[0]='A'; cells[1]='Red'; cells[131]='Degree';

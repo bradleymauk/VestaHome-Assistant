@@ -1,8 +1,8 @@
-import { Draft, ROWS, COLUMNS, CELL_COUNT, boardText, writeCopy } from './editor.js';
+import { Draft, ROWS, COLUMNS, CELL_COUNT, boardText, writeCopy, COLOR_VALUES, TRANSITIONS, transitionIntensity } from './editor.js';
 import { BoardSession } from './session.js';
 import { styles } from './styles.js';
 
-const COLORS = new Set(['Red','Orange','Yellow','Green','Blue','Violet','White','Black']);
+const COLORS = new Set(COLOR_VALUES.filter(value=>value!=='Blank'));
 const STATUS = { idle:'', sending:'Sending…', acknowledged:'Acknowledged · not proof of delivery', delivery_uncertain:'Delivery uncertain · refresh before deciding to send again', failed:'Send failed', cancelled_before_dispatch:'Cancelled before dispatch' };
 const READBACK = { pending:'Checking observed board…', matched:'Observed board matches', different:'Observed board differs from sent snapshot', failed:'Readback failed · last observed content retained', superseded:'Previous readback superseded', idle:'' };
 
@@ -134,6 +134,8 @@ class VestaHomeWorkspace extends VestaHomeView {
     // committed draft, but never retain a half-composed input session on return.
     this.composing=false;
     if (this.input) this.input.value='';
+    this.colorDialog?.close();
+    if(this.transitionPicker) this.transitionPicker.open=false;
     super.disconnectedCallback();
   }
   build() {
@@ -154,6 +156,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.copyPreview.textContent='Copy Preview';
     this.shadowRoot.querySelector('[data-type]').after(this.copyPreview);
     this.copyPreview.onclick = event => this.copyBoard([...this.draft.cells],'Preview',event.currentTarget);
+    this.buildTransitionPicker();
     this.shadowRoot.querySelector('[data-finish]').onchange = event => this.setAttribute('finish',event.target.value);
     this.picker = this.shadowRoot.querySelector('[data-picker]');
     this.updatePicker();
@@ -175,13 +178,15 @@ class VestaHomeWorkspace extends VestaHomeView {
     for (const [select,count] of [[this.row,ROWS],[this.column,COLUMNS]]) for(let i=0;i<count;i++) select.add(new Option(String(i+1),String(i)));
     const selectCell = () => this.edit(()=>this.draft.select(Number(this.row.value)*COLUMNS+Number(this.column.value)));
     this.row.onchange = selectCell; this.column.onchange = selectCell;
-    this.input.onclick = event => {
-      const rect = this.preview.getBoundingClientRect();
-      const pad = parseFloat(getComputedStyle(this.preview).paddingLeft);
-      const col = Math.max(0,Math.min(COLUMNS-1,Math.floor((event.clientX-rect.left-pad)/(rect.width-2*pad)*COLUMNS)));
-      const row = Math.max(0,Math.min(ROWS-1,Math.floor((event.clientY-rect.top-pad)/(rect.height-2*pad)*ROWS)));
-      this.edit(()=>this.draft.select(row*COLUMNS+col));
+    this.input.onclick = event => this.selectCellAt(event);
+    this.input.oncontextmenu = event => { event.preventDefault(); if(event.clientX||event.clientY) this.selectCellAt(event); this.openColors(event); };
+    this.input.oncopy = event => {
+      if(!event.clipboardData) { event.preventDefault(); this.copyBoard([...this.draft.cells],'Preview',this.copyPreview); return; }
+      event.preventDefault();
+      event.clipboardData.setData('text/plain',boardText([...this.draft.cells],this.capabilities.display));
+      this.copyNotice.textContent='Preview copied as plain text. Non-text tiles become spaces.';
     };
+    this.buildColorPicker();
     this.input.addEventListener('compositionstart', () => { this.composing=true; });
     this.input.addEventListener('compositionend', () => { this.composing=false; this.flushInput(); });
     this.input.oninput = event => { if (!this.composing && !event.isComposing) this.flushInput(); };
@@ -207,6 +212,83 @@ class VestaHomeWorkspace extends VestaHomeView {
     if (!this.picker) return;
     this.picker.replaceChildren(...this.capabilities.boards.map(board=>new Option(board.name,board.entry_id)));
   }
+  selectCellAt(event) {
+    const rect=this.preview.getBoundingClientRect(), pad=parseFloat(getComputedStyle(this.preview).paddingLeft);
+    const column=Math.max(0,Math.min(COLUMNS-1,Math.floor((event.clientX-rect.left-pad)/(rect.width-2*pad)*COLUMNS)));
+    const row=Math.max(0,Math.min(ROWS-1,Math.floor((event.clientY-rect.top-pad)/(rect.height-2*pad)*ROWS)));
+    this.edit(()=>this.draft.select(row*COLUMNS+column));
+  }
+  buildColorPicker() {
+    this.colorDialog=document.createElement('dialog');
+    this.colorDialog.className='color-picker'; this.colorDialog.setAttribute('aria-label','Bit color');
+    const heading=document.createElement('h2'); heading.textContent='Bit color'; this.colorDialog.append(heading);
+    const choices=document.createElement('div'); choices.className='color-choices';
+    for(const value of COLOR_VALUES) {
+      const button=document.createElement('button'); button.type='button'; button.setAttribute('aria-label',value);
+      const swatch=document.createElement('span'); swatch.className='cell color-swatch'; swatch.setAttribute('aria-hidden','true'); if(value!=='Blank') swatch.dataset.color=value;
+      const label=document.createElement('span'); label.textContent=value;
+      button.append(swatch,label); button.onclick=()=>{this.edit(()=>this.draft.paint(value));this.colorDialog.close();};
+      choices.append(button);
+    }
+    choices.onkeydown=event=>this.navigateChoices(event,choices,3);
+    this.colorDialog.append(choices);
+    const close=document.createElement('button'); close.textContent='Cancel'; close.onclick=()=>this.colorDialog.close(); this.colorDialog.append(close);
+    this.colorDialog.onclose=()=>{if(this.isConnected) this.input.focus();};
+    this.shadowRoot.append(this.colorDialog);
+  }
+  openColors(event) {
+    if(this.colorDialog.open) return;
+    this.colorDialog.showModal();
+    const bit=this.preview.children[Math.min(this.draft.caret,CELL_COUNT-1)].getBoundingClientRect();
+    const rect=this.colorDialog.getBoundingClientRect();
+    this.colorDialog.style.left=Math.max(12,Math.min(event?.clientX||bit.left,innerWidth-rect.width-12))+'px';
+    this.colorDialog.style.top=Math.max(12,Math.min(event?.clientY||bit.bottom,innerHeight-rect.height-12))+'px';
+    const value=this.draft.cells[this.draft.caret];
+    const index=Math.max(0,COLOR_VALUES.indexOf(value));
+    this.colorDialog.querySelectorAll('.color-choices button')[index].focus();
+  }
+  navigateChoices(event,container,columns=1) {
+    const buttons=[...container.querySelectorAll('button')], index=buttons.indexOf(this.shadowRoot.activeElement);
+    if(index<0) return;
+    const offsets={ArrowLeft:-1,ArrowRight:1,ArrowUp:-columns,ArrowDown:columns};
+    let next;
+    if(event.key in offsets) next=(index+offsets[event.key]+buttons.length)%buttons.length;
+    else if(event.key==='Home') next=0;
+    else if(event.key==='End') next=buttons.length-1;
+    else return;
+    event.preventDefault(); buttons[next].focus();
+  }
+  transitionContent(choice) {
+    const fragment=document.createDocumentFragment(), graphic=document.createElement('span');
+    graphic.className='transition-graphic'; graphic.setAttribute('aria-hidden','true');
+    for(let row=0;row<6;row++) for(let column=0;column<11;column++) {
+      const bit=document.createElement('span');bit.style.opacity=transitionIntensity(choice.value,row,column);graphic.append(bit);
+    }
+    const text=document.createElement('span'); text.className='transition-text';
+    const title=document.createElement('strong');title.textContent=choice.name;
+    const description=document.createElement('small');description.textContent=choice.description;
+    text.append(title,description); fragment.append(graphic,text);return fragment;
+  }
+  buildTransitionPicker() {
+    const original=this.shadowRoot.querySelector('[data-strategy]'), label=original.parentElement;
+    this.strategy=document.createElement('input');this.strategy.type='hidden';this.strategy.dataset.strategy='';this.strategy.value=TRANSITIONS[0].value;
+    this.transitionPicker=document.createElement('details');this.transitionPicker.className='transition-picker';
+    const summary=document.createElement('summary');summary.setAttribute('aria-label','Transition');summary.append(this.transitionContent(TRANSITIONS[0]));
+    const list=document.createElement('div');list.className='transition-options';list.setAttribute('role','group');list.setAttribute('aria-label','Transition choices');
+    for(const choice of TRANSITIONS) {
+      const button=document.createElement('button');button.type='button';button.dataset.value=choice.value;button.setAttribute('aria-pressed',String(choice.value===this.strategy.value));
+      button.append(this.transitionContent(choice));button.onclick=()=>{
+        this.strategy.value=choice.value;summary.replaceChildren(this.transitionContent(choice));
+        for(const option of list.children) option.setAttribute('aria-pressed',String(option===button));
+        this.transitionPicker.open=false;summary.focus();
+      };list.append(button);
+    }
+    list.onkeydown=event=>this.navigateChoices(event,list);
+    this.transitionPicker.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();this.transitionPicker.open=false;summary.focus();}};
+    this.transitionPicker.onfocusout=event=>{if(!this.transitionPicker.contains(event.relatedTarget))this.transitionPicker.open=false;};
+    this.transitionPicker.append(summary,list);label.replaceWith(this.transitionPicker);this.transitionPicker.after(this.strategy);
+    this.shadowRoot.addEventListener('pointerdown',event=>{if(!this.transitionPicker.contains(event.target))this.transitionPicker.open=false;});
+  }
   flushInput() { const value=this.input.value; this.input.value=''; if(value) this.edit(()=>this.draft.write(value)); }
   edit(operation) {
     try { operation(); this.error.textContent=''; } catch(error) { this.error.textContent=error.message; }
@@ -214,6 +296,7 @@ class VestaHomeWorkspace extends VestaHomeView {
   }
   key(event) {
     if (event.isComposing || this.composing) return;
+    if(event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')) { event.preventDefault(); this.openColors(); return; }
     const movement = {ArrowLeft:-1,ArrowRight:1,ArrowUp:-COLUMNS,ArrowDown:COLUMNS};
     if (event.key in movement) { event.preventDefault(); this.edit(()=>this.draft.move(movement[event.key])); }
     else if (event.key==='Backspace'||event.key==='Delete') { event.preventDefault(); this.edit(()=>this.draft.erase(event.key==='Backspace')); }

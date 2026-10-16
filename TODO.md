@@ -5,6 +5,21 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 desktop editor continuation (2026-10-16): owner explicitly resumed the
+graphical/described transition dropdown, Ctrl+C/V and right-click color controls.
+Added native copy-event draft export, the existing six strategies' themed static
+Windows-like illustrations/descriptions, and a single-bit color/Blank palette with
+keyboard access, cancel/focus return and undo. Mobile control and multi-select
+remain deferred/not implemented. No native protocol mapping or new dependency.
+The first copy CI run 38965838094 passed 44 existing cases but failed two new cases
+because role-based lookup excluded the closed modal. Changed only that assertion
+to inspect the cleared DOM field directly, retaining visibility/focus/no-send and
+clipboard isolation checks. Extended desktop tests now also cover copy-event
+payload, pointer/keyboard palette access and transition selection. Local 92
+foundation and 21 frontend tests pass; fresh hosted verification pending. Owner
+approved backing up/replacing only the five demo files after CI passes, no restart
+or other HA file/key access. Production/library storage is not part of this slice.
+
 HA-003 desktop copy slice (2026-10-16): added explicit Copy Preview and Copy
 Current to the workspace, plus Copy Current on the compact card. Secure-context
 clipboard writes are user-triggered; unavailable/denied writes expose selected
@@ -257,19 +272,23 @@ Owner approves commit/push. No Windows HA/WSL/browser installation or live
 HA/key/board access. Never retrieve locally stored HA keys.
 
 Prioritized next steps:
-1. Desktop copy controls and concrete owner feedback: Windows review checks 1–5
-   passed; implement explicit Copy Preview/Current and verify HTTP manual-copy
-   fallback. Hosted demo replacement needs separate approval. No key/board needed.
+1. Desktop editor copy/transition/color controls and concrete owner feedback:
+   Windows review checks 1–5 passed for the initial demo. Verify/deploy the approved
+   five-file update after CI, then owner-check copy shortcuts, HTTP copy fallback,
+   single-bit palette and transition picker. No key/board needed.
    iPhone/mobile control and testing are deferred until explicitly resumed.
-2. Installed HA interface verification later: separate target/version/access and
+2. Saved HA library continuation: align stable identity/persistence contracts and
+   review the first save/load presentation before implementing durable storage.
+   No browser-only pseudo-library or cross-application sync in this editor slice.
+3. Installed HA interface verification later: separate target/version/access and
    restart approval. Current production setup requires a reachable physical board;
    no board-free config flow is implemented. Use only owner-supplied credentials
    for agent-led live access; never retrieve locally stored HA keys.
-3. Upstream closed-heartbeat defect remains a deployment gate: the current source
+4. Upstream closed-heartbeat defect remains a deployment gate: the current source
    re-review found no fix in latest 3.14.5 or the reviewed master snapshot. Revisit
    when a relevant upstream fix/compatible HA baseline exists, using the documented
    admission checks; test cleanup is not a production fix (isolated Linux only).
-4. Actual publication/readback verification (physical board and separate approval).
+5. Actual publication/readback verification (physical board and separate approval).
 
 Deferred: WebKit/additional browser infrastructure, public/HACS distribution,
 AI/search/OnAir migration and cross-application sync remain outside this pass.

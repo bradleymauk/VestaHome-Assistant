@@ -30,5 +30,17 @@ export const styles = `
   dialog { max-width:560px; width:calc(100% - 48px); border:1px solid var(--divider-color); border-radius:12px; padding:20px; color:var(--primary-text-color); background:var(--card-background-color); }
   dialog::backdrop { background:rgb(0 0 0 / .6); }
   dialog textarea { width:100%; min-height:140px; margin:8px 0; font:16px/1.4 ui-monospace,monospace; color:var(--primary-text-color); background:var(--card-background-color); border:1px solid var(--divider-color); white-space:pre; }
+  .color-picker { position:fixed; margin:0; width:300px; } .color-picker h2 { margin-bottom:10px; }
+  .color-choices { display:grid; grid-template-columns:repeat(3,1fr);gap:4px; } .color-choices button { display:grid; gap:5px; padding:8px; color:var(--primary-text-color); }
+  .color-swatch { width:30px; height:30px; border:1px solid var(--divider-color); justify-self:center; }
+  .transition-picker { position:relative; flex:1; min-width:240px; max-width:480px; }
+  .transition-picker summary { display:flex; align-items:center; gap:12px; cursor:pointer; padding:10px; min-height:60px; border:1px solid var(--divider-color); border-radius:8px; background:var(--card-background-color); list-style:none; }
+  .transition-picker summary::after { content:'▾';margin-left:auto;color:var(--primary-color); } .transition-picker summary:focus-visible { outline:2px solid var(--primary-color);outline-offset:3px; }
+  .transition-options { position:absolute; bottom:100%; left:0; z-index:3; width:100%; max-height:360px; overflow:auto; padding:6px; border:1px solid var(--divider-color);border-radius:8px;background:var(--card-background-color);box-shadow:0 6px 24px rgb(0 0 0 / .35); }
+  .transition-options button { display:flex;width:100%;gap:12px;text-align:left;justify-content:start;color:var(--primary-text-color); }
+  .transition-options button[aria-pressed="true"] { outline:1px solid var(--primary-color);outline-offset:-2px; }
+  .transition-text { display:grid;gap:2px; } .transition-text small { color:var(--secondary-text-color);font-size:12px; }
+  .transition-graphic { display:grid;grid-template-columns:repeat(11,3px);gap:2px;padding:6px;border:1px solid var(--divider-color);border-radius:3px; flex:none; }
+  .transition-graphic span { width:3px;height:3px;background:var(--primary-text-color); }
   @media(max-width:500px) { main { padding:12px; } .panel,.card-shell { padding:12px; } .board { gap:1px; padding:6px; } header { padding:14px; } .tools { gap:6px; } }
 `;

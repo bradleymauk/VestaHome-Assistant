@@ -2,6 +2,29 @@
 export const ROWS = 6;
 export const COLUMNS = 22;
 export const CELL_COUNT = ROWS * COLUMNS;
+export const COLOR_VALUES = Object.freeze(['Red','Orange','Yellow','Green','Blue','Violet','White','Black','Blank']);
+export const TRANSITIONS = Object.freeze([
+  {value:'column',name:'Wave',description:'Smooth left-to-right, one step at a time.'},
+  {value:'reverse-column',name:'Drift',description:'Smooth right-to-left, one step at a time.'},
+  {value:'edges-to-center',name:'Curtain',description:'Smooth outside-in as columns meet at the center.'},
+  {value:'row',name:'Row',description:'Reveal the message one row step at a time.'},
+  {value:'diagonal',name:'Diagonal',description:'Reveal the message diagonally.'},
+  {value:'random',name:'Random',description:'Reveal bits in a randomized order.'},
+].map(item=>Object.freeze(item)));
+
+// Match Windows' static 6x11 ordering illustrations, not motor timing or frames.
+export function transitionIntensity(strategy,row,column) {
+  const fade=(position,length)=>.16+.84*(1-position/Math.max(1,length-1));
+  switch(strategy) {
+    case 'column': return fade(column,11);
+    case 'reverse-column': return fade(10-column,11);
+    case 'edges-to-center': return fade(Math.min(column,10-column),6);
+    case 'row': return fade(row,6);
+    case 'diagonal': return fade(row+column,16);
+    case 'random': return .18+.82*(((row*7+column*11+row*column*3)%17)/16);
+    default: throw new Error('Unknown transition.');
+  }
+}
 
 // Plain-text export preserves geometry; non-text tiles cannot round-trip as colors.
 export function boardText(cells, display) {
@@ -77,6 +100,11 @@ export class Draft {
     if (backward) this.caret = Math.max(0, this.caret - 1);
     if (this.caret < CELL_COUNT) this.cells[this.caret] = 'Blank';
     this.revision++;
+  }
+  paint(value) {
+    if(!COLOR_VALUES.includes(value) || this.caret>=CELL_COUNT) throw new Error('Select a valid bit and color.');
+    if(this.cells[this.caret]===value) return;
+    this.remember(); this.cells[this.caret]=value; this.revision++;
   }
   history(redo = false) {
     const from = redo ? this.redoStack : this.undoStack;

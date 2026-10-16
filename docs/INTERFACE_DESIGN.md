@@ -49,13 +49,13 @@ approval does not install frontend resources or authorize live-system tests.
 
 ## Requested editing follow-ups
 
-Owner feedback 2026-10-16 adds these explicit HA-003 follow-ups, not delivered
-typing-only features: desktop right-click color selection with an equivalent
-keyboard-accessible control; multi-bit selection for editing; and a
+Owner feedback 2026-10-16 explicitly resumes these HA-003 desktop editor changes:
+right-click color selection with an equivalent keyboard-accessible control and a
 transition picker with graphics and explanatory descriptions comparable to the
 Windows control, styled with HA themes rather than Windows shell resources.
-Review selection gestures, selection-wide edits and undo grouping before the
-multi-select/color implementation. Owner deferred iPhone/mobile control; touch
+This supersedes the earlier color-painting deferral only for single-bit desktop
+editing. Multi-bit selection remains a follow-up: review selection gestures,
+selection-wide edits and undo grouping before implementing it. Owner deferred iPhone/mobile control; touch
 gestures and mobile interaction review are not active implementation requirements.
 Keep transition descriptions distinct from claims about actual
 physical timing/order. TODO.md owns implementation priority/status.
