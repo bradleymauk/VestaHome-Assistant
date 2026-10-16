@@ -29,6 +29,7 @@ class BoardCoordinator(DataUpdateCoordinator[LogicalMessage]):
         self._read_lock = asyncio.Lock()
         self._read_task: asyncio.Task[LogicalMessage] | None = None
         self._generation = 0
+        self._refresh_generation = None
         self._publishing = False
         self._send_task = None
         self._verification_task = None
@@ -47,7 +48,9 @@ class BoardCoordinator(DataUpdateCoordinator[LogicalMessage]):
     @callback
     def async_update_listeners(self):
         """A cancelled or late read cannot notify detached presentation consumers."""
-        if not self._closing:
+        if not self._closing and (
+            self._refresh_generation is None or self._refresh_generation == self._generation
+        ):
             super().async_update_listeners()
 
     @property
@@ -93,6 +96,24 @@ class BoardCoordinator(DataUpdateCoordinator[LogicalMessage]):
                 raise ConfigEntryError("Local API response is invalid.") from None
             finally:
                 self._read_task = None
+
+    async def _async_refresh(self, **kwargs):
+        # HA 2026.10.1 treats CancelledError as a failed observation before its
+        # listener hook. Supersession is not a new observation: fence notifications
+        # above, then restore the prior health even when HA propagates cancellation.
+        generation = self._generation
+        health, failure = self.last_update_success, self.last_exception
+        self._refresh_generation = generation
+        try:
+            await super()._async_refresh(**kwargs)
+        finally:
+            if (
+                self._closing
+                or generation != self._generation
+                or asyncio.current_task().cancelling()
+            ):
+                self.last_update_success, self.last_exception = health, failure
+            self._refresh_generation = None
 
     def _require_current_read(self, generation):
         if self._closing or generation != self._generation or asyncio.current_task().cancelling():

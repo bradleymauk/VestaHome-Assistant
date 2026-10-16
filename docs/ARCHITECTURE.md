@@ -375,6 +375,11 @@ or Recorder content are exposed by these internal outcomes.
 New explicit refresh or send supersedes pending verification. Polls remain ordinary
 observations, not preview state. Late results are fenced by generation, closure
 and cancellation checks even if injected network work suppresses cancellation.
+HA's pinned refresh implementation marks cancellation as a failed read. The
+narrow `_async_refresh` wrapper restores prior read health/error for cancelled or
+obsolete work, while the notification hook fences that generation before HA can
+publish the transient failure. Genuine failures keep HA's ordinary error/reauth
+mapping. A superseded operation is not treated as a fresh connectivity observation.
 Cancellation while awaiting admission has a distinct before-dispatch outcome;
 cancellation after attempting POST retains delivery uncertainty and propagates.
 Shutdown closes admission and invalidates generations before cancelling/draining

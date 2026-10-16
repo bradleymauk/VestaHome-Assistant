@@ -16,6 +16,11 @@ POSTs, serialization, readback, preflight preservation and cleanup. Local gate
 passes 68 foundation tests; actual new isolated HA execution is pending. Owner
 approved commit/push and CI verification. No real HA/board/key/production-data
 access, dependency/shared-contract change, new Send service or Windows edit.
+Initial hosted run 38839144218 passed 127 HA tests but two late-error checks found
+HA 2026.10.1 marks CancelledError as read failure. Added a narrow pinned refresh
+wrapper and notification-generation fence to retain prior health/error only for
+cancelled/obsolete work. Genuine error mapping remains unchanged; no test or quality
+gate was weakened. Fresh hosted verification follows.
 
 HA-002 bounded-send slice (2026-10-15): explicit logical-message encoder and one-
 attempt POST backend implemented, including six strategies and strict preflight
