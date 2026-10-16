@@ -11,8 +11,11 @@ time and separate send/readback outcomes. No network request on get/subscribe.
 Streams have per-connection/entry budgets, ordered/deduplicated snapshots and
 unsubscribe/disconnect/unload cleanup; late callbacks/replaced runtimes cannot
 publish. Revoked administrator access terminates content. Synthetic actual-HA
-dispatch/lifecycle tests authored; local gate passes 68 foundation tests plus
-lint/format/source checks. Hosted HA execution pending. Owner authorizes
+dispatch/lifecycle tests pass: delivery e6d03ab passed hosted run
+[38891782809](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38891782809),
+all three jobs, 177 isolated HA tests and 68 foundation tests on each Windows/Linux
+runner, no failed/skipped required tests. Local lint/format/source checks pass.
+Owner authorizes
 reviewed commit/push and isolated HA CI. No live HA/key/board access. Frontend
 packaging and direct board typing remain the next HA-003 slice (offline + isolated
 HA tests, no live access); HA-001 disposable installation checks follow.
