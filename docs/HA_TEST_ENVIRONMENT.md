@@ -144,7 +144,8 @@ callback after HA rejects authentication can therefore rearm a timer after
 this without HA or sockets and disposes its own response. The invalid-auth wire
 test captures only its actual server response, requires it to be closed, verifies
 any heartbeat handle belongs to that exact response, then invokes its heartbeat
-disposer. No arbitrary loop handle/task is cancelled, no open-socket allowance is
+disposer after server shutdown and transport drain, when no late close frame can
+rearm it again. No arbitrary loop handle/task is cancelled, no open-socket allowance is
 added, and the strict remaining-timer gate remains enabled. The production
 integration does not patch aiohttp. This narrowly documented test cleanup does
 not certify unmodified upstream lifecycle behavior; baseline upgrade/fix review

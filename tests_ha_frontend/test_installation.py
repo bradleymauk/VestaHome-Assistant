@@ -17,7 +17,12 @@ from custom_components.vestahome.domain.message import LogicalMessage
 
 
 @pytest.fixture
-async def installation(hass, hass_storage, hass_access_token):
+def closed_auth_responses():
+    return []
+
+
+@pytest.fixture
+async def installation(hass, hass_storage, hass_access_token, closed_auth_responses):
     directory = Path(hass.config.config_dir).resolve()
     assert directory.is_relative_to(Path(__file__).parents[1] / "artifacts/ha-frontend-tests")
     hass_storage["onboarding"] = {"version": 4, "data": {"done": list(STEPS)}}
@@ -66,6 +71,15 @@ async def installation(hass, hass_storage, hass_access_token):
     await hass.http.stop()
     await server.wait_closed()
     assert not server.is_serving()
+    await hass.async_block_till_done()
+    # Dispose after all test transports have drained: a late close frame can
+    # otherwise rearm the upstream heartbeat again after test-body cleanup.
+    for response in closed_auth_responses:
+        assert response.closed
+        if timer := response._heartbeat_cb:
+            assert timer._callback.__self__ is response
+            assert timer._callback.__func__ is web.WebSocketResponse._send_heartbeat
+        response._cancel_heartbeat()
 
 
 async def test_frontend_navigation_and_all_shipped_modules(installation):
@@ -120,9 +134,9 @@ async def test_actual_authenticated_ws_panel_and_current(installation):
                 assert result["result"]["boards"][0]["entry_id"] == entry_id
 
 
-async def test_websocket_rejects_synthetic_invalid_token(hass, installation):
+async def test_websocket_rejects_synthetic_invalid_token(hass, installation, closed_auth_responses):
     client, origin, _, _ = installation
-    responses = []
+    responses = closed_auth_responses
     prepare = web.WebSocketResponse.prepare
 
     async def track_response(response, request):
@@ -156,10 +170,7 @@ async def test_websocket_rejects_synthetic_invalid_token(hass, installation):
     # after _set_closed already cancelled timers. This exact upstream behavior is
     # reproduced below; dispose only this closed test-owned response, not arbitrary
     # loop handles. This is not unmodified-baseline lifecycle certification.
-    if timer := response._heartbeat_cb:
-        assert timer._callback.__self__ is response
-        assert timer._callback.__func__ is web.WebSocketResponse._send_heartbeat
-    response._cancel_heartbeat()
+    # The installation owner disposes this after the server transports drain.
 
 
 async def test_pinned_upstream_late_data_can_rearm_closed_heartbeat():
