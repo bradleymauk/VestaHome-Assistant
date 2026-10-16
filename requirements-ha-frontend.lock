@@ -1,0 +1,3 @@
+# Optional disposable Linux HTTP/frontend checks only; not product requirements.
+home-assistant-frontend==20260930.3 \
+    --hash=sha256:700acb1eda07b03cf104e037310575c4626ed4ba56868a80f56851d661bf1c1e

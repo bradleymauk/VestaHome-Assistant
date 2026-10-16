@@ -78,6 +78,36 @@ an exception to this runner's network guard. Never retrieve locally stored or
 encrypted HA keys; live work needs separate authorization and an owner-supplied
 key for that task.
 
+## Separate disposable HTTP/frontend gate
+
+After the original socket-free gate passes, the optional reviewed asset install
+and separate gate run on the same disposable Linux runner:
+
+```sh
+python -B -W error tools/bootstrap_ha_frontend.py
+artifacts/ha-env/bin/python -B -W error tools/run_ha_frontend_tests.py
+```
+
+This separate process loads actual HA frontend dependencies and serves HA's
+installed assets plus VestaHome's package modules over real HTTP/WebSocket.
+Tests use a unique config directory beneath `artifacts/ha-frontend-tests`,
+memory-backed HA storage, generated synthetic-user authentication and fake board
+reads. Source-IP discovery is replaced with numeric loopback; there is no LAN
+probe, production configuration, real key or device access. No browser executable
+is installed or launched by this gate. Serving HTML/modules is not proof of JS
+execution, screen rendering, HACS installation, real IME or physical delivery.
+
+Its independent audit policy admits IPv4 TCP creation, binding only numeric
+127.0.0.1 port zero, and connections only to ports actually bound by a socket
+owned by this process. It rejects pre-existing loopback services (including HA),
+LAN/Internet/IPv6, hostname DNS, datagrams and Unix service connections. The
+asyncio Unix self-pipe remains allowed. This is regression-tested defense in
+depth for reviewed tests, not an OS sandbox. The original `run_ha_tests.py`
+deny-all-network policy is not changed. Shared result admission still rejects
+empty/skipped/expected-failure runs and file logging, with fatal warnings except
+the exact reviewed upstream exceptions. HA shutdown and fixture cleanup must
+release the server/tasks; no lingering-resource allowance is added.
+
 The runner verifies all installed versions before importing HA/pytest. Every test
 uses the harness's temporary config fixture and memory-backed storage; application
 file logging is blocked before creation (pytest's null-device sink is allowed).

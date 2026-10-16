@@ -5,6 +5,18 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-001 disposable HTTP/frontend environment slice (2026-10-16): reviewed the
+official baseline's exact frontend asset wheel and added optional hash-required
+Linux-only installation. Separate loopback-owned-port policy and HA HTTP tests
+exercise real frontend/dependency setup, served navigation/assets and authenticated
+WebSocket commands with synthetic auth/storage and fake board reads. Original
+socket-free runtime suite remains separate and unchanged in policy. Local and
+hosted verification pending; owner approves commit/push. No Windows HA/WSL/browser
+installation or live HA/key/board access. Next: dashboard resource configuration
+and actual browser rendering (isolated HA/browser only), then HA-003 mobile/IME,
+accessibility/theme/browser matrix. Live HA/physical board need separate permission;
+never retrieve locally stored HA keys.
+
 HA-001 registration validation slice (2026-10-16): added actual non-listening
 HA HTTP/static-handler and panel-registry checks for packaged modules, denied
 paths, frontend startup order, idempotence and administrator-only panel listing.

@@ -129,6 +129,14 @@ No live HA or board key is needed for that future isolated environment. Never
 retrieve a locally stored HA key; live testing requires separate authorization
 and a key explicitly supplied by the owner for that task.
 
+The separate disposable HTTP gate now has a reviewed optional asset installer
+and tests for actual HA frontend setup, HTML navigation, shipped module bytes/MIME,
+missing assets and real authenticated WebSocket panel/capability/Current commands.
+It uses synthetic auth and fake board reads; execution evidence is in TODO.md.
+This does not execute JavaScript in a browser or prove touchscreen/a11y behavior.
+See HA_TEST_ENVIRONMENT.md for the independent loopback-only policy. Dashboard
+resource configuration and browser rendering remain separate remaining checks.
+
 Sources verified 2026-10-16 (documentation only):
 
 - https://contributors.home-assistant.io/frontend/custom-ui/panel/

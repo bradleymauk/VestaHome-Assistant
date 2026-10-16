@@ -105,3 +105,9 @@ network/file-log isolation are documented in
 [HA test environment](docs/HA_TEST_ENVIRONMENT.md). The ordinary foundation gate
 still runs without HA. Installing dependencies requires public package-download
 access; the actual HA test process forbids external network/DNS/service access.
+
+An additional optional Linux-only HTTP/frontend gate installs one separately
+reviewed HA asset wheel after the socket-free suite. It serves disposable HA on
+owned ephemeral loopback ports, with synthetic auth/storage/board reads, never
+the owner's HA or locally stored keys. See HA_TEST_ENVIRONMENT.md for commands
+and the distinction between HTTP installation checks and browser-rendering proof.

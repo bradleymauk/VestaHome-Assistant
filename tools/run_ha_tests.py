@@ -68,15 +68,8 @@ def configure_upstream_warning_filter():
     )
 
 
-def main():
-    check_environment()
-    configure_upstream_warning_filter()
-    root = ROOT / "artifacts/ha-tests"
-    root.mkdir(parents=True, exist_ok=True)
-    temporary = Path(tempfile.mkdtemp(prefix="run-", dir=root))
-    # A private Unix socketpair is required by asyncio's event-loop self-pipe.
-    # No network socket, DNS, bind/connect or external Unix service is admitted.
-    sys.addaudithook(deny_network)
+def run_required_tests(configuration, tests, temporary):
+    """Share fatal-warning/no-skip/file-log admission, not a network exception."""
     original_handler = logging.FileHandler.__init__
 
     def guarded_handler(instance, filename, *arguments, **keywords):
@@ -100,13 +93,25 @@ def main():
         return pytest.main(
             [
                 "-c",
-                str(ROOT / "pytest-ha.ini"),
+                str(ROOT / configuration),
                 "--basetemp",
                 str(temporary),
-                str(ROOT / "tests_ha"),
+                str(ROOT / tests),
             ],
             plugins=[RequiredResults()],
         )
+
+
+def main():
+    check_environment()
+    configure_upstream_warning_filter()
+    root = ROOT / "artifacts/ha-tests"
+    root.mkdir(parents=True, exist_ok=True)
+    temporary = Path(tempfile.mkdtemp(prefix="run-", dir=root))
+    # A private Unix socketpair is required by asyncio's event-loop self-pipe.
+    # No network socket, DNS, bind/connect or external Unix service is admitted.
+    sys.addaudithook(deny_network)
+    return run_required_tests("pytest-ha.ini", "tests_ha", temporary)
 
 
 if __name__ == "__main__":

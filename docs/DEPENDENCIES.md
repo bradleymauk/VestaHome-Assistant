@@ -94,6 +94,29 @@ https://pypi.org/pypi/PyRIC/0.1.6.3/json
 
 ## Validation boundary
 
+### Optional disposable HA frontend assets (2026-10-16)
+
+The official HA 2026.10.1 frontend manifest selects
+`home-assistant-frontend==20260930.3`. Its public PyPI metadata declares
+Apache-2.0, no Python dependencies and no listed vulnerability records at review.
+`requirements-ha-frontend.lock` admits only the exact 110,733,872-byte pure-Python
+wheel, SHA-256 `700acb1eda07b03cf104e037310575c4626ed4ba56868a80f56851d661bf1c1e`.
+`ha-frontend-dependency.json` records provenance and review observations. The
+sdist is not admitted. This is test-only serving of upstream compiled assets,
+not copied implementation, npm installation, a comprehensive advisory audit,
+or approval to redistribute HA's bundled JS/third-party assets as product code.
+
+The optional installer requires the existing reviewed Linux environment, checks
+the base and supplementary review, and uses hash-required binary-only/no-deps
+installation with no user config/keyring or managed Python downloads. It does not
+install on Windows, touch a real HA install or start a server. The existing
+152-package graph and socket-free gate remain unchanged; CI executes them before
+this supplementary install. See HA_TEST_ENVIRONMENT.md for the separate HTTP gate.
+
+Sources:
+https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/components/frontend/manifest.json
+https://pypi.org/pypi/home-assistant-frontend/20260930.3/json
+
 ### Dependency-free frontend tooling (2026-10-16)
 
 Exact Node 24.19.0 is pinned in `.node-version` for JS syntax/built-in tests only.

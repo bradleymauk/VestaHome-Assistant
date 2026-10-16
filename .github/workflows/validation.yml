@@ -76,3 +76,7 @@ jobs:
         run: python -B -W error tools/bootstrap_ha.py
       - name: Run required isolated HA health checks
         run: artifacts/ha-env/bin/python -B -W error tools/run_ha_tests.py
+      - name: Install reviewed optional HA frontend assets
+        run: python -B -W error tools/bootstrap_ha_frontend.py
+      - name: Run separate disposable HA HTTP frontend checks
+        run: artifacts/ha-env/bin/python -B -W error tools/run_ha_frontend_tests.py

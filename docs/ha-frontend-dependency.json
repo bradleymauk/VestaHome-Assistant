@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "reviewedDate": "2026-10-16",
+  "homeassistantBaseline": "2026.10.1",
+  "name": "home-assistant-frontend",
+  "version": "20260930.3",
+  "licenseExpression": "Apache-2.0",
+  "requirements": [],
+  "vulnerabilities": [],
+  "metadataUrl": "https://pypi.org/pypi/home-assistant-frontend/20260930.3/json",
+  "upstreamManifest": "https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/components/frontend/manifest.json",
+  "artifact": {
+    "filename": "home_assistant_frontend-20260930.3-py3-none-any.whl",
+    "sha256": "700acb1eda07b03cf104e037310575c4626ed4ba56868a80f56851d661bf1c1e",
+    "size": 110733872,
+    "url": "https://files.pythonhosted.org/packages/18/52/878321f34f4cff19e771ea4460e4447eba2a270bd7171f4c1ac7b8260c89/home_assistant_frontend-20260930.3-py3-none-any.whl"
+  }
+}

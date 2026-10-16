@@ -1,0 +1,96 @@
+"""Actual HA frontend/dependencies and HTTP/WS, with synthetic auth/board I/O."""
+
+from pathlib import Path
+from unittest.mock import patch
+
+import aiohttp
+import pytest
+from homeassistant.components.onboarding.const import STEPS
+from homeassistant.setup import async_setup_component
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.vestahome.domain.message import LogicalMessage
+
+
+@pytest.fixture
+async def installation(hass, hass_storage, hass_access_token):
+    directory = Path(hass.config.config_dir).resolve()
+    assert directory.is_relative_to(Path(__file__).parents[1] / "artifacts/ha-frontend-tests")
+    hass_storage["onboarding"] = {"done": list(STEPS)}
+    config = {"http": {"server_host": "127.0.0.1", "server_port": 0, "ip_ban_enabled": False}}
+    # Source-IP discovery is unrelated to serving this disposable instance and
+    # must not probe an interface, gateway or the developer's network.
+    with patch("homeassistant.components.http.async_get_source_ip", return_value="127.0.0.1"):
+        assert await async_setup_component(hass, "frontend", config)
+    entry = MockConfigEntry(
+        domain="vestahome",
+        title="Synthetic room",
+        data={"origin": "http://synthetic.invalid:7000", "api_key": "synthetic-board-key"},
+        pref_disable_polling=True,
+    )
+    entry.add_to_hass(hass)
+    with patch(
+        "custom_components.vestahome.coordinator.async_verify_connection",
+        return_value=LogicalMessage.blank(),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    server = hass.http._server
+    assert server is not None and server.is_serving()
+    assert len(server.sockets) == 1
+    host, port = server.sockets[0].getsockname()
+    assert host == "127.0.0.1" and port > 0
+    async with aiohttp.ClientSession(trust_env=False) as client:
+        yield client, f"http://127.0.0.1:{port}", hass_access_token, entry.entry_id
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.http.stop()
+    assert not server.is_serving()
+
+
+async def test_frontend_navigation_and_all_shipped_modules(installation):
+    client, origin, _, _ = installation
+    for path in ("/", "/vestahome", "/lovelace/default_view"):
+        async with client.get(origin + path, allow_redirects=False) as response:
+            assert response.status == 200
+            assert "<html" in (await response.text()).lower()
+    root = Path(__file__).parents[1] / "custom_components/vestahome/frontend"
+    for asset in ("index.js", "editor.js", "session.js", "styles.js"):
+        async with client.get(f"{origin}/vestahome-static/{asset}") as response:
+            assert response.status == 200
+            assert "javascript" in response.headers["Content-Type"]
+            assert await response.read() == (root / asset).read_bytes()
+    async with client.get(f"{origin}/vestahome-static/missing.js") as response:
+        assert response.status == 404
+
+
+async def test_actual_authenticated_ws_panel_and_current(installation):
+    client, origin, token, entry_id = installation
+    async with client.ws_connect(origin + "/api/websocket") as websocket:
+        assert (await websocket.receive_json())["type"] == "auth_required"
+        await websocket.send_json({"type": "auth", "access_token": token})
+        assert (await websocket.receive_json())["type"] == "auth_ok"
+        for identifier, command in enumerate(
+            [
+                {"type": "get_panels"},
+                {"type": "vestahome/capabilities"},
+                {"type": "vestahome/current", "entry_id": entry_id},
+            ],
+            1,
+        ):
+            await websocket.send_json({"id": identifier, **command})
+            result = await websocket.receive_json()
+            assert result["id"] == identifier and result["success"]
+            assert "synthetic-board-key" not in str(result)
+            assert "synthetic.invalid" not in str(result)
+            if identifier == 1:
+                assert result["result"]["vestahome"]["require_admin"]
+            elif identifier == 2:
+                assert result["result"]["boards"][0]["entry_id"] == entry_id
+
+
+async def test_websocket_rejects_synthetic_invalid_token(installation):
+    client, origin, _, _ = installation
+    async with client.ws_connect(origin + "/api/websocket") as websocket:
+        assert (await websocket.receive_json())["type"] == "auth_required"
+        await websocket.send_json({"type": "auth", "access_token": "synthetic-invalid"})
+        assert (await websocket.receive_json())["type"] == "auth_invalid"
