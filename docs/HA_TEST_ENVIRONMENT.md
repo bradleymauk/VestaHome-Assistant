@@ -65,8 +65,6 @@ The pinned wheel was inspected after the next trace reached _async: every use of
 this deprecated API in that release is confined to these two modules. No other
 backoff/Python module is included by the filter.
 
-## Runtime test isolation
-
 ## Separate disposable browser gate
 
 After the unchanged socket-free and HTTP gates, tools/bootstrap_ha_browser.py
@@ -96,6 +94,8 @@ The first browser gate covers actual installed HA/workspace and dashboard custom
 elements, desktop/390px bounds, direct typing, undo/redo, explicit fake send with
 unchanged observed Current, and Compose navigation. This is Chromium automation,
 not native mobile keyboard/IME, screen-reader, multi-browser or hardware evidence.
+
+## Runtime test isolation
 
 Frontend registration tests use HA's actual HTTP application/router, CORS setup
 and panel registry without binding or starting a server. Synthetic requests

@@ -125,7 +125,7 @@ installation validation; remaining HA-003 input/a11y checks must precede release
 Disposable HTTP validation uses the reviewed optional HA frontend-assets wheel
 and separate loopback-only harness described below. The original runtime runner
 continues to forbid all socket binding; neither gate relaxes its policy.
-Actual browser execution still needs reviewed browser/driver pins and a bounded
+Actual browser execution uses separately reviewed browser/driver pins and a bounded
 isolated runner. No live HA or board key is needed for that work. Never
 retrieve a locally stored HA key; live testing requires separate authorization
 and a key explicitly supplied by the owner for that task.

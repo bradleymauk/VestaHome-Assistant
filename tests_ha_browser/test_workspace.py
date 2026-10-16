@@ -31,7 +31,7 @@ def allowed_url(url, origin, websocket=False):
 async def browser_page(installation, tmp_path, closed_auth_responses):
     _, origin, token, _ = installation
     report = check_browser_review()
-    failures, blocked = [], []
+    failures, blocked, command_errors = [], [], []
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(
             executable_path=str(ROOT / "artifacts/browser-bin" / report["browser"]["executable"]),
@@ -89,6 +89,30 @@ async def browser_page(installation, tmp_path, closed_auth_responses):
             page = await context.new_page()
             page.set_default_timeout(15_000)
             page.on("pageerror", lambda error: failures.append(str(error)))
+
+            def observe_socket(socket):
+                commands = {}
+
+                def sent(payload):
+                    message = json.loads(payload)
+                    if isinstance(message, dict) and "id" in message:
+                        commands[message["id"]] = message.get("type")
+
+                def received(payload):
+                    decoded = json.loads(payload)
+                    for message in decoded if isinstance(decoded, list) else [decoded]:
+                        if message.get("success") is False:
+                            command_errors.append(
+                                {
+                                    "type": commands.get(message.get("id")),
+                                    "code": message.get("error", {}).get("code"),
+                                }
+                            )
+
+                socket.on("framesent", sent)
+                socket.on("framereceived", received)
+
+            page.on("websocket", observe_socket)
             prepare = web.WebSocketResponse.prepare
 
             async def track_response(response, request):
@@ -109,7 +133,12 @@ async def browser_page(installation, tmp_path, closed_auth_responses):
             await context.close()
             await browser.close()
     assert not blocked, "Browser attempted a destination outside its disposable HA origin."
-    assert not failures, "Browser JavaScript errors: " + "; ".join(failures)
+    assert not failures, (
+        "Browser JavaScript errors: "
+        + "; ".join(failures)
+        + "; command codes: "
+        + json.dumps(command_errors)
+    )
 
 
 @pytest.mark.parametrize("width", [1280, 390])
@@ -189,6 +218,7 @@ async def test_real_dashboard_card_loads_and_compose_opens_workspace(installatio
     page, _ = browser_page
     await page.goto(origin + "/lovelace/board")
     card = page.locator("vestahome-board-card")
+    await expect(card).to_have_count(1)
     await expect(card.locator("[data-current] .cell")).to_have_count(132)
     await expect(card.locator("[data-name]")).to_have_text("Synthetic room")
     assert await card.locator("[data-input]").count() == 0

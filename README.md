@@ -20,7 +20,7 @@ No Send entity/service is installed. Frontend assets are package-owned and use
 HA's authenticated command channel; disposable installation validation remains
 required. See [frontend setup and validation](docs/FRONTEND.md). Observed
 current content remains distinct from acknowledgement and preview.
-No real network, credentials or HA installation is needed for tests.
+No live HA, physical device or real credentials are needed for tests.
 Frontend changes also require the exact Node `.node-version` and
 `python -B -W error tools/validate_frontend.py`; see FRONTEND.md. No npm install.
 Proposed desktop/mobile dashboard and workspace layouts are documented in
@@ -111,3 +111,8 @@ reviewed HA asset wheel after the socket-free suite. It serves disposable HA on
 owned ephemeral loopback ports, with synthetic auth/storage/board reads, never
 the owner's HA or locally stored keys. See HA_TEST_ENVIRONMENT.md for commands
 and the distinction between HTTP installation checks and browser-rendering proof.
+
+The optional browser gate additionally uses hash-reviewed Playwright/Chromium in
+a fresh Linux network namespace with only loopback enabled. It uses generated
+synthetic auth, an ephemeral profile and fake board I/O, never your live HA or
+locally stored keys. It installs nothing on the developer's Windows computer.
