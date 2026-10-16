@@ -18,8 +18,12 @@ temporary Deleted/recovery, five deletion undos and one-step-undoable Load, with
 no Library command/API or durable browser/HA storage. Installed HA UI does not
 mount the prototype. Reused the two-engine isolated browser fixture for a focused
 synthetic workflow; no new browser/toolchain dependency. Local 103 foundation and
-34 frontend tests plus source/contract/text gates pass; hosted verification is
-pending for the complete pass. No live HA/key/board access
+34 frontend tests plus source/contract/text gates pass. Implementation 8cf4ee0
+passed [hosted run 38979358115](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38979358115):
+all five jobs, 103 foundation and 34 frontend tests on each Windows/Linux lane,
+195 isolated HA tests, 7 HTTP/lifecycle checks and 54 Chromium/Firefox cases;
+zero failed/skipped required tests. Shared source 917250b also passed the parent's
+full Release/Debug CI run 38978283246. No live HA/key/board access
 or hosted-demo update; expanded preview now needs six static files and separate
 deployment approval. Next gates: owner prototype review, remaining lifecycle/
 catalog vectors, then measured transactional storage/HA command admission. Search,
