@@ -87,6 +87,15 @@ target generation fencing and task cancellation/drain. Neither imports HA or doe
 I/O. They are not wired into an entity, service or device send. The presentation
 owner must review event-loop execution/budgets when integrating this planner.
 
+The desktop frontend now independently consumes the shared logical activation and
+forward-flap recipes for local visual playback. `domain/presentation.py` supplies
+the canonical 64-name flap order derived through `forward_sequence`; it exposes
+no API numeric mapping. The browser planner admits one bounded 132-cell target,
+at most 132 activation groups/8448 bit changes, and uses a single cancellable
+timer with generation fencing. It does not execute the Python async player in a
+browser, run a server preview task, send commands or change observed Current.
+FRONTEND.md owns editor lifecycle, UI timing defaults and selection behavior.
+
 Authenticated animation-v1.json recipes are authored in VestaHome and consumed
 independently by both languages. They cover all six strategies, random activation
 invariants rather than exact random ordering, full reviewed flap order, finish

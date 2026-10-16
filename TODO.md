@@ -15,7 +15,11 @@ Added rectangular drag/Shift-click/Shift-arrows/Ctrl+A, group color/delete/type,
 selection-aware undo and logical-color rectangle copy/paste matching the Windows
 canonical clipboard document shape. Alignment remains whole-board. No new
 dependency, native-code exposure, mobile scope or live HA/API/key access. Local
-92 foundation/30 frontend tests pass; updated isolated browser verification pending.
+92 foundation/31 frontend tests pass. Implementation 297c400 passed all five jobs
+in hosted run 38970696701, including the expanded Chromium/Firefox cases. Final
+review refinements add top-left text paste over a selection, drag-button-loss
+cleanup, Preview-only redraws, centralized timing constants and extra browser
+detach/current-node assertions; fresh hosted verification pending for those.
 The prior row-removal commit 7166570 passed all five hosted jobs in run
 38969742289; no demo deployment yet. Owner review of newly hosted controls remains
 required after the combined package is validated and deployed.

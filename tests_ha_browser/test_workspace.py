@@ -646,6 +646,12 @@ async def test_desktop_rectangular_selection_color_copy_paste_and_history(
         await page.keyboard.type("a")
         for index in (0, 1, 22, 23):
             await expect(cells.nth(index)).to_have_text("A")
+        await capture.press("Control+a")
+        await dispatch_paste(capture, "HELLO")
+        await expect(cells.nth(0)).to_have_text("H")
+        await expect(cells.nth(4)).to_have_text("O")
+        await capture.press("Control+z")
+        await expect(cells.nth(0)).to_have_text("A")
         assert await workspace.locator("[data-current]").inner_text() == observed
         publish.assert_not_awaited()
 
@@ -671,9 +677,15 @@ async def test_desktop_transition_tuning_local_preview_cancel_and_explicit_send(
         await size.fill("2")
         await delay.fill("10000")
         draft = await workspace.evaluate("element=>element.draft.snapshot()")
+        await workspace.evaluate(
+            "element=>element.reviewCurrentBit=element.current.firstElementChild"
+        )
         await play.click()
         await expect(play).to_have_text("Stop preview")
         assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
+        assert await workspace.evaluate(
+            "element=>element.reviewCurrentBit===element.current.firstElementChild"
+        )
         assert await workspace.locator("[data-current]").inner_text() == observed
         await play.click()
         await expect(play).to_have_text("Preview transition")
@@ -682,6 +694,14 @@ async def test_desktop_transition_tuning_local_preview_cancel_and_explicit_send(
         await capture.press("Home")
         await expect(play).to_have_text("Preview transition")
         await expect(workspace.locator("[data-draft] .cell").first).to_have_text("H")
+        await play.click()
+        assert await workspace.evaluate("""element=>{
+            const parent=element.parentNode,next=element.nextSibling;
+            element.remove();const stopped=!element.player.active&&element.player.timer===undefined;
+            parent.insertBefore(element,next);return stopped;
+        }""")
+        await expect(workspace.locator("[data-send]")).to_be_enabled()
+        await expect(play).to_have_text("Preview transition")
         await picker.locator("summary").click()
         await picker.locator('[data-value="row"]').click()
         await expect(size).to_have_attribute("max", "6")

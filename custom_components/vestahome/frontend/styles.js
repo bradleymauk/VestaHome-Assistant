@@ -22,7 +22,7 @@ export const styles = `
   :host([finish="White"]) .board { background:#d4d3cb; } :host([finish="White"]) .cell { color:#222526; background:linear-gradient(#f7f6f0 49%,#ecebe5 49%); }
   .cell[data-color="Red"] { background:#d8292f!important; } .cell[data-color="Orange"] { background:#ee7722!important; } .cell[data-color="Yellow"] { background:#f9cb24!important; } .cell[data-color="Green"] { background:#258c4b!important; } .cell[data-color="Blue"] { background:#2267b2!important; } .cell[data-color="Violet"] { background:#794098!important; } .cell[data-color="White"] { background:#f5f3ec!important; } .cell[data-color="Black"] { background:#151617!important; }
   .active { box-shadow:inset 0 0 0 2px var(--primary-color,#03a9f4); }
-  .selected { outline:2px solid var(--primary-color,#03a9f4);outline-offset:-2px;filter:brightness(1.2); }
+  .selected { outline:2px solid var(--primary-color,#03a9f4);outline-offset:-2px; }
   .edit { position:relative; } .capture { position:absolute; inset:0; opacity:.01; width:100%; height:100%; resize:none; font-size:16px; cursor:text; }
   .edit:focus-within { outline:2px solid var(--primary-color,#03a9f4); outline-offset:3px; border-radius:6px; }
   .foot { margin-top:8px; } .actions { border-top:1px solid var(--divider-color); margin-top:16px; padding-top:16px; align-items:end; }

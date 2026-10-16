@@ -1,4 +1,4 @@
-import { Draft, ROWS, COLUMNS, CELL_COUNT, boardText, writeCopy, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionLimit, transitionOptions, previewTimeline, PreviewPlayer } from './editor.js';
+import { Draft, ROWS, COLUMNS, CELL_COUNT, boardText, writeCopy, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionLimit, transitionOptions, previewTimeline, PreviewPlayer, PREVIEW_GROUP_MS } from './editor.js';
 import { BoardSession } from './session.js';
 import { styles } from './styles.js';
 
@@ -178,7 +178,7 @@ class VestaHomeWorkspace extends VestaHomeView {
       event.preventDefault();this.input.focus();this.dragPointer=event.pointerId;this.input.setPointerCapture(event.pointerId);
       this.edit(()=>this.draft.select(this.cellAt(event),event.shiftKey));
     };
-    this.input.onpointermove = event => {if(this.dragPointer===event.pointerId)this.edit(()=>this.draft.select(this.cellAt(event),true));};
+    this.input.onpointermove = event => {if(this.dragPointer===event.pointerId){if(event.buttons&1)this.edit(()=>this.draft.select(this.cellAt(event),true));else this.dragPointer=null;}};
     const endDrag=()=>{this.dragPointer=null;};this.input.onpointerup=endDrag;this.input.onpointercancel=endDrag;this.input.onlostpointercapture=endDrag;
     this.input.oncontextmenu = event => { event.preventDefault(); if(event.clientX||event.clientY) {const index=this.cellAt(event);if(!this.draft.indices().includes(index))this.edit(()=>this.draft.select(index));} this.openColors(event); };
     this.input.oncopy = event => {
@@ -236,12 +236,12 @@ class VestaHomeWorkspace extends VestaHomeView {
       input.onpaste=event=>{if(!/^\d+$/.test(event.clipboardData.getData('text/plain')))event.preventDefault();};
       input.oninput=()=>{this.stopPreview();try{this.readTransition();this.error.textContent='';}catch(error){this.error.textContent=error.message;}this.update();};
     }
-    this.player=new PreviewPlayer(cells=>{this.previewCells=cells;this.update();},()=>{this.previewCells=null;this.update();});
+    this.player=new PreviewPlayer(cells=>{this.previewCells=cells;this.renderPreview();},()=>{this.previewCells=null;this.renderPreview();});
     this.playButton.onclick=()=>{
       if(this.player.active){this.stopPreview();this.update();return;}
       try {
         const options=this.readTransition(),source=this.session.state?this.session.state.current.bits.flat():Array(CELL_COUNT).fill('Blank');
-        const frames=previewTimeline(source,[...this.draft.cells],this.capabilities.preview_order,this.getAttribute('finish'),options.strategy||'',options.step_size||1,options.step_interval_ms||(options.strategy?75:0));
+        const frames=previewTimeline(source,[...this.draft.cells],this.capabilities.preview_order,this.getAttribute('finish'),options.strategy||'',options.step_size||1,options.step_interval_ms||(options.strategy?PREVIEW_GROUP_MS:0));
         this.error.textContent='';this.player.play(source,frames);
       } catch(error){this.error.textContent=error.message;}
     };
@@ -368,13 +368,17 @@ class VestaHomeWorkspace extends VestaHomeView {
   }
   update() {
     super.update();
+    this.renderPreview();
+    if(!this.send)return;
+    this.setDisabled(this.send,!this.session.canSend);
+    this.setDisabled(this.picker,this.loading||this.session.busy);
+  }
+  renderPreview() {
     if (!this.preview || !this.draft) return;
     renderBoard(this.preview,this.previewCells||this.draft.cells,this.capabilities.display,this.player?.active?-1:this.draft.caret,this.player?.active?[]:this.draft.indices());
     if(this.playButton)this.playButton.textContent=this.player?.active?'Stop preview':'Preview transition';
     const caret=Math.min(CELL_COUNT-1,this.draft.caret);
     setText(this.position,`Row ${Math.floor(caret/COLUMNS)+1}, column ${caret%COLUMNS+1}: ${this.draft.cells[caret]}. ${this.draft.indices().length>1?this.draft.indices().length+' selected. ':''}${this.draft.caret===CELL_COUNT?'End of board.':''}`);
-    this.setDisabled(this.send,!this.session.canSend);
-    this.setDisabled(this.picker,this.loading||this.session.busy);
   }
 }
 

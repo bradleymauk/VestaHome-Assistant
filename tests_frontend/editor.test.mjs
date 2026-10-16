@@ -80,6 +80,12 @@ test('logical rectangle copy/paste preserves colors, validates canonical documen
   assert.throws(()=>target.paste('{'.repeat(8193),values));
 });
 
+test('plain text over a rectangle starts at its top-left and remains atomic',()=>{
+  const draft=new Draft(glyphs);draft.select(0);draft.select(131,true);const before=draft.snapshot();
+  draft.paste('HELLO',values);assert.deepEqual(draft.cells.slice(0,5),[...'HELLO']);assert.equal(draft.caret,5);
+  draft.history();assert.deepEqual(draft.snapshot(),before);assert.throws(()=>draft.paste('A'.repeat(133),values));assert.deepEqual(draft.snapshot(),before);
+});
+
 test('all six alignments move occupied bounds without altering text, color or internal blanks', () => {
   for(const [axis,alignment,row,column] of [
     ['vertical','start',0,4],['vertical','center',2,4],['vertical','end',4,4],

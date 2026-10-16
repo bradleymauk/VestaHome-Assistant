@@ -2,6 +2,8 @@
 export const ROWS = 6;
 export const COLUMNS = 22;
 export const CELL_COUNT = ROWS * COLUMNS;
+export const PREVIEW_FLAP_MS = 18;
+export const PREVIEW_GROUP_MS = 75;
 export const COLOR_VALUES = Object.freeze(['Red','Orange','Yellow','Green','Blue','Violet','White','Black','Blank']);
 export const TRANSITIONS = Object.freeze([
   {value:'',name:'Classic',description:'Use the board default. No transition overrides.'},
@@ -76,7 +78,7 @@ export function transitionGroups(strategy,size=1,random=Math.random) {
 // Python planner metadata; 18 ms is visual simulation, never motor measurement.
 export function previewTimeline(source,target,order,finish,strategy,size,delay,random=Math.random) {
   transitionOptions(strategy,size,delay);
-  if(source.length!==CELL_COUNT||target.length!==CELL_COUNT||order.length!==64||new Set(order).size!==64||!['Black','White'].includes(finish)) throw new Error('Invalid preview metadata.');
+  if(!Array.isArray(source)||!Array.isArray(target)||!Array.isArray(order)||source.length!==CELL_COUNT||target.length!==CELL_COUNT||order.length!==64||new Set(order).size!==64||!['Black','White'].includes(finish)) throw new Error('Invalid preview metadata.');
   const aliases={Blank:finish,Filled:finish==='Black'?'White':'Black',Heart:'Degree'};
   const position=value=>order.indexOf(aliases[value]||value);
   if([...source,...target].some(value=>position(value)<0)) throw new Error('Invalid preview bit.');
@@ -87,7 +89,7 @@ export function previewTimeline(source,target,order,finish,strategy,size,delay,r
       const start=position(source[index]),end=position(target[index]);
       const count=(end-start+order.length)%order.length||1;
       for(let step=1;step<=count;step++) {
-        const at=groupIndex*delay+step*18;
+        const at=groupIndex*delay+step*PREVIEW_FLAP_MS;
         if(!events.has(at)) events.set(at,[]);
         events.get(at).push([index,step===count?target[index]:order[(start+step)%order.length]]);
       }
@@ -187,7 +189,7 @@ export class Draft {
       this.fill(this.glyphs[text]);return;
     }
     const next = [...this.cells];
-    let position = this.caret;
+    let position = this.indices().length>1?this.indices()[0]:this.caret;
     let wrapped = false;
     for (const char of text.replaceAll('\r\n', '\n').replaceAll('\r', '\n').replaceAll('\t', ' ')) {
       if (char === '\n') {

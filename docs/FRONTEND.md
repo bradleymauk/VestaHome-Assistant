@@ -103,8 +103,9 @@ Desktop drag, Shift-click and Shift-arrows extend a rectangular selection. Ctrl+
 selects all 132 bits; Escape collapses to the active bit. Pointer capture owns a
 drag until release/cancellation; detach clears the active drag. Color, Delete and
 single-character typing fill the selection in one undo step. Undo/redo restore
-the previous content, anchor and caret. Multi-character text retains atomic typing
-rules; alignment still moves the entire board, not just the selected rectangle.
+the previous content, anchor and caret. Multi-character text starts at selection
+top-left and retains atomic typing rules; alignment still moves the entire board,
+not just the selected rectangle.
 
 Rectangle copy uses the existing Windows `version/rows/columns/bits` JSON shape
 with logical names, never native codes. Paste validates geometry, exact vocabulary,
