@@ -1,12 +1,9 @@
 """Actual HA command dispatch using memory-backed connections, never a server."""
 
 import asyncio
-import json
-from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pytest
-from homeassistant.components.websocket_api.connection import ActiveConnection
 from homeassistant.config_entries import ConfigEntryState
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -14,23 +11,12 @@ from custom_components.vestahome import async_setup
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.errors import DeliveryUncertain, InvalidAuth
 from custom_components.vestahome.websocket import SEND_COMMAND
+from tests_ha.ws_helpers import connection
 
 VERIFY = "custom_components.vestahome.coordinator.async_verify_connection"
 SEND = "custom_components.vestahome.coordinator.async_publish_message"
 BLANK = LogicalMessage.blank()
 TARGET = LogicalMessage(tuple(("A",) * 22 for _ in range(6)))
-
-
-class Responses(list):
-    """Event-gated replies also wait for HA background command responders."""
-
-    def __init__(self):
-        super().__init__()
-        self.received = asyncio.Event()
-
-    def append(self, value):
-        super().append(value)
-        self.received.set()
 
 
 @pytest.fixture
@@ -46,17 +32,6 @@ async def loaded(hass):
     yield entry
     if entry.state is ConfigEntryState.LOADED:
         await hass.config_entries.async_unload(entry.entry_id)
-
-
-def connection(hass, *, admin=True):
-    responses = Responses()
-
-    def receive(data):
-        responses.append(json.loads(data) if isinstance(data, (str, bytes)) else data)
-
-    user = SimpleNamespace(is_admin=admin, name="Synthetic user", id="synthetic-user")
-    client = ActiveConnection(Mock(), hass, receive, user, None, None)
-    return client, responses
 
 
 def request(entry, **changes):

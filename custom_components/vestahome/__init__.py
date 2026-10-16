@@ -5,9 +5,11 @@ async def async_setup(hass, config):
     """Register commands once; no entry content or credentials are captured."""
     from homeassistant.components import websocket_api
 
-    from .websocket import websocket_send
+    from .websocket import websocket_get, websocket_send, websocket_subscribe
 
     websocket_api.async_register_command(hass, websocket_send)
+    websocket_api.async_register_command(hass, websocket_get)
+    websocket_api.async_register_command(hass, websocket_subscribe)
     return True
 
 

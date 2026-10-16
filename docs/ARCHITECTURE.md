@@ -398,7 +398,8 @@ real system test or new dependency is introduced. The coordinator's HA private
 timer/listener hooks remain pinned to the reviewed 2026.10.1 source; interval
 rescheduling is suppressed during sends and restored only for actual listeners.
 An authenticated send command now uses this operation owner as described below.
-Read frontend commands, visualizer and composer remain HA-003 follow-up work.
+Authenticated cached Current/status commands now use the same observation owner.
+Visualizer and composer remain HA-003 follow-up work.
 
 ## HA-003 authenticated send boundary
 
@@ -430,8 +431,38 @@ Content passes through HA's authenticated WebSocket machinery. It is not written
 to ordinary entity state/Recorder or service events by this integration. This is
 not a guarantee against HA debug/frame logging, browser tools, automation clients
 or host-level capture. Avoid recording raw commands and protect administrator
-access. Future current-board reads/subscriptions need their own authorization,
-bounded payload, unsubscribe and late-update tests before frontend implementation.
+access. Current-board reads/subscriptions use the additional lifecycle below.
+
+### Cached Current/status and subscriptions
+
+Admin-only `vestahome/current` returns a cached complete portable logical message,
+read-success/stale flags, last successful observed-read UTC time, publish status
+and readback status. `vestahome/subscribe` acknowledges before its initial cached
+snapshot, then emits changes with increasing per-subscription sequence numbers.
+Both require an explicit loaded VestaHome entry; neither admission requests a
+device read or exposes keys, origins, exception text, draft or native codes.
+The timestamp describes an accepted complete read, not a heartbeat, POST or
+mechanical-display receipt. Read failure preserves the timestamp and last-good
+Current while marking it stale. Acknowledgement never substitutes draft content.
+
+Presentation listeners share normal coordinator polling ownership (including HA's
+disable-polling preference). They receive reads only after cancellation/health
+fences settle, plus send/readback status changes even when Current is unchanged.
+Duplicate identical snapshots are suppressed. Callbacks are synchronous; no
+per-listener task, unbounded local queue or new polling loop is created. Fixed
+132-cell geometry/vocabulary bound each snapshot; application limits are 16 board
+subscriptions per connection and 64 per entry across connections, not firmware
+limits. HA still owns transport buffering/backpressure.
+
+Native HA `unsubscribe_events` or connection close removes both callback and
+polling ownership idempotently. Entry shutdown closes/detaches streams before
+draining network tasks and sends a terminal content-free unavailable event.
+Old callbacks are inert after removal; replacement coordinators cannot reuse an
+old stream. Clients must explicitly subscribe again after reload/reconnect.
+Each update rechecks entry/runtime identity and administrator status; revocation
+terminates the stream without further content. No automatic resend or reconnect
+replay of Send is introduced. These custom responses/events are not HA entity
+state or service-bus events; the existing debug/browser/host-capture caveat applies.
 
 Sources checked 2026-10-16 (documentation only):
 
@@ -439,6 +470,8 @@ Sources checked 2026-10-16 (documentation only):
 - https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/components/websocket_api/decorators.py
 - https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/components/websocket_api/connection.py
 - https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/components/websocket_api/__init__.py
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/components/websocket_api/commands.py
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/helpers/update_coordinator.py
 
 ## HA-002 validated connection editing and reauthentication
 

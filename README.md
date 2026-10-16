@@ -12,7 +12,10 @@ visualization, composition and send controls are not yet implemented. An explici
 logical-message send backend now validates/encodes and makes one bounded POST;
 it is now owned by the coordinator's serialized read/send gate, cancellation and
 one-time delayed readback. An admin-only authenticated `vestahome/send` command
-now exposes an explicit logical-message send; no frontend or Send entity/service
+now exposes an explicit logical-message send. Admin-only cached Current/status
+reads and lifecycle-owned subscriptions provide the frontend data boundary;
+they do not expose keys/origins or add message attributes to entity state.
+No frontend or Send entity/service
 is installed. Observed
 current content remains distinct from acknowledgement and preview.
 No real network, credentials or HA installation is needed for tests.

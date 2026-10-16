@@ -5,6 +5,18 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 Current/status boundary (2026-10-16): admin-only cached reads/subscriptions
+implemented with complete logical Current, stale/read health, successful-read UTC
+time and separate send/readback outcomes. No network request on get/subscribe.
+Streams have per-connection/entry budgets, ordered/deduplicated snapshots and
+unsubscribe/disconnect/unload cleanup; late callbacks/replaced runtimes cannot
+publish. Revoked administrator access terminates content. Synthetic actual-HA
+dispatch/lifecycle tests authored; local gate passes 68 foundation tests plus
+lint/format/source checks. Hosted HA execution pending. Owner authorizes
+reviewed commit/push and isolated HA CI. No live HA/key/board access. Frontend
+packaging and direct board typing remain the next HA-003 slice (offline + isolated
+HA tests, no live access); HA-001 disposable installation checks follow.
+
 HA-003 send boundary delivered: 1e7f435 passed hosted run
 [38890031602](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38890031602):
 all three jobs, 68 foundation tests on each Windows/Linux runner and 153 isolated

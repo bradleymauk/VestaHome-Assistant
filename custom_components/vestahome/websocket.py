@@ -1,18 +1,151 @@
 """Authenticated explicit sends without service events or recorded message state."""
 
 import asyncio
+import json
 
 import probatio
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import callback
 
 from .const import DOMAIN
 from .domain.message import LogicalMessage, MessageFormatError
 from .errors import LocalApiError
 
 SEND_COMMAND = f"{DOMAIN}/send"
+GET_COMMAND = f"{DOMAIN}/current"
+SUBSCRIBE_COMMAND = f"{DOMAIN}/subscribe"
+MAX_CONNECTION_SUBSCRIPTIONS = 16
 _OPTIONS = ("strategy", "step_interval_ms", "step_size")
 _FIELDS = {"id", "type", "entry_id", "message", *_OPTIONS}
+
+
+def _loaded_board(hass, entry_id):
+    if type(entry_id) is not str or not 1 <= len(entry_id) <= 128:
+        return None
+    entry = hass.config_entries.async_get_entry(entry_id)
+    coordinator = getattr(entry, "runtime_data", None)
+    if (
+        entry is None
+        or entry.domain != DOMAIN
+        or entry.state is not ConfigEntryState.LOADED
+        or coordinator is None
+        or coordinator.closed
+    ):
+        return None
+    return entry, coordinator
+
+
+def _snapshot(coordinator):
+    """An explicit allowlist: no credential, origin, exception or draft fields."""
+    return {
+        "current": json.loads(coordinator.data.to_json()),
+        "read_success": coordinator.last_update_success,
+        "stale": not coordinator.last_update_success,
+        "last_observed_at": (
+            coordinator.last_observed_at.isoformat() if coordinator.last_observed_at else None
+        ),
+        "publish_status": str(coordinator.publish_status),
+        "readback_status": str(coordinator.readback_status),
+    }
+
+
+def _request_board(hass, connection, msg):
+    board = _loaded_board(hass, msg.get("entry_id"))
+    if board is None:
+        connection.send_error(msg["id"], "board_unavailable", "The selected board is not loaded.")
+    return board
+
+
+@websocket_api.websocket_command(
+    {probatio.Required("type"): GET_COMMAND, probatio.Optional("entry_id"): object}
+)
+@websocket_api.require_admin
+@callback
+def websocket_get(hass, connection, msg):
+    """Return cached observed content only; this command never requests a read."""
+    if (board := _request_board(hass, connection, msg)) is not None:
+        connection.send_result(msg["id"], _snapshot(board[1]))
+
+
+class BoardSubscription:
+    """One connection/entry-owned stream with idempotent synchronous cleanup."""
+
+    def __init__(self, hass, connection, message_id, entry, coordinator):
+        self.hass = hass
+        self.connection = connection
+        self.message_id = message_id
+        self.entry = entry
+        self.coordinator = coordinator
+        self.active = True
+        self.sequence = 0
+        self.previous = None
+        self.remove = coordinator.async_add_presentation_listener(self.update, self.close)
+
+    @callback
+    def __call__(self):
+        if not self.active:
+            return
+        self.active = False
+        self.remove()
+        # HA iterates this registry during disconnect and clears it afterward.
+        # Only unsolicited terminal closure below may remove its own registry key.
+        self.previous = None
+
+    @callback
+    def close(self):
+        if not self.active:
+            return
+        self()
+        self.connection.subscriptions.pop(self.message_id, None)
+        self.connection.send_event(self.message_id, {"closed": True, "code": "board_unavailable"})
+
+    @callback
+    def update(self):
+        if not self.active:
+            return
+        user = self.connection.user
+        if user is None or not user.is_admin:
+            self()
+            self.connection.subscriptions.pop(self.message_id, None)
+            self.connection.send_event(self.message_id, {"closed": True, "code": "unauthorized"})
+            return
+        current = _loaded_board(self.hass, self.entry.entry_id)
+        if current is None or current[0] is not self.entry or current[1] is not self.coordinator:
+            self.close()
+            return
+        state = _snapshot(self.coordinator)
+        if state == self.previous:
+            return
+        self.previous = state
+        self.sequence += 1
+        self.connection.send_event(self.message_id, {"sequence": self.sequence, "state": state})
+
+
+@websocket_api.websocket_command(
+    {probatio.Required("type"): SUBSCRIBE_COMMAND, probatio.Optional("entry_id"): object}
+)
+@websocket_api.require_admin
+@callback
+def websocket_subscribe(hass, connection, msg):
+    """Acknowledge before the first cached snapshot; no device request on admission."""
+    board = _request_board(hass, connection, msg)
+    if board is None:
+        return
+    if (
+        sum(isinstance(value, BoardSubscription) for value in connection.subscriptions.values())
+        >= MAX_CONNECTION_SUBSCRIPTIONS
+    ):
+        connection.send_error(msg["id"], "subscription_limit", "Too many board subscriptions.")
+        return
+    try:
+        subscription = BoardSubscription(hass, connection, msg["id"], *board)
+    except LocalApiError:
+        connection.send_error(msg["id"], "subscription_limit", "Too many board subscriptions.")
+        return
+    connection.subscriptions[msg["id"]] = subscription
+    connection.send_result(msg["id"])
+    subscription.update()
 
 
 @websocket_api.websocket_command(
@@ -40,17 +173,10 @@ async def websocket_send(hass, connection, msg):
     except MessageFormatError:
         connection.send_error(msg["id"], "invalid_message", "A complete logical board is required.")
         return
-    entry = hass.config_entries.async_get_entry(entry_id)
-    coordinator = getattr(entry, "runtime_data", None)
-    if (
-        entry is None
-        or entry.domain != DOMAIN
-        or entry.state is not ConfigEntryState.LOADED
-        or coordinator is None
-        or coordinator.closed
-    ):
-        connection.send_error(msg["id"], "board_unavailable", "The selected board is not loaded.")
+    board = _request_board(hass, connection, msg)
+    if board is None:
         return
+    entry, coordinator = board
     options = {key: msg[key] for key in _OPTIONS if key in msg}
     try:
         await coordinator.async_publish(message, **options)

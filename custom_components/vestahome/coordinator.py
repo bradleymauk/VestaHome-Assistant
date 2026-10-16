@@ -8,6 +8,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.dt import utcnow
 
 from ._protocol import encode_message
 from .connection import async_publish_message, async_verify_connection
@@ -36,6 +37,8 @@ class BoardCoordinator(DataUpdateCoordinator[LogicalMessage]):
         self._verification_tasks = set()
         self._publish_status = PublishStatus.IDLE
         self._readback_status = ReadbackStatus.IDLE
+        self.last_observed_at = None
+        self._presentation_listeners = {}
         super().__init__(
             hass,
             _LOGGER,
@@ -67,6 +70,44 @@ class BoardCoordinator(DataUpdateCoordinator[LogicalMessage]):
         return self._readback_status
 
     @callback
+    def async_add_presentation_listener(self, update, close):
+        """Own a presentation subscription and its polling/unload cleanup."""
+        if self._closing or len(self._presentation_listeners) >= 64:
+            raise OperationBusy()
+        # Keep HA's normal polling ownership without emitting its intermediate
+        # read callbacks before health/timestamp restoration has completed.
+        remove_polling = self.async_add_listener(lambda: None, context="websocket")
+        token = object()
+        self._presentation_listeners[token] = (update, close)
+
+        @callback
+        def remove():
+            if self._presentation_listeners.pop(token, None) is not None:
+                remove_polling()
+
+        return remove
+
+    @callback
+    def _notify_presentation(self):
+        if self._closing:
+            return
+        for update, close in list(self._presentation_listeners.values()):
+            try:
+                update()
+            except Exception:
+                _LOGGER.error("Board presentation update failed.")
+                self._close_presentation(close)
+
+    @staticmethod
+    @callback
+    def _close_presentation(close):
+        try:
+            close()
+        except Exception:
+            # A disconnected consumer must never interrupt network/task drain.
+            _LOGGER.error("Board presentation close failed.")
+
+    @callback
     def _schedule_refresh(self):
         # HA's refresh finally may reschedule after a cancelled read. Once closing,
         # neither that path nor a late listener may install another timer.
@@ -85,6 +126,7 @@ class BoardCoordinator(DataUpdateCoordinator[LogicalMessage]):
             try:
                 result = await self._read_task
                 self._require_current_read(generation)
+                self.last_observed_at = utcnow()
                 return result
             except LocalApiError as error:
                 # Stale failures must not change availability or launch reauth.
@@ -113,6 +155,8 @@ class BoardCoordinator(DataUpdateCoordinator[LogicalMessage]):
                 or asyncio.current_task().cancelling()
             ):
                 self.last_update_success, self.last_exception = health, failure
+            else:
+                self._notify_presentation()
             self._refresh_generation = None
 
     def _require_current_read(self, generation):
@@ -125,6 +169,7 @@ class BoardCoordinator(DataUpdateCoordinator[LogicalMessage]):
             self._readback_status = ReadbackStatus.SUPERSEDED
             self._verification_task = None
             task.cancel()
+            self._notify_presentation()
 
     async def async_request_refresh(self):
         """Explicit user refresh supersedes pending verification, not a POST."""
@@ -149,6 +194,7 @@ class BoardCoordinator(DataUpdateCoordinator[LogicalMessage]):
         self._publishing = True
         self._publish_status = PublishStatus.SENDING
         self._readback_status = ReadbackStatus.IDLE
+        self._notify_presentation()
         if self._read_task is not None:
             self._read_task.cancel()
         dispatched = False
@@ -196,6 +242,7 @@ class BoardCoordinator(DataUpdateCoordinator[LogicalMessage]):
             self._send_task = None
             self._publishing = False
             self._schedule_refresh()
+            self._notify_presentation()
 
     async def _wait_for_readback(self):
         await asyncio.sleep(READBACK_DELAY_SECONDS)
@@ -226,10 +273,14 @@ class BoardCoordinator(DataUpdateCoordinator[LogicalMessage]):
         finally:
             if self._verification_task is asyncio.current_task():
                 self._verification_task = None
+            if generation == self._generation:
+                self._notify_presentation()
 
     async def async_shutdown(self):
         """Close admission, fence late results and drain reads, sends and readback."""
         self._closing = True
+        for _, close in list(self._presentation_listeners.values()):
+            self._close_presentation(close)
         self._generation += 1
         self._invalidate_readback()
         await super().async_shutdown()
