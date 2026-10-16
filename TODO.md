@@ -5,6 +5,32 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 desktop copy slice (2026-10-16): added explicit Copy Preview and Copy
+Current to the workspace, plus Copy Current on the compact card. Secure-context
+clipboard writes are user-triggered; unavailable/denied writes expose selected
+read-only text in a keyboard modal without clipboard reads or false success.
+Non-text tiles export as spaces, with all six 22-character rows preserved.
+Corrected automatic-wrap/newline double advance so full-board exported text can
+paste back atomically. Local pinned lint/source, 92 foundation and 19 frontend
+tests pass. Added focused desktop modal/snapshot/selection/focus/round-trip/no-send
+checks in the existing two-engine harness; hosted execution pending. No new browser
+infrastructure, mobile scope, live HA access or hosted-demo replacement. Saved HA
+library continuation remains next after this pass; shared identity/persistence
+contract alignment precedes storage implementation, not browser-local saving.
+
+HA-003 owner review (2026-10-16): Windows static demo editing, external paste,
+undo/redo, layout/finish/card navigation and draft protection checks 1–5 passed
+according to owner; native iPhone check 6 deferred. The reported clipboard issue
+was copying board contents, not paste; explicit Copy Preview/Current is the
+current implementation pass. Editing follow-ups requested: right-click color
+with keyboard equivalent, multi-bit selection and graphical/described
+transition picker comparable to Windows. They are not implemented by the copy
+pass. INTERFACE_DESIGN.md records the presentation boundary; retain HA theme
+styling and review selection gestures/undo grouping before those later changes.
+Owner additionally deferred iPhone/mobile control, not just its acceptance test.
+Keep the active copy/editing work desktop-focused; do not expand into mobile
+keyboard/touch controls until explicitly resumed.
+
 Owner priority change (2026-10-16): defer WebKit and further browser infrastructure.
 Removed only the inventory-only CI job; existing Chromium/Firefox and runtime
 gates remain. Prepared a versioned private-preview package builder and install/
@@ -231,11 +257,10 @@ Owner approves commit/push. No Windows HA/WSL/browser installation or live
 HA/key/board access. Never retrieve locally stored HA keys.
 
 Prioritized next steps:
-1. Private board-free demo review on the owner's iPhone: package/instructions can
-   be prepared without live access. Copying static files to the chosen HA target
-   needs separate live-modification approval and a file-copy method; no API/board
-   key or config entry is needed. Verify actual typing/keyboard/layout and fix
-   concrete issues. Static demo is not installed-interface parity evidence.
+1. Desktop copy controls and concrete owner feedback: Windows review checks 1–5
+   passed; implement explicit Copy Preview/Current and verify HTTP manual-copy
+   fallback. Hosted demo replacement needs separate approval. No key/board needed.
+   iPhone/mobile control and testing are deferred until explicitly resumed.
 2. Installed HA interface verification later: separate target/version/access and
    restart approval. Current production setup requires a reachable physical board;
    no board-free config flow is implemented. Use only owner-supplied credentials

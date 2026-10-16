@@ -1,4 +1,4 @@
-import { Draft, ROWS, COLUMNS, CELL_COUNT } from './editor.js';
+import { Draft, ROWS, COLUMNS, CELL_COUNT, boardText, writeCopy } from './editor.js';
 import { BoardSession } from './session.js';
 import { styles } from './styles.js';
 
@@ -38,7 +38,7 @@ class VestaHomeView extends HTMLElement {
   }
   get hass() { return this._hass; }
   connectedCallback() { if (this._hass) this.load(); }
-  disconnectedCallback() { this.loadGeneration++; this.loading = false; this.session.disconnect(); }
+  disconnectedCallback() { this.loadGeneration++; this.copyGeneration=(this.copyGeneration||0)+1; this.copyDialog?.close(); if(this.copyText) this.copyText.value=''; this.loading = false; this.session.disconnect(); }
   async load() {
     if (!this._hass || !this.isConnected || this.loading) return;
     this.loading = true;
@@ -75,6 +75,22 @@ class VestaHomeView extends HTMLElement {
     this.notice = this.shadowRoot.querySelector('[data-notice]');
     this.refresh = this.shadowRoot.querySelector('[data-refresh]');
     this.refresh.onclick = () => this.session.refresh();
+    this.copyCurrent = document.createElement('button');
+    this.copyCurrent.textContent='Copy Current';
+    this.refresh.before(this.copyCurrent);
+    this.copyCurrent.onclick = () => {
+      if (this.session.state) this.copyBoard(this.session.state.current.bits.flat(),'Current',this.copyCurrent);
+    };
+    this.copyDialog = document.createElement('dialog');
+    this.copyDialog.setAttribute('aria-labelledby','copy-title');
+    this.copyDialog.innerHTML = `<h2 id="copy-title">Copy board text</h2><p id="copy-help">Automatic clipboard access is unavailable. Press Ctrl+C / Command+C to copy the selected text. Non-text tiles become spaces.</p><label>Board text<textarea readonly data-copy-text aria-describedby="copy-help" rows="6" wrap="off"></textarea></label><button data-copy-close>Close</button>`;
+    this.shadowRoot.append(this.copyDialog);
+    this.copyText = this.copyDialog.querySelector('[data-copy-text]');
+    this.copyDialog.querySelector('[data-copy-close]').onclick = () => this.copyDialog.close();
+    this.copyDialog.onclose = () => { this.copyText.value=''; if(this.isConnected && this.copyOrigin?.isConnected && !this.copyOrigin.disabled) this.copyOrigin.focus(); };
+    this.copyNotice = document.createElement('p');
+    this.copyNotice.className='muted'; this.copyNotice.setAttribute('role','status'); this.copyNotice.setAttribute('aria-atomic','true');
+    this.shadowRoot.append(this.copyNotice);
     this.shadowRoot.querySelector('[data-reconnect]').onclick = () => this.load();
     this.setAttribute('finish',this.config?.finish || 'Black');
   }
@@ -86,6 +102,7 @@ class VestaHomeView extends HTMLElement {
     const outcome = state && (READBACK[state.readback_status] || STATUS[state.publish_status]);
     setText(this.notice,(!this.session.ready ? this.session.notice : outcome || this.session.notice) || '');
     this.setDisabled(this.refresh,this.session.busy || !this.session.hass);
+    this.setDisabled(this.copyCurrent,!state);
     if (this.compose) this.compose.href = `/vestahome?entry_id=${encodeURIComponent(this.entryId || '')}`;
   }
   setDisabled(control,disabled,recovery='[data-reconnect]') {
@@ -94,6 +111,20 @@ class VestaHomeView extends HTMLElement {
     const wasFocused = this.shadowRoot.activeElement === control;
     control.disabled = disabled;
     if (disabled && wasFocused) this.shadowRoot.querySelector(recovery)?.focus();
+  }
+  async copyBoard(cells,label,origin) {
+    const text=boardText(cells,this.capabilities.display);
+    const generation=this.session.generation, load=this.loadGeneration;
+    const request=this.copyGeneration=(this.copyGeneration||0)+1;
+    this.copyNotice.textContent='';
+    const copied=await writeCopy(text,navigator.clipboard,window.isSecureContext);
+    if(!this.isConnected || generation!==this.session.generation || load!==this.loadGeneration || request!==this.copyGeneration) return;
+    if(copied) { this.copyNotice.textContent=`${label} copied as plain text. Non-text tiles become spaces.`; return; }
+    this.copyOrigin=origin;
+    this.copyDialog.querySelector('#copy-title').textContent=`Copy ${label} text`;
+    this.copyText.value=text;
+    if(!this.copyDialog.open) this.copyDialog.showModal();
+    this.copyText.focus(); this.copyText.select();
   }
 }
 
@@ -119,6 +150,10 @@ class VestaHomeWorkspace extends VestaHomeView {
       <div class="actions"><label>Transition<select data-strategy aria-label="Transition"><option value="column">Wave</option><option value="reverse-column">Drift</option><option value="edges-to-center">Curtain</option><option value="row">Row</option><option value="diagonal">Diagonal</option><option value="random">Random</option></select></label><button data-send class="primary">Send board</button></div></section>
       <div class="notice muted" data-notice role="status" aria-atomic="true"></div></main>`;
     this.wireCommon();
+    this.copyPreview = document.createElement('button');
+    this.copyPreview.textContent='Copy Preview';
+    this.shadowRoot.querySelector('[data-type]').after(this.copyPreview);
+    this.copyPreview.onclick = event => this.copyBoard([...this.draft.cells],'Preview',event.currentTarget);
     this.shadowRoot.querySelector('[data-finish]').onchange = event => this.setAttribute('finish',event.target.value);
     this.picker = this.shadowRoot.querySelector('[data-picker]');
     this.updatePicker();

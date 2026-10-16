@@ -74,6 +74,21 @@ it is not implicitly copied from private observed content.
   Page reload/navigation may discard drafts; durable/multi-target draft storage
   is not introduced by this slice.
 
+Copy Preview exports the draft; Copy Current exports an immutable snapshot of the
+last observed content, including retained stale content, never a send result.
+Current copy is disabled when no observation exists. Plain text preserves all
+six 22-character rows; non-text/color tiles become spaces and cannot round-trip
+as graphics. Explicit button clicks attempt clipboard write only in a supported
+secure context. Denied/unavailable access (including ordinary HTTP) opens a native
+modal with selected read-only text for Ctrl+C/Command+C, not a false success.
+Close/Escape clears the temporary text and restores the initiating control's
+focus when possible; detach clears it and fences late clipboard replies. No
+clipboard read, network action, source logging, selection/cut mode or automatic
+copy occurs. Full-width rows followed by newlines paste without skipping a row;
+overflow/unsupported input still rejects atomically. Mobile control is deferred.
+
+Browser API reference: https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText
+
 ## Send and lifecycle
 
 Current/read health and delivery notices use atomic polite status regions. The

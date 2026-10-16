@@ -47,6 +47,19 @@ Dashboard card approval covers the compact observed-board presentation, not the
 historical quick-text editor. Compose opens the direct-board workspace. Layout
 approval does not install frontend resources or authorize live-system tests.
 
+## Requested editing follow-ups
+
+Owner feedback 2026-10-16 adds these explicit HA-003 follow-ups, not delivered
+typing-only features: desktop right-click color selection with an equivalent
+keyboard-accessible control; multi-bit selection for editing; and a
+transition picker with graphics and explanatory descriptions comparable to the
+Windows control, styled with HA themes rather than Windows shell resources.
+Review selection gestures, selection-wide edits and undo grouping before the
+multi-select/color implementation. Owner deferred iPhone/mobile control; touch
+gestures and mobile interaction review are not active implementation requirements.
+Keep transition descriptions distinct from claims about actual
+physical timing/order. TODO.md owns implementation priority/status.
+
 ## Superseded review material
 
 The four views below are retained historical design evidence. Their text editor,

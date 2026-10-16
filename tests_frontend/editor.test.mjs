@@ -1,9 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Draft, validateMessage } from '../custom_components/vestahome/frontend/editor.js';
+import { Draft, validateMessage, boardText, writeCopy } from '../custom_components/vestahome/frontend/editor.js';
 
 const glyphs = Object.fromEntries([... ' ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'].map(c=>[c,c===' '?'Blank':c.toUpperCase()]));
 const values = new Set(['Blank', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ']);
+
+test('plain-text copy retains six rows, blanks and characters without native codes', () => {
+  const cells=Array(132).fill('Blank'); cells[0]='A'; cells[1]='Red'; cells[131]='Degree';
+  const text=boardText(cells,{Blank:' ',A:'A',Degree:'°'});
+  const rows=text.split('\n');
+  assert.equal(rows.length,6); assert.ok(rows.every(row=>row.length===22));
+  assert.equal(rows[0].slice(0,3),'A  '); assert.equal(rows[5][21],'°');
+  assert.throws(()=>boardText([],{}));
+});
+
+test('full-board text copy pastes back without skipping automatically wrapped rows', () => {
+  const source=new Draft(glyphs); source.write('A'.repeat(132));
+  const target=new Draft(glyphs);
+  target.write(boardText(source.cells,{A:'A'}));
+  assert.deepEqual(target.cells,source.cells); assert.equal(target.caret,132);
+  assert.equal(target.undoStack.length,1); target.history();
+  assert.ok(target.cells.every(cell=>cell==='Blank'));
+  const rows=new Draft(glyphs); rows.write('B'.repeat(22)+'\nC');
+  assert.equal(rows.cells[22],'C');
+});
+
+test('copy writes only on an explicit supported request and reports blocked access', async () => {
+  const writes=[]; const clipboard={writeText:async text=>writes.push(text)};
+  assert.equal(await writeCopy('ABC',clipboard,false),false); assert.deepEqual(writes,[]);
+  assert.equal(await writeCopy('ABC',null,true),false);
+  assert.equal(await writeCopy('ABC',clipboard,true),true); assert.deepEqual(writes,['ABC']);
+  assert.equal(await writeCopy('ABC',{writeText:async()=>{throw new Error('synthetic denial');}},true),false);
+});
 
 test('blank geometry, typed advancement and immutable snapshots', () => {
   const draft = new Draft(glyphs);

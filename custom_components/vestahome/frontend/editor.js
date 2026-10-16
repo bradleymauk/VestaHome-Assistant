@@ -3,6 +3,17 @@ export const ROWS = 6;
 export const COLUMNS = 22;
 export const CELL_COUNT = ROWS * COLUMNS;
 
+// Plain-text export preserves geometry; non-text tiles cannot round-trip as colors.
+export function boardText(cells, display) {
+  if (!Array.isArray(cells) || cells.length !== CELL_COUNT || cells.some(value=>typeof value!=='string')) throw new Error('Invalid board to copy.');
+  return Array.from({length:ROWS},(_,row)=>cells.slice(row*COLUMNS,(row+1)*COLUMNS).map(value=>Object.hasOwn(display,value)?display[value]:' ').join('')).join('\n');
+}
+
+export async function writeCopy(text, clipboard, secure) {
+  if (!secure || typeof clipboard?.writeText !== 'function') return false;
+  try { await clipboard.writeText(text); return true; } catch { return false; }
+}
+
 export function validateMessage(message, values) {
   if (!message || message.version !== 1 || message.rows !== ROWS || message.columns !== COLUMNS ||
       !Array.isArray(message.bits) || message.bits.length !== ROWS ||
@@ -43,14 +54,17 @@ export class Draft {
     if (!text) return;
     const next = [...this.cells];
     let position = this.caret;
+    let wrapped = false;
     for (const char of text.replaceAll('\r\n', '\n').replaceAll('\r', '\n').replaceAll('\t', ' ')) {
       if (char === '\n') {
-        position = (Math.floor(position / COLUMNS) + 1) * COLUMNS;
+        if (!wrapped) position = (Math.floor(position / COLUMNS) + 1) * COLUMNS;
         if (position >= CELL_COUNT) throw new Error('Not enough rows. Nothing changed.');
+        wrapped = false;
       } else {
         if (!Object.hasOwn(this.glyphs, char)) throw new Error('Unsupported character. Nothing changed.');
         if (position >= CELL_COUNT) throw new Error('Not enough cells. Nothing changed.');
         next[position++] = this.glyphs[char];
+        wrapped = position % COLUMNS === 0;
       }
     }
     this.remember();

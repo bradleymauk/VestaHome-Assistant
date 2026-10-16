@@ -27,5 +27,8 @@ export const styles = `
   .foot,.tools { margin-top:8px; } .tools select { min-width:64px; } .actions { border-top:1px solid var(--divider-color); margin-top:16px; padding-top:16px; align-items:end; }
   .error { color:var(--error-color,#db4437); } .notice { min-height:24px; } .history { display:flex; gap:4px; } ha-icon { width:20px; height:20px; }
   [hidden] { display:none!important; } .card-shell { padding:18px; } a { text-decoration:none; }
+  dialog { max-width:560px; width:calc(100% - 48px); border:1px solid var(--divider-color); border-radius:12px; padding:20px; color:var(--primary-text-color); background:var(--card-background-color); }
+  dialog::backdrop { background:rgb(0 0 0 / .6); }
+  dialog textarea { width:100%; min-height:140px; margin:8px 0; font:16px/1.4 ui-monospace,monospace; color:var(--primary-text-color); background:var(--card-background-color); border:1px solid var(--divider-color); white-space:pre; }
   @media(max-width:500px) { main { padding:12px; } .panel,.card-shell { padding:12px; } .board { gap:1px; padding:6px; } header { padding:14px; } .tools { gap:6px; } }
 `;

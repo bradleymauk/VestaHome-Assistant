@@ -481,6 +481,52 @@ async def dispatch_paste(capture, text):
     )
 
 
+async def test_desktop_copy_fallback_snapshot_focus_and_round_trip(installation, browser_page):
+    workspace = await open_workspace(installation, browser_page)
+    page, _ = browser_page
+    # Force the unavailable-API path without touching the runner's clipboard.
+    await page.evaluate(
+        "Object.defineProperty(navigator, 'clipboard', {configurable:true, value:undefined})"
+    )
+    capture = workspace.locator("[data-input]")
+    cells = workspace.locator("[data-draft] .cell")
+    observed = await workspace.locator("[data-current]").inner_text()
+    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        await workspace.locator("[data-type]").click()
+        await page.keyboard.insert_text("HELLO")
+        copy_preview = workspace.get_by_role("button", name="Copy Preview", exact=True)
+        await copy_preview.click()
+        dialog = workspace.get_by_role("dialog", name="Copy Preview text", exact=True)
+        await expect(dialog).to_be_visible()
+        text = dialog.get_by_role("textbox", name="Board text", exact=True)
+        await expect(text).to_be_focused()
+        content = await text.input_value()
+        assert content.startswith("HELLO")
+        assert len(content.splitlines()) == 6
+        assert all(len(row) == 22 for row in content.splitlines())
+        assert await text.evaluate("element=>element.selectionEnd-element.selectionStart") == len(
+            content
+        )
+        await page.keyboard.press("Escape")
+        await expect(dialog).not_to_be_visible()
+        await expect(text).to_have_value("")
+        await expect(copy_preview).to_be_focused()
+        await workspace.locator("[data-column]").select_option("0")
+        await dispatch_paste(capture, content)
+        await expect(workspace.get_by_role("alert")).to_be_empty()
+        await expect(cells.nth(0)).to_have_text("H")
+        await expect(cells.nth(4)).to_have_text("O")
+        await workspace.get_by_role("button", name="Copy Current", exact=True).click()
+        current_dialog = workspace.get_by_role("dialog", name="Copy Current text", exact=True)
+        await expect(current_dialog).to_be_visible()
+        assert not (
+            await current_dialog.get_by_role("textbox", name="Board text").input_value()
+        ).startswith("HELLO")
+        await current_dialog.get_by_role("button", name="Close", exact=True).click()
+        assert await workspace.locator("[data-current]").inner_text() == observed
+        publish.assert_not_awaited()
+
+
 @pytest.mark.parametrize("width", [1280, 390])
 async def test_dom_paste_atomic_errors_and_composition_commit(installation, browser_page, width):
     workspace = await open_workspace(installation, browser_page, width)
