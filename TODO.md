@@ -13,7 +13,18 @@ admission still permits only Chromium/Firefox. Added a read-only disposable Linu
 CI prerequisite inventory and synthetic parser/platform tests, preserving all
 existing runtime/browser gates and timeout/isolation rules. No package installation,
 live HA, stored key, physical board, local browser or Linux installation. Local
-and hosted validation pending; this is preparation, not delivered WebKit coverage.
+pinned lint/format/source, 87 foundation and 16 frontend tests passed. Delivery
+1004574 passed hosted run
+[38949653366](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38949653366):
+all six jobs, 195 HA tests, 7 HTTP/lifecycle checks, 44 Chromium/Firefox cases,
+87 foundation/16 frontend tests on each Windows/Linux runner and the read-only
+prerequisite inventory; zero failed or skipped required tests. Inventory found
+30 installed and 21 missing packages; candidate record retains the missing list
+and source run. Next: review missing package provenance/licenses and transitive
+changes, complete bundled notice/source review, implement narrowly contained
+library-link handling, then admit/execute WebKit with all existing cases. This
+is preparation, not delivered WebKit coverage; no live access/owner action needed
+for that next isolated admission work. Owner authorized commit/push.
 
 HA-003 Safari/WebKit assessment (2026-10-16): reviewed official Playwright browser/
 emulation guidance, exact 1.64.0 WebKit metadata/launcher/native dependencies and

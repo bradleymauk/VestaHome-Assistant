@@ -118,3 +118,9 @@ Next admission work uses that actual runner inventory to review only necessary
 system-package changes, completes bundled-license/source provenance and designs
 safe handling of the 15 links. None of those decisions is bypassed by adding the
 read-only inventory job. Native Safari/Companion checks remain separate.
+
+The first hosted inventory found 30 of the 51 listed prerequisites installed and
+21 missing. The candidate record pins the run/commit and missing list; exact
+installed versions remain in that run's inventory-job log. This observation is
+specific to that disposable runner image, not a promise about later images or a
+complete dynamic-library/ABI probe. No missing package was installed.
