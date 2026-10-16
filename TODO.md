@@ -5,6 +5,20 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 backend-selected theme slice (2026-10-16): added six installed-browser
+cases for real HA-managed named light/dark themes, authenticated selection/reset,
+desktop/390px live propagation and dashboard-to-workspace navigation. Assertions
+retain draft, undo, focus, Current, physical finish and explicit-send boundaries;
+computed text/help/error/action contrast uses the shared existing measurement.
+The sole disposable installation owner accepts optional synthetic theme config;
+default fixture behavior, dependency pins and isolation policies are retained.
+No production change, live HA/key/board access or new browser dependency.
+Local pinned lint/format/source gate, 81 foundation tests and 16 frontend tests
+passed with no failures/skips. Installed Linux/browser execution is pending; test
+source alone is not runtime evidence. Owner approved
+commit/push after local checks and isolated CI verification. This is not native
+IME/screen-reader, profile-theme UI or additional-browser-engine evidence.
+
 HA-003 accessibility/focus slice verified (2026-10-16): atomic polite read-health
 and delivery regions, Current/editor description relationships, unchanged live-text
 node preservation and synchronous focus recovery for self-disabling actions.

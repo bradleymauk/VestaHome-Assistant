@@ -92,6 +92,17 @@ checks 4.5:1 text/help/error/action contrast and inherited focus tokens. This is
 certification of arbitrary user theme colors, actual screen-reader speech, a native
 mobile keyboard, or a complete custom-theme-selection/browser matrix.
 
+Additional installed-browser tests configure two named mode-aware themes through
+the disposable HA frontend configuration. Selection and reset use the installed
+HA object's authenticated `frontend.set_theme` service, with theme definitions
+verified through `frontend/get_themes`; they do not inject CSS tokens or replace
+the HA object. Light/dark and desktop/390px cases check live propagation, computed
+text/help/error/action contrast, editor focus, retained draft/undo and unchanged
+Current/physical finish without publishing. Dashboard cases exercise the same
+theme through the actual HA card and Compose navigation. TODO.md owns execution
+evidence. This covers backend-preferred theme selection, not profile-settings UI,
+arbitrary third-party themes, native mobile/IME or additional browser engines.
+
 Send binds an immutable complete logical snapshot, explicit target and transition
 before awaiting. One local action is admitted at a time; server-side admission
 remains authoritative. Sending is disabled before a valid current subscription,

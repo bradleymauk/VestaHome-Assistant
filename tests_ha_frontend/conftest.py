@@ -10,6 +10,9 @@ from tests_ha_frontend.fixtures import (
     disable_http_server as disable_http_server,
 )
 from tests_ha_frontend.fixtures import (
+    frontend_themes as frontend_themes,
+)
+from tests_ha_frontend.fixtures import (
     hass_config_dir as hass_config_dir,
 )
 from tests_ha_frontend.fixtures import (

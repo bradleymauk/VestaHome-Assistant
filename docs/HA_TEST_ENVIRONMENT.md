@@ -94,6 +94,16 @@ navigation, so HA's pending-configuration dialog does not obstruct normal clicks
 The dashboard case explicitly creates a named storage dashboard and module resource
 through authenticated HA commands; it never edits a user's dashboard.
 
+The shared installation fixture admits an optional module-scoped synthetic theme
+dictionary (empty by default). Theme-selection browser cases supply only their
+own named light/dark palettes through actual HA frontend config validation, then
+invoke authenticated `frontend.set_theme` and inspect `frontend/get_themes` and
+rendered colors. No installed user theme, local profile or HA key is read.
+The existing single HA/browser cleanup owners and network policies are unchanged.
+Theme service schema and update-event behavior were reviewed against the pinned
+HA 2026.10.1 source on 2026-10-16:
+https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/components/frontend/__init__.py
+
 Chromium's own sandbox is explicitly disabled for this disposable trusted-code
 CI harness; namespace plus origin routing are not a general filesystem/OS sandbox
 for malicious pages. No traces, HAR, saved profiles or real content are collected.

@@ -36,11 +36,20 @@ def closed_auth_responses():
 
 
 @pytest.fixture
-async def installation(hass, hass_storage, hass_access_token, closed_auth_responses):
+def frontend_themes():
+    """Modules may opt into synthetic HA-managed themes, never user theme files."""
+    return {}
+
+
+@pytest.fixture
+async def installation(
+    hass, hass_storage, hass_access_token, closed_auth_responses, frontend_themes
+):
     directory = Path(hass.config.config_dir).resolve()
     assert directory.is_relative_to(Path(__file__).parents[1] / "artifacts/ha-frontend-tests")
     hass_storage["onboarding"] = {"version": 4, "data": {"done": list(STEPS)}}
     config = {"http": {"server_host": "127.0.0.1", "server_port": 8123, "ip_ban_enabled": False}}
+    config["frontend"] = {"themes": frontend_themes}
     make_server = http.make_server
 
     def ephemeral_server(instance, configuration, supervisor_unix_socket_path=None):

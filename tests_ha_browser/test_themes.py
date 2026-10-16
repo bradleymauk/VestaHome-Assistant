@@ -1,0 +1,164 @@
+"""HA-selected themes through real authenticated services, never injected CSS tokens."""
+
+from unittest.mock import patch
+
+import pytest
+from playwright.async_api import expect
+
+from tests_ha_browser.test_workspace import (
+    browser_page as browser_page,
+)
+from tests_ha_browser.test_workspace import (
+    configure_dashboard,
+    measure_workspace_contrast,
+    open_workspace,
+)
+
+PALETTES = {
+    "light": {
+        "card-background-color": "#f4f7fa",
+        "primary-text-color": "#152332",
+        "secondary-text-color": "#3c5060",
+        "primary-color": "#005ea8",
+        "text-primary-color": "#ffffff",
+        "error-color": "#a61b1b",
+    },
+    "dark": {
+        "card-background-color": "#14202b",
+        "primary-text-color": "#ffffff",
+        "secondary-text-color": "#d7e5ef",
+        "primary-color": "#86c8ff",
+        "text-primary-color": "#102332",
+        "error-color": "#ffb4ab",
+    },
+}
+ALTERNATE = {
+    "light": {**PALETTES["light"], "card-background-color": "#eef5ff", "primary-color": "#0056a3"},
+    "dark": {**PALETTES["dark"], "card-background-color": "#132b23", "primary-color": "#a3e6bf"},
+}
+THEME = "VestaHome synthetic modes"
+OTHER_THEME = "VestaHome synthetic alternate"
+
+
+@pytest.fixture
+def frontend_themes():
+    """Only this module opts into two named, mode-aware HA config themes."""
+    return {
+        THEME: {"modes": {mode: dict(tokens) for mode, tokens in PALETTES.items()}},
+        OTHER_THEME: {"modes": {mode: dict(tokens) for mode, tokens in ALTERNATE.items()}},
+    }
+
+
+def rgb(value):
+    return "rgb(" + ", ".join(str(int(value[index : index + 2], 16)) for index in (1, 3, 5)) + ")"
+
+
+async def select_backend_theme(component, name):
+    # This is the installed HA object's ordinary authenticated service channel.
+    # No replacement hass object, CSS write, profile token or theme file is used.
+    await component.evaluate(
+        """(element, name) => element.hass.callService(
+            'frontend', 'set_theme', {name, name_dark:name}
+        )""",
+        name,
+    )
+
+
+async def assert_workspace_theme(workspace, tokens):
+    await expect(workspace.locator(".panel").first).to_have_css(
+        "background-color", rgb(tokens["card-background-color"])
+    )
+    await expect(workspace).to_have_css("color", rgb(tokens["primary-text-color"]))
+    await expect(workspace.locator("[data-health]")).to_have_css(
+        "color", rgb(tokens["secondary-text-color"])
+    )
+    await expect(workspace.locator("[data-error]")).to_have_css("color", rgb(tokens["error-color"]))
+    await expect(workspace.locator("[data-send]")).to_have_css(
+        "background-color", rgb(tokens["primary-color"])
+    )
+    await expect(workspace.locator("[data-send]")).to_have_css(
+        "color", rgb(tokens["text-primary-color"])
+    )
+    await expect(workspace.locator(".edit")).to_have_css(
+        "outline-color", rgb(tokens["primary-color"])
+    )
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+@pytest.mark.parametrize("width", [1280, 390])
+async def test_ha_theme_selection_and_reset_preserve_draft_focus_and_finish(
+    installation, browser_page, mode, width
+):
+    page, _ = browser_page
+    await page.emulate_media(color_scheme=mode)
+    workspace = await open_workspace(installation, browser_page, width)
+    themes = await workspace.evaluate(
+        "element => element.hass.callWS({type:'frontend/get_themes'})"
+    )
+    assert set(themes["themes"]) == {THEME, OTHER_THEME}
+    assert themes["themes"][THEME]["modes"][mode] == PALETTES[mode]
+    capture = workspace.locator("[data-input]")
+    cells = workspace.locator("[data-draft] .cell")
+    current = await workspace.locator("[data-current] .cell").all_text_contents()
+    initial = await workspace.locator(".panel").first.evaluate(
+        "element => getComputedStyle(element).backgroundColor"
+    )
+    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        await workspace.locator("[data-finish]").select_option(index=1)
+        await workspace.locator("[data-type]").click()
+        await page.keyboard.type("draft")
+        draft = await cells.all_text_contents()
+        for name, tokens in ((THEME, PALETTES[mode]), (OTHER_THEME, ALTERNATE[mode])):
+            await select_backend_theme(workspace, name)
+            await assert_workspace_theme(workspace, tokens)
+            contrast = await measure_workspace_contrast(workspace)
+            assert all(value >= 4.5 for value in contrast.values()), contrast
+            await expect(capture).to_be_focused()
+            await expect(workspace.locator("[data-draft]")).to_have_css(
+                "background-color", "rgb(212, 211, 203)"
+            )
+            assert await cells.all_text_contents() == draft
+            assert await workspace.locator("[data-current] .cell").all_text_contents() == current
+        await select_backend_theme(workspace, "default")
+        await expect(workspace.locator(".panel").first).to_have_css("background-color", initial)
+        await expect(capture).to_be_focused()
+        await page.keyboard.type("x")
+        await expect(cells.nth(5)).to_have_text("X")
+        await workspace.locator("[data-undo]").click()
+        assert await cells.all_text_contents() == draft
+        assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        publish.assert_not_awaited()
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+async def test_ha_selected_theme_reaches_dashboard_and_compose_workspace(
+    installation, browser_page, mode
+):
+    page, origin = browser_page
+    await page.emulate_media(color_scheme=mode)
+    await page.set_viewport_size({"width": 390, "height": 1000})
+    await configure_dashboard(installation)
+    await page.goto(origin + "/synthetic-board/board")
+    card = page.locator("vestahome-board-card")
+    await expect(card.locator("[data-current] .cell")).to_have_count(132)
+    observed = await card.locator("[data-current] .cell").all_text_contents()
+    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        await select_backend_theme(card, THEME)
+        await expect(card).to_have_css("color", rgb(PALETTES[mode]["primary-text-color"]))
+        await expect(card.locator("ha-card")).to_have_css(
+            "background-color", rgb(PALETTES[mode]["card-background-color"])
+        )
+        await expect(card.locator("[data-compose]")).to_have_css(
+            "background-color", rgb(PALETTES[mode]["primary-color"])
+        )
+        assert await card.locator("[data-current] .cell").all_text_contents() == observed
+        await card.locator("[data-compose]").click()
+        workspace = page.locator("vestahome-workspace")
+        await expect(workspace.locator("[data-send]")).to_be_enabled()
+        await workspace.locator("[data-type]").click()
+        await assert_workspace_theme(workspace, PALETTES[mode])
+        await expect(workspace.locator("[data-draft]")).to_have_css(
+            "background-color", "rgb(19, 21, 22)"
+        )
+        assert await workspace.locator("[data-draft] .cell").all_text_contents() == [""] * 132
+        publish.assert_not_awaited()

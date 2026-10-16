@@ -183,7 +183,8 @@ async def test_real_workspace_typing_undo_send_keeps_observed_current(
         assert await current.inner_text() == observed
 
 
-async def test_real_dashboard_card_loads_and_compose_opens_workspace(installation, browser_page):
+async def configure_dashboard(installation):
+    """Create only this fixture's explicit synthetic dashboard through real HA commands."""
     client, origin, token, entry_id = installation
     async with client.ws_connect(origin + "/api/websocket") as websocket:
         assert (await websocket.receive_json())["type"] == "auth_required"
@@ -226,6 +227,11 @@ async def test_real_dashboard_card_loads_and_compose_opens_workspace(installatio
         ):
             await websocket.send_json({"id": identifier, **command})
             assert (await websocket.receive_json())["success"]
+
+
+async def test_real_dashboard_card_loads_and_compose_opens_workspace(installation, browser_page):
+    await configure_dashboard(installation)
+    _, origin, _, _ = installation
     page, _ = browser_page
     await page.goto(origin + "/synthetic-board/board")
     card = page.locator("vestahome-board-card")
@@ -313,7 +319,18 @@ async def test_custom_theme_text_action_and_focus_contrast(installation, browser
           '--text-primary-color':'#102332','--error-color':'#ffb4ab'};
         for(const [key,value] of Object.entries(tokens)) element.parentElement.style.setProperty(key,value);
     }""")
-    contrast = await workspace.evaluate("""element => {
+    contrast = await measure_workspace_contrast(workspace)
+    assert all(value >= 4.5 for value in contrast.values()), contrast
+    await workspace.locator("[data-type]").click()
+    await expect(workspace.locator(".edit")).to_have_css("outline-color", "rgb(134, 200, 255)")
+    await expect(workspace.locator(".panel").first).to_have_css(
+        "background-color", "rgb(20, 32, 43)"
+    )
+
+
+async def measure_workspace_contrast(workspace):
+    """Measure actual computed text/action colors, not only configured theme tokens."""
+    return await workspace.evaluate("""element => {
         const luminance=color => {
           const channels=color.match(/[\\d.]+/g).slice(0,3).map(Number).map(v=>v/255)
             .map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4);
@@ -329,12 +346,6 @@ async def test_custom_theme_text_action_and_focus_contrast(installation, browser
           action:ratio(send.color,send.backgroundColor)
         };
     }""")
-    assert all(value >= 4.5 for value in contrast.values()), contrast
-    await workspace.locator("[data-type]").click()
-    await expect(workspace.locator(".edit")).to_have_css("outline-color", "rgb(134, 200, 255)")
-    await expect(workspace.locator(".panel").first).to_have_css(
-        "background-color", "rgb(20, 32, 43)"
-    )
 
 
 @pytest.mark.parametrize("width", [1280, 390])
