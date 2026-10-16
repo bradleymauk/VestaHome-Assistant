@@ -54,6 +54,10 @@ async def installation(hass, hass_storage, hass_access_token, closed_auth_respon
         patch("homeassistant.components.http.make_server", side_effect=ephemeral_server),
     ):
         assert await async_setup_component(hass, "frontend", config)
+    # Normal HA bootstrap loads these core UI services independently of the
+    # frontend dependency graph. Exercise their real commands, not WS stubs.
+    for component in ("persistent_notification", "labs", "brands"):
+        assert await async_setup_component(hass, component, config)
     entry = MockConfigEntry(
         domain="vestahome",
         title="Synthetic room",

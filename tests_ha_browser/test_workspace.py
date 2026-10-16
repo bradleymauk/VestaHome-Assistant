@@ -209,14 +209,23 @@ async def test_real_dashboard_card_loads_and_compose_opens_workspace(installatio
                     "res_type": "module",
                     "url": "/vestahome-static/index.js",
                 },
-                {"type": "lovelace/config/save", "config": config},
+                {
+                    "type": "lovelace/dashboards/create",
+                    "title": "Synthetic dashboard",
+                    "url_path": "synthetic-board",
+                },
+                {
+                    "type": "lovelace/config/save",
+                    "url_path": "synthetic-board",
+                    "config": config,
+                },
             ],
             1,
         ):
             await websocket.send_json({"id": identifier, **command})
             assert (await websocket.receive_json())["success"]
     page, _ = browser_page
-    await page.goto(origin + "/lovelace/board")
+    await page.goto(origin + "/synthetic-board/board")
     card = page.locator("vestahome-board-card")
     await expect(card).to_have_count(1)
     await expect(card.locator("[data-current] .cell")).to_have_count(132)
