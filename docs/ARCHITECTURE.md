@@ -35,6 +35,17 @@ replaceable synthetic UI adapter and review dialogs, imported only by the demo
 composition root, never index.js/the installed HA workspace. Its fake results
 are not proof of backend, durability, receipts, catalog or sync correctness.
 
+The user-only category/lifecycle reference in the pinned library-lifecycle.md now
+owns protected Saved, revision-checked rename, generation-fenced category removal
+and exact identity ordering. Category removal stages all active-item reference or
+Deleted changes together; recovery stages category recreation and item restoration
+together. Removed-category identity/name/position metadata is distinct from minimal
+purged-item markers. The memory model is synchronous with no concurrent admission,
+HA event-loop I/O, durable transaction or receipt guarantee. Its complete tuple
+views and collection scans are reference-test conveniences, not production paging
+or performance evidence. The browser demo remains a separate smaller fake adapter;
+these new category commands are not installed UI actions or a live demo update.
+
 HA-003's proposed dashboard/workspace layouts and review-before-frontend gate
 are owned by INTERFACE_DESIGN.md. Its mockup source is design evidence only,
 not a runtime frontend, dependency or installation instruction. TODO.md owns

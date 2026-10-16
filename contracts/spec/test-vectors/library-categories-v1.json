@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "rename-keeps-item-category-identity",
+      "steps": [["category", "holiday", "Holiday"], ["save", "one", "First", "holiday"], ["renameCategory", "holiday", "Festive"]],
+      "categories": [["holiday", "Festive"], ["saved", "Saved"]],
+      "active": [["one", "First", "holiday"]],
+      "deleted": [],
+      "generation": 3
+    },
+    {
+      "id": "keep-active-and-recover-deleted-into-distinct-reused-category-name",
+      "steps": [["category", "old", "Holiday"], ["save", "one", "First", "old"], ["save", "two", "Second", "old"], ["delete", "two"], ["deleteCategory", "old", "keep"], ["category", "new", "HOLIDAY"], ["restore", "two"]],
+      "categories": [["old", "Holiday (restored 1)"], ["new", "HOLIDAY"], ["saved", "Saved"]],
+      "active": [["two", "Second", "old"], ["one", "First", "saved"]],
+      "deleted": [],
+      "generation": 7
+    },
+    {
+      "id": "archive-category-and-restore-item-with-reused-name",
+      "steps": [["category", "old", "Holiday"], ["save", "one", "First", "old"], ["save", "two", "Second", "old"], ["deleteCategory", "old", "delete"], ["save", "newer", "FIRST", "saved"], ["restore", "one"], ["restore", "two"]],
+      "categories": [["old", "Holiday"], ["saved", "Saved"]],
+      "active": [["newer", "FIRST", "saved"], ["two", "Second", "old"], ["one", "First (restored 1)", "old"]],
+      "deleted": [],
+      "generation": 7
+    },
+    {
+      "id": "category-order-is-explicit-and-saved-is-last",
+      "steps": [["category", "a", "Alpha"], ["category", "b", "Beta"], ["save", "one", "First", "a"], ["orderCategories", ["b", "a", "saved"]]],
+      "categories": [["b", "Beta"], ["a", "Alpha"], ["saved", "Saved"]],
+      "active": [["one", "First", "a"]],
+      "deleted": [],
+      "generation": 4
+    },
+    {
+      "id": "overwrite-preserves-explicit-item-order-and-prior-payload",
+      "steps": [["category", "a", "Alpha"], ["save", "one", "First", "a"], ["save", "two", "Second", "a"], ["orderItems", "a", ["one", "two"]], ["overwrite", "one", "backup"]],
+      "categories": [["a", "Alpha"], ["saved", "Saved"]],
+      "active": [["one", "First", "a"], ["two", "Second", "a"]],
+      "deleted": [["backup", "First", "a"]],
+      "generation": 5
+    }
+  ]
+}

@@ -276,12 +276,16 @@ Known gaps requiring that contract pass:
    shared contract, frozen data and independent .NET/Python/JS consumers. Shared
    recovery-name cases now exercise actual Windows, Python domain and JS prototype
    restore paths. Complete lifecycle/category/catalog parity remains separate.
-2. Remaining category/catalog identity adoption and category-restoration rules.
+2. User-only category recreation/removal/local order now have an admitted reference
+   contract and synthetic Python traces. Remaining catalog identities and actual
+   Windows category/order conformance stay separate; do not claim complete parity.
 3. Saved-versus-bundled name ownership and catalog-to-replacement association:
    the current candidate catalogOverlay payload lacks that explicit association.
-4. Recovery-copy identities, lifecycle/revisions, timestamps and grouped mutations.
-5. Local explicit ordering versus the candidate timestamp/ID display ordering;
-   overwriting must not unexpectedly move an item. Do not label local ranks synced.
+4. User-only recovery-copy identities, lifecycle/revisions, capture/archive times
+   and grouped category mutations are covered by the pure reference. Durable
+   atomicity, receipts, migration and cancellation remain adapter/service gates.
+5. User-only explicit ordering is defined locally, with overwrite retaining rank.
+   Reconcile any later sync ordering independently; local ranks are not synced.
 
 Library/storage operations remain independent from future pairing transport,
 credential provisioning and schedule execution. Preserve stable IDs/revisions
@@ -301,6 +305,10 @@ checkpoint atomicity must be admitted together. Search choices remain deferred.
 3. Implement/measure the private transactional adapter in temporary stores;
    test failure/reopen/crash/cancellation/backup/migration cases. Use synthetic
    1000/10000/50000-item workloads, not product caps. No owner content/live access.
+   The admitted user-only lifecycle subset is sufficient for this isolated adapter
+   work; do not block it on the separate bundled-catalog manifest or adopt catalog
+   records, replacement links or the draft sync protocol as a shortcut. Bound
+   receipts/queries/admission and prove failure outcomes before production wiring.
 4. Add authenticated HA command ownership and wire desktop UI. Prove duplicate
    creation races, atomic overwrite+recovery, idempotent lost-ack reconciliation,
    stale/expired receipts, revocation, bounded paging/cache and shutdown drain.

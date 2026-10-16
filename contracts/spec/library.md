@@ -64,6 +64,10 @@ than all 80 units. A free original name is trimmed but receives no suffix.
 Allocation must be rechecked atomically by the eventual persistent command owner.
 These cases do not establish durable transaction or catalog-replacement parity.
 
+`library-lifecycle.md` admits the user-only category/recovery/local-order reference
+semantics and identifies the current HA-only trace consumer. It does not claim
+complete Windows category parity or freeze transport/storage fields.
+
 The exact lifecycle/command schema, catalog replacement links and identity registry
 are still separate admission work. This naming subset does not adopt or extend
 the unfinished content-sync schemas. No Library operation may read/send a device,

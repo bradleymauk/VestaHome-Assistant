@@ -5,6 +5,25 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 user category/lifecycle/order pass (2026-10-16): parent 1afc88a admits the
+user-only local reference semantics and five synthetic traces, imported through
+the authenticated contract lock without changing existing name/bit/animation data.
+The pure memory model now supports category rename, protected Saved, current-
+generation category removal with explicit keep/archive choice, stable-identity
+category recreation after names are reused, and exact category/item ordering.
+Deleted snapshots retain the observed category label; lifecycle changes preserve
+capture metadata, and stale/no-op/failure results cannot partially publish groups.
+Fifteen added Python tests include the five shared traces, Unicode category
+recovery, failed staged restoration, stale membership/order confirmations and
+clock failures. Local 119 foundation and 35 frontend tests pass, no required skips;
+broader hosted execution is pending. No durable store/HA command/UI action or new
+demo deployment is added. The approved browser demo remains the earlier temporary
+adapter, not these backend category operations. Full Windows category/order parity
+remains explicitly unverified; Windows runtime is unchanged. Next HA-003 pass:
+transactional SQLite candidate in isolated temporary stores, with measured query/
+receipt/admission budgets and rollback/reopen/cancellation/backup checks before
+HA command wiring. No live HA, key, owner content or physical board is required.
+
 HA-003 / BACK-060 recovery continuation (2026-10-16): owner confirmed the deployed
 temporary Save/Library prototype works and requested continuation. Accepted the
 presentation checkpoint; this is not durable-store or installed-HA acceptance.
