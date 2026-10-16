@@ -15,7 +15,12 @@ default fixture behavior, dependency pins and isolation policies are retained.
 No production change, live HA/key/board access or new browser dependency.
 Local pinned lint/format/source gate, 81 foundation tests and 16 frontend tests
 passed with no failures/skips. Installed Linux/browser execution is pending; test
-source alone is not runtime evidence. Owner approved
+source alone is not runtime evidence. Initial hosted run 38941648687 passed all
+four offline jobs, 195 HA and 5 HTTP/upstream tests, plus 18/20 browser cases.
+Two new dashboard cases incorrectly expected empty text for Blank's canonical
+space glyph; corrected the rendered assertion and added an explicit 132-logical-
+Blank assertion. Theme/draft/focus/finish assertions and isolation are unchanged.
+Fresh hosted verification pending. Owner approved
 commit/push after local checks and isolated CI verification. This is not native
 IME/screen-reader, profile-theme UI or additional-browser-engine evidence.
 

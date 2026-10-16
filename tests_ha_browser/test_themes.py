@@ -160,5 +160,9 @@ async def test_ha_selected_theme_reaches_dashboard_and_compose_workspace(
         await expect(workspace.locator("[data-draft]")).to_have_css(
             "background-color", "rgb(19, 21, 22)"
         )
-        assert await workspace.locator("[data-draft] .cell").all_text_contents() == [""] * 132
+        assert (
+            await workspace.evaluate("element => element.draft.snapshot().cells") == ["Blank"] * 132
+        )
+        # The backend's canonical Blank display glyph is a space, not absent text.
+        assert await workspace.locator("[data-draft] .cell").all_text_contents() == [" "] * 132
         publish.assert_not_awaited()
