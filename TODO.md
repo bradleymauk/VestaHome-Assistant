@@ -5,6 +5,16 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 keyboard/input/theme slice (2026-10-16): added required installed-browser
+cases for keyboard history/navigation/deletion, focus escape/return, bottom-row
+errors, synthetic DOM multiline paste and atomic rejection, deferred composition
+commit, and inherited light/dark tokens independent of physical board finish.
+Centralized visible keyboard focus rings for buttons/selectors/links. Local/hosted
+validation pending; owner approves commit/push. No dependency, live HA/key/board,
+system clipboard access or local browser installation. DOM-generated composition
+is not native mobile/IME evidence; screen-reader/custom-theme/browser-matrix gates
+remain open.
+
 HA-001 actual-browser slice (2026-10-16): reviewed exact Playwright/pyee wheels,
 shared graph edges and hash-pinned Chromium headless archive. Added a separate
 unprivileged loopback-only Linux network-namespace gate, ephemeral synthetic auth

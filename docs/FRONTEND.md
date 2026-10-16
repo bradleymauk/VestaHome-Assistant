@@ -64,6 +64,9 @@ it is not implicitly copied from private observed content.
 - Undo/redo retain at most 50 complete snapshots. New editing discards redo.
   Composition events defer native input consumption until committed; real IME
   and touchscreen-keyboard validation remain required before release.
+- Keyboard-focused buttons, selectors and links use a shared visible HA-primary-
+  colored outline. The board capture uses its containing preview outline, because
+  the native text-capture control itself is visually transparent.
 - Drafts exist only in the current component's memory. Target changes retain the
   visible draft with an explicit target-change notice. Refresh does not edit it.
   Page reload/navigation may discard drafts; durable/multi-target draft storage
@@ -136,6 +139,16 @@ dashboard card and workspace against the real authenticated backend, with synthe
 auth and fake board reads/publishes. TODO.md distinguishes authored tests from hosted
 passing evidence. Desktop/mobile-width automation is not native mobile IME or an
 accessibility certification, and does not close the remaining HA-003 release gates.
+
+Additional installed-interface cases exercise native keyboard navigation, deletion,
+Enter/boundary errors, shortcut history, Tab escape and return-to-typing focus at
+desktop/390px widths. Synthetic DOM ClipboardEvent/CompositionEvent/InputEvent
+sequences test atomic multiline paste, unsupported/overflow rejection and deferred
+composition commit without implicit Send or Current changes. These do not read the
+system clipboard or prove a particular operating system's native IME sequence.
+Inherited synthetic light/dark HA color tokens verify panel/text/action/focus
+styling independently from Black/White board finish; custom HA theme selection,
+contrast certification and screen-reader output remain separate release checks.
 
 The separate disposable HTTP gate now has a reviewed optional asset installer
 and tests for actual HA frontend setup, HTML navigation, shipped module bytes/MIME,

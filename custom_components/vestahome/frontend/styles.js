@@ -13,6 +13,7 @@ export const styles = `
   select { color:var(--primary-text-color); background:var(--card-background-color); border:1px solid var(--divider-color); max-width:100%; }
   button,a { border:0; background:transparent; color:var(--primary-color,#03a9f4); display:inline-flex; align-items:center; justify-content:center; gap:8px; cursor:pointer; }
   button:disabled { opacity:.45; cursor:not-allowed; }
+  :is(button,select,a):focus-visible { outline:2px solid var(--primary-color,#03a9f4); outline-offset:3px; }
   .primary { background:var(--primary-color,#03a9f4); color:var(--text-primary-color,#fff); }
   .panel { padding:18px; border:1px solid var(--divider-color); border-radius:12px; background:var(--card-background-color); margin-bottom:18px; }
   .heading { margin-bottom:14px; } .muted { color:var(--secondary-text-color); font-size:12px; } .accent { color:var(--primary-color,#03a9f4); font-size:12px; }

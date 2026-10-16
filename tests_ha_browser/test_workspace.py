@@ -234,3 +234,164 @@ async def test_real_dashboard_card_loads_and_compose_opens_workspace(installatio
     await card.locator("[data-compose]").click()
     await expect(page.locator("vestahome-workspace [data-send]")).to_be_enabled()
     assert urlsplit(page.url).path == "/vestahome"
+
+
+async def open_workspace(installation, browser_page, width=1280):
+    """Wait for authenticated readiness, without forcing clicks or changing UI state."""
+    _, _, _, entry_id = installation
+    page, origin = browser_page
+    await page.set_viewport_size({"width": width, "height": 1000})
+    await page.goto(f"{origin}/vestahome?entry_id={entry_id}")
+    workspace = page.locator("vestahome-workspace")
+    await expect(workspace.locator("[data-send]")).to_be_enabled()
+    return workspace
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+async def test_keyboard_navigation_history_focus_and_boundaries(installation, browser_page, width):
+    page, _ = browser_page
+    workspace = await open_workspace(installation, browser_page, width)
+    capture = workspace.locator("[data-input]")
+    cells = workspace.locator("[data-draft] .cell")
+    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        await workspace.locator("[data-type]").click()
+        await expect(capture).to_be_focused()
+        await page.keyboard.press("ArrowLeft")
+        await page.keyboard.type("ab")
+        await expect(cells.nth(0)).to_have_text("A")
+        await expect(cells.nth(1)).to_have_text("B")
+        await page.keyboard.press("ArrowLeft")
+        await page.keyboard.press("Delete")
+        await expect(cells.nth(1)).to_have_text("")
+        await page.keyboard.press("Backspace")
+        await expect(cells.nth(0)).to_have_text("")
+        await page.keyboard.press("Control+z")
+        await expect(cells.nth(0)).to_have_text("A")
+        await page.keyboard.press("Control+Shift+z")
+        await expect(cells.nth(0)).to_have_text("")
+        await page.keyboard.press("Enter")
+        await expect(workspace.locator("#position")).to_contain_text("Row 2, column 1")
+        await page.keyboard.press("ArrowUp")
+        await expect(workspace.locator("#position")).to_contain_text("Row 1, column 1")
+        # Native sequential navigation must escape the board, not trap focus.
+        await page.keyboard.press("Tab")
+        await expect(
+            workspace.get_by_role("combobox", name="Selected row", exact=True)
+        ).to_be_focused()
+        await page.keyboard.press("Tab")
+        await expect(
+            workspace.get_by_role("combobox", name="Selected column", exact=True)
+        ).to_be_focused()
+        await page.keyboard.press("Tab")
+        await expect(workspace.locator("[data-type]")).to_be_focused()
+        await page.keyboard.press("Enter")
+        await expect(capture).to_be_focused()
+        await workspace.locator("[data-row]").select_option("5")
+        await workspace.locator("[data-column]").select_option("21")
+        await workspace.locator("[data-type]").click()
+        await page.keyboard.press("Enter")
+        await expect(workspace.get_by_role("alert")).to_have_text("No more rows.")
+        await expect(workspace.locator("#position")).to_contain_text("Row 6, column 22")
+        await expect(capture).to_be_focused()
+        publish.assert_not_awaited()
+
+
+async def dispatch_paste(capture, text):
+    """Exercise the DOM paste handler, not the system clipboard or a saved profile."""
+    await capture.evaluate(
+        """(element, text) => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text/plain', text);
+        element.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true, cancelable:true}));
+    }""",
+        text,
+    )
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+async def test_dom_paste_atomic_errors_and_composition_commit(installation, browser_page, width):
+    workspace = await open_workspace(installation, browser_page, width)
+    capture = workspace.locator("[data-input]")
+    cells = workspace.locator("[data-draft] .cell")
+    current = await workspace.locator("[data-current]").inner_text()
+    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        await workspace.locator("[data-type]").click()
+        await dispatch_paste(capture, "ab\r\ncd")
+        await expect(cells.nth(0)).to_have_text("A")
+        await expect(cells.nth(1)).to_have_text("B")
+        await expect(cells.nth(22)).to_have_text("C")
+        await expect(cells.nth(23)).to_have_text("D")
+        before = await cells.all_text_contents()
+        await dispatch_paste(capture, "E\U0001f680")
+        await expect(workspace.get_by_role("alert")).to_contain_text("Unsupported character")
+        assert await cells.all_text_contents() == before
+        await workspace.locator("[data-row]").select_option("5")
+        await workspace.locator("[data-column]").select_option("21")
+        await dispatch_paste(capture, "EF")
+        await expect(workspace.get_by_role("alert")).to_contain_text("Not enough cells")
+        assert await cells.all_text_contents() == before
+        await workspace.locator("[data-row]").select_option("0")
+        await workspace.locator("[data-column]").select_option("0")
+        await capture.dispatch_event("compositionstart", {"data": ""})
+        await capture.evaluate("element => { element.value='z'; }")
+        await capture.dispatch_event(
+            "input", {"data": "z", "inputType": "insertCompositionText", "isComposing": True}
+        )
+        await capture.dispatch_event("keydown", {"key": "ArrowRight", "isComposing": True})
+        assert await cells.all_text_contents() == before
+        await expect(workspace.locator("#position")).to_contain_text("Row 1, column 1")
+        await capture.dispatch_event("compositionend", {"data": "z"})
+        await expect(cells.nth(0)).to_have_text("Z")
+        await expect(capture).to_have_value("")
+        # A trailing input notification must not replay an already consumed commit.
+        await capture.dispatch_event("input", {"data": "z", "inputType": "insertText"})
+        await expect(cells.nth(1)).to_have_text("B")
+        await expect(workspace.locator("#position")).to_contain_text("Row 1, column 2")
+        await workspace.locator("[data-undo]").click()
+        assert await cells.all_text_contents() == before
+        assert await workspace.locator("[data-current]").inner_text() == current
+        publish.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("background", "foreground"),
+    [("rgb(250, 250, 250)", "rgb(25, 25, 25)"), ("rgb(25, 25, 25)", "rgb(245, 245, 245)")],
+)
+async def test_inherited_theme_tokens_and_physical_finish_are_independent(
+    installation, browser_page, background, foreground
+):
+    workspace = await open_workspace(installation, browser_page, 390)
+    # Synthetic inherited HA tokens, not proof of every installed/custom HA theme.
+    await workspace.evaluate(
+        """(element, colors) => {
+        for (const [key, value] of Object.entries(colors)) element.parentElement.style.setProperty(key, value);
+    }""",
+        {
+            "--card-background-color": background,
+            "--primary-text-color": foreground,
+            "--primary-color": "rgb(0, 100, 200)",
+        },
+    )
+    await expect(workspace.locator(".panel").first).to_have_css("background-color", background)
+    await expect(workspace).to_have_css("color", foreground)
+    await expect(workspace.locator("[data-send]")).to_have_css(
+        "background-color", "rgb(0, 100, 200)"
+    )
+    await workspace.locator("[data-type]").click()
+    await expect(workspace.locator(".edit")).to_have_css("outline-color", "rgb(0, 100, 200)")
+    await expect(workspace.locator(".edit")).to_have_css("outline-style", "solid")
+    await expect(workspace.locator(".edit")).to_have_css("outline-width", "2px")
+    page, _ = browser_page
+    for selector in ("[data-row]", "[data-column]", "[data-type]"):
+        await page.keyboard.press("Tab")
+        control = workspace.locator(selector)
+        await expect(control).to_be_focused()
+        await expect(control).to_have_css("outline-color", "rgb(0, 100, 200)")
+        await expect(control).to_have_css("outline-style", "solid")
+        await expect(control).to_have_css("outline-width", "2px")
+    board = workspace.locator("[data-draft]")
+    await expect(board).to_have_css("background-color", "rgb(19, 21, 22)")
+    await workspace.locator("[data-finish]").select_option("White")
+    await expect(board).to_have_css("background-color", "rgb(212, 211, 203)")
+    await expect(workspace.locator(".panel").first).to_have_css("background-color", background)
+    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
