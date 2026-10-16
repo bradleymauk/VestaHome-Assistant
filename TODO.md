@@ -5,7 +5,7 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
-HA-003 backend-selected theme slice (2026-10-16): added six installed-browser
+HA-003 backend-selected theme slice verified (2026-10-16): added six installed-browser
 cases for real HA-managed named light/dark themes, authenticated selection/reset,
 desktop/390px live propagation and dashboard-to-workspace navigation. Assertions
 retain draft, undo, focus, Current, physical finish and explicit-send boundaries;
@@ -14,13 +14,16 @@ The sole disposable installation owner accepts optional synthetic theme config;
 default fixture behavior, dependency pins and isolation policies are retained.
 No production change, live HA/key/board access or new browser dependency.
 Local pinned lint/format/source gate, 81 foundation tests and 16 frontend tests
-passed with no failures/skips. Installed Linux/browser execution is pending; test
-source alone is not runtime evidence. Initial hosted run 38941648687 passed all
+passed with no failures/skips. Initial hosted run 38941648687 passed all
 four offline jobs, 195 HA and 5 HTTP/upstream tests, plus 18/20 browser cases.
 Two new dashboard cases incorrectly expected empty text for Blank's canonical
 space glyph; corrected the rendered assertion and added an explicit 132-logical-
 Blank assertion. Theme/draft/focus/finish assertions and isolation are unchanged.
-Fresh hosted verification pending. Owner approved
+Corrected delivery 06b0857 passed hosted run
+[38942061325](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38942061325):
+all five jobs, 195 isolated HA tests, 5 HTTP/upstream checks, 20 installed Chromium
+browser cases and 81 foundation/16 frontend tests on Windows/Linux; no failures
+or skipped required tests. Owner approved
 commit/push after local checks and isolated CI verification. This is not native
 IME/screen-reader, profile-theme UI or additional-browser-engine evidence.
 
@@ -107,8 +110,10 @@ HA/key/board access. Never retrieve locally stored HA keys.
 Prioritized next steps:
 1. HA-003 native mobile keyboard/IME and actual screen-reader review (disposable
    HA only; owner/device participation needed, no live HA/key/board required).
-2. HA-003 real HA custom-theme selection and additional browser matrix (isolated
-   Linux/browser only; new browser dependencies need separate pin/license review).
+2. HA-003 additional browser matrix and profile-settings theme-selector UI
+   (isolated Linux/browser only; new browser dependencies need separate pin/license
+   review). Backend-selected light/dark themes, live switches/reset and themed
+   dashboard-to-workspace navigation now pass; profile UI is distinct evidence.
 3. Re-review the pinned upstream closed-heartbeat defect below before deployment
    readiness; keep test cleanup distinct from a production fix (isolated Linux).
 4. Owner's HA installation verification (separate live authorization and a key
