@@ -1,0 +1,109 @@
+"""Real HA registries and static handlers, without binding a socket or loading UI assets."""
+
+from pathlib import Path
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import make_mocked_request
+from homeassistant.components import frontend, websocket_api
+from homeassistant.components.http import HomeAssistantHTTP
+from homeassistant.components.http.cors import setup_cors
+from homeassistant.const import EVENT_COMPONENT_LOADED
+
+from custom_components.vestahome import async_setup
+from custom_components.vestahome.frontend_setup import STATIC_URL, async_register_frontend
+from tests_ha.ws_helpers import connection
+
+
+@pytest.fixture
+async def registered_http(hass):
+    """Use the actual router/CORS setup, never HTTP component setup (which binds)."""
+    http = HomeAssistantHTTP(
+        hass,
+        ssl_certificate=None,
+        ssl_peer_certificate=None,
+        ssl_key=None,
+        server_host=["127.0.0.1"],
+        server_port=0,
+        trusted_proxies=[],
+        ssl_profile="modern",
+    )
+    previous = hass.http
+    hass.http = http
+    setup_cors(http.app, [])
+    hass.data[frontend.DATA_PANELS_CONFIG] = {}
+    yield http
+    await http.app.cleanup()
+    hass.http = previous
+
+
+@pytest.mark.parametrize("already_loaded", [False, True])
+async def test_real_registration_handles_both_frontend_startup_orders(
+    hass, registered_http, already_loaded
+):
+    if already_loaded:
+        hass.config.components.add("frontend")
+    assert await async_setup(hass, {})
+    if not already_loaded:
+        assert not frontend.async_panel_exists(hass, "vestahome")
+        assert not list(registered_http.app.router.resources())
+        hass.config.components.add("frontend")
+        hass.bus.async_fire_internal(EVENT_COMPONENT_LOADED, {"component": "frontend"})
+    await hass.async_block_till_done()
+    panel = hass.data[frontend.DATA_PANELS]["vestahome"]
+    assert panel.require_admin
+    assert panel.sidebar_title == "VestaHome"
+    assert panel.config["_panel_custom"]["module_url"] == f"{STATIC_URL}/index.js"
+    resources = tuple(registered_http.app.router.resources())
+    assert await async_setup(hass, {})
+    await async_register_frontend(hass, "frontend")
+    await hass.async_block_till_done()
+    assert tuple(registered_http.app.router.resources()) == resources
+    assert hass.data[frontend.DATA_PANELS]["vestahome"] is panel
+    assert registered_http.runner is None
+
+
+@pytest.mark.parametrize("asset", ["index.js", "editor.js", "session.js", "styles.js"])
+async def test_actual_static_handler_resolves_packaged_module(hass, registered_http, asset):
+    hass.config.components.add("frontend")
+    assert await async_setup(hass, {})
+    await hass.async_block_till_done()
+    path = f"{STATIC_URL}/{asset}"
+    match = await registered_http.app.router.resolve(
+        make_mocked_request("GET", path, app=registered_http.app)
+    )
+    request = make_mocked_request("GET", path, app=registered_http.app, match_info=match)
+    response = await match.handler(request)
+    assert isinstance(response, web.FileResponse)
+    # FileResponse does not read the file until transport preparation. Inspect
+    # its pinned aiohttp path here; starting a transport would violate isolation.
+    expected = Path(__file__).parents[1] / "custom_components/vestahome/frontend" / asset
+    assert response._path.resolve() == expected.resolve()
+    assert expected.is_file()
+    assert "Cache-Control" not in response.headers
+
+
+@pytest.mark.parametrize("asset", ["missing.js", "../manifest.json", "%2e%2e/manifest.json"])
+async def test_static_handler_rejects_missing_and_outside_assets(hass, registered_http, asset):
+    hass.config.components.add("frontend")
+    assert await async_setup(hass, {})
+    await hass.async_block_till_done()
+    path = f"{STATIC_URL}/{asset}"
+    match = await registered_http.app.router.resolve(
+        make_mocked_request("GET", path, app=registered_http.app)
+    )
+    request = make_mocked_request("GET", path, app=registered_http.app, match_info=match)
+    with pytest.raises((web.HTTPNotFound, web.HTTPForbidden)):
+        await match.handler(request)
+
+
+@pytest.mark.parametrize("admin", [False, True])
+async def test_real_panel_listing_respects_admin_permission(hass, registered_http, admin):
+    hass.config.components.add("frontend")
+    assert await async_setup(hass, {})
+    await hass.async_block_till_done()
+    websocket_api.async_register_command(hass, frontend.websocket_get_panels)
+    client, replies = connection(hass, admin=admin)
+    client.async_handle({"id": 1, "type": "get_panels"})
+    assert replies[0]["success"]
+    assert ("vestahome" in replies[0]["result"]) is admin

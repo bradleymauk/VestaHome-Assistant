@@ -67,6 +67,17 @@ backoff/Python module is included by the filter.
 
 ## Runtime test isolation
 
+Frontend registration tests use HA's actual HTTP application/router, CORS setup
+and panel registry without binding or starting a server. Synthetic requests
+resolve package module paths and denied paths in memory; the actual get_panels
+command verifies administrator visibility. This is registration/handler evidence,
+not full HA frontend installation or browser transport evidence. The reviewed
+runtime dependency graph does not include HA's frontend asset package. A future
+disposable browser harness needs its own reviewed pins and loopback policy, not
+an exception to this runner's network guard. Never retrieve locally stored or
+encrypted HA keys; live work needs separate authorization and an owner-supplied
+key for that task.
+
 The runner verifies all installed versions before importing HA/pytest. Every test
 uses the harness's temporary config fixture and memory-backed storage; application
 file logging is blocked before creation (pytest's null-device sink is allowed).

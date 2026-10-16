@@ -5,6 +5,16 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-001 registration validation slice (2026-10-16): added actual non-listening
+HA HTTP/static-handler and panel-registry checks for packaged modules, denied
+paths, frontend startup order, idempotence and administrator-only panel listing.
+Local/hosted execution pending. No network guard changes, dependencies, live
+HA/key/board access. Owner approved commit/push. Full disposable browser install
+remains open: review pinned HA frontend assets and a separate loopback-only
+harness first (isolated HA only, no owner's key). HA-003 input/accessibility
+review follows (isolated browser/HA only). Live HA and physical-board checks need
+separate permission; locally stored HA keys must never be accessed.
+
 HA-003 first frontend slice (2026-10-16): package-owned, dependency-free dashboard
 card and admin workspace implemented, with Current above direct-typing Preview.
 Python-owned typing metadata, explicit Refresh, static/panel registration after

@@ -109,11 +109,24 @@ Stop that task-owned server after review. It does not load HA or configuration.
 Pure JS tests cover atomic editing/overflow, geometry, history, snapshot binding,
 stale replies, disconnect/reconnect, duplicate admission and cleanup. HA tests
 cover metadata/refresh auth and registration calls with fake HTTP/panel adapters.
+Additional HA-001 tests exercise the actual HA static router, packaged module
+paths, missing/traversal rejection, panel registry and administrator filtering,
+including registration before/after frontend readiness and repeated setup.
+These construct a non-listening HTTP application and resolve requests in memory;
+they do not start HA's HTTP component, prepare a transport or load HA UI assets.
+Hosted execution evidence belongs in TODO.md, not this description of coverage.
 Manual browser review covers typing, undo/redo, target changes, no optimistic
 Current update, disconnect gating and 360px responsive bounds. This is not yet
 an end-to-end disposable HA install, a complete screen-reader/a11y audit, native
 touch/IME evidence, HA theme/browser matrix or physical-board proof. HA-001 owns
 installation validation; remaining HA-003 input/a11y checks must precede release.
+
+Full disposable browser installation needs a separately reviewed pinned HA
+frontend-assets dependency and loopback-only harness. The current runtime runner
+continues to forbid all socket binding; these registration checks do not relax it.
+No live HA or board key is needed for that future isolated environment. Never
+retrieve a locally stored HA key; live testing requires separate authorization
+and a key explicitly supplied by the owner for that task.
 
 Sources verified 2026-10-16 (documentation only):
 

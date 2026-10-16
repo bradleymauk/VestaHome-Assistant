@@ -14,6 +14,9 @@ explicitly authorized. Preserve user changes.
 - Keep credentials and private messages out of logs, repr and errors.
 - Test with fakes/synthetic input only. Do not access real HA, devices, credentials,
   production configuration or logs without explicit integration-test permission.
+- Never access, search for, decrypt or use a locally stored Home Assistant key.
+  For separately authorized live work, use only a key the owner explicitly
+  supplies for that task; permission for live testing does not waive this rule.
 - Use apply_patch for edits; LF, UTF-8 without BOM, four-space Python indentation.
 - Run the README's offline checks after changes. Do not imply those checks prove
   HA runtime integration, packaging, deployment or device parity.
