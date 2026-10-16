@@ -22,6 +22,11 @@ license/dependency review and recorded hashes under BACK-001.
 
 ## Ownership
 
+HA-003's proposed dashboard/workspace layouts and review-before-frontend gate
+are owned by INTERFACE_DESIGN.md. Its mockup source is design evidence only,
+not a runtime frontend, dependency or installation instruction. TODO.md owns
+approval/delivery status; existing runtime boundaries below remain authoritative.
+
 - `custom_components/vestahome/domain/` owns UI/network-independent logical
   messages and portable serialization. It imports no Home Assistant APIs.
 - HA config flow, coordinator, entities/actions and future storage adapters own

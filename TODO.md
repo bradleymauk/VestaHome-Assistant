@@ -5,6 +5,18 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 interface review (2026-10-15): owner approved the two-surface direction
+(compact dashboard card and full workspace), HA-native blue/theme support and
+functional rather than identical desktop parity. Four disconnected desktop/
+mobile mockups and owning INTERFACE_DESIGN.md now describe the proposed layouts,
+current/draft/preview/outcome separation and review gate. Detailed layout approval
+is still pending. Browser checks exercise text preview/card composition, complete
+132-cell grids and 360/320-width bounds; no console errors. The source is design
+evidence only, not a packaged frontend or a protocol/compiler implementation.
+Owner authorized this design pass's commit/push. No live HA/board/key access,
+runtime changes, new dependencies or resumed deferred features. Next: owner review,
+then validated Send actions and the separately reviewed frontend boundary.
+
 HA-002/003 coordinated-operation slice (2026-10-15): one per-entry gate now owns
 GET/POST admission, rejects concurrent sends and cancels/fences obsolete reads.
 Send acknowledgement remains separate from observed current data. One 15-second
@@ -348,7 +360,8 @@ normalized to LF without changing hash-pinned contract bytes.
 
 ## Next slices, in order
 
-1. HA-003 / HA-002: expose validated send actions, then visualizer/composer controls.
+1. HA-003 / HA-002: review the proposed layouts in INTERFACE_DESIGN.md before
+   frontend implementation; expose validated send actions, then visualizer/composer controls.
    Coordinated read/send/readback verification is the current pass above, not yet
    a user-ready Send feature. Connect
    preview lifecycle with explicit ownership; current device state stays distinct.

@@ -1,0 +1,288 @@
+<div id="vh-interface-review">
+  <div class="viz-carousel" aria-label="VestaHome Assistant interface proposals">
+    <section data-variant="Desktop workspace" aria-label="Desktop workspace proposal"><div class="vh-stage" data-screen="workspace"></div></section>
+    <section data-variant="Mobile workspace" aria-label="Mobile workspace proposal" hidden><div class="vh-stage vh-contained viz-dotted-background" data-screen="workspace" data-mobile="true"></div></section>
+    <section data-variant="Dashboard card" aria-label="Desktop dashboard card proposal" hidden><div class="vh-stage" data-screen="dashboard"></div></section>
+    <section data-variant="Mobile dashboard" aria-label="Mobile dashboard proposal" hidden><div class="vh-stage vh-contained viz-dotted-background" data-screen="dashboard" data-mobile="true"></div></section>
+  </div>
+  <template id="vh-workspace-template">
+    <div class="vh-product vh-workspace">
+      <aside class="vh-sidebar" aria-label="Home Assistant navigation">
+        <div class="vh-ha-name"><i data-lucide="house" aria-hidden="true"></i><span>Home Assistant</span></div>
+        <div class="vh-side-item"><i data-lucide="layout-dashboard" aria-hidden="true"></i>Overview</div>
+        <div class="vh-side-item vh-selected"><i data-lucide="panels-top-left" aria-hidden="true"></i>VestaHome</div>
+        <div class="vh-side-bottom"><i data-lucide="settings" aria-hidden="true"></i>Settings</div>
+      </aside>
+      <div class="vh-page">
+        <header class="vh-topbar"><span class="vh-mobile-menu"><i data-lucide="menu" aria-hidden="true"></i></span><strong>VestaHome Assistant</strong><span class="vh-prototype">Design preview · not connected</span></header>
+        <main class="vh-main">
+          <div class="vh-board-toolbar"><label>Board<select class="vh-board-picker" aria-label="Board"><option>Living room</option><option>Studio</option></select></label><span class="vh-board-type">Flagship · <span data-finish-label>Black</span></span><span class="vh-health" data-health>Last read succeeded</span></div>
+          <div class="vh-compose-grid">
+            <section class="vh-editor vh-surface" aria-label="Composition">
+              <h2>Compose</h2>
+              <div class="vh-modes" aria-label="Input mode"><button type="button" class="cursor-interaction" data-mode="text" aria-pressed="true">Text</button><button type="button" class="cursor-interaction" data-mode="vbml" aria-pressed="false">VBML</button><button type="button" class="cursor-interaction" data-mode="template" aria-pressed="false">Template</button></div>
+              <label class="vh-field">Message<textarea class="vh-source" aria-label="Message" rows="5" spellcheck="false">MAKE YOURSELF
+AT HOME</textarea></label>
+              <div class="vh-two-fields"><label class="vh-field">Alignment<select class="vh-alignment" aria-label="Horizontal alignment"><option value="center">Center</option><option value="left">Left</option><option value="right">Right</option></select></label><label class="vh-field">Transition<select aria-label="Transition" class="vh-transition"><option>Wave</option><option>Drift</option><option>Curtain</option><option>Row</option><option>Diagonal</option><option>Random</option></select></label></div>
+              <div class="vh-editor-footer"><span class="vh-hint">6 rows × 22 characters</span><button type="button" class="vh-secondary cursor-interaction" data-preview><i data-lucide="eye" aria-hidden="true"></i>Preview</button></div>
+              <div class="vh-validation" role="alert" hidden></div>
+            </section>
+            <section class="vh-preview-column" aria-label="Preview and current board">
+              <div class="vh-preview vh-surface"><div class="vh-section-head"><h2>Preview</h2><span class="vh-preview-label">Not sent</span></div><div class="vh-board" data-board="draft" role="img" aria-label="Draft board: Make yourself at home"></div><div class="vh-preview-caption">Your draft · separate from the current board</div></div>
+              <details class="vh-current vh-surface" open><summary class="cursor-interaction"><span>Current board</span><span class="vh-current-tag">Last observed</span><i data-lucide="chevron-down" aria-hidden="true"></i></summary><div class="vh-current-body"><div class="vh-board" data-board="current" role="img" aria-label="Current board: Welcome home"></div><div class="vh-current-footer"><span class="vh-hint" data-read-label>Last read: just now</span><button type="button" class="vh-quiet cursor-interaction" data-refresh><i data-lucide="refresh-cw" aria-hidden="true"></i>Refresh</button></div></div></details>
+            </section>
+          </div>
+          <footer class="vh-send-row"><div class="vh-outcome" aria-live="polite">Ready to preview</div><button type="button" class="vh-primary cursor-interaction" data-send><i data-lucide="send" aria-hidden="true"></i>Send preview</button></footer>
+        </main>
+      </div>
+    </div>
+  </template>
+  <template id="vh-dashboard-template">
+    <div class="vh-product vh-dashboard">
+      <header class="vh-topbar"><i data-lucide="menu" aria-hidden="true"></i><strong>Overview</strong><span class="vh-prototype">Design preview · not connected</span></header>
+      <div class="vh-dashboard-content">
+        <div class="vh-room-heading"><h2>Living room</h2><span class="vh-hint">Home</span></div>
+        <section class="vh-dashboard-card vh-surface" aria-label="Living room board">
+          <div class="vh-section-head"><div><h2>Vestaboard</h2><span class="vh-hint">Flagship · <span data-finish-label>Black</span></span></div><span class="vh-health" data-health>Last read succeeded</span></div>
+          <div class="vh-board" data-board="current" role="img" aria-label="Current board: Welcome home"></div>
+          <div class="vh-dashboard-footer"><span class="vh-hint" data-read-label>Last read: just now</span><button type="button" class="vh-quiet cursor-interaction" data-refresh aria-label="Refresh board"><i data-lucide="refresh-cw" aria-hidden="true"></i></button><button type="button" class="vh-primary cursor-interaction" data-compose aria-expanded="false"><i data-lucide="pencil" aria-hidden="true"></i>Compose</button></div>
+          <div class="vh-quick-compose" hidden><label class="vh-field">Message<textarea class="vh-source" rows="3" aria-label="Quick composition message">MAKE YOURSELF
+AT HOME</textarea></label><div class="vh-board" data-board="draft" role="img" aria-label="Draft board: Make yourself at home"></div><div class="vh-validation" role="alert" hidden></div><div class="vh-quick-actions"><button type="button" class="vh-secondary cursor-interaction" data-preview>Preview</button><button type="button" class="vh-primary cursor-interaction" data-send>Send preview</button></div></div>
+          <div class="vh-outcome" aria-live="polite"></div>
+        </section>
+      </div>
+    </div>
+  </template>
+</div>
+<style>
+  #vh-interface-review { color-scheme: light dark; }
+  #vh-interface-review .vh-stage { min-height: 740px; padding: 8px 0 22px; box-sizing: border-box; }
+  #vh-interface-review .vh-contained { display: flex; justify-content: center; align-items: flex-start; }
+  #vh-interface-review .vh-product { --vh-bg: light-dark(#f5f7f9,#101820); --vh-surface: light-dark(#ffffff,#1c2731); --vh-ink: light-dark(#192933,#edf4f8); --vh-muted: light-dark(#526571,#adbecb); --vh-line: light-dark(#d5e0e7,#34434f); --vh-blue: light-dark(#006e9c,#70d3f6); --vh-blue-fill: light-dark(#007fae,#0c8eb8); --vh-on-blue: #ffffff; --vh-soft: light-dark(#e5f4fb,#163a4a); --vh-error: light-dark(#b3261e,#ffb4ab); --vh-tile: #252728; --vh-tile-top: #303233; --vh-tile-ink: #f3f1e9; --vh-frame: #131516; font: 14px/1.45 "Segoe UI",system-ui,sans-serif; color: var(--vh-ink); background: var(--vh-bg); border: 1px solid var(--vh-line); border-radius: 16px; overflow: clip; box-sizing: border-box; width: 100%; }
+  #vh-interface-review .vh-product *, #vh-interface-review .vh-product *::before, #vh-interface-review .vh-product *::after { box-sizing: border-box; }
+  #vh-interface-review .vh-product[data-finish="White"] { --vh-tile: #ecebe5; --vh-tile-top: #f7f6f0; --vh-tile-ink: #222526; --vh-frame: #d4d3cb; }
+  #vh-interface-review [hidden] { display: none !important; }
+  #vh-interface-review .vh-workspace { display: grid; grid-template-columns: 154px minmax(0,1fr); min-height: 690px; }
+  #vh-interface-review h2 { font: 500 16px/1.4 "Segoe UI",system-ui,sans-serif; margin: 0; }
+  #vh-interface-review strong { font-weight: 500; }
+  #vh-interface-review .vh-sidebar { background: var(--vh-surface); border-right: 1px solid var(--vh-line); padding: 18px 10px; display: flex; flex-direction: column; gap: 12px; }
+  #vh-interface-review .vh-ha-name { display: flex; align-items: center; gap: 8px; padding: 4px 6px 24px; color: var(--vh-blue); font-weight: 500; }
+  #vh-interface-review .vh-side-item, #vh-interface-review .vh-side-bottom { display: flex; align-items: center; gap: 10px; padding: 12px 9px; border-radius: 9px; }
+  #vh-interface-review .vh-selected { color: var(--vh-blue); background: var(--vh-soft); }
+  #vh-interface-review .vh-side-bottom { margin-top: auto; color: var(--vh-muted); }
+  #vh-interface-review .vh-page { min-width: 0; }
+  #vh-interface-review .vh-topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 18px 22px; min-height: 70px; background: var(--vh-surface); border-bottom: 1px solid var(--vh-line); }
+  #vh-interface-review .vh-topbar strong { font-size: 17px; }
+  #vh-interface-review .vh-prototype { font-size: 12px; color: var(--vh-muted); margin-left: auto; }
+  #vh-interface-review .vh-mobile-menu { display: none; }
+  #vh-interface-review .vh-main { padding: 22px; }
+  #vh-interface-review .vh-board-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 22px; }
+  #vh-interface-review label { display: grid; gap: 7px; font-size: 13px; color: var(--vh-muted); }
+  #vh-interface-review select, #vh-interface-review textarea { font: inherit; color: var(--vh-ink); background: var(--vh-surface); border: 1px solid var(--vh-line); border-radius: 8px; padding: 10px; min-width: 0; max-width: 100%; }
+  #vh-interface-review select { min-height: 44px; }
+  #vh-interface-review textarea { width: 100%; resize: vertical; font: 14px/1.6 ui-monospace,Consolas,monospace; }
+  #vh-interface-review .vh-board-picker { width: 188px; }
+  #vh-interface-review .vh-board-type { color: var(--vh-muted); padding-bottom: 12px; font-size: 12px; }
+  #vh-interface-review .vh-health { color: var(--vh-blue); font-size: 12px; margin-left: auto; padding-bottom: 12px; }
+  #vh-interface-review .vh-compose-grid { display: grid; grid-template-columns: minmax(240px,.85fr) minmax(0,1.15fr); align-items: start; gap: 16px; }
+  #vh-interface-review .vh-surface { background: var(--vh-surface); border: 1px solid var(--vh-line); border-radius: 12px; }
+  #vh-interface-review .vh-editor { padding: 18px; }
+  #vh-interface-review .vh-modes { display: flex; border-bottom: 1px solid var(--vh-line); gap: 8px; margin: 12px 0 16px; }
+  #vh-interface-review button { font: 500 13px/1.3 "Segoe UI",system-ui,sans-serif; border: 0; border-radius: 9px; min-height: 44px; padding: 10px 14px; display: inline-flex; justify-content: center; align-items: center; gap: 8px; }
+  #vh-interface-review button:disabled { opacity: .5; cursor: not-allowed; }
+  #vh-interface-review .vh-modes button { min-height: 40px; padding: 8px; border-radius: 0; background: transparent; color: var(--vh-muted); border-bottom: 2px solid transparent; }
+  #vh-interface-review .vh-modes button[aria-pressed="true"] { color: var(--vh-blue); border-bottom-color: var(--vh-blue); }
+  #vh-interface-review .vh-two-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+  #vh-interface-review .vh-editor-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 18px; }
+  #vh-interface-review .vh-hint { color: var(--vh-muted); font-size: 12px; }
+  #vh-interface-review .vh-primary { background: var(--vh-blue-fill); color: var(--vh-on-blue); }
+  #vh-interface-review .vh-secondary { background: var(--vh-soft); color: var(--vh-blue); }
+  #vh-interface-review .vh-quiet { background: transparent; color: var(--vh-blue); min-width: 44px; }
+  #vh-interface-review .vh-preview-column { display: grid; gap: 14px; min-width: 0; }
+  #vh-interface-review .vh-preview { padding: 16px; }
+  #vh-interface-review .vh-section-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  #vh-interface-review .vh-preview-label { color: var(--vh-blue); font-size: 12px; }
+  #vh-interface-review .vh-board { display: grid; grid-template-columns: repeat(22,minmax(0,1fr)); gap: 2px; padding: 9px; background: var(--vh-frame); border-radius: 7px; container-type: inline-size; }
+  #vh-interface-review .vh-bit { display: grid; place-items: center; aspect-ratio: 1.03; min-width: 0; background: linear-gradient(to bottom,var(--vh-tile-top) 49%,var(--vh-tile) 49%,var(--vh-tile) 100%); border-radius: 1px; color: var(--vh-tile-ink); font: 500 clamp(11px,2cqw,18px)/1 ui-monospace,Consolas,monospace; }
+  #vh-interface-review .vh-preview-caption { margin-top: 12px; color: var(--vh-muted); font-size: 12px; }
+  #vh-interface-review summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 12px 16px; font-weight: 500; list-style: none; cursor: default; }
+  #vh-interface-review summary::-webkit-details-marker { display: none; }
+  #vh-interface-review .vh-current-tag { color: var(--vh-muted); font: 400 12px/1.4 "Segoe UI",system-ui,sans-serif; }
+  #vh-interface-review .vh-current-body { padding: 0 16px 8px; }
+  #vh-interface-review .vh-current-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px; }
+  #vh-interface-review .vh-send-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--vh-line); }
+  #vh-interface-review .vh-outcome { color: var(--vh-muted); font-size: 12px; min-height: 18px; overflow-wrap: anywhere; }
+  #vh-interface-review .vh-validation { color: var(--vh-error); font-size: 13px; padding-top: 10px; }
+  #vh-interface-review .vh-dashboard { min-height: 690px; }
+  #vh-interface-review .vh-dashboard-content { max-width: 560px; padding: 28px; }
+  #vh-interface-review .vh-room-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  #vh-interface-review .vh-dashboard-card { padding: 20px; }
+  #vh-interface-review .vh-dashboard-card .vh-health { padding: 0; }
+  #vh-interface-review .vh-dashboard-footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 12px; }
+  #vh-interface-review .vh-dashboard-footer .vh-hint { margin-right: auto; }
+  #vh-interface-review .vh-quick-compose { margin-top: 16px; border-top: 1px solid var(--vh-line); padding-top: 16px; }
+  #vh-interface-review .vh-quick-compose .vh-board { margin-top: 14px; }
+  #vh-interface-review .vh-quick-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 12px 0; }
+  #vh-interface-review .vh-dashboard-card > .vh-outcome:not(:empty) { padding-top: 12px; }
+  #vh-interface-review [data-mobile] .vh-product { width: 390px; max-width: 100%; }
+  #vh-interface-review [data-mobile] .vh-workspace { display: block; }
+  #vh-interface-review [data-mobile] .vh-sidebar { display: none; }
+  #vh-interface-review [data-mobile] .vh-mobile-menu { display: inline-flex; }
+  #vh-interface-review [data-mobile] .vh-main { padding: 16px; }
+  #vh-interface-review [data-mobile] .vh-topbar { padding: 16px; gap: 10px; }
+  #vh-interface-review [data-mobile] .vh-prototype { margin-left: 0; flex-basis: 100%; }
+  #vh-interface-review [data-mobile] .vh-compose-grid { display: flex; flex-direction: column; }
+  #vh-interface-review [data-mobile] .vh-preview-column { order: -1; width: 100%; }
+  #vh-interface-review [data-mobile] .vh-editor { width: 100%; padding: 14px; }
+  #vh-interface-review [data-mobile] .vh-board-toolbar { gap: 8px; margin-bottom: 16px; }
+  #vh-interface-review [data-mobile] .vh-board-picker { width: 170px; }
+  #vh-interface-review [data-mobile] .vh-health { margin-left: 0; flex-basis: 100%; padding: 0; }
+  #vh-interface-review [data-mobile] .vh-dashboard-content { padding: 20px 14px; }
+  #vh-interface-review [data-mobile] .vh-dashboard-card { padding: 14px; }
+  #vh-interface-review [data-mobile] .vh-send-row { align-items: flex-start; }
+  #vh-interface-review [data-mobile] .vh-send-row .vh-primary { flex-shrink: 0; }
+  #vh-interface-review [data-mobile] textarea { font-size: 16px; }
+  @media(max-width:760px) {
+    #vh-interface-review .vh-workspace { display: block; }
+    #vh-interface-review .vh-sidebar { display: none; }
+    #vh-interface-review .vh-mobile-menu { display: inline-flex; }
+    #vh-interface-review .vh-compose-grid { grid-template-columns: minmax(0,1fr); }
+    #vh-interface-review .vh-preview-column { order: -1; }
+    #vh-interface-review .vh-prototype { margin-left: 0; }
+    #vh-interface-review .vh-stage { min-height: 1040px; }
+  }
+  @media(max-width:400px) {
+    #vh-interface-review .vh-main { padding: 12px; }
+    #vh-interface-review .vh-topbar { padding: 14px; }
+    #vh-interface-review .vh-topbar strong { font-size: 16px; }
+    #vh-interface-review .vh-dashboard-content { padding: 18px 10px; }
+    #vh-interface-review .vh-dashboard-card { padding: 12px; }
+    #vh-interface-review .vh-board-toolbar .vh-health { margin-left: 0; flex-basis: 100%; padding: 0; }
+  }
+</style>
+<script>
+(() => {
+  const root = document.getElementById('vh-interface-review');
+  const defaults = { finish: 'Black', outcome: 'ready', expandCurrent: false };
+  const saved = window.openai?.widgetState?.modelContent;
+  const options = { ...defaults };
+  if (saved && typeof saved === 'object') {
+    if (['Black','White'].includes(saved.finish)) options.finish = saved.finish;
+    if (['ready','offline','checking','uncertain'].includes(saved.outcome)) options.outcome = saved.outcome;
+    if (typeof saved.expandCurrent === 'boolean') options.expandCurrent = saved.expandCurrent;
+  }
+  const currentText = 'WELCOME HOME';
+  const initialDraft = 'MAKE YOURSELF\nAT HOME';
+  const screens = [];
+  function board(element, text, alignment = 'center') {
+    const rows = Array.from({length:6}, () => Array(22).fill(''));
+    const lines = text.split('\n');
+    const top = Math.floor((6 - lines.length) / 2);
+    lines.forEach((line, r) => {
+      const offset = alignment === 'left' ? 0 : alignment === 'right' ? 22-line.length : Math.floor((22-line.length)/2);
+      [...line].forEach((char,c) => { if (top+r >= 0 && top+r < 6 && offset+c >= 0 && offset+c < 22) rows[top+r][offset+c] = char; });
+    });
+    element.replaceChildren(...rows.flat().map(char => {
+      const cell = document.createElement('span'); cell.className = 'vh-bit'; cell.textContent = char; cell.setAttribute('aria-hidden','true'); return cell;
+    }));
+    element.setAttribute('aria-label', `${element.dataset.board === 'current' ? 'Last observed board' : 'Unsent preview'}: ${text.replaceAll('\n', ', ')}`);
+  }
+  function persist() {
+    window.openai?.setWidgetState?.({modelContent:{finish:options.finish,outcome:options.outcome,expandCurrent:options.expandCurrent},privateContent:null}).catch(() => {});
+  }
+  function applyOptions() {
+    root.querySelectorAll('.vh-product').forEach(el => el.dataset.finish = options.finish);
+    root.querySelectorAll('[data-finish-label]').forEach(el => el.textContent = options.finish);
+    root.querySelectorAll('[data-health]').forEach(el => el.textContent = options.outcome === 'offline' ? 'Last read failed · stale' : 'Last read succeeded');
+    screens.forEach(({stage, product}) => {
+      const details = product.querySelector('details');
+      if (details && stage.hasAttribute('data-mobile')) details.open = options.expandCurrent;
+      const outcome = product.querySelector('.vh-outcome');
+      const messages = {ready:stage.dataset.screen === 'workspace' ? 'Ready to preview' : '',offline:'Offline · last observed content retained.',checking:'Acknowledged · checking board after settle delay.',uncertain:'Delivery uncertain · refresh before deciding to send again.'};
+      outcome.textContent = messages[options.outcome];
+      product.querySelectorAll('[data-send]').forEach(el => el.disabled = options.outcome !== 'ready' || product.dataset.dirty === 'true');
+      product.querySelectorAll('[data-preview]').forEach(el => el.disabled = options.outcome === 'checking');
+      outcome.style.color = options.outcome === 'uncertain' ? 'var(--vh-error)' : 'var(--vh-muted)';
+    });
+  }
+  root.querySelectorAll('[data-screen]').forEach((stage,index) => {
+    const template = root.querySelector(stage.dataset.screen === 'workspace' ? '#vh-workspace-template' : '#vh-dashboard-template');
+    stage.append(template.content.cloneNode(true));
+    const product = stage.querySelector('.vh-product');
+    product.setAttribute('aria-label', `${stage.hasAttribute('data-mobile') ? 'Mobile' : 'Desktop'} ${stage.dataset.screen}`);
+    const source = product.querySelector('.vh-source');
+    const preview = product.querySelector('[data-board="draft"]');
+    const error = product.querySelector('.vh-validation');
+    let mode = 'text';
+    let draft = initialDraft;
+    let dirty = false;
+    const presets = {text:initialDraft,vbml:'{"components":[{"template":"MAKE YOURSELF AT HOME"}]}',template:'WELCOME {{guest}}\n{{#if evening}}GOOD EVENING{{else}}GOOD DAY{{/if}}'};
+    product.querySelectorAll('[data-board="current"]').forEach(el => board(el,currentText));
+    board(preview,draft);
+    function flagDirty() {
+      dirty = true;
+      product.dataset.dirty = 'true';
+      product.querySelectorAll('[data-send]').forEach(el => el.disabled = true);
+      product.querySelector('.vh-outcome').textContent = 'Draft changed · preview before sending';
+      const label = product.querySelector('.vh-preview-label');
+      if (label) label.textContent = 'Previous preview';
+    }
+    source.addEventListener('input', flagDirty);
+    product.querySelector('.vh-alignment')?.addEventListener('change', flagDirty);
+    product.querySelectorAll('[data-mode]').forEach(button => button.addEventListener('click', () => {
+      mode = button.dataset.mode;
+      product.querySelectorAll('[data-mode]').forEach(el => el.setAttribute('aria-pressed',String(el === button)));
+      source.value = presets[mode]; flagDirty();
+    }));
+    product.querySelectorAll('[data-preview]').forEach(button => button.addEventListener('click', () => {
+      error.hidden = true;
+      let text = source.value.toUpperCase().replaceAll('\r','').trim();
+      if (mode !== 'text') {
+        if (source.value !== presets[mode]) { error.textContent = 'This design preview only renders the supplied VBML/template sample.'; error.hidden = false; return; }
+        text = mode === 'vbml' ? initialDraft : 'WELCOME ALEX\nGOOD EVENING';
+      }
+      if (!text || text.split('\n').length > 6 || text.split('\n').some(line => line.length > 22) || !/^[A-Z0-9 !?.,:\-\n]+$/.test(text)) {
+        error.textContent = 'Prototype input: use 1–6 lines of up to 22 basic letters, digits or punctuation.'; error.hidden = false; return;
+      }
+      draft = text; dirty = false; product.dataset.dirty = 'false'; board(preview,draft,product.querySelector('.vh-alignment')?.value || 'center');
+      product.querySelector('.vh-outcome').textContent = 'Preview ready · not sent';
+      product.querySelectorAll('[data-send]').forEach(el => el.disabled = options.outcome !== 'ready');
+      const label = product.querySelector('.vh-preview-label'); if (label) label.textContent = 'Not sent';
+    }));
+    product.querySelectorAll('[data-send]').forEach(button => button.addEventListener('click', () => {
+      if (dirty || options.outcome !== 'ready') return;
+      product.querySelector('.vh-outcome').textContent = 'Demo only · acknowledgement shown; current board stays unchanged.';
+    }));
+    product.querySelectorAll('[data-refresh]').forEach(button => button.addEventListener('click', () => {
+      product.querySelector('[data-read-label]').textContent = 'Demo read: just now';
+      product.querySelector('.vh-outcome').textContent = 'Demo only · current board refreshed; draft retained.';
+    }));
+    product.querySelector('[data-compose]')?.addEventListener('click', event => {
+      const panel = product.querySelector('.vh-quick-compose'); panel.hidden = !panel.hidden;
+      event.currentTarget.setAttribute('aria-expanded',String(!panel.hidden));
+      if (!panel.hidden) source.focus();
+    });
+    product.querySelector('.vh-board-picker')?.addEventListener('change', () => {
+      flagDirty();
+      product.querySelector('.vh-outcome').textContent = 'Target changed · draft retained; preview before sending';
+    });
+    screens.push({stage,product});
+  });
+  applyOptions();
+  if (globalThis.Tweak) {
+    const tweak = new Tweak({container:root, onChange:() => {applyOptions();persist();}});
+    tweak.addSelect(options,'finish',{label:'Physical board finish',options:['Black','White']});
+    tweak.addSelect(options,'outcome',{label:'Connection / send state',options:[{label:'Ready',value:'ready'},{label:'Read failed',value:'offline'},{label:'Awaiting readback',value:'checking'},{label:'Delivery uncertain',value:'uncertain'}]});
+    tweak.addToggle(options,'expandCurrent',{label:'Expand current board on mobile'});
+  }
+  window.addEventListener('openai:set_globals', event => {
+    const next = event.detail?.globals?.widgetState?.modelContent;
+    if (!next || typeof next !== 'object') return;
+    if (['Black','White'].includes(next.finish)) options.finish = next.finish;
+    if (['ready','offline','checking','uncertain'].includes(next.outcome)) options.outcome = next.outcome;
+    if (typeof next.expandCurrent === 'boolean') options.expandCurrent = next.expandCurrent;
+    applyOptions();
+  });
+  if (globalThis.lucide) lucide.createIcons({attrs:{width:18,height:18}});
+})();
+</script>

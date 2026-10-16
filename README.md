@@ -14,6 +14,9 @@ it is now owned by the coordinator's serialized read/send gate, cancellation and
 one-time delayed readback. Send is not yet exposed as an entity/action. Observed
 current content remains distinct from acknowledgement and preview.
 No real network, credentials or HA installation is needed for tests.
+Proposed desktop/mobile dashboard and workspace layouts are documented in
+[interface design review](docs/INTERFACE_DESIGN.md); these are disconnected
+mockups awaiting review, not an installed HA interface.
 Pure logical text formatting now consumes all pinned shared text vectors,
 including typed errors, replacement warnings and UTF-16 offsets. Local VBML and
 safe-template compilers now consume the remaining composition vectors. Pure
