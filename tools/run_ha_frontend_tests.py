@@ -3,6 +3,7 @@
 import importlib.metadata
 import sys
 import tempfile
+import warnings
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,12 +18,25 @@ from tools.run_ha_tests import (  # noqa: E402
 )
 
 
+def configure_frontend_warning_filter(category):
+    """HA 2026.10.1 retains one string-key compatibility alias in HTTP setup."""
+    warnings.filterwarnings(
+        "ignore",
+        message=r"^It is recommended to use web\.AppKey instances for keys\.\nhttps://docs\.aiohttp\.org/en/stable/web_advanced\.html#application-s-config$",
+        category=category,
+        module=r"^homeassistant\.components\.http\.server$",
+    )
+
+
 def main():
     check_environment()
     report = check_frontend_review()
     if importlib.metadata.version(report["name"]) != report["version"]:
         raise ValueError("Install the reviewed HA frontend asset wheel first.")
     configure_upstream_warning_filter()
+    from aiohttp.web_exceptions import NotAppKeyWarning
+
+    configure_frontend_warning_filter(NotAppKeyWarning)
     root = ROOT / "artifacts/ha-frontend-tests"
     root.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix="run-", dir=root))

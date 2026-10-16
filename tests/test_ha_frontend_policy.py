@@ -6,10 +6,12 @@ import socket
 import subprocess
 import sys
 import unittest
+import warnings
 from unittest.mock import patch
 
 from tools import bootstrap_ha_frontend
 from tools.ha_loopback_policy import LoopbackPolicy
+from tools.run_ha_frontend_tests import configure_frontend_warning_filter
 
 
 class Listener:
@@ -20,6 +22,33 @@ class Listener:
 
 
 class FrontendPolicyTests(unittest.TestCase):
+    def test_upstream_compatibility_warning_exception_is_exact(self):
+        class SyntheticAppKeyWarning(UserWarning):
+            pass
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            configure_frontend_warning_filter(SyntheticAppKeyWarning)
+            message = (
+                "It is recommended to use web.AppKey instances for keys.\n"
+                "https://docs.aiohttp.org/en/stable/web_advanced.html#application-s-config"
+            )
+            warnings.warn_explicit(
+                message,
+                SyntheticAppKeyWarning,
+                "synthetic.py",
+                273,
+                module="homeassistant.components.http.server",
+            )
+            for text, module in [
+                ("Unrelated", "homeassistant.components.http.server"),
+                (message, "custom_components.vestahome"),
+            ]:
+                with self.assertRaises(SyntheticAppKeyWarning):
+                    warnings.warn_explicit(
+                        text, SyntheticAppKeyWarning, "synthetic.py", 1, module=module
+                    )
+
     def test_actual_child_socket_guard_allows_only_its_fresh_listener(self):
         code = """
 import json, socket, sys

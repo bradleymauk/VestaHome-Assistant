@@ -93,8 +93,7 @@ installed assets plus VestaHome's package modules over real HTTP/WebSocket.
 Tests use a unique config directory beneath `artifacts/ha-frontend-tests`,
 memory-backed HA storage, generated synthetic-user authentication and fake board
 reads. Source-IP discovery is replaced with numeric loopback; there is no LAN
-probe, production configuration, real key or device access. No browser executable
-is installed or launched by this gate. Because HA's public config rejects port
+probe, production configuration, real key or device access. Because HA's public config rejects port
 zero, a test-only server factory substitutes zero after schema validation and
 asserts numeric loopback/no Supervisor socket. The actual HA server still binds,
 serves and shuts down normally; the audit rejects any nonzero bind, including a
@@ -112,6 +111,13 @@ deny-all-network policy is not changed. Shared result admission still rejects
 empty/skipped/expected-failure runs and file logging, with fatal warnings except
 the exact reviewed upstream exceptions. HA shutdown and fixture cleanup must
 release the server/tasks; no lingering-resource allowance is added.
+
+Actual HTTP initialization in HA 2026.10.1 writes the legacy `app["hass"]` alias
+alongside its AppKey. With aiohttp 3.14.4 this emits NotAppKeyWarning. Only the
+exact two-line AppKey recommendation, that category, and `http.server` module
+are exempted in this separate gate's runner/pytest config. The base socket-free
+gate is unchanged. A foundation regression proves unrelated warnings and the
+same warning in product code remain fatal; baseline upgrades require re-review.
 
 The runner verifies all installed versions before importing HA/pytest. Every test
 uses the harness's temporary config fixture and memory-backed storage; application
