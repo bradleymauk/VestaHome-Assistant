@@ -15,6 +15,11 @@ lint/format/source gate, 81 foundation tests and 16 frontend tests pass without
 failures/skips. Installed Linux/browser execution is pending; authored browser
 cases are not passing evidence. No live HA/key/board access or dependency changes.
 Owner authorized commit/push and isolated CI verification for this pass.
+Initial hosted run 38931753378 passed four offline jobs and 12/14 browser cases;
+the two Refresh cases lacked a fake read beyond fixture setup. The isolated
+transport failed instead of reaching a board. Added an explicit scoped fake read
+for the Refresh action without changing production or isolation behavior; fresh
+hosted verification is pending.
 Remaining HA-003 release gates include native mobile/IME, actual screen-reader
 output, real custom-theme selection and additional browsers.
 

@@ -274,9 +274,13 @@ async def test_accessible_status_and_focus_recovery(installation, browser_page, 
     page, _ = browser_page
     await page.keyboard.type("a")
     draft = await workspace.locator("[data-draft] .cell").all_text_contents()
-    await workspace.get_by_role("button", name="Refresh", exact=True).click()
-    await expect(workspace.get_by_role("button", name="Reconnect", exact=True)).to_be_focused()
-    await expect(notice).to_contain_text("Board refreshed")
+    with patch(
+        "custom_components.vestahome.coordinator.async_verify_connection",
+        return_value=LogicalMessage.blank(),
+    ):
+        await workspace.get_by_role("button", name="Refresh", exact=True).click()
+        await expect(workspace.get_by_role("button", name="Reconnect", exact=True)).to_be_focused()
+        await expect(notice).to_contain_text("Board refreshed")
     # Repeated unrelated status rendering must neither replace live-region text
     # nodes nor steal focus from the editor after completion.
     await workspace.locator("[data-type]").click()
