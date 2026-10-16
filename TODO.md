@@ -5,6 +5,25 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 desktop editor pass verified/deployed (2026-10-16): source 8d6c837 passed
+[hosted run 38971440833](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38971440833),
+all five jobs: 92 foundation and 31 frontend tests on each Windows/Linux lane,
+195 isolated HA tests, 7 HTTP/lifecycle checks and 52 Chromium/Firefox cases;
+zero failed/skipped required tests. This supersedes pending notes below. Editor
+review, transition controls and multi-bit selection are implemented/tested, with
+the auxiliary control row removed. No mobile/scheduling/library scope expansion.
+Built private-preview archive SHA-256
+`670695bd8b734184d3a7531763736982a378f2891c4c8e4a28f80baaee2e9b9d`.
+Under existing owner approval, verified the previous five hosted files against
+the known 7c15309 package, backed them up, and replaced exactly those five static
+demo files. All deployed hashes and HTTP 200/source banner 8d6c83704875 verified.
+Recoverable originals: ignored artifacts/private-preview/backups/
+before-8d6c837-5e6341b4cee9434d8c5c6b248b8d8398. No HA API/key/config access,
+integration installation, restart or physical-board I/O. Next: owner Firefox
+acceptance after hard refresh, then reviewed saved-library contract/presentation
+work without live access. Installed HA/board acceptance remains separate; mobile,
+WebKit, schedules/sync and public distribution remain deferred/separate work.
+
 HA-003 desktop command-bar/selection continuation (2026-10-16): owner confirmed
 items 1–3 mean editor review, remaining transition controls and multi-bit selection.
 Added Classic/provider-default omission, bounded whole-number tuning, immutable

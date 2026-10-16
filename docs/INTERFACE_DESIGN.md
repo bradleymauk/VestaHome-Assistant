@@ -37,8 +37,9 @@ use; this is a UI scope decision, not a backend removal or protocol change.
 - Dashboard: retain the compact read-only observed-board card and access to the
   direct-board workspace. Do not introduce a quick-composition text box. Whether
   direct typing also belongs inline on the card remains a later layout decision.
-- Color painting, text/VBML/template UI and richer composition tools are later
-  slices, outside this typing-only first-release interface.
+- Desktop color painting, rectangular selection and transition controls are now
+  approved follow-ups described below. Separate text/VBML/template editors remain
+  outside this first-release interface; mobile control remains deferred.
 
 The approved conversation mockups use this board-first ordering. Sources are
 preserved in `design/ha-board-first-desktop.html` and `design/ha-board-first-mobile.html`.
