@@ -129,8 +129,8 @@ class VestaHomeWorkspace extends VestaHomeView {
       const row = Math.max(0,Math.min(ROWS-1,Math.floor((event.clientY-rect.top-pad)/(rect.height-2*pad)*ROWS)));
       this.edit(()=>this.draft.select(row*COLUMNS+col));
     };
-    this.input.oncompositionstart = () => { this.composing=true; };
-    this.input.oncompositionend = () => { this.composing=false; this.flushInput(); };
+    this.input.addEventListener('compositionstart', () => { this.composing=true; });
+    this.input.addEventListener('compositionend', () => { this.composing=false; this.flushInput(); });
     this.input.oninput = event => { if (!this.composing && !event.isComposing) this.flushInput(); };
     this.input.onpaste = event => { event.preventDefault(); this.edit(()=>this.draft.write(event.clipboardData.getData('text/plain'))); this.input.value=''; };
     this.input.onbeforeinput = event => {

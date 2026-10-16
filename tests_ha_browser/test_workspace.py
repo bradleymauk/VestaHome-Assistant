@@ -337,19 +337,31 @@ async def test_dom_paste_atomic_errors_and_composition_commit(installation, brow
         assert await cells.all_text_contents() == before
         await workspace.locator("[data-row]").select_option(index=0)
         await workspace.locator("[data-column]").select_option(index=0)
-        await capture.dispatch_event("compositionstart", {"data": ""})
-        await capture.evaluate("element => { element.value='z'; }")
-        await capture.dispatch_event(
-            "input", {"data": "z", "inputType": "insertCompositionText", "isComposing": True}
-        )
-        await capture.dispatch_event("keydown", {"key": "ArrowRight", "isComposing": True})
+        # Use real DOM constructors so the driver's generic-event fallback cannot
+        # silently discard CompositionEvent/InputEvent/KeyboardEvent properties.
+        await capture.evaluate("""element => {
+            element.dispatchEvent(new CompositionEvent('compositionstart', {data:'', bubbles:true}));
+            element.value='z';
+            element.dispatchEvent(new InputEvent('input', {
+                data:'z', inputType:'insertCompositionText', isComposing:true, bubbles:true
+            }));
+            element.dispatchEvent(new KeyboardEvent('keydown', {
+                key:'ArrowRight', isComposing:true, bubbles:true, cancelable:true
+            }));
+        }""")
+        assert await workspace.evaluate("element => element.composing") is True
         assert await cells.all_text_contents() == before
         await expect(workspace.locator("#position")).to_contain_text("Row 1, column 1")
-        await capture.dispatch_event("compositionend", {"data": "z"})
+        await capture.evaluate("""element => element.dispatchEvent(
+            new CompositionEvent('compositionend', {data:'z', bubbles:true})
+        )""")
+        assert await workspace.evaluate("element => element.composing") is False
         await expect(cells.nth(0)).to_have_text("Z")
         await expect(capture).to_have_value("")
         # A trailing input notification must not replay an already consumed commit.
-        await capture.dispatch_event("input", {"data": "z", "inputType": "insertText"})
+        await capture.evaluate("""element => element.dispatchEvent(
+            new InputEvent('input', {data:'z', inputType:'insertText', bubbles:true})
+        )""")
         await expect(cells.nth(1)).to_have_text("B")
         await expect(workspace.locator("#position")).to_contain_text("Row 1, column 2")
         await workspace.locator("[data-undo]").click()
