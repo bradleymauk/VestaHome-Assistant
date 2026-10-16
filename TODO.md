@@ -5,6 +5,16 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 WebKit admission preparation (2026-10-16): inspected the exact official
+revision 2370 ZIP without extraction/execution. Recorded hash/redirect/size,
+60 entries/15 internal library links, launcher/WPE wrappers and lack of standalone
+license notices in a separate unadmitted candidate record. Existing browser
+admission still permits only Chromium/Firefox. Added a read-only disposable Linux
+CI prerequisite inventory and synthetic parser/platform tests, preserving all
+existing runtime/browser gates and timeout/isolation rules. No package installation,
+live HA, stored key, physical board, local browser or Linux installation. Local
+and hosted validation pending; this is preparation, not delivered WebKit coverage.
+
 HA-003 Safari/WebKit assessment (2026-10-16): reviewed official Playwright browser/
 emulation guidance, exact 1.64.0 WebKit metadata/launcher/native dependencies and
 HA Companion troubleshooting guidance. Recommend adding required Linux WebKit

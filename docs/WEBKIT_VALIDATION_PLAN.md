@@ -89,4 +89,32 @@ and owner/device participation must be arranged explicitly first.
 - https://raw.githubusercontent.com/microsoft/playwright/v1.64.0/packages/playwright-core/src/server/registry/nativeDeps.ts
 - https://companion.home-assistant.io/docs/troubleshooting/faqs/
 
-No WebKit artifact has been admitted, installed or executed by this assessment.
+## Candidate inspection and prerequisite inventory
+
+The implementation admission pass inspected the official revision 2370 Ubuntu
+archive as inert ZIP data on Windows, without extracting or executing it.
+ha-webkit-candidate.json records exact URL/redirect, size, hash, source revision
+and the deduplicated 51-package list from pinned nativeDeps.ts. It is deliberately
+separate from ha-browser-dependencies.json: the candidate is not admitted and the
+existing installer still accepts only Chromium/Firefox.
+
+The archive contains 60 entries, 306,596,072 expanded bytes and 15 symbolic links
+to same-directory library filenames. The launcher selects WPE for headless runs;
+its wrappers set bundle-local executable/library paths. Bundled dependency-install
+scripts were read, never executed. No standalone license/notice files were present.
+Official WebKit licensing and exact upstream WebCore LGPL-2 source provenance
+were checked, but these do not constitute a complete bundled-library notice review.
+Do not label the archive's notices inspected or its redistribution approved.
+
+tools/inspect_webkit_prerequisites.py is a separate read-only disposable Linux CI
+inventory. It queries dpkg once with a fixed command/minimal environment and
+reports installed amd64/all package versions and missing prerequisites. It does
+not download/extract/launch WebKit, install packages, modify the runner or read
+HA configuration. Malformed/ambiguous evidence and Windows/non-CI execution fail.
+Missing packages are reported, not automatically installed; a passing inventory
+job proves the query ran, not browser readiness or dependency admission.
+
+Next admission work uses that actual runner inventory to review only necessary
+system-package changes, completes bundled-license/source provenance and designs
+safe handling of the 15 links. None of those decisions is bypassed by adding the
+read-only inventory job. Native Safari/Companion checks remain separate.
