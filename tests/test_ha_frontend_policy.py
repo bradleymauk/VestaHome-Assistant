@@ -40,6 +40,24 @@ class FrontendPolicyTests(unittest.TestCase):
                 273,
                 module="homeassistant.components.http.server",
             )
+            request_message = message.replace("AppKey", "RequestKey").replace(
+                "application-s-config", "request-s-storage"
+            )
+            for module in (
+                "homeassistant.components.http.auth",
+                "homeassistant.components.http.const",
+            ):
+                warnings.warn_explicit(
+                    request_message, SyntheticAppKeyWarning, "synthetic.py", 1, module=module
+                )
+            with self.assertRaises(SyntheticAppKeyWarning):
+                warnings.warn_explicit(
+                    request_message,
+                    SyntheticAppKeyWarning,
+                    "synthetic.py",
+                    1,
+                    module="custom_components.vestahome",
+                )
             for text, module in [
                 ("Unrelated", "homeassistant.components.http.server"),
                 (message, "custom_components.vestahome"),

@@ -122,6 +122,12 @@ exact two-line AppKey recommendation, that category, and `http.server` module
 are exempted in this separate gate's runner/pytest config. The base socket-free
 gate is unchanged. A foundation regression proves unrelated warnings and the
 same warning in product code remain fatal; baseline upgrades require re-review.
+Actual requests additionally reach HA's string Request-key compatibility writes
+in `http.auth`/`http.const`. Only their exact two-line RequestKey recommendation
+and NotAppKeyWarning category are exempted in this gate; source was reviewed at
+the same pins and the regression also covers these messages. Rejected-auth tests
+replace only HA's `http.ban.gethostbyaddr` label lookup with a synthetic result;
+authentication still executes, and real reverse DNS remains forbidden.
 
 The runner verifies all installed versions before importing HA/pytest. Every test
 uses the harness's temporary config fixture and memory-backed storage; application

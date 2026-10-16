@@ -103,10 +103,17 @@ async def test_actual_authenticated_ws_panel_and_current(installation):
 
 async def test_websocket_rejects_synthetic_invalid_token(installation):
     client, origin, _, _ = installation
-    async with client.ws_connect(origin + "/api/websocket") as websocket:
-        assert (await websocket.receive_json())["type"] == "auth_required"
-        await websocket.send_json({"type": "auth", "access_token": "synthetic-invalid"})
-        assert (await websocket.receive_json())["type"] == "auth_invalid"
+    # HA logs a reverse-DNS label for rejected logins even with IP bans off.
+    # Replace that label lookup, not authentication or the deny-DNS policy.
+    with patch(
+        "homeassistant.components.http.ban.gethostbyaddr",
+        return_value=("synthetic-loopback", [], ["127.0.0.1"]),
+    ) as lookup:
+        async with client.ws_connect(origin + "/api/websocket") as websocket:
+            assert (await websocket.receive_json())["type"] == "auth_required"
+            await websocket.send_json({"type": "auth", "access_token": "synthetic-invalid"})
+            assert (await websocket.receive_json())["type"] == "auth_invalid"
+        lookup.assert_called_once_with("127.0.0.1")
 
 
 async def test_explicit_dashboard_resource_and_card_config_round_trip(installation):

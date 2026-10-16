@@ -26,6 +26,14 @@ def configure_frontend_warning_filter(category):
         category=category,
         module=r"^homeassistant\.components\.http\.server$",
     )
+    # Pinned HA auth/const still use string Request keys; no VestaHome module
+    # or unrelated aiohttp warning is exempted.
+    warnings.filterwarnings(
+        "ignore",
+        message=r"^It is recommended to use web\.RequestKey instances for keys\.\nhttps://docs\.aiohttp\.org/en/stable/web_advanced\.html#request-s-storage$",
+        category=category,
+        module=r"^homeassistant\.components\.http\.(?:auth|const)$",
+    )
 
 
 def main():
