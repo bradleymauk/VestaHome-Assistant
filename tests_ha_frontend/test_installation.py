@@ -17,7 +17,7 @@ from custom_components.vestahome.domain.message import LogicalMessage
 async def installation(hass, hass_storage, hass_access_token):
     directory = Path(hass.config.config_dir).resolve()
     assert directory.is_relative_to(Path(__file__).parents[1] / "artifacts/ha-frontend-tests")
-    hass_storage["onboarding"] = {"done": list(STEPS)}
+    hass_storage["onboarding"] = {"version": 4, "data": {"done": list(STEPS)}}
     config = {"http": {"server_host": "127.0.0.1", "server_port": 8123, "ip_ban_enabled": False}}
     make_server = http.make_server
 
@@ -107,3 +107,50 @@ async def test_websocket_rejects_synthetic_invalid_token(installation):
         assert (await websocket.receive_json())["type"] == "auth_required"
         await websocket.send_json({"type": "auth", "access_token": "synthetic-invalid"})
         assert (await websocket.receive_json())["type"] == "auth_invalid"
+
+
+async def test_explicit_dashboard_resource_and_card_config_round_trip(installation):
+    client, origin, token, entry_id = installation
+    config = {
+        "views": [
+            {
+                "title": "Synthetic board",
+                "cards": [
+                    {
+                        "type": "custom:vestahome-board-card",
+                        "entry_id": entry_id,
+                        "finish": "Black",
+                    }
+                ],
+            }
+        ]
+    }
+    async with client.ws_connect(origin + "/api/websocket") as websocket:
+        assert (await websocket.receive_json())["type"] == "auth_required"
+        await websocket.send_json({"type": "auth", "access_token": token})
+        assert (await websocket.receive_json())["type"] == "auth_ok"
+        commands = [
+            {"type": "lovelace/resources/list"},
+            {
+                "type": "lovelace/resources/create",
+                "res_type": "module",
+                "url": "/vestahome-static/index.js",
+            },
+            {"type": "lovelace/resources/list"},
+            {"type": "lovelace/config/save", "config": config},
+            {"type": "lovelace/config"},
+        ]
+        for identifier, command in enumerate(commands, 1):
+            await websocket.send_json({"id": identifier, **command})
+            reply = await websocket.receive_json()
+            assert reply["id"] == identifier and reply["success"]
+            if identifier == 1:
+                # Integration setup must not silently alter dashboard resources.
+                assert reply["result"] == []
+            elif identifier == 3:
+                assert len(reply["result"]) == 1
+                resource = reply["result"][0]
+                assert resource["url"] == "/vestahome-static/index.js"
+                assert resource["type"] == "module"
+            elif identifier == 5:
+                assert reply["result"] == config
