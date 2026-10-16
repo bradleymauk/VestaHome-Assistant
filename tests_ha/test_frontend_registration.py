@@ -106,6 +106,9 @@ async def test_static_handler_rejects_missing_and_outside_assets(hass, registere
             match_info=match,
             loop=asyncio.get_running_loop(),
         )
+        # Normally AppRunner freezes signals before serving. Reproduce that
+        # lifecycle step without creating its server or any listening socket.
+        registered_http.app.freeze()
         await response.prepare(request)
         assert response.status == 404
     else:
