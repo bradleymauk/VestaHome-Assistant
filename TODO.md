@@ -23,9 +23,15 @@ passed [hosted run 38979358115](https://github.com/bradleymauk/VestaHome-Assista
 all five jobs, 103 foundation and 34 frontend tests on each Windows/Linux lane,
 195 isolated HA tests, 7 HTTP/lifecycle checks and 54 Chromium/Firefox cases;
 zero failed/skipped required tests. Shared source 917250b also passed the parent's
-full Release/Debug CI run 38978283246. No live HA/key/board access
-or hosted-demo update; expanded preview now needs six static files and separate
-deployment approval. Next gates: owner prototype review, remaining lifecycle/
+full Release/Debug CI run 38978283246. With separate owner approval, authenticated
+the old five hosted files, backed them up, and deployed exactly six static demo
+files (including library-review.js) from 8cf4ee0. Verified every deployed digest
+and HTTP 200/source banner 8cf4ee0cf1e3. Package SHA-256:
+`767b2d3b227dd56df24226e3af12706775d839c1b1e865a583a6f97ac68b4a11`.
+Recoverable originals: ignored artifacts/private-preview/backups/
+before-8cf4ee0-b1687cf5935e405bb9d4dc44b5783393. No HA API, key, integration,
+configuration, restart or board access; only the approved static files changed.
+Next gates: owner prototype review, remaining lifecycle/
 catalog vectors, then measured transactional storage/HA command admission. Search,
 mobile, AI, sync and public distribution remain deferred.
 
