@@ -5,6 +5,17 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 Connection/Refresh delivery 591d4b8 passed hosted run
+[38837389795](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38837389795):
+all three jobs, 64 foundation tests on each Windows/Linux and 78 isolated HA tests,
+zero failed/skipped required tests. Verified real entity/service registration,
+cached first state, privacy, latest-read connectivity, refresh failure/recovery,
+polling preference, entity subscriptions, unload/reload and stable registry IDs,
+refused unload and cancelled/failed platform setup cleanup. This completes the
+connection-status/refresh slice, not visualization, compose/send or full HA-003.
+No real system or credentials were used. Prior pending notes below are pass history.
+Next is HA-002 bounded publish transport with synthetic-response tests.
+
 HA-003 connection/refresh slice (2026-10-15): Connection diagnostic binary sensor
 and Refresh button are implemented with translated names, shared device grouping,
 config-entry-scoped stable IDs and coordinator subscription ownership. Status
