@@ -135,6 +135,24 @@ the same pins and the regression also covers these messages. Rejected-auth tests
 replace only HA's `http.ban.gethostbyaddr` label lookup with a synthetic result;
 authentication still executes, and real reverse DNS remains forbidden.
 
+### Pinned upstream closed-heartbeat defect
+
+aiohttp 3.14.4's `_on_data_received`/`_flush_heartbeat_reset` do not check whether
+the WebSocket is closed before scheduling a new heartbeat. A late close-frame
+callback after HA rejects authentication can therefore rearm a timer after
+`_set_closed` already cancelled it. A required isolated regression reproduces
+this without HA or sockets and disposes its own response. The invalid-auth wire
+test captures only its actual server response, requires it to be closed, verifies
+any heartbeat handle belongs to that exact response, then invokes its heartbeat
+disposer. No arbitrary loop handle/task is cancelled, no open-socket allowance is
+added, and the strict remaining-timer gate remains enabled. The production
+integration does not patch aiohttp. This narrowly documented test cleanup does
+not certify unmodified upstream lifecycle behavior; baseline upgrade/fix review
+must precede a claim that this upstream defect is resolved.
+
+Source reviewed at the exact baseline:
+https://raw.githubusercontent.com/aio-libs/aiohttp/v3.14.4/aiohttp/web_ws.py
+
 The runner verifies all installed versions before importing HA/pytest. Every test
 uses the harness's temporary config fixture and memory-backed storage; application
 file logging is blocked before creation (pytest's null-device sink is allowed).

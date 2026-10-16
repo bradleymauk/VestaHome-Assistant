@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 import pytest
+from aiohttp import web
 from homeassistant.components import http
 from homeassistant.components.onboarding.const import STEPS
 from homeassistant.setup import async_setup_component
@@ -119,14 +120,24 @@ async def test_actual_authenticated_ws_panel_and_current(installation):
                 assert result["result"]["boards"][0]["entry_id"] == entry_id
 
 
-async def test_websocket_rejects_synthetic_invalid_token(installation):
+async def test_websocket_rejects_synthetic_invalid_token(hass, installation):
     client, origin, _, _ = installation
+    responses = []
+    prepare = web.WebSocketResponse.prepare
+
+    async def track_response(response, request):
+        responses.append(response)
+        return await prepare(response, request)
+
     # HA logs a reverse-DNS label for rejected logins even with IP bans off.
     # Replace that label lookup, not authentication or the deny-DNS policy.
-    with patch(
-        "homeassistant.components.http.ban.gethostbyaddr",
-        return_value=("synthetic-loopback", [], ["127.0.0.1"]),
-    ) as lookup:
+    with (
+        patch(
+            "homeassistant.components.http.ban.gethostbyaddr",
+            return_value=("synthetic-loopback", [], ["127.0.0.1"]),
+        ) as lookup,
+        patch.object(web.WebSocketResponse, "prepare", track_response),
+    ):
         async with client.ws_connect(origin + "/api/websocket") as websocket:
             assert (await websocket.receive_json())["type"] == "auth_required"
             await websocket.send_json({"type": "auth", "access_token": "synthetic-invalid"})
@@ -136,6 +147,32 @@ async def test_websocket_rejects_synthetic_invalid_token(installation):
                 aiohttp.WSMsgType.CLOSED,
             )
         lookup.assert_called_once_with("127.0.0.1")
+    await hass.async_block_till_done()
+    assert len(responses) == 1
+    response = responses[0]
+    assert response.closed  # Never hide an open connection or unfinished auth.
+    # aiohttp 3.14.4 can schedule a new heartbeat for a late close-frame callback
+    # after _set_closed already cancelled timers. This exact upstream behavior is
+    # reproduced below; dispose only this closed test-owned response, not arbitrary
+    # loop handles. This is not unmodified-baseline lifecycle certification.
+    if timer := response._heartbeat_cb:
+        assert timer._callback.__self__ is response
+        assert timer._callback.__func__ is web.WebSocketResponse._send_heartbeat
+    response._cancel_heartbeat()
+
+
+async def test_pinned_upstream_late_data_can_rearm_closed_heartbeat():
+    response = web.WebSocketResponse(heartbeat=55)
+    response._loop = asyncio.get_running_loop()
+    response._set_closed()
+    try:
+        response._on_data_received()
+        await asyncio.sleep(0)
+        assert response.closed
+        assert response._heartbeat_cb is not None
+        assert not response._heartbeat_cb.cancelled()
+    finally:
+        response._cancel_heartbeat()
 
 
 async def test_explicit_dashboard_resource_and_card_config_round_trip(installation):

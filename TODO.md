@@ -17,6 +17,13 @@ and actual browser rendering (isolated HA/browser only), then HA-003 mobile/IME,
 accessibility/theme/browser matrix. Live HA/physical board need separate permission;
 never retrieve locally stored HA keys.
 
+HA-001 upstream lifecycle follow-up: aiohttp 3.14.4 can rearm a closed WebSocket's
+heartbeat on a late auth-rejection close-frame callback. A required regression
+records it; HTTP invalid-auth tests explicitly dispose only their own already-
+closed response's heartbeat. Product code is not patched and unrelated lingering
+resources still fail. Re-review an upstream fix/baseline before claiming
+unmodified HA lifecycle/release readiness (isolated Linux only; no live access).
+
 HA-001 registration validation slice (2026-10-16): added actual non-listening
 HA HTTP/static-handler and panel-registry checks for packaged modules, denied
 paths, frontend startup order, idempotence and administrator-only panel listing.
