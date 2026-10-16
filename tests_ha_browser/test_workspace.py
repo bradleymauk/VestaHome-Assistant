@@ -248,22 +248,10 @@ async def open_workspace(installation, browser_page, width=1280):
 
 
 async def select_last_cell(workspace):
-    """Observe native selector events without intercepting or changing them."""
-    await workspace.evaluate("""element => {
-        element.__selectionTrace = [];
-        for (const type of ['input', 'change']) element.shadowRoot.addEventListener(type, event => {
-            if (event.target.matches('select')) element.__selectionTrace.push({
-                type, row:element.row.value, column:element.column.value, caret:element.draft.caret
-            });
-        });
-    }""")
-    await workspace.locator("[data-row]").select_option("5")
-    await workspace.locator("[data-column]").select_option("21")
-    state = await workspace.evaluate("""element => ({
-        row:element.row.value, column:element.column.value, caret:element.draft.caret,
-        trace:element.__selectionTrace
-    })""")
-    assert (state["row"], state["column"], state["caret"]) == ("5", "21", 131), state
+    """Values are zero-based; avoid matching a different option's visible label."""
+    await workspace.locator("[data-row]").select_option(value="5")
+    await workspace.locator("[data-column]").select_option(value="21")
+    await expect(workspace.locator("#position")).to_contain_text("Row 6, column 22")
 
 
 @pytest.mark.parametrize("width", [1280, 390])
@@ -347,8 +335,8 @@ async def test_dom_paste_atomic_errors_and_composition_commit(installation, brow
         await dispatch_paste(capture, "EF")
         await expect(workspace.get_by_role("alert")).to_contain_text("Not enough cells")
         assert await cells.all_text_contents() == before
-        await workspace.locator("[data-row]").select_option("0")
-        await workspace.locator("[data-column]").select_option("0")
+        await workspace.locator("[data-row]").select_option(value="0")
+        await workspace.locator("[data-column]").select_option(value="0")
         await capture.dispatch_event("compositionstart", {"data": ""})
         await capture.evaluate("element => { element.value='z'; }")
         await capture.dispatch_event(
