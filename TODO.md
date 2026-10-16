@@ -5,6 +5,18 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 Safari/WebKit assessment (2026-10-16): reviewed official Playwright browser/
+emulation guidance, exact 1.64.0 WebKit metadata/launcher/native dependencies and
+HA Companion troubleshooting guidance. Recommend adding required Linux WebKit
+coverage through the existing suite after artifact/license/archive/system-library
+review. WEBKIT_VALIDATION_PLAN.md records the admission sequence, unchanged
+isolation/quality gates and separate actual Safari/Companion/native-input/speech
+requirements. No binary admitted/downloaded/installed, dependency change, live HA,
+stored key or board access. This is planning evidence, not a WebKit passing result.
+Local pinned lint/format/source, 84 foundation tests and 16 frontend tests passed
+without failures/skips. Owner authorization to commit/push retained. These local
+checks do not execute WebKit or establish Apple-device support.
+
 HA-001 upstream lifecycle re-review (2026-10-16): aiohttp 3.14.5 is the latest
 official release, but its server WebSocket source is byte-identical to pinned
 3.14.4. The reviewed immutable master snapshot also lacks the closed-state guard.
@@ -182,10 +194,11 @@ Prioritized next steps:
    re-review found no fix in latest 3.14.5 or the reviewed master snapshot. Revisit
    when a relevant upstream fix/compatible HA baseline exists, using the documented
    admission checks; test cleanup is not a production fix (isolated Linux only).
-3. HA-003 remaining browser coverage: assess Safari/WebKit relevance and a reviewed
-   test plan before adding another engine. Chromium/Firefox and actual profile UI
-   are complete for the pinned isolated matrix; WebKit alone would not prove
-   iOS/Safari or native mobile behavior. New artifacts require pin/license review.
+3. HA-003 WebKit implementation: assessment complete; follow
+   WEBKIT_VALIDATION_PLAN.md for exact artifact/license/archive and CI system-library
+   review, then add the same required cases as a third engine. No live HA or owner
+   participation needed for that isolated lane. Actual Safari/Companion/VoiceOver
+   remain separate device evidence, not closed by Linux WebKit or mobile emulation.
 4. Owner's HA installation verification (separate live authorization and a key
    explicitly supplied for that task; no locally stored key retrieval).
 5. Actual publication/readback verification (physical board and separate approval).

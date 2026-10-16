@@ -117,6 +117,10 @@ auth and fake board I/O. No default or locally installed browser is used and no
 engine failures are skipped. Additional Safari/WebKit and native-device evidence
 remain distinct; Linux Firefox automation is not a claim about iOS Safari.
 
+WEBKIT_VALIDATION_PLAN.md owns the assessed third-engine admission sequence and
+Apple-device evidence boundary. It recommends an isolated Linux WebKit lane after
+artifact/system-library review; it is not an installed engine or Safari result.
+
 Send binds an immutable complete logical snapshot, explicit target and transition
 before awaiting. One local action is admitted at a time; server-side admission
 remains authoritative. Sending is disabled before a valid current subscription,
