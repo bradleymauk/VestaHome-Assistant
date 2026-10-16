@@ -145,9 +145,10 @@ does not establish production input/accessibility behavior or authorize live tes
 
 After review, HA-003 proceeds in this order:
 
-1. Layout approval complete. Expose logical-message Send actions through the existing coordinator; keep fake-only
-   tests and current-versus-acknowledged outcome distinctions.
-2. Decide the authenticated, bounded frontend data/command boundary and packaging
+1. Layout approval and authenticated logical-message Send command complete.
+   Keep fake-only tests and current-versus-acknowledged outcome distinctions.
+2. Extend the authenticated, bounded frontend boundary for Current/status reads
+   and subscriptions; decide packaging
    of the dashboard card/workspace. Do not expose private board content as ordinary
    recorded state attributes or credentials to the browser. Do not bypass HA auth.
 3. Implement read-only Current, direct board typing/live draft preview and explicit Send using shared

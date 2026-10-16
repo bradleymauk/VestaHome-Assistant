@@ -5,6 +5,19 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 send boundary delivered: 1e7f435 passed hosted run
+[38890031602](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38890031602):
+all three jobs, 68 foundation tests on each Windows/Linux runner and 153 isolated
+HA tests, no failed/skipped required tests. Actual command dispatch verifies admin
+admission, bounded/strict input, foreign/unloaded target rejection, safe failures,
+one send/no optimistic Current update, duplicate-send rejection and entry unload
+during POST. Approved board-first layouts are preserved under docs/design.
+No live system/key access or new dependency. Next HA-003: authenticated bounded
+Current/status reads and subscriptions with lifecycle tests; then package the
+approved dashboard/workspace frontend and implement direct typing with keyboard,
+paste/overflow, undo/redo, mobile and accessibility checks. HA-001 disposable
+installation checks follow separately; runtime UI is not implemented yet.
+
 HA-003 approved layouts/send boundary (2026-10-16): owner approved the revised
 desktop/mobile workspace (Current above editable Preview) as well as dashboard
 cards. Disconnected approved mockup sources preserved under docs/design; no text/
