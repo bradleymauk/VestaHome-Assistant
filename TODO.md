@@ -15,8 +15,14 @@ UTF-16 boundaries, first unused suffix gaps, trimming, all-category case matchin
 and non-expanding casing. Assert restored identity/category/content and untouched
 newer items, not just the resulting label. Local 104 foundation and 35 frontend
 tests and contract/source/text gates pass. Parent non-native Release analyzer
-build and actual-session focused test pass with zero build warnings/errors;
-broader hosted validation remains pending. No new demo files, HA API/key/device
+build and actual-session focused test pass with zero build warnings/errors.
+Source 6a30f8e passed all five jobs in
+[hosted run 38981658604](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38981658604):
+104 foundation/35 frontend tests on each Windows/Linux lane, 195 isolated HA,
+7 HTTP and 54 Chromium/Firefox cases; no failed/skipped required tests. Parent
+6f1297c passed hosted run 38981537956: 100 Core, 715 Integration and 7 Debug/native
+tests with zero build warnings/errors or failed/skipped required tests.
+No new demo files, HA API/key/device
 access, dependency, durable schema, catalog or sync adoption in this pass.
 Next: remaining category/record lifecycle and ordering admission, then a measured
 transactional adapter in isolated temporary stores; no live HA/board access needed.
