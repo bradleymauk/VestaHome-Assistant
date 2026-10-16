@@ -204,6 +204,42 @@ See HA_TEST_ENVIRONMENT.md for the independent loopback-only policy. The separat
 browser gate above checks rendering; stored card config alone does not
 prove the custom element executes successfully.
 
+## Remaining native input and spoken-output checks (HA-003)
+
+Use a separately approved disposable HA/test-device arrangement, synthetic users
+and fake board I/O. A physical phone cannot reach CI's loopback-only namespace;
+this checklist does not authorize exposing that runner, opening LAN ports,
+installing on the owner's HA or retrieving a locally stored key. Record the
+tested commit, OS/browser/device, keyboard/IME and screen-reader versions in the
+owning TODO evidence, without tokens, private content or production profiles.
+
+1. Tap first/middle/final cells on a real touchscreen. The native keyboard opens,
+   selection targets the tapped cell, and the active row remains usable above the
+   keyboard in portrait/landscape. Dismiss/reopen must not publish or lose the draft.
+2. Type across a row boundary and the last board cell. No extra input overwrites
+   cell 132; arrows, Enter, Backspace and Delete retain their documented rules.
+3. Commit and cancel actual native composition. Supported committed characters
+   apply once; intermediate/cancelled composition does not edit cells. Unsupported
+   committed text reports an error without partial edits or cursor advancement.
+4. Paste supported multiline text through the device's real paste UI. Unsupported
+   content and edge overflow reject the entire paste. Undo/redo preserve each
+   admitted edit and do not change Current or invoke Send.
+5. With the real screen reader enabled, identify Current versus editable Preview,
+   stale read health, selected row/column and each action's enabled/disabled state.
+   Read/connection and delivery outcomes must be announced meaningfully without
+   repeating unchanged statuses after unrelated typing. Recorded DOM attributes
+   alone do not establish what was actually spoken.
+6. Navigate without a pointer: visible focus, row/column alternatives, picker
+   entry/exit and return to typing must work. Failed Refresh/Send and simulated
+   connection loss retain the draft and must not leave focus on disabled controls.
+7. Exercise profile themes/modes on the actual device. Physical Black/White finish
+   stays independent, controls remain legible and touch targets usable. Page
+   navigation/reload may discard the component-local draft; changing tokens on the
+   mounted workspace must not. No test may publish to a physical board implicitly.
+
+Native Safari/VoiceOver or other supported device combinations require their own
+recorded results; Linux browser automation is complementary evidence, not a substitute.
+
 Sources verified 2026-10-16 (documentation only):
 
 - https://contributors.home-assistant.io/frontend/custom-ui/panel/

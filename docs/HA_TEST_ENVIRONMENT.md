@@ -118,6 +118,14 @@ Profile selectors and preference handling were reviewed at frontend 20260930.3:
 https://raw.githubusercontent.com/home-assistant/frontend/20260930.3/src/panels/profile/ha-pick-theme-row.ts
 https://raw.githubusercontent.com/home-assistant/frontend/20260930.3/src/components/ha-theme-settings.ts
 https://raw.githubusercontent.com/home-assistant/frontend/20260930.3/src/components/ha-theme-picker.ts
+https://raw.githubusercontent.com/home-assistant/frontend/20260930.3/src/state/themes-mixin.ts
+Profile navigation waits for observed local and server theme-preference agreement;
+the real HA UI saves asynchronously. Synthetic paste constructs real ClipboardEvent
+objects with both Chromium's DataTransfer and Gecko's dataType/data initializer
+fields, asserting the received event payload before dispatch. The actual native
+clipboard is never opened. Gecko's constructor behavior was reviewed here and
+is additionally required by the pinned Firefox runtime assertions:
+https://raw.githubusercontent.com/mozilla/gecko-dev/master/dom/events/ClipboardEvent.cpp
 
 Chromium's own sandbox is explicitly disabled for this disposable trusted-code
 CI harness; namespace plus origin routing are not a general filesystem/OS sandbox

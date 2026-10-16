@@ -177,6 +177,21 @@ async def choose_profile_theme(page, name):
     await expect(picker).to_be_visible()
     await picker.locator("ha-picker-field").click()
     await page.get_by_role("dialog", name="Theme", exact=True).get_by_text(name, exact=True).click()
+    expected = "default" if name == "Home Assistant" else name
+    await expect(picker).to_have_js_property("value", expected)
+    profile = page.locator("ha-profile-dashboard")
+    # HA applies locally before its asynchronous preference save completes.
+    # Observe both states before navigating; never add a blind delay or write
+    # the preference directly on the test's behalf.
+    await page.wait_for_function(
+        """async ({element, name}) => {
+            const {value} = await element.hass.callWS({type:'frontend/get_user_data', key:'theme'});
+            return element.hass.selectedTheme?.theme === name && value?.theme === name;
+        }""",
+        arg={"element": await profile.element_handle(), "name": expected},
+        polling=100,
+        timeout=15_000,
+    )
 
 
 @pytest.mark.parametrize("width", [1280, 390])
@@ -232,6 +247,9 @@ async def test_profile_theme_picker_mode_reload_and_reset(installation, browser_
         )
         await page.goto(origin + "/profile")
         await choose_profile_theme(page, "Home Assistant")
+        await expect(page.locator("ha-profile-dashboard ha-card").first).to_have_css(
+            "background-color", initial
+        )
         await page.goto(f"{origin}/vestahome?entry_id={entry_id}")
         workspace = page.locator("vestahome-workspace")
         await expect(workspace.locator("[data-send]")).to_be_enabled()

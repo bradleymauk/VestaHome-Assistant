@@ -467,7 +467,15 @@ async def dispatch_paste(capture, text):
         """(element, text) => {
         const clipboardData = new DataTransfer();
         clipboardData.setData('text/plain', text);
-        element.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true, cancelable:true}));
+        // Gecko's constructor uses dataType/data for synthetic events, whereas
+        // Chromium accepts clipboardData. Assert the payload before exercising
+        // the shared handler; neither path accesses the system clipboard.
+        const event = new ClipboardEvent('paste', {
+            clipboardData, dataType:'text/plain', data:text, bubbles:true, cancelable:true
+        });
+        if (event.clipboardData?.getData('text/plain') !== text)
+            throw new Error('Synthetic ClipboardEvent did not retain its test payload.');
+        element.dispatchEvent(event);
     }""",
         text,
     )

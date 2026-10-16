@@ -5,6 +5,17 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 first two-engine run 38944331356 (f66c737) passed 38/44 browser cases;
+both reviewed binaries installed and ran under the existing isolation. Profile
+reset navigated before HA's asynchronous theme preference save; checks now await
+observed picker/local/backend preference agreement and default computed color.
+Firefox's synthetic ClipboardEvent constructor uses dataType/data rather than
+the supplied DataTransfer; fixture now supplies both constructor forms and
+asserts the exact event payload before dispatch. No product handler, clipboard
+permission, assertion, isolation or timeout policy was weakened. Fresh local and
+hosted verification pending; the manual native-input/speech checklist is authored,
+not passing native-device evidence.
+
 HA-003 Firefox matrix slice (2026-10-16): reviewed exact Playwright-selected
 Firefox 157.0/revision 1555 archive/hash/build metadata/embedded licenses without
 executing it locally. Added required Chromium+Firefox parameterization of every
