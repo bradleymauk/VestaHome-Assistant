@@ -11,8 +11,11 @@ Python-owned typing metadata, explicit Refresh, static/panel registration after
 HA frontend setup, transient drafts, bounded undo/redo, atomic paste/overflow,
 target/stream fences and no reconnect replay. Added exact Node built-in checks
 on Windows/Linux CI with deny-network test guards; no npm/HA runtime dependency.
-Local gates pass 70 foundation tests and 16 frontend editor/session/isolation tests,
-plus lint/format/source/syntax checks; hosted verification pending.
+Delivery d29aec5 passed hosted run
+[38894183689](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38894183689):
+all five jobs, 70 foundation and 16 frontend tests on each Windows/Linux runner,
+plus 184 isolated HA tests; no failed/skipped required tests. Local
+lint/format/source/syntax checks also pass.
 Synthetic browser review verifies typing,
 undo/redo, explicit demo send (Current unchanged), disconnect gating, target draft
 retention and 360px bounds. No live HA/key/board access. Owner approved commit/push.
