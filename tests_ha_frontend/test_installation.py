@@ -2,8 +2,8 @@
 
 import asyncio
 from pathlib import Path
-from urllib.parse import urlsplit
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import aiohttp
 import pytest
