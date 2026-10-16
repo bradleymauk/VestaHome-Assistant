@@ -1,10 +1,10 @@
 # HA-003 saved Library design proposal
 
-This is the requested design/review pass, not an implemented Library, an approved
+This is the owner-approved design, not a completed Library, an approved live
 storage migration or a frozen synchronization protocol. TODO.md owns approval,
 priority and delivery status. INTERFACE_DESIGN.md owns the surrounding desktop
-workspace; FRONTEND.md owns the existing editor. The recommendations below require
-owner approval before implementation. No live HA, local key or physical board is
+workspace; FRONTEND.md owns the existing editor. Implementation proceeds through
+the scoped gates below. No live HA, local key or physical board is
 needed to design or fake-test them.
 
 ## 1. Scope and non-goals
@@ -271,8 +271,10 @@ the baseline merely to make a proposed design look interoperable.
 
 Known gaps requiring that contract pass:
 
-1. Exact Unicode trim/comparison/name-length rules and restoration suffix cases.
-2. Stable Saved/category/catalog identity adoption and category-restoration rules.
+1. Unicode naming and the protected Saved identity now have an admitted small
+   shared contract, frozen data and independent .NET/Python/JS consumers. Complete
+   recovery/lifecycle vectors and actual Windows recovery-path coverage remain.
+2. Remaining category/catalog identity adoption and category-restoration rules.
 3. Saved-versus-bundled name ownership and catalog-to-replacement association:
    the current candidate catalogOverlay payload lacks that explicit association.
 4. Recovery-copy identities, lifecycle/revisions, timestamps and grouped mutations.
@@ -287,7 +289,7 @@ checkpoint atomicity must be admitted together. Search choices remain deferred.
 
 ## 8. Proposed implementation sequence and acceptance
 
-1. Owner approves this scope/presentation/storage recommendation. Complete the
+1. Owner approved this scope/presentation/storage recommendation. Complete the
    small shared behavior/identity/vector admission above; no runtime storage or
    schema adoption before that gate. No live access required.
 2. Build pure Library domain commands and a substitutable memory repository with

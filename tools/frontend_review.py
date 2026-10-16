@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from custom_components.vestahome.domain.presentation import typing_metadata  # noqa: E402
+from custom_components.vestahome.domain.presentation import review_metadata  # noqa: E402
 
 ASSETS = ROOT / "custom_components/vestahome/frontend"
 
@@ -18,12 +18,20 @@ class ReviewHandler(BaseHTTPRequestHandler):
         if self.path == "/":
             text = (ROOT / "tests_frontend/review.html").read_text(encoding="utf-8")
             data = (
-                text.replace("__TYPING_METADATA__", json.dumps(typing_metadata()))
+                text.replace(
+                    "__TYPING_METADATA__", json.dumps(review_metadata()).replace("<", "\\u003c")
+                )
                 .replace("__PREVIEW_VERSION__", "local working-tree review")
                 .encode()
             )
             content_type = "text/html; charset=utf-8"
-        elif self.path in {"/index.js", "/editor.js", "/session.js", "/styles.js"}:
+        elif self.path in {
+            "/index.js",
+            "/editor.js",
+            "/session.js",
+            "/styles.js",
+            "/library-review.js",
+        }:
             data = (ASSETS / self.path[1:]).read_bytes()
             content_type = "text/javascript; charset=utf-8"
         else:

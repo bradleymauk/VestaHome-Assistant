@@ -5,6 +5,33 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 Library approval/first foundation (2026-10-16): owner approved the design
+and authorized starting implementation. Parent 917250b admits only Library naming
+and the protected Saved identity; zero-warning Release analyzer build/four focused
+.NET tests verify the actual ordinal comparer across Unicode, trim/UTF-16 bounds
+and identity. HA authenticated that committed subset without adopting the larger
+draft sync protocol or catalog. Independent Python and JS consumers exercise the
+shared name vectors. Added a pure immutable in-memory domain model with validated
+create/overwrite/recovery/rename/move/delete/restore/purge and stale-revision fences.
+The explicit synthetic demo now prototypes Save/Library, preview-before-overwrite,
+temporary Deleted/recovery, five deletion undos and one-step-undoable Load, with
+no Library command/API or durable browser/HA storage. Installed HA UI does not
+mount the prototype. Reused the two-engine isolated browser fixture for a focused
+synthetic workflow; no new browser/toolchain dependency. Local 103 foundation and
+34 frontend tests plus source/contract/text gates pass; hosted verification is
+pending for the complete pass. No live HA/key/board access
+or hosted-demo update; expanded preview now needs six static files and separate
+deployment approval. Next gates: owner prototype review, remaining lifecycle/
+catalog vectors, then measured transactional storage/HA command admission. Search,
+mobile, AI, sync and public distribution remain deferred.
+
+BACK-060 / HA-003 parity follow-up found during Library review: the current Windows
+recovery suffix truncates its base by UTF-16 index and may split a supplementary
+character at the suffix boundary. The shared target requires a valid Unicode
+boundary, already exercised in the new Python recovery tests. Add actual Windows
+recovery-path coverage/fix before claiming full recovery parity; this pass changes
+no Windows runtime Save/restore behavior. Parent TODO owns cross-product follow-up.
+
 HA-003 Library design pass (2026-10-16): owner requested next-step item 2 only.
 Added docs/LIBRARY_DESIGN.md with Save/Load presentation, all-category/family name
 matching, explicit preview-before-overwrite, stable identity/category/order and
@@ -21,8 +48,8 @@ and the pinned 92-test offline foundation gate passed; no runtime/UI behavior
 changed and no new HA/browser execution is claimed. Next: owner approve the
 recommendations, then the small shared contract/vector admission and fake-only
 domain/UI prototype; live access is not required.
-BRAD: Approve the proposed Save/Library flow, user-saves-first/catalog-later scope
-and private SQLite recommendation in docs/LIBRARY_DESIGN.md before implementation.
+The owner approved the Save/Library flow, user-saves-first/catalog-later scope and
+private SQLite recommendation; the original approval gate is satisfied.
 
 HA-003 desktop editor pass verified/deployed (2026-10-16): source 8d6c837 passed
 [hosted run 38971440833](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38971440833),

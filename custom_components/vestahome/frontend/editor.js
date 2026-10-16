@@ -251,6 +251,11 @@ export class Draft {
     this.anchor = state.anchor;
     this.revision++;
   }
+  load(message,values) {
+    const cells=validateMessage(message,values);
+    if(cells.some((value,index)=>value!==this.cells[index])) {this.remember();this.cells=[...cells];this.revision++;}
+    this.caret=this.anchor=0;
+  }
   message() {
     return { version: 1, rows: ROWS, columns: COLUMNS,
       bits: Array.from({ length: ROWS }, (_, row) => this.cells.slice(row * COLUMNS, (row + 1) * COLUMNS)) };

@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 1,
+  "normalization": [
+    {
+      "id": "normalize-1",
+      "input": " Candle ",
+      "normalized": "Candle",
+      "comparisonKey": "CANDLE",
+      "valid": true
+    },
+    {
+      "id": "normalize-2",
+      "input": "  Café　",
+      "normalized": "Café",
+      "comparisonKey": "CAFÉ",
+      "valid": true
+    },
+    {
+      "id": "normalize-3",
+      "input": "​Candle​",
+      "normalized": "​Candle​",
+      "comparisonKey": "​CANDLE​",
+      "valid": true
+    },
+    {
+      "id": "normalize-4",
+      "input": "﻿Candle﻿",
+      "normalized": "﻿Candle﻿",
+      "comparisonKey": "﻿CANDLE﻿",
+      "valid": true
+    },
+    {
+      "id": "normalize-5",
+      "input": "A  B",
+      "normalized": "A  B",
+      "comparisonKey": "A  B",
+      "valid": true
+    },
+    {
+      "id": "normalize-6",
+      "input": "\t\r\n ",
+      "normalized": "",
+      "comparisonKey": "",
+      "valid": false
+    },
+    {
+      "id": "normalize-7",
+      "input": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "normalized": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "comparisonKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "valid": true
+    },
+    {
+      "id": "normalize-8",
+      "input": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "normalized": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "comparisonKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "valid": false
+    },
+    {
+      "id": "normalize-9",
+      "input": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "normalized": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "comparisonKey": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "valid": true
+    },
+    {
+      "id": "normalize-10",
+      "input": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "normalized": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "comparisonKey": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "valid": false
+    }
+  ],
+  "comparisons": [
+    {
+      "id": "comparison-1",
+      "left": "candle",
+      "right": " Candle ",
+      "equal": true
+    },
+    {
+      "id": "comparison-2",
+      "left": "Candle",
+      "right": "CANDLES",
+      "equal": false
+    },
+    {
+      "id": "comparison-3",
+      "left": "Straße",
+      "right": "STRASSE",
+      "equal": false
+    },
+    {
+      "id": "comparison-4",
+      "left": "ı",
+      "right": "I",
+      "equal": false
+    },
+    {
+      "id": "comparison-5",
+      "left": "i",
+      "right": "I",
+      "equal": true
+    },
+    {
+      "id": "comparison-6",
+      "left": "ſ",
+      "right": "S",
+      "equal": false
+    },
+    {
+      "id": "comparison-7",
+      "left": "é",
+      "right": "É",
+      "equal": true
+    },
+    {
+      "id": "comparison-8",
+      "left": "é",
+      "right": "é",
+      "equal": false
+    },
+    {
+      "id": "comparison-9",
+      "left": "σ",
+      "right": "ς",
+      "equal": true
+    },
+    {
+      "id": "comparison-10",
+      "left": "𐐨",
+      "right": "𐐀",
+      "equal": true
+    },
+    {
+      "id": "comparison-11",
+      "left": "K",
+      "right": "K",
+      "equal": false
+    },
+    {
+      "id": "comparison-12",
+      "left": "​Candle",
+      "right": "Candle",
+      "equal": false
+    }
+  ]
+}

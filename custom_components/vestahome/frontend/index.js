@@ -10,7 +10,7 @@ function setText(element,text) {
   if (element.textContent !== text) element.textContent=text;
 }
 
-function renderBoard(element, cells, display, caret = -1, selection=[]) {
+export function renderBoard(element, cells, display, caret = -1, selection=[]) {
   const selected=new Set(selection);
   element.replaceChildren(...cells.map((value,index) => {
     const cell = document.createElement('span');
@@ -136,6 +136,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     // committed draft, but never retain a half-composed input session on return.
     this.composing=false;
     this.stopPreview();this.dragPointer=null;
+    this.dispatchEvent(new Event('vestahome-workspace-detached'));
     if (this.input) this.input.value='';
     this.colorDialog?.close();
     if(this.transitionPicker) this.transitionPicker.open=false;

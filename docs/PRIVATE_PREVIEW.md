@@ -28,6 +28,13 @@ test runtimes, artifacts directory or local configuration into HA.
 
 ## A. Recommended first: board-free interface review
 
+Newly built Library prototypes include six static files: index.html, index.js,
+editor.js, session.js, styles.js and library-review.js. The Library is temporary
+memory only and is lost on reload. Existing approval to replace five files does
+not authorize deploying this expanded six-file package; obtain separate approval
+before updating the owner's hosted preview. No hosted update is performed merely
+by building it. The prototype is not an installed HA Library or a durability test.
+
 This uses the real shipped editor/card modules with an explicitly fake in-memory
 HA adapter, not the installed integration. It needs no HA API token, board key,
 physical board, config entry, custom integration or dashboard resource.

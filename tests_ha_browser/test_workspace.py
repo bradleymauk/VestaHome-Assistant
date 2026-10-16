@@ -13,6 +13,7 @@ from playwright.async_api import async_playwright, expect
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.domain.presentation import review_metadata
 from tools.bootstrap_ha_browser import browser_entries, check_browser_review
 
 ROOT = Path(__file__).parents[1]
@@ -181,6 +182,7 @@ async def test_real_workspace_typing_undo_send_keeps_observed_current(
         await page.goto(f"{origin}/vestahome?entry_id={entry_id}")
         workspace = page.locator("vestahome-workspace")
         await expect(workspace.locator("[data-send]")).to_be_enabled()
+        await expect(workspace.get_by_role("button", name="Library", exact=True)).to_have_count(0)
         current = workspace.locator("[data-current]")
         preview = workspace.locator("[data-draft]")
         await expect(current.locator(".cell")).to_have_count(132)
@@ -202,6 +204,107 @@ async def test_real_workspace_typing_undo_send_keeps_observed_current(
         publish.assert_awaited_once()
         assert publish.call_args.args[2].bits[0][:2] == ("H", "I")
         assert await current.inner_text() == observed
+
+
+async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
+    installation, browser_page
+):
+    page, origin = browser_page
+    prefix = "/synthetic-library-review/"
+    metadata = review_metadata()
+    template = (ROOT / "tests_frontend/review.html").read_text(encoding="utf-8")
+    html = template.replace(
+        "__TYPING_METADATA__", json.dumps(metadata).replace("<", "\\u003c")
+    ).replace("__PREVIEW_VERSION__", "synthetic-library-test")
+    assets = {"index.html": html}
+    for name in ("index.js", "editor.js", "session.js", "styles.js", "library-review.js"):
+        assets[name] = (ROOT / "custom_components/vestahome/frontend" / name).read_text(
+            encoding="utf-8"
+        )
+
+    async def synthetic_asset(route):
+        name = urlsplit(route.request.url).path.removeprefix(prefix)
+        if name not in assets:
+            await route.fulfill(status=404, body="Not found")
+            return
+        await route.fulfill(
+            status=200,
+            content_type="text/html" if name == "index.html" else "text/javascript",
+            body=assets[name],
+        )
+
+    # Same isolated origin and unchanged external-route guard. Fulfilled assets
+    # contain only committed code/synthetic metadata, not a real HA Library API.
+    await page.route(origin + prefix + "**", synthetic_asset)
+    await page.set_viewport_size({"width": 1280, "height": 1100})
+    await page.goto(origin + prefix + "index.html")
+    workspace = page.locator("vestahome-workspace")
+    open_library = workspace.get_by_role("button", name="Library", exact=True)
+    await expect(open_library).to_be_visible()
+    capture = workspace.locator("[data-input]")
+    current = await workspace.locator("[data-current]").inner_text()
+    await capture.focus()
+    await page.keyboard.insert_text("HELLO")
+    await workspace.get_by_role("button", name="Save", exact=True).click()
+    save = workspace.get_by_role("dialog", name="Save board", exact=True)
+    await expect(save.get_by_role("button", name="Save", exact=True)).to_be_disabled()
+    name = save.get_by_role("textbox", name="Saved board name", exact=True)
+    await expect(name).to_be_focused()
+    await name.fill(" Candle ")
+    await save.get_by_role("button", name="Save", exact=True).click()
+    await expect(save).not_to_be_visible()
+    await open_library.click()
+    library = workspace.get_by_role("dialog", name="Library", exact=True)
+    await expect(library).to_contain_text("lost on page reload")
+    await library.get_by_role("button", name="Candle", exact=True).click()
+    await expect(library.locator("[data-detail] .cell").first).to_have_text("H")
+    await library.get_by_role("textbox", name="New category name", exact=True).fill("Holiday")
+    await library.get_by_role("button", name="Add category", exact=True).click()
+    await library.get_by_role("button", name="Close", exact=True).click()
+    await capture.press("Home")
+    await page.keyboard.insert_text("WORLD")
+    await open_library.click()
+    await library.get_by_role("button", name="Candle", exact=True).click()
+    await library.get_by_role("button", name="use in playground", exact=True).click()
+    await expect(capture).to_be_focused()
+    await expect(workspace.locator("[data-draft] .cell").first).to_have_text("H")
+    await capture.press("Control+z")
+    await expect(workspace.locator("[data-draft] .cell").first).to_have_text("W")
+    await workspace.get_by_role("button", name="Save", exact=True).click()
+    await name.fill("CANDLE")
+    await save.get_by_role("combobox", name="Save category", exact=True).select_option(index=0)
+    await save.get_by_role("button", name="Save", exact=True).click()
+    overwrite = workspace.get_by_role("dialog", name="Overwrite existing board", exact=True)
+    await expect(overwrite).to_contain_text("Candle · Saved")
+    await expect(overwrite.locator("[data-existing] .cell").first).to_have_text("H")
+    await expect(overwrite.get_by_role("button", name="Cancel", exact=True)).to_be_focused()
+    await page.keyboard.press("Escape")
+    await expect(name).to_have_value("CANDLE")
+    await save.get_by_role("button", name="Save", exact=True).click()
+    await overwrite.get_by_role("button", name="Overwrite", exact=True).click()
+    await expect(save).not_to_be_visible()
+    await open_library.click()
+    await library.get_by_role("button", name="Deleted", exact=True).click()
+    await library.get_by_role("button", name="Candle", exact=True).click()
+    await expect(library.locator("[data-detail] .cell").first).to_have_text("H")
+    await library.get_by_role("button", name="Restore", exact=True).click()
+    await library.get_by_role("button", name="Saved", exact=True).click()
+    await expect(
+        library.get_by_role("button", name="Candle (restored 1)", exact=True)
+    ).to_be_visible()
+    await library.get_by_role("button", name="Candle", exact=True).click()
+    await expect(library.locator("[data-detail] .cell").first).to_have_text("W")
+    await page.keyboard.press("Delete")
+    await expect(library.get_by_role("button", name="Candle", exact=True)).to_have_count(0)
+    await page.keyboard.press("Control+z")
+    await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
+    await page.set_viewport_size({"width": 900, "height": 900})
+    bounds = await library.bounding_box()
+    assert bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= 900
+    await library.get_by_role("button", name="Close", exact=True).click()
+    assert await workspace.evaluate("element=>element.reviewLibrary.undo.length") == 0
+    assert await workspace.locator("[data-current]").inner_text() == current
+    await expect(page.locator("#count")).to_contain_text("0 simulated sends")
 
 
 async def configure_dashboard(installation):

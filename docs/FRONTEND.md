@@ -43,6 +43,16 @@ Reload the browser after updating frontend source; no HACS publication is implie
 
 ## Direct board typing
 
+The synthetic review alone imports library-review.js for temporary Save/Library
+dialogs. Installed index.js does not import or mount it. These prototype actions
+create no browser/HA durable storage, issue no Library/device API calls and retain
+no data across reload. They demonstrate category selection, duplicate review,
+recoverable overwrite, Deleted/Restore, five session deletion undos and an explicit
+one-step-undoable transfer into the workspace draft. Naming checks independently
+consume the frozen shared rules. Category rename/delete/reordering, catalog data,
+durability, receipts/authenticated Library commands and full lifecycle parity
+remain implementation gates in LIBRARY_DESIGN.md; no production Library is claimed.
+
 Current appears above the editable Preview on desktop/mobile. Current always
 means the last complete read and is retained/marked stale across read failure or
 connection loss. Send/acknowledgement never overwrites it. A preview begins blank;

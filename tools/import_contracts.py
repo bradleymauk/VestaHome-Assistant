@@ -22,10 +22,15 @@ PATHS = frozenset(
         "spec/test-vectors/portable-message-invalid-v1.json",
         "spec/test-vectors/playground-v1.json",
         "spec/test-vectors/composition-invalid-v1.json",
+        "spec/library.md",
+        "spec/library-naming-v1.json",
+        "spec/library-identities-v1.json",
+        "spec/test-vectors/library-naming-v1.json",
     }
 )
 VALUES = ROOT / "custom_components/vestahome/domain/values.py"
 NATIVE_VALUES = ROOT / "custom_components/vestahome/_native_values.py"
+LIBRARY_NAMES = ROOT / "custom_components/vestahome/domain/_library_names.py"
 
 
 def load_lock():
@@ -91,8 +96,13 @@ def import_or_check(source=None):
     authenticate(contents, lock)
     values = generated_values(contents)
     native_values = generated_native_values(contents)
+    library_names = generated_library_names(contents)
     if source is None:
-        if VALUES.read_bytes() != values or NATIVE_VALUES.read_bytes() != native_values:
+        if (
+            VALUES.read_bytes() != values
+            or NATIVE_VALUES.read_bytes() != native_values
+            or LIBRARY_NAMES.read_bytes() != library_names
+        ):
             raise ValueError("Generated logical vocabulary drifted.")
     else:
         # Validate the complete batch before changing any destination. Partial
@@ -104,6 +114,43 @@ def import_or_check(source=None):
         VALUES.parent.mkdir(parents=True, exist_ok=True)
         VALUES.write_bytes(values)
         NATIVE_VALUES.write_bytes(native_values)
+        LIBRARY_NAMES.write_bytes(library_names)
+
+
+def generated_library_names(contents):
+    """Freeze reviewed portable name rules, never platform locale behavior."""
+    document = json.loads(contents["spec/library-naming-v1.json"])
+    identities = json.loads(contents["spec/library-identities-v1.json"])
+    pairs, spaces = document["ordinalUpperPairs"], document["trimCodePoints"]
+
+    def scalar(value):
+        return type(value) is int and 0 <= value <= 0x10FFFF and not 0xD800 <= value <= 0xDFFF
+
+    if (
+        document["schemaVersion"] != 1
+        or document["maximumUtf16Units"] != 80
+        or spaces != sorted(set(spaces))
+        or any(not scalar(value) for value in spaces)
+        or pairs != sorted(pairs)
+        or any(len(pair) != 2 or not all(scalar(value) for value in pair) for pair in pairs)
+        or len({pair[0] for pair in pairs}) != len(pairs)
+        or identities
+        != {"schemaVersion": 1, "savedCategoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0001"}
+    ):
+        raise ValueError("Invalid Library naming baseline.")
+    lines = [
+        '"""Generated from pinned Library naming contracts; do not edit manually."""',
+        "",
+        "from types import MappingProxyType",
+        "",
+        "MAXIMUM_UTF16_UNITS = 80",
+        f"SAVED_CATEGORY_ID = {identities['savedCategoryId']!r}",
+        f"TRIM_CODE_POINTS = frozenset({tuple(spaces)!r})",
+        "ORDINAL_UPPER = MappingProxyType({",
+        *(f"    {source}: {target}," for source, target in pairs),
+        "})",
+    ]
+    return ("\n".join(lines) + "\n").encode("utf-8")
 
 
 def generated_native_values(contents):

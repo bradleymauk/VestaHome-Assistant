@@ -50,10 +50,12 @@ approval does not install frontend resources or authorize live-system tests.
 
 ## Requested editing follow-ups
 
-The next saved-content proposal is in [Library design](LIBRARY_DESIGN.md). It
+The approved saved-content design is in [Library design](LIBRARY_DESIGN.md). It
 defines workspace Save versus Library selection/preview/transfer, duplicate-name
-overwrite review and recoverable deletion. It is a design awaiting approval, not
-implemented storage or permission to alter the hosted demo/HA installation.
+overwrite review and recoverable deletion. The disconnected demo now prototypes
+Save/Library dialogs using temporary memory only, not implemented storage or
+permission to alter the hosted demo/HA installation. The installed HA workspace
+does not offer these prototype buttons without an admitted durable backend.
 
 Owner feedback 2026-10-16 explicitly resumes these HA-003 desktop editor changes:
 right-click color selection with an equivalent keyboard-accessible control and a

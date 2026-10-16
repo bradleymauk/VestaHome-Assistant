@@ -22,9 +22,18 @@ license/dependency review and recorded hashes under BACK-001.
 
 ## Ownership
 
-The proposed independent Library domain/transactional storage and desktop flow
-are in [LIBRARY_DESIGN.md](LIBRARY_DESIGN.md). That design is not implemented or
-an adopted sync schema. TODO.md owns approval and the implementation gates.
+The approved independent Library domain/transactional storage and desktop flow
+are in [LIBRARY_DESIGN.md](LIBRARY_DESIGN.md). Only a pure memory model, naming
+contract and explicitly synthetic UI prototype currently exist; no durable store
+or Library WebSocket command is installed. TODO.md owns the implementation gates.
+
+`domain/library_names.py` consumes generated frozen ordinal/trim/UTF-16 rules
+from the authenticated shared subset; `domain/library.py` owns immutable records
+and atomic synchronous in-memory command semantics for tests/prototypes. Neither
+imports HA, persistence or provider APIs. `frontend/library-review.js` contains a
+replaceable synthetic UI adapter and review dialogs, imported only by the demo
+composition root, never index.js/the installed HA workspace. Its fake results
+are not proof of backend, durability, receipts, catalog or sync correctness.
 
 HA-003's proposed dashboard/workspace layouts and review-before-frontend gate
 are owned by INTERFACE_DESIGN.md. Its mockup source is design evidence only,

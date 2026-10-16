@@ -1,5 +1,6 @@
 """Logical typing metadata shared by authenticated UI and offline review tooling."""
 
+from ._library_names import MAXIMUM_UTF16_UNITS, ORDINAL_UPPER, SAVED_CATEGORY_ID, TRIM_CODE_POINTS
 from .animation import forward_sequence
 from .formatting import TextFormattingError, parse_text_character
 from .values import COLUMNS, LOGICAL_VALUES, ROWS
@@ -23,4 +24,16 @@ def typing_metadata():
         "rows": ROWS,
         "columns": COLUMNS,
         "preview_order": ["A", *forward_sequence("A", "Violet")],
+    }
+
+
+def review_metadata():
+    """Explicit synthetic-review naming data, not advertised production Library APIs."""
+    return typing_metadata() | {
+        "library_names": {
+            "maximumUtf16Units": MAXIMUM_UTF16_UNITS,
+            "trimCodePoints": sorted(TRIM_CODE_POINTS),
+            "ordinalUpperPairs": sorted(ORDINAL_UPPER.items()),
+            "savedCategoryId": SAVED_CATEGORY_ID,
+        }
     }

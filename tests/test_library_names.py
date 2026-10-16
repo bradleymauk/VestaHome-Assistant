@@ -1,0 +1,52 @@
+"""Independent consumer of the shared Library name vectors."""
+
+import json
+import unittest
+from pathlib import Path
+
+from custom_components.vestahome.domain.library_names import (
+    LibraryNameError,
+    comparison_key,
+    normalize_name,
+    restored_name,
+    trim_name,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class LibraryNameTests(unittest.TestCase):
+    def test_shared_normalization_comparisons_and_utf16_bounds(self):
+        vectors = json.loads(
+            (ROOT / "contracts/spec/test-vectors/library-naming-v1.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        for case in vectors["normalization"]:
+            with self.subTest(case=case["id"]):
+                self.assertEqual(trim_name(case["input"]), case["normalized"])
+                if case["valid"]:
+                    self.assertEqual(normalize_name(case["input"]), case["normalized"])
+                    self.assertEqual(comparison_key(case["input"]), case["comparisonKey"])
+                else:
+                    with self.assertRaises(LibraryNameError):
+                        normalize_name(case["input"])
+        for case in vectors["comparisons"]:
+            with self.subTest(case=case["id"]):
+                self.assertEqual(
+                    comparison_key(case["left"]) == comparison_key(case["right"]), case["equal"]
+                )
+
+    def test_invalid_inputs_and_surrogates_have_safe_errors(self):
+        for value in (None, 1, True, [], "", "\ud800", "\udc00", "private" * 80):
+            with self.assertRaisesRegex(LibraryNameError, "^invalid_library_name$"):
+                normalize_name(value)
+
+    def test_recovery_suffixes_preserve_unicode_and_do_not_overwrite(self):
+        occupied = {comparison_key(name) for name in ("Candle", "Candle (restored 1)")}
+        self.assertEqual(restored_name("Candle", occupied), "Candle (restored 2)")
+        for name in ("A" * 80, "😀" * 40):
+            recovered = restored_name(name, {comparison_key(name)})
+            self.assertLessEqual(len(recovered.encode("utf-16-le")) // 2, 80)
+            self.assertTrue(recovered.endswith(" (restored 1)"))
+            self.assertEqual(normalize_name(recovered), recovered)

@@ -3,11 +3,19 @@
 import unittest
 
 from custom_components.vestahome.domain.formatting import parse_text_character
-from custom_components.vestahome.domain.presentation import typing_metadata
+from custom_components.vestahome.domain.presentation import review_metadata, typing_metadata
 from custom_components.vestahome.domain.values import LOGICAL_VALUES
 
 
 class PresentationTests(unittest.TestCase):
+    def test_library_review_metadata_is_explicit_and_not_a_production_capability(self):
+        self.assertNotIn("library_names", typing_metadata())
+        first, second = review_metadata(), review_metadata()
+        first["library_names"]["trimCodePoints"].clear()
+        self.assertEqual(len(second["library_names"]["trimCodePoints"]), 25)
+        self.assertEqual(len(second["library_names"]["ordinalUpperPairs"]), 1448)
+        self.assertEqual(second["library_names"]["maximumUtf16Units"], 80)
+
     def test_every_exposed_glyph_reuses_public_parser(self):
         metadata = typing_metadata()
         for char, value in metadata["glyphs"].items():

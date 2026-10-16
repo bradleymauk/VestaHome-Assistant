@@ -6,6 +6,8 @@
 <vestahome-workspace id="workspace"></vestahome-workspace><vestahome-board-card id="card" hidden></vestahome-board-card>
 <script type="module">
 import './index.js';
+import { renderBoard } from './index.js';
+import { mountReviewLibrary } from './library-review.js';
 const metadata=__TYPING_METADATA__;
 const callbacks=new Set(), listeners=new Map();
 const blank=()=>({version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))});
@@ -21,6 +23,7 @@ const hass={connection,callWS:async command=>{
 }};
 const workspace=document.getElementById('workspace'), card=document.getElementById('card');
 workspace.hass=hass;card.setConfig({entry_id:'demo-living'});card.hass=hass;
+mountReviewLibrary(workspace,metadata,renderBoard);
 // Keep Compose inside the disconnected review, never the installed HA workspace.
 card.addEventListener('click',event=>{if(event.composedPath().some(node=>node?.hasAttribute?.('data-compose'))){event.preventDefault();workspace.hidden=false;card.hidden=true;}},true);
 document.getElementById('offline').onclick=()=>{connection.connected=!connection.connected;for(const cb of listeners.get(connection.connected?'ready':'disconnected')||[])cb();};

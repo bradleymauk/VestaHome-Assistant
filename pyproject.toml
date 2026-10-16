@@ -3,7 +3,7 @@ target-version = "py314"
 line-length = 100
 # Imported byte-identical contracts and schema-generated Python have independent
 # hash/syntax checks; applying formatter changes would invalidate their provenance.
-extend-exclude = ["artifacts", "contracts", "custom_components/vestahome/domain/values.py", "custom_components/vestahome/_native_values.py"]
+extend-exclude = ["artifacts", "contracts", "custom_components/vestahome/domain/values.py", "custom_components/vestahome/_native_values.py", "custom_components/vestahome/domain/_library_names.py"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
