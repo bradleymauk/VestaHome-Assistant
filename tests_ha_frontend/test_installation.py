@@ -126,7 +126,8 @@ async def test_websocket_rejects_synthetic_invalid_token(hass, installation):
     prepare = web.WebSocketResponse.prepare
 
     async def track_response(response, request):
-        responses.append(response)
+        if not any(response is previous for previous in responses):
+            responses.append(response)
         return await prepare(response, request)
 
     # HA logs a reverse-DNS label for rejected logins even with IP bans off.
