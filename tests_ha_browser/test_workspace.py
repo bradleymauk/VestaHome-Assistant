@@ -568,9 +568,9 @@ async def test_desktop_color_context_copy_event_and_transition_picker(installati
         await expect(cells.nth(2)).to_have_attribute("data-color", "Blue")
         picker = workspace.locator(".transition-picker")
         await picker.locator("summary").click()
-        await expect(picker.locator(".transition-options button")).to_have_count(6)
+        await expect(picker.locator(".transition-options button")).to_have_count(7)
         await expect(picker.locator(".transition-options .transition-graphic span")).to_have_count(
-            396
+            462
         )
         await picker.locator('[data-value="reverse-column"]').click()
         await expect(picker.locator("summary")).to_contain_text("Drift")
@@ -587,6 +587,121 @@ async def test_desktop_color_context_copy_event_and_transition_picker(installati
         await expect(cells.nth(17)).to_have_text("H")
         assert await workspace.locator("[data-current]").inner_text() == observed
         publish.assert_not_awaited()
+
+
+async def test_desktop_rectangular_selection_color_copy_paste_and_history(
+    installation, browser_page
+):
+    workspace = await open_workspace(installation, browser_page)
+    page, _ = browser_page
+    capture = workspace.locator("[data-input]")
+    cells = workspace.locator("[data-draft] .cell")
+    observed = await workspace.locator("[data-current]").inner_text()
+    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        first, last = await cells.nth(0).bounding_box(), await cells.nth(23).bounding_box()
+        await page.mouse.move(first["x"] + first["width"] / 2, first["y"] + first["height"] / 2)
+        await page.mouse.down()
+        await page.mouse.move(
+            last["x"] + last["width"] / 2, last["y"] + last["height"] / 2, steps=8
+        )
+        await page.mouse.up()
+        await expect(workspace.locator("[data-draft] .selected")).to_have_count(4)
+        await page.keyboard.press("Shift+F10")
+        await (
+            workspace.get_by_role("dialog", name="Bit color", exact=True)
+            .get_by_role("button", name="Green", exact=True)
+            .click()
+        )
+        for index in (0, 1, 22, 23):
+            await expect(cells.nth(index)).to_have_attribute("data-color", "Green")
+        copied = await capture.evaluate("""element=>{
+            const event=new ClipboardEvent('copy',{clipboardData:new DataTransfer(),dataType:'text/plain',data:'',bubbles:true,cancelable:true});
+            element.dispatchEvent(event);return event.clipboardData.getData('text/plain');
+        }""")
+        document = json.loads(copied)
+        assert (document["rows"], document["columns"]) == (2, 2)
+        assert document["bits"] == [["Green", "Green"], ["Green", "Green"]]
+        await capture.press("Escape")
+        await capture.press("Home")
+        await capture.press("ArrowDown")
+        await capture.press("ArrowDown")
+        await dispatch_paste(capture, copied)
+        for index in (44, 45, 66, 67):
+            await expect(cells.nth(index)).to_have_attribute("data-color", "Green")
+        await capture.press("Control+z")
+        await expect(cells.nth(44)).not_to_have_attribute("data-color", "Green")
+        await capture.press("Control+y")
+        await expect(cells.nth(44)).to_have_attribute("data-color", "Green")
+        await capture.press("Control+a")
+        await expect(workspace.locator("[data-draft] .selected")).to_have_count(132)
+        await capture.press("Delete")
+        await expect(workspace.locator('[data-draft] [data-color="Green"]')).to_have_count(0)
+        await capture.press("Control+z")
+        await expect(workspace.locator('[data-draft] [data-color="Green"]')).to_have_count(8)
+        await capture.press("Escape")
+        await capture.press("Home")
+        await capture.press("Shift+ArrowRight")
+        await capture.press("Shift+ArrowDown")
+        await expect(workspace.locator("[data-draft] .selected")).to_have_count(4)
+        await page.keyboard.type("a")
+        for index in (0, 1, 22, 23):
+            await expect(cells.nth(index)).to_have_text("A")
+        assert await workspace.locator("[data-current]").inner_text() == observed
+        publish.assert_not_awaited()
+
+
+async def test_desktop_transition_tuning_local_preview_cancel_and_explicit_send(
+    installation, browser_page
+):
+    workspace = await open_workspace(installation, browser_page)
+    page, _ = browser_page
+    capture = workspace.locator("[data-input]")
+    picker = workspace.locator(".transition-picker")
+    size, delay = workspace.locator("[data-step-size]"), workspace.locator("[data-step-delay]")
+    play = workspace.locator("[data-play]")
+    observed = await workspace.locator("[data-current]").inner_text()
+    await expect(picker.locator("summary")).to_contain_text("Classic")
+    await expect(size).to_be_disabled()
+    await expect(delay).to_be_disabled()
+    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        await capture.focus()
+        await page.keyboard.type("hello")
+        await picker.locator("summary").click()
+        await picker.locator('[data-value="column"]').click()
+        await size.fill("2")
+        await delay.fill("10000")
+        draft = await workspace.evaluate("element=>element.draft.snapshot()")
+        await play.click()
+        await expect(play).to_have_text("Stop preview")
+        assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
+        assert await workspace.locator("[data-current]").inner_text() == observed
+        await play.click()
+        await expect(play).to_have_text("Preview transition")
+        await expect(workspace.locator("[data-draft] .cell").first).to_have_text("H")
+        await play.click()
+        await capture.press("Home")
+        await expect(play).to_have_text("Preview transition")
+        await expect(workspace.locator("[data-draft] .cell").first).to_have_text("H")
+        await picker.locator("summary").click()
+        await picker.locator('[data-value="row"]').click()
+        await expect(size).to_have_attribute("max", "6")
+        await size.fill("7")
+        await workspace.locator("[data-send]").click()
+        await expect(workspace.get_by_role("alert")).to_contain_text("whole-number")
+        publish.assert_not_awaited()
+        await size.fill("2")
+        await page.keyboard.type("e-.")
+        await expect(size).to_have_value("2")
+        await delay.fill("25")
+        await workspace.locator("[data-send]").click()
+        await expect(workspace.locator("[data-notice]")).to_contain_text("Checking observed board")
+        publish.assert_awaited_once()
+        assert publish.call_args.kwargs == {
+            "strategy": "row",
+            "step_size": 2,
+            "step_interval_ms": 25,
+        }
+        assert await workspace.locator("[data-current]").inner_text() == observed
 
 
 @pytest.mark.parametrize("width", [1280, 390])

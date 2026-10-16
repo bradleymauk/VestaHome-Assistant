@@ -26,3 +26,9 @@ class PresentationTests(unittest.TestCase):
         self.assertEqual(second["logical_values"], sorted(LOGICAL_VALUES))
         self.assertEqual((second["rows"], second["columns"]), (6, 22))
         self.assertNotIn("native", str(second).lower())
+        self.assertEqual(len(second["preview_order"]), 64)
+        self.assertEqual(len(set(second["preview_order"])), 64)
+        self.assertEqual(second["preview_order"][0], "A")
+        self.assertEqual(second["preview_order"][-1], "Violet")
+        first["preview_order"][0] = "Wrong"
+        self.assertEqual(second["preview_order"][0], "A")

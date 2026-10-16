@@ -41,6 +41,18 @@ test('one send binds a complete snapshot and suppresses duplicates',async()=>{
   assert.match(session.notice,/Newer edits/);assert.equal(session.state.current.bits[0][0],'Blank');session.disconnect();
 });
 
+test('send snapshots explicit tuning and omits every option for Classic',async()=>{
+  for(const strategy of ['', 'column']) {
+    const f=fake(),pending=deferred(),session=new BoardSession(()=>{});await session.connect(f.hass,'board',values);
+    f.callbacks[0]({sequence:1,state:state()});f.hass.callWS=command=>{f.commands.push(command);return pending.promise;};
+    const tuning={step_size:2,step_interval_ms:100};const work=session.send(draft(),strategy,tuning);tuning.step_size=99;
+    pending.resolve({});await work;
+    if(strategy) {assert.equal(f.commands[0].step_size,2);assert.equal(f.commands[0].step_interval_ms,100);}
+    else for(const field of ['strategy','step_size','step_interval_ms'])assert.equal(Object.hasOwn(f.commands[0],field),false);
+    session.disconnect();
+  }
+});
+
 test('target replacement fences old acknowledgement and refresh responses',async()=>{
   for(const action of ['send','refresh']) {
     const f=fake(), pending=deferred(),session=new BoardSession(()=>{});await session.connect(f.hass,'old',values);

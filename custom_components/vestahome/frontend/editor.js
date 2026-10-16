@@ -4,6 +4,7 @@ export const COLUMNS = 22;
 export const CELL_COUNT = ROWS * COLUMNS;
 export const COLOR_VALUES = Object.freeze(['Red','Orange','Yellow','Green','Blue','Violet','White','Black','Blank']);
 export const TRANSITIONS = Object.freeze([
+  {value:'',name:'Classic',description:'Use the board default. No transition overrides.'},
   {value:'column',name:'Wave',description:'Smooth left-to-right, one step at a time.'},
   {value:'reverse-column',name:'Drift',description:'Smooth right-to-left, one step at a time.'},
   {value:'edges-to-center',name:'Curtain',description:'Smooth outside-in as columns meet at the center.'},
@@ -16,6 +17,7 @@ export const TRANSITIONS = Object.freeze([
 export function transitionIntensity(strategy,row,column) {
   const fade=(position,length)=>.16+.84*(1-position/Math.max(1,length-1));
   switch(strategy) {
+    case '': return 1;
     case 'column': return fade(column,11);
     case 'reverse-column': return fade(10-column,11);
     case 'edges-to-center': return fade(Math.min(column,10-column),6);
@@ -37,6 +39,83 @@ export async function writeCopy(text, clipboard, secure) {
   try { await clipboard.writeText(text); return true; } catch { return false; }
 }
 
+export function transitionLimit(strategy) {
+  if(!TRANSITIONS.some(choice=>choice.value===strategy)) throw new Error('Unknown transition.');
+  return strategy==='row'?ROWS:strategy==='diagonal'?ROWS+COLUMNS-1:strategy==='random'?CELL_COUNT:COLUMNS;
+}
+
+export function transitionOptions(strategy,size=1,delay=0) {
+  const limit=transitionLimit(strategy);
+  if(!strategy) return {};
+  if(!Number.isInteger(size)||size<1||size>limit||!Number.isInteger(delay)||delay<0||delay>10000) throw new Error('Enter a valid whole-number transition setting.');
+  return {strategy,step_size:size,...(delay?{step_interval_ms:delay}:{})};
+}
+
+// Logical activation groups, independent of native API codes or visual timing.
+export function transitionGroups(strategy,size=1,random=Math.random) {
+  transitionOptions(strategy,size);
+  const columns=Array.from({length:COLUMNS},(_,column)=>Array.from({length:ROWS},(_,row)=>row*COLUMNS+column));
+  let groups;
+  switch(strategy) {
+    case '': return [Array.from({length:CELL_COUNT},(_,index)=>index)];
+    case 'column': groups=columns;break;
+    case 'reverse-column': groups=[...columns].reverse();break;
+    case 'edges-to-center': groups=Array.from({length:COLUMNS/2},(_,index)=>[...columns[index],...columns[COLUMNS-1-index]]);break;
+    case 'row': groups=Array.from({length:ROWS},(_,row)=>Array.from({length:COLUMNS},(_,column)=>row*COLUMNS+column));break;
+    case 'diagonal': groups=Array.from({length:ROWS+COLUMNS-1},(_,diagonal)=>Array.from({length:ROWS},(_,row)=>[row,diagonal-row]).filter(([,column])=>column>=0&&column<COLUMNS).map(([row,column])=>row*COLUMNS+column));break;
+    case 'random': {
+      const indices=Array.from({length:CELL_COUNT},(_,index)=>index);
+      for(let index=indices.length-1;index>0;index--) {const swap=Math.floor(random()*(index+1));[indices[index],indices[swap]]=[indices[swap],indices[index]];}
+      groups=indices.map(index=>[index]);break;
+    }
+  }
+  return Array.from({length:Math.ceil(groups.length/size)},(_,index)=>groups.slice(index*size,(index+1)*size).flat());
+}
+
+// Preview-only forward flap simulation. The order comes from the canonical
+// Python planner metadata; 18 ms is visual simulation, never motor measurement.
+export function previewTimeline(source,target,order,finish,strategy,size,delay,random=Math.random) {
+  transitionOptions(strategy,size,delay);
+  if(source.length!==CELL_COUNT||target.length!==CELL_COUNT||order.length!==64||new Set(order).size!==64||!['Black','White'].includes(finish)) throw new Error('Invalid preview metadata.');
+  const aliases={Blank:finish,Filled:finish==='Black'?'White':'Black',Heart:'Degree'};
+  const position=value=>order.indexOf(aliases[value]||value);
+  if([...source,...target].some(value=>position(value)<0)) throw new Error('Invalid preview bit.');
+  const events=new Map();
+  transitionGroups(strategy,size,random).forEach((group,groupIndex)=>{
+    for(const index of group) {
+      if(source[index]===target[index]) continue;
+      const start=position(source[index]),end=position(target[index]);
+      const count=(end-start+order.length)%order.length||1;
+      for(let step=1;step<=count;step++) {
+        const at=groupIndex*delay+step*18;
+        if(!events.has(at)) events.set(at,[]);
+        events.get(at).push([index,step===count?target[index]:order[(start+step)%order.length]]);
+      }
+    }
+  });
+  return [...events].sort((a,b)=>a[0]-b[0]).map(([at,changes])=>({at,changes}));
+}
+
+export class PreviewPlayer {
+  constructor(render,finished,clock={now:()=>performance.now(),set:(callback,delay)=>setTimeout(callback,delay),clear:timer=>clearTimeout(timer)}) {
+    this.render=render;this.finished=finished;this.clock=clock;this.generation=0;
+  }
+  stop() {this.generation++;if(this.timer!==undefined)this.clock.clear(this.timer);this.timer=undefined;this.active=false;}
+  play(source,events) {
+    this.stop();const generation=this.generation,start=this.clock.now(),cells=[...source];let index=0;
+    this.active=true;this.render([...cells]);
+    const tick=()=>{
+      if(generation!==this.generation) return;
+      this.timer=undefined;
+      while(index<events.length&&events[index].at<=this.clock.now()-start) {for(const [bit,value] of events[index++].changes) cells[bit]=value;}
+      this.render([...cells]);
+      if(index===events.length) {this.active=false;this.finished();return;}
+      this.timer=this.clock.set(tick,Math.max(0,events[index].at-(this.clock.now()-start)));
+    };
+    tick();
+  }
+}
+
 export function validateMessage(message, values) {
   if (!message || message.version !== 1 || message.rows !== ROWS || message.columns !== COLUMNS ||
       !Array.isArray(message.bits) || message.bits.length !== ROWS ||
@@ -52,29 +131,61 @@ export class Draft {
     this.glyphs = glyphs;
     this.cells = Array(CELL_COUNT).fill('Blank');
     this.caret = 0;
+    this.anchor = 0;
     this.revision = 0;
     this.undoStack = [];
     this.redoStack = [];
   }
-  snapshot() { return { cells: [...this.cells], caret: this.caret }; }
+  snapshot() { return { cells: [...this.cells], caret: this.caret, anchor:this.anchor }; }
+  indices() {
+    const end=Math.min(this.caret,CELL_COUNT-1),anchor=Math.min(this.anchor,CELL_COUNT-1);
+    const rows=[Math.floor(anchor/COLUMNS),Math.floor(end/COLUMNS)].sort((a,b)=>a-b);
+    const columns=[anchor%COLUMNS,end%COLUMNS].sort((a,b)=>a-b);
+    return Array.from({length:rows[1]-rows[0]+1},(_,row)=>Array.from({length:columns[1]-columns[0]+1},(_,column)=>(rows[0]+row)*COLUMNS+columns[0]+column)).flat();
+  }
+  copy(display) {
+    if(this.indices().length===1) return boardText(this.cells,display);
+    const indices=this.indices(),first=indices[0],last=indices.at(-1);
+    const rows=Math.floor(last/COLUMNS)-Math.floor(first/COLUMNS)+1,columns=last%COLUMNS-first%COLUMNS+1;
+    return JSON.stringify({version:1,rows,columns,bits:Array.from({length:rows},(_,row)=>this.cells.slice(first+row*COLUMNS,first+row*COLUMNS+columns))});
+  }
+  paste(text,values) {
+    if(!text.trimStart().startsWith('{')) {this.write(text);return;}
+    if(text.length>8192) throw new Error('Invalid selection. Nothing changed.');
+    let document;
+    try {document=JSON.parse(text);} catch {throw new Error('Invalid selection. Nothing changed.');}
+    // Accept only the canonical Windows/app selection form. This additionally
+    // rejects duplicate members, alternate spellings and oversized input.
+    if(text.length>8192||text.trim()!==JSON.stringify(document)||Object.keys(document||{}).sort().join(',')!=='bits,columns,rows,version'||document.version!==1||!Number.isInteger(document.rows)||document.rows<1||document.rows>ROWS||!Number.isInteger(document.columns)||document.columns<1||document.columns>COLUMNS||!Array.isArray(document.bits)||document.bits.length!==document.rows||document.bits.some(row=>!Array.isArray(row)||row.length!==document.columns||row.some(value=>!values.has(value)))) throw new Error('Invalid selection. Nothing changed.');
+    const first=this.indices()[0],row=Math.floor(first/COLUMNS),column=first%COLUMNS;
+    if(row+document.rows>ROWS||column+document.columns>COLUMNS) throw new Error('Not enough cells. Nothing changed.');
+    this.remember();document.bits.forEach((bits,offset)=>bits.forEach((value,index)=>{this.cells[first+offset*COLUMNS+index]=value;}));
+    this.anchor=first;this.caret=first+(document.rows-1)*COLUMNS+document.columns-1;this.revision++;
+  }
   remember() {
     this.undoStack.push(this.snapshot());
     if (this.undoStack.length > 50) this.undoStack.shift();
     this.redoStack.length = 0;
   }
-  select(index) {
+  select(index,extend=false) {
     if (!Number.isInteger(index) || index < 0 || index >= CELL_COUNT) throw new Error('Invalid cell.');
     this.caret = index;
+    if(!extend) this.anchor=index;
   }
-  move(delta) { this.caret = Math.max(0, Math.min(CELL_COUNT - 1, this.caret + delta)); }
+  move(delta,extend=false) { this.select(Math.max(0, Math.min(CELL_COUNT - 1, this.caret + delta)),extend); }
   nextRow() {
     const next = (Math.floor(this.caret / COLUMNS) + 1) * COLUMNS;
     if (next >= CELL_COUNT) throw new Error('No more rows.');
     this.caret = next;
+    this.anchor=next;
   }
   write(text) {
     if (typeof text !== 'string' || text.length > 4096) throw new Error('Input is too large.');
     if (!text) return;
+    if(this.indices().length>1 && [...text].length===1) {
+      if(!Object.hasOwn(this.glyphs,text)) throw new Error('Unsupported character. Nothing changed.');
+      this.fill(this.glyphs[text]);return;
+    }
     const next = [...this.cells];
     let position = this.caret;
     let wrapped = false;
@@ -93,23 +204,29 @@ export class Draft {
     this.remember();
     this.cells = next;
     this.caret = position;
+    this.anchor=position;
     this.revision++;
   }
   erase(backward = false) {
+    if(this.indices().length>1) {this.fill('Blank');return;}
     this.remember();
     if (backward) this.caret = Math.max(0, this.caret - 1);
     if (this.caret < CELL_COUNT) this.cells[this.caret] = 'Blank';
+    this.anchor=this.caret;
     this.revision++;
   }
   paint(value) {
     if(!COLOR_VALUES.includes(value) || this.caret>=CELL_COUNT) throw new Error('Select a valid bit and color.');
-    if(this.cells[this.caret]===value) return;
-    this.remember(); this.cells[this.caret]=value; this.revision++;
+    this.fill(value);
+  }
+  fill(value) {
+    const indices=this.indices();if(indices.every(index=>this.cells[index]===value)) return;
+    this.remember();for(const index of indices) this.cells[index]=value;this.revision++;
   }
   align(axis,alignment) {
     if(!['horizontal','vertical'].includes(axis) || !['start','center','end'].includes(alignment)) throw new Error('Invalid alignment.');
     const occupied=this.cells.flatMap((value,index)=>value==='Blank'?[]:[{value,row:Math.floor(index/COLUMNS),column:index%COLUMNS}]);
-    if(!occupied.length) { this.caret=0; return; }
+    if(!occupied.length) { this.caret=0;this.anchor=0; return; }
     const minRow=Math.min(...occupied.map(bit=>bit.row)),maxRow=Math.max(...occupied.map(bit=>bit.row));
     const minColumn=Math.min(...occupied.map(bit=>bit.column)),maxColumn=Math.max(...occupied.map(bit=>bit.column));
     const offset=(size,extent)=>alignment==='start'?0:alignment==='center'?Math.floor((size-extent)/2):size-extent;
@@ -119,6 +236,7 @@ export class Draft {
     for(const bit of occupied) next[(bit.row-minRow+targetRow)*COLUMNS+bit.column-minColumn+targetColumn]=bit.value;
     if(next.some((value,index)=>value!==this.cells[index])) {this.remember();this.cells=next;this.revision++;}
     this.caret=0;
+    this.anchor=0;
   }
   history(redo = false) {
     const from = redo ? this.redoStack : this.undoStack;
@@ -128,6 +246,7 @@ export class Draft {
     const state = from.pop();
     this.cells = state.cells;
     this.caret = state.caret;
+    this.anchor = state.anchor;
     this.revision++;
   }
   message() {

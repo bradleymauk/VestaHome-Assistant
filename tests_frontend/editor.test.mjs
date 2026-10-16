@@ -1,9 +1,84 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Draft, validateMessage, boardText, writeCopy, COLOR_VALUES, TRANSITIONS, transitionIntensity } from '../custom_components/vestahome/frontend/editor.js';
+import { readFileSync } from 'node:fs';
+import { Draft, validateMessage, boardText, writeCopy, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionOptions, transitionLimit, transitionGroups, previewTimeline, PreviewPlayer } from '../custom_components/vestahome/frontend/editor.js';
 
 const glyphs = Object.fromEntries([... ' ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'].map(c=>[c,c===' '?'Blank':c.toUpperCase()]));
 const values = new Set(['Blank', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ']);
+const animationVectors=JSON.parse(readFileSync(new URL('../contracts/spec/test-vectors/animation-v1.json',import.meta.url),'utf8'));
+const flapOrder=['A',...animationVectors.bits.find(item=>item.source==='Violet'&&item.target==='Blue').expected.slice(1),'Violet'];
+
+test('transition options omit Classic/defaults and validate whole-number semantic bounds',()=>{
+  assert.deepEqual(transitionOptions('',NaN,NaN),{});
+  for(const [strategy,limit] of [['row',6],['diagonal',27],['random',132],['column',22],['edges-to-center',22]]) {
+    assert.equal(transitionLimit(strategy),limit);
+    assert.deepEqual(transitionOptions(strategy,limit,0),{strategy,step_size:limit});
+    assert.equal(transitionOptions(strategy,1,10000).step_interval_ms,10000);
+    for(const size of [0,limit+1,1.5,NaN])assert.throws(()=>transitionOptions(strategy,size,0));
+    for(const delay of [-1,10001,.5,NaN])assert.throws(()=>transitionOptions(strategy,1,delay));
+  }
+});
+
+test('browser logical activation groups consume the existing shared transition recipes',()=>{
+  for(const recipe of animationVectors.transitions) {
+    const groups=transitionGroups(recipe.strategy,recipe.stepSize,()=>.25);
+    assert.equal(new Set(groups.flat()).size,132);assert.equal(groups.flat().length,132);
+    if(recipe.axis==='random') {let count=0;assert.deepEqual(groups.map(group=>count+=group.length),recipe.changedCounts);continue;}
+    const expected=recipe.groups.map(group=>Array.from({length:132},(_,index)=>index).filter(index=>group.includes(recipe.axis==='row'?Math.floor(index/22):recipe.axis==='diagonal'?Math.floor(index/22)+index%22:index%22)).sort((a,b)=>a-b));
+    assert.deepEqual(groups.map(group=>[...group].sort((a,b)=>a-b)),expected);
+  }
+});
+
+test('preview uses shared forward flap/finish recipes and preserves source and target',()=>{
+  assert.equal(flapOrder.length,64);
+  for(const recipe of animationVectors.bits) {
+    const source=Array(132).fill('A'),target=[...source];source[0]=recipe.source;target[0]=recipe.target;
+    const timeline=previewTimeline(source,target,flapOrder,recipe.appearance,'',1,0);
+    assert.deepEqual(timeline.map(frame=>frame.changes[0][1]),recipe.expected);
+    assert.equal(source[0],recipe.source);assert.equal(target[0],recipe.target);
+    assert.deepEqual(timeline.map(frame=>frame.at),recipe.expected.map((_,index)=>(index+1)*18));
+  }
+  const source=Array(132).fill('A'),target=Array(132).fill('B');
+  const timed=previewTimeline(source,target,flapOrder,'Black','column',1,100);
+  assert.equal(timed.at(-1).at,2118);assert.equal(timed.flatMap(frame=>frame.changes).length,132);
+  assert.deepEqual(previewTimeline(source,source,flapOrder,'Black','',1,0),[]);
+  assert.throws(()=>previewTimeline(source,target,[],'Black','',1,0));
+});
+
+test('preview player owns one timer and fences stopped/replaced late callbacks',()=>{
+  let now=0,next=0;const callbacks=new Map(),renders=[];let finished=0;
+  const clock={now:()=>now,set:callback=>{callbacks.set(++next,callback);return next;},clear:timer=>callbacks.delete(timer)};
+  const player=new PreviewPlayer(cells=>renders.push(cells),()=>finished++,clock);
+  const source=Array(132).fill('A'),events=[{at:18,changes:[[0,'B']]},{at:36,changes:[[1,'C']]}];
+  player.play(source,events);assert.equal(callbacks.size,1);const stale=callbacks.values().next().value;
+  player.stop();assert.equal(callbacks.size,0);stale();assert.equal(renders.at(-1)[0],'A');
+  player.play(source,events);const timer=callbacks.keys().next().value,run=callbacks.get(timer);callbacks.delete(timer);now=40;run();
+  assert.equal(callbacks.size,0);assert.equal(player.active,false);assert.equal(finished,1);assert.equal(renders.at(-1)[0],'B');assert.equal(renders.at(-1)[1],'C');
+  player.play(source,events);const old=callbacks.values().next().value;player.play(source,[]);old();assert.equal(finished,2);assert.equal(callbacks.size,0);
+});
+
+test('rectangular selection supports reversed bounds, fill/delete and selection-aware undo',()=>{
+  const draft=new Draft(glyphs);draft.select(46);draft.select(23,true);
+  assert.deepEqual(draft.indices(),[23,24,45,46]);const selected=draft.snapshot();
+  draft.paint('Blue');assert.ok(draft.indices().every(index=>draft.cells[index]==='Blue'));
+  draft.history();assert.deepEqual(draft.snapshot(),selected);draft.history(true);
+  draft.write('A');assert.ok(draft.indices().every(index=>draft.cells[index]==='A'));
+  draft.erase();assert.ok(draft.indices().every(index=>draft.cells[index]==='Blank'));
+  draft.history();assert.ok(draft.indices().every(index=>draft.cells[index]==='A'));
+  draft.move(1);assert.equal(draft.indices().length,1);draft.move(22,true);assert.equal(draft.indices().length,2);
+});
+
+test('logical rectangle copy/paste preserves colors, validates canonical documents and rejects overflow atomically',()=>{
+  const draft=new Draft(glyphs);draft.select(0);draft.select(23,true);draft.paint('Red');
+  const text=draft.copy({});const target=new Draft(glyphs);target.select(25);target.paste(text,new Set([...values,'Red']));
+  assert.deepEqual(target.indices(),[25,26,47,48]);assert.ok(target.indices().every(index=>target.cells[index]==='Red'));
+  target.history();assert.ok(target.cells.every(value=>value==='Blank'));
+  for(const bad of [text.replace('Red','Unknown'),text.replace('"version":1','"version":1,"version":1'),text.replace('"version":1','"version":2'),'{bad',text.slice(0,-1)+',"extra":0}']) {
+    const before=target.snapshot();assert.throws(()=>target.paste(bad,new Set([...values,'Red'])));assert.deepEqual(target.snapshot(),before);
+  }
+  target.select(131);const before=target.snapshot();assert.throws(()=>target.paste(text,new Set([...values,'Red'])));assert.deepEqual(target.snapshot(),before);
+  assert.throws(()=>target.paste('{'.repeat(8193),values));
+});
 
 test('all six alignments move occupied bounds without altering text, color or internal blanks', () => {
   for(const [axis,alignment,row,column] of [
@@ -36,8 +111,8 @@ test('single-bit color painting is validated, undoable and does not advance or d
   assert.throws(()=>draft.paint('Heart'));draft.caret=132;assert.throws(()=>draft.paint('Blue'));
 });
 
-test('transition descriptors and illustrations retain all six existing strategies', () => {
-  assert.deepEqual(TRANSITIONS.map(item=>item.value),['column','reverse-column','edges-to-center','row','diagonal','random']);
+test('transition descriptors include default omission and all six existing strategies', () => {
+  assert.deepEqual(TRANSITIONS.map(item=>item.value),['','column','reverse-column','edges-to-center','row','diagonal','random']);
   for(const choice of TRANSITIONS) {
     assert.ok(choice.name&&choice.description);
     for(let row=0;row<6;row++)for(let column=0;column<11;column++) {

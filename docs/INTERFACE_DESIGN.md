@@ -53,9 +53,11 @@ Owner feedback 2026-10-16 explicitly resumes these HA-003 desktop editor changes
 right-click color selection with an equivalent keyboard-accessible control and a
 transition picker with graphics and explanatory descriptions comparable to the
 Windows control, styled with HA themes rather than Windows shell resources.
-This supersedes the earlier color-painting deferral only for single-bit desktop
-editing. Multi-bit selection remains a follow-up: review selection gestures,
-selection-wide edits and undo grouping before implementing it. Owner deferred iPhone/mobile control; touch
+This supersedes the earlier color-painting deferral for desktop editing. Owner
+approved completing transition controls and multi-bit selection on 2026-10-16.
+Desktop rectangular selection uses drag, Shift-click, Shift-arrows and Ctrl+A;
+Escape collapses it. Selection-wide color/delete/single-character edits are one
+undo action, with anchor/caret restored by history. Owner deferred iPhone/mobile control; touch
 gestures and mobile interaction review are not active implementation requirements.
 Keep transition descriptions distinct from claims about actual
 physical timing/order. TODO.md owns implementation priority/status.
@@ -63,9 +65,9 @@ physical timing/order. TODO.md owns implementation priority/status.
 Owner subsequently requested alignment in the current desktop pass: the six
 Windows-equivalent whole-draft alignment actions join copy, colors and transitions.
 Command-bar functional parity is the desired follow-up direction, not pixel-identical
-Windows styling. Classic/default transition, step size/delay, transition preview
-and HA-owned scheduling remain separate work; do not imply they exist because
-transition graphics are present. Mobile control remains deferred.
+Windows styling. Classic/default omission, semantic step size/delay and a local
+Stop-capable transition preview are now approved desktop scope. HA-owned scheduling
+remains separate work. Mobile control remains deferred.
 
 Owner removed the auxiliary editor row: no Row/Column selectors, Type in selected
 cell, Copy Preview or Undo/Redo buttons, and no visible position text. Board click

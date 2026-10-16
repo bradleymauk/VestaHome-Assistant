@@ -5,13 +5,28 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 desktop command-bar/selection continuation (2026-10-16): owner confirmed
+items 1–3 mean editor review, remaining transition controls and multi-bit selection.
+Added Classic/provider-default omission, bounded whole-number tuning, immutable
+send options and local Stop-capable forward-flap preview. Preview order derives
+from the Python planner, with JS tests consuming the existing shared activation/
+flap vectors and a fake-clock single-timer cancellation/replacement regression.
+Added rectangular drag/Shift-click/Shift-arrows/Ctrl+A, group color/delete/type,
+selection-aware undo and logical-color rectangle copy/paste matching the Windows
+canonical clipboard document shape. Alignment remains whole-board. No new
+dependency, native-code exposure, mobile scope or live HA/API/key access. Local
+92 foundation/30 frontend tests pass; updated isolated browser verification pending.
+The prior row-removal commit 7166570 passed all five hosted jobs in run
+38969742289; no demo deployment yet. Owner review of newly hosted controls remains
+required after the combined package is validated and deployed.
+
 HA-003 desktop control-row removal (2026-10-16): owner requested removing the
 entire auxiliary Row/Column/Type/Copy Preview/Undo/Redo row and visible position
 text to match Windows. Keyboard copy/paste/history remain; Home/End replace the
 endpoint selectors and position feedback stays screen-reader-only. Updated
 browser checks to use public keyboard actions and assert removed controls stay
-absent. Local/hosted verification pending. Owner also requested next items 1–3;
-scope confirmation is pending while this explicitly requested removal proceeds.
+absent. Local/hosted verification passed as recorded above. Scope of items 1–3
+is confirmed and the continuation is recorded above.
 No live HA, board or key access; hosted demo not yet updated by this pass.
 
 HA-003 alignment addition (2026-10-16): owner requested whole-Preview alignment now.

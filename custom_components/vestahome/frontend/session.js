@@ -102,16 +102,17 @@ export class BoardSession {
       if (generation === this.generation) { this.busy = false; this.changed(); }
     }
   }
-  async send(draft, strategy) {
+  async send(draft, strategy, tuning={}) {
     if (!this.canSend) return;
     const generation = this.generation;
     const revision = draft.revision;
     const message = draft.message();
+    const options=strategy?{strategy,...(tuning.step_size!==undefined?{step_size:tuning.step_size}:{}),...(tuning.step_interval_ms!==undefined?{step_interval_ms:tuning.step_interval_ms}:{})}:{};
     validateMessage(message, this.values);
     this.busy = true; this.notice = 'Sending…'; this.changed();
     try {
       await this.hass.callWS({ type: 'vestahome/send', entry_id: this.entryId,
-        message: JSON.stringify(message), ...(strategy ? { strategy } : {}) });
+        message: JSON.stringify(message), ...options });
       if (generation !== this.generation) return;
       this.notice = draft.revision === revision ? 'Acknowledged. Waiting for observed readback.' : 'Previous draft acknowledged. Newer edits remain unsent.';
     } catch {

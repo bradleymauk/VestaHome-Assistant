@@ -90,26 +90,63 @@ overflow/unsupported input still rejects atomically. Mobile control is deferred.
 
 Browser API reference: https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText
 
-With the Preview typing field focused, native Ctrl+C/Command+C exports the entire
-draft through the copy event's write-only data channel. Ctrl+V continues to paste
-at the caret atomically. This does not read the clipboard programmatically or add
-cut/range selection. Copy Current retains its HTTP fallback; Preview uses the
+With one bit selected, native Ctrl+C/Command+C exports the entire draft as text
+through the copy event's write-only channel. With multiple bits selected it exports
+the rectangle as canonical logical JSON, preserving colors and blanks. Ctrl+V
+accepts text or this bounded rectangle, without programmatic clipboard reads or cut.
+Copy Current retains its HTTP fallback; Preview uses the
 same fallback if a native copy event lacks a writable data channel. Closing that
 fallback returns focus to the board. Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z retain history
 without visible Undo/Redo buttons.
 
+Desktop drag, Shift-click and Shift-arrows extend a rectangular selection. Ctrl+A
+selects all 132 bits; Escape collapses to the active bit. Pointer capture owns a
+drag until release/cancellation; detach clears the active drag. Color, Delete and
+single-character typing fill the selection in one undo step. Undo/redo restore
+the previous content, anchor and caret. Multi-character text retains atomic typing
+rules; alignment still moves the entire board, not just the selected rectangle.
+
+Rectangle copy uses the existing Windows `version/rows/columns/bits` JSON shape
+with logical names, never native codes. Paste validates geometry, exact vocabulary,
+field allowlist and canonical JSON spelling before changing content. Canonical
+form rejects duplicate members; pretty-printed/escaped alternative spellings are
+not admitted by this clipboard-only parser. Up to 8192 characters and 132 cells
+are allowed; overflow rejects atomically. Rectangles paste from selection top-left
+and become the new selection. This is not a new storage/sync wire protocol.
+
 Desktop right-click selects the bit under the pointer and opens a color palette
 with the eight existing colors plus Blank. Shift+F10/the context-menu key opens
-it for the current caret; arrows/Home/End navigate choices. A choice changes only
-that bit, retains the caret and creates one undo step; choosing its existing value
+it for the current caret; arrows/Home/End navigate choices. Right-click within an
+existing rectangle preserves that selection. A choice changes the selected bits,
+retains the caret and creates one undo step; choosing their existing value
 is a no-op. Escape/Cancel changes no content and returns focus to typing. It does
-not change Current or publish. Multi-select and mobile gestures are not included.
+not change Current or publish. Mobile gestures remain deferred.
 
-The transition disclosure replaces the plain native selector with six themed
+The transition disclosure replaces the plain native selector with seven themed
 choices, descriptions and static 6x11 illustrations matching Windows' ordering
 visuals. Keyboard Enter/Space opens it, Tab/arrows navigate, Enter selects, Escape
-closes and restores the trigger. Choice changes only the existing send strategy;
-it does not animate/publish or claim physical timing. No new strategy is admitted.
+closes and restores the trigger. Classic is initially selected and omits all
+provider transition overrides; it is not a new strategy string. Other choices
+expose integer step size and delay, with semantic size maxima matching Windows
+(6 row, 27 diagonal, 132 random, 22 otherwise) and a product delay range 0–10000 ms.
+These are product bounds, not claimed firmware maxima. Zero delay is omitted for
+device default. Classic disables tuning. Invalid/empty/fractional settings block
+Send/preview with a visible error; non-integer keystrokes/paste are prevented.
+The complete message/target/options snapshot binds before the awaited send.
+
+Preview transition is a local cancellable forward-flap simulation from observed
+Current (Blank if unavailable) to the immutable draft snapshot. It uses canonical
+Python logical flap-order metadata, not API code order, and the existing shared
+activation recipes. Blank/Filled aliases follow the selected finish. The visual
+flap interval is 18 ms; omitted group delay uses Windows' 75 ms preview default.
+Classic activates all bits together. Neither default represents measured hardware
+timing. Preview owns at most one timer; Stop, editing, target/connection-object or
+finish changes and detach invalidate/clear it. Late callbacks are fenced, late
+frames catch up without accumulating timers, and completion restores the editable
+draft. It never changes draft/history, observed Current or sends any command.
+
+Protocol source rechecked 2026-10-16 (documentation only):
+https://docs.vestaboard.com/docs/local-api/endpoints/
 
 Six desktop alignment buttons move the entire draft's occupied bounding rectangle
 left/center/right or top/middle/bottom, matching Windows' logical alignment helper.
