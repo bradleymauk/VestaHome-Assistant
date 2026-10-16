@@ -12,8 +12,9 @@ Added required isolated browser cases for labels/status, Refresh focus recovery,
 connection loss/reconnect and authenticated target changes with retained draft,
 plus a synthetic accessible custom theme's text/action contrast. Local pinned
 lint/format/source gate, 81 foundation tests and 16 frontend tests pass without
-failures/skips. Installed Linux/browser execution is pending; authored browser
-cases alone are not passing evidence. No live HA/key/board access or dependency changes.
+failures/skips. Installed Linux/browser passing evidence is recorded below;
+authored cases alone are not passing evidence. No live HA/key/board access or
+dependency changes.
 Owner authorized commit/push and isolated CI verification for this pass.
 Initial hosted run 38931753378 passed four offline jobs and 12/14 browser cases;
 the two Refresh cases lacked a fake read beyond fixture setup. The isolated
