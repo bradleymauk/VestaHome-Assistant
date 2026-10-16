@@ -100,9 +100,16 @@ own named light/dark palettes through actual HA frontend config validation, then
 invoke authenticated `frontend.set_theme` and inspect `frontend/get_themes` and
 rendered colors. No installed user theme, local profile or HA key is read.
 The existing single HA/browser cleanup owners and network policies are unchanged.
+Profile cases interact with the installed HA picker/radio controls and let HA
+persist only the synthetic user's theme preference in disposable storage/context.
+They never open a developer browser profile or read a locally stored HA key.
 Theme service schema and update-event behavior were reviewed against the pinned
 HA 2026.10.1 source on 2026-10-16:
 https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/components/frontend/__init__.py
+Profile selectors and preference handling were reviewed at frontend 20260930.3:
+https://raw.githubusercontent.com/home-assistant/frontend/20260930.3/src/panels/profile/ha-pick-theme-row.ts
+https://raw.githubusercontent.com/home-assistant/frontend/20260930.3/src/components/ha-theme-settings.ts
+https://raw.githubusercontent.com/home-assistant/frontend/20260930.3/src/components/ha-theme-picker.ts
 
 Chromium's own sandbox is explicitly disabled for this disposable trusted-code
 CI harness; namespace plus origin routing are not a general filesystem/OS sandbox

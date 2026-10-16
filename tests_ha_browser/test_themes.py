@@ -166,3 +166,72 @@ async def test_ha_selected_theme_reaches_dashboard_and_compose_workspace(
         # The backend's canonical Blank display glyph is a space, not absent text.
         assert await workspace.locator("[data-draft] .cell").all_text_contents() == [" "] * 132
         publish.assert_not_awaited()
+
+
+async def choose_profile_theme(page, name):
+    """Use the real picker field and visible option, never dispatch a selection event."""
+    picker = page.locator("ha-pick-theme-row ha-theme-picker")
+    await expect(picker).to_be_visible()
+    await picker.locator("ha-picker-field").click()
+    await page.get_by_text(name, exact=True).click()
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+async def test_profile_theme_picker_mode_reload_and_reset(installation, browser_page, width):
+    page, origin = browser_page
+    _, _, _, entry_id = installation
+    await page.emulate_media(color_scheme="light")
+    workspace = await open_workspace(installation, browser_page, width)
+    initial = await workspace.locator(".panel").first.evaluate(
+        "element => getComputedStyle(element).backgroundColor"
+    )
+    observed = await workspace.locator("[data-current] .cell").all_text_contents()
+    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        await page.goto(origin + "/profile")
+        await choose_profile_theme(page, THEME)
+        profile = page.locator("ha-profile-dashboard")
+        await profile.get_by_role("radio", name="Dark", exact=True).click()
+        await expect(profile.locator("ha-card").first).to_have_css(
+            "background-color", rgb(PALETTES["dark"]["card-background-color"])
+        )
+        await page.goto(f"{origin}/vestahome?entry_id={entry_id}")
+        workspace = page.locator("vestahome-workspace")
+        await expect(workspace.locator("[data-send]")).to_be_enabled()
+        await workspace.locator("[data-type]").click()
+        await assert_workspace_theme(workspace, PALETTES["dark"])
+        await page.keyboard.type("draft")
+        await expect(workspace.locator("[data-draft] .cell").first).to_have_text("D")
+        await page.reload()
+        workspace = page.locator("vestahome-workspace")
+        await expect(workspace.locator("[data-send]")).to_be_enabled()
+        await workspace.locator("[data-type]").click()
+        await assert_workspace_theme(workspace, PALETTES["dark"])
+        # Navigation/reload deliberately discards component-local drafts; theme
+        # persistence must not be mistaken for unapproved durable draft storage.
+        assert (
+            await workspace.evaluate("element => element.draft.snapshot().cells") == ["Blank"] * 132
+        )
+        assert await workspace.locator("[data-current] .cell").all_text_contents() == observed
+        await page.goto(origin + "/profile")
+        profile = page.locator("ha-profile-dashboard")
+        await profile.get_by_role("radio", name="Light", exact=True).click()
+        await choose_profile_theme(page, OTHER_THEME)
+        await expect(profile.locator("ha-card").first).to_have_css(
+            "background-color", rgb(ALTERNATE["light"]["card-background-color"])
+        )
+        await page.goto(f"{origin}/vestahome?entry_id={entry_id}")
+        workspace = page.locator("vestahome-workspace")
+        await expect(workspace.locator("[data-send]")).to_be_enabled()
+        await workspace.locator("[data-type]").click()
+        await assert_workspace_theme(workspace, ALTERNATE["light"])
+        await expect(workspace.locator("[data-draft]")).to_have_css(
+            "background-color", "rgb(19, 21, 22)"
+        )
+        await page.goto(origin + "/profile")
+        await choose_profile_theme(page, "Home Assistant")
+        await page.goto(f"{origin}/vestahome?entry_id={entry_id}")
+        workspace = page.locator("vestahome-workspace")
+        await expect(workspace.locator("[data-send]")).to_be_enabled()
+        await expect(workspace.locator(".panel").first).to_have_css("background-color", initial)
+        assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        publish.assert_not_awaited()

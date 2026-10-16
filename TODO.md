@@ -5,6 +5,14 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 profile theme UI slice (2026-10-16): added two installed-browser cases
+for actual HA theme picker/mode controls, navigation, reload retention and reset
+at desktop/390px. No injected theme events, CSS tokens, owner profile, stored key
+or board access. Theme persistence remains separate from component-local draft
+discard on navigation/reload. Production code/dependencies unchanged. Local and
+hosted validation pending. Owner approved commit/push as needed. Additional-browser
+provenance/pin review is the next isolated part of this pass.
+
 HA-003 backend-selected theme slice verified (2026-10-16): added six installed-browser
 cases for real HA-managed named light/dark themes, authenticated selection/reset,
 desktop/390px live propagation and dashboard-to-workspace navigation. Assertions

@@ -103,6 +103,14 @@ theme through the actual HA card and Compose navigation. TODO.md owns execution
 evidence. This covers backend-preferred theme selection, not profile-settings UI,
 arbitrary third-party themes, native mobile/IME or additional browser engines.
 
+Profile UI cases additionally use HA's actual theme picker and Light/Dark radio
+controls at desktop/390px widths, navigate back to VestaHome and reload to check
+theme preference retention. Selection/reset uses visible controls, not synthetic
+theme events or CSS writes. HA's own preference storage is confined to this
+disposable synthetic user/browser context. Page navigation/reload still discards
+component-local drafts by contract; theme persistence is not draft persistence.
+Current and explicit-send boundaries remain asserted. TODO.md owns passing evidence.
+
 Send binds an immutable complete logical snapshot, explicit target and transition
 before awaiting. One local action is admitted at a time; server-side admission
 remains authoritative. Sending is disabled before a valid current subscription,
