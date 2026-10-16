@@ -5,6 +5,16 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+Owner priority change (2026-10-16): defer WebKit and further browser infrastructure.
+Removed only the inventory-only CI job; existing Chromium/Firefox and runtime
+gates remain. Prepared a versioned private-preview package builder and install/
+removal guide. The board-free path uses the existing real editor/card with a
+clearly labeled disconnected demo adapter, relative module paths and API-denying
+CSP; Compose stays in the demo. No production demo config entry, fake key or setup
+verification bypass. Production configuration still requires a successful board
+read. Local/hosted validation and a known committed preview build pending. No live
+HA access, installation, restart, key retrieval, upload or public release.
+
 HA-003 WebKit admission preparation (2026-10-16): inspected the exact official
 revision 2370 ZIP without extraction/execution. Recorded hash/redirect/size,
 60 entries/15 internal library links, launcher/WPE wrappers and lack of standalone
@@ -209,20 +219,25 @@ Owner approves commit/push. No Windows HA/WSL/browser installation or live
 HA/key/board access. Never retrieve locally stored HA keys.
 
 Prioritized next steps:
-1. HA-003 native mobile keyboard/IME and actual screen-reader review (disposable
-   HA only; owner/device participation needed, no live HA/key/board required).
-2. Upstream closed-heartbeat defect remains a deployment gate: the current source
+1. Private board-free demo review on the owner's iPhone: package/instructions can
+   be prepared without live access. Copying static files to the chosen HA target
+   needs separate live-modification approval and a file-copy method; no API/board
+   key or config entry is needed. Verify actual typing/keyboard/layout and fix
+   concrete issues. Static demo is not installed-interface parity evidence.
+2. Installed HA interface verification later: separate target/version/access and
+   restart approval. Current production setup requires a reachable physical board;
+   no board-free config flow is implemented. Use only owner-supplied credentials
+   for agent-led live access; never retrieve locally stored HA keys.
+3. Upstream closed-heartbeat defect remains a deployment gate: the current source
    re-review found no fix in latest 3.14.5 or the reviewed master snapshot. Revisit
    when a relevant upstream fix/compatible HA baseline exists, using the documented
    admission checks; test cleanup is not a production fix (isolated Linux only).
-3. HA-003 WebKit implementation: assessment complete; follow
-   WEBKIT_VALIDATION_PLAN.md for exact artifact/license/archive and CI system-library
-   review, then add the same required cases as a third engine. No live HA or owner
-   participation needed for that isolated lane. Actual Safari/Companion/VoiceOver
-   remain separate device evidence, not closed by Linux WebKit or mobile emulation.
-4. Owner's HA installation verification (separate live authorization and a key
-   explicitly supplied for that task; no locally stored key retrieval).
-5. Actual publication/readback verification (physical board and separate approval).
+4. Actual publication/readback verification (physical board and separate approval).
+
+Deferred: WebKit/additional browser infrastructure, public/HACS distribution,
+AI/search/OnAir migration and cross-application sync remain outside this pass.
+Native Safari/Companion/VoiceOver evidence remains scoped to actual device use;
+the existing checks remain, but no further browser tooling is being added now.
 
 HA-001 upstream lifecycle follow-up: aiohttp 3.14.4 can rearm a closed WebSocket's
 heartbeat on a late auth-rejection close-frame callback. A required regression

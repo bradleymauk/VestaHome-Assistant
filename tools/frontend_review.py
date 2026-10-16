@@ -17,7 +17,11 @@ class ReviewHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/":
             text = (ROOT / "tests_frontend/review.html").read_text(encoding="utf-8")
-            data = text.replace("__TYPING_METADATA__", json.dumps(typing_metadata())).encode()
+            data = (
+                text.replace("__TYPING_METADATA__", json.dumps(typing_metadata()))
+                .replace("__PREVIEW_VERSION__", "local working-tree review")
+                .encode()
+            )
             content_type = "text/html; charset=utf-8"
         elif self.path in {"/index.js", "/editor.js", "/session.js", "/styles.js"}:
             data = (ASSETS / self.path[1:]).read_bytes()

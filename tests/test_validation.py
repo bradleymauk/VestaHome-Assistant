@@ -77,7 +77,7 @@ print(json.dumps(blocked))
     def test_workflow_keeps_pinned_actions_same_gate_and_safe_permissions(self):
         workflow = (validate.ROOT / ".github/workflows/validation.yml").read_text(encoding="utf-8")
         uses = re.findall(r"uses: ([^\s]+)", workflow)
-        self.assertEqual(len(uses), 9)
+        self.assertEqual(len(uses), 7)
         self.assertTrue(all(re.fullmatch(r"actions/[a-z-]+@[a-f0-9]{40}", item) for item in uses))
         for required in (
             "contents: read",
@@ -92,13 +92,7 @@ print(json.dumps(blocked))
             "windows-2025",
         ):
             self.assertIn(required, workflow)
-        inventory = validate.parse_workflow(workflow)["jobs"]["webkit-prerequisite-inventory"]
-        self.assertEqual(inventory["runs-on"], "ubuntu-24.04")
-        self.assertEqual(len(inventory["steps"]), 3)
-        self.assertEqual(
-            inventory["steps"][-1]["run"],
-            "python -B -W error tools/inspect_webkit_prerequisites.py",
-        )
+        self.assertNotIn("webkit-prerequisite-inventory", validate.parse_workflow(workflow)["jobs"])
 
     def test_requirements_are_exactly_the_reviewed_zero_dependency_tools(self):
         toolchain = json.loads((validate.ROOT / "toolchain.json").read_text(encoding="utf-8"))

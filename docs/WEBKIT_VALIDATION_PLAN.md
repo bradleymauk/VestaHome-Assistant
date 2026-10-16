@@ -1,5 +1,9 @@
 # WebKit and Apple-device validation plan
 
+Deferred by owner on 2026-10-16: retain this review evidence, but do not continue
+WebKit admission or add browser infrastructure until explicitly resumed. The
+inventory-only CI job has been removed; Chromium/Firefox checks remain active.
+
 Assessment date: 2026-10-16. HA-003 owns this work; TODO.md owns its priority and
 passing evidence. This is an admission plan, not an installed browser or a Safari
 support claim. FRONTEND.md owns user-visible behavior and the native-device checklist.

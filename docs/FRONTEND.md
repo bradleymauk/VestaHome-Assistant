@@ -120,6 +120,11 @@ remain distinct; Linux Firefox automation is not a claim about iOS Safari.
 WEBKIT_VALIDATION_PLAN.md owns the assessed third-engine admission sequence and
 Apple-device evidence boundary. It recommends an isolated Linux WebKit lane after
 artifact/system-library review; it is not an installed engine or Safari result.
+That additional-engine work is now deferred by owner; retain the existing two
+engines rather than expanding browser infrastructure before a usable preview.
+PRIVATE_PREVIEW.md owns the disconnected, board-free demo package and the separate
+manual integration installation/removal instructions. The demo is not an HA
+config entry or proof of production connectivity; no setup verification is bypassed.
 
 Send binds an immutable complete logical snapshot, explicit target and transition
 before awaiting. One local action is admitted at a time; server-side admission

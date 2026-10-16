@@ -19,6 +19,17 @@ def main():
         raise ValueError("Node version does not match .node-version.")
     for source in sorted((ROOT / "custom_components/vestahome/frontend").glob("*.js")):
         subprocess.run([node, "--check", str(source)], cwd=ROOT, check=True, timeout=15)
+    review = (ROOT / "tests_frontend/review.html").read_text(encoding="utf-8")
+    module = re.search(r'<script type="module">(.*?)</script>', review, re.DOTALL)
+    if module is None:
+        raise ValueError("Private review must contain its explicit module script.")
+    subprocess.run(
+        [node, "--input-type=module", "--check"],
+        input=module.group(1).replace("__TYPING_METADATA__", "{}"),
+        text=True,
+        check=True,
+        timeout=15,
+    )
     tests = sorted(str(path) for path in (ROOT / "tests_frontend").glob("*.test.mjs"))
     if not tests:
         raise ValueError("Frontend tests must not be empty.")
