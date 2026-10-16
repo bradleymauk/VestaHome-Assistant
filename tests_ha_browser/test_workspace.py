@@ -511,7 +511,7 @@ async def test_desktop_copy_fallback_snapshot_focus_and_round_trip(installation,
         await expect(dialog).not_to_be_visible()
         await expect(workspace.locator("[data-copy-text]")).to_have_value("")
         await expect(copy_preview).to_be_focused()
-        await workspace.locator("[data-column]").select_option("0")
+        await workspace.locator("[data-column]").select_option(index=0)
         await dispatch_paste(capture, content)
         await expect(workspace.get_by_role("alert")).to_be_empty()
         await expect(cells.nth(0)).to_have_text("H")
