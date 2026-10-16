@@ -80,3 +80,17 @@ jobs:
         run: python -B -W error tools/bootstrap_ha_frontend.py
       - name: Run separate disposable HA HTTP frontend checks
         run: artifacts/ha-env/bin/python -B -W error tools/run_ha_frontend_tests.py
+      - name: Prepare reviewed optional browser tooling and binary
+        run: python -B -W error tools/bootstrap_ha_browser.py
+      - name: Run browser checks in private loopback-only network namespace
+        shell: bash
+        run: |
+          mkdir -p artifacts/browser-home
+          sudo unshare --net -- /bin/bash -c '
+            set -euo pipefail
+            /usr/sbin/ip link set lo up
+            exec /usr/sbin/runuser -u "$1" -- /usr/bin/env -i \
+              PATH=/usr/bin:/bin HOME="$2/artifacts/browser-home" \
+              PYTHONDONTWRITEBYTECODE=1 LANG=C.UTF-8 \
+              "$2/artifacts/ha-env/bin/python" -B -W error "$2/tools/run_ha_browser_tests.py"
+          ' -- "$(id -un)" "$GITHUB_WORKSPACE"

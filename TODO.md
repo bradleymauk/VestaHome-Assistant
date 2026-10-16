@@ -5,6 +5,18 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-001 actual-browser slice (2026-10-16): reviewed exact Playwright/pyee wheels,
+shared graph edges and hash-pinned Chromium headless archive. Added a separate
+unprivileged loopback-only Linux network-namespace gate, ephemeral synthetic auth
+and browser contexts, shared actual-HA installation fixtures, and required browser
+cases for workspace typing/undo/fake Send/current separation at desktop/390px plus
+dashboard resource/custom-element/Compose navigation. Local/hosted validation
+pending; owner approved commit/push. No live HA/key/board or local browser/WSL install.
+Remaining: native mobile/IME, screen-reader/focus/theme/browser matrix (isolated
+browser/HA; owner participation for actual devices), pinned upstream heartbeat fix
+review before unmodified-baseline readiness, then separately authorized live HA
+and physical-board checks. Never retrieve locally stored HA keys.
+
 HA-001 disposable HTTP/frontend environment slice (2026-10-16): reviewed the
 official baseline's exact frontend asset wheel and added optional hash-required
 Linux-only installation. Separate loopback-owned-port policy and HA HTTP tests

@@ -1,0 +1,5 @@
+# Optional disposable Linux browser tooling; shared greenlet/typing pins are in the base HA lock.
+playwright==1.64.0 \
+    --hash=sha256:5a59af1b230b234008524a5d42b613b233d4256f73bc1dd25bf3f11db0c81b75
+pyee==14.0.0 \
+    --hash=sha256:3ac2d3229a9677f7de2c33d7f52fe25b638a46b19c413fea2edc8c6d0a644e4d

@@ -94,6 +94,34 @@ https://pypi.org/pypi/PyRIC/0.1.6.3/json
 
 ## Validation boundary
 
+### Optional disposable browser tooling (2026-10-16)
+
+Playwright Python 1.64.0's exact Linux x64 wheel (Apache-2.0, bundled Node and
+third-party notices retained) and pyee 14.0.0's pure wheel (original MIT license
+inspected) are admitted by requirements-ha-browser.lock. Their public
+version-specific PyPI metadata lists no advisories at review; this is a snapshot,
+not a comprehensive vulnerability audit. Playwright requires pyee >=13,<15 and
+greenlet >=3.1.1,<4; pyee requires typing-extensions. The existing reviewed base
+pins greenlet 3.5.6 and typing-extensions 4.16.0 satisfy those edges. No graph
+override, npm install, source build or Windows HA/browser installation is added.
+
+The hash-verified driver wheel's browsers.json selects headless Chromium revision
+1248/version 156.0.8078.4. The exact official Chrome-for-Testing headless archive
+was streamed/hash-verified and its inventory and LICENSE.headless_shell inspected
+without execution: Chromium BSD-style license plus retained third-party notices.
+ha-browser-dependencies.json records URL, redirect, size and SHA-256. The bootstrap
+checks hash/size before safe extraction and rejects existing install directories.
+No automatically downloaded browser, arbitrary installed Chrome, or floating
+browser channel is used. Only disposable developer test use is admitted; this is
+not approval to redistribute Chromium, Node or their third-party assets in HACS.
+No OS packages are automatically installed; missing runner libraries fail clearly.
+
+Sources:
+https://pypi.org/pypi/playwright/1.64.0/json
+https://pypi.org/pypi/pyee/14.0.0/json
+https://raw.githubusercontent.com/microsoft/playwright/v1.64.0/packages/playwright-core/src/server/registry/index.ts
+https://playwright.dev/python/docs/browsers
+
 ### Optional disposable HA frontend assets (2026-10-16)
 
 The official HA 2026.10.1 frontend manifest selects

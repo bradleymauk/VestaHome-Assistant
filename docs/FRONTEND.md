@@ -130,6 +130,13 @@ isolated runner. No live HA or board key is needed for that work. Never
 retrieve a locally stored HA key; live testing requires separate authorization
 and a key explicitly supplied by the owner for that task.
 
+The new optional Chromium gate has its own reviewed pins and loopback-only Linux
+network namespace; see HA_TEST_ENVIRONMENT.md. It executes the installed HA shell,
+dashboard card and workspace against the real authenticated backend, with synthetic
+auth and fake board reads/publishes. TODO.md distinguishes authored tests from hosted
+passing evidence. Desktop/mobile-width automation is not native mobile IME or an
+accessibility certification, and does not close the remaining HA-003 release gates.
+
 The separate disposable HTTP gate now has a reviewed optional asset installer
 and tests for actual HA frontend setup, HTML navigation, shipped module bytes/MIME,
 missing assets, real authenticated WebSocket panel/capability/Current commands,

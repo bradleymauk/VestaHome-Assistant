@@ -35,7 +35,8 @@ def check_frontend_review():
     return report
 
 
-def main():
+def install_supplement(lock_name):
+    """Install a caller-reviewed supplementary lock, never resolve new dependencies."""
     toolchain = json.loads((ROOT / "toolchain.json").read_text(encoding="utf-8"))
     if (
         platform.system() != "Linux"
@@ -45,7 +46,6 @@ def main():
     ):
         raise ValueError("Use pinned Python/uv on disposable Linux x64 only.")
     check_review()
-    check_frontend_review()
     destination = ROOT / "artifacts/ha-env/bin/python"
     if not destination.is_file():
         raise ValueError("Prepare the reviewed base HA environment first.")
@@ -71,7 +71,7 @@ def main():
             "disabled",
             "--strict",
             "-r",
-            "requirements-ha-frontend.lock",
+            lock_name,
         ],
         cwd=ROOT,
         env={
@@ -82,6 +82,11 @@ def main():
         check=True,
         timeout=180,
     )
+
+
+def main():
+    check_frontend_review()
+    install_supplement("requirements-ha-frontend.lock")
     print("Reviewed frontend assets installed in disposable Linux venv; no HA server started.")
 
 

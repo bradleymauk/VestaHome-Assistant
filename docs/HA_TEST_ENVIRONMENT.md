@@ -67,6 +67,36 @@ backoff/Python module is included by the filter.
 
 ## Runtime test isolation
 
+## Separate disposable browser gate
+
+After the unchanged socket-free and HTTP gates, tools/bootstrap_ha_browser.py
+installs the supplementary reviewed driver wheels and verifies/extracts the
+matching browser archive. This explicit download stage is network-enabled; tests
+are not. CI then creates a new Linux network namespace, enables only its loopback
+interface, drops back to the unprivileged runner account and starts
+tools/run_ha_browser_tests.py with a minimal environment/private HOME. The runner
+refuses root or any network interface other than lo. Python's owned-listener audit
+remains enabled, but cannot alone constrain Node/Chromium children; the namespace
+removes their LAN/Internet access. Browser HTTP/WS routing additionally rejects
+anything outside the exact disposable HA origin. No developer-machine networking,
+WSL, production HA/profile/configuration or locally stored key is accessed.
+
+Playwright communicates over pipes and launches only the reviewed headless
+executable. Each test gets a nonpersistent context/profile and synthetic auth in
+HA's in-memory __tokenCache, not a real login or saved-token read. Browser/context,
+driver and HA transports are closed by their respective fixture owners. The same
+single installation fixture serves both HTTP and browser suites. The previously
+documented upstream closed-heartbeat disposal applies only to captured already-
+closed test connections after transport drain; no production dependency is patched.
+
+Chromium's own sandbox is explicitly disabled for this disposable trusted-code
+CI harness; namespace plus origin routing are not a general filesystem/OS sandbox
+for malicious pages. No traces, HAR, saved profiles or real content are collected.
+The first browser gate covers actual installed HA/workspace and dashboard custom
+elements, desktop/390px bounds, direct typing, undo/redo, explicit fake send with
+unchanged observed Current, and Compose navigation. This is Chromium automation,
+not native mobile keyboard/IME, screen-reader, multi-browser or hardware evidence.
+
 Frontend registration tests use HA's actual HTTP application/router, CORS setup
 and panel registry without binding or starting a server. Synthetic requests
 resolve package module paths and denied paths in memory; the actual get_panels

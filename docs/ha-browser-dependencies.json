@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "reviewedDate": "2026-10-16",
+  "target": "cp314-linux-x86_64",
+  "packages": [
+    {
+      "name": "playwright",
+      "version": "1.64.0",
+      "license": "Apache-2.0; bundled Node/third-party notices retained",
+      "metadataUrl": "https://pypi.org/pypi/playwright/1.64.0/json",
+      "sha256": "5a59af1b230b234008524a5d42b613b233d4256f73bc1dd25bf3f11db0c81b75",
+      "filename": "playwright-1.64.0-py3-none-manylinux1_x86_64.whl",
+      "requires": ["pyee>=13,<15", "greenlet>=3.1.1,<4"],
+      "vulnerabilities": []
+    },
+    {
+      "name": "pyee",
+      "version": "14.0.0",
+      "license": "MIT",
+      "metadataUrl": "https://pypi.org/pypi/pyee/14.0.0/json",
+      "sha256": "3ac2d3229a9677f7de2c33d7f52fe25b638a46b19c413fea2edc8c6d0a644e4d",
+      "filename": "pyee-14.0.0-py3-none-any.whl",
+      "requires": ["typing-extensions"],
+      "vulnerabilities": []
+    }
+  ],
+  "sharedBasePins": {"greenlet": "3.5.6", "typing-extensions": "4.16.0"},
+  "browser": {
+    "name": "chromium-headless-shell",
+    "revision": "1248",
+    "version": "156.0.8078.4",
+    "url": "https://cdn.playwright.dev/builds/cft/156.0.8078.4/linux64/chrome-headless-shell-linux64.zip",
+    "finalUrl": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.4/linux64/chrome-headless-shell-linux64.zip",
+    "sha256": "c3e50596aef52c58f8fda3c6b3411c33d34c88b177b3ed1c2243359fd3b8ba20",
+    "size": 125797539,
+    "executable": "chrome-headless-shell-linux64/chrome-headless-shell",
+    "licenseFile": "chrome-headless-shell-linux64/LICENSE.headless_shell",
+    "licenseReview": "Chromium BSD-style license and bundled third-party notices inspected; test use only, no product redistribution"
+  }
+}

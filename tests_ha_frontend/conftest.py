@@ -1,22 +1,17 @@
-"""Disposable frontend fixtures; never open an existing HA config directory."""
+"""Re-export the sole disposable installation fixture owner for HTTP checks."""
 
-import pytest
-
-
-@pytest.fixture(autouse=True)
-def disable_http_server():
-    """Override the upstream no-server stub only in this explicit HTTP suite.
-
-    Actual HA bind/start/stop must run here under the owned-loopback audit.
-    The ordinary tests_ha directory keeps the upstream stub and deny-all gate.
-    """
-
-
-@pytest.fixture(autouse=True)
-def custom_integrations(enable_custom_integrations, socket_enabled):
-    """The audit hook still restricts sockets to this process's loopback ports."""
-
-
-@pytest.fixture
-def hass_config_dir(hass_tmp_config_dir):
-    return hass_tmp_config_dir
+from tests_ha_frontend.fixtures import (
+    closed_auth_responses as closed_auth_responses,
+)
+from tests_ha_frontend.fixtures import (
+    custom_integrations as custom_integrations,
+)
+from tests_ha_frontend.fixtures import (
+    disable_http_server as disable_http_server,
+)
+from tests_ha_frontend.fixtures import (
+    hass_config_dir as hass_config_dir,
+)
+from tests_ha_frontend.fixtures import (
+    installation as installation,
+)
