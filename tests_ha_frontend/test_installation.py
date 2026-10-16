@@ -53,10 +53,17 @@ async def installation(hass, hass_storage, hass_access_token):
     assert len(server.sockets) == 1
     host, port = server.sockets[0].getsockname()
     assert host == "127.0.0.1" and port > 0
-    async with aiohttp.ClientSession(trust_env=False) as client:
+    async with aiohttp.ClientSession(
+        trust_env=False,
+        headers={"Accept-Encoding": "identity"},
+        connector=aiohttp.TCPConnector(force_close=True),
+        timeout=aiohttp.ClientTimeout(total=8),
+    ) as client:
         yield client, f"http://127.0.0.1:{port}", hass_access_token, entry.entry_id
     assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
     await hass.http.stop()
+    await server.wait_closed()
     assert not server.is_serving()
 
 
@@ -113,6 +120,10 @@ async def test_websocket_rejects_synthetic_invalid_token(installation):
             assert (await websocket.receive_json())["type"] == "auth_required"
             await websocket.send_json({"type": "auth", "access_token": "synthetic-invalid"})
             assert (await websocket.receive_json())["type"] == "auth_invalid"
+            assert (await websocket.receive()).type in (
+                aiohttp.WSMsgType.CLOSE,
+                aiohttp.WSMsgType.CLOSED,
+            )
         lookup.assert_called_once_with("127.0.0.1")
 
 
