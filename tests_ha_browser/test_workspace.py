@@ -1,4 +1,4 @@
-"""Real Chromium + installed HA frontend; synthetic auth and board I/O only."""
+"""Real reviewed browsers + installed HA frontend; synthetic auth and board I/O only."""
 
 import json
 import re
@@ -13,7 +13,7 @@ from playwright.async_api import async_playwright, expect
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.vestahome.domain.message import LogicalMessage
-from tools.bootstrap_ha_browser import check_browser_review
+from tools.bootstrap_ha_browser import browser_entries, check_browser_review
 
 ROOT = Path(__file__).parents[1]
 
@@ -29,24 +29,40 @@ def allowed_url(url, origin, websocket=False):
     )
 
 
+@pytest.fixture(params=["chromium", "firefox"])
+def browser_engine(request):
+    return request.param
+
+
 @pytest.fixture
-async def browser_page(installation, tmp_path, closed_auth_responses):
+async def browser_page(installation, tmp_path, closed_auth_responses, browser_engine):
     _, origin, token, _ = installation
     report = check_browser_review()
+    reviewed = next(
+        browser for browser in browser_entries(report) if browser["engine"] == browser_engine
+    )
     failures, blocked, command_errors = [], [], []
     async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(
-            executable_path=str(ROOT / "artifacts/browser-bin" / report["browser"]["executable"]),
+        options = (
+            {
+                "chromium_sandbox": False,
+                "args": ["--disable-background-networking", "--disable-component-update"],
+            }
+            if browser_engine == "chromium"
+            else {}
+        )
+        browser = await getattr(playwright, browser_engine).launch(
+            executable_path=str(ROOT / "artifacts/browser-bin" / reviewed["executable"]),
             headless=True,
-            chromium_sandbox=False,
             env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "TMPDIR": str(tmp_path)},
-            args=["--disable-background-networking", "--disable-component-update"],
+            **options,
         )
-        assert browser.version == report["browser"]["version"]
-        context = await browser.new_context(
-            service_workers="block", viewport={"width": 1280, "height": 1000}
-        )
+        context = None
         try:
+            assert browser.version == reviewed["version"]
+            context = await browser.new_context(
+                service_workers="block", viewport={"width": 1280, "height": 1000}
+            )
 
             async def route_request(route):
                 if allowed_url(route.request.url, origin):
@@ -127,13 +143,18 @@ async def browser_page(installation, tmp_path, closed_auth_responses):
             with patch.object(web.WebSocketResponse, "prepare", track_response):
                 yield page, origin
         finally:
-            if "page" in locals() and not page.is_closed():
-                failures.extend(
-                    json.dumps(item)
-                    for item in await page.evaluate("window.__syntheticRejections || []")
-                )
-            await context.close()
-            await browser.close()
+            try:
+                if "page" in locals() and not page.is_closed():
+                    failures.extend(
+                        json.dumps(item)
+                        for item in await page.evaluate("window.__syntheticRejections || []")
+                    )
+            finally:
+                try:
+                    if context is not None:
+                        await context.close()
+                finally:
+                    await browser.close()
     assert not blocked, "Browser attempted a destination outside its disposable HA origin."
     assert not failures, (
         "Browser JavaScript errors: "

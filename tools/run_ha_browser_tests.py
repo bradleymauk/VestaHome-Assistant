@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from tools.bootstrap_ha_browser import check_browser_review  # noqa: E402
+from tools.bootstrap_ha_browser import browser_entries, check_browser_review  # noqa: E402
 from tools.ha_loopback_policy import LoopbackPolicy  # noqa: E402
 from tools.run_ha_frontend_tests import configure_frontend_warning_filter  # noqa: E402
 from tools.run_ha_tests import (  # noqa: E402
@@ -21,7 +21,7 @@ from tools.run_ha_tests import (  # noqa: E402
 
 
 def check_namespace():
-    """Python audit hooks do not propagate into Node/Chromium children."""
+    """Python audit hooks do not propagate into driver/browser children."""
     if os.geteuid() == 0 or {name for _, name in socket.if_nameindex()} != {"lo"}:
         raise ValueError("Browser tests require an unprivileged, loopback-only network namespace.")
 
@@ -33,8 +33,9 @@ def main():
     for package in report["packages"]:
         if importlib.metadata.version(package["name"]) != package["version"]:
             raise ValueError("Install only reviewed browser tooling first.")
-    if not (ROOT / "artifacts/browser-bin" / report["browser"]["executable"]).is_file():
-        raise ValueError("Prepare the reviewed browser binary first.")
+    for browser in browser_entries(report):
+        if not (ROOT / "artifacts/browser-bin" / browser["executable"]).is_file():
+            raise ValueError("Prepare every reviewed browser binary first.")
     configure_upstream_warning_filter()
     from aiohttp.web_exceptions import NotAppKeyWarning
 

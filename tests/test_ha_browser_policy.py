@@ -1,6 +1,11 @@
 """Offline browser admission checks; do not launch or install a browser locally."""
 
+import copy
+import io
+import tempfile
 import unittest
+import zipfile
+from pathlib import Path
 from unittest.mock import patch
 
 from tools import bootstrap_ha_browser, run_ha_browser_tests
@@ -12,6 +17,65 @@ class BrowserPolicyTests(unittest.TestCase):
         self.assertEqual(report["browser"]["version"], "156.0.8078.4")
         self.assertEqual(report["browser"]["revision"], "1248")
         self.assertEqual(len(report["packages"]), 2)
+        firefox = report["additionalBrowsers"][0]
+        self.assertEqual(firefox["revision"], "1555")
+        self.assertEqual(firefox["version"], "157.0")
+        self.assertEqual(firefox["engine"], "firefox")
+
+    def test_every_browser_requires_reviewed_origin_hash_size_and_archive_root(self):
+        report = bootstrap_ha_browser.check_browser_review()
+        for field, invalid in (
+            ("engine", "chromium"),
+            ("url", "https://synthetic.invalid/browser.zip"),
+            ("finalUrl", "https://synthetic.invalid/browser.zip"),
+            ("sha256", "not-a-digest"),
+            ("size", True),
+            ("size", 200_000_001),
+            ("executable", "firefox/../outside"),
+            ("licenseFile", "firefox/../outside"),
+        ):
+            changed = copy.deepcopy(report)
+            changed["additionalBrowsers"][0][field] = invalid
+            with self.subTest(field=field, invalid=invalid), self.assertRaises(ValueError):
+                bootstrap_ha_browser.validate_browser_entries(changed)
+        del report["additionalBrowsers"]
+        with self.assertRaises(ValueError):
+            bootstrap_ha_browser.validate_browser_entries(report)
+
+    def test_firefox_archive_rejects_traversal_duplicate_and_expansion_before_extraction(self):
+        bootstrap_ha_browser.safe_member("firefox/firefox", 0o100755, "firefox/")
+        for name in (
+            "firefox/../outside",
+            "/firefox/file",
+            "firefox\\file",
+            "chrome-headless-shell-linux64/file",
+        ):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                bootstrap_ha_browser.safe_member(name, 0o100644, "firefox/")
+        item = zipfile.ZipInfo("firefox/file")
+        with self.assertRaises(ValueError):
+            bootstrap_ha_browser.validate_archive_members([item, item], "firefox/")
+        item.file_size = 1_000_000_001
+        with self.assertRaises(ValueError):
+            bootstrap_ha_browser.validate_archive_members([item], "firefox/")
+        with self.assertRaises(ValueError):
+            bootstrap_ha_browser.safe_member("firefox/link", 0o120777, "firefox/")
+
+    def test_bad_digest_cannot_create_or_extract_browser_directory(self):
+        browser = copy.deepcopy(
+            bootstrap_ha_browser.check_browser_review()["additionalBrowsers"][0]
+        )
+        payload = b"synthetic non-executable archive bytes"
+        browser["size"] = len(payload)
+        browser["sha256"] = "0" * 64
+        response = io.BytesIO(payload)
+        response.url = browser["finalUrl"]
+        with tempfile.TemporaryDirectory() as temporary:
+            destination = Path(temporary) / "browser"
+            with patch.object(bootstrap_ha_browser, "urlopen", return_value=response):
+                with self.assertRaises(ValueError):
+                    bootstrap_ha_browser.prepare_browser(browser, destination)
+            self.assertFalse(destination.exists())
 
     def test_archive_cannot_escape_or_create_symlinks(self):
         bootstrap_ha_browser.safe_member("chrome-headless-shell-linux64/file", 0o100644)

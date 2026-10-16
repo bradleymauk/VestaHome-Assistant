@@ -5,6 +5,23 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 Firefox matrix slice (2026-10-16): reviewed exact Playwright-selected
+Firefox 157.0/revision 1555 archive/hash/build metadata/embedded licenses without
+executing it locally. Added required Chromium+Firefox parameterization of every
+installed browser case, preserving synthetic auth, namespace/origin isolation,
+fatal warnings, cleanup and all assertions. No product dependency or automatic
+system-package installation. New admission regressions reject missing engine
+review, bad provenance/hash/size/root, duplicate/oversized archive paths and
+extraction before digest verification. Browser/context cleanup also runs after
+context creation, evidence collection or context-close failure. Local pinned
+lint/format/source, 84 foundation tests and 16 frontend tests passed; hosted matrix
+execution pending. Owner approved commit/push as needed.
+
+Profile run 38943492052 passed 20 browser cases; the two new profile cases reached
+reset but a broad Home Assistant text selector also matched the sidebar title.
+Scoped selection to the actual open Theme dialog, preserving picker/radio/reload/
+reset assertions. This correction is included in the next matrix validation.
+
 HA-003 profile theme UI slice (2026-10-16): added two installed-browser cases
 for actual HA theme picker/mode controls, navigation, reload retention and reset
 at desktop/390px. No injected theme events, CSS tokens, owner profile, stored key

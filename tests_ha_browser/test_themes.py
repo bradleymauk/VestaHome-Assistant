@@ -6,6 +6,9 @@ import pytest
 from playwright.async_api import expect
 
 from tests_ha_browser.test_workspace import (
+    browser_engine as browser_engine,
+)
+from tests_ha_browser.test_workspace import (
     browser_page as browser_page,
 )
 from tests_ha_browser.test_workspace import (
@@ -173,7 +176,7 @@ async def choose_profile_theme(page, name):
     picker = page.locator("ha-pick-theme-row ha-theme-picker")
     await expect(picker).to_be_visible()
     await picker.locator("ha-picker-field").click()
-    await page.get_by_text(name, exact=True).click()
+    await page.get_by_role("dialog", name="Theme", exact=True).get_by_text(name, exact=True).click()
 
 
 @pytest.mark.parametrize("width", [1280, 390])

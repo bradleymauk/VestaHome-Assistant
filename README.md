@@ -112,7 +112,7 @@ owned ephemeral loopback ports, with synthetic auth/storage/board reads, never
 the owner's HA or locally stored keys. See HA_TEST_ENVIRONMENT.md for commands
 and the distinction between HTTP installation checks and browser-rendering proof.
 
-The optional browser gate additionally uses hash-reviewed Playwright/Chromium in
+The optional browser gate additionally uses hash-reviewed Playwright/Chromium/Firefox in
 a fresh Linux network namespace with only loopback enabled. It uses generated
 synthetic auth, an ephemeral profile and fake board I/O, never your live HA or
 locally stored keys. It installs nothing on the developer's Windows computer.

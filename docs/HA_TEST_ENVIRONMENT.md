@@ -67,6 +67,14 @@ backoff/Python module is included by the filter.
 
 ## Separate disposable browser gate
 
+The required browser fixture runs the same cases under exact reviewed Chromium
+and Firefox binaries. Every case owns a fresh context and synthetic HA installation;
+neither engine is an optional/skipped lane. Existing dependency pins and namespace/
+origin policies are shared. Firefox's Ubuntu archive and embedded notices are
+reviewed in DEPENDENCIES.md; system libraries are not installed automatically.
+This two-engine matrix is not Safari/WebKit, native mobile IME or screen-reader
+speech evidence. TODO.md records actual passing runs rather than authored scope.
+
 After the unchanged socket-free and HTTP gates, tools/bootstrap_ha_browser.py
 installs the supplementary reviewed driver wheels and verifies/extracts the
 matching browser archive. This explicit download stage is network-enabled; tests

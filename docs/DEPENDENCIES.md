@@ -122,7 +122,35 @@ https://pypi.org/pypi/pyee/14.0.0/json
 https://raw.githubusercontent.com/microsoft/playwright/v1.64.0/packages/playwright-core/src/server/registry/index.ts
 https://playwright.dev/python/docs/browsers
 
-### Optional disposable HA frontend assets (2026-10-16)
+### Additional disposable Firefox review (2026-10-16)
+
+The existing Playwright 1.64.0 release registry selects Firefox revision 1555,
+version 157.0, with the Ubuntu 24.04 x64 archive. Its official CDN download was
+inspected without extraction or execution on Windows: 116,377,639 bytes, SHA-256
+`564f74fa3c46cb83c6252145cf1569c95236c8c404d6a5a80cc736cf32265f0c`.
+The archive contains 54 entries, 324,481,842 expanded bytes and no symlinks.
+application.ini identifies Firefox 157.0/build 20261002045259. The embedded
+`firefox/omni.ja` license page was read in memory: MPL-2.0 and bundled third-party
+notices, including LGPL, BSD and Apache terms, are retained unchanged. This admits
+only isolated CI test use, not copying implementation or browser/codec
+redistribution in the HACS product. There is no Python/npm dependency change.
+
+ha-browser-dependencies.json records exact source, artifact, redirect and license
+locations. Both browsers must pass archive hash/size and safe-root/expansion/
+duplicate-path validation before use. The original Chromium pin remains unchanged.
+The Ubuntu Firefox library list in the pinned nativeDeps.ts was reviewed; only
+runner-provided libraries are used. No apt/system package installation or fallback
+browser download is admitted. Missing libraries must fail the isolated job.
+Runtime version equality is checked before browser tests. No Linux/browser is
+installed on the developer's Windows machine; the ignored review ZIP is inert.
+
+Sources:
+https://raw.githubusercontent.com/microsoft/playwright/v1.64.0/packages/playwright-core/browsers.json
+https://raw.githubusercontent.com/microsoft/playwright/v1.64.0/packages/playwright-core/src/server/registry/index.ts
+https://raw.githubusercontent.com/microsoft/playwright/v1.64.0/packages/playwright-core/src/server/registry/nativeDeps.ts
+https://www.mozilla.org/MPL/2.0/
+
+### Optional disposable HA frontend assets baseline (2026-10-16)
 
 The official HA 2026.10.1 frontend manifest selects
 `home-assistant-frontend==20260930.3`. Its public PyPI metadata declares

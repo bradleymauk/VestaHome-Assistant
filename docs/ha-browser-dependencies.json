@@ -26,6 +26,7 @@
   ],
   "sharedBasePins": {"greenlet": "3.5.6", "typing-extensions": "4.16.0"},
   "browser": {
+    "engine": "chromium",
     "name": "chromium-headless-shell",
     "revision": "1248",
     "version": "156.0.8078.4",
@@ -36,5 +37,25 @@
     "executable": "chrome-headless-shell-linux64/chrome-headless-shell",
     "licenseFile": "chrome-headless-shell-linux64/LICENSE.headless_shell",
     "licenseReview": "Chromium BSD-style license and bundled third-party notices inspected; test use only, no product redistribution"
-  }
+  },
+  "additionalBrowsers": [
+    {
+      "engine": "firefox",
+      "name": "firefox",
+      "revision": "1555",
+      "version": "157.0",
+      "url": "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1555/firefox-ubuntu-24.04.zip",
+      "finalUrl": "https://playwright.download.prss.microsoft.com/dbazure/download/playwright/builds/firefox/1555/firefox-ubuntu-24.04.zip",
+      "sha256": "564f74fa3c46cb83c6252145cf1569c95236c8c404d6a5a80cc736cf32265f0c",
+      "size": 116377639,
+      "executable": "firefox/firefox",
+      "licenseFile": "firefox/omni.ja",
+      "licenseEntry": "chrome/toolkit/content/global/license.html",
+      "licenseReview": "Embedded MPL-2.0 and third-party notices inspected, including LGPL/BSD/Apache notices; retained intact for isolated CI test use only, not product redistribution",
+      "metadataUrl": "https://raw.githubusercontent.com/microsoft/playwright/v1.64.0/packages/playwright-core/browsers.json",
+      "registryUrl": "https://raw.githubusercontent.com/microsoft/playwright/v1.64.0/packages/playwright-core/src/server/registry/index.ts",
+      "systemDependenciesUrl": "https://raw.githubusercontent.com/microsoft/playwright/v1.64.0/packages/playwright-core/src/server/registry/nativeDeps.ts",
+      "archiveReview": {"entries": 54, "expandedBytes": 324481842, "symlinks": 0, "buildId": "20261002045259"}
+    }
+  ]
 }

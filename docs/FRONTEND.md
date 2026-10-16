@@ -111,6 +111,12 @@ disposable synthetic user/browser context. Page navigation/reload still discards
 component-local drafts by contract; theme persistence is not draft persistence.
 Current and explicit-send boundaries remain asserted. TODO.md owns passing evidence.
 
+The isolated browser fixture now requires the same cases on reviewed Chromium and
+Firefox engines, including profile UI. Both use temporary contexts, synthetic HA
+auth and fake board I/O. No default or locally installed browser is used and no
+engine failures are skipped. Additional Safari/WebKit and native-device evidence
+remain distinct; Linux Firefox automation is not a claim about iOS Safari.
+
 Send binds an immutable complete logical snapshot, explicit target and transition
 before awaiting. One local action is admitted at a time; server-side admission
 remains authoritative. Sending is disabled before a valid current subscription,
