@@ -13,7 +13,12 @@ production patch or broadened cleanup is justified. Added required isolated
 characterization of normal queued/existing timer cancellation, disabled heartbeat
 and exact-owner/idempotent cleanup alongside the existing late-data reproducer.
 Review evidence and future fix-admission criteria are in HA_TEST_ENVIRONMENT.md.
-Local/hosted verification pending. This completes the current source re-review,
+Local pinned lint/format/source, 84 foundation and 16 frontend tests passed.
+Delivery 58ee152 passed hosted run
+[38947739012](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38947739012):
+all five jobs, 195 isolated HA tests, 7 HTTP/lifecycle checks, 44 Chromium/Firefox
+browser cases and 84 foundation/16 frontend tests on each Windows/Linux runner;
+zero failed or skipped required tests. This completes the current source re-review,
 not upstream defect resolution or unmodified-lifecycle release readiness. No live
 HA, keys, boards or Windows HA installation; commit/push authorized by owner.
 
