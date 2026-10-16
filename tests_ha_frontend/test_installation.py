@@ -105,11 +105,64 @@ async def test_pinned_upstream_late_data_can_rearm_closed_heartbeat():
     response._loop = asyncio.get_running_loop()
     response._set_closed()
     try:
+        assert_response_heartbeat_disposed(response)
         response._on_data_received()
+        assert response._heartbeat_reset_handle is not None
         await asyncio.sleep(0)
         assert response.closed
         assert response._heartbeat_cb is not None
         assert not response._heartbeat_cb.cancelled()
+        timer = response._heartbeat_cb
+        assert timer._callback.__self__ is response
+        assert timer._callback.__func__ is web.WebSocketResponse._send_heartbeat
+        response._cancel_heartbeat()
+        assert timer.cancelled()
+        assert_response_heartbeat_disposed(response)
+        response._cancel_heartbeat()
+        await asyncio.sleep(0)
+        assert_response_heartbeat_disposed(response)
+    finally:
+        response._cancel_heartbeat()
+
+
+def assert_response_heartbeat_disposed(response):
+    """Inspect only this synthetic response, never the event loop's timer heap."""
+    assert response.closed
+    assert response._heartbeat_cb is None
+    assert response._heartbeat_reset_handle is None
+    assert not response._need_heartbeat_reset
+    assert response._pong_response_cb is None
+    assert response._ping_task is None
+
+
+async def test_pinned_upstream_close_cancels_existing_and_queued_heartbeat():
+    response = web.WebSocketResponse(heartbeat=55)
+    response._loop = asyncio.get_running_loop()
+    try:
+        response._reset_heartbeat()
+        timer = response._heartbeat_cb
+        assert timer is not None
+        response._on_data_received()
+        queued_reset = response._heartbeat_reset_handle
+        assert queued_reset is not None
+        response._set_closed()
+        assert timer.cancelled()
+        assert queued_reset.cancelled()
+        assert_response_heartbeat_disposed(response)
+        await asyncio.sleep(0)
+        assert_response_heartbeat_disposed(response)
+    finally:
+        response._cancel_heartbeat()
+
+
+async def test_pinned_upstream_late_data_without_heartbeat_stays_disposed():
+    response = web.WebSocketResponse()
+    response._loop = asyncio.get_running_loop()
+    response._set_closed()
+    try:
+        response._on_data_received()
+        await asyncio.sleep(0)
+        assert_response_heartbeat_disposed(response)
     finally:
         response._cancel_heartbeat()
 

@@ -5,6 +5,18 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-001 upstream lifecycle re-review (2026-10-16): aiohttp 3.14.5 is the latest
+official release, but its server WebSocket source is byte-identical to pinned
+3.14.4. The reviewed immutable master snapshot also lacks the closed-state guard.
+HA 2026.10.1 pins 3.14.4; no dependency override, downloaded code execution,
+production patch or broadened cleanup is justified. Added required isolated
+characterization of normal queued/existing timer cancellation, disabled heartbeat
+and exact-owner/idempotent cleanup alongside the existing late-data reproducer.
+Review evidence and future fix-admission criteria are in HA_TEST_ENVIRONMENT.md.
+Local/hosted verification pending. This completes the current source re-review,
+not upstream defect resolution or unmodified-lifecycle release readiness. No live
+HA, keys, boards or Windows HA installation; commit/push authorized by owner.
+
 HA-003 profile/theme and two-engine slice verified (2026-10-16): delivery
 aa0f8da passed hosted run
 [38945446306](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38945446306):
@@ -161,8 +173,10 @@ HA/key/board access. Never retrieve locally stored HA keys.
 Prioritized next steps:
 1. HA-003 native mobile keyboard/IME and actual screen-reader review (disposable
    HA only; owner/device participation needed, no live HA/key/board required).
-2. Re-review the pinned upstream closed-heartbeat defect below before deployment
-   readiness; keep test cleanup distinct from a production fix (isolated Linux).
+2. Upstream closed-heartbeat defect remains a deployment gate: the current source
+   re-review found no fix in latest 3.14.5 or the reviewed master snapshot. Revisit
+   when a relevant upstream fix/compatible HA baseline exists, using the documented
+   admission checks; test cleanup is not a production fix (isolated Linux only).
 3. HA-003 remaining browser coverage: assess Safari/WebKit relevance and a reviewed
    test plan before adding another engine. Chromium/Firefox and actual profile UI
    are complete for the pinned isolated matrix; WebKit alone would not prove

@@ -224,6 +224,33 @@ must precede a claim that this upstream defect is resolved.
 Source reviewed at the exact baseline:
 https://raw.githubusercontent.com/aio-libs/aiohttp/v3.14.4/aiohttp/web_ws.py
 
+Re-review on 2026-10-16: latest released aiohttp 3.14.5 has the identical
+`web_ws.py` Git blob `50e944d31e0f70ff7b3c5661b2dd57cd67742663` as 3.14.4.
+The release comparison contains no server WebSocket source change. Unreleased
+master commit `a53d03aa8054eb7cebce91d3a3c406a97e241e43` also lacks a closed-state
+guard in the data/reset callbacks. This is source evidence, not execution of a
+candidate release. HA 2026.10.1 itself pins `aiohttp==3.14.4`; overriding it with
+3.14.5 would violate the reviewed graph without fixing this defect. Retain the
+current lock and narrow fixture disposal; do not monkey-patch HA/aiohttp or
+disable heartbeats in production as a workaround.
+
+Required characterization checks distinguish the late-data defect from normal
+close cancellation of both an existing timer and queued reset. They also cover
+disabled-heartbeat behavior, exact response-owned callback identity and repeated
+disposal. They use no sockets or elapsed-time threshold; yielding one event-loop
+turn executes the queued callback. This is passing-baseline characterization, not
+a regression asserting the desired fixed behavior: when reviewing a real fix,
+replace the late-data expectation with no rearmed handle, remove fixture disposal
+only after the invalid-auth wire test passes without it, then rerun strict HTTP,
+HA lifecycle and both browser suites. Keep dependency/license/hash/HA compatibility
+review separate from test admission; none is waived by a patch-version label.
+
+Official review evidence:
+https://github.com/aio-libs/aiohttp/releases/tag/v3.14.5
+https://github.com/aio-libs/aiohttp/compare/v3.14.4...v3.14.5
+https://github.com/aio-libs/aiohttp/blob/a53d03aa8054eb7cebce91d3a3c406a97e241e43/aiohttp/web_ws.py
+https://github.com/home-assistant/core/blob/2026.10.1/pyproject.toml
+
 Python TCP scatter/gather source reviewed at the exact runtime:
 https://raw.githubusercontent.com/python/cpython/v3.14.8/Lib/asyncio/selector_events.py
 https://raw.githubusercontent.com/python/cpython/v3.14.8/Modules/socketmodule.c
