@@ -95,6 +95,11 @@ with socket.socket() as listener:
         with server:
             client.sendall(b'x')
             assert server.recv(1) == b'x'
+            if hasattr(client, 'sendmsg'):
+                client.sendmsg([b'y', b'z'])
+                assert server.recv(2) == b'yz'
+                server.sendmsg([b'q', b'r'])
+                assert client.recv(2) == b'qr'
 print(json.dumps(blocked))
 """
         child = subprocess.run(

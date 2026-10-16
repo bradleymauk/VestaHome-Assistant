@@ -106,6 +106,12 @@ Its independent audit policy admits IPv4 TCP creation, binding only numeric
 127.0.0.1 port zero, and connections only to ports actually bound by a socket
 owned by this process. It rejects pre-existing loopback services (including HA),
 LAN/Internet/IPv6, hostname DNS, datagrams and Unix service connections. The
+Python 3.14 asyncio `writelines` path uses `sendmsg` for TCP scatter/gather, not
+just datagrams. Addressless `sendmsg` is admitted only on connected IPv4 TCP
+streams whose numeric loopback endpoint is a currently owned listener. Other
+sendmsg/addressed/ancillary-service traffic remains denied. The child-process
+policy regression exercises both directions of real TCP scatter/gather on Linux;
+the raw HTTP probe additionally verifies actual status bytes reach the client.
 asyncio Unix self-pipe remains allowed. This is regression-tested defense in
 depth for reviewed tests, not an OS sandbox. The original `run_ha_tests.py`
 deny-all-network policy is not changed. Shared result admission still rejects

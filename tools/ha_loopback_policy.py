@@ -20,6 +20,26 @@ class LoopbackPolicy:
         return False
 
     def __call__(self, event, arguments):
+        if event == "socket.sendmsg":
+            # Python 3.14 asyncio.writelines uses TCP scatter/gather sendmsg.
+            # Admit only connected streams attached to an owned listener; never
+            # addressed messages, UDP or Unix ancillary-data service traffic.
+            if len(arguments) == 2:
+                stream, address = arguments
+                if (
+                    address is None
+                    and stream.family == socket.AF_INET
+                    and stream.type == socket.SOCK_STREAM
+                ):
+                    try:
+                        local, peer = stream.getsockname(), stream.getpeername()
+                        if local[0] == peer[0] == "127.0.0.1" and (
+                            self.owns_port(local[1]) or self.owns_port(peer[1])
+                        ):
+                            return
+                    except OSError:
+                        pass
+            raise PermissionError("Only owned connected TCP scatter/gather sends are allowed.")
         if event == "socket.__new__":
             _, family, kind, _ = arguments
             if family == getattr(socket, "AF_UNIX", None):
@@ -52,7 +72,6 @@ class LoopbackPolicy:
             "socket.gethostbyname",
             "socket.gethostbyaddr",
             "socket.sendto",
-            "socket.sendmsg",
             "socket.getnameinfo",
         }:
             raise PermissionError("DNS, datagrams and external services are forbidden.")
