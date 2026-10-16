@@ -15,6 +15,10 @@ reload/registry/privacy/recovery tests are authored for isolated HA CI. Local
 foundation checks pass all 64 tests; actual new HA runtime execution is pending.
 Owner approved commit/push after local checks and CI verification. No live HA,
 board, credentials, new dependency, shared-contract edit or Windows change.
+Initial CI 38837242573 passed 76 HA tests but rejected a deprecated test-only
+device lookup and a subscription-context assertion. Use the device ID already
+owned by the entity registry and explicit per-entity coordinator contexts; no
+warning filter, skip or assertion removal. Fresh hosted verification follows.
 
 Animation delivery b582b97 passed hosted run
 [38826195435](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38826195435):

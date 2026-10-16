@@ -64,8 +64,9 @@ async def test_registration_cached_state_identity_and_privacy(hass, loaded):
     assert hass.states.get(refresh).state != STATE_UNAVAILABLE
     registry = er.async_get(hass)
     assert registry.async_get(connection).device_id == registry.async_get(refresh).device_id
-    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, entry.entry_id)})
+    device = dr.async_get(hass).async_get(registry.async_get(connection).device_id)
     assert device is not None
+    assert device.identifiers == {(DOMAIN, entry.entry_id)}
     assert device.name == "Test board"
     assert device.serial_number is None
     for entity_id in (connection, refresh):
@@ -118,7 +119,7 @@ async def test_polling_disabled_still_allows_button_refresh(hass, loaded):
 async def test_entities_subscribe_to_polling_and_unload_releases_everything(hass, loaded):
     entry, read = loaded
     coordinator = entry.runtime_data
-    assert list(coordinator.async_contexts())
+    assert set(coordinator.async_contexts()) == {"connection", "refresh"}
     connection, refresh = entity_ids(hass, entry)
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=POLL_INTERVAL_SECONDS + 1))
     await hass.async_block_till_done()

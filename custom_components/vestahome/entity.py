@@ -18,7 +18,7 @@ class BoardEntity(CoordinatorEntity[BoardCoordinator]):
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, entry, key):
-        super().__init__(entry.runtime_data)
+        super().__init__(entry.runtime_data, context=key)
         self._attr_unique_id = f"{entry.entry_id}_{key}"
         self._attr_translation_key = key
         self._attr_device_info = DeviceInfo(
