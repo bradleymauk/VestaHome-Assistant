@@ -12,7 +12,13 @@ Request-scoped keys, no redirects/proxies, bounded deadline/body and safe typed
 errors retain isolation. Transport/ambiguous acknowledgement reports delivery
 uncertain, never an automatic resend or a physical-display success claim. Read/
 send session policy is centralized without changing connector ownership. Local
-foundation gate passes 68 tests; fake HTTP/session HA tests await hosted execution.
+foundation gate passes 68 tests. Delivery 7c4f7b5 passed hosted run
+[38838293683](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38838293683):
+all three jobs, 68 foundation tests on each Windows/Linux and 107 isolated HA
+tests, no failed/skipped required tests. Validated exact logical encoding,
+transition preflight, one POST/no follow-up GET, request policy, safe statuses,
+pre-header/body failure, timeout/cancellation, acknowledgement budgets and session
+detachment. Existing read/config/entity/animation tests remain passing.
 Owner approved reviewed commit/push and CI verification. No real board, HA, key,
 production data, shared-contract edit or new dependency. This backend is not yet
 wired to a service/coordinator; full HA-002/003 remains open.
