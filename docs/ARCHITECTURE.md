@@ -57,6 +57,13 @@ Linux. Neither Windows nor standard-library tests alone prove HA compatibility.
 
 ## Evidence boundary
 
+HA test-environment ownership is documented in HA_TEST_ENVIRONMENT.md. The
+socket-free lifecycle suite and the optional loopback HTTP/frontend suite run in
+separate processes with different explicit network policies, shared strict result
+admission and temporary configuration. Neither may access the owner's HA, board
+or locally stored HA keys. Asset/HTTP/config round-trip evidence is not browser
+execution or hardware evidence; FRONTEND.md owns the remaining presentation gates.
+
 Shared invalid-message vectors prove rejection parity for their listed cases.
 All 19 pinned composition vectors now compile independently through Python text,
 VBML or safe-template implementations, including text failures and warnings.

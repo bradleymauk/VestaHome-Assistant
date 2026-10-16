@@ -72,9 +72,10 @@ and panel registry without binding or starting a server. Synthetic requests
 resolve package module paths and denied paths in memory; the actual get_panels
 command verifies administrator visibility. This is registration/handler evidence,
 not full HA frontend installation or browser transport evidence. The reviewed
-runtime dependency graph does not include HA's frontend asset package. A future
-disposable browser harness needs its own reviewed pins and loopback policy, not
-an exception to this runner's network guard. Never retrieve locally stored or
+base runtime dependency graph does not include HA's frontend asset package. The
+supplementary HTTP gate below admits that separately reviewed wheel. A future
+browser runner still needs reviewed browser/driver pins and isolation, not an
+exception to the original runner's network guard. Never retrieve locally stored or
 encrypted HA keys; live work needs separate authorization and an owner-supplied
 key for that task.
 
@@ -111,6 +112,9 @@ deny-all-network policy is not changed. Shared result admission still rejects
 empty/skipped/expected-failure runs and file logging, with fatal warnings except
 the exact reviewed upstream exceptions. HA shutdown and fixture cleanup must
 release the server/tasks; no lingering-resource allowance is added.
+The HTTP-only test directory overrides the upstream harness's automatic
+`disable_http_server` fixture so real HA bind/start/stop execute under that audit.
+The original suite retains both its upstream server stub and deny-all policy.
 
 Actual HTTP initialization in HA 2026.10.1 writes the legacy `app["hass"]` alias
 alongside its AppKey. With aiohttp 3.14.4 this emits NotAppKeyWarning. Only the

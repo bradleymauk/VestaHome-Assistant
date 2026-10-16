@@ -122,20 +122,24 @@ an end-to-end disposable HA install, a complete screen-reader/a11y audit, native
 touch/IME evidence, HA theme/browser matrix or physical-board proof. HA-001 owns
 installation validation; remaining HA-003 input/a11y checks must precede release.
 
-Full disposable browser installation needs a separately reviewed pinned HA
-frontend-assets dependency and loopback-only harness. The current runtime runner
-continues to forbid all socket binding; these registration checks do not relax it.
-No live HA or board key is needed for that future isolated environment. Never
+Disposable HTTP validation uses the reviewed optional HA frontend-assets wheel
+and separate loopback-only harness described below. The original runtime runner
+continues to forbid all socket binding; neither gate relaxes its policy.
+Actual browser execution still needs reviewed browser/driver pins and a bounded
+isolated runner. No live HA or board key is needed for that work. Never
 retrieve a locally stored HA key; live testing requires separate authorization
 and a key explicitly supplied by the owner for that task.
 
 The separate disposable HTTP gate now has a reviewed optional asset installer
 and tests for actual HA frontend setup, HTML navigation, shipped module bytes/MIME,
-missing assets and real authenticated WebSocket panel/capability/Current commands.
+missing assets, real authenticated WebSocket panel/capability/Current commands,
+and explicitly configured dashboard resource/card round-trips. Setup must leave
+dashboard resources untouched until that explicit synthetic user action.
 It uses synthetic auth and fake board reads; execution evidence is in TODO.md.
 This does not execute JavaScript in a browser or prove touchscreen/a11y behavior.
-See HA_TEST_ENVIRONMENT.md for the independent loopback-only policy. Dashboard
-resource configuration and browser rendering remain separate remaining checks.
+See HA_TEST_ENVIRONMENT.md for the independent loopback-only policy. Browser
+rendering remains a separate remaining check; stored card config alone does not
+prove the custom element executes successfully.
 
 Sources verified 2026-10-16 (documentation only):
 
