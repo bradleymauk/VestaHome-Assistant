@@ -248,9 +248,9 @@ async def open_workspace(installation, browser_page, width=1280):
 
 
 async def select_last_cell(workspace):
-    """Values are zero-based; avoid matching a different option's visible label."""
-    await workspace.locator("[data-row]").select_option(value="5")
-    await workspace.locator("[data-column]").select_option(value="21")
+    """Pinned driver serializes even value= as valueOrLabel; use exact indices."""
+    await workspace.locator("[data-row]").select_option(index=5)
+    await workspace.locator("[data-column]").select_option(index=21)
     await expect(workspace.locator("#position")).to_contain_text("Row 6, column 22")
 
 
@@ -335,8 +335,8 @@ async def test_dom_paste_atomic_errors_and_composition_commit(installation, brow
         await dispatch_paste(capture, "EF")
         await expect(workspace.get_by_role("alert")).to_contain_text("Not enough cells")
         assert await cells.all_text_contents() == before
-        await workspace.locator("[data-row]").select_option(value="0")
-        await workspace.locator("[data-column]").select_option(value="0")
+        await workspace.locator("[data-row]").select_option(index=0)
+        await workspace.locator("[data-column]").select_option(index=0)
         await capture.dispatch_event("compositionstart", {"data": ""})
         await capture.evaluate("element => { element.value='z'; }")
         await capture.dispatch_event(
