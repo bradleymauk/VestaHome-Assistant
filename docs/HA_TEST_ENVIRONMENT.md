@@ -94,6 +94,11 @@ Tests use a unique config directory beneath `artifacts/ha-frontend-tests`,
 memory-backed HA storage, generated synthetic-user authentication and fake board
 reads. Source-IP discovery is replaced with numeric loopback; there is no LAN
 probe, production configuration, real key or device access. No browser executable
+is installed or launched by this gate. Because HA's public config rejects port
+zero, a test-only server factory substitutes zero after schema validation and
+asserts numeric loopback/no Supervisor socket. The actual HA server still binds,
+serves and shuts down normally; the audit rejects any nonzero bind, including a
+fallback to HA's default port. No reserve/close/rebind race is introduced. No browser executable
 is installed or launched by this gate. Serving HTML/modules is not proof of JS
 execution, screen rendering, HACS installation, real IME or physical delivery.
 

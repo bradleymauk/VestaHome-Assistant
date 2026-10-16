@@ -1,6 +1,10 @@
 """Socket/dependency admission without HA, credentials or network access."""
 
+import json
+import os
 import socket
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -16,6 +20,57 @@ class Listener:
 
 
 class FrontendPolicyTests(unittest.TestCase):
+    def test_actual_child_socket_guard_allows_only_its_fresh_listener(self):
+        code = """
+import json, socket, sys
+sys.path.insert(0, sys.argv[1])
+from tools.ha_loopback_policy import LoopbackPolicy
+sys.addaudithook(LoopbackPolicy())
+blocked = []
+def wildcard():
+    with socket.socket() as listener:
+        listener.bind(('0.0.0.0', 0))
+for label, action in [
+    ('unowned', lambda: socket.create_connection(('127.0.0.1', 8123), timeout=1)),
+    ('dns', lambda: socket.getaddrinfo('synthetic.invalid', 80)),
+    ('wildcard', wildcard),
+]:
+    try:
+        action()
+    except PermissionError:
+        blocked.append(label)
+with socket.socket() as listener:
+    listener.bind(('127.0.0.1', 0))
+    listener.listen(1)
+    listener.settimeout(1)
+    with socket.create_connection(listener.getsockname(), timeout=1) as client:
+        server, address = listener.accept()
+        with server:
+            client.sendall(b'x')
+            assert server.recv(1) == b'x'
+print(json.dumps(blocked))
+"""
+        child = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-S",
+                "-B",
+                "-W",
+                "error",
+                "-c",
+                code,
+                str(bootstrap_ha_frontend.ROOT),
+            ],
+            env={key: os.environ[key] for key in ("SystemRoot", "WINDIR") if key in os.environ},
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        )
+        self.assertEqual(json.loads(child.stdout), ["unowned", "dns", "wildcard"])
+        self.assertEqual(child.stderr, "")
+
     def test_exact_asset_lock_matches_review_and_base_release(self):
         report = bootstrap_ha_frontend.check_frontend_review()
         self.assertEqual(report["version"], "20260930.3")

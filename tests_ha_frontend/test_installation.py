@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import aiohttp
 import pytest
+from homeassistant.components import http
 from homeassistant.components.onboarding.const import STEPS
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -17,10 +18,22 @@ async def installation(hass, hass_storage, hass_access_token):
     directory = Path(hass.config.config_dir).resolve()
     assert directory.is_relative_to(Path(__file__).parents[1] / "artifacts/ha-frontend-tests")
     hass_storage["onboarding"] = {"done": list(STEPS)}
-    config = {"http": {"server_host": "127.0.0.1", "server_port": 0, "ip_ban_enabled": False}}
+    config = {"http": {"server_host": "127.0.0.1", "server_port": 8123, "ip_ban_enabled": False}}
+    make_server = http.make_server
+
+    def ephemeral_server(instance, configuration, supervisor_unix_socket_path=None):
+        # HA's public config requires port >=1. Substitute port zero only at the
+        # test-owned server construction seam, never a reserve/close/rebind race.
+        assert configuration["server_host"] == ["127.0.0.1"]
+        assert supervisor_unix_socket_path is None
+        return make_server(instance, {**configuration, "server_port": 0})
+
     # Source-IP discovery is unrelated to serving this disposable instance and
     # must not probe an interface, gateway or the developer's network.
-    with patch("homeassistant.components.http.async_get_source_ip", return_value="127.0.0.1"):
+    with (
+        patch("homeassistant.components.http.async_get_source_ip", return_value="127.0.0.1"),
+        patch("homeassistant.components.http.make_server", side_effect=ephemeral_server),
+    ):
         assert await async_setup_component(hass, "frontend", config)
     entry = MockConfigEntry(
         domain="vestahome",
