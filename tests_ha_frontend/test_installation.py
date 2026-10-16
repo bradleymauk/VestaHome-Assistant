@@ -71,6 +71,32 @@ async def installation(hass, hass_storage, hass_access_token):
 
 async def test_frontend_navigation_and_all_shipped_modules(installation):
     client, origin, _, _ = installation
+    from aiohttp import web
+
+    prepare = web.Response.prepare
+    write_eof = web.Response.write_eof
+
+    async def diagnose_prepare(response, request):
+        try:
+            return await prepare(response, request)
+        except ConnectionError as error:
+            raise RuntimeError("Synthetic HTTP response preparation failed") from error
+
+    async def diagnose_eof(response, *args, **kwargs):
+        try:
+            return await write_eof(response, *args, **kwargs)
+        except ConnectionError as error:
+            raise RuntimeError("Synthetic HTTP response write failed") from error
+
+    # Expose errors that aiohttp normally reports only as a 200 access-log entry.
+    with (
+        patch.object(web.Response, "prepare", diagnose_prepare),
+        patch.object(web.Response, "write_eof", diagnose_eof),
+    ):
+        await check_navigation(client, origin)
+
+
+async def check_navigation(client, origin):
     # Independent wire probe distinguishes HTTP parser/keepalive failures from
     # application routing. Only this fixture's owned listener can be contacted.
     reader, writer = await asyncio.open_connection("127.0.0.1", urlsplit(origin).port)
