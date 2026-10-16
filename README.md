@@ -11,12 +11,18 @@ Connection entity and read-only Refresh button now use the shared coordinator;
 visualization, composition and send controls are not yet implemented. An explicit
 logical-message send backend now validates/encodes and makes one bounded POST;
 it is now owned by the coordinator's serialized read/send gate, cancellation and
-one-time delayed readback. Send is not yet exposed as an entity/action. Observed
+one-time delayed readback. An admin-only authenticated `vestahome/send` command
+now exposes an explicit logical-message send; no frontend or Send entity/service
+is installed. Observed
 current content remains distinct from acknowledgement and preview.
 No real network, credentials or HA installation is needed for tests.
 Proposed desktop/mobile dashboard and workspace layouts are documented in
 [interface design review](docs/INTERFACE_DESIGN.md); these are disconnected
-mockups awaiting review, not an installed HA interface.
+historical mockups, not an installed HA interface. The owner has since selected
+direct board typing only for the first release: no separate text/VBML/template
+editor. Dashboard card presentation is approved; revised workspace layouts place
+Current board above the editable Preview and are also approved. These are design
+approvals, not evidence of implemented frontend behavior.
 Pure logical text formatting now consumes all pinned shared text vectors,
 including typed errors, replacement warnings and UTF-16 offsets. Local VBML and
 safe-template compilers now consume the remaining composition vectors. Pure

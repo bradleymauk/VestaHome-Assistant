@@ -66,8 +66,8 @@ also have independent consumers. Publish/push and
 unlisted malformed-input behavior remain separate.
 Private native decoding and
 HA lifecycle behavior have their own synthetic tests, not hardware proof.
-Read transport and an explicit send backend exist; no user-facing send action,
-pairing, enablement or sync exists yet.
+Read transport, an explicit send backend and an admin-only authenticated send
+command exist; frontend, pairing, enablement and sync remain separate work.
 
 ## SPEC-006 preview animation
 
@@ -397,7 +397,48 @@ task exceptions. Background task ownership is explicit; no application log file,
 real system test or new dependency is introduced. The coordinator's HA private
 timer/listener hooks remain pinned to the reviewed 2026.10.1 source; interval
 rescheduling is suppressed during sends and restored only for actual listeners.
-Read/send actions, visualizer and composer remain HA-003 follow-up work.
+An authenticated send command now uses this operation owner as described below.
+Read frontend commands, visualizer and composer remain HA-003 follow-up work.
+
+## HA-003 authenticated send boundary
+
+Integration setup registers `vestahome/send` once through HA's WebSocket registry.
+HA authentication and `require_admin` precede the async handler. This initial
+single-user boundary deliberately permits administrators only; non-admin access
+requires a future explicit permission design, not fallback to public endpoints.
+No HTTP endpoint, entity attribute, service event or new dependency is added.
+
+The request requires one exact loaded VestaHome `entry_id` and `message`, a bounded
+portable logical-message JSON string. Optional strategy/interval/size use the
+existing send preflight. Missing/bad input, unloaded/foreign entries and Flagship-
+incompatible values fail without network work or disturbing pending verification.
+No implicit target, native code matrix, text/VBML source, key or address is admitted.
+The logical message is copied into an immutable snapshot before the first await.
+The coordinator retains serialization, duplicate-send rejection and one readback.
+
+Successful response contains only `publish_status: acknowledged`; it never means
+physical completion or updates Current optimistically. Errors are payload-free
+and no request/body/key/upstream exception is echoed. Unexpected exceptions are
+contained rather than handed to HA's generic traceback logger. Entry identity and
+runtime ownership are rechecked after await; a changed connection cannot return
+a fresh acknowledgement. Unload drains the underlying operation; caller-task
+cancellation propagates, while child cancellation produces the coordinator's
+conservative status. Client disconnection does not guarantee cancellation of an
+already admitted POST; no automatic resend or reconnect replay is provided.
+
+Content passes through HA's authenticated WebSocket machinery. It is not written
+to ordinary entity state/Recorder or service events by this integration. This is
+not a guarantee against HA debug/frame logging, browser tools, automation clients
+or host-level capture. Avoid recording raw commands and protect administrator
+access. Future current-board reads/subscriptions need their own authorization,
+bounded payload, unsubscribe and late-update tests before frontend implementation.
+
+Sources checked 2026-10-16 (documentation only):
+
+- https://developers.home-assistant.io/docs/frontend/extending/websocket-api/
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/components/websocket_api/decorators.py
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/components/websocket_api/connection.py
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/components/websocket_api/__init__.py
 
 ## HA-002 validated connection editing and reauthentication
 

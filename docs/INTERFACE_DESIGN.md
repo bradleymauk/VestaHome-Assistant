@@ -1,11 +1,56 @@
 # HA-003 interface design review
 
-Status: proposed layouts awaiting owner review, not implemented product UI.
+Status: dashboard card presentation approved by owner (2026-10-16). Workspace
+ordering is Current board on top, editable Preview below, on desktop and mobile.
+Revised desktop/mobile workspace layouts approved by owner (2026-10-16).
+Not implemented product UI; input/accessibility tests remain required.
 The owner approved the two-surface direction and design-before-frontend gate.
-Approval of that direction is not approval of these detailed layouts or a new
-runtime dependency, installation or live-system test.
+Dashboard presentation and the revised board-first workspace are now approved.
+Neither approval authorizes a new runtime dependency, installation or live-system test.
 
-## Review material
+## First-release scope: direct board typing
+
+The owner selected direct board typing as the only first-release composition UI.
+There is no separate text box/editor, VBML editor or template editor. This decision
+supersedes the editor/preview split and input-mode tabs in the earlier mockups.
+Existing text/VBML/template compilers and shared tests remain intact for future
+use; this is a UI scope decision, not a backend removal or protocol change.
+
+- Workspace: read-only Current board first, then a prominently editable 6 by 22
+  draft Preview below it; both visible by default on desktop and mobile. Keep
+  target selection, transition selection and explicit
+  Send. The editable board itself is the live draft preview; do not require an
+  extra text-editor-to-preview step.
+- Click/tap a cell to place the caret; typing edits that cell and advances the
+  caret. Provide arrow navigation, Backspace/Delete, paste and undo/redo. On mobile,
+  cell selection must summon the keyboard and keep the caret/active row visible.
+  Editing must not depend on hover or exclude keyboard/screen-reader users.
+- Draft changes never write to the Current board or publish implicitly. Refresh
+  retains the draft. Explicit Send validates an immutable complete logical-message
+  snapshot against the current target; target/draft changes cannot publish a stale
+  snapshot. Board edits do not add recorded message attributes or expose keys.
+- Unsupported input and paste overflow must fail visibly with no silent clipping
+  or partial paste. Review precise caret/row-edge, multiline paste and IME behavior
+  and add deterministic tests before implementing the editor; do not invent new
+  glyph mappings or bypass the existing unsupported-character policy.
+- Dashboard: retain the compact read-only observed-board card and access to the
+  direct-board workspace. Do not introduce a quick-composition text box. Whether
+  direct typing also belongs inline on the card remains a later layout decision.
+- Color painting, text/VBML/template UI and richer composition tools are later
+  slices, outside this typing-only first-release interface.
+
+The approved conversation mockups use this board-first ordering. Sources are
+preserved in `design/ha-board-first-desktop.html` and `design/ha-board-first-mobile.html`.
+They are disconnected review fragments, not runtime frontend resources.
+Dashboard card approval covers the compact observed-board presentation, not the
+historical quick-text editor. Compose opens the direct-board workspace. Layout
+approval does not install frontend resources or authorize live-system tests.
+
+## Superseded review material
+
+The four views below are retained historical design evidence. Their text editor,
+input-mode tabs, quick-composition text area and separate Preview button are not
+the current first-release plan. Do not implement them from this prototype.
 
 `design/ha-interface-review.html` preserves the interactive review fragment shown
 in the development conversation. It is design evidence only, outside the HACS
@@ -44,20 +89,20 @@ alternative, not an approved extra feature or navigation implementation.
 - Current board always means the last complete observed read, never the draft,
   preview, requested target or acknowledgement. Retain and visibly mark stale
   current content on failure. A last-successful-read indicator is not a live ping.
-- Preview is visibly unsent. Editing source/alignment or changing target requires
-  Preview again before Send. Refresh retains the draft; changing target must not
+- The editable draft is visibly unsent and previews its edits immediately. Send
+  must validate the active draft and target. Refresh retains the draft; changing target must not
   silently discard it. Exact cross-board draft persistence is not decided here.
-- Text, VBML and template modes reuse the Python compilers. Do not implement a
-  second browser-side protocol/formatting oracle. Color/visual editing and richer
-  template data controls need a subsequent design slice; they are not shown or
-  declared complete by these initial layouts.
+- Future text/VBML/template surfaces must reuse the Python compilers, not add a
+  second protocol/formatting oracle. They are not in the first-release UI. Direct
+  cell typing is now first-release scope; color painting and richer composition
+  controls remain later work. None is implemented by the retained prototype.
 
 ## Outcomes and safe actions
 
 | Situation | Proposed presentation | Existing backend boundary |
 | --- | --- | --- |
 | Last read succeeded | Observed content, latest-read status and Refresh | Coordinator owns the complete logical message |
-| Draft changed | Previous preview marked; Send disabled until re-preview | UI must bind validation to target and draft generation |
+| Draft changed | Editable board immediately shows the unsent draft | Send validation must bind to target and draft generation |
 | POST acknowledged | Acknowledged/checking notice; Current remains unchanged | One delayed readback, not proof of physical delivery |
 | Readback matches | Observed board updated; verification matched | No automatic additional POST |
 | Readback differs | Display actual observed content and explain difference | No overwrite/resend as recovery |
@@ -93,21 +138,22 @@ present that as an automatic recovery action.
 
 ## Implementation and approval gate
 
-BRAD: review the four layouts and whether dashboard Compose should open the full
-workspace (recommended) or also offer quick composition. Detailed layout remains
-pending; do not infer approval from the earlier two-surface agreement.
+The owner approved dashboard cards and revised board-first desktop/mobile
+workspace layouts. First-release direct typing remains approved; prior text-editor
+layouts are superseded. Do not add a quick-composition text box. Layout approval
+does not establish production input/accessibility behavior or authorize live tests.
 
 After review, HA-003 proceeds in this order:
 
-1. Expose validated Send actions through the existing coordinator; keep fake-only
+1. Layout approval complete. Expose logical-message Send actions through the existing coordinator; keep fake-only
    tests and current-versus-acknowledged outcome distinctions.
 2. Decide the authenticated, bounded frontend data/command boundary and packaging
    of the dashboard card/workspace. Do not expose private board content as ordinary
    recorded state attributes or credentials to the browser. Do not bypass HA auth.
-3. Implement current display, composition, Preview and explicit Send using shared
+3. Implement read-only Current, direct board typing/live draft preview and explicit Send using shared
    behavior; test stale previews, target changes, unavailable state, cancellation,
    uncertain delivery, cleanup and keyboard/touch operation.
-4. Add visual/color editing and richer composition controls in reviewed slices.
+4. Add color painting and text/VBML/template interfaces only in later reviewed slices.
    Matching observable behavior is the parity goal, not copying every desktop view.
 5. HA-001 installation checks, then separately authorized disposable-HA testing.
 

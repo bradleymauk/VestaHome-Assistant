@@ -1,6 +1,16 @@
 """VestaHome Assistant package; HA entry hooks are loaded only by the platform."""
 
 
+async def async_setup(hass, config):
+    """Register commands once; no entry content or credentials are captured."""
+    from homeassistant.components import websocket_api
+
+    from .websocket import websocket_send
+
+    websocket_api.async_register_command(hass, websocket_send)
+    return True
+
+
 async def async_setup_entry(hass, entry):
     """Admit a coordinator only after a successful first read."""
     from homeassistant.const import CONF_API_KEY

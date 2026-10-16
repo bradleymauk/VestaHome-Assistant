@@ -5,6 +5,33 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 approved layouts/send boundary (2026-10-16): owner approved the revised
+desktop/mobile workspace (Current above editable Preview) as well as dashboard
+cards. Disconnected approved mockup sources preserved under docs/design; no text/
+VBML/template editor in first-release UI. Added admin-only authenticated send
+command through the existing coordinator with strict logical-message admission,
+safe outcomes and no optimistic Current update. Actual HA dispatch tests authored
+for permissions, invalid input/options, unavailable targets, failures and concurrent
+sends and actual entry unload during POST. Local foundation gate passes all 68
+tests, lint/format/source checks; hosted HA execution pending. Frontend remains unimplemented. Owner
+authorized reviewed commit/push and isolated CI, not live HA/board/key access.
+
+HA-003 layout feedback (2026-10-16): dashboard card presentation approved. Desktop
+and mobile workspace must place read-only Current board on top and editable
+Preview below, both visible by default. Conversation mockups rerendered with direct
+board typing and no separate text/VBML/template editor. Workspace revision remains
+for review; frontend is not implemented. No live HA/board/key access or commit/push.
+
+HA-003 first-release UI scope: owner approved direct typing on the editable board
+only, with no separate text/VBML/template editor. Cell selection/typing, navigation,
+Backspace/Delete, paste, undo/redo and mobile keyboard access belong to the draft;
+Current remains read-only and sending is explicit. Prior editor-based mockups are
+superseded, not approved implementation instructions. INTERFACE_DESIGN.md owns
+the revised scope and remaining input/layout verification gates. Existing compiler
+backends remain; richer editor surfaces/color painting are later scope. Next:
+revised board-first desktop/mobile mockups for review, then logical-message Send
+actions and frontend work. This update is documentation only; not yet committed.
+
 HA-003 interface review (2026-10-15): owner approved the two-surface direction
 (compact dashboard card and full workspace), HA-native blue/theme support and
 functional rather than identical desktop parity. Four disconnected desktop/
@@ -360,8 +387,9 @@ normalized to LF without changing hash-pinned contract bytes.
 
 ## Next slices, in order
 
-1. HA-003 / HA-002: review the proposed layouts in INTERFACE_DESIGN.md before
-   frontend implementation; expose validated send actions, then visualizer/composer controls.
+1. HA-003 / HA-002: revise/review direct-board-typing layouts in INTERFACE_DESIGN.md
+   before frontend implementation; expose logical-message Send actions, then build
+   direct board editing and read-only Current. No text/VBML/template UI in the first release.
    Coordinated read/send/readback verification is the current pass above, not yet
    a user-ready Send feature. Connect
    preview lifecycle with explicit ownership; current device state stays distinct.
