@@ -1,6 +1,7 @@
 """Real Chromium + installed HA frontend; synthetic auth and board I/O only."""
 
 import json
+import re
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -9,6 +10,7 @@ from urllib.parse import urlsplit
 import pytest
 from aiohttp import web
 from playwright.async_api import async_playwright, expect
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.vestahome.domain.message import LogicalMessage
 from tools.bootstrap_ha_browser import check_browser_review
@@ -252,6 +254,127 @@ async def select_last_cell(workspace):
     await workspace.locator("[data-row]").select_option(index=5)
     await workspace.locator("[data-column]").select_option(index=21)
     await expect(workspace.locator("#position")).to_contain_text("Row 6, column 22")
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+async def test_accessible_status_and_focus_recovery(installation, browser_page, width):
+    workspace = await open_workspace(installation, browser_page, width)
+    await expect(workspace.get_by_role("region", name="Current board", exact=True)).to_have_count(1)
+    current = workspace.get_by_role("img")
+    await expect(current).to_have_accessible_name(re.compile(r"Last observed board\."))
+    await expect(current).to_have_attribute("aria-describedby", "read-health")
+    health = workspace.locator("[data-health]")
+    notice = workspace.locator("[data-notice]")
+    for status in (health, notice):
+        await expect(status).to_have_attribute("role", "status")
+        await expect(status).to_have_attribute("aria-atomic", "true")
+    capture = workspace.get_by_role("textbox", name="Editable preview board.", exact=False)
+    await expect(capture).to_have_attribute("aria-describedby", "position")
+    await workspace.locator("[data-type]").click()
+    page, _ = browser_page
+    await page.keyboard.type("a")
+    draft = await workspace.locator("[data-draft] .cell").all_text_contents()
+    await workspace.get_by_role("button", name="Refresh", exact=True).click()
+    await expect(workspace.get_by_role("button", name="Reconnect", exact=True)).to_be_focused()
+    await expect(notice).to_contain_text("Board refreshed")
+    # Repeated unrelated status rendering must neither replace live-region text
+    # nodes nor steal focus from the editor after completion.
+    await workspace.locator("[data-type]").click()
+    assert await workspace.evaluate("""element => {
+        const node=element.health.firstChild;
+        element.update(); element.update();
+        return node===element.health.firstChild;
+    }""")
+    await expect(capture).to_be_focused()
+    # Exercise the actual connection-loss callback without stopping the owner's
+    # HA, closing its sockets, changing credentials or publishing any content.
+    await workspace.evaluate("element => element.session.onLost()")
+    await expect(health).to_contain_text("Unavailable")
+    await expect(notice).to_contain_text("Connection lost")
+    await expect(workspace.locator("[data-send]")).to_be_disabled()
+    await expect(capture).to_be_focused()
+    assert await workspace.locator("[data-draft] .cell").all_text_contents() == draft
+    await workspace.get_by_role("button", name="Reconnect", exact=True).click()
+    await expect(workspace.locator("[data-send]")).to_be_enabled()
+    await expect(workspace.get_by_role("button", name="Reconnect", exact=True)).to_be_focused()
+
+
+async def test_custom_theme_text_action_and_focus_contrast(installation, browser_page):
+    workspace = await open_workspace(installation, browser_page, 390)
+    # Explicit accessible synthetic custom theme, not certification of arbitrary
+    # user-provided color combinations. No external theme package is installed.
+    await workspace.evaluate("""element => {
+        const tokens={'--card-background-color':'#14202b','--primary-text-color':'#ffffff',
+          '--secondary-text-color':'#d7e5ef','--primary-color':'#86c8ff',
+          '--text-primary-color':'#102332','--error-color':'#ffb4ab'};
+        for(const [key,value] of Object.entries(tokens)) element.parentElement.style.setProperty(key,value);
+    }""")
+    contrast = await workspace.evaluate("""element => {
+        const luminance=color => {
+          const channels=color.match(/[\\d.]+/g).slice(0,3).map(Number).map(v=>v/255)
+            .map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4);
+          return channels[0]*0.2126+channels[1]*0.7152+channels[2]*0.0722;
+        };
+        const ratio=(a,b) => { const x=luminance(a),y=luminance(b); return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05); };
+        const root=element.shadowRoot, panel=getComputedStyle(root.querySelector('.panel')).backgroundColor;
+        const send=getComputedStyle(root.querySelector('[data-send]'));
+        return {
+          text:ratio(getComputedStyle(root.querySelector('h2')).color,panel),
+          help:ratio(getComputedStyle(root.querySelector('[data-health]')).color,panel),
+          error:ratio(getComputedStyle(root.querySelector('[data-error]')).color,panel),
+          action:ratio(send.color,send.backgroundColor)
+        };
+    }""")
+    assert all(value >= 4.5 for value in contrast.values()), contrast
+    await workspace.locator("[data-type]").click()
+    await expect(workspace.locator(".edit")).to_have_css("outline-color", "rgb(134, 200, 255)")
+    await expect(workspace.locator(".panel").first).to_have_css(
+        "background-color", "rgb(20, 32, 43)"
+    )
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+async def test_target_change_retains_draft_and_keyboard_owner(
+    hass, installation, browser_page, width
+):
+    second = MockConfigEntry(
+        domain="vestahome",
+        title="Second synthetic room",
+        data={"origin": "http://second.synthetic.invalid:7000", "api_key": "synthetic-second"},
+        pref_disable_polling=True,
+    )
+    second.add_to_hass(hass)
+    with patch(
+        "custom_components.vestahome.coordinator.async_verify_connection",
+        return_value=LogicalMessage.blank(),
+    ):
+        assert await hass.config_entries.async_setup(second.entry_id)
+    try:
+        workspace = await open_workspace(installation, browser_page, width)
+        await workspace.locator("[data-type]").click()
+        page, _ = browser_page
+        await page.keyboard.type("draft")
+        draft = await workspace.locator("[data-draft] .cell").all_text_contents()
+        picker = workspace.get_by_role("combobox", name="Board", exact=True)
+        # Derive the option index; the pinned driver's value argument has a
+        # documented serialization mismatch, so do not rely on DOM order.
+        index = await picker.evaluate(
+            "(element, value) => [...element.options].findIndex(option=>option.value===value)",
+            second.entry_id,
+        )
+        assert index >= 0
+        with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+            await picker.focus()
+            await picker.select_option(index=index)
+            await expect(workspace.locator("[data-name]")).to_have_text("Second synthetic room")
+            await expect(workspace.locator("[data-send]")).to_be_enabled()
+            await expect(picker).to_be_focused()
+            await expect(workspace.locator("[data-notice]")).to_contain_text("Target changed")
+            assert await workspace.locator("[data-draft] .cell").all_text_contents() == draft
+            publish.assert_not_awaited()
+    finally:
+        assert await hass.config_entries.async_unload(second.entry_id)
+        await hass.async_block_till_done()
 
 
 @pytest.mark.parametrize("width", [1280, 390])

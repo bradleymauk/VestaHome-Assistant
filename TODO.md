@@ -5,6 +5,19 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 accessibility/focus slice in progress (2026-10-16): atomic polite read-health
+and delivery regions, Current/editor description relationships, unchanged live-text
+node preservation and synchronous focus recovery for self-disabling actions.
+Added required isolated browser cases for labels/status, Refresh focus recovery,
+connection loss/reconnect and authenticated target changes with retained draft,
+plus a synthetic accessible custom theme's text/action contrast. Local pinned
+lint/format/source gate, 81 foundation tests and 16 frontend tests pass without
+failures/skips. Installed Linux/browser execution is pending; authored browser
+cases are not passing evidence. No live HA/key/board access or dependency changes.
+Owner authorized commit/push and isolated CI verification for this pass.
+Remaining HA-003 release gates include native mobile/IME, actual screen-reader
+output, real custom-theme selection and additional browsers.
+
 HA-003 keyboard/input/theme slice (2026-10-16): added required installed-browser
 cases for keyboard history/navigation/deletion, focus escape/return, bottom-row
 errors, synthetic DOM multiline paste and atomic rejection, deferred composition

@@ -76,6 +76,22 @@ it is not implicitly copied from private observed content.
 
 ## Send and lifecycle
 
+Current/read health and delivery notices use atomic polite status regions. The
+Current image is described by its read-health region; the editor is described by
+its selected cell/row/column. Unchanged status text nodes are retained so unrelated
+draft updates do not repeatedly announce the same connection/read outcome.
+If Refresh, Send or target selection disables its own focused control, focus moves
+to Reconnect. Disabling the last available Undo/Redo instead moves focus to Type
+in selected cell. Later replies never restore focus over a user's newer choice;
+connection loss while typing leaves the editor and unsent draft intact.
+
+The isolated browser suite includes accessible-name/status relationships, focused
+Refresh admission, authenticated target changes, connection-loss/reconnect and unchanged live-text-node checks
+at desktop/mobile widths. An explicitly accessible synthetic custom-theme palette
+checks 4.5:1 text/help/error/action contrast and inherited focus tokens. This is not
+certification of arbitrary user theme colors, actual screen-reader speech, a native
+mobile keyboard, or a complete custom-theme-selection/browser matrix.
+
 Send binds an immutable complete logical snapshot, explicit target and transition
 before awaiting. One local action is admitted at a time; server-side admission
 remains authoritative. Sending is disabled before a valid current subscription,

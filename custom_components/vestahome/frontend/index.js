@@ -6,6 +6,10 @@ const COLORS = new Set(['Red','Orange','Yellow','Green','Blue','Violet','White',
 const STATUS = { idle:'', sending:'Sending…', acknowledged:'Acknowledged · not proof of delivery', delivery_uncertain:'Delivery uncertain · refresh before deciding to send again', failed:'Send failed', cancelled_before_dispatch:'Cancelled before dispatch' };
 const READBACK = { pending:'Checking observed board…', matched:'Observed board matches', different:'Observed board differs from sent snapshot', failed:'Readback failed · last observed content retained', superseded:'Previous readback superseded', idle:'' };
 
+function setText(element,text) {
+  if (element.textContent !== text) element.textContent=text;
+}
+
 function renderBoard(element, cells, display, caret = -1) {
   element.replaceChildren(...cells.map((value,index) => {
     const cell = document.createElement('span');
@@ -78,11 +82,18 @@ class VestaHomeView extends HTMLElement {
     if (!this.current || !this.capabilities) return;
     const state = this.session.state;
     renderBoard(this.current, state ? state.current.bits.flat() : Array(CELL_COUNT).fill('Blank'),this.capabilities.display);
-    this.health.textContent = !this.session.ready ? 'Unavailable · last observed content may be stale' : state.stale ? 'Last read failed · stale' : `Last read: ${state.last_observed_at ? new Date(state.last_observed_at).toLocaleString() : 'unknown'}`;
+    setText(this.health,!this.session.ready ? 'Unavailable · last observed content may be stale' : state.stale ? 'Last read failed · stale' : `Last read: ${state.last_observed_at ? new Date(state.last_observed_at).toLocaleString() : 'unknown'}`);
     const outcome = state && (READBACK[state.readback_status] || STATUS[state.publish_status]);
-    this.notice.textContent = (!this.session.ready ? this.session.notice : outcome || this.session.notice) || '';
-    this.refresh.disabled = this.session.busy || !this.session.hass;
+    setText(this.notice,(!this.session.ready ? this.session.notice : outcome || this.session.notice) || '');
+    this.setDisabled(this.refresh,this.session.busy || !this.session.hass);
     if (this.compose) this.compose.href = `/vestahome?entry_id=${encodeURIComponent(this.entryId || '')}`;
+  }
+  setDisabled(control,disabled,recovery='[data-reconnect]') {
+    // Only recover an action that just disabled its own focused control. Never
+    // steal focus back from another control after a late reply or subscription.
+    const wasFocused = this.shadowRoot.activeElement === control;
+    control.disabled = disabled;
+    if (disabled && wasFocused) this.shadowRoot.querySelector(recovery)?.focus();
   }
 }
 
@@ -100,13 +111,13 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.shadowRoot.innerHTML = `<style>${styles}</style>
       <header><button aria-label="Open Home Assistant sidebar" data-menu><ha-icon icon="mdi:menu"></ha-icon></button><h1>VestaHome Assistant</h1></header>
       <main><div class="target"><label>Board<select data-picker aria-label="Board"></select></label><label>Board finish<select data-finish aria-label="Board finish"><option>Black</option><option>White</option></select></label><span data-name></span><button data-reconnect>Reconnect</button></div>
-      <section class="panel"><div class="heading"><h2>Current board</h2><span class="muted">Last observed · read-only</span></div><div class="board" data-current role="img"></div><div class="foot"><span class="muted" data-health></span><button data-refresh>Refresh</button></div></section>
+      <section class="panel" aria-labelledby="current-heading"><div class="heading"><h2 id="current-heading">Current board</h2><span class="muted">Last observed · read-only</span></div><div class="board" data-current role="img" aria-describedby="read-health"></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span><button data-refresh>Refresh</button></div></section>
       <section class="panel"><div class="heading"><h2>Preview</h2><span class="accent">Editable · not sent</span></div>
       <div class="edit"><div class="board" data-draft aria-hidden="true"></div><textarea class="capture" data-input aria-label="Editable preview board. Tap a cell and type. Arrow keys move; Backspace and Delete erase." aria-describedby="position" spellcheck="false" autocapitalize="characters" autocomplete="off"></textarea></div>
       <div class="tools"><label>Row<select data-row aria-label="Selected row"></select></label><label>Column<select data-column aria-label="Selected column"></select></label><button data-type>Type in selected cell</button><div class="history"><button data-undo>Undo</button><button data-redo>Redo</button></div></div>
       <div id="position" class="muted" aria-live="polite"></div><div data-error class="error" role="alert"></div>
       <div class="actions"><label>Transition<select data-strategy aria-label="Transition"><option value="column">Wave</option><option value="reverse-column">Drift</option><option value="edges-to-center">Curtain</option><option value="row">Row</option><option value="diagonal">Diagonal</option><option value="random">Random</option></select></label><button data-send class="primary">Send board</button></div></section>
-      <div class="notice muted" data-notice aria-live="polite"></div></main>`;
+      <div class="notice muted" data-notice role="status" aria-atomic="true"></div></main>`;
     this.wireCommon();
     this.shadowRoot.querySelector('[data-finish]').onchange = event => this.setAttribute('finish',event.target.value);
     this.picker = this.shadowRoot.querySelector('[data-picker]');
@@ -180,10 +191,10 @@ class VestaHomeWorkspace extends VestaHomeView {
     renderBoard(this.preview,this.draft.cells,this.capabilities.display,this.draft.caret);
     const caret=Math.min(CELL_COUNT-1,this.draft.caret);
     this.row.value=String(Math.floor(caret/COLUMNS)); this.column.value=String(caret%COLUMNS);
-    this.position.textContent=`Row ${Math.floor(caret/COLUMNS)+1}, column ${caret%COLUMNS+1}: ${this.draft.cells[caret]}. ${this.draft.caret===CELL_COUNT?'End of board.':''}`;
-    this.undo.disabled=!this.draft.undoStack.length; this.redo.disabled=!this.draft.redoStack.length;
-    this.send.disabled=!this.session.canSend;
-    this.picker.disabled=this.loading||this.session.busy;
+    setText(this.position,`Row ${Math.floor(caret/COLUMNS)+1}, column ${caret%COLUMNS+1}: ${this.draft.cells[caret]}. ${this.draft.caret===CELL_COUNT?'End of board.':''}`);
+    this.setDisabled(this.undo,!this.draft.undoStack.length,'[data-type]'); this.setDisabled(this.redo,!this.draft.redoStack.length,'[data-type]');
+    this.setDisabled(this.send,!this.session.canSend);
+    this.setDisabled(this.picker,this.loading||this.session.busy);
   }
 }
 
@@ -199,7 +210,7 @@ class VestaHomeCard extends VestaHomeView {
   getCardSize() { return 4; }
   build() {
     if(this.current) return;
-    this.shadowRoot.innerHTML=`<style>${styles}</style><ha-card><div class="card-shell"><div class="heading"><h2 data-name>Vestaboard</h2><span class="muted">Current board</span></div><div class="board" data-current role="img"></div><div class="foot"><span class="muted" data-health></span><button data-refresh>Refresh</button><a data-compose class="primary">Compose</a></div><button data-reconnect>Reconnect</button><div data-notice class="muted notice" aria-live="polite"></div></div></ha-card>`;
+    this.shadowRoot.innerHTML=`<style>${styles}</style><ha-card><div class="card-shell"><div class="heading"><h2 data-name>Vestaboard</h2><span class="muted">Current board</span></div><div class="board" data-current role="img" aria-describedby="read-health"></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span><button data-refresh>Refresh</button><a data-compose class="primary">Compose</a></div><button data-reconnect>Reconnect</button><div data-notice class="muted notice" role="status" aria-atomic="true"></div></div></ha-card>`;
     this.wireCommon(); this.compose=this.shadowRoot.querySelector('[data-compose]');
   }
 }
