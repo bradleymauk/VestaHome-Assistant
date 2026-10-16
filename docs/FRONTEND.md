@@ -107,6 +107,14 @@ visuals. Keyboard Enter/Space opens it, Tab/arrows navigate, Enter selects, Esca
 closes and restores the trigger. Choice changes only the existing send strategy;
 it does not animate/publish or claim physical timing. No new strategy is admitted.
 
+Six desktop alignment buttons move the entire draft's occupied bounding rectangle
+left/center/right or top/middle/bottom, matching Windows' logical alignment helper.
+Only Blank is unoccupied: color tiles (including Black/White), internal gaps and
+relative row positions are preserved. The other axis is unchanged; odd centering
+padding favors top/left. Each changed alignment is one undo step, with no content
+history entry for no-ops. The caret resets to the first bit as in Windows. This is
+not per-line text reformatting, selection alignment or publication.
+
 ## Send and lifecycle
 
 Current/read health and delivery notices use atomic polite status regions. The

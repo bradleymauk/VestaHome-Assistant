@@ -571,6 +571,13 @@ async def test_desktop_color_context_copy_event_and_transition_picker(installati
         await picker.locator("summary").click()
         await page.keyboard.press("Escape")
         await expect(picker).not_to_have_attribute("open", "")
+        await workspace.get_by_role("button", name="Align right", exact=True).click()
+        await expect(cells.nth(17)).to_have_text("H")
+        await expect(cells.nth(19)).to_have_attribute("data-color", "Blue")
+        await workspace.get_by_role("button", name="Align bottom", exact=True).click()
+        await expect(cells.nth(127)).to_have_text("H")
+        await workspace.locator("[data-undo]").click()
+        await expect(cells.nth(17)).to_have_text("H")
         assert await workspace.locator("[data-current]").inner_text() == observed
         publish.assert_not_awaited()
 

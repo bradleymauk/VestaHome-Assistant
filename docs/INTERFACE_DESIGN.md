@@ -60,6 +60,13 @@ gestures and mobile interaction review are not active implementation requirement
 Keep transition descriptions distinct from claims about actual
 physical timing/order. TODO.md owns implementation priority/status.
 
+Owner subsequently requested alignment in the current desktop pass: the six
+Windows-equivalent whole-draft alignment actions join copy, colors and transitions.
+Command-bar functional parity is the desired follow-up direction, not pixel-identical
+Windows styling. Classic/default transition, step size/delay, transition preview
+and HA-owned scheduling remain separate work; do not imply they exist because
+transition graphics are present. Mobile control remains deferred.
+
 ## Superseded review material
 
 The four views below are retained historical design evidence. Their text editor,

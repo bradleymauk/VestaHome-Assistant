@@ -5,6 +5,28 @@ import { Draft, validateMessage, boardText, writeCopy, COLOR_VALUES, TRANSITIONS
 const glyphs = Object.fromEntries([... ' ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'].map(c=>[c,c===' '?'Blank':c.toUpperCase()]));
 const values = new Set(['Blank', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ']);
 
+test('all six alignments move occupied bounds without altering text, color or internal blanks', () => {
+  for(const [axis,alignment,row,column] of [
+    ['vertical','start',0,4],['vertical','center',2,4],['vertical','end',4,4],
+    ['horizontal','start',1,0],['horizontal','center',1,9],['horizontal','end',1,19],
+  ]) {
+    const draft=new Draft(glyphs);draft.cells[26]='A';draft.cells[50]='Red';draft.caret=50;
+    const original=draft.snapshot();draft.align(axis,alignment);
+    assert.equal(draft.cells[row*22+column],'A');assert.equal(draft.cells[(row+1)*22+column+2],'Red');
+    assert.equal(draft.cells.filter(value=>value!=='Blank').length,2);assert.equal(draft.caret,0);
+    draft.history();assert.deepEqual(draft.snapshot(),original);draft.history(true);assert.equal(draft.cells[row*22+column],'A');
+  }
+});
+
+test('alignment handles blanks, full geometry, no-ops, invalid values and odd center bias', () => {
+  const draft=new Draft(glyphs);draft.align('horizontal','center');assert.equal(draft.undoStack.length,0);
+  draft.paint('White');draft.align('horizontal','center');assert.equal(draft.cells[10],'White');
+  const steps=draft.undoStack.length;draft.align('horizontal','center');assert.equal(draft.undoStack.length,steps);
+  draft.cells=Array(132).fill('Black');draft.align('vertical','end');assert.ok(draft.cells.every(value=>value==='Black'));
+  const original=draft.snapshot();assert.throws(()=>draft.align('unknown','start'));assert.throws(()=>draft.align('vertical','bad'));
+  assert.deepEqual(draft.snapshot(),original);
+});
+
 test('single-bit color painting is validated, undoable and does not advance or duplicate history', () => {
   const draft=new Draft(glyphs);draft.select(25);draft.paint('Red');
   assert.equal(draft.cells[25],'Red');assert.equal(draft.caret,25);

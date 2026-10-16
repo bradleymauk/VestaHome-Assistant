@@ -34,6 +34,7 @@ export const styles = `
   .color-choices { display:grid; grid-template-columns:repeat(3,1fr);gap:4px; } .color-choices button { display:grid; gap:5px; padding:8px; color:var(--primary-text-color); }
   .color-swatch { width:30px; height:30px; border:1px solid var(--divider-color); justify-self:center; }
   .transition-picker { position:relative; flex:1; min-width:240px; max-width:480px; }
+  .transition-picker::before { content:'Transitions';display:block;color:var(--secondary-text-color);font-size:12px;margin-bottom:8px; }
   .transition-picker summary { display:flex; align-items:center; gap:12px; cursor:pointer; padding:10px; min-height:60px; border:1px solid var(--divider-color); border-radius:8px; background:var(--card-background-color); list-style:none; }
   .transition-picker summary::after { content:'▾';margin-left:auto;color:var(--primary-color); } .transition-picker summary:focus-visible { outline:2px solid var(--primary-color);outline-offset:3px; }
   .transition-options { position:absolute; bottom:100%; left:0; z-index:3; width:100%; max-height:360px; overflow:auto; padding:6px; border:1px solid var(--divider-color);border-radius:8px;background:var(--card-background-color);box-shadow:0 6px 24px rgb(0 0 0 / .35); }
@@ -42,5 +43,10 @@ export const styles = `
   .transition-text { display:grid;gap:2px; } .transition-text small { color:var(--secondary-text-color);font-size:12px; }
   .transition-graphic { display:grid;grid-template-columns:repeat(11,3px);gap:2px;padding:6px;border:1px solid var(--divider-color);border-radius:3px; flex:none; }
   .transition-graphic span { width:3px;height:3px;background:var(--primary-text-color); }
+  .alignment-controls { border:0;padding:0;margin:0;min-width:0;flex:none; }
+  .alignment-controls legend { color:var(--secondary-text-color);font-size:12px;margin-bottom:8px; }
+  .alignment-controls>div { display:grid;grid-template-columns:repeat(3,44px);gap:4px; }
+  .alignment-controls button { padding:8px;border:1px solid var(--divider-color);color:var(--primary-text-color);background:var(--card-background-color); }
+  .alignment-controls svg { width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.5; }
   @media(max-width:500px) { main { padding:12px; } .panel,.card-shell { padding:12px; } .board { gap:1px; padding:6px; } header { padding:14px; } .tools { gap:6px; } }
 `;

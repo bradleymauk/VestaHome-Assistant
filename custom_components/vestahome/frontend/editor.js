@@ -106,6 +106,20 @@ export class Draft {
     if(this.cells[this.caret]===value) return;
     this.remember(); this.cells[this.caret]=value; this.revision++;
   }
+  align(axis,alignment) {
+    if(!['horizontal','vertical'].includes(axis) || !['start','center','end'].includes(alignment)) throw new Error('Invalid alignment.');
+    const occupied=this.cells.flatMap((value,index)=>value==='Blank'?[]:[{value,row:Math.floor(index/COLUMNS),column:index%COLUMNS}]);
+    if(!occupied.length) { this.caret=0; return; }
+    const minRow=Math.min(...occupied.map(bit=>bit.row)),maxRow=Math.max(...occupied.map(bit=>bit.row));
+    const minColumn=Math.min(...occupied.map(bit=>bit.column)),maxColumn=Math.max(...occupied.map(bit=>bit.column));
+    const offset=(size,extent)=>alignment==='start'?0:alignment==='center'?Math.floor((size-extent)/2):size-extent;
+    const targetRow=axis==='vertical'?offset(ROWS,maxRow-minRow+1):minRow;
+    const targetColumn=axis==='horizontal'?offset(COLUMNS,maxColumn-minColumn+1):minColumn;
+    const next=Array(CELL_COUNT).fill('Blank');
+    for(const bit of occupied) next[(bit.row-minRow+targetRow)*COLUMNS+bit.column-minColumn+targetColumn]=bit.value;
+    if(next.some((value,index)=>value!==this.cells[index])) {this.remember();this.cells=next;this.revision++;}
+    this.caret=0;
+  }
   history(redo = false) {
     const from = redo ? this.redoStack : this.undoStack;
     const to = redo ? this.undoStack : this.redoStack;

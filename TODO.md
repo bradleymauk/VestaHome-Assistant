@@ -5,6 +5,16 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 alignment addition (2026-10-16): owner requested whole-Preview alignment now.
+Added the six themed icon buttons with occupied-bounds semantics traced to Windows'
+VestaboardMessageAlignment, including logical colors, preserved gaps, independent
+axes and top/left odd-center bias. Changed operations are undoable and reset the
+caret to bit one; blank/no-op operations do not add content history. Added pure
+all-six/edge/no-op/undo tests and extended existing desktop UI checks. Local/hosted
+verification pending. Command-bar functional parity is now an explicit direction;
+Classic/default, step size/delay, preview transition and HA-owned schedules remain
+follow-ups. Multi-select/mobile control are not implemented or resumed by this pass.
+
 HA-003 desktop editor continuation (2026-10-16): owner explicitly resumed the
 graphical/described transition dropdown, Ctrl+C/V and right-click color controls.
 Added native copy-event draft export, the existing six strategies' themed static
