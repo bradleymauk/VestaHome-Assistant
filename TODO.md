@@ -5,6 +5,21 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 profile/theme and two-engine slice verified (2026-10-16): delivery
+aa0f8da passed hosted run
+[38945446306](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38945446306):
+all five jobs, 195 isolated HA tests, 5 HTTP/upstream checks, 44 installed-browser
+cases (22 each in Chromium and Firefox), and 84 foundation/16 frontend tests on
+each Windows/Linux runner; zero failed or skipped required tests. The actual HA
+profile picker, Light/Dark controls, saved preference/reload and default reset
+pass at desktop and 390px widths in both engines. Synthetic paste/composition
+cases pass in both engines, but are not native IME/system-clipboard evidence.
+Local pinned lint/format/source and both offline gates also passed. No live HA,
+stored keys, board access or Windows browser/Linux installation. Owner authorized
+commit/push. Remaining native input/speech and broader browser evidence is below;
+this does not close every HA-003 release gate. Earlier failed runs are retained
+as investigation history, superseded by this passing checkpoint.
+
 HA-003 first two-engine run 38944331356 (f66c737) passed 38/44 browser cases;
 both reviewed binaries installed and ran under the existing isolation. Profile
 reset navigated before HA's asynchronous theme preference save; checks now await
@@ -146,12 +161,12 @@ HA/key/board access. Never retrieve locally stored HA keys.
 Prioritized next steps:
 1. HA-003 native mobile keyboard/IME and actual screen-reader review (disposable
    HA only; owner/device participation needed, no live HA/key/board required).
-2. HA-003 additional browser matrix and profile-settings theme-selector UI
-   (isolated Linux/browser only; new browser dependencies need separate pin/license
-   review). Backend-selected light/dark themes, live switches/reset and themed
-   dashboard-to-workspace navigation now pass; profile UI is distinct evidence.
-3. Re-review the pinned upstream closed-heartbeat defect below before deployment
+2. Re-review the pinned upstream closed-heartbeat defect below before deployment
    readiness; keep test cleanup distinct from a production fix (isolated Linux).
+3. HA-003 remaining browser coverage: assess Safari/WebKit relevance and a reviewed
+   test plan before adding another engine. Chromium/Firefox and actual profile UI
+   are complete for the pinned isolated matrix; WebKit alone would not prove
+   iOS/Safari or native mobile behavior. New artifacts require pin/license review.
 4. Owner's HA installation verification (separate live authorization and a key
    explicitly supplied for that task; no locally stored key retrieval).
 5. Actual publication/readback verification (physical board and separate approval).
