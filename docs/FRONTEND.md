@@ -113,7 +113,8 @@ Additional HA-001 tests exercise the actual HA static router, packaged module
 paths, missing/traversal rejection, panel registry and administrator filtering,
 including registration before/after frontend readiness and repeated setup.
 These construct a non-listening HTTP application and resolve requests in memory;
-they do not start HA's HTTP component, prepare a transport or load HA UI assets.
+they do not start HA's HTTP component or load HA UI assets. Missing-file response
+preparation uses only aiohttp's in-memory writer/transport doubles, not sockets.
 Hosted execution evidence belongs in TODO.md, not this description of coverage.
 Manual browser review covers typing, undo/redo, target changes, no optimistic
 Current update, disconnect gating and 360px responsive bounds. This is not yet

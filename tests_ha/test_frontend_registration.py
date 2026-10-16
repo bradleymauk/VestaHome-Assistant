@@ -1,5 +1,6 @@
 """Real HA registries and static handlers, without binding a socket or loading UI assets."""
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -93,8 +94,23 @@ async def test_static_handler_rejects_missing_and_outside_assets(hass, registere
         make_mocked_request("GET", path, app=registered_http.app)
     )
     request = make_mocked_request("GET", path, app=registered_http.app, match_info=match)
-    with pytest.raises((web.HTTPNotFound, web.HTTPForbidden)):
-        await match.handler(request)
+    if asset == "missing.js":
+        response = await match.handler(request)
+        assert isinstance(response, web.FileResponse)
+        # aiohttp defers missing-file stat/404 until prepare. The writer and
+        # transport here are make_mocked_request's in-memory doubles, no sockets.
+        request = make_mocked_request(
+            "GET",
+            path,
+            app=registered_http.app,
+            match_info=match,
+            loop=asyncio.get_running_loop(),
+        )
+        await response.prepare(request)
+        assert response.status == 404
+    else:
+        with pytest.raises((web.HTTPNotFound, web.HTTPForbidden)):
+            await match.handler(request)
 
 
 @pytest.mark.parametrize("admin", [False, True])
