@@ -5,7 +5,7 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
-HA-003 accessibility/focus slice in progress (2026-10-16): atomic polite read-health
+HA-003 accessibility/focus slice verified (2026-10-16): atomic polite read-health
 and delivery regions, Current/editor description relationships, unchanged live-text
 node preservation and synchronous focus recovery for self-disabling actions.
 Added required isolated browser cases for labels/status, Refresh focus recovery,
@@ -13,13 +13,18 @@ connection loss/reconnect and authenticated target changes with retained draft,
 plus a synthetic accessible custom theme's text/action contrast. Local pinned
 lint/format/source gate, 81 foundation tests and 16 frontend tests pass without
 failures/skips. Installed Linux/browser execution is pending; authored browser
-cases are not passing evidence. No live HA/key/board access or dependency changes.
+cases alone are not passing evidence. No live HA/key/board access or dependency changes.
 Owner authorized commit/push and isolated CI verification for this pass.
 Initial hosted run 38931753378 passed four offline jobs and 12/14 browser cases;
 the two Refresh cases lacked a fake read beyond fixture setup. The isolated
 transport failed instead of reaching a board. Added an explicit scoped fake read
 for the Refresh action without changing production or isolation behavior; fresh
-hosted verification is pending.
+hosted verification passed at 6f601a3 in run
+[38932209677](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38932209677):
+all five jobs, 195 socket-free HA tests, 5 HTTP/upstream checks, 14 actual
+Chromium/HA browser cases and 81 foundation/16 frontend tests on Windows/Linux,
+zero failures/skips. This evidence completes the isolated label/status/focus and
+synthetic custom-theme slice, not all HA-003 release gates.
 Remaining HA-003 release gates include native mobile/IME, actual screen-reader
 output, real custom-theme selection and additional browsers.
 
@@ -80,11 +85,10 @@ Owner approves commit/push. No Windows HA/WSL/browser installation or live
 HA/key/board access. Never retrieve locally stored HA keys.
 
 Prioritized next steps:
-1. HA-003 accessible labels/live-state announcements, focus recovery across target/
-   connection changes, and contrast/custom-theme checks against the disposable
-   installed interface (isolated Linux/browser only; no owner key or board).
-2. HA-003 native mobile keyboard/IME, screen-reader and additional browser matrix
-   (isolated browser/HA only; native mobile evidence may need owner participation).
+1. HA-003 native mobile keyboard/IME and actual screen-reader review (disposable
+   HA only; owner/device participation needed, no live HA/key/board required).
+2. HA-003 real HA custom-theme selection and additional browser matrix (isolated
+   Linux/browser only; new browser dependencies need separate pin/license review).
 3. Re-review the pinned upstream closed-heartbeat defect below before deployment
    readiness; keep test cleanup distinct from a production fix (isolated Linux).
 4. Owner's HA installation verification (separate live authorization and a key
