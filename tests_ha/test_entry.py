@@ -1,7 +1,7 @@
 """Entry load/unload with synthetic reads and coordinator ownership."""
 
 import asyncio
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
@@ -18,10 +18,14 @@ VERIFY = "custom_components.vestahome.coordinator.async_verify_connection"
 
 async def test_entry_retains_logical_state_and_unload_releases_it(hass):
     entry = MockConfigEntry(domain="vestahome", data=DATA, state=ConfigEntryState.SETUP_IN_PROGRESS)
-    with patch(VERIFY, return_value=LogicalMessage.blank()):
+    with (
+        patch(VERIFY, return_value=LogicalMessage.blank()),
+        patch.object(hass.config_entries, "async_forward_entry_setups", new=AsyncMock()),
+    ):
         assert await async_setup_entry(hass, entry)
     assert entry.runtime_data.data == LogicalMessage.blank()
-    assert await async_unload_entry(hass, entry)
+    with patch.object(hass.config_entries, "async_unload_platforms", return_value=True):
+        assert await async_unload_entry(hass, entry)
     assert entry.runtime_data is None
 
 

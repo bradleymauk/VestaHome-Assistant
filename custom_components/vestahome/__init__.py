@@ -11,6 +11,7 @@ async def async_setup_entry(hass, entry):
     from .const import CONF_ORIGIN
     from .coordinator import BoardCoordinator
     from .domain.configuration import ConnectionDraft, InvalidCredential, InvalidOrigin
+    from .entity import PLATFORMS
 
     try:
         draft = ConnectionDraft(entry.data[CONF_ORIGIN], entry.data[CONF_API_KEY])
@@ -19,16 +20,29 @@ async def async_setup_entry(hass, entry):
     coordinator = BoardCoordinator(hass, entry, draft)
     try:
         await coordinator.async_config_entry_first_refresh()
+        entry.runtime_data = coordinator
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except BaseException:
-        # Includes caller cancellation: failed setup must not retain read/timer work.
-        await coordinator.async_shutdown()
+        # Includes cancelled platform forwarding: no admitted entities/timers may
+        # outlive a failed setup. First-read failures never expose runtime state.
+        try:
+            await coordinator.async_shutdown()
+        finally:
+            if getattr(entry, "runtime_data", None) is coordinator:
+                try:
+                    await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+                finally:
+                    entry.runtime_data = None
         raise
-    entry.runtime_data = coordinator
     return True
 
 
 async def async_unload_entry(hass, entry):
     """Drain the active read and timers before dropping current-state ownership."""
+    from .entity import PLATFORMS
+
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
     await entry.runtime_data.async_shutdown()
     entry.runtime_data = None
     return True

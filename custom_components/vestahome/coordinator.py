@@ -41,6 +41,11 @@ class BoardCoordinator(DataUpdateCoordinator[LogicalMessage]):
         if not self._closing:
             super().async_update_listeners()
 
+    @property
+    def closed(self):
+        """Whether read admission and presentation updates have been stopped."""
+        return self._closing
+
     @callback
     def _schedule_refresh(self):
         # HA's refresh finally may reschedule after a cancelled read. Once closing,

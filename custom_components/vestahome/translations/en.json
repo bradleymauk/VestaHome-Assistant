@@ -1,5 +1,18 @@
 {
   "title": "VestaHome Assistant",
+  "entity": {
+    "binary_sensor": {
+      "connection": {"name": "Connection"}
+    },
+    "button": {
+      "refresh": {"name": "Refresh"}
+    }
+  },
+  "exceptions": {
+    "refresh_failed": {
+      "message": "Unable to refresh the board. Check the connection and Local API key."
+    }
+  },
   "config": {
     "step": {
       "reconfigure": {

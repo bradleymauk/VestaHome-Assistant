@@ -6,8 +6,9 @@ governed by VestaHome's shared logical contracts. It does not load .NET code.
 This is a development foundation, **not a HACS release or ready for live use**.
 An existing-key setup flow and read-only connection verification are implemented;
 listener-driven periodic/manual refresh and shutdown coordination are implemented.
-Read-verified reauthentication and connection editing are implemented. Entities,
-actions and visualization are not yet implemented.
+Read-verified reauthentication and connection editing are implemented. A diagnostic
+Connection entity and read-only Refresh button now use the shared coordinator;
+visualization, composition controls and sending are not yet implemented.
 No real network, credentials or HA installation is needed for tests.
 Pure logical text formatting now consumes all pinned shared text vectors,
 including typed errors, replacement warnings and UTF-16 offsets. Local VBML and

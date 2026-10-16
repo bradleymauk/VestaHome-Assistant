@@ -5,6 +5,17 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 connection/refresh slice (2026-10-15): Connection diagnostic binary sensor
+and Refresh button are implemented with translated names, shared device grouping,
+config-entry-scoped stable IDs and coordinator subscription ownership. Status
+means latest-read success; no private board content is written to state attributes.
+Refresh remains admitted on failure and uses the existing bounded/batched read
+path; there is no send/enable/key change. Platform failure/cancellation/unload and
+reload/registry/privacy/recovery tests are authored for isolated HA CI. Local
+foundation checks pass all 64 tests; actual new HA runtime execution is pending.
+Owner approved commit/push after local checks and CI verification. No live HA,
+board, credentials, new dependency, shared-contract edit or Windows change.
+
 Animation delivery b582b97 passed hosted run
 [38826195435](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38826195435):
 all three jobs, 64 foundation tests on each of Windows/Linux and 69 isolated HA
@@ -280,9 +291,10 @@ normalized to LF without changing hash-pinned contract bytes.
 
 ## Next slices, in order
 
-1. HA-003 / HA-002: entities/actions, user-facing refresh and visualizer/composer,
-   including bounded publish transport and its own fake-response/compatibility
-   evidence. Connect preview lifecycle with explicit ownership; current device
+1. HA-002 / HA-003: bounded publish transport and its own fake-response/compatibility
+   evidence, then visualizer/composer and send controls. Connection/Refresh
+   platform verification is the current pass above. Connect preview lifecycle
+   with explicit ownership; current device
    state stays distinct. Read/refresh/edit foundation is verified; sending is not
    implemented. Keep all three CI jobs and fake-only isolation. SPEC-006 corpus
    expansion follows discovered edge cases, never a claim of exhaustive parity.

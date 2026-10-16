@@ -13,8 +13,9 @@ uses this domain. Sources checked 2026-10-15:
 HACS requires one integration under custom_components with all runtime files
 inside its directory. The proposed layout follows that boundary, but does not
 claim readiness: initial manifest, config flow and read-only setup hooks now exist;
-listener-driven refresh, reauthentication and connection editing exist; entities,
-actions and brand assets do not.
+listener-driven refresh, reauthentication and connection editing exist. Connection
+and Refresh entity platforms are implemented; composition/send UI and brand assets
+are still separate work.
 The community integration was inspected as a structural reference only. No code
 was copied, imported or executed; executable reuse still requires pinned source,
 license/dependency review and recorded hashes under BACK-001.
@@ -23,7 +24,7 @@ license/dependency review and recorded hashes under BACK-001.
 
 - `custom_components/vestahome/domain/` owns UI/network-independent logical
   messages and portable serialization. It imports no Home Assistant APIs.
-- Future HA config flow, coordinator, entities/actions and storage adapters own
+- HA config flow, coordinator, entities/actions and future storage adapters own
   platform lifecycle and I/O. They must not ask users for native character codes.
 - `contracts/` is an immutable subset of a reviewed VestaHome spec revision.
   Original source remains authoritative; a mismatch fails the offline check.
@@ -268,8 +269,8 @@ Entry load owns a BoardCoordinator and requires HA's first-refresh admission
 before assigning `runtime_data`. Failed/cancelled setup shuts it down before
 propagating the failure. Transient failures map to HA retry, authentication to HA
 auth failure, other invalid configuration/response to terminal first-setup error.
-No entity or publish service exists yet; those remain HA-003 slices, not implied
-by a successful read.
+Connection/Refresh platforms load only after the successful first read. No publish
+service exists yet; sending remains an HA-002/003 slice.
 
 ## HA-002 refresh lifecycle
 
@@ -279,8 +280,9 @@ unchanged-value suppression. The provisional interval is 30 minutes, matching
 the conservative Windows monitoring default; this is application policy, not a
 firmware rate guarantee. No polling timer runs without subscribers, while HA's
 disable-polling preference suppresses automatic reads but not explicit requests.
-There are no entities yet, so normal setup does its first read only. A user-facing
-manual refresh action and interval options remain for the entity/options slices.
+Connection/Refresh entities now subscribe to this coordinator, enabling periodic
+reads while those entities are enabled. The Refresh button uses the same batched
+manual request path. Interval options remain a later options slice.
 
 All reads return immutable logical messages and are serialized. Connection or
 protocol failure retains last-good content with last_update_success false;
@@ -343,3 +345,41 @@ Release-specific API references rechecked 2026-10-15:
 - https://developers.home-assistant.io/docs/core/integration/config_flow/
 - https://docs.vestaboard.com/docs/local-api/endpoints/
 - https://docs.vestaboard.com/docs/charactercodes/
+
+## HA-003 connection entity and refresh control
+
+The binary-sensor Connection diagnostic reports whether the latest admitted read
+succeeded. It is not a continuous ping, physical identity check or delivery receipt.
+It stays available with state off during read/auth/protocol failures; last-good
+logical board content remains in coordinator memory, never in state attributes.
+No message, origin, key or native codes are exposed to HA Recorder by these entities.
+Board visualization and preview are separate future presentation consumers.
+
+The diagnostic Refresh button remains available during connection failures, uses
+the shared debounced read path and reports a translated, payload-free error if
+the read failed. Its timestamp means a press attempt, not verified publication.
+It does not publish, enable the API, replace keys or add retries. HA's disable-
+polling preference still permits explicit refresh. Coordinator limits and last-
+good-state/availability rules remain unchanged.
+
+Both entities have translated names and stable config-entry-scoped unique IDs.
+Their common device identifier is scoped to the configured connection, not a
+hardware serial or hostname/IP fingerprint. Address/key edits retain that entry's
+registry identity; host aliases for one physical board remain undetectable. Device
+model is the admitted/configured Flagship shape, not independently discovered
+finish/serial identity. User device/entity names remain managed by HA.
+
+Setup forwards platforms after first-refresh admission; failed/cancelled forwarding
+shuts down reads/timers, unloads partial platforms and clears runtime ownership.
+Normal unload first asks HA to unload platforms. Refused unload retains the live
+coordinator; successful unload removes subscribers and drains it before release.
+Existing coordinator-only tests explicitly omit platform forwarding, while the
+new entity tests exercise real platform/service/registry and reload ownership.
+
+HA 2026.10.1 coordinator/button source and entity contracts reviewed 2026-10-15:
+
+- https://developers.home-assistant.io/docs/core/entity/
+- https://developers.home-assistant.io/docs/core/entity/binary-sensor/
+- https://developers.home-assistant.io/docs/core/entity/button/
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/components/button/__init__.py
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/helpers/update_coordinator.py

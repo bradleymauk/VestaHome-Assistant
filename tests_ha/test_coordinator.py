@@ -2,7 +2,7 @@
 
 import asyncio
 from datetime import timedelta
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
@@ -25,7 +25,12 @@ async def loaded(hass, request):
         domain="vestahome", data=DATA, pref_disable_polling=getattr(request, "param", None)
     )
     entry.add_to_hass(hass)
-    with patch(VERIFY, return_value=BLANK):
+    # These tests isolate coordinator subscription ownership. Entity platform
+    # subscription/teardown is exercised separately in test_entities.py.
+    with (
+        patch(VERIFY, return_value=BLANK),
+        patch.object(hass.config_entries, "async_forward_entry_setups", new=AsyncMock()),
+    ):
         assert await hass.config_entries.async_setup(entry.entry_id)
     yield entry.runtime_data, entry
     if entry.state is ConfigEntryState.LOADED:
