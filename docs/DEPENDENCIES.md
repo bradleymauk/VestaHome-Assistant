@@ -94,6 +94,23 @@ https://pypi.org/pypi/PyRIC/0.1.6.3/json
 
 ## Validation boundary
 
+### Dependency-free frontend tooling (2026-10-16)
+
+Exact Node 24.19.0 is pinned in `.node-version` for JS syntax/built-in tests only.
+No npm dependencies, framework, bundler, vendored third-party JS, lock resolver
+or Node runtime is included in the HA product. Node is MIT-licensed with its
+upstream bundled third-party notices; do not redistribute the developer runtime
+as product code. The existing local Codex runtime already supplies that exact
+release; no system installation or PATH change was made. CI uses official
+actions/setup-node at immutable revision 249970729cb0ef3589644e2896645e5dc5ba9c38
+(MIT) with automatic package-manager caching disabled, and reads `.node-version`.
+Tool download is an explicit CI bootstrap; frontend tests make no network calls.
+This extends validation tooling only, not manifest requirements or the reviewed
+Python dependency graph. See FRONTEND.md for the permission/guard boundary.
+
+Sources: https://github.com/nodejs/node/blob/v24.19.0/LICENSE
+https://github.com/actions/setup-node/tree/249970729cb0ef3589644e2896645e5dc5ba9c38
+
 CI selects exact Python from .python-version, installs only hash-locked wheels,
 then runs the same offline gate as local development on Windows and Linux x64.
 GitHub actions are immutable revision pins; workflow permissions are read-only,

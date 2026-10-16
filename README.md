@@ -8,24 +8,28 @@ An existing-key setup flow and read-only connection verification are implemented
 listener-driven periodic/manual refresh and shutdown coordination are implemented.
 Read-verified reauthentication and connection editing are implemented. A diagnostic
 Connection entity and read-only Refresh button now use the shared coordinator;
-visualization, composition and send controls are not yet implemented. An explicit
+the first packaged dashboard/workspace frontend now adds observed-board display,
+direct typing and explicit send controls. An explicit
 logical-message send backend now validates/encodes and makes one bounded POST;
 it is now owned by the coordinator's serialized read/send gate, cancellation and
 one-time delayed readback. An admin-only authenticated `vestahome/send` command
 now exposes an explicit logical-message send. Admin-only cached Current/status
 reads and lifecycle-owned subscriptions provide the frontend data boundary;
 they do not expose keys/origins or add message attributes to entity state.
-No frontend or Send entity/service
-is installed. Observed
+No Send entity/service is installed. Frontend assets are package-owned and use
+HA's authenticated command channel; disposable installation validation remains
+required. See [frontend setup and validation](docs/FRONTEND.md). Observed
 current content remains distinct from acknowledgement and preview.
 No real network, credentials or HA installation is needed for tests.
+Frontend changes also require the exact Node `.node-version` and
+`python -B -W error tools/validate_frontend.py`; see FRONTEND.md. No npm install.
 Proposed desktop/mobile dashboard and workspace layouts are documented in
 [interface design review](docs/INTERFACE_DESIGN.md); these are disconnected
 historical mockups, not an installed HA interface. The owner has since selected
 direct board typing only for the first release: no separate text/VBML/template
 editor. Dashboard card presentation is approved; revised workspace layouts place
 Current board above the editable Preview and are also approved. These are design
-approvals, not evidence of implemented frontend behavior.
+approvals; FRONTEND.md separates current implementation from remaining evidence.
 Pure logical text formatting now consumes all pinned shared text vectors,
 including typed errors, replacement warnings and UTF-16 offsets. Local VBML and
 safe-template compilers now consume the remaining composition vectors. Pure

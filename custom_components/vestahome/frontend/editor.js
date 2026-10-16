@@ -1,0 +1,81 @@
+// Logical cells only. The authenticated backend supplies the character vocabulary.
+export const ROWS = 6;
+export const COLUMNS = 22;
+export const CELL_COUNT = ROWS * COLUMNS;
+
+export function validateMessage(message, values) {
+  if (!message || message.version !== 1 || message.rows !== ROWS || message.columns !== COLUMNS ||
+      !Array.isArray(message.bits) || message.bits.length !== ROWS ||
+      message.bits.some(row => !Array.isArray(row) || row.length !== COLUMNS ||
+        row.some(value => typeof value !== 'string' || !values.has(value)))) {
+    throw new Error('Invalid logical board.');
+  }
+  return message.bits.flat();
+}
+
+export class Draft {
+  constructor(glyphs) {
+    this.glyphs = glyphs;
+    this.cells = Array(CELL_COUNT).fill('Blank');
+    this.caret = 0;
+    this.revision = 0;
+    this.undoStack = [];
+    this.redoStack = [];
+  }
+  snapshot() { return { cells: [...this.cells], caret: this.caret }; }
+  remember() {
+    this.undoStack.push(this.snapshot());
+    if (this.undoStack.length > 50) this.undoStack.shift();
+    this.redoStack.length = 0;
+  }
+  select(index) {
+    if (!Number.isInteger(index) || index < 0 || index >= CELL_COUNT) throw new Error('Invalid cell.');
+    this.caret = index;
+  }
+  move(delta) { this.caret = Math.max(0, Math.min(CELL_COUNT - 1, this.caret + delta)); }
+  nextRow() {
+    const next = (Math.floor(this.caret / COLUMNS) + 1) * COLUMNS;
+    if (next >= CELL_COUNT) throw new Error('No more rows.');
+    this.caret = next;
+  }
+  write(text) {
+    if (typeof text !== 'string' || text.length > 4096) throw new Error('Input is too large.');
+    if (!text) return;
+    const next = [...this.cells];
+    let position = this.caret;
+    for (const char of text.replaceAll('\r\n', '\n').replaceAll('\r', '\n').replaceAll('\t', ' ')) {
+      if (char === '\n') {
+        position = (Math.floor(position / COLUMNS) + 1) * COLUMNS;
+        if (position >= CELL_COUNT) throw new Error('Not enough rows. Nothing changed.');
+      } else {
+        if (!Object.hasOwn(this.glyphs, char)) throw new Error('Unsupported character. Nothing changed.');
+        if (position >= CELL_COUNT) throw new Error('Not enough cells. Nothing changed.');
+        next[position++] = this.glyphs[char];
+      }
+    }
+    this.remember();
+    this.cells = next;
+    this.caret = position;
+    this.revision++;
+  }
+  erase(backward = false) {
+    this.remember();
+    if (backward) this.caret = Math.max(0, this.caret - 1);
+    if (this.caret < CELL_COUNT) this.cells[this.caret] = 'Blank';
+    this.revision++;
+  }
+  history(redo = false) {
+    const from = redo ? this.redoStack : this.undoStack;
+    const to = redo ? this.undoStack : this.redoStack;
+    if (!from.length) return;
+    to.push(this.snapshot());
+    const state = from.pop();
+    this.cells = state.cells;
+    this.caret = state.caret;
+    this.revision++;
+  }
+  message() {
+    return { version: 1, rows: ROWS, columns: COLUMNS,
+      bits: Array.from({ length: ROWS }, (_, row) => this.cells.slice(row * COLUMNS, (row + 1) * COLUMNS)) };
+  }
+}

@@ -399,7 +399,8 @@ timer/listener hooks remain pinned to the reviewed 2026.10.1 source; interval
 rescheduling is suppressed during sends and restored only for actual listeners.
 An authenticated send command now uses this operation owner as described below.
 Authenticated cached Current/status commands now use the same observation owner.
-Visualizer and composer remain HA-003 follow-up work.
+The first dependency-free frontend now consumes this boundary; FRONTEND.md owns
+its package layout, transient drafts, input rules, validation and remaining gates.
 
 ## HA-003 authenticated send boundary
 

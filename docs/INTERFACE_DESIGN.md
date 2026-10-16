@@ -3,7 +3,8 @@
 Status: dashboard card presentation approved by owner (2026-10-16). Workspace
 ordering is Current board on top, editable Preview below, on desktop and mobile.
 Revised desktop/mobile workspace layouts approved by owner (2026-10-16).
-Not implemented product UI; input/accessibility tests remain required.
+An initial package-owned frontend now implements these layouts; FRONTEND.md owns
+its input rules, installation instructions and remaining validation gates.
 The owner approved the two-surface direction and design-before-frontend gate.
 Dashboard presentation and the revised board-first workspace are now approved.
 Neither approval authorizes a new runtime dependency, installation or live-system test.

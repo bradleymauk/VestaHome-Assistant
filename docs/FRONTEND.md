@@ -1,0 +1,124 @@
+# HA-003 frontend implementation and validation boundary
+
+The first dependency-free ES-module frontend lives entirely under
+`custom_components/vestahome/frontend/`. It is not the historical design fragment.
+It consumes the authenticated logical commands; it never receives board keys,
+origins or native character codes. It does not use external scripts, npm packages,
+browser storage, telemetry, source-text/VBML editors or implicit publishing.
+
+## Packaging and access
+
+When HA's frontend is configured, the integration registers code-only static assets
+at `/vestahome-static` and an administrator-only `/vestahome` sidebar workspace.
+Headless setup does not start HTTP/frontend. The panel remains registered for the
+integration's process lifetime, even with no loaded boards; entry unload detaches
+streams and disables sending. Static JavaScript contains no private data and is
+not itself an authentication boundary. Every data/action command still requires HA
+administrator authentication. Browser/HA debug logging caveats in ARCHITECTURE.md apply.
+
+The module also defines `custom:vestahome-board-card`. Dashboard configuration is
+explicit, not an automatic edit of the user's dashboard/resource storage. In a
+separately authorized disposable installation, add this module resource:
+
+```yaml
+url: /vestahome-static/index.js
+type: module
+```
+
+Then add a card with the selected integration config-entry ID (not device ID,
+hostname or key), obtainable from the integration's authenticated capabilities
+response or HA config-entry UI:
+
+```yaml
+type: custom:vestahome-board-card
+entry_id: YOUR_CONFIG_ENTRY_ID
+finish: Black
+```
+
+`finish` is an optional local visual Black/White choice, not discovered hardware
+metadata. Workspace has a transient Board finish selector with the same meaning.
+Screen color tiles are visual approximations, not firmware color facts.
+Compose opens `/vestahome?entry_id=...`; the compact card is read-only.
+Reload the browser after updating frontend source; no HACS publication is implied.
+
+## Direct board typing
+
+Current appears above the editable Preview on desktop/mobile. Current always
+means the last complete read and is retained/marked stale across read failure or
+connection loss. Send/acknowledgement never overwrites it. A preview begins blank;
+it is not implicitly copied from private observed content.
+
+- Tap a cell to select it and summon the native keyboard. A native text-capture
+  control overlays the board; there is no separate message editor. Row/Column
+  selectors provide full-size alternative targets and accessible cell navigation.
+- Characters overwrite the selected cell and advance, wrapping at row edges. The
+  end-of-board sentinel rejects additional typing rather than overwriting cell 132.
+  Arrow keys navigate; Enter selects the next row and fails at the bottom edge.
+  Backspace erases the previous cell; Delete erases the selected cell.
+- Backend-generated typing metadata reuses the public Python glyph parser. The
+  initial direct editor rejects unsupported characters visibly. It never expands
+  case mappings into multiple cells, substitutes native codes or silently clips.
+- Paste is atomic. CR/CRLF normalize to newline and tabs to spaces. A newline
+  starts at column one of the next row; insufficient rows/cells reject the whole
+  operation. Leading/trailing spaces are actual editable cells, not trimmed.
+- Undo/redo retain at most 50 complete snapshots. New editing discards redo.
+  Composition events defer native input consumption until committed; real IME
+  and touchscreen-keyboard validation remain required before release.
+- Drafts exist only in the current component's memory. Target changes retain the
+  visible draft with an explicit target-change notice. Refresh does not edit it.
+  Page reload/navigation may discard drafts; durable/multi-target draft storage
+  is not introduced by this slice.
+
+## Send and lifecycle
+
+Send binds an immutable complete logical snapshot, explicit target and transition
+before awaiting. One local action is admitted at a time; server-side admission
+remains authoritative. Sending is disabled before a valid current subscription,
+on disconnected/unhealthy read state, during an action or while readback is pending.
+Delivery-uncertain state prompts before an explicit new attempt. Reconnect only
+resubscribes; it never replays Send. Failure text does not echo upstream exceptions.
+
+Stream/target generations fence old events and late read/send replies. Deferred
+unsubscribe functions are released even after component removal or target change;
+unsubscribe failures are consumed. Detach removes connection event handlers and
+cached Current. A closed stream requires Reconnect; last observed content remains
+visibly unavailable until a valid new snapshot arrives. No new polling loop exists.
+
+## Verification and remaining gates
+
+Run both local gates from the repository root:
+
+```powershell
+.\artifacts\tooling\python-3.14.8\python.exe -B -W error tools/validate.py
+.\artifacts\tooling\python-3.14.8\python.exe -B -W error tools/validate_frontend.py
+```
+
+Frontend validation requires exact Node `.node-version`, no npm installation.
+It checks all shipped JS syntax and uses Node's built-in tests with no skipped,
+cancelled or todo tests/warnings. Node permissions deny file writes, child process,
+addon/worker capabilities; reviewed preload guards block ordinary socket/DNS/
+HTTP/fetch/WebSocket access. Guard regressions are required. These controls are
+defense in depth for reviewed tests, not an OS sandbox for arbitrary code.
+Python validation still requires its own pinned tools and unchanged no-network gate.
+
+For disconnected browser review only, run `python -B tools/frontend_review.py` with
+the pinned private Python. It binds loopback and serves only known source/review
+paths; its fake HA object has synthetic boards and counts demo sends without I/O.
+Stop that task-owned server after review. It does not load HA or configuration.
+
+Pure JS tests cover atomic editing/overflow, geometry, history, snapshot binding,
+stale replies, disconnect/reconnect, duplicate admission and cleanup. HA tests
+cover metadata/refresh auth and registration calls with fake HTTP/panel adapters.
+Manual browser review covers typing, undo/redo, target changes, no optimistic
+Current update, disconnect gating and 360px responsive bounds. This is not yet
+an end-to-end disposable HA install, a complete screen-reader/a11y audit, native
+touch/IME evidence, HA theme/browser matrix or physical-board proof. HA-001 owns
+installation validation; remaining HA-003 input/a11y checks must precede release.
+
+Sources verified 2026-10-16 (documentation only):
+
+- https://contributors.home-assistant.io/frontend/custom-ui/panel/
+- https://developers.home-assistant.io/blog/2024/06/18/async_register_static_paths/
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/components/panel_custom/__init__.py
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/setup.py
+- https://github.com/home-assistant/home-assistant-js-websocket/blob/master/lib/connection.ts

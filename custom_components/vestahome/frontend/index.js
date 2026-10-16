@@ -1,0 +1,203 @@
+import { Draft, ROWS, COLUMNS, CELL_COUNT } from './editor.js';
+import { BoardSession } from './session.js';
+import { styles } from './styles.js';
+
+const COLORS = new Set(['Red','Orange','Yellow','Green','Blue','Violet','White','Black']);
+const STATUS = { idle:'', sending:'Sending…', acknowledged:'Acknowledged · not proof of delivery', delivery_uncertain:'Delivery uncertain · refresh before deciding to send again', failed:'Send failed', cancelled_before_dispatch:'Cancelled before dispatch' };
+const READBACK = { pending:'Checking observed board…', matched:'Observed board matches', different:'Observed board differs from sent snapshot', failed:'Readback failed · last observed content retained', superseded:'Previous readback superseded', idle:'' };
+
+function renderBoard(element, cells, display, caret = -1) {
+  element.replaceChildren(...cells.map((value,index) => {
+    const cell = document.createElement('span');
+    cell.className = 'cell' + (index === Math.min(CELL_COUNT-1,caret) ? ' active' : '');
+    cell.textContent = display[value] || '';
+    if (COLORS.has(value)) cell.dataset.color = value;
+    return cell;
+  }));
+  if (caret < 0) element.setAttribute('aria-label', 'Last observed board. ' + Array.from({length:ROWS},(_,r) => cells.slice(r*COLUMNS,(r+1)*COLUMNS).map(v => display[v] || (COLORS.has(v)?` ${v} `:' ')).join('')).join('. '));
+}
+
+class VestaHomeView extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({mode:'open'});
+    this.shadowRoot.innerHTML = `<style>${styles}</style><main><h1>VestaHome Assistant</h1><p data-loading>Loading boards…</p><button data-retry>Reconnect</button></main>`;
+    this.shadowRoot.querySelector('[data-retry]').onclick = () => this.load();
+    this.session = new BoardSession(() => this.update());
+    this.loadGeneration = 0;
+  }
+  set hass(value) {
+    const changed = this._hass?.connection !== value.connection;
+    if (changed) { this.loadGeneration++; this.loading=false; this.session.disconnect(); this.capabilities=null; }
+    this._hass = value;
+    if (this.isConnected && (changed || !this.capabilities)) this.load();
+  }
+  get hass() { return this._hass; }
+  connectedCallback() { if (this._hass) this.load(); }
+  disconnectedCallback() { this.loadGeneration++; this.loading = false; this.session.disconnect(); }
+  async load() {
+    if (!this._hass || !this.isConnected || this.loading) return;
+    this.loading = true;
+    const generation = ++this.loadGeneration;
+    try {
+      const capabilities = await this._hass.callWS({type:'vestahome/capabilities'});
+      if (!this.isConnected || generation !== this.loadGeneration) return;
+      this.capabilities = capabilities;
+      this.values = new Set(capabilities.logical_values);
+      this.draft ||= new Draft(capabilities.glyphs);
+      this.build();
+      const requested = this.config?.entry_id || this.entryId || new URLSearchParams(location.search).get('entry_id');
+      const entry = capabilities.boards.find(b=>b.entry_id === requested) || (!requested ? capabilities.boards[0] : null);
+      if (entry) {
+        this.entryId = entry.entry_id;
+        if (this.picker) this.picker.value = this.entryId;
+        this.name.textContent = entry.name;
+        await this.session.connect(this._hass,this.entryId,this.values);
+      } else { this.session.disconnect({preserveState:true}); this.session.notice = 'No selected board is loaded. Check integration settings, then Reconnect.'; }
+      this.update();
+    } catch {
+      if (generation === this.loadGeneration) {
+        this.session.disconnect({preserveState:true}); this.session.notice='Unable to load boards. Administrator access is required.';
+        const loading = this.shadowRoot.querySelector('[data-loading]');
+        if (loading) loading.textContent=this.session.notice;
+        this.update();
+      }
+    } finally { if (generation === this.loadGeneration) { this.loading=false; this.update(); } }
+  }
+  wireCommon() {
+    this.current = this.shadowRoot.querySelector('[data-current]');
+    this.name = this.shadowRoot.querySelector('[data-name]');
+    this.health = this.shadowRoot.querySelector('[data-health]');
+    this.notice = this.shadowRoot.querySelector('[data-notice]');
+    this.refresh = this.shadowRoot.querySelector('[data-refresh]');
+    this.refresh.onclick = () => this.session.refresh();
+    this.shadowRoot.querySelector('[data-reconnect]').onclick = () => this.load();
+    this.setAttribute('finish',this.config?.finish || 'Black');
+  }
+  update() {
+    if (!this.current || !this.capabilities) return;
+    const state = this.session.state;
+    renderBoard(this.current, state ? state.current.bits.flat() : Array(CELL_COUNT).fill('Blank'),this.capabilities.display);
+    this.health.textContent = !this.session.ready ? 'Unavailable · last observed content may be stale' : state.stale ? 'Last read failed · stale' : `Last read: ${state.last_observed_at ? new Date(state.last_observed_at).toLocaleString() : 'unknown'}`;
+    const outcome = state && (READBACK[state.readback_status] || STATUS[state.publish_status]);
+    this.notice.textContent = (!this.session.ready ? this.session.notice : outcome || this.session.notice) || '';
+    this.refresh.disabled = this.session.busy || !this.session.hass;
+    if (this.compose) this.compose.href = `/vestahome?entry_id=${encodeURIComponent(this.entryId || '')}`;
+  }
+}
+
+class VestaHomeWorkspace extends VestaHomeView {
+  build() {
+    if (this.current) { this.updatePicker(); return; }
+    this.setAttribute('workspace','');
+    this.shadowRoot.innerHTML = `<style>${styles}</style>
+      <header><button aria-label="Open Home Assistant sidebar" data-menu><ha-icon icon="mdi:menu"></ha-icon></button><h1>VestaHome Assistant</h1></header>
+      <main><div class="target"><label>Board<select data-picker aria-label="Board"></select></label><label>Board finish<select data-finish aria-label="Board finish"><option>Black</option><option>White</option></select></label><span data-name></span><button data-reconnect>Reconnect</button></div>
+      <section class="panel"><div class="heading"><h2>Current board</h2><span class="muted">Last observed · read-only</span></div><div class="board" data-current role="img"></div><div class="foot"><span class="muted" data-health></span><button data-refresh>Refresh</button></div></section>
+      <section class="panel"><div class="heading"><h2>Preview</h2><span class="accent">Editable · not sent</span></div>
+      <div class="edit"><div class="board" data-draft aria-hidden="true"></div><textarea class="capture" data-input aria-label="Editable preview board. Tap a cell and type. Arrow keys move; Backspace and Delete erase." aria-describedby="position" spellcheck="false" autocapitalize="characters" autocomplete="off"></textarea></div>
+      <div class="tools"><label>Row<select data-row aria-label="Selected row"></select></label><label>Column<select data-column aria-label="Selected column"></select></label><button data-type>Type in selected cell</button><div class="history"><button data-undo>Undo</button><button data-redo>Redo</button></div></div>
+      <div id="position" class="muted" aria-live="polite"></div><div data-error class="error" role="alert"></div>
+      <div class="actions"><label>Transition<select data-strategy aria-label="Transition"><option value="column">Wave</option><option value="reverse-column">Drift</option><option value="edges-to-center">Curtain</option><option value="row">Row</option><option value="diagonal">Diagonal</option><option value="random">Random</option></select></label><button data-send class="primary">Send board</button></div></section>
+      <div class="notice muted" data-notice aria-live="polite"></div></main>`;
+    this.wireCommon();
+    this.shadowRoot.querySelector('[data-finish]').onchange = event => this.setAttribute('finish',event.target.value);
+    this.picker = this.shadowRoot.querySelector('[data-picker]');
+    this.updatePicker();
+    this.picker.onchange = async () => {
+      this.entryId = this.picker.value;
+      this.name.textContent = this.capabilities.boards.find(b=>b.entry_id===this.entryId)?.name || '';
+      this.session.notice = 'Target changed. Draft retained and not sent.';
+      await this.session.connect(this._hass,this.entryId,this.values);
+      this.update();
+    };
+    this.shadowRoot.querySelector('[data-menu]').onclick = () => this.dispatchEvent(new CustomEvent('hass-toggle-menu',{bubbles:true,composed:true}));
+    this.input = this.shadowRoot.querySelector('[data-input]');
+    this.shadowRoot.querySelector('[data-type]').onclick = () => this.input.focus();
+    this.preview = this.shadowRoot.querySelector('[data-draft]');
+    this.error = this.shadowRoot.querySelector('[data-error]');
+    this.position = this.shadowRoot.querySelector('#position');
+    this.row = this.shadowRoot.querySelector('[data-row]');
+    this.column = this.shadowRoot.querySelector('[data-column]');
+    for (const [select,count] of [[this.row,ROWS],[this.column,COLUMNS]]) for(let i=0;i<count;i++) select.add(new Option(String(i+1),String(i)));
+    const selectCell = () => this.edit(()=>this.draft.select(Number(this.row.value)*COLUMNS+Number(this.column.value)));
+    this.row.onchange = selectCell; this.column.onchange = selectCell;
+    this.input.onclick = event => {
+      const rect = this.preview.getBoundingClientRect();
+      const pad = parseFloat(getComputedStyle(this.preview).paddingLeft);
+      const col = Math.max(0,Math.min(COLUMNS-1,Math.floor((event.clientX-rect.left-pad)/(rect.width-2*pad)*COLUMNS)));
+      const row = Math.max(0,Math.min(ROWS-1,Math.floor((event.clientY-rect.top-pad)/(rect.height-2*pad)*ROWS)));
+      this.edit(()=>this.draft.select(row*COLUMNS+col));
+    };
+    this.input.oncompositionstart = () => { this.composing=true; };
+    this.input.oncompositionend = () => { this.composing=false; this.flushInput(); };
+    this.input.oninput = event => { if (!this.composing && !event.isComposing) this.flushInput(); };
+    this.input.onpaste = event => { event.preventDefault(); this.edit(()=>this.draft.write(event.clipboardData.getData('text/plain'))); this.input.value=''; };
+    this.input.onbeforeinput = event => {
+      if (event.isComposing || this.composing) return;
+      if (['deleteContentBackward','deleteContentForward'].includes(event.inputType)) { event.preventDefault(); this.edit(()=>this.draft.erase(event.inputType==='deleteContentBackward')); }
+      if (event.inputType==='insertLineBreak') { event.preventDefault(); this.edit(()=>this.draft.nextRow()); }
+      if (event.inputType==='historyUndo'||event.inputType==='historyRedo') { event.preventDefault(); this.edit(()=>this.draft.history(event.inputType==='historyRedo')); }
+    };
+    this.input.onkeydown = event => this.key(event);
+    this.undo = this.shadowRoot.querySelector('[data-undo]'); this.redo = this.shadowRoot.querySelector('[data-redo]');
+    this.undo.onclick = () => this.edit(()=>this.draft.history()); this.redo.onclick = () => this.edit(()=>this.draft.history(true));
+    this.send = this.shadowRoot.querySelector('[data-send]');
+    this.send.onclick = () => {
+      if (!this.session.canSend) return;
+      if (this.session.state.publish_status==='delivery_uncertain' && !window.confirm('Previous delivery is uncertain. Send this draft as a new attempt?')) return;
+      this.session.send(this.draft,this.shadowRoot.querySelector('[data-strategy]').value);
+    };
+    this.update();
+  }
+  updatePicker() {
+    if (!this.picker) return;
+    this.picker.replaceChildren(...this.capabilities.boards.map(board=>new Option(board.name,board.entry_id)));
+  }
+  flushInput() { const value=this.input.value; this.input.value=''; if(value) this.edit(()=>this.draft.write(value)); }
+  edit(operation) {
+    try { operation(); this.error.textContent=''; } catch(error) { this.error.textContent=error.message; }
+    this.update();
+  }
+  key(event) {
+    if (event.isComposing || this.composing) return;
+    const movement = {ArrowLeft:-1,ArrowRight:1,ArrowUp:-COLUMNS,ArrowDown:COLUMNS};
+    if (event.key in movement) { event.preventDefault(); this.edit(()=>this.draft.move(movement[event.key])); }
+    else if (event.key==='Backspace'||event.key==='Delete') { event.preventDefault(); this.edit(()=>this.draft.erase(event.key==='Backspace')); }
+    else if (event.key==='Enter') { event.preventDefault(); this.edit(()=>this.draft.nextRow()); }
+    else if ((event.ctrlKey||event.metaKey)&&['z','y'].includes(event.key.toLowerCase())) { event.preventDefault(); this.edit(()=>this.draft.history(event.shiftKey||event.key.toLowerCase()==='y')); }
+  }
+  update() {
+    super.update();
+    if (!this.preview || !this.draft) return;
+    renderBoard(this.preview,this.draft.cells,this.capabilities.display,this.draft.caret);
+    const caret=Math.min(CELL_COUNT-1,this.draft.caret);
+    this.row.value=String(Math.floor(caret/COLUMNS)); this.column.value=String(caret%COLUMNS);
+    this.position.textContent=`Row ${Math.floor(caret/COLUMNS)+1}, column ${caret%COLUMNS+1}: ${this.draft.cells[caret]}. ${this.draft.caret===CELL_COUNT?'End of board.':''}`;
+    this.undo.disabled=!this.draft.undoStack.length; this.redo.disabled=!this.draft.redoStack.length;
+    this.send.disabled=!this.session.canSend;
+    this.picker.disabled=this.loading||this.session.busy;
+  }
+}
+
+class VestaHomeCard extends VestaHomeView {
+  setConfig(config) {
+    if (!config || typeof config.entry_id!=='string' || !config.entry_id || !['Black','White'].includes(config.finish||'Black')) throw new Error('Set entry_id and optional Black/White finish.');
+    this.config={entry_id:config.entry_id,finish:config.finish||'Black'};
+    this.setAttribute('finish',this.config.finish);
+    this.loadGeneration++; this.loading=false;
+    this.session.disconnect();
+    if(this.isConnected&&this._hass) this.load();
+  }
+  getCardSize() { return 4; }
+  build() {
+    if(this.current) return;
+    this.shadowRoot.innerHTML=`<style>${styles}</style><ha-card><div class="card-shell"><div class="heading"><h2 data-name>Vestaboard</h2><span class="muted">Current board</span></div><div class="board" data-current role="img"></div><div class="foot"><span class="muted" data-health></span><button data-refresh>Refresh</button><a data-compose class="primary">Compose</a></div><button data-reconnect>Reconnect</button><div data-notice class="muted notice" aria-live="polite"></div></div></ha-card>`;
+    this.wireCommon(); this.compose=this.shadowRoot.querySelector('[data-compose]');
+  }
+}
+
+if(!customElements.get('vestahome-workspace')) customElements.define('vestahome-workspace',VestaHomeWorkspace);
+if(!customElements.get('vestahome-board-card')) customElements.define('vestahome-board-card',VestaHomeCard);
+window.customCards ||= [];
+if(!window.customCards.some(card=>card.type==='vestahome-board-card')) window.customCards.push({type:'vestahome-board-card',name:'VestaHome board',description:'Observed board and access to the direct-board workspace.'});

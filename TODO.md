@@ -5,6 +5,22 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 first frontend slice (2026-10-16): package-owned, dependency-free dashboard
+card and admin workspace implemented, with Current above direct-typing Preview.
+Python-owned typing metadata, explicit Refresh, static/panel registration after
+HA frontend setup, transient drafts, bounded undo/redo, atomic paste/overflow,
+target/stream fences and no reconnect replay. Added exact Node built-in checks
+on Windows/Linux CI with deny-network test guards; no npm/HA runtime dependency.
+Local gates pass 70 foundation tests and 16 frontend editor/session/isolation tests,
+plus lint/format/source/syntax checks; hosted verification pending.
+Synthetic browser review verifies typing,
+undo/redo, explicit demo send (Current unchanged), disconnect gating, target draft
+retention and 360px bounds. No live HA/key/board access. Owner approved commit/push.
+Remaining: HA-001 disposable HA installation/resource/navigation checks (isolated
+HA only); HA-003 touchscreen keyboard/IME, screen-reader, theme and browser checks
+(isolated browser/HA only). Real HA/physical-board checks remain separately
+authorized and are not required for continued offline development.
+
 HA-003 Current/status boundary (2026-10-16): admin-only cached reads/subscriptions
 implemented with complete logical Current, stale/read health, successful-read UTC
 time and separate send/readback outcomes. No network request on get/subscribe.

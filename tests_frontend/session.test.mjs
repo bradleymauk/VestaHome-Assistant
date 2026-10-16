@@ -1,0 +1,76 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Draft } from '../custom_components/vestahome/frontend/editor.js';
+import { BoardSession } from '../custom_components/vestahome/frontend/session.js';
+
+const values=new Set(['Blank','A']);
+const draft=()=>new Draft({'A':'A'});
+const state=()=>({current:draft().message(),read_success:true,stale:false,publish_status:'idle',readback_status:'idle'});
+const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return{promise,resolve,reject};};
+function fake() {
+  const handlers=new Map(),callbacks=[],commands=[]; let removed=0;
+  const connection={connected:true,addEventListener:(n,f)=>handlers.set(n,f),removeEventListener:(n,f)=>{if(handlers.get(n)===f)handlers.delete(n);},subscribeMessage:async cb=>{callbacks.push(cb);return()=>{removed++;};}};
+  const hass={connection,callWS:async command=>{commands.push(command);return{publish_status:'acknowledged'};}};
+  return{hass,handlers,callbacks,commands,get removed(){return removed;}};
+}
+
+test('late subscription resolution and stale callback are released/fenced',async()=>{
+  const f=fake(), pending=deferred(); let removed=0;
+  f.hass.connection.subscribeMessage=async cb=>{f.callbacks.push(cb);return pending.promise;};
+  const session=new BoardSession(()=>{}); const loading=session.connect(f.hass,'old',values);
+  session.disconnect(); pending.resolve(()=>{removed++;}); await loading;
+  f.callbacks[0]({sequence:1,state:state()}); assert.equal(session.state,null); assert.equal(removed,1); assert.equal(f.handlers.size,0);
+});
+
+test('ordered events, malformed content and terminal closure gate sending',async()=>{
+  const f=fake(), session=new BoardSession(()=>{});await session.connect(f.hass,'board',values);
+  f.callbacks[0]({sequence:2,state:state()}); assert.ok(session.canSend);
+  f.callbacks[0]({sequence:1,state:{current:null}});assert.ok(session.canSend);
+  f.callbacks[0]({sequence:3,state:{current:null}});assert.equal(session.ready,false);
+  f.callbacks[0]({closed:true});assert.equal(session.canSend,false);session.disconnect();
+});
+
+test('one send binds a complete snapshot and suppresses duplicates',async()=>{
+  const f=fake(), pending=deferred(), session=new BoardSession(()=>{});await session.connect(f.hass,'board',values);
+  f.callbacks[0]({sequence:1,state:state()});
+  f.hass.callWS=command=>{f.commands.push(command);return pending.promise;};
+  const board=draft();board.write('A');const sending=session.send(board,'row');
+  await session.send(board,'row');board.select(2);board.write('A');
+  pending.resolve({publish_status:'acknowledged'});await sending;
+  assert.equal(f.commands.length,1);assert.equal(JSON.parse(f.commands[0].message).bits[0][2],'Blank');
+  assert.match(session.notice,/Newer edits/);assert.equal(session.state.current.bits[0][0],'Blank');session.disconnect();
+});
+
+test('target replacement fences old acknowledgement and refresh responses',async()=>{
+  for(const action of ['send','refresh']) {
+    const f=fake(), pending=deferred(),session=new BoardSession(()=>{});await session.connect(f.hass,'old',values);
+    f.callbacks[0]({sequence:1,state:state()});f.hass.callWS=()=>pending.promise;
+    const work=action==='send'?session.send(draft(),'row'):session.refresh();
+    await session.connect(f.hass,'new',values);pending.resolve(state());await work;
+    assert.equal(session.state,null);assert.equal(session.entryId,'new');session.disconnect();
+  }
+});
+
+test('disconnect prevents send, reconnect resubscribes only, errors never retry',async()=>{
+  const f=fake(),session=new BoardSession(()=>{});await session.connect(f.hass,'board',values);
+  f.callbacks[0]({sequence:1,state:state()});f.hass.connection.connected=false;f.handlers.get('disconnected')();
+  await session.send(draft(),'row');assert.equal(f.commands.length,0);
+  f.hass.connection.connected=true;f.handlers.get('ready')();await Promise.resolve();
+  f.callbacks[1]({sequence:1,state:state()});
+  f.hass.callWS=async command=>{f.commands.push(command);throw new Error('private upstream text');};
+  await session.send(draft(),'row');assert.equal(f.commands.length,1);assert.doesNotMatch(session.notice,/private upstream/);
+  session.disconnect();assert.equal(f.handlers.size,0);
+});
+
+test('unsubscribe failures are consumed and do not retain handlers',async()=>{
+  const f=fake();f.hass.connection.subscribeMessage=async()=>()=>Promise.reject(new Error('already removed'));
+  const session=new BoardSession(()=>{});await session.connect(f.hass,'board',values);session.disconnect();await Promise.resolve();assert.equal(f.handlers.size,0);
+});
+
+test('refresh reply cannot overwrite a newer stream observation',async()=>{
+  const f=fake(),pending=deferred(),session=new BoardSession(()=>{});await session.connect(f.hass,'board',values);
+  f.callbacks[0]({sequence:1,state:state()});f.hass.callWS=()=>pending.promise;
+  const refresh=session.refresh();const newer=state();newer.current.bits[0][0]='A';
+  f.callbacks[0]({sequence:2,state:newer});pending.resolve(state());await refresh;
+  assert.equal(session.state.current.bits[0][0],'A');session.disconnect();
+});

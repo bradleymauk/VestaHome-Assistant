@@ -10,11 +10,14 @@ from homeassistant.core import callback
 
 from .const import DOMAIN
 from .domain.message import LogicalMessage, MessageFormatError
+from .domain.presentation import typing_metadata
 from .errors import LocalApiError
 
 SEND_COMMAND = f"{DOMAIN}/send"
 GET_COMMAND = f"{DOMAIN}/current"
 SUBSCRIBE_COMMAND = f"{DOMAIN}/subscribe"
+CAPABILITIES_COMMAND = f"{DOMAIN}/capabilities"
+REFRESH_COMMAND = f"{DOMAIN}/refresh"
 MAX_CONNECTION_SUBSCRIPTIONS = 16
 _OPTIONS = ("strategy", "step_interval_ms", "step_size")
 _FIELDS = {"id", "type", "entry_id", "message", *_OPTIONS}
@@ -55,6 +58,62 @@ def _request_board(hass, connection, msg):
     if board is None:
         connection.send_error(msg["id"], "board_unavailable", "The selected board is not loaded.")
     return board
+
+
+@websocket_api.websocket_command({probatio.Required("type"): CAPABILITIES_COMMAND})
+@websocket_api.require_admin
+@callback
+def websocket_capabilities(hass, connection, msg):
+    """Supply logical typing/display metadata, never native protocol mappings."""
+    entries = hass.config_entries.async_entries(DOMAIN)
+    if len(entries) > 256:
+        connection.send_error(msg["id"], "board_limit", "Too many configured boards.")
+        return
+    connection.send_result(
+        msg["id"],
+        {
+            "boards": [
+                {
+                    "entry_id": entry.entry_id,
+                    "name": entry.title if len(entry.title) <= 256 else "Configured board",
+                }
+                for entry in entries
+                if _loaded_board(hass, entry.entry_id)
+            ],
+            **typing_metadata(),
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {probatio.Required("type"): REFRESH_COMMAND, probatio.Optional("entry_id"): object}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def websocket_refresh(hass, connection, msg):
+    """Explicit debounced refresh; cached get/subscribe remain network-free."""
+    board = _request_board(hass, connection, msg)
+    if board is None:
+        return
+    entry, coordinator = board
+    try:
+        await coordinator.async_request_refresh()
+    except asyncio.CancelledError:
+        if asyncio.current_task().cancelling():
+            raise
+        connection.send_error(msg["id"], "board_unavailable", "Board refresh was interrupted.")
+        return
+    except Exception:
+        connection.send_error(msg["id"], "refresh_failed", "Unable to refresh the board.")
+        return
+    current = _loaded_board(hass, entry.entry_id)
+    if current is None or current[0] is not entry or current[1] is not coordinator:
+        connection.send_error(msg["id"], "board_unavailable", "Board connection changed.")
+        return
+    if not coordinator.last_update_success:
+        connection.send_error(msg["id"], "refresh_failed", "Unable to refresh the board.")
+        return
+    connection.send_result(msg["id"], _snapshot(coordinator))
 
 
 @websocket_api.websocket_command(
