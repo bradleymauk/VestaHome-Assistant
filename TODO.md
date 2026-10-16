@@ -12,8 +12,20 @@ removal guide. The board-free path uses the existing real editor/card with a
 clearly labeled disconnected demo adapter, relative module paths and API-denying
 CSP; Compose stays in the demo. No production demo config entry, fake key or setup
 verification bypass. Production configuration still requires a successful board
-read. Local/hosted validation and a known committed preview build pending. No live
-HA access, installation, restart, key retrieval, upload or public release.
+read. Local pinned lint/format/source, 92 foundation tests and 16 frontend tests
+passed. Delivery c654913 passed hosted run
+[38951843203](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38951843203):
+all five jobs, 195 HA tests, 7 HTTP/lifecycle checks, 44 Chromium/Firefox cases and
+92 foundation/16 frontend tests on each Windows/Linux runner, zero failures or
+skipped required tests. Prepared known preview source
+`c65491380675e9010b6601145cc221f4ca807847`, integration version 0.0.1, at ignored
+`artifacts/private-preview/c65491380675/VestaHome-Assistant-private-preview.zip`.
+Archive SHA-256: `8b1f9e4b3af0394556afe3b0c3de416177da2a9d5e1961fbdc91d31da07427cd`.
+Independently verified all 40 payload files against its embedded manifest. This
+completes preparation/board-free-path confirmation, not live installation or
+native iPhone acceptance. No live HA access, installation, restart, key retrieval,
+upload or public release. Next requires the owner's target HA version/file-copy
+method and explicit approval to copy only the static demo; no API key needed.
 
 HA-003 WebKit admission preparation (2026-10-16): inspected the exact official
 revision 2370 ZIP without extraction/execution. Recorded hash/redirect/size,
