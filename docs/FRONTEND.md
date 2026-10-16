@@ -117,9 +117,9 @@ they do not start HA's HTTP component or load HA UI assets. Missing-file respons
 preparation uses only aiohttp's in-memory writer/transport doubles, not sockets.
 Hosted execution evidence belongs in TODO.md, not this description of coverage.
 Manual browser review covers typing, undo/redo, target changes, no optimistic
-Current update, disconnect gating and 360px responsive bounds. This is not yet
-an end-to-end disposable HA install, a complete screen-reader/a11y audit, native
-touch/IME evidence, HA theme/browser matrix or physical-board proof. HA-001 owns
+Current update, disconnect gating and 360px responsive bounds. That disconnected
+review alone is not an end-to-end disposable HA install, a complete screen-reader/
+a11y audit, native touch/IME evidence, HA theme/browser matrix or physical-board proof. HA-001 owns
 installation validation; remaining HA-003 input/a11y checks must precede release.
 
 Disposable HTTP validation uses the reviewed optional HA frontend-assets wheel
@@ -144,8 +144,8 @@ and explicitly configured dashboard resource/card round-trips. Setup must leave
 dashboard resources untouched until that explicit synthetic user action.
 It uses synthetic auth and fake board reads; execution evidence is in TODO.md.
 This does not execute JavaScript in a browser or prove touchscreen/a11y behavior.
-See HA_TEST_ENVIRONMENT.md for the independent loopback-only policy. Browser
-rendering remains a separate remaining check; stored card config alone does not
+See HA_TEST_ENVIRONMENT.md for the independent loopback-only policy. The separate
+browser gate above checks rendering; stored card config alone does not
 prove the custom element executes successfully.
 
 Sources verified 2026-10-16 (documentation only):

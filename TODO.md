@@ -10,8 +10,17 @@ shared graph edges and hash-pinned Chromium headless archive. Added a separate
 unprivileged loopback-only Linux network-namespace gate, ephemeral synthetic auth
 and browser contexts, shared actual-HA installation fixtures, and required browser
 cases for workspace typing/undo/fake Send/current separation at desktop/390px plus
-dashboard resource/custom-element/Compose navigation. Local/hosted validation
-pending; owner approved commit/push. No live HA/key/board or local browser/WSL install.
+dashboard resource/custom-element/Compose navigation. Delivery 6146559 passed
+hosted run [38906047109](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38906047109):
+all five jobs, 195 socket-free HA tests, 5 HTTP/upstream-regression tests and
+3 actual Chromium/HA browser cases; 81 foundation and 16 frontend tests on each
+Windows/Linux runner. No failed/skipped required tests. Local lint/format/source
+and frontend gates pass. Initial browser failures exposed missing core shell
+services, HA's synthetic pending-HTTP confirmation and a default-dashboard setup
+assumption; the fixture now loads real core commands, confirms its memory-backed
+HTTP trial and explicitly creates a named test dashboard. No production patches,
+forced clicks or JavaScript-error exemptions. Owner approved commit/push.
+No live HA/key/board or local browser/WSL install.
 Remaining: native mobile/IME, screen-reader/focus/theme/browser matrix (isolated
 browser/HA; owner participation for actual devices), pinned upstream heartbeat fix
 review before unmodified-baseline readiness, then separately authorized live HA
@@ -33,10 +42,9 @@ Owner approves commit/push. No Windows HA/WSL/browser installation or live
 HA/key/board access. Never retrieve locally stored HA keys.
 
 Prioritized next steps:
-1. Review browser/driver pins and add actual browser execution against disposable
-   HA: resource loading, custom elements, navigation and explicit send/current
-   separation (isolated Linux/browser only; no owner key or board).
-2. HA-003 mobile keyboard/IME, screen-reader, focus, themes and browser matrix
+1. HA-003 keyboard/focus, input/paste/composition and theme checks against the
+   disposable installed interface (isolated Linux/browser only; no owner key or board).
+2. HA-003 native mobile keyboard/IME, screen-reader and additional browser matrix
    (isolated browser/HA only; native mobile evidence may need owner participation).
 3. Re-review the pinned upstream closed-heartbeat defect below before deployment
    readiness; keep test cleanup distinct from a production fix (isolated Linux).

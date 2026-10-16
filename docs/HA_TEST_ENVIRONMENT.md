@@ -87,6 +87,13 @@ single installation fixture serves both HTTP and browser suites. The previously
 documented upstream closed-heartbeat disposal applies only to captured already-
 closed test connections after transport drain; no production dependency is patched.
 
+The shared fixture loads the real persistent_notification, labs and brands core
+components used by HA shell startup, rather than stubbing their WebSocket commands.
+It promotes only its synthetic memory-backed HTTP configuration trial before
+navigation, so HA's pending-configuration dialog does not obstruct normal clicks.
+The dashboard case explicitly creates a named storage dashboard and module resource
+through authenticated HA commands; it never edits a user's dashboard.
+
 Chromium's own sandbox is explicitly disabled for this disposable trusted-code
 CI harness; namespace plus origin routing are not a general filesystem/OS sandbox
 for malicious pages. No traces, HAR, saved profiles or real content are collected.
@@ -103,8 +110,8 @@ resolve package module paths and denied paths in memory; the actual get_panels
 command verifies administrator visibility. This is registration/handler evidence,
 not full HA frontend installation or browser transport evidence. The reviewed
 base runtime dependency graph does not include HA's frontend asset package. The
-supplementary HTTP gate below admits that separately reviewed wheel. A future
-browser runner still needs reviewed browser/driver pins and isolation, not an
+supplementary HTTP gate below admits that separately reviewed wheel. The separate
+browser runner above adds reviewed driver/browser pins and isolation, not an
 exception to the original runner's network guard. Never retrieve locally stored or
 encrypted HA keys; live work needs separate authorization and an owner-supplied
 key for that task.
