@@ -87,6 +87,13 @@ class VestaHomeView extends HTMLElement {
 }
 
 class VestaHomeWorkspace extends VestaHomeView {
+  disconnectedCallback() {
+    // A detached native capture may never receive compositionend. Keep the
+    // committed draft, but never retain a half-composed input session on return.
+    this.composing=false;
+    if (this.input) this.input.value='';
+    super.disconnectedCallback();
+  }
   build() {
     if (this.current) { this.updatePicker(); return; }
     this.setAttribute('workspace','');

@@ -64,6 +64,8 @@ it is not implicitly copied from private observed content.
 - Undo/redo retain at most 50 complete snapshots. New editing discards redo.
   Composition events defer native input consumption until committed; real IME
   and touchscreen-keyboard validation remain required before release.
+  Detaching the workspace cancels its uncommitted capture/composition state while
+  retaining the committed in-memory draft if that same component is reattached.
 - Keyboard-focused buttons, selectors and links use a shared visible HA-primary-
   colored outline. The board capture uses its containing preview outline, because
   the native text-capture control itself is visually transparent.

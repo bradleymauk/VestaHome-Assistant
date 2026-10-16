@@ -366,6 +366,25 @@ async def test_dom_paste_atomic_errors_and_composition_commit(installation, brow
         await expect(workspace.locator("#position")).to_contain_text("Row 1, column 2")
         await workspace.locator("[data-undo]").click()
         assert await cells.all_text_contents() == before
+        await capture.evaluate("""element => {
+            element.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}));
+            element.value='x';
+        }""")
+        # Navigation can detach the panel before compositionend ever arrives.
+        # Reattach the same node to verify cleanup, retained draft and admission.
+        await workspace.evaluate("""element => {
+            const parent=element.parentNode, next=element.nextSibling;
+            element.remove(); parent.insertBefore(element, next);
+        }""")
+        await expect(workspace.locator("[data-send]")).to_be_enabled()
+        assert await workspace.evaluate("element => element.composing") is False
+        await expect(capture).to_have_value("")
+        assert await cells.all_text_contents() == before
+        await workspace.locator("[data-type]").click()
+        page, _ = browser_page
+        await page.keyboard.type("q")
+        await expect(cells.nth(0)).to_have_text("Q")
+        await expect(cells.nth(1)).to_have_text("B")
         assert await workspace.locator("[data-current]").inner_text() == current
         publish.assert_not_awaited()
 
