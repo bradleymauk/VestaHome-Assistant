@@ -7,6 +7,7 @@ import aiohttp
 import pytest
 from aiohttp import web
 from homeassistant.components import http
+from homeassistant.components.http.config import async_get_and_load_store
 from homeassistant.components.onboarding.const import STEPS
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -71,6 +72,12 @@ async def installation(hass, hass_storage, hass_access_token, closed_auth_respon
     assert len(server.sockets) == 1
     host, port = server.sockets[0].getsockname()
     assert host == "127.0.0.1" and port > 0
+    # The fixture's explicit HTTP YAML becomes a pending trial in this HA
+    # release. Confirm only that synthetic, memory-backed config before UI tests;
+    # otherwise HA's own confirmation dialog correctly blocks every page.
+    store = await async_get_and_load_store(hass)
+    await store.async_promote_pending()
+    assert store.pending is None
     async with aiohttp.ClientSession(
         trust_env=False, timeout=aiohttp.ClientTimeout(total=8)
     ) as client:

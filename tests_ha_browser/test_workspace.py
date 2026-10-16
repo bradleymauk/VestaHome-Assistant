@@ -79,6 +79,13 @@ async def browser_page(installation, tmp_path, closed_auth_responses):
                 + json.dumps({"tokens": tokens, "writeEnabled": False})
                 + ";"
             )
+            await context.add_init_script("""
+                window.__syntheticRejections = [];
+                addEventListener('unhandledrejection', event => {
+                  const reason = event.reason;
+                  window.__syntheticRejections.push({code:reason?.code, message:reason?.message});
+                });
+            """)
             page = await context.new_page()
             page.set_default_timeout(15_000)
             page.on("pageerror", lambda error: failures.append(str(error)))
@@ -94,6 +101,11 @@ async def browser_page(installation, tmp_path, closed_auth_responses):
             with patch.object(web.WebSocketResponse, "prepare", track_response):
                 yield page, origin
         finally:
+            if "page" in locals() and not page.is_closed():
+                failures.extend(
+                    json.dumps(item)
+                    for item in await page.evaluate("window.__syntheticRejections || []")
+                )
             await context.close()
             await browser.close()
     assert not blocked, "Browser attempted a destination outside its disposable HA origin."
