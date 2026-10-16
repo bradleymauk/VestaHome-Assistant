@@ -5,6 +5,15 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 desktop control-row removal (2026-10-16): owner requested removing the
+entire auxiliary Row/Column/Type/Copy Preview/Undo/Redo row and visible position
+text to match Windows. Keyboard copy/paste/history remain; Home/End replace the
+endpoint selectors and position feedback stays screen-reader-only. Updated
+browser checks to use public keyboard actions and assert removed controls stay
+absent. Local/hosted verification pending. Owner also requested next items 1–3;
+scope confirmation is pending while this explicitly requested removal proceeds.
+No live HA, board or key access; hosted demo not yet updated by this pass.
+
 HA-003 alignment addition (2026-10-16): owner requested whole-Preview alignment now.
 Added the six themed icon buttons with occupied-bounds semantics traced to Windows'
 VestaboardMessageAlignment, including logical colors, preserved gaps, independent

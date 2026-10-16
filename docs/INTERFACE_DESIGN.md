@@ -67,6 +67,11 @@ Windows styling. Classic/default transition, step size/delay, transition preview
 and HA-owned scheduling remain separate work; do not imply they exist because
 transition graphics are present. Mobile control remains deferred.
 
+Owner removed the auxiliary editor row: no Row/Column selectors, Type in selected
+cell, Copy Preview or Undo/Redo buttons, and no visible position text. Board click
+and keyboard navigation/editing remain; Home/End select board endpoints. Preserve
+screen-reader position feedback without recreating the visible row elsewhere.
+
 ## Superseded review material
 
 The four views below are retained historical design evidence. Their text editor,

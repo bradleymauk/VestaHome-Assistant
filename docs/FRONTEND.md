@@ -48,9 +48,10 @@ means the last complete read and is retained/marked stale across read failure or
 connection loss. Send/acknowledgement never overwrites it. A preview begins blank;
 it is not implicitly copied from private observed content.
 
-- Tap a cell to select it and summon the native keyboard. A native text-capture
-  control overlays the board; there is no separate message editor. Row/Column
-  selectors provide full-size alternative targets and accessible cell navigation.
+- Click a cell to select it. A native text-capture control overlays the board;
+  there is no separate message editor or auxiliary Row/Column/Type/Copy Preview/
+  Undo/Redo control row. Arrow keys navigate; Home/End select the first/last bit.
+  Selected-cell descriptions remain screen-reader accessible, not visually shown.
 - Characters overwrite the selected cell and advance, wrapping at row edges. The
   end-of-board sentinel rejects additional typing rather than overwriting cell 132.
   Arrow keys navigate; Enter selects the next row and fails at the bottom edge.
@@ -74,7 +75,7 @@ it is not implicitly copied from private observed content.
   Page reload/navigation may discard drafts; durable/multi-target draft storage
   is not introduced by this slice.
 
-Copy Preview exports the draft; Copy Current exports an immutable snapshot of the
+The Preview copy shortcut exports the draft; Copy Current exports an immutable snapshot of the
 last observed content, including retained stale content, never a send result.
 Current copy is disabled when no observation exists. Plain text preserves all
 six 22-character rows; non-text/color tiles become spaces and cannot round-trip
@@ -92,7 +93,10 @@ Browser API reference: https://developer.mozilla.org/en-US/docs/Web/API/Clipboar
 With the Preview typing field focused, native Ctrl+C/Command+C exports the entire
 draft through the copy event's write-only data channel. Ctrl+V continues to paste
 at the caret atomically. This does not read the clipboard programmatically or add
-cut/range selection. The explicit Copy buttons retain their HTTP fallback.
+cut/range selection. Copy Current retains its HTTP fallback; Preview uses the
+same fallback if a native copy event lacks a writable data channel. Closing that
+fallback returns focus to the board. Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z retain history
+without visible Undo/Redo buttons.
 
 Desktop right-click selects the bit under the pointer and opens a color palette
 with the eight existing colors plus Blank. Shift+F10/the context-menu key opens
@@ -122,8 +126,8 @@ Current image is described by its read-health region; the editor is described by
 its selected cell/row/column. Unchanged status text nodes are retained so unrelated
 draft updates do not repeatedly announce the same connection/read outcome.
 If Refresh, Send or target selection disables its own focused control, focus moves
-to Reconnect. Disabling the last available Undo/Redo instead moves focus to Type
-in selected cell. Later replies never restore focus over a user's newer choice;
+to Reconnect. Editor history shortcuts keep focus on the board; no history-button
+focus recovery is required. Later replies never restore focus over a user's newer choice;
 connection loss while typing leaves the editor and unsent draft intact.
 
 The isolated browser suite includes accessible-name/status relationships, focused
@@ -279,7 +283,7 @@ owning TODO evidence, without tokens, private content or production profiles.
    Read/connection and delivery outcomes must be announced meaningfully without
    repeating unchanged statuses after unrelated typing. Recorded DOM attributes
    alone do not establish what was actually spoken.
-6. Navigate without a pointer: visible focus, row/column alternatives, picker
+6. Navigate without a pointer: visible focus, arrow/Home/End navigation, picker
    entry/exit and return to typing must work. Failed Refresh/Send and simulated
    connection loss retain the draft and must not leave focus on disabled controls.
 7. Exercise profile themes/modes on the actual device. Physical Black/White finish

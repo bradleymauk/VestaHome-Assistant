@@ -147,15 +147,10 @@ class VestaHomeWorkspace extends VestaHomeView {
       <section class="panel" aria-labelledby="current-heading"><div class="heading"><h2 id="current-heading">Current board</h2><span class="muted">Last observed · read-only</span></div><div class="board" data-current role="img" aria-describedby="read-health"></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span><button data-refresh>Refresh</button></div></section>
       <section class="panel"><div class="heading"><h2>Preview</h2><span class="accent">Editable · not sent</span></div>
       <div class="edit"><div class="board" data-draft aria-hidden="true"></div><textarea class="capture" data-input aria-label="Editable preview board. Tap a cell and type. Arrow keys move; Backspace and Delete erase." aria-describedby="position" spellcheck="false" autocapitalize="characters" autocomplete="off"></textarea></div>
-      <div class="tools"><label>Row<select data-row aria-label="Selected row"></select></label><label>Column<select data-column aria-label="Selected column"></select></label><button data-type>Type in selected cell</button><div class="history"><button data-undo>Undo</button><button data-redo>Redo</button></div></div>
-      <div id="position" class="muted" aria-live="polite"></div><div data-error class="error" role="alert"></div>
+      <div id="position" class="sr-only" aria-live="polite"></div><div data-error class="error" role="alert"></div>
       <div class="actions"><div data-transition-host></div><button data-send class="primary">Send board</button></div></section>
       <div class="notice muted" data-notice role="status" aria-atomic="true"></div></main>`;
     this.wireCommon();
-    this.copyPreview = document.createElement('button');
-    this.copyPreview.textContent='Copy Preview';
-    this.shadowRoot.querySelector('[data-type]').after(this.copyPreview);
-    this.copyPreview.onclick = event => this.copyBoard([...this.draft.cells],'Preview',event.currentTarget);
     this.buildTransitionPicker();
     this.buildAlignmentControls();
     this.shadowRoot.querySelector('[data-finish]').onchange = event => this.setAttribute('finish',event.target.value);
@@ -170,19 +165,13 @@ class VestaHomeWorkspace extends VestaHomeView {
     };
     this.shadowRoot.querySelector('[data-menu]').onclick = () => this.dispatchEvent(new CustomEvent('hass-toggle-menu',{bubbles:true,composed:true}));
     this.input = this.shadowRoot.querySelector('[data-input]');
-    this.shadowRoot.querySelector('[data-type]').onclick = () => this.input.focus();
     this.preview = this.shadowRoot.querySelector('[data-draft]');
     this.error = this.shadowRoot.querySelector('[data-error]');
     this.position = this.shadowRoot.querySelector('#position');
-    this.row = this.shadowRoot.querySelector('[data-row]');
-    this.column = this.shadowRoot.querySelector('[data-column]');
-    for (const [select,count] of [[this.row,ROWS],[this.column,COLUMNS]]) for(let i=0;i<count;i++) select.add(new Option(String(i+1),String(i)));
-    const selectCell = () => this.edit(()=>this.draft.select(Number(this.row.value)*COLUMNS+Number(this.column.value)));
-    this.row.onchange = selectCell; this.column.onchange = selectCell;
     this.input.onclick = event => this.selectCellAt(event);
     this.input.oncontextmenu = event => { event.preventDefault(); if(event.clientX||event.clientY) this.selectCellAt(event); this.openColors(event); };
     this.input.oncopy = event => {
-      if(!event.clipboardData) { event.preventDefault(); this.copyBoard([...this.draft.cells],'Preview',this.copyPreview); return; }
+      if(!event.clipboardData) { event.preventDefault(); this.copyBoard([...this.draft.cells],'Preview',this.input); return; }
       event.preventDefault();
       event.clipboardData.setData('text/plain',boardText([...this.draft.cells],this.capabilities.display));
       this.copyNotice.textContent='Preview copied as plain text. Non-text tiles become spaces.';
@@ -199,8 +188,6 @@ class VestaHomeWorkspace extends VestaHomeView {
       if (event.inputType==='historyUndo'||event.inputType==='historyRedo') { event.preventDefault(); this.edit(()=>this.draft.history(event.inputType==='historyRedo')); }
     };
     this.input.onkeydown = event => this.key(event);
-    this.undo = this.shadowRoot.querySelector('[data-undo]'); this.redo = this.shadowRoot.querySelector('[data-redo]');
-    this.undo.onclick = () => this.edit(()=>this.draft.history()); this.redo.onclick = () => this.edit(()=>this.draft.history(true));
     this.send = this.shadowRoot.querySelector('[data-send]');
     this.send.onclick = () => {
       if (!this.session.canSend) return;
@@ -319,7 +306,8 @@ class VestaHomeWorkspace extends VestaHomeView {
     if (event.isComposing || this.composing) return;
     if(event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')) { event.preventDefault(); this.openColors(); return; }
     const movement = {ArrowLeft:-1,ArrowRight:1,ArrowUp:-COLUMNS,ArrowDown:COLUMNS};
-    if (event.key in movement) { event.preventDefault(); this.edit(()=>this.draft.move(movement[event.key])); }
+    if (event.key==='Home'||event.key==='End') { event.preventDefault(); this.edit(()=>this.draft.select(event.key==='Home'?0:CELL_COUNT-1)); }
+    else if (event.key in movement) { event.preventDefault(); this.edit(()=>this.draft.move(movement[event.key])); }
     else if (event.key==='Backspace'||event.key==='Delete') { event.preventDefault(); this.edit(()=>this.draft.erase(event.key==='Backspace')); }
     else if (event.key==='Enter') { event.preventDefault(); this.edit(()=>this.draft.nextRow()); }
     else if ((event.ctrlKey||event.metaKey)&&['z','y'].includes(event.key.toLowerCase())) { event.preventDefault(); this.edit(()=>this.draft.history(event.shiftKey||event.key.toLowerCase()==='y')); }
@@ -329,9 +317,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     if (!this.preview || !this.draft) return;
     renderBoard(this.preview,this.draft.cells,this.capabilities.display,this.draft.caret);
     const caret=Math.min(CELL_COUNT-1,this.draft.caret);
-    this.row.value=String(Math.floor(caret/COLUMNS)); this.column.value=String(caret%COLUMNS);
     setText(this.position,`Row ${Math.floor(caret/COLUMNS)+1}, column ${caret%COLUMNS+1}: ${this.draft.cells[caret]}. ${this.draft.caret===CELL_COUNT?'End of board.':''}`);
-    this.setDisabled(this.undo,!this.draft.undoStack.length,'[data-type]'); this.setDisabled(this.redo,!this.draft.redoStack.length,'[data-type]');
     this.setDisabled(this.send,!this.session.canSend);
     this.setDisabled(this.picker,this.loading||this.session.busy);
   }

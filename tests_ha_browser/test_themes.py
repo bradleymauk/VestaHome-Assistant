@@ -108,7 +108,7 @@ async def test_ha_theme_selection_and_reset_preserve_draft_focus_and_finish(
     )
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
         await workspace.locator("[data-finish]").select_option(index=1)
-        await workspace.locator("[data-type]").click()
+        await workspace.locator("[data-input]").focus()
         await page.keyboard.type("draft")
         draft = await cells.all_text_contents()
         for name, tokens in ((THEME, PALETTES[mode]), (OTHER_THEME, ALTERNATE[mode])):
@@ -127,7 +127,7 @@ async def test_ha_theme_selection_and_reset_preserve_draft_focus_and_finish(
         await expect(capture).to_be_focused()
         await page.keyboard.type("x")
         await expect(cells.nth(5)).to_have_text("X")
-        await workspace.locator("[data-undo]").click()
+        await workspace.locator("[data-input]").press("Control+z")
         assert await cells.all_text_contents() == draft
         assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         publish.assert_not_awaited()
@@ -158,7 +158,7 @@ async def test_ha_selected_theme_reaches_dashboard_and_compose_workspace(
         await card.locator("[data-compose]").click()
         workspace = page.locator("vestahome-workspace")
         await expect(workspace.locator("[data-send]")).to_be_enabled()
-        await workspace.locator("[data-type]").click()
+        await workspace.locator("[data-input]").focus()
         await assert_workspace_theme(workspace, PALETTES[mode])
         await expect(workspace.locator("[data-draft]")).to_have_css(
             "background-color", "rgb(19, 21, 22)"
@@ -215,14 +215,14 @@ async def test_profile_theme_picker_mode_reload_and_reset(installation, browser_
         await page.goto(f"{origin}/vestahome?entry_id={entry_id}")
         workspace = page.locator("vestahome-workspace")
         await expect(workspace.locator("[data-send]")).to_be_enabled()
-        await workspace.locator("[data-type]").click()
+        await workspace.locator("[data-input]").focus()
         await assert_workspace_theme(workspace, PALETTES["dark"])
         await page.keyboard.type("draft")
         await expect(workspace.locator("[data-draft] .cell").first).to_have_text("D")
         await page.reload()
         workspace = page.locator("vestahome-workspace")
         await expect(workspace.locator("[data-send]")).to_be_enabled()
-        await workspace.locator("[data-type]").click()
+        await workspace.locator("[data-input]").focus()
         await assert_workspace_theme(workspace, PALETTES["dark"])
         # Navigation/reload deliberately discards component-local drafts; theme
         # persistence must not be mistaken for unapproved durable draft storage.
@@ -240,7 +240,7 @@ async def test_profile_theme_picker_mode_reload_and_reset(installation, browser_
         await page.goto(f"{origin}/vestahome?entry_id={entry_id}")
         workspace = page.locator("vestahome-workspace")
         await expect(workspace.locator("[data-send]")).to_be_enabled()
-        await workspace.locator("[data-type]").click()
+        await workspace.locator("[data-input]").focus()
         await assert_workspace_theme(workspace, ALTERNATE["light"])
         await expect(workspace.locator("[data-draft]")).to_have_css(
             "background-color", "rgb(19, 21, 22)"

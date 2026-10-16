@@ -188,13 +188,13 @@ async def test_real_workspace_typing_undo_send_keeps_observed_current(
         assert (await current.bounding_box())["y"] < (await preview.bounding_box())["y"]
         assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         observed = await current.inner_text()
-        await workspace.locator("[data-type]").click()
+        await workspace.locator("[data-input]").focus()
         await page.keyboard.insert_text("HI")
         await expect(preview.locator(".cell").nth(0)).to_have_text("H")
         await expect(preview.locator(".cell").nth(1)).to_have_text("I")
-        await workspace.locator("[data-undo]").click()
+        await workspace.locator("[data-input]").press("Control+z")
         await expect(preview.locator(".cell").nth(0)).to_have_text("")
-        await workspace.locator("[data-redo]").click()
+        await workspace.locator("[data-input]").press("Control+y")
         await expect(preview.locator(".cell").nth(0)).to_have_text("H")
         publish.assert_not_awaited()
         await workspace.locator("[data-send]").click()
@@ -277,9 +277,8 @@ async def open_workspace(installation, browser_page, width=1280):
 
 
 async def select_last_cell(workspace):
-    """Pinned driver serializes even value= as valueOrLabel; use exact indices."""
-    await workspace.locator("[data-row]").select_option(index=5)
-    await workspace.locator("[data-column]").select_option(index=21)
+    """Use the editor's public keyboard navigation, not removed selectors."""
+    await workspace.locator("[data-input]").press("End")
     await expect(workspace.locator("#position")).to_contain_text("Row 6, column 22")
 
 
@@ -297,7 +296,7 @@ async def test_accessible_status_and_focus_recovery(installation, browser_page, 
         await expect(status).to_have_attribute("aria-atomic", "true")
     capture = workspace.get_by_role("textbox", name="Editable preview board.", exact=False)
     await expect(capture).to_have_attribute("aria-describedby", "position")
-    await workspace.locator("[data-type]").click()
+    await workspace.locator("[data-input]").focus()
     page, _ = browser_page
     await page.keyboard.type("a")
     draft = await workspace.locator("[data-draft] .cell").all_text_contents()
@@ -310,7 +309,7 @@ async def test_accessible_status_and_focus_recovery(installation, browser_page, 
         await expect(notice).to_contain_text("Board refreshed")
     # Repeated unrelated status rendering must neither replace live-region text
     # nodes nor steal focus from the editor after completion.
-    await workspace.locator("[data-type]").click()
+    await workspace.locator("[data-input]").focus()
     assert await workspace.evaluate("""element => {
         const node=element.health.firstChild;
         element.update(); element.update();
@@ -342,7 +341,7 @@ async def test_custom_theme_text_action_and_focus_contrast(installation, browser
     }""")
     contrast = await measure_workspace_contrast(workspace)
     assert all(value >= 4.5 for value in contrast.values()), contrast
-    await workspace.locator("[data-type]").click()
+    await workspace.locator("[data-input]").focus()
     await expect(workspace.locator(".edit")).to_have_css("outline-color", "rgb(134, 200, 255)")
     await expect(workspace.locator(".panel").first).to_have_css(
         "background-color", "rgb(20, 32, 43)"
@@ -387,7 +386,7 @@ async def test_target_change_retains_draft_and_keyboard_owner(
         assert await hass.config_entries.async_setup(second.entry_id)
     try:
         workspace = await open_workspace(installation, browser_page, width)
-        await workspace.locator("[data-type]").click()
+        await workspace.locator("[data-input]").focus()
         page, _ = browser_page
         await page.keyboard.type("draft")
         draft = await workspace.locator("[data-draft] .cell").all_text_contents()
@@ -420,7 +419,22 @@ async def test_keyboard_navigation_history_focus_and_boundaries(installation, br
     capture = workspace.locator("[data-input]")
     cells = workspace.locator("[data-draft] .cell")
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
-        await workspace.locator("[data-type]").click()
+        await expect(workspace.locator(".tools")).to_have_count(0)
+        for selector in (
+            "[data-row]",
+            "[data-column]",
+            "[data-type]",
+            "[data-undo]",
+            "[data-redo]",
+        ):
+            await expect(workspace.locator(selector)).to_have_count(0)
+        await expect(
+            workspace.get_by_role("button", name="Copy Preview", exact=True)
+        ).to_have_count(0)
+        assert await workspace.locator("#position").evaluate(
+            "element => getComputedStyle(element).clipPath === 'inset(50%)'"
+        )
+        await workspace.locator("[data-input]").focus()
         await expect(capture).to_be_focused()
         await page.keyboard.press("ArrowLeft")
         await page.keyboard.type("ab")
@@ -441,19 +455,11 @@ async def test_keyboard_navigation_history_focus_and_boundaries(installation, br
         await expect(workspace.locator("#position")).to_contain_text("Row 1, column 1")
         # Native sequential navigation must escape the board, not trap focus.
         await page.keyboard.press("Tab")
-        await expect(
-            workspace.get_by_role("combobox", name="Selected row", exact=True)
-        ).to_be_focused()
-        await page.keyboard.press("Tab")
-        await expect(
-            workspace.get_by_role("combobox", name="Selected column", exact=True)
-        ).to_be_focused()
-        await page.keyboard.press("Tab")
-        await expect(workspace.locator("[data-type]")).to_be_focused()
-        await page.keyboard.press("Enter")
+        await expect(workspace.get_by_role("button", name="Align top", exact=True)).to_be_focused()
+        await page.keyboard.press("Shift+Tab")
         await expect(capture).to_be_focused()
         await select_last_cell(workspace)
-        await workspace.locator("[data-type]").click()
+        await workspace.locator("[data-input]").focus()
         await page.keyboard.press("Enter")
         await expect(workspace.get_by_role("alert")).to_have_text("No more rows.")
         await expect(workspace.locator("#position")).to_contain_text("Row 6, column 22")
@@ -492,10 +498,11 @@ async def test_desktop_copy_fallback_snapshot_focus_and_round_trip(installation,
     cells = workspace.locator("[data-draft] .cell")
     observed = await workspace.locator("[data-current]").inner_text()
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
-        await workspace.locator("[data-type]").click()
+        await workspace.locator("[data-input]").focus()
         await page.keyboard.insert_text("HELLO")
-        copy_preview = workspace.get_by_role("button", name="Copy Preview", exact=True)
-        await copy_preview.click()
+        # A synthetic copy without a data channel exercises the explicit fallback
+        # without reading or writing the CI machine's clipboard.
+        await capture.evaluate("element => element.oncopy({preventDefault(){}})")
         dialog = workspace.get_by_role("dialog", name="Copy Preview text", exact=True)
         await expect(dialog).to_be_visible()
         text = dialog.get_by_role("textbox", name="Board text", exact=True)
@@ -510,8 +517,8 @@ async def test_desktop_copy_fallback_snapshot_focus_and_round_trip(installation,
         await page.keyboard.press("Escape")
         await expect(dialog).not_to_be_visible()
         await expect(workspace.locator("[data-copy-text]")).to_have_value("")
-        await expect(copy_preview).to_be_focused()
-        await workspace.locator("[data-column]").select_option(index=0)
+        await expect(capture).to_be_focused()
+        await capture.press("Home")
         await dispatch_paste(capture, content)
         await expect(workspace.get_by_role("alert")).to_be_empty()
         await expect(cells.nth(0)).to_have_text("H")
@@ -534,7 +541,7 @@ async def test_desktop_color_context_copy_event_and_transition_picker(installati
     cells = workspace.locator("[data-draft] .cell")
     observed = await workspace.locator("[data-current]").inner_text()
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
-        await workspace.locator("[data-type]").click()
+        await workspace.locator("[data-input]").focus()
         await page.keyboard.insert_text("HELLO")
         copied = await capture.evaluate("""element=>{
             const event=new ClipboardEvent('copy',{clipboardData:new DataTransfer(),dataType:'text/plain',data:'',bubbles:true,cancelable:true});
@@ -542,7 +549,7 @@ async def test_desktop_color_context_copy_event_and_transition_picker(installati
             return {prevented:event.defaultPrevented,text:event.clipboardData.getData('text/plain')};
         }""")
         assert copied["prevented"] and copied["text"].startswith("HELLO")
-        await workspace.locator("[data-column]").select_option(index=0)
+        await capture.press("Home")
         await capture.focus()
         await page.keyboard.press("Shift+F10")
         palette = workspace.get_by_role("dialog", name="Bit color", exact=True)
@@ -576,7 +583,7 @@ async def test_desktop_color_context_copy_event_and_transition_picker(installati
         await expect(cells.nth(19)).to_have_attribute("data-color", "Blue")
         await workspace.get_by_role("button", name="Align bottom", exact=True).click()
         await expect(cells.nth(127)).to_have_text("H")
-        await workspace.locator("[data-undo]").click()
+        await workspace.locator("[data-input]").press("Control+z")
         await expect(cells.nth(17)).to_have_text("H")
         assert await workspace.locator("[data-current]").inner_text() == observed
         publish.assert_not_awaited()
@@ -589,7 +596,7 @@ async def test_dom_paste_atomic_errors_and_composition_commit(installation, brow
     cells = workspace.locator("[data-draft] .cell")
     current = await workspace.locator("[data-current]").inner_text()
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
-        await workspace.locator("[data-type]").click()
+        await workspace.locator("[data-input]").focus()
         await dispatch_paste(capture, "ab\r\ncd")
         await expect(cells.nth(0)).to_have_text("A")
         await expect(cells.nth(1)).to_have_text("B")
@@ -603,8 +610,7 @@ async def test_dom_paste_atomic_errors_and_composition_commit(installation, brow
         await dispatch_paste(capture, "EF")
         await expect(workspace.get_by_role("alert")).to_contain_text("Not enough cells")
         assert await cells.all_text_contents() == before
-        await workspace.locator("[data-row]").select_option(index=0)
-        await workspace.locator("[data-column]").select_option(index=0)
+        await capture.press("Home")
         # Use real DOM constructors so the driver's generic-event fallback cannot
         # silently discard CompositionEvent/InputEvent/KeyboardEvent properties.
         await capture.evaluate("""element => {
@@ -632,7 +638,7 @@ async def test_dom_paste_atomic_errors_and_composition_commit(installation, brow
         )""")
         await expect(cells.nth(1)).to_have_text("B")
         await expect(workspace.locator("#position")).to_contain_text("Row 1, column 2")
-        await workspace.locator("[data-undo]").click()
+        await workspace.locator("[data-input]").press("Control+z")
         assert await cells.all_text_contents() == before
         await capture.evaluate("""element => {
             element.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}));
@@ -648,7 +654,7 @@ async def test_dom_paste_atomic_errors_and_composition_commit(installation, brow
         assert await workspace.evaluate("element => element.composing") is False
         await expect(capture).to_have_value("")
         assert await cells.all_text_contents() == before
-        await workspace.locator("[data-type]").click()
+        await workspace.locator("[data-input]").focus()
         page, _ = browser_page
         await page.keyboard.type("q")
         await expect(cells.nth(0)).to_have_text("Q")
@@ -681,14 +687,14 @@ async def test_inherited_theme_tokens_and_physical_finish_are_independent(
     await expect(workspace.locator("[data-send]")).to_have_css(
         "background-color", "rgb(0, 100, 200)"
     )
-    await workspace.locator("[data-type]").click()
+    await workspace.locator("[data-input]").focus()
     await expect(workspace.locator(".edit")).to_have_css("outline-color", "rgb(0, 100, 200)")
     await expect(workspace.locator(".edit")).to_have_css("outline-style", "solid")
     await expect(workspace.locator(".edit")).to_have_css("outline-width", "2px")
     page, _ = browser_page
-    for selector in ("[data-row]", "[data-column]", "[data-type]"):
+    for name in ("Align top", "Align middle", "Align bottom"):
         await page.keyboard.press("Tab")
-        control = workspace.locator(selector)
+        control = workspace.get_by_role("button", name=name, exact=True)
         await expect(control).to_be_focused()
         await expect(control).to_have_css("outline-color", "rgb(0, 100, 200)")
         await expect(control).to_have_css("outline-style", "solid")
