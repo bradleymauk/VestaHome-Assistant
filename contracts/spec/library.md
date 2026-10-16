@@ -52,6 +52,18 @@ recoverable Deleted record. Rename rejects collisions. Recovery preserves the
 restored ID and allocates an unused bounded ` (restored N)` suffix when necessary,
 without overwriting the newer item or splitting a Unicode character.
 
+`test-vectors/library-recovery-v1.json` admits recovery-name allocation independently
+of storage and transport. Each name/expected value is an ordered array of
+`[text, repetitionCount]` parts, concatenated without separators. Each occupied
+entry uses the same notation. This keeps UTF-16 boundary cases countable without
+deriving expected names from implementation. Compare against active names across
+categories for the same device family, and select the first available positive
+suffix; gaps are reused. Shorten the base by Unicode scalar boundary, not by
+grapheme cluster; preserve complete scalars even when the result uses 79 rather
+than all 80 units. A free original name is trimmed but receives no suffix.
+Allocation must be rechecked atomically by the eventual persistent command owner.
+These cases do not establish durable transaction or catalog-replacement parity.
+
 The exact lifecycle/command schema, catalog replacement links and identity registry
 are still separate admission work. This naming subset does not adopt or extend
 the unfinished content-sync schemas. No Library operation may read/send a device,

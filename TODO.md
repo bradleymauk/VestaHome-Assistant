@@ -5,6 +5,22 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 / BACK-060 recovery continuation (2026-10-16): owner confirmed the deployed
+temporary Save/Library prototype works and requested continuation. Accepted the
+presentation checkpoint; this is not durable-store or installed-HA acceptance.
+Parent 6f1297c fixes the actual Windows recovery truncation and admits seven
+shared recovery cases, independently consumed through the Python domain and JS
+prototype restore paths. Cases cover complete supplementary characters, mixed
+UTF-16 boundaries, first unused suffix gaps, trimming, all-category case matching
+and non-expanding casing. Assert restored identity/category/content and untouched
+newer items, not just the resulting label. Local 104 foundation and 35 frontend
+tests and contract/source/text gates pass. Parent non-native Release analyzer
+build and actual-session focused test pass with zero build warnings/errors;
+broader hosted validation remains pending. No new demo files, HA API/key/device
+access, dependency, durable schema, catalog or sync adoption in this pass.
+Next: remaining category/record lifecycle and ordering admission, then a measured
+transactional adapter in isolated temporary stores; no live HA/board access needed.
+
 HA-003 Library approval/first foundation (2026-10-16): owner approved the design
 and authorized starting implementation. Parent 917250b admits only Library naming
 and the protected Saved identity; zero-warning Release analyzer build/four focused
@@ -31,16 +47,15 @@ and HTTP 200/source banner 8cf4ee0cf1e3. Package SHA-256:
 Recoverable originals: ignored artifacts/private-preview/backups/
 before-8cf4ee0-b1687cf5935e405bb9d4dc44b5783393. No HA API, key, integration,
 configuration, restart or board access; only the approved static files changed.
-Next gates: owner prototype review, remaining lifecycle/
-catalog vectors, then measured transactional storage/HA command admission. Search,
+Owner subsequently accepted the prototype as recorded above. Next gates: remaining
+lifecycle/catalog vectors, then measured transactional storage/HA command admission. Search,
 mobile, AI, sync and public distribution remain deferred.
 
-BACK-060 / HA-003 parity follow-up found during Library review: the current Windows
-recovery suffix truncates its base by UTF-16 index and may split a supplementary
-character at the suffix boundary. The shared target requires a valid Unicode
-boundary, already exercised in the new Python recovery tests. Add actual Windows
-recovery-path coverage/fix before claiming full recovery parity; this pass changes
-no Windows runtime Save/restore behavior. Parent TODO owns cross-product follow-up.
+BACK-060 / HA-003 Unicode parity follow-up is resolved by the continuation above:
+the Windows restore suffix no longer splits supplementary characters. Actual
+Windows, Python domain and JS prototype paths now consume the same recovery-name
+cases. This proves those naming cases, not complete transaction/catalog parity.
+Parent TODO owns cross-product follow-up and broader validation evidence.
 
 HA-003 Library design pass (2026-10-16): owner requested next-step item 2 only.
 Added docs/LIBRARY_DESIGN.md with Save/Load presentation, all-category/family name

@@ -28,6 +28,21 @@ test('synthetic adapter demonstrates cross-category collision, recoverable overw
   assert.equal(model.list().length,1);
 });
 
+test('shared recovery cases independently exercise the browser adapter restore path',()=>{
+  const vectors=JSON.parse(readFileSync(new URL('../contracts/spec/test-vectors/library-recovery-v1.json',import.meta.url),'utf8'));
+  const expand=parts=>parts.map(([text,count])=>text.repeat(count)).join('');
+  for(const item of vectors.cases){
+    const model=new ReviewLibrary(metadata),category=model.category('Original category');
+    const original=model.create(expand(item.name),category.id,blank()),deleted=model.delete(original.id,original.revision);
+    const occupied=item.occupied.map(parts=>model.create(expand(parts),model.savedId,blank()));
+    const restored=model.restore(original.id,deleted.revision);
+    assert.equal(restored.name,expand(item.expected),item.id);assert.equal(restored.id,original.id);
+    assert.equal(restored.categoryId,category.id);assert.deepEqual(restored.message,original.message);
+    assert.equal(model.names.normalize(restored.name),restored.name);
+    for(const prior of occupied)assert.deepEqual(model.get(prior.id,prior.revision),prior);
+  }
+});
+
 test('loading a complete logical Library item is defensive, undoable and rejects malformed input atomically',()=>{
   const draft=new Draft({a:'A'});draft.write('a');const before=draft.snapshot(),message=blank();message.bits[2][4]='Red';
   draft.load(message,new Set(metadata.logical_values));message.bits[2][4]='A';assert.equal(draft.cells[48],'Red');assert.equal(draft.caret,0);

@@ -26,6 +26,7 @@ PATHS = frozenset(
         "spec/library-naming-v1.json",
         "spec/library-identities-v1.json",
         "spec/test-vectors/library-naming-v1.json",
+        "spec/test-vectors/library-recovery-v1.json",
     }
 )
 VALUES = ROOT / "custom_components/vestahome/domain/values.py"

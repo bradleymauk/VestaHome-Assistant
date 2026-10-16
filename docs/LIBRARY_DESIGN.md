@@ -262,8 +262,9 @@ logs or diagnostics. The frontend never records optimistic success, retries an
 unknown commit as a new operation or replaces an active modal/draft from a late
 response. Preserve HA debug/browser-frame privacy caveats from ARCHITECTURE.md.
 
-The parent spec remains authoritative. contracts.lock.json currently contains
-message/composition/animation contracts, not Library/sync schema or identities.
+The parent spec remains authoritative. contracts.lock.json admits the Library
+naming/Unicode recovery cases and protected Saved identity alongside the existing
+message/composition/animation contracts, not a complete Library/sync schema.
 Before portable Library adapters/catalogs are implemented, review and freeze the
 small applicable shared contract/vector subset and import it through the existing
 authenticated process. Do not copy the entire unfinished sync protocol or bump
@@ -272,8 +273,9 @@ the baseline merely to make a proposed design look interoperable.
 Known gaps requiring that contract pass:
 
 1. Unicode naming and the protected Saved identity now have an admitted small
-   shared contract, frozen data and independent .NET/Python/JS consumers. Complete
-   recovery/lifecycle vectors and actual Windows recovery-path coverage remain.
+   shared contract, frozen data and independent .NET/Python/JS consumers. Shared
+   recovery-name cases now exercise actual Windows, Python domain and JS prototype
+   restore paths. Complete lifecycle/category/catalog parity remains separate.
 2. Remaining category/catalog identity adoption and category-restoration rules.
 3. Saved-versus-bundled name ownership and catalog-to-replacement association:
    the current candidate catalogOverlay payload lacks that explicit association.

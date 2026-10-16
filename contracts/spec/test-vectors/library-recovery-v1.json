@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "unused-trimmed-name",
+      "name": [["  Lantern  ", 1]],
+      "occupied": [],
+      "expected": [["Lantern", 1]]
+    },
+    {
+      "id": "case-insensitive-first-gap",
+      "name": [["Candle", 1]],
+      "occupied": [[["CANDLE", 1]], [["candle (RESTORED 1)", 1]], [["Candle (restored 3)", 1]]],
+      "expected": [["Candle (restored 2)", 1]]
+    },
+    {
+      "id": "maximum-ascii-name",
+      "name": [["A", 80]],
+      "occupied": [[["a", 80]]],
+      "expected": [["A", 67], [" (restored 1)", 1]]
+    },
+    {
+      "id": "supplementary-boundary-shortens-by-one-unit",
+      "name": [["😀", 40]],
+      "occupied": [[["😀", 40]]],
+      "expected": [["😀", 33], [" (restored 1)", 1]]
+    },
+    {
+      "id": "mixed-boundary-does-not-split-pair",
+      "name": [["A", 66], ["😀", 7]],
+      "occupied": [[["A", 66], ["😀", 7]]],
+      "expected": [["A", 66], [" (restored 1)", 1]]
+    },
+    {
+      "id": "complete-pair-fits-budget",
+      "name": [["A", 65], ["😀", 7], ["B", 1]],
+      "occupied": [[["A", 65], ["😀", 7], ["B", 1]]],
+      "expected": [["A", 65], ["😀", 1], [" (restored 1)", 1]]
+    },
+    {
+      "id": "no-multicharacter-folding",
+      "name": [["Straße", 1]],
+      "occupied": [[["STRASSE", 1]]],
+      "expected": [["Straße", 1]]
+    }
+  ]
+}

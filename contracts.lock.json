@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "repository": "https://github.com/bradleymauk/VestaHome.git",
-  "revision": "917250b7a822ce124faba48515c80341d3a1ec6b",
+  "revision": "6f1297cd81d9ce9a4d7b5f1902d4b6f2a5a6a043",
   "files": {
     "spec/animation.md": "ddbf4ecd797b15460cc37749f6c723f746a11c74051d89cad70074cce539a487",
     "spec/test-vectors/animation-v1.json": "96ceee3cde614cf8f3172d3ca2340cb747fbf2e5df2b2641c64a909082e2aa13",
@@ -14,9 +14,10 @@
     "spec/test-vectors/portable-message-invalid-v1.json": "3e83ba8c5aa374a2ac77db548080ac33adbefffc84c8f290ec8fbba9da2cd9d0",
     "spec/test-vectors/playground-v1.json": "5d18d67f565a4f6e30dc8b04a9d953eaba7d4281e96dfda40b350d53dc9e314a",
     "spec/test-vectors/composition-invalid-v1.json": "9f20593af002533ab32d2e46296f651a43570a37ed51eeeb0692a4b8053ab3ca",
-    "spec/library.md": "66a2c1af1f4f7c162398a75a5e0df2913c79590f8eb59318972100d077ad9251",
+    "spec/library.md": "a2b7079bf28f59861769b28a450a7fae92379db0df6d6d9f1be4bb18d1010d9d",
     "spec/library-naming-v1.json": "b3ce04672917f42d4bb8f27faef3260082fa28b127c19c782b376ee86b67851b",
     "spec/library-identities-v1.json": "0c5b7d8dbc72a6f843793133512e3cdb35dccc7132bc279638bd380c8ae960af",
-    "spec/test-vectors/library-naming-v1.json": "cf4dfd26bec1e8d57a7578f3dbe51f67039fd9f43003d240c1b83d4a8facdf51"
+    "spec/test-vectors/library-naming-v1.json": "cf4dfd26bec1e8d57a7578f3dbe51f67039fd9f43003d240c1b83d4a8facdf51",
+    "spec/test-vectors/library-recovery-v1.json": "3261cfbc9c48eb70d26a4c7a5384444209ff5ab5ae53d0be811265334ee3bf9b"
   }
 }
