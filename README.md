@@ -10,7 +10,9 @@ Read-verified reauthentication and connection editing are implemented. A diagnos
 Connection entity and read-only Refresh button now use the shared coordinator;
 visualization, composition and send controls are not yet implemented. An explicit
 logical-message send backend now validates/encodes and makes one bounded POST;
-it is not yet wired to an entity/action or coordinator operation owner.
+it is now owned by the coordinator's serialized read/send gate, cancellation and
+one-time delayed readback. Send is not yet exposed as an entity/action. Observed
+current content remains distinct from acknowledgement and preview.
 No real network, credentials or HA installation is needed for tests.
 Pure logical text formatting now consumes all pinned shared text vectors,
 including typed errors, replacement warnings and UTF-16 offsets. Local VBML and

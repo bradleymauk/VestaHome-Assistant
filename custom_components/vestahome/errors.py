@@ -36,3 +36,9 @@ class DeliveryUncertain(LocalApiError):
     """A POST was attempted but its acknowledgement could not be admitted."""
 
     code = "delivery_uncertain"
+
+
+class OperationBusy(LocalApiError):
+    """A send is already admitted; no second POST is queued."""
+
+    code = "operation_busy"

@@ -340,18 +340,54 @@ transport exception text from ordinary tracebacks.
 `async_publish_message` validates/encodes before allocating a private HA session.
 Read/send reuse the same session-policy owner: IPv4 shared connector, no ambient
 proxies/cookies/default credentials, finally detach without closing HA's connector.
-No new dependency or contract snapshot is introduced. These functions are not
-connected to coordinator state, entities/services, schedules or preview. HA-003
-must add serialized operation admission, unload/cancellation/stale-result guards,
-explicit acknowledgement versus observed-current state, and separate readback
-policy before exposing Send. This slice adds no optimistic current-board update
-or publication claim.
+No new dependency or contract snapshot is introduced. The coordinator operation
+owner now admits sends and readback as described below. These functions are not
+exposed through entities/services, schedules or preview. There is no optimistic
+current-board update or physical publication claim.
 
 Official endpoints/authentication rechecked 2026-10-15 (documentation reads only):
 
 - https://docs.vestaboard.com/docs/local-api/endpoints/
 - https://docs.vestaboard.com/docs/local-api/authentication/
 - https://developers.home-assistant.io/docs/integration_fetching_data/
+
+## HA-002/003 coordinated read, send and verification
+
+BoardCoordinator owns a shared per-entry operation lock for all reads and sends.
+Send preflight runs before disturbing existing work. One send is admitted at a
+time; concurrent sends receive `operation_busy`, not an unbounded queue or another
+POST. Admitted send increments the operation generation, cancels an obsolete read
+and waits for that read's resource release before dispatch. Reads queued before
+that generation cannot return data. Reads admitted during a POST wait for it;
+all actual GET/POST operations remain serialized. Failed/uncertain sends are not
+retried or converted to optimistic current-board data.
+
+Payload-free in-memory PublishStatus and ReadbackStatus separately describe the
+send attempt and verification. Successful POST means acknowledged; `data` remains
+the last observed complete board. One verification GET is scheduled after the
+central 15-second settle delay, independently of periodic polling preferences.
+This is conservative application policy matching Windows, not measured hardware
+timing. Readback may match, differ or fail; differing observed content becomes
+current without resending or claiming the board was overwritten. A failed read
+retains last-good content with unavailable read health. No new HA state attributes
+or Recorder content are exposed by these internal outcomes.
+
+New explicit refresh or send supersedes pending verification. Polls remain ordinary
+observations, not preview state. Late results are fenced by generation, closure
+and cancellation checks even if injected network work suppresses cancellation.
+Cancellation while awaiting admission has a distinct before-dispatch outcome;
+cancellation after attempting POST retains delivery uncertainty and propagates.
+Shutdown closes admission and invalidates generations before cancelling/draining
+all owned network and verification tasks. An old config entry cannot update its
+replacement after reload. Invalid replacement input does not cancel good work.
+
+Verification runs once, with no resend or readback retry loop. Internal background
+errors produce payload-free diagnostics and failed verification, not unobserved
+task exceptions. Background task ownership is explicit; no application log file,
+real system test or new dependency is introduced. The coordinator's HA private
+timer/listener hooks remain pinned to the reviewed 2026.10.1 source; interval
+rescheduling is suppressed during sends and restored only for actual listeners.
+Read/send actions, visualizer and composer remain HA-003 follow-up work.
 
 ## HA-002 validated connection editing and reauthentication
 

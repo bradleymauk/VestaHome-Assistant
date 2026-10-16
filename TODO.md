@@ -5,6 +5,18 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-002/003 coordinated-operation slice (2026-10-15): one per-entry gate now owns
+GET/POST admission, rejects concurrent sends and cancels/fences obsolete reads.
+Send acknowledgement remains separate from observed current data. One 15-second
+delayed verification read works with polling disabled and records match/difference/
+failure without resending. Manual refresh/new send/shutdown supersedes verification;
+closure drains owned reads, sends and verification. Typed internal outcomes hold
+no message/key/origin. Event-gated tests cover late cancellation-suppressing reads/
+POSTs, serialization, readback, preflight preservation and cleanup. Local gate
+passes 68 foundation tests; actual new isolated HA execution is pending. Owner
+approved commit/push and CI verification. No real HA/board/key/production-data
+access, dependency/shared-contract change, new Send service or Windows edit.
+
 HA-002 bounded-send slice (2026-10-15): explicit logical-message encoder and one-
 attempt POST backend implemented, including six strategies and strict preflight
 validation. Unsupported Flagship glyphs fail before HTTP/session allocation.
@@ -324,10 +336,9 @@ normalized to LF without changing hash-pinned contract bytes.
 
 ## Next slices, in order
 
-1. HA-003 / HA-002: serialize send/read operations with unload/cancellation/stale-
-   result guards, acknowledge versus observed-current state and readback policy;
-   then expose send actions and visualizer/composer controls. The bounded-send
-   backend is the current pass above, not a user-ready Send feature. Connect
+1. HA-003 / HA-002: expose validated send actions, then visualizer/composer controls.
+   Coordinated read/send/readback verification is the current pass above, not yet
+   a user-ready Send feature. Connect
    preview lifecycle with explicit ownership; current device state stays distinct.
    Keep all three CI jobs and fake-only isolation. SPEC-006 corpus
    expansion follows discovered edge cases, never a claim of exhaustive parity.
