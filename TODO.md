@@ -21,8 +21,17 @@ dialog places Date and time/Repeat on one 2:1 row, with Repeat on the right and
 Board full width above; very narrow viewports stack the inputs without overflow.
 Added isolated browser geometry assertions for the shared row. Local validation
 passes: 228 foundation and 63 frontend tests, lint/format, pinned-label integrity
-and diff checks. The expanded browser geometry assertions have not yet run in CI;
-the hosted demo remains on verified source 5f4c9b29b45a until an approved update.
+and diff checks. The expanded browser geometry assertions have not yet run in CI.
+Owner requested uploading the preview for testing: built committed source
+4bacf926943c0b682262a7904f8e8df8e231ca51 and replaced only the eleven static demo
+files, after a verified local backup under
+artifacts/private-preview/backups/before-4bacf92-96172a8c30a64f179b885f02f997272b.
+All deployed files and unauthenticated static HTTP responses match the package
+SHA-256 manifest; archive SHA-256 is
+ff23e2a427bb34cbbedd3ba93308dbe805f4c7153c5a8baa4b274bc43d87a9b6.
+Review URL identity: 4bacf926943c. This is a locally tested static UI review,
+not completed hosted browser verification or an installed integration/Library.
+No HA API/key/configuration, restart, database or physical board access occurred.
 
 HA-003 virtual Current animation and command-row refinement (2026-10-17):
 added a separate visual Current owner reusing the shared logical timeline and
