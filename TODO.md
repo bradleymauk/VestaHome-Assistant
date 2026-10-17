@@ -5,6 +5,24 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 bounded retry receipts and paging pass (2026-10-16): private schema three
+adds request-bound reserved operation tokens, atomic original-result metadata and
+a latest-256 reservation window. Expired tokens reject rather than silently replay;
+retries return original IDs/revisions/generation even after subsequent item changes
+or purge. No raw names/boards in receipts. Bounded generation/scope/collection-fenced
+keyset pages return metadata only; maximum 64 entries, no OFFSET/list-all. Explicit
+request/result/reorder budgets are documented in LIBRARY_DESIGN.md as provisional
+engineering bounds, not collection capacity or a frozen HA/sync protocol.
+Fifteen new disposable-store tests include actual post-COMMIT lost acknowledgement,
+same-token concurrency, rollback/pending, all command outcomes, eviction/expiry,
+reopen/backup, malformed requests/cursors and equal-rank ties. The new event-loop
+guard test uses a fake running-loop indicator because a real Windows loop opens
+an internal socket forbidden by the unchanged offline gate. Local pinned gates
+pass 168 foundation and 39 frontend tests, no failures/skips. Hosted verification
+pending this implementation commit. No HA, keys, board or preview deployment.
+Next: semantic startup validation and async admission/cancellation/drain, then
+scale/crash/resource measurements before authenticated command/UI wiring.
+
 HA-003 durable user-record mutation pass (2026-10-16): continued the approved
 private SQLite candidate, without installing it. Schema two implements separate
 user records, frozen BLOB namespace keys/unique active indexes, stable category

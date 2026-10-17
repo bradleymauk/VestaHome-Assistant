@@ -43,11 +43,15 @@ imports no SQL, filesystem or HA API. The memory implementation remains an
 independent behavior reference. Shared recovery-name allocation now accepts either
 an in-memory namespace or indexed probes, with identical Unicode/casing rules.
 
-The candidate has no list-all API, receipt, async owner, default production path
-or runtime registration. Bounded generation-fenced pages, lost-acknowledgement
-reconciliation, semantic startup admission, cancellation/drain and measured
-resource budgets remain gates before HA command/UI wiring. Generic storage failure
-is not proof of rollback after an unknown commit; do not blindly replay a command.
+The candidate has no list-all API, async owner, default production path or runtime
+registration. `library_receipts.py` owns explicitly reserved, request-bound retry
+tokens and bounded original-result metadata committed with mutations;
+`library_pages.py` owns payload-free generation-fenced keyset pages. Future runtime
+mutation admission must use prepare/execute/reconcile, not the direct mutation
+primitives retained for domain/adapter tests. Semantic startup admission,
+cancellation/drain and measured resource budgets remain gates before HA command/UI
+wiring. Generic storage failure is not proof of rollback after an unknown commit;
+reconcile the original token and never silently replace an expired token.
 
 `domain/library_names.py` consumes generated frozen ordinal/trim/UTF-16 rules
 from the authenticated shared subset; `domain/library.py` owns immutable records

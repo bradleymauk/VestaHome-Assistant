@@ -3,7 +3,7 @@
 from .domain._library_names import SAVED_CATEGORY_ID
 from .domain.library_names import comparison_key
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 def create_schema(connection, identity):
@@ -12,7 +12,11 @@ def create_schema(connection, identity):
         "CREATE TABLE collection (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
         "collection_id TEXT NOT NULL, generation INTEGER NOT NULL CHECK(generation>=0), "
         "next_order INTEGER NOT NULL CHECK(next_order>=0), "
-        "category_count INTEGER NOT NULL CHECK(category_count>=1)) STRICT",
+        "category_count INTEGER NOT NULL CHECK(category_count>=1), "
+        "operation_sequence INTEGER NOT NULL CHECK(operation_sequence>=0)) STRICT",
+        "CREATE TABLE receipts (sequence INTEGER PRIMARY KEY, nonce TEXT NOT NULL, "
+        "fingerprint BLOB NOT NULL CHECK(length(fingerprint)=32), result TEXT "
+        "CHECK(result IS NULL OR length(CAST(result AS BLOB))<=2048)) STRICT",
         "CREATE TABLE categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key BLOB NOT NULL, "
         "revision INTEGER NOT NULL CHECK(revision>0), position INTEGER NOT NULL CHECK(position>=0), "
         "active INTEGER NOT NULL CHECK(active IN (0,1))) STRICT",
@@ -33,7 +37,7 @@ def create_schema(connection, identity):
     )
     for statement in statements:
         connection.execute(statement)
-    connection.execute("INSERT INTO collection VALUES (1, ?, 0, 0, 1)", (identity,))
+    connection.execute("INSERT INTO collection VALUES (1, ?, 0, 0, 1, 0)", (identity,))
     connection.execute(
         "INSERT INTO categories VALUES (?, 'Saved', ?, 1, 0, 1)",
         (SAVED_CATEGORY_ID, comparison_key("Saved").encode("utf-8")),

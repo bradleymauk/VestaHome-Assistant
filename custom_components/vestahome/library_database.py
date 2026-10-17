@@ -65,8 +65,8 @@ class LibraryDatabase:
     """Explicit temporary-store candidate, with no default production path.
 
     Missing/empty/foreign/corrupt stores never become a successful empty Library.
-    Schema two adds the isolated user-record candidate. Receipts, paging,
-    migration and HA ownership are still admission gates, not installed behavior.
+    Schema three adds bounded retry receipts to the isolated user-record candidate.
+    Migration and HA ownership remain admission gates, not installed behavior.
     """
 
     def __init__(self, path):

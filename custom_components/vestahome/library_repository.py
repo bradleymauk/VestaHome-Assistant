@@ -1,8 +1,7 @@
 """Synchronous record-level SQLite candidate; no installed HA command or UI.
 
-No receipts or implicit retries exist yet: a returned result follows COMMIT;
-an unknown/lost acknowledgement must not be blindly retried as a new operation.
-Async admission/drain, receipts and bounded list pages precede runtime wiring.
+Reserved operation tokens reconcile lost replies without repeating committed work.
+Async admission/drain and startup/scale gates still precede runtime wiring.
 """
 
 import sqlite3
@@ -10,6 +9,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from . import library_pages, library_receipts
 from .domain.library import _identity
 from .domain.library_mutations import LibraryMutations
 from .library_database import LibraryDatabase, LibraryStorageError, _off_loop
@@ -39,6 +39,7 @@ class SqliteLibrary:
                     if write:
                         self._before_commit(connection)
                         connection.execute("COMMIT")
+                        self._after_commit()
                     return result
                 except BaseException:
                     if connection.in_transaction:
@@ -50,10 +51,59 @@ class SqliteLibrary:
     def _before_commit(self, _connection):
         """Private fault-injection seam; no production callback or side effect."""
 
+    def _after_commit(self):
+        """Private lost-acknowledgement test seam, after the transaction is durable."""
+
     def _write(self, operation):
         return self._transaction(
             lambda records: operation(LibraryMutations(records, new_id=self.new_id, now=self.now)),
             write=True,
+        )
+
+    def prepare(self, command, *args, **kwargs):
+        """Reserve a bounded retry token before submitting an explicit new action."""
+        _off_loop()
+        _, fingerprint = library_receipts.request(command, args, kwargs)
+        return self._transaction(
+            lambda records: library_receipts.reserve(records, fingerprint), write=True
+        )
+
+    def execute(self, token, command, *args, **kwargs):
+        """Commit once or return original metadata; never replay an expired token."""
+        _off_loop()
+        arguments, fingerprint = library_receipts.request(command, args, kwargs)
+        return self._transaction(
+            lambda records: library_receipts.execute(
+                records, token, command, arguments, fingerprint, new_id=self.new_id, now=self.now
+            ),
+            write=True,
+        )
+
+    def reconcile(self, token):
+        """Return original committed metadata, or None for a still-pending token."""
+
+        def read(records):
+            _, payload = library_receipts.lookup(records, token)
+            return library_receipts.decode_result(payload) if payload is not None else None
+
+        return self._transaction(read, write=False)
+
+    def page_items(self, *, category_id=None, trashed=False, limit=32, cursor=None):
+        """Read a stable bounded metadata page, rejecting changed generations."""
+        return self._transaction(
+            lambda records: library_pages.page(
+                records, category_id=category_id, trashed=trashed, limit=limit, cursor=cursor
+            ),
+            write=False,
+        )
+
+    def page_categories(self, *, limit=32, cursor=None):
+        """Page active categories in persisted order, with protected Saved last."""
+        return self._transaction(
+            lambda records: library_pages.page(
+                records, categories=True, limit=limit, cursor=cursor
+            ),
+            write=False,
         )
 
     @property

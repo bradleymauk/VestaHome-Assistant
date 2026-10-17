@@ -1,0 +1,115 @@
+"""Generation-fenced keyset pages of bounded metadata, never board payloads."""
+
+from dataclasses import dataclass
+
+from .domain.library import LibraryError, _identity
+from .domain.library_names import comparison_key, normalize_name
+from .library_database import LibraryStorageError
+
+PAGE_SIZE = 64
+# Reject oversized corrupt metadata before returning it to Python. At most 65
+# rows have bounded names/keys and UUIDs; board payloads are never selected.
+METADATA_COLUMNS = (
+    "CASE WHEN length(id)=36 THEN id END, "
+    "CASE WHEN length(CAST(name AS BLOB))<=320 THEN name END, revision, "
+)
+NAME_KEY_COLUMN = "CASE WHEN length(name_key)<=640 THEN name_key END"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PageCursor:
+    """Opaque adapter-local continuation bound to one collection/query generation."""
+
+    collection_id: str
+    generation: int
+    scope: tuple
+    position: int
+    identity: str
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class LibrarySummary:
+    """Minimal display metadata; retrieve the board separately by identity."""
+
+    id: str
+    name: str
+    revision: int
+    category_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class LibraryPage:
+    """At most 64 summaries (bounded names/UUIDs); no all-records interface."""
+
+    generation: int
+    entries: tuple[LibrarySummary, ...]
+    next_cursor: PageCursor | None
+
+
+def page(records, *, categories=False, category_id=None, trashed=False, limit=32, cursor=None):
+    if type(limit) is not int or not 1 <= limit <= PAGE_SIZE or type(trashed) is not bool:
+        raise LibraryError("invalid_page")
+    if category_id is not None:
+        category_id = _identity(category_id)
+        records.category_state(category_id)
+    scope = ("categories" if categories else "items", category_id, trashed)
+    collection = records.connection.execute(
+        "SELECT collection_id FROM collection WHERE singleton=1"
+    ).fetchone()[0]
+    if cursor is not None:
+        if (
+            type(cursor) is not PageCursor
+            or cursor.collection_id != collection
+            or cursor.scope != scope
+            or type(cursor.generation) is not int
+            or type(cursor.position) is not int
+            or cursor.position < (0 if categories else 1)
+            or cursor.position > 2**63 - 1
+        ):
+            raise LibraryError("invalid_page_cursor")
+        _identity(cursor.identity)
+        if cursor.generation != records.generation:
+            raise LibraryError("stale_page")
+    if categories:
+        sql = f"SELECT {METADATA_COLUMNS}NULL,position,{NAME_KEY_COLUMN} FROM categories WHERE active=1"
+        parameters = []
+        if cursor is not None:
+            sql += " AND position>=? AND (position>? OR (position=? AND id>?))"
+            parameters.extend((cursor.position, cursor.position, cursor.position, cursor.identity))
+        sql += " ORDER BY position,id LIMIT ?"
+    else:
+        sql = f"SELECT {METADATA_COLUMNS}CASE WHEN length(category_id)=36 THEN category_id END,rank,{NAME_KEY_COLUMN} FROM items WHERE trashed=?"
+        parameters = [int(trashed)]
+        if category_id is not None:
+            sql += " AND category_id=?"
+            parameters.append(category_id)
+        if cursor is not None:
+            sql += " AND rank<=? AND (rank<? OR (rank=? AND id>?))"
+            parameters.extend((cursor.position, cursor.position, cursor.position, cursor.identity))
+        sql += " ORDER BY rank DESC,id LIMIT ?"
+    parameters.append(limit + 1)
+    rows = records.connection.execute(sql, parameters).fetchall()
+    entries = []
+    try:
+        for identity, name, revision, category, position, key in rows[:limit]:
+            if not categories and category is None:
+                raise ValueError()
+            if normalize_name(name) != name or key != comparison_key(name).encode("utf-8"):
+                raise ValueError()
+            if type(revision) is not int or revision < 1 or position < (0 if categories else 1):
+                raise ValueError()
+            entries.append(
+                LibrarySummary(
+                    _identity(identity),
+                    name,
+                    revision,
+                    _identity(category) if category is not None else None,
+                )
+            )
+    except ValueError, TypeError:
+        raise LibraryStorageError("invalid_library_store") from None
+    continuation = None
+    if len(rows) > limit:
+        last = rows[limit - 1]
+        continuation = PageCursor(collection, records.generation, scope, last[4], last[0])
+    return LibraryPage(records.generation, tuple(entries), continuation)

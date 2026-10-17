@@ -202,7 +202,7 @@ and recreates missing category identities atomically. Category removal returns a
 affected count, not an unbounded collection of private boards. Reorder requests
 are exact identity permutations fenced by generation; no-ops preserve all state.
 
-Private schema two stores metadata, category/recovery state, one logical payload
+Private schema three stores metadata, category/recovery state, one logical payload
 per item and minimal purged-ID markers as separate records. Derived name keys are
 UTF-8 bytes of the frozen comparison key (BLOB), not SQLite NOCASE. Partial unique
 indexes protect active category names/positions and active device-family item
@@ -218,22 +218,54 @@ stored names/keys, logical payloads, timestamps and identity references; indexed
 name probes allocate recovery suffixes without materializing the namespace.
 Explicit integrity inspection/backup performs structural checks; command headers
 avoid repeating a full quick-check on every point operation. Startup semantic
-admission and bounded pages remain runtime gates. Restored-name probe count is
+admission remains a runtime gate. Restored-name probe count is
 bounded by the current namespace cardinality, not a product content cap.
 
 Schema one was an undeployed temporary ownership prototype. It is now rejected
-unchanged as unsupported, not auto-migrated, reset or imported. Schema two is also
-private test evidence, not a deployed compatibility or synchronization contract.
+unchanged as unsupported, not auto-migrated, reset or imported. Schemas two/three
+are also private test evidence, not deployed compatibility or sync contracts.
 No schema change to an installed store is authorized; eventual migration still
 requires its own verified coherent backup/admission and interruption tests.
 
-Receipts/lost-acknowledgement reconciliation, bounded pages, async admission/
-cancellation/shutdown ownership and 1k/10k/50k measurement still precede HA command/
-UI wiring. The candidate does not automatically retry. A returned result follows
-COMMIT; a generic unavailable error must not be interpreted as proof that a lost
-acknowledgement did not commit. Current rollback tests inject known failures before
-commit, including between grouped writes. They do not prove power-loss behavior
-or admit a production write queue. No new database is installed on the HA Green.
+The receipt/page candidate now implements the following local engineering limits,
+not a public wire protocol, sync schema or Saved/Deleted capacity limit:
+
+- Explicit prepare reserves a collection UUID + monotonic sequence + random nonce,
+  bound to SHA-256 of the bounded canonical command/arguments. Argument spelling
+  is preserved; equivalent positional/keyword calls share a fingerprint, but a
+  changed name/message/revision is a different request. No raw request is stored.
+- Execute commits the mutation and original outcome metadata in one transaction.
+  Repeated execute/reconcile returns original generation, up to two ID/revision
+  references and an optional affected count, not newer records or board payloads.
+  Known rolled-back/validation failures leave the reservation pending, not a
+  committed success. An explicit retry may later pass changed external conditions;
+  it may not change the request. Preparing a new token is a separate new action.
+- Retain the latest 256 reservations, including pending tokens. The persistent
+  sequence fences evicted tokens: operation_expired never executes old work again.
+  The window is count-based, not time-based. Lost prepare replies can consume slots
+  but cannot mutate content. No automatic retry, clock expiry or background trim.
+  Receipt results have a 2048-byte database guard. Requests are limited to 64 KiB;
+  reorder inputs to 512 IDs. The latter is a provisional per-command admission
+  bound, not permission to truncate exact reorder or cap a collection. Measure and
+  revisit it before wiring large-collection ordering; no chunked protocol chosen.
+- Item pages use rank descending/UUID ascending keysets; category pages use stored
+  position/UUID ascending with Saved last. Default 32, maximum 64 summaries, one
+  lookahead row, no OFFSET or list-all. SQL bounds returned metadata fields and
+  excludes logical payloads. Get-by-ID remains the separate complete-board read.
+  Cursors bind collection, content generation and query scope (category/lifecycle).
+  Intervening mutation rejects stale continuation; reservations alone do not change
+  content generation. Cursors/results are immutable and redact repr.
+
+Async admission/cancellation/shutdown ownership, semantic startup admission and
+1k/10k/50k measurements still precede HA command/UI wiring. A returned result follows
+COMMIT; a generic unavailable error is not proof of rollback. Tests now simulate
+a lost reply after actual COMMIT and reconcile through reopen, plus concurrent
+same-token calls, precommit rollback, expiry, payload-free pages and backup.
+They do not prove physical power-loss behavior or admit a production write queue.
+No new database is installed on the HA Green. Transaction/snapshot and keyset
+reasoning follows primary SQLite documentation:
+[transactions](https://www.sqlite.org/lang_transaction.html),
+[scrolling queries](https://www.sqlite.org/rowvalue.html#scrolling_window_queries).
 
 Recommend a dedicated integration-owned SQLite file using Python's standard
 sqlite3 adapter, behind an async Library service and UI/network-independent domain
