@@ -37,6 +37,11 @@ selection is graphic/name only; option descriptions remain available when open.
 Virtual failure/retry wording refers to local Current, and successful explicit
 Refresh clears the stale failure outcome without replaying publication. Updated
 the demo schedule-count assertion to its icon's accessible name, not removed text.
+Initial source 569fc2c passed all foundation/frontend/storage/HA/HTTP checks;
+browser checks exposed old tab-order/text expectations after the command move
+and a new test's tuple-fixture unpacking error (50 browser cases passed). Corrected
+the tests to assert the new Clear-first keyboard sequence and icon accessible
+name, retaining focus/theme and publication checks without changing timeouts.
 Next: exact-source CI, owner visual review, then authenticated permanent Library
 commands/UI. Mobile, AI, search and distribution remain deferred.
 

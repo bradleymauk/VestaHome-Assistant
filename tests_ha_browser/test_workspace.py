@@ -620,7 +620,11 @@ async def test_keyboard_navigation_history_focus_and_boundaries(installation, br
         await expect(workspace.locator("#position")).to_contain_text("Row 1, column 1")
         # Native sequential navigation must escape the board, not trap focus.
         await page.keyboard.press("Tab")
+        await expect(workspace.locator("[data-clear]")).to_be_focused()
+        await page.keyboard.press("Tab")
         await expect(workspace.get_by_role("button", name="Align top", exact=True)).to_be_focused()
+        await page.keyboard.press("Shift+Tab")
+        await expect(workspace.locator("[data-clear]")).to_be_focused()
         await page.keyboard.press("Shift+Tab")
         await expect(capture).to_be_focused()
         await select_last_cell(workspace)
@@ -1008,7 +1012,7 @@ async def test_inherited_theme_tokens_and_physical_finish_are_independent(
     await expect(workspace.locator(".edit")).to_have_css("outline-style", "solid")
     await expect(workspace.locator(".edit")).to_have_css("outline-width", "2px")
     page, _ = browser_page
-    for name in ("Align top", "Align middle", "Align bottom"):
+    for name in ("Clear", "Align top", "Align middle", "Align bottom"):
         await page.keyboard.press("Tab")
         control = workspace.get_by_role("button", name=name, exact=True)
         await expect(control).to_be_focused()

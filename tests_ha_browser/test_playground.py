@@ -16,7 +16,7 @@ from tests_ha_browser.test_workspace import open_workspace
 
 async def test_real_playground_publish_reopen_and_clear_undo(installation, browser_page, hass):
     _, origin, _, _ = installation
-    page = browser_page
+    page, _ = browser_page
     entry = MockConfigEntry(
         domain="vestahome",
         title="Playground",

@@ -58,14 +58,15 @@ After separately approving a target HA installation and file-copy method:
    arrange that separately. Otherwise this static review does not require loading
    or restarting the VestaHome integration. Do not change HTTP settings/ports.
 4. Open the existing HA base URL followed by
-   `/local/vestahome-preview/index.html` in a browser, initially Safari on the
-   iPhone if available. Do not assume port 8123; retain the owner's actual URL.
+   `/local/vestahome-preview/index.html` in a Windows desktop browser (Firefox
+   or Chromium). Mobile/iPhone control is deferred. Do not assume port 8123;
+   retain the owner's actual URL.
 5. Confirm the DEMO ONLY banner and source commit. Current/status/targets are
    simulated, including the demo connection toggle. Send only increments the
    simulated-send counter; it never calls HA or a board and does not update
    Current to imply delivery. Compose stays within the demo.
-6. Try tapping and typing, row changes, undo/redo, paste, portrait/landscape,
-   keyboard visibility and dashboard/workspace switching. Drafts are transient;
+6. Try direct typing, selection, undo/redo, copy/paste, desktop command alignment
+   and dashboard/workspace switching. Drafts are transient;
    reload/navigation can discard them. Do not enter sensitive/personal content.
 
 **Privacy limit:** HA's www files are served without HA authentication to anyone
@@ -100,11 +101,15 @@ does not require HACS or a GitHub token; public distribution remains deferred.
    custom_components folder. Back up that integration folder first if it exists;
    never overwrite all custom_components. Restart only with approval.
 2. Add VestaHome Assistant through Settings > Devices & services > Add integration.
-   Production setup requires an explicit Local API address/key and a successful
-   complete board read. **With no reachable physical board, stop here:** no
-   board-free production config flow or demo config entry is implemented. The
-   sidebar registration also depends on integration setup; copying files alone
-   does not provide a configured, functioning workspace.
+   Choose Playground for a unique virtual board without an address or key.
+   Its explicit Publish saves local Current in the integration's private SQLite
+   store; it never contacts a board. This is independent of the static demo's
+   memory-only fake adapter. Animated virtual Current remains a follow-up;
+   transition Preview is simulated. Physical-board setup still requires an
+   explicit Local API address/key and a successful complete board read. Add a
+   verified physical board later through the same setup menu. Sidebar registration
+   depends on integration setup; copying files alone does not provide a configured,
+   functioning workspace. Neither path grants permission to install or restart.
 3. With an actual board later available and separately authorized, enter the board
    connection through HA's UI. Board keys and an HA administration API token are
    different credentials. The static demo requires neither. Never retrieve a
