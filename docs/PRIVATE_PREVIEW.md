@@ -12,6 +12,10 @@ manifest version and SHA-256 of each packaged file. The current integration
 manifest version is 0.0.1; that version alone does not identify a preview. Keep
 the source commit and archive SHA-256 with any review results. The demo banner
 shows the first twelve characters of that source commit.
+Private demo copies version every relative JavaScript module URL with the full
+source commit, including nested imports. This prevents a newly loaded page from
+mixing stale HA www-cache scripts with newer files. Installed integration assets
+are not rewritten by this demo-only packaging transformation.
 
 From a clean, reviewed checkout, use the repository-pinned Python:
 

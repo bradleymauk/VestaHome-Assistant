@@ -25,6 +25,18 @@ MODULES = (
 )
 
 
+def version_review_imports(text, revision):
+    """Keep the private demo's complete module graph on one immutable source ID.
+
+    HA may cache www scripts across HTML updates. Only the demo copies receive
+    versioned relative URLs; installed integration assets remain byte-identical.
+    """
+    for name in MODULES:
+        for quote in ("'", '"'):
+            text = text.replace(f"{quote}./{name}{quote}", f"{quote}./{name}?v={revision}{quote}")
+    return text
+
+
 def package_bytes(sources, revision, metadata):
     """Create deterministic bytes from an explicit committed-source snapshot."""
     if re.fullmatch(r"[0-9a-f]{40}", revision) is None:
@@ -41,12 +53,14 @@ def package_bytes(sources, revision, metadata):
     manifest_path = "custom_components/vestahome/manifest.json"
     integration_version = json.loads(files[manifest_path])["version"]
     for name in MODULES:
-        files["www/vestahome-preview/" + name] = sources[
-            "custom_components/vestahome/frontend/" + name
-        ]
+        source = sources["custom_components/vestahome/frontend/" + name].decode("utf-8")
+        files["www/vestahome-preview/" + name] = version_review_imports(source, revision).encode(
+            "utf-8"
+        )
     review = sources["tests_frontend/review.html"].decode("utf-8")
     if review.count("__TYPING_METADATA__") != 1 or review.count("__PREVIEW_VERSION__") != 1:
         raise ValueError("Review template must declare metadata and version placeholders once.")
+    review = version_review_imports(review, revision)
     files["www/vestahome-preview/index.html"] = (
         review.replace("__TYPING_METADATA__", json.dumps(metadata).replace("<", "\\u003c"))
         .replace("__PREVIEW_VERSION__", revision[:12])

@@ -74,6 +74,33 @@ class PrivatePreviewTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 builder.package_bytes(sources, "a" * 40, {})
 
+    def test_demo_versions_the_entire_module_graph_without_changing_installed_assets(self):
+        sources = synthetic_sources()
+        sources["tests_frontend/review.html"] = (
+            b"__PREVIEW_VERSION__ __TYPING_METADATA__ <script type='module'>import './index.js';</script>"
+        )
+        product = b"import { Draft } from './editor.js';\nimport './styles.js';\n"
+        sources["custom_components/vestahome/frontend/index.js"] = product
+        sources["custom_components/vestahome/frontend/schedule-review.js"] = (
+            b'import "./editor.js";\n'
+        )
+        revision = "b" * 40
+        with zipfile.ZipFile(io.BytesIO(builder.package_bytes(sources, revision, {}))) as archive:
+            self.assertEqual(archive.read("custom_components/vestahome/frontend/index.js"), product)
+            self.assertIn(
+                ("./index.js?v=" + revision).encode(),
+                archive.read("www/vestahome-preview/index.html"),
+            )
+            for name in ("index.js", "schedule-review.js"):
+                self.assertIn(
+                    ("./editor.js?v=" + revision).encode(),
+                    archive.read("www/vestahome-preview/" + name),
+                )
+            self.assertIn(
+                ("./styles.js?v=" + revision).encode(),
+                archive.read("www/vestahome-preview/index.js"),
+            )
+
     def test_missing_module_or_unversioned_template_fails(self):
         sources = synthetic_sources()
         del sources["custom_components/vestahome/frontend/index.js"]

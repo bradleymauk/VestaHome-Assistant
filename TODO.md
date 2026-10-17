@@ -16,7 +16,13 @@ There are no schedule timers, HA commands, persistence, actual execution or sync
 DST/quiet-hours checks are explicitly not implemented. Installed Schedule remains
 disabled. Local 119 foundation/38 frontend tests pass; reused two-engine browser
 flow covers geometry, future-time errors, captured preview and zero sends. Hosted
-browser execution and approved seven-file deployment remain pending. No new
+browser execution passed for source 46e3479 in hosted run 38991062605 (all five
+jobs; 195 HA, 7 HTTP and 54 browser cases). First seven-file deployment verified
+all copied hashes, but the hosted browser retained a prior index.js without its
+renderBoard export while an uncached HTTP read returned the new export. Added
+full-source versioned URLs throughout the private preview module graph, with a
+packaging regression preserving installed assets unchanged. Fresh validation and
+corrected seven-file deployment remain pending. No new
 browser dependency, live API/key/config/restart or board access. The backend
 Library storage continuation remains separate from this requested UX pass.
 
