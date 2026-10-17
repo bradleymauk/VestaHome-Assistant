@@ -13,7 +13,10 @@ connection on its worker thread. No production path, HA import/wiring, records,
 receipts, migrations or UI persistence yet. Eleven temporary-store tests cover
 reopen, corrupt/empty/future/foreign preservation, rollback, busy retry, coherent
 WAL backup, deadline failure and safe errors. Local pinned foundation gate passes
-132 tests, no failures/skips; Linux/HA evidence pending. Next: record-level durable
+132 tests, no failures/skips. Source 7877187 passed all five jobs in
+[hosted run 38993825320](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38993825320):
+132 foundation/39 frontend tests on Windows/Linux, 195 isolated HA, 7 HTTP and
+54 Chromium/Firefox cases, no failed/skipped required tests. Next: record-level durable
 mutations and bounded receipts/pages, then async admission/drain and scale/crash
 measurements before authenticated wiring. No live HA, keys or board needed.
 
@@ -25,13 +28,19 @@ logical JSON rather than the entire preview, preserving colors/blanks and allowi
 paste into the final cell. Added foundation, frontend and reused two-engine DOM
 regressions, including exact Publish/now/schedule case. Local pinned offline
 foundation (121 tests) and frontend (39 tests) gates pass with no failures/skips;
-hosted browser validation and deployment remain pending. Source d2df0ac passed
+Source d2df0ac passed
 52 browser cases, but its synthetic Library route omitted shared-labels.js (two
 engine failures); the route now reuses the package MODULES inventory, and HTTP
 asset checks include the module. No assertion, isolation or warning gate weakened.
-Owner
-approved backup/replacement of the eight static demo files after checks; no HA
-API, key, configuration, restart or physical board access is authorized here.
+Owner approved backup/replacement of the eight static demo files after checks.
+Corrected source 7877187 passed all five hosted jobs (run 38993825320). Backed up
+the seven existing files into ignored artifacts/private-preview/backups/
+before-7877187-648263178b61447d949551acf1da5f64 and replaced exactly eight static
+files; all deployed share and HTTP 200 bytes match the authenticated package.
+Preview URL: /local/vestahome-preview/index.html?review=7877187e2014.
+Package SHA-256: 60755b129f51672a9c79aceae87b8d0989d2bc37ca62a61183b4cc9f75b36338.
+No HA API/key/configuration/restart/physical board access or database/integration
+deployment occurred. The hosted Library remains a temporary memory-only demo.
 
 HA-003 desktop command-bar/scheduling UX (2026-10-16): owner requested alignment
 fix and scheduling presentation, approved Grid structure and backup/replacement
