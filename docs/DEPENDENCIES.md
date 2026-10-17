@@ -5,6 +5,14 @@ requirements-dev.lock; upgrades are reviewed changes, never floating installs.
 
 ## Installed developer tools
 
+- The isolated Library database candidate uses CPython's bundled/standard-library
+  sqlite3 only; no pip package or server is installed. The current Windows runtime
+  reports SQLite 3.50.4. Linux/HA runtime evidence remains a separate gate; require
+  SQLite with STRICT-table support rather than assuming matching native versions.
+  Schema, transaction and backup policy belong in LIBRARY_DESIGN.md. Standard
+  sqlite3 is optional in Python distributions: a missing module fails validation,
+  never silently installs a substitute.
+
 - CPython 3.14.8, standard GIL build, PSF license. Windows bootstrap downloads
   the official PythonCore x64 ZIP, verifies its SHA-256 against the pinned official
   release-manifest observation, then extracts it under ignored artifacts/tooling.

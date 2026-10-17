@@ -5,6 +5,18 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 permanent Library storage started (2026-10-16): first isolated SQLite
+safety candidate implements explicit missing-path creation, collection identity/
+protected Saved, transactional initialization/rollback, safe read-only reopen and
+verified non-overwriting backup. Rejects active-event-loop calls; owns/closes each
+connection on its worker thread. No production path, HA import/wiring, records,
+receipts, migrations or UI persistence yet. Eleven temporary-store tests cover
+reopen, corrupt/empty/future/foreign preservation, rollback, busy retry, coherent
+WAL backup, deadline failure and safe errors. Local pinned foundation gate passes
+132 tests, no failures/skips; Linux/HA evidence pending. Next: record-level durable
+mutations and bounded receipts/pages, then async admission/drain and scale/crash
+measurements before authenticated wiring. No live HA, keys or board needed.
+
 HA-003 desktop labels/clipboard fix (2026-10-16): owner requested Publish instead
 of Send board and shared WPF wording/case. Import an explicit literal-only AppText
 subset from the existing authenticated parent revision; generate/check shared HA
@@ -13,7 +25,11 @@ logical JSON rather than the entire preview, preserving colors/blanks and allowi
 paste into the final cell. Added foundation, frontend and reused two-engine DOM
 regressions, including exact Publish/now/schedule case. Local pinned offline
 foundation (121 tests) and frontend (39 tests) gates pass with no failures/skips;
-hosted browser validation and deployment remain pending. Owner
+hosted browser validation and deployment remain pending. Source d2df0ac passed
+52 browser cases, but its synthetic Library route omitted shared-labels.js (two
+engine failures); the route now reuses the package MODULES inventory, and HTTP
+asset checks include the module. No assertion, isolation or warning gate weakened.
+Owner
 approved backup/replacement of the eight static demo files after checks; no HA
 API, key, configuration, restart or physical board access is authorized here.
 

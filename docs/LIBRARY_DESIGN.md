@@ -176,6 +176,29 @@ restoration and purging are distinct from mutating the installed catalog files.
 
 ## 6. Recommended storage and ownership
 
+The first isolated candidate in `library_database.py` implements only collection/
+protected-Saved schema ownership, exclusive first-use creation, read-only reopen,
+explicit transactional initialization and SQLite-backup verification. It has no
+default HA path and refuses active-event-loop calls. Each operation creates/uses/
+closes a same-thread connection. Current candidate policy: rollback DELETE journal,
+synchronous EXTRA, foreign keys on, trusted schema off, 250 ms lock wait, 64-page
+backup steps with a cooperative two-second deadline. New files request owner-only
+permissions (actual Windows ACL/HA directory permissions remain deployment gates).
+These are provisional measured-test inputs, not admitted production budgets.
+Application ID/schema version/quick-check/collection identity/protected Saved must
+validate; foreign, missing, empty, corrupt or future stores are never reset.
+Failed new initialization or backup preserves its reserved file for explicit
+recovery rather than silently retrying it as first use. No restore/reset or schema
+migration is implemented. Tests use temporary stores, including committed WAL
+pages, bounded busy failure and injected rollback/deadline outcomes. The selected
+default remains DELETE; the WAL test proves backup coherence, not a policy switch.
+
+This foundation is not a saved-board repository yet. Record-level create/overwrite/
+Deleted recovery/category/order mutations, bounded receipts/pages, concurrency,
+async admission/cancellation/shutdown ownership and 1k/10k/50k measurement still
+precede HA command/UI wiring. Candidate schema one is private test evidence, not
+a deployed storage compatibility or synchronization contract.
+
 Recommend a dedicated integration-owned SQLite file using Python's standard
 sqlite3 adapter, behind an async Library service and UI/network-independent domain
 validation. Proposed location: hass.config.path("vestahome", "library.sqlite3").
