@@ -1,4 +1,4 @@
-"""Single-loop async Library owner; not registered with HA or a production path."""
+"""Single-loop async Library service; host owns registration, path and executor."""
 
 import asyncio
 import math

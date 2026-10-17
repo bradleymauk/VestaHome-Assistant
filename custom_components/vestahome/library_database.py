@@ -1,7 +1,7 @@
-"""Isolated SQLite ownership/backup candidate; not wired into Home Assistant.
+"""SQLite connection/backup boundary; no implicit runtime registration or path.
 
 Every operation owns and closes its connection on the calling worker thread.
-The eventual async Library owner must serialize admission and drain workers;
+The async Library owner must serialize admission and drain workers;
 this synchronous boundary deliberately refuses to run on an active event loop.
 """
 

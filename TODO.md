@@ -5,6 +5,22 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 HA-owned Library lifecycle pass (2026-10-17, hosted verification pending):
+domain setup now retains one executor-backed Library owner and normal-stop drain,
+independent of board entry unload/removal. Private path is config/vestahome/
+library.sqlite3, never www, Recorder, another integration's .storage or a Windows
+database. First use requires exclusive private-directory creation; an existing
+directory with missing/partial/invalid/unsupported data is never silently reset.
+Directory/database redirects are rejected; failed admission retains safe status
+without disabling unrelated board features. Stop closes admission, waits up to
+60s within pinned HA's stop budget, and retains ownership on incomplete drain.
+Tests cover fresh/reopen, interrupted creation, missing/foreign/future data,
+type/permission/loop guards, singleton setup, cancellation, board removal and
+normal/timeout drain. Local strict gates pass 216 foundation/39 frontend cases and
+all required scale sizes. No new dependency, Library command/UI, board-free onboarding,
+live HA/key/board access or Green deployment. Next: authenticated command boundary
+and durable frontend; live installation/backup/restore requires separate approval.
+
 HA-003 exact-order/storage-fault pass (2026-10-17): admits complete 5000-UUID
 permutations within 256 KiB without partial ordering, silent chunking or a Library
 capacity cap. Required 1k/2.5k/5k concentrated-category probes verify every revised
@@ -13,8 +29,11 @@ Local 5k admission/commit took 0.089/0.778s, under 1 MiB traced Python each (not
 native/RSS or HA Green evidence). Actual SQLITE_FULL quota tests cover atomic
 overwrite rollback/same-token retry and source-preserving failed backup. Abrupt
 restore tests cover rollback of category recreation and lost post-COMMIT replies.
-Local foundation: 209 passed, no skips. See LIBRARY_STORAGE_VALIDATION.md for
-bounds, reproducibility and exclusions. Hosted verification pending this pass.
+Local foundation: 209 passed, no skips. Source 8382eff passed all five jobs in
+[run 39064932628](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/39064932628):
+209 foundation/39 frontend on both Windows/Linux lanes, every required scale and
+concentrated-order size, 197 isolated HA, 7 HTTP and 54 Chromium/Firefox cases,
+no failures/skips. See LIBRARY_STORAGE_VALIDATION.md for bounds and exclusions.
 No live HA, stored keys, board, production data or preview deployment. Next:
 integration-owned first-use/lifecycle and authenticated commands, then durable UI;
 Green installation/backup/restore checks still require separate approval.

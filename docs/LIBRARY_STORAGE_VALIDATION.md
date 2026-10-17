@@ -64,6 +64,11 @@ historical one-time evidence, not requirements or additional recurring jobs.
 Local concentrated-category sample, 2026-10-17: 5k prepare/commit took 0.089/0.778s,
 with peak traced Python allocations of 470/723 KiB respectively. These are one
 desktop observation, not whole-process memory or HA Green performance evidence.
+Source 8382eff passed all five jobs in
+[run 39064932628](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/39064932628):
+209 foundation/39 frontend cases per Windows/Linux lane, all three regular and
+concentrated-order workloads, 197 isolated HA, 7 HTTP and 54 Chromium/Firefox cases,
+no required failures/skips.
 
 ## Current Windows sample, 2026-10-17
 
@@ -166,8 +171,8 @@ is rejected. No application DML or manual journal parsing/editing/deletion occur
 
 ## Remaining admission and deployment gates
 
-1. Wire integration-owned service/first-use and authenticated command lifetimes,
-   revocation, invalidation and UI draft/result ownership. The demo remains memory
+1. Verify the integration-owned first-use/stop adapter in isolated HA, then wire
+   authenticated command lifetimes, revocation, invalidation and UI draft/result ownership. The demo remains memory
    only. Do not expose direct unreceipted mutation primitives to clients.
 2. No schema migration, whole-store restore/reset, physical disk-full/damaged-media,
    native/whole-process memory or power-loss testing is implemented by this probe.

@@ -30,8 +30,9 @@ HA-specific statuses and warnings are not imported. See FRONTEND.md for updates.
 
 The approved independent Library domain/transactional storage and desktop flow
 are in [LIBRARY_DESIGN.md](LIBRARY_DESIGN.md). The memory reference and explicitly
-synthetic UI are complemented by an isolated record-level SQLite candidate; no
-durable store or Library WebSocket command is installed. TODO.md owns delivery.
+synthetic UI are complemented by a record-level SQLite backend and domain-owned
+startup/stop adapter. No Library WebSocket command or permanent UI is exposed;
+no durable store has been installed on the owner's HA. TODO.md owns delivery.
 
 `domain/library_mutations.py` owns user-record business rules over transaction-
 local record primitives. `library_records.py` maps those primitives to SQL without
@@ -43,7 +44,8 @@ imports no SQL, filesystem or HA API. The memory implementation remains an
 independent behavior reference. Shared recovery-name allocation now accepts either
 an in-memory namespace or indexed probes, with identical Unicode/casing rules.
 
-The candidate has no list-all API, default production path or runtime registration.
+The repository has no list-all API or implicit path/registration. The separate
+library_host module supplies the HA-private path and process lifetime.
 `library_receipts.py` owns explicitly reserved, request-bound retry
 tokens and bounded original-result metadata committed with mutations;
 `library_pages.py` owns payload-free generation-fenced keyset pages. Future runtime
@@ -55,7 +57,7 @@ owns single-loop startup/admission and one retained executor operation with no
 waiting queue. Caller cancellation never releases its gate; close stops admission
 and drains without cancelling SQL. Timeouts remain incomplete until the worker
 finishes. Safe immutable outcome envelopes prevent detached exceptions from being
-logged by shield callbacks. No module registers itself with HA. Measured resource/
+logged by shield callbacks. Domain/storage modules do not self-register. Measured resource/
 crash evidence is exercised by the synthetic scale gate and abrupt-exit tests;
 see [storage validation](LIBRARY_STORAGE_VALIDATION.md). Startup first uses read-only
 admission. Only SQLITE_READONLY_ROLLBACK, after a private file-header/application-
@@ -64,7 +66,11 @@ SQLite owns journal locks/rollback; no application DML, reset, migration or manu
 journal deletion is used. Other read-only/corruption failures remain closed.
 Exact ordering admits a bounded 5000-ID/256-KiB request, measured with concentrated
 categories at every current scale size; this is not a collection capacity cap.
-Actual host lifecycle/command/UI wiring remains separate. Generic storage failure is not proof of rollback;
+library_initialization.py proves first use only by exclusive private-directory
+creation and otherwise preserves an existing missing/invalid store for recovery.
+library_host.py registers one executor-backed owner and stop listener in domain
+setup, independent of board entry unload/removal; timeout retains the pending
+owner. Authenticated command/UI wiring remains separate. Generic storage failure is not proof of rollback;
 reconcile the original token and never silently replace an expired token.
 
 `domain/library_names.py` consumes generated frozen ordinal/trim/UTF-16 rules

@@ -6,6 +6,7 @@ async def async_setup(hass, config):
     from homeassistant.components import websocket_api
 
     from .frontend_setup import async_schedule_frontend
+    from .library_host import async_setup_library
     from .websocket import (
         websocket_capabilities,
         websocket_get,
@@ -20,6 +21,7 @@ async def async_setup(hass, config):
     websocket_api.async_register_command(hass, websocket_capabilities)
     websocket_api.async_register_command(hass, websocket_refresh)
     async_schedule_frontend(hass)
+    await async_setup_library(hass)
     return True
 
 

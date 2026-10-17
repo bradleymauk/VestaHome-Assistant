@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from uuid import UUID
 
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError
@@ -95,6 +96,13 @@ class LibraryServiceTests(unittest.IsolatedAsyncioTestCase):
         await self.service.async_close()
         with self.assertRaisesRegex(LibraryStorageError, "library_closed"):
             await self.service.async_start()
+
+    async def test_complete_five_thousand_identity_envelope_passes_async_admission(self):
+        await self.service.async_start()
+        identities = [str(UUID(int=index + 1)) for index in range(ORDER_IDS)]
+        token = await self.service.async_prepare("reorder_items", SAVED_CATEGORY_ID, identities, 0)
+        self.assertIsNone(await self.service.async_reconcile(token))
+        self.assertEqual((await self.service.async_page_items()).generation, 0)
 
     async def test_cancelled_caller_keeps_gate_and_committed_receipt(self):
         await self.service.async_start()

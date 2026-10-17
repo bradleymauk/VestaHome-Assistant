@@ -259,9 +259,9 @@ not a public wire protocol, sync schema or Saved/Deleted capacity limit:
   Intervening mutation rejects stale continuation; reservations alone do not change
   content generation. Cursors/results are immutable and redact repr.
 
-The isolated async owner/startup validator now complement the receipt/page
-candidate. Large-collection/crash measurements and actual host lifecycle admission
-still precede HA command/UI wiring. A returned result follows
+The async owner/startup validator now complement the receipt/page candidate.
+Large-collection/crash measurements and isolated host lifecycle admission precede
+HA command/UI wiring. A returned result follows
 COMMIT; a generic unavailable error is not proof of rollback. Tests now simulate
 a lost reply after actual COMMIT and reconcile through reopen, plus concurrent
 same-token calls, precommit rollback, expiry, payload-free pages and backup.
@@ -271,8 +271,8 @@ reasoning follows primary SQLite documentation:
 [transactions](https://www.sqlite.org/lang_transaction.html),
 [scrolling queries](https://www.sqlite.org/rowvalue.html#scrolling_window_queries).
 
-The startup/lifecycle candidate adds the following admission rules, without
-installing a store, choosing a first-use/reset flow or creating an HA command:
+The startup/lifecycle boundary adds the following admission rules without a reset
+flow or a client command. No store has been installed on the owner's HA Green:
 
 - Startup first opens only an existing store, read-only, in one coherent transaction.
   Validate the exact private tables/indexes (allow SQLite-owned planner statistics),
@@ -323,11 +323,33 @@ tests use the normal host loop and async_add_executor_job. Neither accesses the
 owner's HA, keys or board. Cancellation ownership follows the pinned Python
 [shield/task rules](https://docs.python.org/3.14/library/asyncio-task.html#shielding-from-cancellation).
 
-Recommend a dedicated integration-owned SQLite file using Python's standard
+The integration setup now owns a dedicated SQLite file using Python's standard
 sqlite3 adapter, behind an async Library service and UI/network-independent domain
-validation. Proposed location: hass.config.path("vestahome", "library.sqlite3").
-This is a private candidate path, not a created file or a promise about deployed
-HA backups. Never use Recorder tables, another integration's .storage file, a
+validation: hass.config.path("vestahome", "library.sqlite3"). Registration is per
+HA process, not per board entry. First use requires this worker to exclusively
+create the private vestahome directory (request mode 0700) and reserve the new
+database (0600). An already existing directory, even empty, is prior-use evidence:
+missing, partial, corrupt or unsupported files fail closed, without automatic
+creation, migration or reset. Reject a non-directory/symlink data directory or a
+nonregular/symlink database. Failed initialization retains all evidence for explicit
+recovery. Deleting the entire private directory outside the app also deletes its
+first-use evidence; external filesystem changes are not an admitted recovery flow.
+Windows ACLs and actual HA-backup inclusion still require deployment validation.
+
+HA async_setup registers one retained owner and a one-shot integration-stop
+listener before awaiting startup on HA's executor. Repeated/concurrent setup
+reuses that owner; caller cancellation cannot strand a second service. Startup
+failure retains safe status and does not disable unrelated board/frontend setup.
+Board unload/removal never closes the Library or deletes content. Normal HA stop
+closes admission and waits up to 60 seconds, within the pinned HA 2026.10.1 stop
+stage's 100-second budget. Timeout retains ownership and records only a safe error;
+it cannot force rollback, cancel SQL or guarantee survival of a later forced host
+termination. No lifecycle Information logs, paths, payloads or exception inputs
+are emitted. Source: [pinned HA lifecycle](https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/core.py).
+
+This registration does not add board-free config-flow onboarding, an authenticated
+Library command, a permanent frontend or a promise about deployed HA backups.
+The hosted synthetic demo remains memory-only. Never use Recorder tables, another integration's .storage file, a
 Windows database over Samba or browser localStorage/IndexedDB as the durable owner.
 
 SQLite supports record-level transactional changes and future indexed retrieval.
