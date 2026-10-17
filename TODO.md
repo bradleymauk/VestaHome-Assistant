@@ -21,8 +21,17 @@ jobs; 195 HA, 7 HTTP and 54 browser cases). First seven-file deployment verified
 all copied hashes, but the hosted browser retained a prior index.js without its
 renderBoard export while an uncached HTTP read returned the new export. Added
 full-source versioned URLs throughout the private preview module graph, with a
-packaging regression preserving installed assets unchanged. Fresh validation and
-corrected seven-file deployment remain pending. No new
+packaging regression preserving installed assets unchanged. Cache-safe source
+6bb9020 passed all five jobs in hosted run 38991565378: 120 foundation and 38
+frontend tests on each Windows/Linux lane, plus the existing isolated HA/HTTP/
+browser gates. Under explicit owner approval, backed up and replaced exactly the
+seven static files; every deployed digest and HTTP 200/source 6bb9020f5cf2 passed.
+The hosted browser then opened Schedule successfully without cache clearing.
+Archive SHA-256: b582daf3612f40ba448a332bb3f463e5d26560df0e8f2ed62e59a8f2b0a662d4.
+Recoverable original six-file demo: artifacts/private-preview/backups/
+before-46e3479-e845830859bd45129c32c85d279fc944; intermediate seven-file bundle:
+before-6bb9020-24bd7be1198c49b1b0b56ba3736238db in the same ignored backup area.
+Owner acceptance of the new scheduling presentation remains pending. No new
 browser dependency, live API/key/config/restart or board access. The backend
 Library storage continuation remains separate from this requested UX pass.
 
