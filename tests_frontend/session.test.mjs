@@ -39,6 +39,14 @@ test('virtual Playground status is explicit and does not claim physical readback
   f.callbacks[0]({sequence:2,state:{...state(),virtual:'true'}});assert.equal(session.ready,false);session.disconnect();
 });
 
+test('Virtual transition hints admit existing bounded options, never malformed or physical hints',async()=>{
+  const f=fake(),session=new BoardSession(()=>{});await session.connect(f.hass,'playground',values);
+  let sequence=0;
+  for(const hint of [null,{}, {strategy:'row',step_size:2}, {strategy:'column',step_interval_ms:2147483647}]){f.callbacks[0]({sequence:++sequence,state:{...state(),virtual:true,playground_transition:hint}});assert.equal(session.ready,true);}
+  for(const hint of [[],true,{extra:'private'},{strategy:''},{step_size:2},{strategy:'row',step_size:0},{strategy:'row',step_size:true},{strategy:'row',step_interval_ms:-1},{strategy:'row',step_interval_ms:2147483648}]){f.callbacks[0]({sequence:++sequence,state:{...state(),virtual:true,playground_transition:hint}});assert.equal(session.ready,false);}
+  f.callbacks[0]({sequence:++sequence,state:{...state(),playground_transition:{strategy:'row'}}});assert.equal(session.ready,false);session.disconnect();
+});
+
 test('one send binds a complete snapshot and suppresses duplicates',async()=>{
   const f=fake(), pending=deferred(), session=new BoardSession(()=>{});await session.connect(f.hass,'board',values);
   f.callbacks[0]({sequence:1,state:state()});

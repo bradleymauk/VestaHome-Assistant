@@ -64,8 +64,14 @@ Alignment, Transitions and Publish in the center; schedules/history, save and
 Settings in one vertical icon rail on the right. Library/save do not also appear
 in the Preview heading. Shared CSS Grid/subgrid tracks own headings, field labels,
 actual controls and action bottoms, not independent flex wrappers. The transition
-Type control and both number inputs start together; the large Publish button and
-Preview-transition button end together. Alignment width includes its divider and
+Type control and both equal-width number controls start together. Preview
+transition occupies only the space below Step size/Delay, not a full-width footer.
+The dropdown spans the input and Preview rows; its bottom matches Preview and the
+shorter inline Publish button. Shared grid tracks own these bottoms, rather than
+independent height/margin adjustments. Explicit 32-by-26-pixel up/down buttons
+replace tiny browser-native spinners, with Increase/Decrease accessible names,
+keyboard activation and the same min/max/whole-number rules. Classic disables
+both inputs and their steppers. Alignment width includes its divider and
 all three 44-pixel controls. Narrow desktop layouts move Publish below explicitly,
 without horizontal overflow or overlapping the right rail.
 
@@ -76,7 +82,8 @@ to HA's VestaHome integration configuration. The synthetic review reuses those
 same Library/save slots and the right-hand schedules icon for its existing
 memory-only dialogs, not extra heading/Publish-footer buttons. Its Settings link
 is disabled because the disconnected demo has no HA configuration owner.
-Browser geometry checks compare visible summary/input edges, action bottoms and
+Browser geometry checks compare visible summary/control edges, equal tuning
+widths, stepper target dimensions, action bottoms and
 rail rectangles at 1280/1024/800 desktop widths, not just wrapper coordinates.
 Rail icons are inline SVG, so the disconnected static review does not depend on
 HA loading its ha-icon component. Icon borders/theme fallbacks keep all actions
@@ -201,8 +208,24 @@ Authenticated capability/state responses explicitly label the target virtual.
 The heading, accessible image name, health and publication messages distinguish
 Playground/local persistence from physical observation, delivery and readback.
 Existing color, alignment, clipboard, undo and simulated transition-preview
-controls remain available. Current changes to the committed final virtual board;
-animated virtual Current interpolation is not yet implemented. Scheduling and
+controls remain available. Current now visually interpolates accepted virtual
+publications using the same logical timeline and cancellable player as Preview.
+Stored Current and Copy Current always use the complete accepted snapshot, never
+an intermediate frame or unsent draft. One separate visual owner/timer keeps
+status updates and editing from restarting the plan; a newer target begins at
+the last rendered frame. Initial load/reconnect, target/finish replacement and
+reduced-motion mode show the final accepted board immediately. Detach/unload,
+unavailable streams and connection changes cancel/fence old callbacks; media
+preference listeners are released on detach/connection replacement. Current marks
+itself aria-busy during simulated playback. Physical observations remain immediate.
+
+Virtual snapshots optionally carry a defensive copy of the last committed
+publication's existing transition options. This bounded in-memory hint is
+paired with accepted Current, not emitted for a pending/failed commit, not stored
+or synced, and cleared by startup/explicit Refresh. Missing hints use Classic.
+Existing API options beyond the UI simulation budget still show the entire
+accepted target without playback; they are not clipped or rejected as board data.
+Timing remains simulated, not firmware/motor evidence. Scheduling and
 History remain deferred. The static hosted demo is still memory-only: none of
 these changes installs a private store/integration on the owner's Green.
 

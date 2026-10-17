@@ -118,6 +118,30 @@ export class PreviewPlayer {
   }
 }
 
+// Visual state only. Durable Current and copy/export always remain the accepted
+// snapshot; status updates and editor changes cannot restart an existing plan.
+export class CurrentVisual {
+  constructor(render,clock) {
+    this.render=render;
+    this.player=new PreviewPlayer(cells=>{this.cells=[...cells];this.render([...cells],this.player.active);},()=>{this.cells=[...this.target];this.render([...this.cells],false);},clock);
+  }
+  reset() {this.player.stop();this.context=undefined;this.target=null;this.cells=null;}
+  settle() {this.player.stop();if(this.target){this.cells=[...this.target];this.render([...this.cells],false);}}
+  accept(target,{context,animate,order,finish,options=null}) {
+    if(!Array.isArray(target)||target.length!==CELL_COUNT||target.some(value=>typeof value!=='string'))throw new Error('Invalid current board.');
+    const replacement=!this.target||this.context!==context;
+    const same=!replacement&&target.every((value,index)=>value===this.target[index]);
+    if(!animate||replacement){this.player.stop();this.context=context;this.target=[...target];this.cells=[...target];this.render([...target],false);return;}
+    if(same)return;
+    // Validate the complete replacement before superseding the old plan. A valid
+    // published board outside the UI's simulation budget still displays in full.
+    let events;
+    try {const strategy=options?.strategy||'';events=previewTimeline(this.cells,target,order,finish,strategy,options?.step_size??1,options?.step_interval_ms||(strategy?PREVIEW_GROUP_MS:0));}
+    catch {this.player.stop();this.target=[...target];this.cells=[...target];this.render([...target],false);return;}
+    const source=[...this.cells];this.target=[...target];this.player.play(source,events);
+  }
+}
+
 export function validateMessage(message, values) {
   if (!message || message.version !== 1 || message.rows !== ROWS || message.columns !== COLUMNS ||
       !Array.isArray(message.bits) || message.bits.length !== ROWS ||

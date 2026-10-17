@@ -1,4 +1,4 @@
-import { validateMessage } from './editor.js';
+import { validateMessage, TRANSITIONS } from './editor.js';
 
 function dispose(unsubscribe) {
   if (!unsubscribe) return;
@@ -13,6 +13,13 @@ function validateState(state, values) {
     throw new Error('Invalid board status.');
   }
   if (state.virtual !== undefined && typeof state.virtual !== 'boolean') throw new Error('Invalid board status.');
+  const hint=state.playground_transition;
+  if(hint!==undefined&&hint!==null){
+    if(state.virtual!==true||typeof hint!=='object'||Array.isArray(hint)||Object.keys(hint).some(key=>!['strategy','step_size','step_interval_ms'].includes(key)))throw new Error('Invalid board status.');
+    if(hint.strategy===undefined){if(Object.keys(hint).length)throw new Error('Invalid board status.');}
+    else if(!TRANSITIONS.some(choice=>choice.value&&choice.value===hint.strategy))throw new Error('Invalid board status.');
+    for(const key of ['step_size','step_interval_ms'])if(hint[key]!==undefined&&(!Number.isInteger(hint[key])||hint[key]<(key==='step_size'?1:0)||hint[key]>2147483647))throw new Error('Invalid board status.');
+  }
 }
 
 // Own one stream. A delayed subscription, old callback or send response cannot

@@ -18,6 +18,7 @@ from custom_components.vestahome.websocket import (
     CAPABILITIES_COMMAND,
     REFRESH_COMMAND,
     SEND_COMMAND,
+    _snapshot,
 )
 from tests_ha.test_websocket import dispatch
 from tests_ha.ws_helpers import connection
@@ -102,6 +103,11 @@ async def test_virtual_publish_refresh_reload_never_contacts_a_provider(hass, pl
             },
         )
         assert result["success"]
+        expected = {"strategy": "row", "step_size": 2}
+        assert _snapshot(playground.runtime_data)["playground_transition"] == expected
+        hint = playground.runtime_data.visual_transition
+        hint["step_size"] = 99
+        assert playground.runtime_data.visual_transition == expected
         client, replies = connection(hass)
         refreshed = await dispatch(
             hass,
@@ -112,10 +118,12 @@ async def test_virtual_publish_refresh_reload_never_contacts_a_provider(hass, pl
         assert refreshed["result"]["current"] == json.loads(target.to_json())
         assert refreshed["result"]["virtual"] is True
         assert refreshed["result"]["readback_status"] == "idle"
+        assert refreshed["result"]["playground_transition"] is None
         owner = hass.data[DATA_KEY]
         assert (await owner.service.async_page_items()).entries == ()
         assert await hass.config_entries.async_reload(playground.entry_id)
         assert playground.runtime_data.data == target
+        assert playground.runtime_data.visual_transition is None
         assert hass.data[DATA_KEY] is owner and owner.service.state == "ready"
         publish.assert_not_called()
         verify.assert_not_called()
@@ -143,6 +151,23 @@ async def test_virtual_nonadmin_and_invalid_transition_cannot_change_current(has
     assert playground.runtime_data._snapshot.revision == 0
 
 
+async def test_visual_hint_normalizes_optional_none_and_survives_failed_replacement(
+    hass, playground
+):
+    from custom_components.vestahome.playground import PlaygroundUnavailable
+
+    coordinator = playground.runtime_data
+    target = LogicalMessage([["A"] * 22 for _ in range(6)])
+    await coordinator.async_publish(target, strategy=None, step_size=None, step_interval_ms=None)
+    assert coordinator.visual_transition == {}
+    repository = hass.data[DATA_KEY].service._repository
+    with patch.object(repository, "_before_commit", side_effect=OSError("synthetic")):
+        with pytest.raises(PlaygroundUnavailable):
+            await coordinator.async_publish(LogicalMessage.blank(), strategy="row", step_size=2)
+    assert coordinator.data == target
+    assert coordinator.visual_transition == {}
+
+
 async def test_virtual_lost_commit_reply_requires_explicit_refresh_not_replay(hass, playground):
     coordinator = playground.runtime_data
     repository = hass.data[DATA_KEY].service._repository
@@ -162,12 +187,14 @@ async def test_virtual_lost_commit_reply_requires_explicit_refresh_not_replay(ha
         )
     assert result["error"]["code"] == "playground_unavailable"
     assert coordinator.data == LogicalMessage.blank()
+    assert coordinator.visual_transition is None
     client, replies = connection(hass)
     refreshed = await dispatch(
         hass, client, replies, {"id": 1, "type": REFRESH_COMMAND, "entry_id": playground.entry_id}
     )
     assert refreshed["success"] and coordinator.data == target
     assert coordinator._snapshot.revision == 1
+    assert coordinator.visual_transition is None
     assert str(coordinator.publish_status) == "idle"
 
 
@@ -188,6 +215,7 @@ async def test_cancelled_virtual_caller_keeps_gate_and_unload_waits_for_commit(h
             async with asyncio.timeout(2):
                 while not entered.is_set():
                     await asyncio.sleep(0.001)
+            assert coordinator.visual_transition is None
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task

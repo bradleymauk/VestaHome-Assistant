@@ -28,6 +28,7 @@ class PlaygroundCoordinator(PresentationSource):
         self._presentation_listeners = {}
         self._write_task = None
         self._snapshot = None
+        self._visual_transition = None
         self.publish_status = PublishStatus.IDLE
         self.last_update_success = False
         self.last_observed_at = None
@@ -40,8 +41,14 @@ class PlaygroundCoordinator(PresentationSource):
     def data(self):
         return self._snapshot.message if self._snapshot is not None else None
 
-    def _accept(self, snapshot):
+    @property
+    def visual_transition(self):
+        """Bounded transient hint for the last accepted publication, never stored."""
+        return dict(self._visual_transition) if self._visual_transition is not None else None
+
+    def _accept(self, snapshot, options=None):
         self._snapshot = snapshot
+        self._visual_transition = dict(options) if options is not None else None
         self.last_observed_at = (
             datetime.fromisoformat(snapshot.published_utc) if snapshot.published_utc else None
         )
@@ -72,12 +79,12 @@ class PlaygroundCoordinator(PresentationSource):
         finally:
             self._notify_presentation()
 
-    async def _commit(self, message):
+    async def _commit(self, message, options):
         try:
             snapshot = await self._owner.service.async_publish_playground(
                 message, self._snapshot.revision
             )
-            self._accept(snapshot)
+            self._accept(snapshot, options)
             self.publish_status = PublishStatus.ACKNOWLEDGED
             return True
         except Exception:
@@ -98,7 +105,12 @@ class PlaygroundCoordinator(PresentationSource):
         self._notify_presentation()
         # The retained safe-result task owns the complete durable update. Caller
         # cancellation/unload must not cancel a thread or falsely claim rollback.
-        self._write_task = asyncio.create_task(self._commit(message), name="vestahome-playground")
+        self._write_task = asyncio.create_task(
+            self._commit(
+                message, {key: value for key, value in options.items() if value is not None}
+            ),
+            name="vestahome-playground",
+        )
         if not await asyncio.shield(self._write_task):
             raise PlaygroundUnavailable()
         if self._closing:

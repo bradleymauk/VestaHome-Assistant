@@ -1,4 +1,4 @@
-import { Draft, ROWS, COLUMNS, CELL_COUNT, boardText, writeCopy, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionLimit, transitionOptions, previewTimeline, PreviewPlayer, PREVIEW_GROUP_MS } from './editor.js';
+import { Draft, ROWS, COLUMNS, CELL_COUNT, boardText, writeCopy, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionLimit, transitionOptions, previewTimeline, PreviewPlayer, CurrentVisual, PREVIEW_GROUP_MS } from './editor.js';
 import { BoardSession } from './session.js';
 import { styles } from './styles.js';
 import { UI_LABELS } from './shared-labels.js';
@@ -35,13 +35,13 @@ class VestaHomeView extends HTMLElement {
   }
   set hass(value) {
     const changed = this._hass?.connection !== value.connection;
-    if (changed) { this.libraryPanel?.disconnect();this.stopPreview?.();this.loadGeneration++; this.loading=false; this.session.disconnect(); this.capabilities=null; }
+    if (changed) { this.stopCurrentMotion();this.libraryPanel?.disconnect();this.stopPreview?.();this.loadGeneration++; this.loading=false; this.session.disconnect(); this.capabilities=null; }
     this._hass = value;
     if (this.isConnected && (changed || !this.capabilities)) this.load();
   }
   get hass() { return this._hass; }
-  connectedCallback() { if (this._hass) this.load(); }
-  disconnectedCallback() { this.libraryPanel?.disconnect();this.loadGeneration++; this.copyGeneration=(this.copyGeneration||0)+1; this.copyDialog?.close(); if(this.copyText) this.copyText.value=''; this.loading = false; this.session.disconnect(); }
+  connectedCallback() { this.startCurrentMotion();if (this._hass) this.load(); }
+  disconnectedCallback() { this.stopCurrentMotion();this.libraryPanel?.disconnect();this.loadGeneration++; this.copyGeneration=(this.copyGeneration||0)+1; this.copyDialog?.close(); if(this.copyText) this.copyText.value=''; this.loading = false; this.session.disconnect(); }
   async load() {
     if (!this._hass || !this.isConnected || this.loading) return;
     this.loading = true;
@@ -53,6 +53,7 @@ class VestaHomeView extends HTMLElement {
       this.values = new Set(capabilities.logical_values);
       this.draft ||= new Draft(capabilities.glyphs);
       this.build();
+      this.startCurrentMotion();
       const requested = this.config?.entry_id || this.entryId || new URLSearchParams(location.search).get('entry_id');
       const entry = capabilities.boards.find(b=>b.entry_id === requested) || (!requested ? capabilities.boards[0] : null);
       if (entry) {
@@ -73,6 +74,8 @@ class VestaHomeView extends HTMLElement {
   }
   wireCommon() {
     this.current = this.shadowRoot.querySelector('[data-current]');
+    this.currentVisual=new CurrentVisual((cells,active)=>{if(!this.isConnected)return;const virtual=this.session.state?.virtual===true;renderBoard(this.current,cells,this.capabilities.display,-1,[],virtual?'Virtual Playground board':'Last observed board');this.current.dataset.animating=String(active);this.current.setAttribute('aria-busy',String(active));});
+    this.startCurrentMotion();
     this.name = this.shadowRoot.querySelector('[data-name]');
     this.health = this.shadowRoot.querySelector('[data-health]');
     this.notice = this.shadowRoot.querySelector('[data-notice]');
@@ -101,7 +104,7 @@ class VestaHomeView extends HTMLElement {
     if (!this.current || !this.capabilities) return;
     const state = this.session.state;
     const virtual=state?.virtual===true;
-    renderBoard(this.current, state ? state.current.bits.flat() : Array(CELL_COUNT).fill('Blank'),this.capabilities.display,-1,[],virtual?'Virtual Playground board':'Last observed board');
+    if(this.isConnected)this.currentVisual.accept(state?state.current.bits.flat():Array(CELL_COUNT).fill('Blank'),{context:`${this.session.generation}:${this.session.stream}:${this.entryId}:${this.getAttribute('finish')}`,animate:virtual&&this.session.ready&&state.read_success&&!state.stale&&!this.motionQuery?.matches,order:this.capabilities.preview_order,finish:this.getAttribute('finish'),options:state?.playground_transition});
     const heading=this.shadowRoot.querySelector('#current-heading');
     if(heading){setText(heading,virtual?'Playground board':'Current board');setText(heading.nextElementSibling,virtual?'Virtual · last locally published · read-only':'Last observed · read-only');}
     setText(this.health,!this.session.ready ? 'Unavailable · last known content may be stale' : state.stale ? 'Last read failed · stale' : virtual ? `Virtual Playground · ${state.last_observed_at ? 'Last local publication: '+new Date(state.last_observed_at).toLocaleString() : 'No local publication yet'}` : `Last read: ${state.last_observed_at ? new Date(state.last_observed_at).toLocaleString() : 'unknown'}`);
@@ -118,6 +121,8 @@ class VestaHomeView extends HTMLElement {
     control.disabled = disabled;
     if (disabled && wasFocused) this.shadowRoot.querySelector(recovery)?.focus();
   }
+  startCurrentMotion() {if(!this.current||this.motionQuery)return;this.motionQuery=window.matchMedia('(prefers-reduced-motion: reduce)');this.motionChanged=()=>this.update();this.motionQuery.addEventListener('change',this.motionChanged);}
+  stopCurrentMotion() {this.currentVisual?.settle();this.currentVisual?.reset();if(this.motionQuery)this.motionQuery.removeEventListener('change',this.motionChanged);this.motionQuery=null;this.motionChanged=null;if(this.current){this.current.dataset.animating='false';this.current.setAttribute('aria-busy','false');}}
   async copyBoard(cells,label,origin) {
     const text=boardText(cells,this.capabilities.display);
     const generation=this.session.generation, load=this.loadGeneration;
@@ -174,6 +179,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.updatePicker();
     this.picker.onchange = async () => {
       this.stopPreview();
+      this.stopCurrentMotion();this.startCurrentMotion();
       this.entryId = this.picker.value;
       this.name.textContent = this.capabilities.boards.find(b=>b.entry_id===this.entryId)?.name || '';
       this.session.notice = 'Target changed. Draft retained and not sent.';
@@ -241,10 +247,12 @@ class VestaHomeWorkspace extends VestaHomeView {
   }
   buildTransitionControls() {
     const controls=document.createElement('div');controls.className='transition-controls';
-    controls.innerHTML=`<div class="transition-tuning"><label>${UI_LABELS.TransitionStepSizeLabel}<input data-step-size type="number" inputmode="numeric" min="1" step="1" value="1" aria-label="${UI_LABELS.TransitionStepSizeLabel}"></label><label title="0 uses the device default. Preview timing is simulated.">${UI_LABELS.TransitionIntervalLabel}<input data-step-delay type="number" inputmode="numeric" min="0" max="10000" step="1" value="0" aria-label="${UI_LABELS.TransitionIntervalLabel}"></label></div><button data-play>${UI_LABELS.PreviewTransition}</button>`;
+    controls.innerHTML=`<div class="transition-tuning"><div class="transition-field"><label for="transition-step-size">${UI_LABELS.TransitionStepSizeLabel}</label><input id="transition-step-size" data-step-size type="number" inputmode="numeric" min="1" step="1" value="1" aria-label="${UI_LABELS.TransitionStepSizeLabel}"></div><div class="transition-field" title="0 uses the device default. Preview timing is simulated."><label for="transition-step-delay">${UI_LABELS.TransitionIntervalLabel}</label><input id="transition-step-delay" data-step-delay type="number" inputmode="numeric" min="0" max="10000" step="1" value="0" aria-label="${UI_LABELS.TransitionIntervalLabel}"></div></div><button data-play>${UI_LABELS.PreviewTransition}</button>`;
     this.shadowRoot.querySelector('[data-tuning-host]').replaceWith(controls);this.stepSize=controls.querySelector('[data-step-size]');this.stepDelay=controls.querySelector('[data-step-delay]');this.playButton=controls.querySelector('[data-play]');
-    this.shadowRoot.querySelector('[data-transition-footer]').append(this.playButton);
+    this.shadowRoot.querySelector('[data-transition-footer]').remove();
     for(const input of [this.stepSize,this.stepDelay]) {
+      const wrapper=document.createElement('span');wrapper.className='integer-stepper';input.before(wrapper);wrapper.append(input);const arrows=document.createElement('span');arrows.className='integer-stepper-buttons';wrapper.append(arrows);
+      for(const [direction,label,glyph] of [[1,'Increase','▲'],[-1,'Decrease','▼']]){const button=document.createElement('button');button.type='button';button.textContent=glyph;button.setAttribute('aria-label',`${label} ${input.getAttribute('aria-label')}`);button.title=`${label} ${input.getAttribute('aria-label')}`;button.onclick=()=>{if(input.disabled)return;input.stepUp(direction);input.dispatchEvent(new Event('input',{bubbles:true}));};arrows.append(button);}
       input.onbeforeinput=event=>{if(event.data&&!/^\d+$/.test(event.data))event.preventDefault();};
       input.onkeydown=event=>{if(['e','E','+','-','.'].includes(event.key)&&!event.ctrlKey&&!event.metaKey)event.preventDefault();};
       input.onpaste=event=>{if(!/^\d+$/.test(event.clipboardData.getData('text/plain')))event.preventDefault();};
@@ -268,6 +276,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.stepSize.max=String(transitionLimit(this.strategy.value));
     this.stepSize.value=String(Math.min(Number(this.stepSize.value)||1,Number(this.stepSize.max)));
     this.stepSize.disabled=this.stepDelay.disabled=!this.strategy.value;
+    for(const input of [this.stepSize,this.stepDelay])for(const button of input.parentElement.querySelectorAll('button'))button.disabled=input.disabled;
   }
   buildAlignmentControls() {
     const group=document.createElement('div');group.className='alignment-controls';group.setAttribute('role','group');group.setAttribute('aria-label','Whole-board alignment');
@@ -401,6 +410,7 @@ class VestaHomeCard extends VestaHomeView {
     if (!config || typeof config.entry_id!=='string' || !config.entry_id || !['Black','White'].includes(config.finish||'Black')) throw new Error('Set entry_id and optional Black/White finish.');
     this.config={entry_id:config.entry_id,finish:config.finish||'Black'};
     this.setAttribute('finish',this.config.finish);
+    this.stopCurrentMotion();this.startCurrentMotion();
     this.loadGeneration++; this.loading=false;
     this.session.disconnect();
     if(this.isConnected&&this._hass) this.load();

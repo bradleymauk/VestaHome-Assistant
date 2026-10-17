@@ -54,6 +54,18 @@ frontend labels virtual Current/local publication separately from physical
 observation/acknowledgement/readback. There is no device simulation masquerading
 as a verified physical connection and no browser-backed persistence.
 
+The virtual coordinator retains a defensive in-memory copy of validated
+transition options only when accepting a completed publication. Virtual snapshots
+expose this bounded optional hint; physical snapshots do not. Startup/Refresh
+clears it, with no schema or durable transition metadata. The frontend's separate
+CurrentVisual owner consumes accepted logical targets through the existing
+timeline/player, never from a send attempt. Visual frames cannot alter durable
+Current, copy/export, editor history, provider admission or acknowledgement.
+One timer is cancelled/fenced on supersession, stream/context changes, detach
+and reduced-motion preference. Initial/reconnected snapshots render immediately;
+out-of-budget simulation hints fall back to the complete accepted board. See
+FRONTEND.md for UI ownership and test evidence boundaries.
+
 `domain/library_mutations.py` owns user-record business rules over transaction-
 local record primitives. `library_records.py` maps those primitives to SQL without
 loading/saving the whole memory Library. `library_repository.py` owns same-thread

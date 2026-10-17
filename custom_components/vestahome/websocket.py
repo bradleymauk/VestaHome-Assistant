@@ -53,6 +53,7 @@ def _snapshot(coordinator):
     }
     if getattr(coordinator, "virtual", False):
         state["virtual"] = True
+        state["playground_transition"] = coordinator.visual_transition
     return state
 
 

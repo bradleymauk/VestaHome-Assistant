@@ -5,6 +5,32 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 virtual Current animation and command-row refinement (2026-10-17):
+added a separate visual Current owner reusing the shared logical timeline and
+existing cancellable player. It animates accepted virtual changes only; initial
+load/reconnect and context/finish replacements snap, status/editor changes do not
+restart, newer targets start at the rendered frame, and stale callbacks are fenced.
+Reduced-motion mode settles the accepted final board without replay. Detach,
+target/connection changes and unavailable/unloaded streams cancel owned timers;
+media listeners are explicitly removed. Durable Current/copy/export and draft
+history remain independent. The coordinator publishes a defensive, bounded
+in-memory transition hint only after accepting a commit; startup/Refresh clears
+it, failed/unknown commits cannot advertise it, and physical snapshots are
+unchanged. No schema, protocol mapping, dependency or live HA/key/board changes.
+
+Owner additionally requested Preview below the tuning inputs, bottom-aligned with
+the dropdown and a shorter inline Publish, plus equal input widths and usable
+steppers. Shared grid/subgrid tracks now own that geometry; explicit 32-by-26
+up/down buttons preserve the same integer limits and disabled Classic behavior.
+Added deterministic visual/session tests, expanded isolated HA commit/hint tests,
+actual browser virtual publication/supersession/reduced-motion/detach/target/unload
+checks, and desktop geometry/stepper assertions. Local lint/format, 228 foundation,
+62 frontend tests and every required regular/concentrated 1k/2.5k/5k workload pass.
+Exact-source isolated HA/browser verification is pending the hosted run.
+Green and its older static demo remain unchanged. Next offline items: category
+rail/counts and drag sorting; bundled catalog requires separate shared admission.
+Live installation/backup/restart and expanded static deployment need approval.
+
 HA-003 bounded user-only Graphics carousel pass (2026-10-17):
 added a separate Graphics view over the existing user records, four rendered
 thumbnails at a time within the existing 32-summary pages, explicit window
