@@ -158,7 +158,9 @@ No Library invalidation stream or automatic background refresh is added: stale
 pages/revisions require explicit Refresh/First. No search/mobile/sync/scheduling
 execution/History/AI feature is added. Isolated browser tests cover persistence
 across page reload, cross-category overwrite, load undo, delete/restore/name reuse,
-purge/reload, lost reply reconciliation, paging/five undos, no-board use, focus,
+purge/reload, category rename/protection/removal/dispositions, stale group
+confirmation, category-name reuse recovery, ordering across pages/reload,
+lost reply reconciliation, paging/five undos, no-board use, focus,
 Cancel/Escape and bounds at normal/minimum desktop sizes. These are not installed
 Green, actual clipboard/screen-reader or filesystem-power-loss evidence.
 

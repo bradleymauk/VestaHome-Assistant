@@ -19,12 +19,17 @@ tests and isolated real-browser category/recovery/order/lost-reply scenarios.
 No schema, imported contract, dependency, live HA, stored-key, board, hosted-demo
 or installation/configuration changes. Local gates pass 228 foundation and 55
 frontend tests, lint/format and every regular/concentrated 1k/2.5k/5k storage
-workload. Exact-source isolated HA/browser evidence is pending the hosted run.
+workload. Corrected implementation source 2b1e424 passed all five jobs in
+[run 39072575885](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/39072575885):
+228 foundation/55 frontend per Windows/Linux lane, every regular/concentrated
+1k/2.5k/5k storage workload, 224 isolated HA, 7 HTTP and all 84 Chromium/Firefox
+cases. No required failures, warnings or skips; no live installation evidence.
 Review also added an async rename-focus regression test, retained Saved-last for
 an off-page Move category and reduced ordering scratch data to ID/revision only.
 Initial source c4caca1 passed all four Windows/Linux lanes plus isolated HA/HTTP;
 82 browser cases passed and both engines exposed the already-corrected rename
-focus regression. The two assertions remain required in the follow-up run.
+focus regression. Both assertions pass in the verified follow-up without relaxing
+or skipping them.
 Remaining offline presentation priority: bounded carousel/thumbnails, then virtual
 Current animation/lifecycle parity. Drag sorting and bundled catalog admission
 remain separate; Green integration/backup/restart and expanded static deployment
