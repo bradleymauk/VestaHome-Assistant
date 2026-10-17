@@ -224,7 +224,6 @@ class VestaHomeWorkspace extends VestaHomeView {
     return row*COLUMNS+column;
   }
   async copySelection() {
-    if(this.draft.indices().length===1) {await this.copyBoard([...this.draft.cells],'Preview',this.input);return;}
     // Use the same selected-text fallback without converting logical colors.
     this.copyGeneration=(this.copyGeneration||0)+1;this.copyOrigin=this.input;
     this.copyDialog.querySelector('#copy-title').textContent='Copy selection';

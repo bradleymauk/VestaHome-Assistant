@@ -673,15 +673,14 @@ async def test_desktop_copy_fallback_snapshot_focus_and_round_trip(installation,
         await page.keyboard.insert_text("HELLO")
         # A synthetic copy without a data channel exercises the explicit fallback
         # without reading or writing the CI machine's clipboard.
+        await capture.press("Home")
         await capture.evaluate("element => element.oncopy({preventDefault(){}})")
-        dialog = workspace.get_by_role("dialog", name="Copy Preview text", exact=True)
+        dialog = workspace.get_by_role("dialog", name="Copy selection", exact=True)
         await expect(dialog).to_be_visible()
         text = dialog.get_by_role("textbox", name="Board text", exact=True)
         await expect(text).to_be_focused()
         content = await text.input_value()
-        assert content.startswith("HELLO")
-        assert len(content.splitlines()) == 6
-        assert all(len(row) == 22 for row in content.splitlines())
+        assert json.loads(content) == {"version": 1, "rows": 1, "columns": 1, "bits": [["H"]]}
         assert await text.evaluate("element=>element.selectionEnd-element.selectionStart") == len(
             content
         )
