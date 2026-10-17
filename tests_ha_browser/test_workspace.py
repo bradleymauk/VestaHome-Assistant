@@ -15,6 +15,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.presentation import review_metadata
 from tools.bootstrap_ha_browser import browser_entries, check_browser_review
+from tools.build_private_preview import MODULES
 
 ROOT = Path(__file__).parents[1]
 
@@ -217,14 +218,7 @@ async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
         "__TYPING_METADATA__", json.dumps(metadata).replace("<", "\\u003c")
     ).replace("__PREVIEW_VERSION__", "synthetic-library-test")
     assets = {"index.html": html}
-    for name in (
-        "index.js",
-        "editor.js",
-        "session.js",
-        "styles.js",
-        "library-review.js",
-        "schedule-review.js",
-    ):
+    for name in MODULES:
         assets[name] = (ROOT / "custom_components/vestahome/frontend" / name).read_text(
             encoding="utf-8"
         )

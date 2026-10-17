@@ -27,7 +27,7 @@ async def test_frontend_navigation_and_all_shipped_modules(installation):
             assert response.status == 200
             assert "<html" in (await response.text()).lower()
     root = Path(__file__).parents[1] / "custom_components/vestahome/frontend"
-    for asset in ("index.js", "editor.js", "session.js", "styles.js"):
+    for asset in ("index.js", "editor.js", "session.js", "styles.js", "shared-labels.js"):
         async with client.get(f"{origin}/vestahome-static/{asset}") as response:
             assert response.status == 200
             assert "javascript" in response.headers["Content-Type"]
