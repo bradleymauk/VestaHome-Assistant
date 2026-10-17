@@ -54,6 +54,16 @@ test('Reconciled category mutations refresh categories and close nested confirma
   }
 });
 
+test('Category rename retains name-field focus after async admission; removal stays Cancel-first',async()=>{
+  for(const rename of [true,false]){
+    const value=panel(),focused=[],dialog={open:true,querySelector:selector=>({textContent:'',focus:()=>focused.push(selector)})};
+    value.workspace={isConnected:true};value.buttons=()=>{};value.epoch=1;value.working=false;value.library.querySelector=()=>({textContent:''});
+    if(rename)value.categoryEdit=dialog;else value.categoryDelete=dialog;
+    await value.run(value.library,async()=>{value.focusAfter=dialog;});
+    assert.deepEqual(focused,[rename?'[data-library-name]':'[data-close]']);
+  }
+});
+
 test('Reconciled deletion cannot recreate an undo stack from a closed or previous Library session',()=>{
   const value=panel();value.library.open=false;
   value.recordResult('delete',{references:[{id:'old',revision:'2'}]});assert.equal(value.undo.length,0);

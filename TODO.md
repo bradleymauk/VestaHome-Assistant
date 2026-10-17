@@ -17,9 +17,14 @@ bounded pages, never sorts only the visible page, and preserves the existing
 5000-identity request budget without a content cap. Added pure budget/race/order
 tests and isolated real-browser category/recovery/order/lost-reply scenarios.
 No schema, imported contract, dependency, live HA, stored-key, board, hosted-demo
-or installation/configuration changes. Local gates pass 228 foundation and 54
+or installation/configuration changes. Local gates pass 228 foundation and 55
 frontend tests, lint/format and every regular/concentrated 1k/2.5k/5k storage
 workload. Exact-source isolated HA/browser evidence is pending the hosted run.
+Review also added an async rename-focus regression test, retained Saved-last for
+an off-page Move category and reduced ordering scratch data to ID/revision only.
+Initial source c4caca1 passed all four Windows/Linux lanes plus isolated HA/HTTP;
+82 browser cases passed and both engines exposed the already-corrected rename
+focus regression. The two assertions remain required in the follow-up run.
 Remaining offline presentation priority: bounded carousel/thumbnails, then virtual
 Current animation/lifecycle parity. Drag sorting and bundled catalog admission
 remain separate; Green integration/backup/restart and expanded static deployment

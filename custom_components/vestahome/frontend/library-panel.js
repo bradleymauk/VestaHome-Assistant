@@ -14,7 +14,7 @@ export async function libraryOrder(client,operation,options,valid) {
   do {
     const page=await client.page(operation,{...options,limit:64,cursor});valid();
     if(generation!==undefined&&generation!==page.generation)throw libraryError('stale_page');generation=page.generation;
-    for(const entry of page.entries){if(seen.has(entry.id))throw libraryError('invalid_order');seen.add(entry.id);entries.push(entry);if(entries.length>5000)throw libraryError('operation_too_large');}
+    for(const entry of page.entries){if(seen.has(entry.id))throw libraryError('invalid_order');if(entries.length>=5000)throw libraryError('operation_too_large');seen.add(entry.id);entries.push({id:entry.id,revision:entry.revision});}
     cursor=page.next_cursor;if(cursor&&(entries.length>=5000||page.entries.length===0))throw libraryError('operation_too_large');
   }while(cursor);
   return {entries,generation};
@@ -79,7 +79,7 @@ export class LibraryPanel {
   async run(dialog,operation) {
     if(this.working)return;this.working=true;const epoch=this.epoch;const valid=()=>{if(!this.workspace.isConnected||!dialog.open||epoch!==this.epoch)throw libraryError('library_session_changed');};this.buttons();q(dialog,'[data-error]').textContent='';
     try{await operation(valid);}catch(error){if(dialog.open&&epoch===this.epoch)q(dialog,'[data-error]').textContent=ERRORS[error.code]||'Library operation not confirmed. Retry Library if storage is unavailable, then check the original outcome before saving again.';}
-    finally{this.working=false;this.buttons();const focus=this.focusAfter;this.focusAfter=null;if(focus?.open&&this.workspace.isConnected){q(focus,focus===this.save?'[data-library-name]':focus===this.library?`[data-view="${this.view}"]`:'[data-close]').focus();}}
+    finally{this.working=false;this.buttons();const focus=this.focusAfter;this.focusAfter=null;if(focus?.open&&this.workspace.isConnected){q(focus,[this.save,this.categoryEdit].includes(focus)?'[data-library-name]':focus===this.library?`[data-view="${this.view}"]`:'[data-close]').focus();}}
   }
   validName(value) {try{this.names.normalize(value);return true;}catch{return false;}}
   buttons() {
@@ -117,7 +117,7 @@ export class LibraryPanel {
   async mutation(command,args,valid) {if(command==='delete')this.undoOwner=this.librarySession;const result=await this.client.mutate(command,args);valid();this.recordResult(command,result);return result;}
   recordResult(command,result) {const nonce=this.client.pending?.reserved.nonce;if(this.handled===nonce)return;this.handled=nonce;if(command==='delete'&&this.library.open&&this.undoOwner===this.librarySession){this.undo.push(result.references[0]);if(this.undo.length>5)this.undo.shift();}}
   async changeItem(command) {this.run(this.library,async valid=>{const selected=this.selected;await this.mutation(command,{identity:selected.id,revision:selected.revision},valid);if(command==='restore'){const restored=await this.client.get(selected.id);valid();q(this.library,'[data-status]').textContent='Restored: '+restored.name;}await this.items(null,valid);});}
-  openEdit(mode) {if(this.working||!this.selected)return;this.editMode=mode;this.editTarget=this.selected;q(this.edit,'[data-library-name]').value=this.selected.name;q(this.edit,'[data-rename-field]').hidden=mode!=='rename';q(this.edit,'[data-move-field]').hidden=mode!=='move';q(this.edit,'[data-category]').replaceChildren(new Option('Saved',this.savedId));this.show(this.edit);q(this.edit,mode==='rename'?'[data-library-name]':'[data-category]').focus();if(mode==='move')this.run(this.edit,async valid=>{await this.categories(this.edit,null,valid);const category=await this.client.get(this.editTarget.category_id,'get_category');valid();const select=q(this.edit,'[data-category]');if(![...select.options].some(option=>option.value===category.id))select.append(new Option(category.name,category.id));select.value=category.id;});}
+  openEdit(mode) {if(this.working||!this.selected)return;this.editMode=mode;this.editTarget=this.selected;q(this.edit,'[data-library-name]').value=this.selected.name;q(this.edit,'[data-rename-field]').hidden=mode!=='rename';q(this.edit,'[data-move-field]').hidden=mode!=='move';q(this.edit,'[data-category]').replaceChildren(new Option('Saved',this.savedId));this.show(this.edit);q(this.edit,mode==='rename'?'[data-library-name]':'[data-category]').focus();if(mode==='move')this.run(this.edit,async valid=>{await this.categories(this.edit,null,valid);const category=await this.client.get(this.editTarget.category_id,'get_category');valid();const select=q(this.edit,'[data-category]');if(![...select.options].some(option=>option.value===category.id))select.insertBefore(new Option(category.name,category.id),[...select.options].find(option=>option.value===this.savedId));select.value=category.id;});}
   openCategory(mode) {this.run(this.library,async valid=>{
     const identity=q(this.library,'[data-category]').value;if(!identity||identity===this.savedId)throw libraryError('protected_category');
     const category=await this.client.get(identity,'get_category');valid();
