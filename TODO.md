@@ -5,7 +5,7 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
-HA-003 Playground/command-layout pass (2026-10-17, hosted verification pending):
+HA-003 Playground/command-layout pass (verified 2026-10-17):
 owner approved board-free onboarding and clarified that it must be WPF-style
 Playground, not merely a Library-only label. Added a unique no-key virtual target;
 real Flagship setup remains read-verified. Explicit virtual Publish commits one
@@ -28,7 +28,8 @@ installed unimplemented actions stay disabled, Settings links to HA configuratio
 Expanded generated labels from the same authenticated pinned WPF blobs, not
 uncommitted parent edits. Added real-target/virtual publication tests and existing
 Chromium/Firefox geometry checks at 1280/1024/800 desktop widths. No new dependency,
-live HA, stored key, board, production config/data or Green deployment.
+live HA API, stored key, board or production config/data access during validation.
+The separately approved static-only Green update is recorded below.
 Local strict gates pass 221 foundation/40 frontend cases, plus all required
 1k/2.5k/5k startup/backup/page/order workloads; no required failures/skips.
 Local rendered review caught the static demo's missing HA icon-component owner:
@@ -42,8 +43,31 @@ browser checks exposed old tab-order/text expectations after the command move
 and a new test's tuple-fixture unpacking error (50 browser cases passed). Corrected
 the tests to assert the new Clear-first keyboard sequence and icon accessible
 name, retaining focus/theme and publication checks without changing timeouts.
-Next: exact-source CI, owner visual review, then authenticated permanent Library
-commands/UI. Mobile, AI, search and distribution remain deferred.
+Corrected source c4f1ab22e7e9 passed all five jobs in
+[run 39067511161](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/39067511161):
+221 foundation/40 frontend per Windows/Linux lane, all required regular and
+concentrated 1k/2.5k/5k workloads, 208 isolated HA, 7 HTTP and 62 Chromium/Firefox
+cases, no required failures/skips. Prior-source failures remain above as evidence;
+no assertion, deadline, isolation or quality gate was weakened.
+
+After that exact-source CI passed, owner-approved backup/replacement updated only
+the eight static demo files in HA Green's www/vestahome-preview directory.
+Verified originals are retained locally under ignored artifacts/private-preview/
+backups/before-c4f1ab2-4e57945185c142b89109b6106116b4c6. All eight share hashes and
+HTTP 200 response bytes match PRIVATE_PREVIEW.json from source c4f1ab22e7e9.
+Archive SHA-256: c36064d3fd3ac51aa02666b988b6f949d68b4320af6262b9d84380ed6e3dc98e.
+Hosted source banner and command-row rendering were checked in the in-app browser;
+the owner's Windows/Firefox visual confirmation remains distinct evidence.
+Preview URL: /local/vestahome-preview/index.html?review=c4f1ab22e7e9.
+No integration/database installation, configuration change, HA restart, API/key or
+board access occurred. Hosted Library/scheduling remain memory-only prototypes;
+the durable virtual Playground was tested only in isolated HA, not installed on
+Green. Owned temporary localhost review servers were stopped.
+Next: owner visual review, then authenticated permanent Library commands/UI
+(offline implementation/isolated CI; no live HA needed). Actual integration/private
+store installation and backup/restart validation require separate authorization.
+Animated virtual Current remains open. Mobile, AI, search and distribution remain
+deferred.
 
 HA-003 HA-owned Library lifecycle pass (verified 2026-10-17):
 domain setup now retains one executor-backed Library owner and normal-stop drain,
