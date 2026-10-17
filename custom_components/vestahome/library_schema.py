@@ -1,0 +1,40 @@
+"""Private user-only candidate schema; not a sync or installed HA contract."""
+
+from .domain._library_names import SAVED_CATEGORY_ID
+from .domain.library_names import comparison_key
+
+SCHEMA_VERSION = 2
+
+
+def create_schema(connection, identity):
+    """Create record-oriented tables inside the caller's explicit transaction."""
+    statements = (
+        "CREATE TABLE collection (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+        "collection_id TEXT NOT NULL, generation INTEGER NOT NULL CHECK(generation>=0), "
+        "next_order INTEGER NOT NULL CHECK(next_order>=0), "
+        "category_count INTEGER NOT NULL CHECK(category_count>=1)) STRICT",
+        "CREATE TABLE categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key BLOB NOT NULL, "
+        "revision INTEGER NOT NULL CHECK(revision>0), position INTEGER NOT NULL CHECK(position>=0), "
+        "active INTEGER NOT NULL CHECK(active IN (0,1))) STRICT",
+        "CREATE UNIQUE INDEX category_names ON categories(name_key) WHERE active=1",
+        "CREATE UNIQUE INDEX category_positions ON categories(position) WHERE active=1",
+        "CREATE TABLE items (id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key BLOB NOT NULL, "
+        "category_id TEXT NOT NULL REFERENCES categories(id), payload TEXT NOT NULL "
+        "CHECK(length(CAST(payload AS BLOB))<=8192), captured_utc TEXT NOT NULL, "
+        "rank INTEGER NOT NULL CHECK(rank>0), revision INTEGER NOT NULL CHECK(revision>0), "
+        "trashed INTEGER NOT NULL CHECK(trashed IN (0,1)), deleted_utc TEXT, "
+        "device_type TEXT NOT NULL CHECK(device_type='Flagship'), deleted_category_name TEXT, "
+        "CHECK((trashed=0 AND deleted_utc IS NULL AND deleted_category_name IS NULL) OR "
+        "(trashed=1 AND deleted_utc IS NOT NULL AND deleted_category_name IS NOT NULL))) STRICT",
+        "CREATE UNIQUE INDEX active_item_names ON items(device_type,name_key) WHERE trashed=0",
+        "CREATE INDEX category_members ON items(category_id,trashed,rank DESC,id)",
+        "CREATE INDEX item_lifecycle_order ON items(trashed,rank DESC,id)",
+        "CREATE TABLE markers (id TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK(revision>0)) STRICT",
+    )
+    for statement in statements:
+        connection.execute(statement)
+    connection.execute("INSERT INTO collection VALUES (1, ?, 0, 0, 1)", (identity,))
+    connection.execute(
+        "INSERT INTO categories VALUES (?, 'Saved', ?, 1, 0, 1)",
+        (SAVED_CATEGORY_ID, comparison_key("Saved").encode("utf-8")),
+    )

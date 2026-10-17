@@ -1,0 +1,264 @@
+"""Transaction-local SQL record mapping; no command admission or HA lifetime."""
+
+from datetime import UTC, datetime
+
+from .domain._library_names import SAVED_CATEGORY_ID
+from .domain.library import LibraryCategory, LibraryError, LibraryItem, _identity
+from .domain.library_names import comparison_key, normalize_name
+from .domain.message import LogicalMessage
+from .library_database import LibraryStorageError
+
+ITEM_COLUMNS = "id,name,category_id,payload,captured_utc,rank,revision,trashed,deleted_utc,device_type,deleted_category_name,name_key"
+
+
+def _timestamp(value):
+    if type(value) is not str or not value.endswith("Z"):
+        raise ValueError()
+    parsed = datetime.fromisoformat(value)
+    if parsed.astimezone(UTC).isoformat().replace("+00:00", "Z") != value:
+        raise ValueError()
+
+
+class LibraryRecords:
+    """Indexed primitives used only inside the caller's one explicit transaction."""
+
+    def __init__(self, connection, generation):
+        self.connection, self.generation = connection, generation
+        self.changed = False
+
+    def identity_exists(self, identity):
+        return (
+            self.connection.execute(
+                "SELECT id FROM categories WHERE id=? UNION ALL SELECT id FROM items WHERE id=? "
+                "UNION ALL SELECT id FROM markers WHERE id=? LIMIT 1",
+                (identity, identity, identity),
+            ).fetchone()
+            is not None
+        )
+
+    def category_state(self, identity):
+        row = self.connection.execute(
+            "SELECT id,name,revision,position,active,name_key FROM categories WHERE id=?",
+            (identity,),
+        ).fetchone()
+        if row is None:
+            raise LibraryError("category_missing")
+        try:
+            if normalize_name(row[1]) != row[1] or row[5] != comparison_key(row[1]).encode("utf-8"):
+                raise ValueError()
+            if row[2] < 1 or row[3] < 0 or row[4] not in (0, 1):
+                raise ValueError()
+            return LibraryCategory(_identity(row[0]), row[1], row[2]), row[3], bool(row[4])
+        except ValueError, TypeError:
+            raise LibraryStorageError("invalid_library_store") from None
+
+    def category(self, identity):
+        category, _, active = self.category_state(identity)
+        if not active:
+            raise LibraryError("category_missing")
+        return category
+
+    def item(self, identity):
+        row = self.connection.execute(
+            f"SELECT {ITEM_COLUMNS} FROM items WHERE id=?", (identity,)
+        ).fetchone()
+        if row is None:
+            gone = self.connection.execute(
+                "SELECT 1 FROM markers WHERE id=?", (identity,)
+            ).fetchone()
+            raise LibraryError("item_gone" if gone else "item_missing")
+        try:
+            if normalize_name(row[1]) != row[1] or row[11] != comparison_key(row[1]).encode(
+                "utf-8"
+            ):
+                raise ValueError()
+            if row[5] < 1 or row[6] < 1 or row[7] not in (0, 1) or row[9] != "Flagship":
+                raise ValueError()
+            _timestamp(row[4])
+            if row[7]:
+                _timestamp(row[8])
+                if normalize_name(row[10]) != row[10]:
+                    raise ValueError()
+            elif row[8] is not None or row[10] is not None:
+                raise ValueError()
+            message = LogicalMessage.from_json(row[3])
+            self.category_state(row[2])
+            return LibraryItem(
+                _identity(row[0]),
+                row[1],
+                _identity(row[2]),
+                message,
+                row[4],
+                row[5],
+                row[6],
+                bool(row[7]),
+                row[8],
+                row[9],
+                row[10],
+            )
+        except ValueError, TypeError:
+            raise LibraryStorageError("invalid_library_store") from None
+
+    def name_exists(self, key, *, category=False, excluding=None):
+        if category:
+            statement = "SELECT 1 FROM categories WHERE active=1 AND name_key=? AND id!=? LIMIT 1"
+        else:
+            statement = "SELECT 1 FROM items WHERE trashed=0 AND device_type='Flagship' AND name_key=? AND id!=? LIMIT 1"
+        return (
+            self.connection.execute(statement, (key.encode("utf-8"), excluding or "")).fetchone()
+            is not None
+        )
+
+    def namespace_count(self, *, category=False):
+        statement = (
+            "SELECT count(*) FROM categories WHERE active=1"
+            if category
+            else "SELECT count(*) FROM items WHERE trashed=0"
+        )
+        return self.connection.execute(statement).fetchone()[0]
+
+    def new_rank(self):
+        return self.connection.execute(
+            "UPDATE collection SET next_order=next_order+1 WHERE singleton=1 RETURNING next_order"
+        ).fetchone()[0]
+
+    def write_item(self, item):
+        self.connection.execute(
+            "INSERT INTO items (id,name,category_id,payload,captured_utc,rank,revision,trashed,deleted_utc,device_type,deleted_category_name,name_key) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+            "name=excluded.name,category_id=excluded.category_id,payload=excluded.payload,"
+            "captured_utc=excluded.captured_utc,rank=excluded.rank,revision=excluded.revision,"
+            "trashed=excluded.trashed,deleted_utc=excluded.deleted_utc,device_type=excluded.device_type,"
+            "deleted_category_name=excluded.deleted_category_name,name_key=excluded.name_key",
+            (
+                item.id,
+                item.name,
+                item.category_id,
+                item.message.to_json(),
+                item.captured_utc,
+                item.order,
+                item.revision,
+                int(item.trashed),
+                item.deleted_utc,
+                item.device_type,
+                item.deleted_category_name,
+                comparison_key(item.name).encode("utf-8"),
+            ),
+        )
+        self.changed = True
+
+    def _shift(self, start, delta):
+        # Move the suffix into a disjoint positive range first: SQLite's unique
+        # indexes are immediate, so an in-place +/-1 update can collide mid-scan.
+        offset = self.connection.execute(
+            "SELECT category_count+1 FROM collection WHERE singleton=1"
+        ).fetchone()[0]
+        self.connection.execute(
+            "UPDATE categories SET position=position+? WHERE active=1 AND position>=?",
+            (offset, start),
+        )
+        self.connection.execute(
+            "UPDATE categories SET position=position-?+? WHERE active=1 AND position>=?",
+            (offset, delta, start + offset),
+        )
+
+    def activate_category(self, category, *, position=None):
+        saved_position = self.connection.execute(
+            "SELECT position FROM categories WHERE id=?", (SAVED_CATEGORY_ID,)
+        ).fetchone()[0]
+        position = saved_position if position is None else min(position, saved_position)
+        self._shift(position, 1)
+        self.connection.execute(
+            "INSERT INTO categories VALUES (?,?,?,?,?,1) ON CONFLICT(id) DO UPDATE SET "
+            "name=excluded.name,name_key=excluded.name_key,revision=excluded.revision,position=excluded.position,active=1",
+            (
+                category.id,
+                category.name,
+                comparison_key(category.name).encode("utf-8"),
+                category.revision,
+                position,
+            ),
+        )
+        self.connection.execute(
+            "UPDATE collection SET category_count=category_count+1 WHERE singleton=1"
+        )
+        self.changed = True
+
+    def rename_category(self, category):
+        self.connection.execute(
+            "UPDATE categories SET name=?,name_key=?,revision=? WHERE id=?",
+            (
+                category.name,
+                comparison_key(category.name).encode("utf-8"),
+                category.revision,
+                category.id,
+            ),
+        )
+        self.changed = True
+
+    def member_count(self, identity):
+        return self.connection.execute(
+            "SELECT count(*) FROM items WHERE category_id=? AND trashed=0", (identity,)
+        ).fetchone()[0]
+
+    def retire_members(self, category, disposition, timestamp):
+        if disposition == "keep":
+            self.connection.execute(
+                "UPDATE items SET category_id=?,revision=revision+1 WHERE category_id=? AND trashed=0",
+                (SAVED_CATEGORY_ID, category.id),
+            )
+        elif disposition == "delete":
+            self.connection.execute(
+                "UPDATE items SET trashed=1,revision=revision+1,deleted_utc=?,deleted_category_name=? WHERE category_id=? AND trashed=0",
+                (timestamp, category.name, category.id),
+            )
+
+    def deactivate_category(self, category):
+        position = self.connection.execute(
+            "SELECT position FROM categories WHERE id=?", (category.id,)
+        ).fetchone()[0]
+        self.connection.execute(
+            "UPDATE categories SET active=0,revision=? WHERE id=?", (category.revision, category.id)
+        )
+        self._shift(position + 1, -1)
+        self.connection.execute(
+            "UPDATE collection SET category_count=category_count-1 WHERE singleton=1"
+        )
+        self.changed = True
+
+    def purge(self, identity, revision):
+        self.connection.execute("DELETE FROM items WHERE id=?", (identity,))
+        self.connection.execute("INSERT INTO markers VALUES (?,?)", (identity, revision))
+        self.changed = True
+
+    def reorder_categories(self, order):
+        offset = len(order) + 1
+        self.connection.execute(
+            "UPDATE categories SET position=position+? WHERE active=1", (offset,)
+        )
+        for position, identity in enumerate(order):
+            self.connection.execute(
+                "UPDATE categories SET position=? WHERE id=?", (position, identity)
+            )
+        self.changed = True
+
+    def member_key(self, category_id, identity):
+        row = self.connection.execute(
+            "SELECT rank,id FROM items WHERE id=? AND category_id=? AND trashed=0",
+            (identity, category_id),
+        ).fetchone()
+        if row is None:
+            raise LibraryError("invalid_order")
+        return -row[0], row[1]
+
+    def reorder_items(self, order):
+        highest = self.connection.execute(
+            "UPDATE collection SET next_order=next_order+? WHERE singleton=1 RETURNING next_order",
+            (len(order),),
+        ).fetchone()[0]
+        for index, identity in enumerate(order):
+            self.connection.execute(
+                "UPDATE items SET rank=?,revision=revision+1 WHERE id=?",
+                (highest - index, identity),
+            )
+        self.changed = True

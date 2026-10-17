@@ -42,10 +42,17 @@ def comparison_key(value):
 
 def restored_name(value, occupied):
     """Allocate a non-overwriting bounded recovery name without splitting scalars."""
+    return recovery_name(value, lambda key: key in occupied, len(occupied))
+
+
+def recovery_name(value, is_occupied, occupied_count):
+    """Use indexed namespace probes without materializing every stored name."""
+    if type(occupied_count) is not int or occupied_count < 0:
+        raise LibraryNameError()
     name = normalize_name(value)
-    if comparison_key(name) not in occupied:
+    if not is_occupied(comparison_key(name)):
         return name
-    for count in range(1, len(occupied) + 2):
+    for count in range(1, occupied_count + 2):
         suffix = f" (restored {count})"
         budget = MAXIMUM_UTF16_UNITS - len(suffix)
         base, used = [], 0
@@ -56,6 +63,6 @@ def restored_name(value, occupied):
             base.append(char)
             used += size
         candidate = "".join(base) + suffix
-        if comparison_key(candidate) not in occupied:
+        if not is_occupied(comparison_key(candidate)):
             return candidate
     raise LibraryNameError()

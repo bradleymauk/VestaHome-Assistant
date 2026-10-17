@@ -176,8 +176,8 @@ restoration and purging are distinct from mutating the installed catalog files.
 
 ## 6. Recommended storage and ownership
 
-The first isolated candidate in `library_database.py` implements only collection/
-protected-Saved schema ownership, exclusive first-use creation, read-only reopen,
+The isolated database boundary in `library_database.py` implements collection/
+protected-Saved ownership, exclusive first-use creation, read-only reopen,
 explicit transactional initialization and SQLite-backup verification. It has no
 default HA path and refuses active-event-loop calls. Each operation creates/uses/
 closes a same-thread connection. Current candidate policy: rollback DELETE journal,
@@ -193,11 +193,47 @@ migration is implemented. Tests use temporary stores, including committed WAL
 pages, bounded busy failure and injected rollback/deadline outcomes. The selected
 default remains DELETE; the WAL test proves backup coherence, not a policy switch.
 
-This foundation is not a saved-board repository yet. Record-level create/overwrite/
-Deleted recovery/category/order mutations, bounded receipts/pages, concurrency,
-async admission/cancellation/shutdown ownership and 1k/10k/50k measurement still
-precede HA command/UI wiring. Candidate schema one is private test evidence, not
-a deployed storage compatibility or synchronization contract.
+The synchronous isolated repository now implements user create/overwrite/rename/
+move/delete/restore/purge and category create/rename/removal/recreation/ordering.
+Each operation admits one immediate transaction and advances generation exactly
+once only when changed. Overwrite archives the complete prior version in the same
+transaction; recovery preserves IDs/capture/rank, safely allocates reused names
+and recreates missing category identities atomically. Category removal returns an
+affected count, not an unbounded collection of private boards. Reorder requests
+are exact identity permutations fenced by generation; no-ops preserve all state.
+
+Private schema two stores metadata, category/recovery state, one logical payload
+per item and minimal purged-ID markers as separate records. Derived name keys are
+UTF-8 bytes of the frozen comparison key (BLOB), not SQLite NOCASE. Partial unique
+indexes protect active category names/positions and active device-family item
+names. Identity, lifecycle/category membership and local rank indexes serve the
+currently admitted operations only; no search fields/FTS or sync schema is chosen.
+An 8192-byte logical payload guard exceeds the canonical 132-cell vocabulary's
+serialized size; it is not a Saved/Deleted item-count limit. Item and category IDs
+cannot be reused after purge/removal. Category positions move through a disjoint
+temporary range inside the transaction to satisfy immediate unique constraints.
+
+No whole-Library snapshot is loaded for a command. Single-record reads validate
+stored names/keys, logical payloads, timestamps and identity references; indexed
+name probes allocate recovery suffixes without materializing the namespace.
+Explicit integrity inspection/backup performs structural checks; command headers
+avoid repeating a full quick-check on every point operation. Startup semantic
+admission and bounded pages remain runtime gates. Restored-name probe count is
+bounded by the current namespace cardinality, not a product content cap.
+
+Schema one was an undeployed temporary ownership prototype. It is now rejected
+unchanged as unsupported, not auto-migrated, reset or imported. Schema two is also
+private test evidence, not a deployed compatibility or synchronization contract.
+No schema change to an installed store is authorized; eventual migration still
+requires its own verified coherent backup/admission and interruption tests.
+
+Receipts/lost-acknowledgement reconciliation, bounded pages, async admission/
+cancellation/shutdown ownership and 1k/10k/50k measurement still precede HA command/
+UI wiring. The candidate does not automatically retry. A returned result follows
+COMMIT; a generic unavailable error must not be interpreted as proof that a lost
+acknowledgement did not commit. Current rollback tests inject known failures before
+commit, including between grouped writes. They do not prove power-loss behavior
+or admit a production write queue. No new database is installed on the HA Green.
 
 Recommend a dedicated integration-owned SQLite file using Python's standard
 sqlite3 adapter, behind an async Library service and UI/network-independent domain

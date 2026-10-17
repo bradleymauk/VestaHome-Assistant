@@ -12,6 +12,7 @@ from uuid import UUID
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.library_database import (
     APPLICATION_ID,
+    SCHEMA_VERSION,
     LibraryDatabase,
     LibraryStorageError,
 )
@@ -37,9 +38,11 @@ class LibraryDatabaseTests(unittest.TestCase):
             self.assertEqual(
                 connection.execute("PRAGMA application_id").fetchone()[0], APPLICATION_ID
             )
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (1,))
             self.assertEqual(
-                connection.execute("SELECT * FROM categories").fetchall(),
+                connection.execute("PRAGMA user_version").fetchone(), (SCHEMA_VERSION,)
+            )
+            self.assertEqual(
+                connection.execute("SELECT id,name,revision,position FROM categories").fetchall(),
                 [(SAVED_CATEGORY_ID, "Saved", 1, 0)],
             )
         self.assertNotIn(metadata.collection_id, repr(metadata))

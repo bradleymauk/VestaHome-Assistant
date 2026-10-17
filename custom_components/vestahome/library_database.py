@@ -15,9 +15,9 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from .domain._library_names import SAVED_CATEGORY_ID
+from .library_schema import SCHEMA_VERSION, create_schema
 
 APPLICATION_ID = 0x56484C42
-SCHEMA_VERSION = 1
 LOCK_TIMEOUT_SECONDS = 0.25
 BACKUP_TIMEOUT_SECONDS = 2
 
@@ -65,8 +65,8 @@ class LibraryDatabase:
     """Explicit temporary-store candidate, with no default production path.
 
     Missing/empty/foreign/corrupt stores never become a successful empty Library.
-    Schema one currently contains collection/category ownership only; saved-item
-    transactions, receipts, paging, migration and HA ownership are later gates.
+    Schema two adds the isolated user-record candidate. Receipts, paging,
+    migration and HA ownership are still admission gates, not installed behavior.
     """
 
     def __init__(self, path):
@@ -93,23 +93,33 @@ class LibraryDatabase:
             raise
 
     @staticmethod
-    def _metadata(connection):
+    def _metadata(connection, *, integrity=True):
         if connection.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
             raise LibraryStorageError("invalid_library_store")
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         if version != SCHEMA_VERSION:
             raise LibraryStorageError("unsupported_library_schema")
-        if connection.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
+        if integrity and (
+            connection.execute("PRAGMA quick_check(1)").fetchone() != ("ok",)
+            or connection.execute("PRAGMA foreign_key_check").fetchone() is not None
+        ):
             raise LibraryStorageError("invalid_library_store")
         rows = connection.execute(
-            "SELECT collection_id, generation FROM collection LIMIT 2"
+            "SELECT collection_id, generation, category_count FROM collection LIMIT 2"
         ).fetchall()
         if len(rows) != 1 or type(rows[0][1]) is not int or rows[0][1] < 0:
             raise LibraryStorageError("invalid_library_store")
         saved = connection.execute(
-            "SELECT name, revision, position FROM categories WHERE id=?", (SAVED_CATEGORY_ID,)
+            "SELECT name, revision, position FROM categories WHERE id=? AND active=1",
+            (SAVED_CATEGORY_ID,),
         ).fetchone()
-        if saved != ("Saved", 1, 0):
+        if type(rows[0][2]) is not int or rows[0][2] < 1 or saved != ("Saved", 1, rows[0][2] - 1):
+            raise LibraryStorageError("invalid_library_store")
+        if (
+            integrity
+            and connection.execute("SELECT count(*) FROM categories WHERE active=1").fetchone()[0]
+            != rows[0][2]
+        ):
             raise LibraryStorageError("invalid_library_store")
         return LibraryMetadata(_identity(rows[0][0]), rows[0][1])
 
@@ -144,19 +154,7 @@ class LibraryDatabase:
                     raise LibraryStorageError("library_unavailable")
                 connection.execute("BEGIN IMMEDIATE")
                 try:
-                    connection.execute(
-                        "CREATE TABLE collection (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
-                        "collection_id TEXT NOT NULL, generation INTEGER NOT NULL CHECK(generation>=0)) STRICT"
-                    )
-                    connection.execute(
-                        "CREATE TABLE categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, "
-                        "revision INTEGER NOT NULL CHECK(revision>0), "
-                        "position INTEGER NOT NULL UNIQUE CHECK(position>=0)) STRICT"
-                    )
-                    connection.execute("INSERT INTO collection VALUES (1, ?, 0)", (identity,))
-                    connection.execute(
-                        "INSERT INTO categories VALUES (?, 'Saved', 1, 0)", (SAVED_CATEGORY_ID,)
-                    )
+                    create_schema(connection, identity)
                     connection.execute(f"PRAGMA application_id={APPLICATION_ID}")
                     connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
                     metadata = self._metadata(connection)

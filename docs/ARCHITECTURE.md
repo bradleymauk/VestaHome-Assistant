@@ -29,9 +29,25 @@ shared-labels.js. It neither compiles/executes C# nor changes behavioral contrac
 HA-specific statuses and warnings are not imported. See FRONTEND.md for updates.
 
 The approved independent Library domain/transactional storage and desktop flow
-are in [LIBRARY_DESIGN.md](LIBRARY_DESIGN.md). Only a pure memory model, naming
-contract and explicitly synthetic UI prototype currently exist; no durable store
-or Library WebSocket command is installed. TODO.md owns the implementation gates.
+are in [LIBRARY_DESIGN.md](LIBRARY_DESIGN.md). The memory reference and explicitly
+synthetic UI are complemented by an isolated record-level SQLite candidate; no
+durable store or Library WebSocket command is installed. TODO.md owns delivery.
+
+`domain/library_mutations.py` owns user-record business rules over transaction-
+local record primitives. `library_records.py` maps those primitives to SQL without
+loading/saving the whole memory Library. `library_repository.py` owns same-thread
+connections, explicit BEGIN IMMEDIATE admission, rollback and post-COMMIT results.
+`library_database.py` owns explicit first-use creation, integrity inspection and
+backup; `library_schema.py` owns the private candidate tables/indexes. Domain code
+imports no SQL, filesystem or HA API. The memory implementation remains an
+independent behavior reference. Shared recovery-name allocation now accepts either
+an in-memory namespace or indexed probes, with identical Unicode/casing rules.
+
+The candidate has no list-all API, receipt, async owner, default production path
+or runtime registration. Bounded generation-fenced pages, lost-acknowledgement
+reconciliation, semantic startup admission, cancellation/drain and measured
+resource budgets remain gates before HA command/UI wiring. Generic storage failure
+is not proof of rollback after an unknown commit; do not blindly replay a command.
 
 `domain/library_names.py` consumes generated frozen ordinal/trim/UTF-16 rules
 from the authenticated shared subset; `domain/library.py` owns immutable records

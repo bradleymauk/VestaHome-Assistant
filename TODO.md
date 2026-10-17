@@ -5,6 +5,25 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 durable user-record mutation pass (2026-10-16): continued the approved
+private SQLite candidate, without installing it. Schema two implements separate
+user records, frozen BLOB namespace keys/unique active indexes, stable category
+positions, local ranks and minimal purge markers. Domain rules and SQL mapping
+are separate from the connection/transaction owner; commands never load/persist
+the entire memory Library. Includes durable create/overwrite+prior-version archive,
+rename/move/delete/restore/purge, category removal with keep/archive, stable-ID
+category recreation and exact generation-fenced ordering. No-ops do not advance
+revisions/generation. Point reads validate stored records; no list-all API added.
+Old undeployed schema-one candidates fail closed without migration/reset.
+Twenty-one new repository tests exercise all five shared lifecycle traces, all
+seven recovery cases and frozen name-comparison vectors through actual SQL,
+reopen/backup, concurrent duplicate saves/overwrites and injected grouped-write/
+pre-commit rollback. Local pinned foundation gate passes 153 tests, zero failures/
+skips. Hosted validation pending. No HA API, keys, board, production path or new
+preview deployment. Remaining before wiring: bounded receipts and generation-
+fenced paging, semantic startup admission, async cancellation/drain and measured
+1k/10k/50k/crash budgets. Search/mobile/AI/catalog/sync remain separate/deferred.
+
 HA-003 permanent Library storage started (2026-10-16): first isolated SQLite
 safety candidate implements explicit missing-path creation, collection identity/
 protected Saved, transactional initialization/rollback, safe read-only reopen and
