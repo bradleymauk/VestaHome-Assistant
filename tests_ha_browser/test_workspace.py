@@ -340,7 +340,7 @@ async def verify_schedule_review(page, workspace, current):
     await dialog.locator("[data-target]").select_option("demo-studio")
     await dialog.locator("[data-keep]").click()
     manage = workspace.locator("[data-manage-schedules]")
-    await expect(manage).to_have_text("Demo schedules (1)")
+    await expect(manage).to_have_attribute("aria-label", "Demo schedules (1)")
     await manage.click()
     listing = workspace.get_by_role("dialog", name="Demo schedules", exact=True)
     await expect(listing).to_contain_text("DEMO Studio")

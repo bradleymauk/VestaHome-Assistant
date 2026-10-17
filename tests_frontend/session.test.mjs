@@ -35,6 +35,7 @@ test('virtual Playground status is explicit and does not claim physical readback
   f.callbacks[0]({sequence:1,state:{...state(),virtual:true}});
   await session.send(draft(),'');
   assert.match(session.notice,/Published locally to Playground/);assert.doesNotMatch(session.notice,/observed readback/);
+  f.hass.callWS=async()=>{throw new Error('synthetic');};await session.send(draft(),'');assert.match(session.notice,/Refresh local Current/);assert.doesNotMatch(session.notice,/Delivery/);
   f.callbacks[0]({sequence:2,state:{...state(),virtual:'true'}});assert.equal(session.ready,false);session.disconnect();
 });
 

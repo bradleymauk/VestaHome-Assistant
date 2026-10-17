@@ -110,14 +110,14 @@ export class BoardSession {
     const message = draft.message();
     const options=strategy?{strategy,...(tuning.step_size!==undefined?{step_size:tuning.step_size}:{}),...(tuning.step_interval_ms!==undefined?{step_interval_ms:tuning.step_interval_ms}:{})}:{};
     validateMessage(message, this.values);
-    this.busy = true; this.notice = 'Sending…'; this.changed();
+    this.busy = true; this.notice = this.state?.virtual ? 'Publishing to Playground…' : 'Sending…'; this.changed();
     try {
       await this.hass.callWS({ type: 'vestahome/send', entry_id: this.entryId,
         message: JSON.stringify(message), ...options });
       if (generation !== this.generation) return;
-      this.notice = this.state?.virtual ? 'Published locally to Playground. No hardware contacted.' : draft.revision === revision ? 'Acknowledged. Waiting for observed readback.' : 'Previous draft acknowledged. Newer edits remain unsent.';
+      this.notice = this.state?.virtual ? (draft.revision === revision ? 'Published locally to Playground. No hardware contacted.' : 'Previous draft published locally to Playground. Newer edits remain unsent.') : draft.revision === revision ? 'Acknowledged. Waiting for observed readback.' : 'Previous draft acknowledged. Newer edits remain unsent.';
     } catch {
-      if (generation === this.generation) this.notice = 'Delivery not confirmed. Do not retry automatically; refresh before deciding.';
+      if (generation === this.generation) this.notice = this.state?.virtual ? 'Playground publication not confirmed. Refresh local Current before retrying.' : 'Delivery not confirmed. Do not retry automatically; refresh before deciding.';
     } finally {
       if (generation === this.generation) { this.busy = false; this.changed(); }
     }

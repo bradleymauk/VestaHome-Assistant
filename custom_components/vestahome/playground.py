@@ -65,6 +65,7 @@ class PlaygroundCoordinator(PresentationSource):
             if self._closing:
                 raise asyncio.CancelledError()
             self._accept(snapshot)
+            self.publish_status = PublishStatus.IDLE
         except Exception:
             self.last_update_success = False
             raise PlaygroundUnavailable() from None

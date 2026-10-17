@@ -88,3 +88,4 @@ async def test_command_layout_matches_wpf_action_placement(installation, browser
     await expect(workspace.locator("[data-library]")).to_be_disabled()
     await expect(workspace.locator("[data-save-board]")).to_be_disabled()
     await expect(workspace.locator("[data-history]")).to_be_disabled()
+    await expect(workspace.locator(".action-rail svg")).to_have_count(3)

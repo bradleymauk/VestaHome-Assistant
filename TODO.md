@@ -31,6 +31,12 @@ Chromium/Firefox geometry checks at 1280/1024/800 desktop widths. No new depende
 live HA, stored key, board, production config/data or Green deployment.
 Local strict gates pass 221 foundation/40 frontend cases, plus all required
 1k/2.5k/5k startup/backup/page/order workloads; no required failures/skips.
+Local rendered review caught the static demo's missing HA icon-component owner:
+right-rail icons are now inline SVG with visible theme fallbacks. Closed transition
+selection is graphic/name only; option descriptions remain available when open.
+Virtual failure/retry wording refers to local Current, and successful explicit
+Refresh clears the stale failure outcome without replaying publication. Updated
+the demo schedule-count assertion to its icon's accessible name, not removed text.
 Next: exact-source CI, owner visual review, then authenticated permanent Library
 commands/UI. Mobile, AI, search and distribution remain deferred.
 

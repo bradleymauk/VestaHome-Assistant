@@ -76,6 +76,10 @@ memory-only dialogs, not extra heading/Publish-footer buttons. Its Settings link
 is disabled because the disconnected demo has no HA configuration owner.
 Browser geometry checks compare visible summary/input edges, action bottoms and
 rail rectangles at 1280/1024/800 desktop widths, not just wrapper coordinates.
+Rail icons are inline SVG, so the disconnected static review does not depend on
+HA loading its ha-icon component. Icon borders/theme fallbacks keep all actions
+visible, including disabled configuration. The closed transition picker shows
+graphic/name only; descriptions remain in the open options, matching WPF.
 
 ## Virtual Playground
 

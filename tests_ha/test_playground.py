@@ -168,6 +168,7 @@ async def test_virtual_lost_commit_reply_requires_explicit_refresh_not_replay(ha
     )
     assert refreshed["success"] and coordinator.data == target
     assert coordinator._snapshot.revision == 1
+    assert str(coordinator.publish_status) == "idle"
 
 
 async def test_cancelled_virtual_caller_keeps_gate_and_unload_waits_for_commit(hass, playground):
