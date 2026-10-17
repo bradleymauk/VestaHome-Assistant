@@ -8,6 +8,7 @@ from contextlib import closing
 from uuid import UUID
 
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.library_names import comparison_key
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.values import LOGICAL_VALUES
@@ -18,11 +19,15 @@ SIZES = (1000, 2500, 5000)
 MIB = 1024 * 1024
 
 
-def seed(path, count):
+def seed(path, count, *, single_category=False, all_active=False):
     """Bulk fixture generation is not a public ingestion/per-save benchmark."""
     LibraryDatabase(path).create()
     store = SqliteLibrary(path)
-    categories = [store.add_category(f"Fixture category {index}") for index in range(31)]
+    categories = (
+        []
+        if single_category
+        else [store.add_category(f"Fixture category {index}") for index in range(31)]
+    )
     categories.append(store.get_category(SAVED_CATEGORY_ID))
     longest = max(LOGICAL_VALUES, key=lambda value: (len(value), value))
     message = LogicalMessage([[longest] * 22 for _ in range(6)])
@@ -32,7 +37,7 @@ def seed(path, count):
         for index in range(1, count + 1):
             category = categories[index % len(categories)]
             name = "\u03a9" * 70 + f"{index:06}"
-            trashed = int(index % 5 == 0)
+            trashed = int(not all_active and index % 5 == 0)
             yield (
                 str(UUID(int=1000 + index)),
                 name,
@@ -173,3 +178,61 @@ def scale(path, count):
 def report(value):
     """Only synthetic counts/timings: never paths, names, tokens or board payloads."""
     print(json.dumps(value, sort_keys=True), flush=True)
+
+
+def ordering_scale(path, count):
+    """Admit an exact full-category permutation at every owner-selected test size."""
+    store, _ = seed(path, count, single_category=True, all_active=True)
+    order = tuple(str(UUID(int=1000 + index)) for index in range(1, count + 1))
+    original_generation = store.generation
+    original_page = store.page_items(category_id=SAVED_CATEGORY_ID)
+    # Invalid complete permutations must fail atomically even beyond the old
+    # 512-identity admission envelope. Never silently chunk or drop identities.
+    invalid = (
+        (order[:-1], original_generation),
+        (order[:-1] + (order[0],), original_generation),
+        (order[:-1] + (str(UUID(int=999)),), original_generation),
+        (order, original_generation - 1),
+    )
+    for identities, generation in invalid:
+        rejected = ("reorder_items", SAVED_CATEGORY_ID, identities, generation)
+        reserved = store.prepare(*rejected)
+        try:
+            store.execute(reserved, *rejected)
+        except LibraryError:
+            pass
+        else:
+            raise AssertionError("Synthetic invalid exact-order admission succeeded")
+        if (
+            store.generation != original_generation
+            or store.page_items(category_id=SAVED_CATEGORY_ID) != original_page
+            or store.reconcile(reserved) is not None
+        ):
+            raise AssertionError("Synthetic rejected exact-order changed state")
+    args = ("reorder_items", SAVED_CATEGORY_ID, order, original_generation)
+    token, admission = measured(lambda: store.prepare(*args), memory=True)
+    result, commit = measured(lambda: store.execute(token, *args), memory=True)
+    if result.generation != original_generation + 1:
+        raise AssertionError("Synthetic exact-order generation failed")
+    seen, cursor = 0, None
+    while True:
+        page = store.page_items(category_id=SAVED_CATEGORY_ID, limit=64, cursor=cursor)
+        for entry in page.entries:
+            seen += 1
+            if entry.id != str(UUID(int=1000 + seen)) or entry.revision != 2:
+                raise AssertionError("Synthetic exact-order membership/revision failed")
+        cursor = page.next_cursor
+        if cursor is None:
+            break
+    if seen != count or store.execute(token, *args) != result:
+        raise AssertionError("Synthetic exact-order replay failed")
+    noop_args = ("reorder_items", SAVED_CATEGORY_ID, order, result.generation)
+    noop = store.execute(store.prepare(*noop_args), *noop_args)
+    if noop.generation != result.generation:
+        raise AssertionError("Synthetic exact-order no-op failed")
+    store.validate_startup()
+    if max(admission["python_peak_bytes"], commit["python_peak_bytes"]) > 16 * MIB:
+        raise AssertionError("Synthetic exact-order memory guard failed")
+    if max(admission["seconds"], commit["seconds"]) > 15:
+        raise AssertionError("Synthetic exact-order time guard failed")
+    return {"ordering_items": count, "admission": admission, "commit": commit}

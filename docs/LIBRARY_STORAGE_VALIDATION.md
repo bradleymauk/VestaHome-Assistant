@@ -53,6 +53,17 @@ historical one-time evidence, not requirements or additional recurring jobs.
   default budget covers native copy progress, not all metadata checks; an explicit
   positive per-call override is bounded to 60 seconds. Expiry still preserves the
   unacknowledged destination, returns incomplete and never implies verification.
+- A separate all-active, single-category fixture at each size exercises complete
+  identity reordering through prepare/execute, every revised member via bounded
+  pages, same-token replay, a fresh no-op and startup readmission. Missing,
+  duplicate, foreign and stale-generation permutations must fail without changing
+  content or committing their receipts. The bounded envelope is 5000 UUIDs and
+  256 KiB, not a content cap or partial/chunked ordering protocol. Admission/commit
+  each have broad 16 MiB traced-Python and 15-second guards, not UX SLAs.
+
+Local concentrated-category sample, 2026-10-17: 5k prepare/commit took 0.089/0.778s,
+with peak traced Python allocations of 470/723 KiB respectively. These are one
+desktop observation, not whole-process memory or HA Green performance evidence.
 
 ## Current Windows sample, 2026-10-17
 
@@ -127,6 +138,20 @@ before reopening. This is process-crash evidence, not power-loss proof.
    silently reset it or report a successful empty Library.
 7. During backup: source remains unchanged; preserve the unacknowledged destination,
    refuse overwrite on retry and permit a separately named verified backup.
+8. After recreating a missing category but before restoring its item: native
+   recovery removes the uncommitted category and retains the Deleted item/pending
+   receipt. Retry restores once with a collision-safe name, preserving newer data.
+9. After restore COMMIT but before reply: replay returns the original receipt,
+   with exactly one active item and no duplicate recovery.
+
+Native quota-failure tests restrict only a disposable connection's SQLite
+max_page_count; they never fill the OS volume. Actual SQLITE_FULL during overwrite
+must roll back archive/ranks/revisions/generation and leave a pending receipt.
+Lifting the quota permits the same token to commit once. Actual SQLITE_FULL during
+backup leaves the source byte-identical, preserves the unacknowledged destination,
+refuses its overwrite and permits a separately named verified copy. This exercises
+SQLite's native error paths, not physical disk exhaustion, damaged media or
+power loss. See [SQLite page quota](https://www.sqlite.org/pragma.html#pragma_max_page_count).
 
 The tests exposed read-only startup's inability to roll back a hot journal.
 Recovery now permits one existing-file mode=rw attempt only for the specific
@@ -141,18 +166,12 @@ is rejected. No application DML or manual journal parsing/editing/deletion occur
 
 ## Remaining admission and deployment gates
 
-1. **Large-category ordering:** exact reorder inputs still admit at most 512 IDs
-   and 64 KiB. A concentrated category can exceed 512 even within the 5k test ceiling. Existing exact
-   reorder must reject oversize; do not truncate, silently chunk or call this a
-   collection cap. Resolve a bounded scalable contract/adapter before activating
-   large-category ordering in HA commands/UI. Other operations above are measured
-   at every size. Search decisions remain deferred.
-2. Wire integration-owned service/first-use and authenticated command lifetimes,
+1. Wire integration-owned service/first-use and authenticated command lifetimes,
    revocation, invalidation and UI draft/result ownership. The demo remains memory
    only. Do not expose direct unreceipted mutation primitives to clients.
-3. No schema migration, restore/reset, disk-full/damaged-media fault injection,
+2. No schema migration, whole-store restore/reset, physical disk-full/damaged-media,
    native/whole-process memory or power-loss testing is implemented by this probe.
-   Those remain distinct evidence, not inferred from process exits.
-4. Separately approved HA Green installation/backup-inclusion/restore and hardware
+   Native SQLITE_FULL quota coverage above is narrower evidence, not certification.
+3. Separately approved HA Green installation/backup-inclusion/restore and hardware
    timing checks remain before live readiness. No real credentials/device are
    required for the current offline pass.

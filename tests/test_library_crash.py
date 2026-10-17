@@ -159,6 +159,52 @@ class LibraryCrashTests(unittest.TestCase):
             LibraryDatabase(self.path).create()
         self.assertEqual(self.path.read_bytes(), before)
 
+    def test_exit_between_category_recreation_and_item_restore_leaves_neither_half(self):
+        self.initialize()
+        category = self.store.add_category("Category")
+        original = self.store.create("Original", category.id, self.blank)
+        deleted = self.store.delete(original.id, original.revision)
+        self.store.delete_category(category.id, category.revision, self.store.generation)
+        newer = self.store.create("Original", SAVED_CATEGORY_ID, self.red)
+        generation = self.store.generation
+        args = ("restore", deleted.id, deleted.revision)
+        token = self.store.prepare(*args)
+        self.run_child(
+            "restore_category",
+            token=asdict(token),
+            operation="restore",
+            id=deleted.id,
+            revision=deleted.revision,
+        )
+        self.store.validate_startup()
+        self.assertEqual(self.store.generation, generation)
+        self.assertEqual(self.store.get(deleted.id), deleted)
+        self.assertEqual(self.store.get(newer.id), newer)
+        self.assertEqual(len(self.store.page_categories().entries), 1)
+        self.assertIsNone(self.store.reconcile(token))
+        restored = self.store.execute(token, *args)
+        self.assertEqual(self.store.get(restored.references[0][0]).name, "Original (restored 1)")
+        self.assertEqual(self.store.get_category(category.id).id, category.id)
+
+    def test_exit_after_item_restore_commit_replays_original_receipt(self):
+        self.initialize()
+        original = self.store.create("Original", SAVED_CATEGORY_ID, self.blank)
+        deleted = self.store.delete(original.id, original.revision)
+        args = ("restore", deleted.id, deleted.revision)
+        token = self.store.prepare(*args)
+        self.run_child(
+            "after",
+            token=asdict(token),
+            operation="restore",
+            id=deleted.id,
+            revision=deleted.revision,
+        )
+        self.store.validate_startup()
+        result = self.store.reconcile(token)
+        self.assertEqual(self.store.execute(token, *args), result)
+        self.assertEqual(len(self.store.page_items().entries), 1)
+        self.assertEqual(self.store.page_items(trashed=True).entries, ())
+
     def test_exit_during_backup_preserves_source_and_unacknowledged_destination(self):
         seed(self.path, 1000)
         before = self.path.read_bytes()

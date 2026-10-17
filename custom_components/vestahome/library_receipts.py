@@ -12,8 +12,8 @@ from .domain.message import LogicalMessage
 from .library_database import LibraryStorageError
 
 RECEIPT_WINDOW = 256
-REQUEST_BYTES = 65536
-ORDER_IDS = 512
+REQUEST_BYTES = 256 * 1024
+ORDER_IDS = 5000
 COMMANDS = {
     name: getattr(LibraryMutations, name)
     for name in (
@@ -68,11 +68,9 @@ def request(command, args, kwargs):
         if isinstance(value, LogicalMessage):
             frozen[key], encoded[key] = value, {"message": value.to_json()}
         elif type(value) in (tuple, list):
-            if len(value) > ORDER_IDS or any(
-                type(part) is not str or len(part) > 80 for part in value
-            ):
+            if len(value) > ORDER_IDS:
                 raise LibraryError("operation_too_large")
-            frozen[key] = tuple(value)
+            frozen[key] = tuple(_identity(part) for part in value)
             encoded[key] = list(value)
         elif type(value) is str and len(value) <= 320:
             frozen[key] = encoded[key] = value

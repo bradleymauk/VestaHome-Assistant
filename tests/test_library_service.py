@@ -12,6 +12,7 @@ from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.library_database import LibraryDatabase, LibraryStorageError
+from custom_components.vestahome.library_receipts import ORDER_IDS
 from custom_components.vestahome.library_repository import SqliteLibrary
 from custom_components.vestahome.library_service import LibraryService
 from tests.test_animation_player import SocketFreeTestLoop
@@ -290,7 +291,7 @@ class LibraryServiceTests(unittest.IsolatedAsyncioTestCase):
         with patch("asyncio.get_running_loop", return_value=object()):
             with self.assertRaisesRegex(LibraryStorageError, "library_wrong_loop"):
                 await self.service.async_page_items()
-        for argument in ("x" * 321, ["x"] * 513, {}, 2**10000):
+        for argument in ("x" * 321, ["x"] * (ORDER_IDS + 1), {}, 2**10000):
             with self.assertRaises(LibraryError):
                 await self.service.async_prepare("add_category", argument)
         self.assertEqual(self.calls, count)

@@ -245,10 +245,12 @@ not a public wire protocol, sync schema or Saved/Deleted capacity limit:
   sequence fences evicted tokens: operation_expired never executes old work again.
   The window is count-based, not time-based. Lost prepare replies can consume slots
   but cannot mutate content. No automatic retry, clock expiry or background trim.
-  Receipt results have a 2048-byte database guard. Requests are limited to 64 KiB;
-  reorder inputs to 512 IDs. The latter is a provisional per-command admission
-  bound, not permission to truncate exact reorder or cap a collection. Measure and
-  revisit it before wiring large-collection ordering; no chunked protocol chosen.
+  Receipt results have a 2048-byte database guard. Requests are limited to 256 KiB;
+  exact reorder inputs to 5000 canonical UUIDs. This admits a complete category at
+  the owner-selected recurring test ceiling, not a Library capacity limit. Larger
+  commands fail explicitly; never truncate or silently chunk. No new partial-order
+  or sync protocol is chosen. Admission/commit are measured at 1k/2.5k/5k with broad
+  16 MiB traced-Python and 15-second regression guards, not UX SLAs.
 - Item pages use rank descending/UUID ascending keysets; category pages use stored
   position/UUID ascending with Saved last. Default 32, maximum 64 summaries, one
   lookahead row, no OFFSET or list-all. SQL bounds returned metadata fields and

@@ -31,7 +31,7 @@ def _freeze(value):
     if type(value) is str and len(value) <= 320:
         return value
     if type(value) in (tuple, list) and len(value) <= ORDER_IDS:
-        if all(type(part) is str and len(part) <= 80 for part in value):
+        if all(type(part) is str and len(part) == 36 for part in value):
             return tuple(value)
     if type(value) is OperationToken:
         if (

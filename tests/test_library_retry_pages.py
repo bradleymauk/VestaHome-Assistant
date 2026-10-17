@@ -16,7 +16,7 @@ from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.library_database import LibraryDatabase, LibraryStorageError
 from custom_components.vestahome.library_pages import PageCursor
-from custom_components.vestahome.library_receipts import RECEIPT_WINDOW
+from custom_components.vestahome.library_receipts import ORDER_IDS, RECEIPT_WINDOW
 from custom_components.vestahome.library_repository import SqliteLibrary
 
 
@@ -104,7 +104,7 @@ class RetryPageTests(unittest.TestCase):
         for command, arguments in (
             ("__class__", ()),
             ("create", ("x" * 321, SAVED_CATEGORY_ID, self.blank)),
-            ("reorder_categories", ([str(uuid4())] * 513, 0)),
+            ("reorder_categories", ([str(uuid4())] * (ORDER_IDS + 1), 0)),
             ("delete", (str(uuid4()), True)),
         ):
             with self.assertRaises(LibraryError):

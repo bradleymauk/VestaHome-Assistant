@@ -5,6 +5,20 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 exact-order/storage-fault pass (2026-10-17): admits complete 5000-UUID
+permutations within 256 KiB without partial ordering, silent chunking or a Library
+capacity cap. Required 1k/2.5k/5k concentrated-category probes verify every revised
+member, original receipt replay, no-op preservation and semantic readmission.
+Local 5k admission/commit took 0.089/0.778s, under 1 MiB traced Python each (not
+native/RSS or HA Green evidence). Actual SQLITE_FULL quota tests cover atomic
+overwrite rollback/same-token retry and source-preserving failed backup. Abrupt
+restore tests cover rollback of category recreation and lost post-COMMIT replies.
+Local foundation: 209 passed, no skips. See LIBRARY_STORAGE_VALIDATION.md for
+bounds, reproducibility and exclusions. Hosted verification pending this pass.
+No live HA, stored keys, board, production data or preview deployment. Next:
+integration-owned first-use/lifecycle and authenticated commands, then durable UI;
+Green installation/backup/restore checks still require separate approval.
+
 HA-003 scale-ceiling update (2026-10-17): owner reduced the recurring maximum
 test workload to 5000 items (anticipated maximum about 2500). Required sizes are
 now 1000/2500/5000 in the same Windows/Linux CI lanes. This is a test ceiling,

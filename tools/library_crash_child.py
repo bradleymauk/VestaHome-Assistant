@@ -85,6 +85,14 @@ def main():
             crash()
 
         LibraryRecords.retire_members = retire
+    elif phase == "restore_category":
+        original_activate = LibraryRecords.activate_category
+
+        def activate(records, *args, **kwargs):
+            original_activate(records, *args, **kwargs)
+            crash()
+
+        LibraryRecords.activate_category = activate
     else:
         raise ValueError("Invalid fixture phase")
     token = OperationToken(**request["token"])
@@ -108,6 +116,8 @@ def main():
             request["generation"],
             disposition="delete",
         )
+    elif operation == "restore":
+        store.execute(token, "restore", request["id"], request["revision"])
     else:
         raise ValueError("Invalid fixture operation")
     raise AssertionError("Crash phase not reached")

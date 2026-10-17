@@ -62,8 +62,9 @@ admission. Only SQLITE_READONLY_ROLLBACK, after a private file-header/applicatio
 ID/schema guard, permits one existing-file mode=rw native SQLite recovery attempt.
 SQLite owns journal locks/rollback; no application DML, reset, migration or manual
 journal deletion is used. Other read-only/corruption failures remain closed.
-Actual host lifecycle/command/UI wiring and large-category ordering admission
-remain separate. Generic storage failure is not proof of rollback;
+Exact ordering admits a bounded 5000-ID/256-KiB request, measured with concentrated
+categories at every current scale size; this is not a collection capacity cap.
+Actual host lifecycle/command/UI wiring remains separate. Generic storage failure is not proof of rollback;
 reconcile the original token and never silently replace an expired token.
 
 `domain/library_names.py` consumes generated frozen ordinal/trim/UTF-16 rules
