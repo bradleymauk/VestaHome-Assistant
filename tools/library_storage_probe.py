@@ -14,7 +14,7 @@ from custom_components.vestahome.domain.values import LOGICAL_VALUES
 from custom_components.vestahome.library_database import LibraryDatabase
 from custom_components.vestahome.library_repository import SqliteLibrary
 
-SIZES = (1000, 10000, 50000)
+SIZES = (1000, 2500, 5000)
 MIB = 1024 * 1024
 
 

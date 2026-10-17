@@ -5,6 +5,20 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 scale-ceiling update (2026-10-17): owner reduced the recurring maximum
+test workload to 5000 items (anticipated maximum about 2500). Required sizes are
+now 1000/2500/5000 in the same Windows/Linux CI lanes. This is a test ceiling,
+not a product capacity limit; no content trimming or eviction. Historical 10k/50k
+measurements below remain evidence, not current test requirements. Integrity,
+memory, deadline, crash/recovery and no-skip gates remain unchanged. All three
+local sizes passed; the 5k sample used 21.56 MiB with 1.22s normal startup and
+93 KiB peak traced Python allocation (not native/RSS). Full local gates pass
+205 foundation/39 frontend tests; hosted verification of this policy is pending.
+No live HA, keys, board or Green
+changes. Next remains bounded ordering beyond 512 IDs and remaining storage fault
+checks, then authenticated HA commands/UI, followed by separately approved Green
+installation/backup/restore checks.
+
 HA-003 Library scale/crash pass (2026-10-17): added the required network-free
 1k/10k/50k temporary-store gate to both Windows/Linux foundation lanes. Measures
 normal/traced startup, bounded first/continuation/deep pages, exact complete
@@ -22,7 +36,8 @@ the prototype two-second copy budget in run 39062210832. The runtime default is
 now a bounded 30 seconds, with explicit positive overrides up to 60; original
 short-budget/default expiry and invalid-budget tests preserve incomplete/backup
 retention behavior. No workload, memory, warning, integrity or no-skip gate was
-removed. Hosted verification of the correction is pending. No live HA, keys, board
+removed. Both storage lanes passed the correction in run 39062814030; current
+workloads/verification are owned by the newer checkpoint above. No live HA, keys, board
 or preview deployment. Next: resolve bounded ordering beyond 512 IDs before
 activating large-category ordering; then authenticated HA ownership/commands/UI.
 Green hardware/backup/restore validation remains separately authorized. Process

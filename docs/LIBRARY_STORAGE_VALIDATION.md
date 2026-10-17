@@ -16,7 +16,7 @@ Use the pinned CPython/locked tools from README, from the repository root:
 
 On Linux use the pinned `python`. Foundation includes abrupt-process tests and
 small probe-policy/correctness cases. The separate required scale gate runs all
-1k/10k/50k sizes in both Windows/Linux foundation CI lanes, using existing pinned
+1k/2.5k/5k sizes in both Windows/Linux foundation CI lanes, using existing pinned
 tools. It repeats toolchain/lint checks and forbids socket/DNS activity. No size
 is optional. The harness creates/cleans only owned TemporaryDirectory stores;
 there is no CLI production-path input. Crash children inherit only Windows runtime
@@ -24,6 +24,11 @@ environment fields where needed and owned TEMP/TMP, use isolated/no-site Python,
 install the socket ban and accept only the disposable probe directory namespace.
 Reports contain counts/timing/allocation/size metrics, never paths, names, tokens
 or board payloads. No HA configuration or credentials are selected.
+
+On 2026-10-17 the owner set the recurring test ceiling to 5000 items, approximately
+twice the anticipated maximum of 2500. This changes test workload policy only;
+it does not impose a Library capacity limit. Prior 10k/50k results below are
+historical one-time evidence, not requirements or additional recurring jobs.
 
 ## Workload and bounds
 
@@ -49,7 +54,21 @@ or board payloads. No HA configuration or credentials are selected.
   positive per-call override is bounded to 60 seconds. Expiry still preserves the
   unacknowledged destination, returns incomplete and never implies verification.
 
-## Local Windows sample, 2026-10-17
+## Current Windows sample, 2026-10-17
+
+CPython 3.14.8, SQLite 3.50.4; one desktop run, not a hardware-independent SLA.
+Peak allocations below are traced Python only, not native/whole-process memory.
+
+| Items | Main file MiB | Normal startup seconds | Startup peak KiB, traced |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 4.35 | 0.151 | 101.9 |
+| 2,500 | 10.80 | 0.628 | 93.0 |
+| 5,000 | 21.56 | 1.220 | 93.0 |
+
+At 5k, first/deep page reads were 21.7/8.1ms with tracing, and coherent backup
+plus checks took 0.51s. All original invariants and allocation guards passed.
+
+## Historical larger Windows sample, 2026-10-17
 
 CPython 3.14.8, SQLite 3.50.4. One run, not percentile/cold-cache evidence; normal
 desktop/background load was not frozen. CI emits fresh JSON per platform.
@@ -72,9 +91,11 @@ exceeded the prototype two-second copy budget in
 This is measured runtime-policy evidence, not a skipped workload: the default is
 now 30 seconds, capped at 60 for explicit overrides. A test retains the original
 two-second expiry scenario, another verifies default-budget expiry, and invalid
-budgets are rejected before destination creation. All 1k/10k/50k, memory, integrity
-and no-skip gates remain required. The table is the earlier successful local sample;
-fresh CI output measures the current policy on each platform.
+budgets are rejected before destination creation. At that correction all three
+original sizes stayed required. The owner subsequently reduced the recurring
+ceiling to 5k; memory, integrity, deadline and no-skip gates are unchanged. The
+table preserves the earlier successful local sample; fresh CI output measures
+the current 1k/2.5k/5k policy on each platform.
 
 ## Abrupt-exit recovery evidence
 
@@ -111,7 +132,7 @@ is rejected. No application DML or manual journal parsing/editing/deletion occur
 ## Remaining admission and deployment gates
 
 1. **Large-category ordering:** exact reorder inputs still admit at most 512 IDs
-   and 64 KiB. The 50k/32-category fixture exceeds that per category. Existing exact
+   and 64 KiB. A concentrated category can exceed 512 even within the 5k test ceiling. Existing exact
    reorder must reject oversize; do not truncate, silently chunk or call this a
    collection cap. Resolve a bounded scalable contract/adapter before activating
    large-category ordering in HA commands/UI. Other operations above are measured

@@ -1,4 +1,4 @@
-"""Pinned network-free 1k/10k/50k Library scale gate in owned temporary stores."""
+"""Pinned network-free 1k/2.5k/5k Library gate in owned temporary stores."""
 
 import sys
 import tempfile

@@ -292,7 +292,7 @@ installing a store, choosing a first-use/reset flow or creating an HA command:
   board snapshot or identity set. A cooperative 30-second worker validation budget
   uses SQLite progress interruption plus checks between Python records. Timeout
   means incomplete admission, not an empty Library. This provisional budget must
-  be measured against 1k/10k/50k workloads; it is not a content-count cap.
+  be measured against owner-selected 1k/2.5k/5k workloads; it is not a content-count cap.
 - The async service is loop-affine and requires a host-supplied executor adapter
   whose awaitable completes only when the callable has finished. All filesystem,
   SQLite, request hashing/serialization and semantic scan work stays in the worker.
@@ -449,7 +449,8 @@ checkpoint atomicity must be admitted together. Search choices remain deferred.
    clearly label it transient, not a browser-persisted Library. No live access.
 3. Implement/measure the private transactional adapter in temporary stores;
    test failure/reopen/crash/cancellation/backup/migration cases. Use synthetic
-   1000/10000/50000-item workloads, not product caps. No owner content/live access.
+   1000/2500/5000-item workloads, not product caps (owner reduced the recurring
+   test ceiling to 5000 on 2026-10-17). No owner content/live access.
    The admitted user-only lifecycle subset is sufficient for this isolated adapter
    work; do not block it on the separate bundled-catalog manifest or adopt catalog
    records, replacement links or the draft sync protocol as a shortcut. Bound
