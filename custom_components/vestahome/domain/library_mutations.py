@@ -130,6 +130,13 @@ class LibraryMutations:
             )
         )
 
+    def move_to_new_category(self, identity, revision, name):
+        """Create and move in the caller's single transaction, or change neither."""
+        item = self._expected(identity, revision, trashed=False)
+        category = self.add_category(name)
+        moved = self._write(replace(item, category_id=category.id, revision=item.revision + 1))
+        return category, moved
+
     def _recovered_name(self, name, *, category=False):
         return recovery_name(
             name,

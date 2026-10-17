@@ -43,6 +43,7 @@ export class LibraryClient {
     const page=await this.transport('request',{op,...options});
     require(object(page)&&count(page.generation)&&Array.isArray(page.entries)&&page.entries.length<=64);
     page.entries.forEach(entry=>{identity(entry);require(name(entry.name)&&(entry.category_id===null||id(entry.category_id)));});
+    if(op==='page_categories'&&options.include_counts){require(object(page.counts)&&['active','deleted','saved_active','saved_deleted'].every(key=>count(page.counts[key])));page.entries.forEach(entry=>require(count(entry.active_count)&&count(entry.deleted_count)));}
     if(page.next_cursor!==null){const cursor=page.next_cursor;require(object(cursor)&&id(cursor.collection_id)&&count(cursor.generation)&&cursor.generation===page.generation&&count(cursor.position)&&id(cursor.identity)&&Array.isArray(cursor.scope)&&cursor.scope.length===3&&['items','categories'].includes(cursor.scope[0])&&(cursor.scope[1]===null||id(cursor.scope[1]))&&typeof cursor.scope[2]==='boolean');}
     return page;
   }

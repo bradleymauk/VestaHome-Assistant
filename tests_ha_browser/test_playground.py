@@ -219,6 +219,11 @@ async def test_command_layout_matches_wpf_action_placement(installation, browser
     assert abs(geometry["size"]["width"] - geometry["delay"]["width"]) < 2
     assert geometry["stepper"]["width"] >= 32
     assert geometry["stepper"]["height"] >= 26
+    preview_border = await workspace.locator("[data-play]").evaluate("""element=>{
+      const style=getComputedStyle(element);
+      return {width:style.borderTopWidth,style:style.borderTopStyle};
+    }""")
+    assert preview_border == {"width": "1px", "style": "solid"}
     rail = geometry["rail"]
     assert max(item["x"] for item in rail) - min(item["x"] for item in rail) < 1
     assert rail[0]["y"] < rail[1]["y"] < rail[2]["y"]

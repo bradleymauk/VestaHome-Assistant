@@ -5,6 +5,75 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+Owner requested a static preview upload and continuation of catalog work. Added
+matching Graphics drag interactions to the explicit memory-only review adapter
+so visual testing can cover item/category ordering, cross-category moves,
+Cancel/confirm new-category moves and keyboard alternatives. The shared insertion
+helper is reused; no fake receipt/storage parity is claimed. All static files
+remain the same eleven-file allowlist. Packaging/upload validation in progress.
+
+Owner priority correction (2026-10-17): drag sorting AND bundled graphics are
+required before the first real-data permanent Library UX pilot. They must not be
+deferred until after installation/user saving. Catalog source inventory is 30
+committed WPF presets across seven categories; the portable manifest, identity/
+replacement behavior and vectors remain an explicit admission gate. See
+docs/LIBRARY_CATALOG_ADMISSION.md for the ordered offline plan through pilot.
+
+HA-003 user drag sorting pass: implemented before/after item and category drops,
+complete generation-fenced metadata permutations, protected Saved handling,
+cross-category moves, internal-only drag state and explicit naming for drag-to-
+new-category. The latter uses one private transaction/receipt for category and
+item, preserving identity/rank/payload and preventing partial empty categories.
+Keyboard Move/Up/Down and the new-category action remain available; cancellation
+and external drops do not mutate. Added pure insertion/stale-drop tests,
+transaction rollback/replay/lost-reply tests and isolated browser scenarios.
+Local lint/format, 234 foundation/69 frontend tests and every required regular/
+concentrated 1k/2.5k/5k storage workload pass. No required failures/skips and no
+validation gates were weakened.
+Browser interaction remains unverified; CI was not inspected/run, and no live
+HA/key/board/preview deployment or commit/push was performed. Next mandatory
+feature: shared bundled-catalog admission, then immutable originals/replacement
+overlays, combined paging/counts/drag/UI and targeted verification before pilot.
+
+HA-003 category rail/counts and owner UX follow-up (2026-10-17): implemented the
+bounded permanent category sidebar with All, paged categories, one retained
+off-page selection and protected Saved last. Optional indexed active/Deleted
+counts share the category page's SQL snapshot and use decimal-string counters;
+global totals include archives from removed categories. Item/count generations
+must agree before enabling the rail; stale/failing reads clear counts/targets.
+No board payload scan, schema change, stored counts, queue or new dependency.
+Existing category paging/picker and keyboard ordering remain available. Added
+pure client/rail tests, lifecycle/payload-denial storage tests, counted-page scale
+measurements and isolated browser acceptance cases (not executed in this pass).
+Also narrowed demo/permanent Save to 320 pixels, slowed local transition Preview
+threefold without changing publication timing or virtual Current, and retained
+the combined native date/time picker per the owner's explicit preference. The
+pending Preview transition border remains included. Local lint/format, 231
+foundation/67 frontend tests and all regular/concentrated 1k/2.5k/5k storage
+workloads pass. At 5k, the counted 32-category page measured about 5.4 ms and
+13.3 KiB peak traced Python allocation on this machine, within unchanged guards;
+this is synthetic local evidence, not Green performance or browser rendering.
+Owner requested ignoring CI for now; no hosted CI, commit/push, Green demo update,
+integration install, HA API/key/configuration, restart or board access this pass.
+Owner requested the full path to real permanent-item UX testing after this pass.
+Recommended next: targeted isolated installed-mode UI verification when resumed,
+then an exact-source private pilot package; review target HA baseline and the
+documented unresolved upstream WebSocket lifecycle deployment gate before any
+installation decision. Obtain explicit backup/copy/restart approval, install only
+the integration, set up no-key Playground and test real user Save/load/edit/
+overwrite/category/delete/recovery operations plus reload/restart persistence.
+The store is integration-private SQLite on HA, not the Recorder/history database.
+Use the owner's authenticated UI or a task-supplied key if separately needed;
+never retrieve a local HA key. Owner subsequently required drag sorting and the
+bundled catalog BEFORE this pilot; see the newer checkpoint/plan above. Schedules/History/sync/search/AI/
+mobile/public distribution remain separate or deferred.
+
+HA-003 Preview transition border follow-up (2026-10-17): added the theme divider
+border and secondary background to Preview transition/Stop, preserving existing
+geometry and focus treatment. Added a computed-border browser assertion; hosted
+preview remains unchanged until the next authorized update. All 63 frontend tests,
+test-source lint/format and diff checks pass; browser rendering remains unverified.
+
 HA-003 compact command-row follow-up (2026-10-17): owner requested a shorter
 Publish, a wider expanded transition menu and right-aligned tuning numbers.
 Publish now uses only the 44-pixel bottom action track (also when wrapped);

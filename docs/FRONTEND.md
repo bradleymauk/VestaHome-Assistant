@@ -66,6 +66,11 @@ in the Preview heading. Shared CSS Grid/subgrid tracks own headings, field label
 actual controls and action bottoms, not independent flex wrappers. The transition
 Type control and both equal-width number controls start together. Preview
 transition occupies only the space below Step size/Delay, not a full-width footer.
+Its button uses the theme divider border and secondary background, matching the
+other secondary commands without changing its shared action track or focus ring.
+The local Preview transition player stretches its simulation timeline by three
+for readability. Logical recipes, accepted virtual Current interpolation and
+publication parameters are unchanged; this is not a physical motor-speed claim.
 The dropdown spans the input and Preview rows; its bottom matches Preview and the
 shorter inline Publish button. Shared grid tracks own these bottoms, rather than
 independent height/margin adjustments. Publish occupies only the 44-pixel bottom
@@ -126,6 +131,10 @@ its separate review adapter before assigning hass; it never mounts this panel or
 calls permanent commands. `library-names.js` centralizes the admitted trim/UTF-16/
 ordinal rules for both frontends; backend validation remains authoritative.
 
+Save uses a compact 320-pixel responsive dialog in both permanent and demo modes,
+about one-third of the previous 960-pixel width. Other Library dialogs keep their
+existing widths. The combined native date/time picker remains unchanged by owner
+choice; its browser-owned calendar/time popup is not app-styled.
 Save captures the complete immutable draft/revision, starts with protected Saved,
 and stays open on error. Blank names disable Save. Cross-category collision lookup
 previews the existing complete board and category; explicit overwrite uses that
@@ -139,7 +148,7 @@ that transient token and requires inspecting durable content, never automatic
 new-token replay. Expired/foreign receipts remain explicit unresolved outcomes.
 
 Library offers a user-only Graphics thumbnail carousel, Saved/Deleted lists,
-a category filter and one detailed rendered Preview. Item/category pages are 32
+a category rail/filter with lifecycle counts and one detailed rendered Preview. Item/category pages are 32
 summaries; First/Next controls visit larger collections without list-all or append
 caches. Graphics displays a four-item window within that page, with explicit
 Previous/Next thumbnails controls and a page-relative position label. It is
@@ -158,6 +167,21 @@ The detailed board remains labeled Preview. Selection fetches/revalidates again,
 never trusting a thumbnail payload as a mutation/transfer target.
 Selection never edits the draft. `use in playground` revalidates the
 selected identity/revision and loads one undoable edit, without publish/readback.
+The category sidebar keeps All categories first, the current ordered page, at
+most one retained off-page selection and protected Saved last. Counts follow
+active Graphics/Saved versus Deleted; All includes Deleted items whose original
+category was removed. Saved totals remain available even when Saved is off-page.
+Unknown off-page counts show an em dash, never an invented zero. The existing
+bounded category picker and First/More navigation remain available in the rail.
+Counts are optional metadata on authenticated page_categories reads, canonical
+decimal strings from existing indexes in the same SQL snapshot; Save/Move pickers
+and ordering scans do not request them. No collection-wide payload/count cache or
+background refresh is introduced. Category and item generations must agree before
+enabling rail selection; failed/stale reads invalidate counts and selected targets.
+Rail selection changes only the Library filter, preserving the editor draft and
+returning focus to the selected category after a successful refresh. Close/reset
+clears the rail's transient metadata. At narrow widths the sidebar stacks rather
+than overflowing. The separate synthetic demo is not a permanent-storage test.
 Rename and Move are separate revision-checked actions, not a partial two-command
 Apply. Category creation has empty-name prevention and duplicate feedback.
 
@@ -185,9 +209,30 @@ most 5000 identities (the existing mutation request budget), never board payload
 Oversized, stale, duplicate or interrupted scans never submit a partial order;
 this is not a Library capacity cap. Item selection revisions are checked before
 reordering. No-op edge movement performs no mutation. Normal lists still retain
-only their current 32-summary page. Drag sorting remains separate.
+only their current 32-summary page.
 
-Bundled catalog admission, category rail/counts and drag sorting remain follow-ups;
+Desktop drag now reorders visible user items within an explicitly selected active
+category and categories within the rail. Pointer position chooses before/after;
+the final command still includes the full metadata-only category permutation,
+not just the current page/window. Saved cannot be dragged or placed before other
+categories. All/Deleted are not implicit item-order scopes. Dropping a user item
+on another category explicitly moves it while retaining rank. Dropping on Move
+to new category opens a naming dialog; Cancel changes nothing, and Apply uses
+one atomic category-create/item-move receipt, not two partial successes. The same
+button is keyboard accessible for a selected item; existing Move and Up/Down
+remain available. No optimistic DOM order, implicit publish or draft edit occurs.
+External drops, stale source/target revisions or generations, unresolved actions
+and oversized complete orders are rejected. New work, modal close, view changes,
+disconnect and drag end clear transient drag state/indicators. Isolated browser
+cases are present but remain unexecuted while hosted verification is deferred.
+The disconnected review adapter now demonstrates the same user drag gestures in
+Graphics: item/category ordering, existing-category drops and a Cancel-first
+new-category naming dialog. Keyboard movement controls remain available. Its
+small in-memory model reuses the insertion helper but is not the SQL owner or
+an oracle for permanent receipts/rollback. All demo records still vanish on reload;
+no bundled catalog or permanent storage is implied by these visual interactions.
+
+Bundled catalog admission remains a follow-up (see LIBRARY_CATALOG_ADMISSION.md);
 the user-only carousel does not claim complete Windows parity.
 No Library invalidation stream or automatic background refresh is added: stale
 pages/revisions require explicit Refresh/First. No search/mobile/sync/scheduling

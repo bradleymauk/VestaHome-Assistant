@@ -1,12 +1,57 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LibraryPanel,libraryOrder,moveLibraryIdentity,libraryThumbnails,LIBRARY_THUMBNAILS} from '../custom_components/vestahome/frontend/library-panel.js';
+import {LibraryPanel,libraryOrder,moveLibraryIdentity,insertLibraryIdentity,libraryThumbnails,LIBRARY_THUMBNAILS,libraryCategoryRows} from '../custom_components/vestahome/frontend/library-panel.js';
+
+test('Drag insertion preserves complete membership, before/after placement and Saved last',()=>{
+  const entries=['a','b','c','saved'].map(id=>({id})),before=structuredClone(entries);
+  assert.deepEqual(insertLibraryIdentity(entries,'c','a'),['c','a','b','saved']);
+  assert.deepEqual(insertLibraryIdentity(entries,'a','c',true),['b','c','a','saved']);
+  assert.deepEqual(insertLibraryIdentity(entries,'a','saved',false,'saved'),['b','c','a','saved']);
+  assert.equal(insertLibraryIdentity(entries,'a','b'),null);assert.equal(insertLibraryIdentity(entries,'b','b'),null);assert.deepEqual(entries,before);
+  for(const args of [['saved','a',false],['a','saved',true]])assert.throws(()=>insertLibraryIdentity(entries,...args,'saved'),{code:'protected_category'});
+  assert.throws(()=>insertLibraryIdentity(entries,'missing','a'),{code:'invalid_order'});
+  assert.throws(()=>insertLibraryIdentity([{id:'a'},{id:'a'}],'a','a'),{code:'invalid_order'});
+});
+
+test('Drop ordering validates the captured generation and both visible revisions before mutation',async()=>{
+  for(const mode of ['good','generation','source','target']){
+    const value=Object.create(LibraryPanel.prototype),events=[];value.library={querySelector:()=>({textContent:''})};value.savedId='saved';
+    value.client={page:async()=>({generation:mode==='generation'?'5':'4',entries:[{id:'a',revision:mode==='source'?'2':'1'},{id:'b',revision:mode==='target'?'2':'1'},{id:'c',revision:'1'}],next_cursor:null})};
+    value.run=async(_dialog,operation)=>operation(()=>{});value.mutation=async(command,args)=>events.push({command,args});value.categories=async()=>{};value.items=async()=>{};
+    const task=value.applyDrop({kind:'item',id:'a',revision:'1',scope:'category',generation:'4'},{kind:'item',id:'b',revision:'1',after:true});
+    if(mode==='good'){await task;assert.deepEqual(events,[{command:'reorder_items',args:{category_id:'category',identities:['b','a','c'],generation:'4'}}]);}else{await assert.rejects(task,{code:mode==='generation'?'stale_generation':'stale_revision'});assert.deepEqual(events,[]);}
+  }
+});
+
+test('Category rail uses bounded page counts, protected Saved last and unknown off-page selection',()=>{
+  const page={entries:[{id:'a',name:'Birthday',active_count:'3',deleted_count:'1'},{id:'saved',name:'Saved',active_count:'2',deleted_count:'0'}],counts:{active:'9007199254740993',deleted:'4',saved_active:'2',saved_deleted:'0'}};
+  const before=structuredClone(page),rows=libraryCategoryRows(page,{id:'other',name:'Other'},'saved');
+  assert.deepEqual(rows.map(row=>[row.id,row.count]),[['','9007199254740993'],['a','3'],['other',null],['saved','2']]);assert.deepEqual(page,before);
+  assert.deepEqual(libraryCategoryRows(page,{id:'a'},'saved',true).map(row=>row.count),['4','1','0']);
+  const large={...page,entries:Array.from({length:32},(_,index)=>({id:String(index),name:'Category',active_count:'0',deleted_count:'0'}))};
+  assert.equal(libraryCategoryRows(large,{id:'extra',name:'Extra'},'saved').length,35);
+});
 
 function panel() {
   const value=Object.create(LibraryPanel.prototype);
   Object.assign(value,{library:{open:true},save:{open:false},edit:{},purge:{},undo:[],librarySession:1,undoOwner:1,client:{pending:{reserved:{nonce:'first'},descriptor:{command:'delete'}}}});
   return value;
 }
+
+test('Item refresh never admits rail counts or destructive targets from a different generation',async()=>{
+  for(const mode of ['same','refresh','stale','detached']){
+    const value=Object.create(LibraryPanel.prototype),events=[],nodes=new Map(),itemPage={generation:'4',entries:[{id:'item'}],next_cursor:null};
+    value.library={querySelector(selector){if(!nodes.has(selector))nodes.set(selector,{value:'category',replaceChildren(){},textContent:''});return nodes.get(selector);},querySelectorAll(){return [];}};
+    value.view='saved';value.categoryPage={generation:mode==='same'?'4':'3'};value.selected={id:'old'};
+    value.drawCategoryRail=ready=>events.push(['rail',Boolean(ready)]);value.clearSelection=()=>{value.selected=null;};value.drawItems=async()=>events.push(['draw']);
+    value.client={page:async()=>itemPage};value.categories=async()=>{events.push(['categories']);value.categoryPage={generation:mode==='stale'?'5':'4'};};
+    const valid=()=>{if(mode==='detached')throw new Error('detached');};
+    if(mode==='stale'||mode==='detached'){
+      await assert.rejects(value.items(null,valid),mode==='stale'?{code:'stale_page'}:/detached/);
+      assert.deepEqual(value.pageEntries,[]);assert.equal(value.selected,null);assert.equal(value.pageScope,null);assert.deepEqual(events.at(-1),mode==='stale'?['categories']:['rail',false]);
+    }else{await value.items(null,valid);assert.equal(value.pageScope.generation,'4');assert.deepEqual(events.at(-1),['rail',true]);assert.equal(events.some(event=>event[0]==='categories'),mode==='refresh');}
+  }
+});
 
 test('Visible thumbnails read at most four payloads sequentially and fence generation before returning',async()=>{
   const entries=Array.from({length:LIBRARY_THUMBNAILS},(_,index)=>({id:String(index),revision:'2'})),scope={category_id:'category',trashed:false,generation:'9007199254740993'},events=[];

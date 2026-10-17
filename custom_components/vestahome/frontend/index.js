@@ -1,4 +1,4 @@
-import { Draft, ROWS, COLUMNS, CELL_COUNT, boardText, writeCopy, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionLimit, transitionOptions, previewTimeline, PreviewPlayer, CurrentVisual, PREVIEW_GROUP_MS } from './editor.js';
+import { Draft, ROWS, COLUMNS, CELL_COUNT, boardText, writeCopy, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionLimit, transitionOptions, previewTimeline, previewPlayback, PreviewPlayer, CurrentVisual, PREVIEW_GROUP_MS } from './editor.js';
 import { BoardSession } from './session.js';
 import { styles } from './styles.js';
 import { UI_LABELS } from './shared-labels.js';
@@ -264,7 +264,7 @@ class VestaHomeWorkspace extends VestaHomeView {
       try {
         const options=this.readTransition(),source=this.session.state?this.session.state.current.bits.flat():Array(CELL_COUNT).fill('Blank');
         const frames=previewTimeline(source,[...this.draft.cells],this.capabilities.preview_order,this.getAttribute('finish'),options.strategy||'',options.step_size||1,options.step_interval_ms||(options.strategy?PREVIEW_GROUP_MS:0));
-        this.error.textContent='';this.player.play(source,frames);
+        this.error.textContent='';this.player.play(source,previewPlayback(frames));
       } catch(error){this.error.textContent=error.message;}
     };
     this.updateTransitionControls();

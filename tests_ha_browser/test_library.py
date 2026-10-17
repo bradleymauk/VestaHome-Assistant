@@ -26,6 +26,8 @@ async def save_dialog(workspace):
     dialog = workspace.locator("[data-permanent-save]")
     await expect(dialog.locator("[data-library-name]")).to_be_editable()
     await expect(dialog.locator("[data-library-name]")).to_be_focused()
+    bounds = await dialog.bounding_box()
+    assert bounds is not None and 300 <= bounds["width"] <= 321
     return dialog
 
 
@@ -46,6 +48,148 @@ async def select_category(library, name):
     await expect(library.locator("[data-category]")).to_be_enabled()
     await library.locator("[data-category]").select_option(label=name)
     await expect(library.locator('[data-view="saved"]')).to_be_enabled()
+
+
+async def test_drag_reorder_cross_category_and_confirmed_new_category(
+    installation, browser_page, hass
+):
+    workspace = await open_workspace(installation, browser_page)
+    for name in ("First", "Second", "Third"):
+        await seed(hass, name)
+    category = (await change(hass, "add_category", "Birthday")).references[0][0]
+    draft = await workspace.evaluate("element=>element.draft.snapshot()")
+    library = await library_dialog(workspace)
+    await select_category(library, "Saved")
+    first = library.get_by_role("button", name="First", exact=True)
+    third = library.get_by_role("button", name="Third", exact=True)
+    await expect(first).to_have_attribute("draggable", "true")
+    await first.drag_to(third, target_position={"x": 2, "y": 2})
+    await expect(library.locator("[data-items] button")).to_have_text(["First", "Third", "Second"])
+    await library.locator('[data-view="graphics"]').click()
+    await expect(library.locator("[data-thumbnail]")).to_have_count(3)
+    second = library.get_by_role("button", name="Second", exact=True)
+    box = await second.bounding_box()
+    assert box is not None
+    await first.drag_to(second, target_position={"x": box["width"] - 2, "y": 2})
+    await expect(library.locator("[data-items] .item-label")).to_have_text(
+        ["Third", "Second", "First"]
+    )
+    destination = library.locator(f'[data-category-id="{category}"]')
+    await first.drag_to(destination)
+    await expect(destination).to_have_accessible_name("Birthday (1)")
+    await destination.click()
+    await expect(first).to_be_enabled()
+    await first.drag_to(library.locator("[data-item-new-category]"))
+    edit = workspace.get_by_role("dialog", name="Move to new category", exact=True)
+    await expect(edit.locator("[data-library-name]")).to_be_focused()
+    await edit.locator("[data-close]").click()
+    await expect(destination).to_have_accessible_name("Birthday (1)")
+    await first.drag_to(library.locator("[data-item-new-category]"))
+    await edit.locator("[data-library-name]").fill("Events")
+    await edit.locator("[data-submit]").click()
+    await expect(edit).not_to_be_visible()
+    await expect(library.locator("[data-category] option:checked")).to_have_text("Events")
+    await expect(
+        library.locator("[data-category-rail]").get_by_role("button", name="Events (1)", exact=True)
+    ).to_be_enabled()
+    assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
+
+
+async def test_category_drag_saved_protection_and_external_drop_rejection(
+    installation, browser_page, hass
+):
+    workspace = await open_workspace(installation, browser_page)
+    await seed(hass, "Candle")
+    for name in ("Birthday", "Events"):
+        await change(hass, "add_category", name)
+    library = await library_dialog(workspace)
+    rail = library.locator("[data-category-rail]")
+    birthday = rail.get_by_role("button", name="Birthday (0)", exact=True)
+    events = rail.get_by_role("button", name="Events (0)", exact=True)
+    await events.drag_to(birthday, target_position={"x": 2, "y": 2})
+    await expect(library.locator("[data-category] option")).to_have_text(
+        ["All categories", "Events", "Birthday", "Saved"]
+    )
+    saved = rail.get_by_role("button", name="Saved (1)", exact=True)
+    await expect(saved).to_have_attribute("draggable", "false")
+    generation = await workspace.evaluate("element=>element.libraryPanel.categoryPage.generation")
+    rejected = await workspace.evaluate("""element=>{
+      const target=element.shadowRoot.querySelector('[data-category-id]'),data=new DataTransfer();
+      data.setData('application/x-vestahome-library','internal');
+      return target.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:data}));
+    }""")
+    assert rejected
+    assert (
+        await workspace.evaluate("element=>element.libraryPanel.categoryPage.generation")
+        == generation
+    )
+    await library.locator('[data-view="deleted"]').click()
+    await expect(rail.get_by_role("button", name="Events (0)", exact=True)).to_have_attribute(
+        "draggable", "false"
+    )
+
+
+async def test_category_rail_counts_selection_deletion_refresh_and_bounds(
+    installation, browser_page, hass
+):
+    workspace = await open_workspace(installation, browser_page)
+    page, _ = browser_page
+    category = (await change(hass, "add_category", "Birthday")).references[0][0]
+    await change(hass, "create", "Candle", category, LogicalMessage.blank())
+    await seed(hass, "Saved item")
+    original = await workspace.evaluate("element=>element.draft.snapshot()")
+    repository = hass.data[DATA_KEY].service._repository
+    with patch.object(repository, "get", wraps=repository.get) as reads:
+        library = await library_dialog(workspace)
+        rail = library.locator("[data-category-rail]")
+        await expect(
+            rail.get_by_role("button", name="All categories (2)", exact=True)
+        ).to_be_enabled()
+        await expect(rail.get_by_role("button", name="Birthday (1)", exact=True)).to_be_visible()
+        await expect(rail.locator("button").last).to_have_attribute(
+            "data-category-id", SAVED_CATEGORY_ID
+        )
+        birthday = rail.get_by_role("button", name="Birthday (1)", exact=True)
+        await birthday.click()
+        await expect(birthday).to_be_focused()
+        await expect(birthday).to_have_attribute("aria-pressed", "true")
+        await expect(library.locator("[data-items] button")).to_have_count(1)
+        assert reads.call_count == 0
+        await library.get_by_role("button", name="Candle", exact=True).click()
+        await library.locator("[data-delete]").click()
+        await expect(rail.get_by_role("button", name="Birthday (0)", exact=True)).to_be_enabled()
+        await library.locator('[data-view="deleted"]').click()
+        await expect(rail.get_by_role("button", name="Birthday (1)", exact=True)).to_be_enabled()
+        await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
+        assert await workspace.evaluate("element=>element.draft.snapshot()") == original
+        for width in (1280, 800):
+            await page.set_viewport_size({"width": width, "height": 1100})
+            bounds = await library.evaluate(
+                "element=>({width:element.clientWidth,scroll:element.scrollWidth})"
+            )
+            assert bounds["scroll"] <= bounds["width"] + 1
+        await library.locator("[data-close]").click()
+        await expect(rail.locator("button")).to_have_count(0)
+
+
+async def test_category_rail_fails_closed_when_item_and_count_generations_disagree(
+    installation, browser_page, hass
+):
+    workspace = await open_workspace(installation, browser_page)
+    await seed(hass, "Candle")
+    library = await library_dialog(workspace)
+    await workspace.evaluate("""element=>{
+      const panel=element.libraryPanel,original=panel.client.page.bind(panel.client);
+      panel.client.page=async(operation,options)=>{const result=await original(operation,options);
+        return operation==='page_categories'?{...result,generation:'9223372036854775807'}:result;};
+      panel.categoryPage=null;
+    }""")
+    await library.locator("[data-refresh-library]").click()
+    await expect(library.locator("[data-error]")).to_contain_text("Library changed")
+    await expect(library.locator("[data-items] button")).to_have_count(0)
+    await expect(library.locator("[data-load]")).to_be_disabled()
+    await expect(library.locator("[data-category-rail] button").first).to_be_disabled()
+    await expect(library.locator("[data-category-rail] .category-count").first).to_have_text("—")
 
 
 async def test_graphics_fetches_only_visible_thumbnails_and_revalidates_selection(

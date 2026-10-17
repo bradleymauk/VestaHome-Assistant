@@ -24,6 +24,7 @@ COMMANDS = {
         "overwrite",
         "rename",
         "move",
+        "move_to_new_category",
         "delete",
         "restore",
         "purge",

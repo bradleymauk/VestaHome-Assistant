@@ -18,6 +18,7 @@ MUTATIONS = {
     "overwrite": ({"identity", "revision", "message"}, set()),
     "rename": ({"identity", "revision", "name"}, set()),
     "move": ({"identity", "revision", "category_id"}, set()),
+    "move_to_new_category": ({"identity", "revision", "name"}, set()),
     "delete": ({"identity", "revision"}, set()),
     "restore": ({"identity", "revision"}, set()),
     "purge": ({"identity", "revision"}, set()),
@@ -172,6 +173,14 @@ def page(value):
                 "name": entry.name,
                 "revision": str(entry.revision),
                 "category_id": entry.category_id,
+                **(
+                    {
+                        "active_count": str(entry.active_count),
+                        "deleted_count": str(entry.deleted_count),
+                    }
+                    if entry.active_count is not None
+                    else {}
+                ),
             }
             for entry in value.entries
         ],
@@ -184,6 +193,16 @@ def page(value):
             "position": str(continuation.position),
             "identity": continuation.identity,
         },
+        **(
+            {
+                "counts": {
+                    name: str(getattr(value.counts, name))
+                    for name in ("active", "deleted", "saved_active", "saved_deleted")
+                }
+            }
+            if value.counts is not None
+            else {}
+        ),
     }
 
 
@@ -204,6 +223,7 @@ def dispatch(repository, payload):
             "command",
             "arguments",
             "token",
+            "include_counts",
         },
     )
     op = request["op"]
@@ -240,7 +260,8 @@ def dispatch(repository, payload):
         fields(
             request,
             {"op"},
-            {"limit", "cursor"} | ({"category_id", "trashed"} if op == "page_items" else set()),
+            {"limit", "cursor"}
+            | ({"category_id", "trashed"} if op == "page_items" else {"include_counts"}),
         )
         values = {"limit": request.get("limit", 32), "cursor": cursor(request.get("cursor"))}
         if op == "page_items":
@@ -253,7 +274,11 @@ def dispatch(repository, payload):
                 )
             )
         else:
-            result = page(repository.page_categories(**values))
+            result = page(
+                repository.page_categories(
+                    **values, include_counts=request.get("include_counts", False)
+                )
+            )
     else:
         raise LibraryError("invalid_library_request")
     encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"))

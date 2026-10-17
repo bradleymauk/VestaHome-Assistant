@@ -4,13 +4,16 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.domain.library_names import LibraryNameError
 from custom_components.vestahome.domain.message import LogicalMessage
-from custom_components.vestahome.library_database import LibraryDatabase
+from custom_components.vestahome.library_database import LibraryDatabase, LibraryStorageError
 from custom_components.vestahome.library_receipts import REQUEST_BYTES
+from custom_components.vestahome.library_records import LibraryRecords
 from custom_components.vestahome.library_repository import SqliteLibrary
 from custom_components.vestahome.library_wire import arguments, counter, dispatch, parse
 
@@ -39,6 +42,66 @@ class LibraryWireTests(unittest.TestCase):
     def create(self, name="Candle", category_id=SAVED_CATEGORY_ID):
         result = self.mutate("create", name=name, category_id=category_id, message=self.blank)
         return self.call("get", identity=result["references"][0]["id"])
+
+    def test_move_to_new_category_is_one_replayable_atomic_command(self):
+        original = self.create()
+        generation = self.store.generation
+        result = self.mutate(
+            "move_to_new_category",
+            identity=original["id"],
+            revision=original["revision"],
+            name="  Birthday  ",
+        )
+        category, moved = result["references"]
+        self.assertEqual(result["generation"], str(generation + 1))
+        self.assertEqual(self.call("get_category", identity=category["id"])["name"], "Birthday")
+        actual = self.call("get", identity=original["id"])
+        self.assertEqual(actual["category_id"], category["id"])
+        self.assertEqual(actual["revision"], moved["revision"])
+        for field in ("message", "captured_utc", "name", "id"):
+            self.assertEqual(actual[field], original[field])
+        self.assertEqual(
+            [entry["name"] for entry in self.call("page_categories")["entries"]],
+            ["Birthday", "Saved"],
+        )
+        self.store.validate_startup()
+
+    def test_move_to_new_category_rolls_back_and_stale_or_duplicate_requests_create_nothing(self):
+        original = self.create()
+        args = {"identity": original["id"], "revision": original["revision"], "name": "Birthday"}
+        token = self.call("prepare", command="move_to_new_category", arguments=args)
+        with patch.object(LibraryRecords, "write_item", side_effect=OSError("synthetic failure")):
+            with self.assertRaises(LibraryStorageError):
+                self.call("execute", command="move_to_new_category", arguments=args, token=token)
+        self.assertEqual(self.call("reconcile", token=token), {"status": "pending"})
+        self.assertEqual(len(self.call("page_categories")["entries"]), 1)
+        self.assertEqual(self.call("get", identity=original["id"]), original)
+        for changed in ({"revision": "99"}, {"name": "saved"}, {"name": " "}):
+            request = args | changed
+            pending = self.call("prepare", command="move_to_new_category", arguments=request)
+            with self.assertRaises((LibraryError, LibraryNameError)):
+                self.call(
+                    "execute", command="move_to_new_category", arguments=request, token=pending
+                )
+            self.assertEqual(len(self.call("page_categories")["entries"]), 1)
+        result = self.call("execute", command="move_to_new_category", arguments=args, token=token)
+        self.assertEqual(len(result["references"]), 2)
+        self.assertEqual(len(self.call("page_categories")["entries"]), 2)
+
+    def test_move_to_new_category_lost_commit_reply_reconciles_without_duplicate_category(self):
+        original = self.create()
+        args = {"identity": original["id"], "revision": original["revision"], "name": "Birthday"}
+        token = self.call("prepare", command="move_to_new_category", arguments=args)
+        with patch.object(self.store, "_after_commit", side_effect=OSError("lost reply")):
+            with self.assertRaises(LibraryStorageError):
+                self.call("execute", command="move_to_new_category", arguments=args, token=token)
+        result = self.call("reconcile", token=token)
+        self.assertEqual(result["status"], "committed")
+        self.assertEqual(
+            self.call("execute", command="move_to_new_category", arguments=args, token=token),
+            result,
+        )
+        self.assertEqual(len(self.call("page_categories")["entries"]), 2)
 
     def test_prepare_commit_replay_and_cross_category_collision_preview(self):
         category = self.mutate("add_category", name="Birthday")["references"][0]["id"]
@@ -136,6 +199,25 @@ class LibraryWireTests(unittest.TestCase):
         for limit in (True, 0, 65, "32", None):
             with self.subTest(limit=limit), self.assertRaises(LibraryError):
                 self.call("page_items", limit=limit)
+
+    def test_optional_category_counts_are_payload_free_decimal_strings(self):
+        first = self.create()
+        self.mutate("delete", identity=first["id"], revision=first["revision"])
+        self.create("Active")
+        result = self.call("page_categories", include_counts=True)
+        self.assertEqual(
+            result["counts"],
+            {"active": "1", "deleted": "1", "saved_active": "1", "saved_deleted": "1"},
+        )
+        self.assertEqual(result["entries"][0]["active_count"], "1")
+        self.assertEqual(result["entries"][0]["deleted_count"], "1")
+        self.assertNotIn("message", json.dumps(result))
+        self.assertNotIn("counts", self.call("page_categories"))
+        for value in (None, 1, "true"):
+            with self.assertRaises(LibraryError):
+                self.call("page_categories", include_counts=value)
+        with self.assertRaises(LibraryError):
+            self.call("page_items", include_counts=True)
 
     def test_invalid_envelopes_and_duplicate_nested_members_never_mutate(self):
         invalid = [

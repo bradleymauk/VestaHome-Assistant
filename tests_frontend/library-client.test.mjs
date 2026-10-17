@@ -8,6 +8,12 @@ const committed={status:'committed',generation:'9007199254740994',references:[{i
 function harness(handler){const calls=[],client=new LibraryClient(new Set(['Blank']));const hass={connection:{},async callWS(message){assert.equal(message.type,'vestahome/library');calls.push(structuredClone(message));const result=await handler(message.payload?JSON.parse(message.payload):message.action);return message.action==='request'?{payload:JSON.stringify(result)}:result;}};client.connect(hass);return {client,hass,calls};}
 function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}
 
+test('Counted category pages require canonical bounded decimal counters without rounding',async()=>{
+  const base={generation:'1',entries:[{id,name:'Saved',revision:'1',category_id:null,active_count:'9007199254740993',deleted_count:'0'}],next_cursor:null,counts:{active:'9007199254740993',deleted:'0',saved_active:'9007199254740993',saved_deleted:'0'}};
+  let reply=base;const {client}=harness(()=>reply);assert.equal((await client.page('page_categories',{include_counts:true})).counts.active,'9007199254740993');
+  for(const value of [undefined,0,-1,'-1','01','9223372036854775808',true]){reply={...base,counts:{...base.counts,active:value}};await assert.rejects(client.page('page_categories',{include_counts:true}),{code:'invalid_library_response'});reply={...base,entries:[{...base.entries[0],active_count:value}]};await assert.rejects(client.page('page_categories',{include_counts:true}),{code:'invalid_library_response'});}
+});
+
 test('Library saves capture immutable arguments and exact 64-bit receipt counters',async()=>{
   const gate=deferred();const {client,calls}=harness(async request=>request.op==='prepare'?(await gate.promise,receipt):committed);
   const args={name:'Candle',category_id:id};const saving=client.mutate('create',args);args.name='Changed';gate.resolve();

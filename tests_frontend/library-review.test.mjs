@@ -9,6 +9,24 @@ const identities=JSON.parse(readFileSync(new URL('../contracts/spec/library-iden
 const metadata={library_names:{...rules,...identities},logical_values:['Blank','A','Red']};
 const blank=()=>({version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))});
 
+test('demo drag sorting and moves preserve payloads, identities and protected category order',()=>{
+  const model=new ReviewLibrary(metadata),category=model.category('Birthday'),other=model.category('Events');
+  const first=model.create('First',model.savedId,blank()),second=model.create('Second',model.savedId,blank()),third=model.create('Third',model.savedId,blank());
+  model.reorder('item',first.id,first.revision,third.id,false,model.generation);
+  assert.deepEqual(model.list().map(item=>item.name),['First','Third','Second']);
+  assert.deepEqual(model.get(first.id,first.revision+1).message,first.message);
+  const generation=model.generation;assert.throws(()=>model.reorder('item',first.id,first.revision+1,second.id,true,generation-1),/stale_revision/);assert.equal(model.generation,generation);
+  const moved=model.move(first.id,first.revision+1,category.id);assert.equal(moved.id,first.id);assert.deepEqual(moved.message,first.message);
+  model.reorder('category',other.id,null,category.id,false,model.generation);assert.deepEqual(model.categories.map(item=>item.name),['Events','Birthday','Saved']);
+  assert.throws(()=>model.reorder('category',model.savedId,null,category.id,false,model.generation),/protected_category/);
+});
+
+test('demo new-category move validates source/name before creating either visible change',()=>{
+  const model=new ReviewLibrary(metadata),first=model.create('First',model.savedId,blank()),before=structuredClone(model.categories),generation=model.generation;
+  for(const [revision,name] of [[99,'Events'],[first.revision,'saved'],[first.revision,'  ']]){assert.throws(()=>model.moveNew(first.id,revision,name));assert.deepEqual(model.categories,before);assert.equal(model.generation,generation);}
+  const result=model.moveNew(first.id,first.revision,' Events ');assert.equal(model.generation,generation+1);assert.equal(result.category.name,'Events');assert.equal(result.item.id,first.id);assert.equal(result.item.categoryId,result.category.id);assert.deepEqual(result.item.message,first.message);
+});
+
 test('review name checks independently consume shared Unicode and length vectors',()=>{
   const names=new ReviewNames(rules),vectors=JSON.parse(readFileSync(new URL('../contracts/spec/test-vectors/library-naming-v1.json',import.meta.url),'utf8'));
   for(const item of vectors.normalization){if(item.valid){assert.equal(names.normalize(item.input),item.normalized);assert.equal(names.key(item.input),item.comparisonKey);}else assert.throws(()=>names.normalize(item.input));}

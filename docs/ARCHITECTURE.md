@@ -135,6 +135,25 @@ rendered; selection independently revalidates the item. No payload cache,
 background work queue, new command/schema or provider access is introduced.
 Saved/Deleted remain metadata-only lists until explicit selection.
 
+The permanent category rail reuses the bounded category page (32 summaries plus
+All, pinned Saved and at most one off-page selection). Its optional include_counts
+read adds active/Deleted decimal-string counters per visible category and global/
+Saved totals. Covering lifecycle/category indexes supply counts in the same SQL
+snapshot/generation as that category page; no payload read, stored counter, new
+schema, queue or mutation is involved. Item-page and count-page generations must
+match before enabling the rail. Refresh invalidates old counts and targets first;
+unknown off-page counts are displayed as unavailable, never zero. The same worker/
+authenticated admission remains the only storage boundary. See FRONTEND.md.
+
+Desktop drag uses only a live panel-owned source identity/revision and captured
+generation. DataTransfer carries an opaque internal marker, never a board payload
+or private name. Reordering gathers the existing complete bounded permutation;
+cross-category move remains a distinct command. Drag-to-new-category requires an
+explicit naming dialog and one private move_to_new_category transaction/receipt,
+which creates the category and moves the expected active item together. A failed
+write rolls both back; a lost reply reconciles both original references. This
+composition reuses the admitted user naming/move rules, not a new sync envelope.
+
 HA-003's proposed dashboard/workspace layouts and review-before-frontend gate
 are owned by INTERFACE_DESIGN.md. Its mockup source is design evidence only,
 not a runtime frontend, dependency or installation instruction. TODO.md owns

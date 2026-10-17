@@ -258,7 +258,60 @@ class RetryPageTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
             connection.execute("UPDATE items SET payload='invalid'")
         self.assertEqual(self.store.page_items().entries[0].name, "Candle")
+        self.assertEqual(self.store.page_categories(include_counts=True).counts.active, 1)
         with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
             connection.execute("UPDATE items SET name=?", ("X" * 100000,))
         with self.assertRaisesRegex(LibraryStorageError, "invalid_library_store"):
             self.store.page_items()
+
+    def test_counted_category_pages_track_lifecycle_and_include_removed_category_archives(self):
+        empty = self.store.add_category("Empty")
+        category = self.store.add_category("Birthday")
+        item = self.store.create("Candle", category.id, self.blank)
+        self.create("Saved item")
+        generation = self.store.generation
+        first = self.store.page_categories(limit=1, include_counts=True)
+        self.assertEqual(first.generation, generation)
+        self.assertEqual(first.entries[0].id, empty.id)
+        self.assertEqual(first.entries[0].active_count, 0)
+        self.assertEqual(
+            (first.counts.active, first.counts.deleted, first.counts.saved_active), (2, 0, 1)
+        )
+        second = self.store.page_categories(limit=1, cursor=first.next_cursor, include_counts=True)
+        self.assertEqual((second.entries[0].id, second.entries[0].active_count), (category.id, 1))
+        self.store.delete_category(category.id, category.revision, generation, disposition="delete")
+        with self.assertRaisesRegex(LibraryError, "stale_page"):
+            self.store.page_categories(cursor=first.next_cursor, include_counts=True)
+        current = self.store.page_categories(include_counts=True)
+        self.assertEqual((current.counts.active, current.counts.deleted), (1, 1))
+        self.assertNotIn(category.id, [entry.id for entry in current.entries])
+        deleted = self.store.get(item.id)
+        self.store.restore(deleted.id, deleted.revision)
+        restored = self.store.page_categories(include_counts=True)
+        self.assertEqual((restored.counts.active, restored.counts.deleted), (2, 0))
+        self.assertEqual(
+            next(entry.active_count for entry in restored.entries if entry.id == category.id), 1
+        )
+        self.assertIsNone(self.store.page_categories().counts)
+
+    def test_counted_pages_cannot_read_item_payloads_or_write_the_store(self):
+        self.create("Candle")
+        original_connect = self.store.database._connect
+
+        def guarded(*args, **kwargs):
+            connection = original_connect(*args, **kwargs)
+
+            def authorize(action, table, column, _database, _trigger):
+                if action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE):
+                    return sqlite3.SQLITE_DENY
+                if action == sqlite3.SQLITE_READ and table == "items" and column == "payload":
+                    return sqlite3.SQLITE_DENY
+                return sqlite3.SQLITE_OK
+
+            connection.set_authorizer(authorize)
+            return connection
+
+        with patch.object(self.store.database, "_connect", side_effect=guarded):
+            page = self.store.page_categories(include_counts=True)
+        self.assertEqual(page.counts.active, 1)
+        self.assertEqual(page.entries[0].active_count, 1)

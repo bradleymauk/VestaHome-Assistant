@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from .domain._library_names import SAVED_CATEGORY_ID
 from .domain.library import LibraryError, _identity
 from .domain.library_names import comparison_key, normalize_name
 from .library_database import LibraryStorageError
@@ -35,6 +36,18 @@ class LibrarySummary:
     name: str
     revision: int
     category_id: str | None = None
+    active_count: int | None = None
+    deleted_count: int | None = None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class LibraryCounts:
+    """Indexed lifecycle counts read in the category page's snapshot transaction."""
+
+    active: int
+    deleted: int
+    saved_active: int
+    saved_deleted: int
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -44,9 +57,21 @@ class LibraryPage:
     generation: int
     entries: tuple[LibrarySummary, ...]
     next_cursor: PageCursor | None
+    counts: LibraryCounts | None = None
 
 
-def page(records, *, categories=False, category_id=None, trashed=False, limit=32, cursor=None):
+def page(
+    records,
+    *,
+    categories=False,
+    category_id=None,
+    trashed=False,
+    limit=32,
+    cursor=None,
+    include_counts=False,
+):
+    if type(include_counts) is not bool or (include_counts and not categories):
+        raise LibraryError("invalid_page")
     if type(limit) is not int or not 1 <= limit <= PAGE_SIZE or type(trashed) is not bool:
         raise LibraryError("invalid_page")
     if category_id is not None:
@@ -71,7 +96,13 @@ def page(records, *, categories=False, category_id=None, trashed=False, limit=32
         if cursor.generation != records.generation:
             raise LibraryError("stale_page")
     if categories:
-        sql = f"SELECT {METADATA_COLUMNS}NULL,position,{NAME_KEY_COLUMN} FROM categories WHERE active=1"
+        count_columns = (
+            ", (SELECT count(*) FROM items WHERE category_id=categories.id AND trashed=0),"
+            " (SELECT count(*) FROM items WHERE category_id=categories.id AND trashed=1)"
+            if include_counts
+            else ""
+        )
+        sql = f"SELECT {METADATA_COLUMNS}NULL,position,{NAME_KEY_COLUMN}{count_columns} FROM categories WHERE active=1"
         parameters = []
         if cursor is not None:
             sql += " AND position>=? AND (position>? OR (position=? AND id>?))"
@@ -91,7 +122,8 @@ def page(records, *, categories=False, category_id=None, trashed=False, limit=32
     rows = records.connection.execute(sql, parameters).fetchall()
     entries = []
     try:
-        for identity, name, revision, category, position, key in rows[:limit]:
+        for row in rows[:limit]:
+            identity, name, revision, category, position, key = row[:6]
             if not categories and category is None:
                 raise ValueError()
             if normalize_name(name) != name or key != comparison_key(name).encode("utf-8"):
@@ -104,6 +136,8 @@ def page(records, *, categories=False, category_id=None, trashed=False, limit=32
                     name,
                     revision,
                     _identity(category) if category is not None else None,
+                    row[6] if include_counts else None,
+                    row[7] if include_counts else None,
                 )
             )
     except ValueError, TypeError:
@@ -112,4 +146,15 @@ def page(records, *, categories=False, category_id=None, trashed=False, limit=32
     if len(rows) > limit:
         last = rows[limit - 1]
         continuation = PageCursor(collection, records.generation, scope, last[4], last[0])
-    return LibraryPage(records.generation, tuple(entries), continuation)
+    counts = None
+    if include_counts:
+        # Covering lifecycle/category indexes; never read or decode payloads.
+        totals = records.connection.execute(
+            "SELECT (SELECT count(*) FROM items WHERE trashed=0),"
+            " (SELECT count(*) FROM items WHERE trashed=1),"
+            " (SELECT count(*) FROM items WHERE category_id=? AND trashed=0),"
+            " (SELECT count(*) FROM items WHERE category_id=? AND trashed=1)",
+            (SAVED_CATEGORY_ID, SAVED_CATEGORY_ID),
+        ).fetchone()
+        counts = LibraryCounts(*totals)
+    return LibraryPage(records.generation, tuple(entries), continuation, counts)

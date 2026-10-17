@@ -1,12 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { Draft, validateMessage, boardText, writeCopy, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionOptions, transitionLimit, transitionGroups, previewTimeline, PreviewPlayer } from '../custom_components/vestahome/frontend/editor.js';
+import { Draft, validateMessage, boardText, writeCopy, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionOptions, transitionLimit, transitionGroups, previewTimeline, previewPlayback, PreviewPlayer } from '../custom_components/vestahome/frontend/editor.js';
 
 const glyphs = Object.fromEntries([... ' ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'].map(c=>[c,c===' '?'Blank':c.toUpperCase()]));
 const values = new Set(['Blank', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ']);
 const animationVectors=JSON.parse(readFileSync(new URL('../contracts/spec/test-vectors/animation-v1.json',import.meta.url),'utf8'));
 const flapOrder=['A',...animationVectors.bits.find(item=>item.source==='Violet'&&item.target==='Blue').expected.slice(1),'Violet'];
+
+test('Transition preview playback is three times slower without changing the logical plan',()=>{
+  const events=[{at:18,changes:[[0,'White']]},{at:75,changes:[[0,'A']]}],before=structuredClone(events);
+  assert.deepEqual(previewPlayback(events).map(event=>event.at),[54,225]);assert.deepEqual(events,before);
+  assert.deepEqual(previewPlayback(events).map(event=>event.changes),events.map(event=>event.changes));assert.deepEqual(previewPlayback([]),[]);
+});
 
 test('single selected bit copies only that logical cell and pastes at the final cell',()=>{
   for(const value of ['A','Red','Blank']) {

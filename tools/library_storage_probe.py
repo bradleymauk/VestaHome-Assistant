@@ -119,6 +119,17 @@ def scale(path, count):
     _, deep_page = measured(lambda: store.page_items(limit=64, cursor=last_cursor), memory=True)
     if active + deleted != count or deleted != count // 5:
         raise AssertionError("Synthetic fixture count failed")
+    categories, category_counts = measured(
+        lambda: store.page_categories(limit=64, include_counts=True), memory=True
+    )
+    if (
+        len(categories.entries) != 32
+        or categories.counts.active != active
+        or categories.counts.deleted != deleted
+        or sum(entry.active_count for entry in categories.entries) != active
+        or sum(entry.deleted_count for entry in categories.entries) != deleted
+    ):
+        raise AssertionError("Synthetic category counts failed")
     args = ("create", "Measurement command", SAVED_CATEGORY_ID, LogicalMessage.blank())
     token, prepare = measured(lambda: store.prepare(*args))
     result, create = measured(lambda: store.execute(token, *args), memory=True)
@@ -142,11 +153,12 @@ def scale(path, count):
     # These are broad reproducibility guards, not hardware-independent UX SLAs.
     if startup_traced["python_peak_bytes"] > 16 * MIB or any(
         value["python_peak_bytes"] > 2 * MIB
-        for value in (first_page, continuation, deep_page, create, overwrite)
+        for value in (first_page, continuation, deep_page, category_counts, create, overwrite)
     ):
         raise AssertionError("Synthetic bounded-memory guard failed")
     if any(
-        value["seconds"] > 5 for value in (first_page, continuation, deep_page, create, overwrite)
+        value["seconds"] > 5
+        for value in (first_page, continuation, deep_page, category_counts, create, overwrite)
     ):
         raise AssertionError("Synthetic point-operation guard failed")
     if max(traversal["seconds"], deleted_traversal["seconds"]) > 60:
@@ -163,6 +175,7 @@ def scale(path, count):
         "first_page": first_page,
         "continuation": continuation,
         "deep_page": deep_page,
+        "category_counts": category_counts,
         "active_traversal": traversal,
         "deleted_traversal": deleted_traversal,
         "prepare": prepare,

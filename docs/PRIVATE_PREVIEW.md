@@ -38,6 +38,9 @@ library-panel.js, library-review.js and schedule-review.js. Installed code mount
 the permanent Library panel; the explicitly disconnected review composition root
 selects its separate memory-only adapter and never calls the permanent backend.
 Library items and schedule drafts are temporary memory only and lost on reload.
+The Graphics demo supports user-item/category drag sorting, category moves and
+confirmed drag-to-new-category, with keyboard movement alternatives. Create a few
+temporary saved boards/categories first; no bundled catalog is installed yet.
 Schedules never execute, register timers or call HA; time-zone transitions and
 quiet hours are not evaluated by the prototype. Installed scheduling remains
 unavailable. Existing approval to replace fewer files does

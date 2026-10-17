@@ -7,6 +7,12 @@ workspace; FRONTEND.md owns the existing editor. Implementation proceeds through
 the scoped gates below. No live HA, local key or physical board is
 needed to design or fake-test them.
 
+Owner sequencing update (2026-10-17): both drag sorting and bundled graphics must
+be completed before the first real-data HA Green UX pilot. The historical
+user-only implementation slices below remain valid development staging, not
+permission to install an incomplete pilot. See LIBRARY_CATALOG_ADMISSION.md for
+the offline catalog admission/implementation sequence; TODO.md owns progress.
+
 ## 1. Scope and non-goals
 
 1. One integration-owned content collection per HA installation, shared by its

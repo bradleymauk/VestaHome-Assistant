@@ -120,11 +120,11 @@ class SqliteLibrary:
             write=False,
         )
 
-    def page_categories(self, *, limit=32, cursor=None):
+    def page_categories(self, *, limit=32, cursor=None, include_counts=False):
         """Page active categories in persisted order, with protected Saved last."""
         return self._transaction(
             lambda records: library_pages.page(
-                records, categories=True, limit=limit, cursor=cursor
+                records, categories=True, limit=limit, cursor=cursor, include_counts=include_counts
             ),
             write=False,
         )

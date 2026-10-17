@@ -4,6 +4,9 @@ export const COLUMNS = 22;
 export const CELL_COUNT = ROWS * COLUMNS;
 export const PREVIEW_FLAP_MS = 18;
 export const PREVIEW_GROUP_MS = 75;
+export const PREVIEW_SLOWDOWN = 3;
+// Presentation-only pace; never change publication options or logical ordering.
+export function previewPlayback(events) {return events.map(event=>({...event,at:event.at*PREVIEW_SLOWDOWN}));}
 export const COLOR_VALUES = Object.freeze(['Red','Orange','Yellow','Green','Blue','Violet','White','Black','Blank']);
 export const TRANSITIONS = Object.freeze([
   {value:'',name:'Classic',description:'Use the board default. No transition overrides.'},

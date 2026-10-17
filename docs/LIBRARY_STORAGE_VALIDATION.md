@@ -45,6 +45,9 @@ historical one-time evidence, not requirements or additional recurring jobs.
   budget applies to both runs; there is no benchmark-only timeout bypass.
 - Guard peak traced Python allocations at 16 MiB for startup and 2 MiB for pages/
   mutations. Point-operation guards are 5 seconds, complete traversals 60 seconds.
+  Counted category pages also run at every scale size under the same page memory/
+  point-operation guards. Their active/Deleted totals and per-category sums must
+  match the independently traversed fixture; no board payload is read for counts.
   These broad regression guards are not UX SLAs or content-count caps. tracemalloc
   excludes native SQLite caches, process RSS and OS file cache; figures are not
   total application memory usage.
