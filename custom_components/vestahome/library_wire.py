@@ -1,0 +1,262 @@
+"""Private bounded Library requests, parsed/serialized only on the SQL worker.
+
+This is an installation-local UI adapter, not a shared sync or database schema.
+All 64-bit counters use canonical decimal strings so JavaScript cannot round them.
+"""
+
+import json
+import re
+
+from .domain.library import LibraryError, _identity
+from .domain.message import LogicalMessage, MessageFormatError
+from .library_database import LibraryStorageError, _off_loop
+from .library_pages import PageCursor
+from .library_receipts import ORDER_IDS, REQUEST_BYTES, OperationToken
+
+MUTATIONS = {
+    "create": ({"name", "category_id", "message"}, set()),
+    "overwrite": ({"identity", "revision", "message"}, set()),
+    "rename": ({"identity", "revision", "name"}, set()),
+    "move": ({"identity", "revision", "category_id"}, set()),
+    "delete": ({"identity", "revision"}, set()),
+    "restore": ({"identity", "revision"}, set()),
+    "purge": ({"identity", "revision"}, set()),
+    "add_category": ({"name"}, set()),
+    "rename_category": ({"identity", "revision", "name"}, set()),
+    "delete_category": ({"identity", "revision", "generation"}, {"disposition"}),
+    "reorder_categories": ({"identities", "generation"}, set()),
+    "reorder_items": ({"category_id", "identities", "generation"}, set()),
+}
+
+
+def fields(value, required, optional=()):
+    if (
+        type(value) is not dict
+        or not required <= value.keys()
+        or value.keys() - required - set(optional)
+    ):
+        raise LibraryError("invalid_library_request")
+    return value
+
+
+def counter(value, *, positive=False):
+    if type(value) is not str or re.fullmatch(r"0|[1-9][0-9]{0,18}", value) is None:
+        raise LibraryError("invalid_library_request")
+    result = int(value)
+    if result > 2**63 - 1 or (positive and result == 0):
+        raise LibraryError("invalid_library_request")
+    return result
+
+
+def token(value):
+    fields(value, {"collection_id", "sequence", "nonce"})
+    return OperationToken(
+        _identity(value["collection_id"]),
+        counter(value["sequence"], positive=True),
+        _identity(value["nonce"]),
+    )
+
+
+def cursor(value):
+    if value is None:
+        return None
+    fields(value, {"collection_id", "generation", "scope", "position", "identity"})
+    scope = value["scope"]
+    if (
+        type(scope) is not list
+        or len(scope) != 3
+        or scope[0] not in ("items", "categories")
+        or type(scope[2]) is not bool
+    ):
+        raise LibraryError("invalid_page_cursor")
+    if scope[1] is not None:
+        _identity(scope[1])
+    return PageCursor(
+        _identity(value["collection_id"]),
+        counter(value["generation"]),
+        tuple(scope),
+        counter(value["position"]),
+        _identity(value["identity"]),
+    )
+
+
+def _pairs(pairs):
+    value = {}
+    for key, part in pairs:
+        if key in value:
+            raise LibraryError("invalid_library_request")
+        value[key] = part
+    return value
+
+
+def _constant(_value):
+    raise LibraryError("invalid_library_request")
+
+
+def parse(payload):
+    """Reject malformed/duplicate/oversized data before opening a transaction."""
+    if type(payload) is not str or not 1 <= len(payload) <= REQUEST_BYTES:
+        raise LibraryError("invalid_library_request")
+    try:
+        if len(payload.encode("utf-8")) > REQUEST_BYTES:
+            raise LibraryError("operation_too_large")
+        return json.loads(payload, object_pairs_hook=_pairs, parse_constant=_constant)
+    except (ValueError, UnicodeError, RecursionError) as error:
+        if isinstance(error, LibraryError):
+            raise
+        raise LibraryError("invalid_library_request") from None
+
+
+def arguments(command, value):
+    if type(command) is not str or command not in MUTATIONS:
+        raise LibraryError("invalid_operation")
+    fields(value, *MUTATIONS[command])
+    result = {}
+    for key, part in value.items():
+        if key in ("identity", "category_id"):
+            part = _identity(part)
+        elif key in ("revision", "generation"):
+            part = counter(part, positive=key == "revision")
+        elif key == "identities":
+            if type(part) is not list or len(part) > ORDER_IDS:
+                raise LibraryError("operation_too_large")
+            part = tuple(_identity(identity) for identity in part)
+        elif key == "message":
+            try:
+                part = LogicalMessage.from_json(json.dumps(part, ensure_ascii=False))
+            except MessageFormatError, ValueError, UnicodeError, RecursionError:
+                raise LibraryError("invalid_message") from None
+        elif type(part) is not str or len(part) > 320:
+            raise LibraryError("invalid_library_request")
+        result[key] = part
+    return result
+
+
+def item(value):
+    if value is None:
+        return None
+    return {
+        "id": value.id,
+        "name": value.name,
+        "category_id": value.category_id,
+        "revision": str(value.revision),
+        "message": json.loads(value.message.to_json()),
+        "captured_utc": value.captured_utc,
+        "trashed": value.trashed,
+        "deleted_utc": value.deleted_utc,
+        "deleted_category_name": value.deleted_category_name,
+        "device_type": value.device_type,
+    }
+
+
+def committed(value):
+    if value is None:
+        return {"status": "pending"}
+    return {
+        "status": "committed",
+        "generation": str(value.generation),
+        "references": [
+            {"id": identity, "revision": str(revision)} for identity, revision in value.references
+        ],
+        "affected": str(value.affected) if value.affected is not None else None,
+    }
+
+
+def page(value):
+    continuation = value.next_cursor
+    return {
+        "generation": str(value.generation),
+        "entries": [
+            {
+                "id": entry.id,
+                "name": entry.name,
+                "revision": str(entry.revision),
+                "category_id": entry.category_id,
+            }
+            for entry in value.entries
+        ],
+        "next_cursor": None
+        if continuation is None
+        else {
+            "collection_id": continuation.collection_id,
+            "generation": str(continuation.generation),
+            "scope": list(continuation.scope),
+            "position": str(continuation.position),
+            "identity": continuation.identity,
+        },
+    }
+
+
+def dispatch(repository, payload):
+    """Use only the explicit request allowlist; never arbitrary method dispatch."""
+    _off_loop()
+    request = parse(payload)
+    fields(
+        request,
+        {"op"},
+        {
+            "identity",
+            "name",
+            "limit",
+            "cursor",
+            "category_id",
+            "trashed",
+            "command",
+            "arguments",
+            "token",
+        },
+    )
+    op = request["op"]
+    if op in ("prepare", "execute"):
+        fields(request, {"op", "command", "arguments"} | ({"token"} if op == "execute" else set()))
+        command = request["command"]
+        values = arguments(command, request["arguments"])
+        if op == "prepare":
+            reserved = repository.prepare(command, **values)
+            result = {
+                "collection_id": reserved.collection_id,
+                "sequence": str(reserved.sequence),
+                "nonce": reserved.nonce,
+            }
+        else:
+            result = committed(repository.execute(token(request["token"]), command, **values))
+    elif op == "reconcile":
+        fields(request, {"op", "token"})
+        result = committed(repository.reconcile(token(request["token"])))
+    elif op in ("get", "get_category"):
+        fields(request, {"op", "identity"})
+        identity = _identity(request["identity"])
+        if op == "get":
+            result = item(repository.get(identity))
+        else:
+            category = repository.get_category(identity)
+            result = {"id": category.id, "name": category.name, "revision": str(category.revision)}
+    elif op == "find_name":
+        fields(request, {"op", "name"})
+        if type(request["name"]) is not str or len(request["name"]) > 320:
+            raise LibraryError("invalid_library_request")
+        result = item(repository.find_name(request["name"]))
+    elif op in ("page_items", "page_categories"):
+        fields(
+            request,
+            {"op"},
+            {"limit", "cursor"} | ({"category_id", "trashed"} if op == "page_items" else set()),
+        )
+        values = {"limit": request.get("limit", 32), "cursor": cursor(request.get("cursor"))}
+        if op == "page_items":
+            category_id = request.get("category_id")
+            if category_id is not None:
+                _identity(category_id)
+            result = page(
+                repository.page_items(
+                    **values, category_id=category_id, trashed=request.get("trashed", False)
+                )
+            )
+        else:
+            result = page(repository.page_categories(**values))
+    else:
+        raise LibraryError("invalid_library_request")
+    encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    if len(encoded.encode("utf-8")) > REQUEST_BYTES:
+        raise LibraryStorageError("invalid_library_store")
+    return encoded

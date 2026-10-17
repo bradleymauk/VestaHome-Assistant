@@ -1,6 +1,7 @@
 """Real disposable SQL workers under a socket-free, bounded-polling test loop."""
 
 import asyncio
+import json
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -74,6 +75,64 @@ class LibraryServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def prepare_create(self):
         return await self.service.async_prepare("create", "Candle", SAVED_CATEGORY_ID, self.blank)
+
+    async def test_wire_parse_and_reply_stay_on_retained_worker_after_cancellation(self):
+        from custom_components.vestahome import library_wire
+
+        await self.service.async_start()
+        main_thread = threading.get_ident()
+        observed = []
+        original = library_wire.parse
+
+        def parse_on_worker(payload):
+            observed.append(threading.get_ident())
+            self.assertNotEqual(threading.get_ident(), main_thread)
+            return original(payload)
+
+        values = {
+            "name": "Candle",
+            "category_id": SAVED_CATEGORY_ID,
+            "message": json.loads(self.blank.to_json()),
+        }
+        with patch.object(library_wire, "parse", new=parse_on_worker):
+            token = json.loads(
+                await self.service.async_request(
+                    json.dumps({"op": "prepare", "command": "create", "arguments": values})
+                )
+            )
+            started, release, block = self.blocking_commit()
+            with block:
+                task = asyncio.create_task(
+                    self.service.async_request(
+                        json.dumps(
+                            {
+                                "op": "execute",
+                                "token": token,
+                                "command": "create",
+                                "arguments": values,
+                            }
+                        )
+                    )
+                )
+                try:
+                    await self.wait_thread(started)
+                    task.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                    with self.assertRaisesRegex(LibraryStorageError, "library_busy"):
+                        await self.service.async_request('{"op":"page_items"}')
+                finally:
+                    release.set()
+                    await asyncio.gather(task, return_exceptions=True)
+                    await self.idle()
+            result = json.loads(
+                await self.service.async_request(json.dumps({"op": "reconcile", "token": token}))
+            )
+            self.assertEqual(result["status"], "committed")
+            self.assertEqual(len(observed), 3)
+            with self.assertRaisesRegex(LibraryError, "invalid_library_request"):
+                await self.service.async_request('{"op": "get", "op":"other"}')
+            self.assertEqual(self.service.state, "ready")
 
     async def execute_create(self, token):
         return await self.service.async_execute(

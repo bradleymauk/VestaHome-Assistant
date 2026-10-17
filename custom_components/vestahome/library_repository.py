@@ -12,6 +12,7 @@ from uuid import uuid4
 from . import library_pages, library_playground, library_receipts
 from .domain.library import _identity
 from .domain.library_mutations import LibraryMutations
+from .domain.library_names import comparison_key, normalize_name
 from .library_database import LibraryDatabase, LibraryStorageError, _off_loop
 from .library_records import LibraryRecords
 
@@ -150,6 +151,22 @@ class SqliteLibrary:
     def get_category(self, identity):
         identity = _identity(identity)
         return self._transaction(lambda records: records.category(identity), write=False)
+
+    def find_name(self, name):
+        """Read at most one active collision across all Flagship categories."""
+        key = comparison_key(normalize_name(name)).encode("utf-8")
+
+        def read(records):
+            rows = records.connection.execute(
+                "SELECT id FROM items WHERE trashed=0 AND device_type='Flagship' "
+                "AND name_key=? LIMIT 2",
+                (key,),
+            ).fetchall()
+            if len(rows) > 1:
+                raise LibraryStorageError("invalid_library_store")
+            return records.item(rows[0][0]) if rows else None
+
+        return self._transaction(read, write=False)
 
     def create(self, name, category_id, message):
         return self._write(lambda commands: commands.create(name, category_id, message))

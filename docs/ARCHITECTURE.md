@@ -31,7 +31,8 @@ HA-specific statuses and warnings are not imported. See FRONTEND.md for updates.
 The approved independent Library domain/transactional storage and desktop flow
 are in [LIBRARY_DESIGN.md](LIBRARY_DESIGN.md). The memory reference and explicitly
 synthetic UI are complemented by a record-level SQLite backend and domain-owned
-startup/stop adapter. No Library WebSocket command or permanent UI is exposed;
+startup/stop adapter. An admin-only Library command is implemented, with permanent
+UI wiring still separate;
 no durable store has been installed on the owner's HA. TODO.md owns delivery.
 
 The owner approved board-free setup as a genuine virtual Playground. Config flow
@@ -89,7 +90,8 @@ library_initialization.py proves first use only by exclusive private-directory
 creation and otherwise preserves an existing missing/invalid store for recovery.
 library_host.py registers one executor-backed owner and stop listener in domain
 setup, independent of board entry unload/removal; timeout retains the pending
-owner. Authenticated command/UI wiring remains separate. Generic storage failure is not proof of rollback;
+owner. Authenticated commands use that same service; permanent UI wiring remains
+separate. Generic storage failure is not proof of rollback;
 reconcile the original token and never silently replace an expired token.
 
 `domain/library_names.py` consumes generated frozen ordinal/trim/UTF-16 rules
@@ -511,6 +513,47 @@ The first dependency-free frontend now consumes this boundary; FRONTEND.md owns
 its package layout, transient drafts, input rules, validation and remaining gates.
 
 ## HA-003 authenticated send boundary
+
+### Independent saved-Library command
+
+`library_websocket.py` registers admin-only `vestahome/library` once, independent
+of config entries and physical-board health. It accepts exactly action status,
+retry or request. Status is content-free; Retry only revalidates retained storage,
+never resets/repairs/migrates data or replays a mutation. Request accepts one
+bounded JSON string. The permissive outer type schema deliberately delegates
+unknown-field rejection to constant safe errors, avoiding HA schema-humanizer
+interpolation of private values. HA frame/debug/host capture remains outside this
+integration's redaction guarantee.
+
+`library_wire.py` parses duplicate-free strict JSON, validates the explicit
+operation/argument allowlist, hashes through the existing receipt owner, accesses
+SQL and serializes responses on the same retained executor worker. No arbitrary
+method dispatch, path, origin, key, native code, board lookup, provider I/O, queue,
+public HTTP endpoint, entity or service event is introduced. The existing 256-KiB
+request bound and 5000-ID exact-order bound apply; responses are bounded too.
+Pages contain at most 64 payload-free summaries; one separate get/name-collision
+lookup returns at most one complete logical board. Find uses the indexed active
+Flagship namespace across all categories, not a Library scan.
+
+Prepare reserves a request-bound token without content mutation. Execute and
+Reconcile expose original committed metadata or pending; unknown/expired replies
+never allocate a replacement token. Revisions, generations, token sequences and
+cursor positions use canonical decimal strings to preserve full signed-64-bit
+precision in JavaScript. These are private UI envelopes, not shared sync contracts
+or a database schema. Read/write commands share one service gate with Playground.
+
+One transient connection lease observes native disconnect and is always removed.
+After await, recheck lease, administrator identity/role, domain owner identity and
+shutdown before returning private data. Closed connections receive no attempted
+reply: HA's fallback can debug-log that payload. Revocation/closure cannot undo
+an already admitted COMMIT; the durable original token remains reconcilable by an
+authorized client. Cancellation never releases the SQL gate or cancels the worker.
+Error codes have an explicit public allowlist and constant text; private exception
+content never reaches HA's generic responder traceback handler. No raw operation
+or response logging is added. Pinned HA connection/decorator sources below were
+rechecked on 2026-10-17; actual Linux dispatch tests remain a required gate.
+
+### Explicit physical/virtual publication
 
 Integration setup registers `vestahome/send` once through HA's WebSocket registry.
 HA authentication and `require_admin` precede the async handler. This initial

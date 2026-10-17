@@ -147,6 +147,15 @@ class LibraryService:
         await self._wait(self._launch(self._repository.validate_startup))
 
     async def _call(self, method, *args, **kwargs):
+        self._admit()
+        if len(args) + len(kwargs) > 8:
+            raise LibraryError("invalid_operation")
+        args = tuple(_freeze(value) for value in args)
+        kwargs = {key: _freeze(value) for key, value in kwargs.items()}
+        return await self._wait(self._launch(partial(method, *args, **kwargs)))
+
+    def _admit(self):
+        """One shared gate for typed callers and bounded serialized UI requests."""
         self._on_loop()
         if self._state in ("closing", "closed"):
             raise LibraryStorageError("library_closed")
@@ -154,11 +163,16 @@ class LibraryService:
             raise LibraryStorageError("library_busy")
         if self._state != "ready":
             raise LibraryStorageError("library_not_ready")
-        if len(args) + len(kwargs) > 8:
-            raise LibraryError("invalid_operation")
-        args = tuple(_freeze(value) for value in args)
-        kwargs = {key: _freeze(value) for key, value in kwargs.items()}
-        return await self._wait(self._launch(partial(method, *args, **kwargs)))
+
+    async def async_request(self, payload):
+        """Parse/hash/dispatch/serialize a bounded UI request on the same worker."""
+        from .library_receipts import REQUEST_BYTES
+        from .library_wire import dispatch
+
+        self._admit()
+        if type(payload) is not str or not 1 <= len(payload) <= REQUEST_BYTES:
+            raise LibraryError("invalid_library_request")
+        return await self._wait(self._launch(partial(dispatch, self._repository, payload)))
 
     async def async_prepare(self, command, *args, **kwargs):
         """Reserve a request-bound token; no implicit new-action retries."""

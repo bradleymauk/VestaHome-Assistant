@@ -5,6 +5,26 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 authenticated permanent-Library command pass (2026-10-17, CI pending):
+owner directed continuation on work requiring neither approval nor a board; visual
+confirmation is not a prerequisite. Added independent admin-only status/retry and
+bounded request dispatch through the existing single-worker service. Worker owns
+strict JSON parsing/serialization and receipt-bound prepare/execute/reconcile;
+all item/category lifecycle/order commands use the existing transactional rules.
+Indexed collision preview spans all categories. Pages stay payload-free and bounded;
+64-bit counters use decimal strings rather than unsafe JavaScript numbers.
+Unknown fields/duplicate members/invalid inputs produce safe constant errors.
+Connection-close leases prevent private late replies entering HA's closed-socket
+debug logger; role/identity/owner/shutdown fences block stale responses while the
+admitted SQL worker stays owned. No board entry, provider I/O, new dependency,
+schema/import change, live HA/key/board/config access, install, restart or hosted
+demo replacement. Added disposable SQL/worker and actual HA dispatch tests for
+normal lifecycles, duplicate/stale inputs, unknown commit replies, cancellation,
+disconnect/revocation/replacement, safe errors and failed-admission Retry.
+Next: exact-source CI, then permanent frontend/controller wiring using this
+command; deployment still needs separate authorization. AI/search/mobile/
+distribution remain deferred. Visual review can happen independently.
+
 HA-003 Playground/command-layout pass (verified 2026-10-17):
 owner approved board-free onboarding and clarified that it must be WPF-style
 Playground, not merely a Library-only label. Added a unique no-key virtual target;

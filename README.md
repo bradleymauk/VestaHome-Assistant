@@ -89,8 +89,9 @@ Library/storage changes additionally require the network-free synthetic scale ga
 See [storage validation](docs/LIBRARY_STORAGE_VALIDATION.md) for measurements,
 abrupt-process recovery evidence, limits and remaining admission work.
 Domain setup owns one private Library service independently of board entries;
-first-use/stop behavior is tested in disposable stores. No authenticated Library
-commands or permanent UI are exposed yet, and the hosted demo remains memory-only.
+first-use/stop behavior is tested in disposable stores. An admin-only Library
+command exposes bounded reads and receipted mutations without a board entry;
+permanent UI wiring remains next. The hosted demo remains memory-only.
 No private store has been installed on the owner's HA Green.
 
 ## Contract delivery
