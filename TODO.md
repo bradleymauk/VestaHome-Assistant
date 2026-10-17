@@ -22,8 +22,13 @@ logical glyph/color rendering, unchanged draft/undoable transfer, stale generati
 minimum desktop bounds, keyboard delete/undo and session cleanup. No schema,
 contract/dependency, Green install/static update, key or board access changes.
 Local lint/format, 228 foundation/57 frontend tests and every required regular/
-concentrated 1k/2.5k/5k storage workload pass. Exact-source isolated HA/browser CI
-is pending. Next offline priority: virtual Current animation and
+concentrated 1k/2.5k/5k storage workload pass. Implementation source 3b31478 passed
+all five jobs in
+[run 39074021458](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/39074021458):
+228 foundation/57 frontend per Windows/Linux lane, every required scale workload,
+224 isolated HA, 7 HTTP and all 90 Chromium/Firefox cases; no required failures,
+warnings or skips. No tests/gates were relaxed. The existing hosted demo remains
+unchanged. Next offline priority: virtual Current animation and
 lifecycle parity. Bundled catalog admission, category rail/counts and drag sorting
 remain separate presentation/contract work; live install/backup/restart and the
 expanded static bundle still require separate approval.
