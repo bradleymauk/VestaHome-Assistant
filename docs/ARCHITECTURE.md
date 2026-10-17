@@ -43,14 +43,21 @@ imports no SQL, filesystem or HA API. The memory implementation remains an
 independent behavior reference. Shared recovery-name allocation now accepts either
 an in-memory namespace or indexed probes, with identical Unicode/casing rules.
 
-The candidate has no list-all API, async owner, default production path or runtime
-registration. `library_receipts.py` owns explicitly reserved, request-bound retry
+The candidate has no list-all API, default production path or runtime registration.
+`library_receipts.py` owns explicitly reserved, request-bound retry
 tokens and bounded original-result metadata committed with mutations;
 `library_pages.py` owns payload-free generation-fenced keyset pages. Future runtime
 mutation admission must use prepare/execute/reconcile, not the direct mutation
-primitives retained for domain/adapter tests. Semantic startup admission,
-cancellation/drain and measured resource budgets remain gates before HA command/UI
-wiring. Generic storage failure is not proof of rollback after an unknown commit;
+primitives retained for domain/adapter tests. `library_validation.py` streams
+read-only semantic startup checks under a cooperative deadline, including schema,
+names/payloads/recovery references and receipt consistency. `library_service.py`
+owns single-loop startup/admission and one retained executor operation with no
+waiting queue. Caller cancellation never releases its gate; close stops admission
+and drains without cancelling SQL. Timeouts remain incomplete until the worker
+finishes. Safe immutable outcome envelopes prevent detached exceptions from being
+logged by shield callbacks. No module registers itself with HA. Measured resource/
+crash gates and actual host lifecycle wiring remain before production command/UI
+use. Generic storage failure is not proof of rollback after an unknown commit;
 reconcile the original token and never silently replace an expired token.
 
 `domain/library_names.py` consumes generated frozen ordinal/trim/UTF-16 rules

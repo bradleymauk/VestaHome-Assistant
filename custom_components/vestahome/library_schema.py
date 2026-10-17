@@ -6,9 +6,9 @@ from .domain.library_names import comparison_key
 SCHEMA_VERSION = 3
 
 
-def create_schema(connection, identity):
-    """Create record-oriented tables inside the caller's explicit transaction."""
-    statements = (
+def schema_statements():
+    """Canonical private schema objects, also checked before runtime admission."""
+    return (
         "CREATE TABLE collection (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
         "collection_id TEXT NOT NULL, generation INTEGER NOT NULL CHECK(generation>=0), "
         "next_order INTEGER NOT NULL CHECK(next_order>=0), "
@@ -35,7 +35,11 @@ def create_schema(connection, identity):
         "CREATE INDEX item_lifecycle_order ON items(trashed,rank DESC,id)",
         "CREATE TABLE markers (id TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK(revision>0)) STRICT",
     )
-    for statement in statements:
+
+
+def create_schema(connection, identity):
+    """Create record-oriented tables inside the caller's explicit transaction."""
+    for statement in schema_statements():
         connection.execute(statement)
     connection.execute("INSERT INTO collection VALUES (1, ?, 0, 0, 1, 0)", (identity,))
     connection.execute(

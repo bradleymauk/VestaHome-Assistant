@@ -5,6 +5,26 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 startup and async Library ownership pass (2026-10-16): added read-only
+semantic admission for the private schema/records/receipt window using bounded
+identity batches, one board decoder and a cooperative deadline. Corrupt/missing/
+old-schema stores are preserved, never initialized/reset as an empty success.
+Added an unwired loop-affine service with startup readiness, one retained executor
+job, immutable argument snapshots and no waiting queue. Caller cancellation or
+shutdown timeout cannot cancel SQL, release admission or claim rollback; detached
+safe outcomes avoid shielded-exception logging. Close drains and remains closed.
+Domain conflicts/invalid names remain usable; storage failures require explicit
+readmission. No new dependency, schema migration, production path or HA registration.
+Twenty-two new foundation tests cover semantic corruption preservation, valid
+recovery/receipts/statistics, real worker cancellation before/after COMMIT, busy
+admission, detached failure privacy and startup/close cancellation/timeouts.
+Local pinned gates pass 190 foundation/39 frontend tests, no failures/skips.
+Two additional isolated HA tests target the real host executor/loop; hosted
+verification is pending this implementation commit. No live HA, keys, board or
+preview deployment. Next: 1k/10k/50k performance/resource and crash/recovery evidence,
+then authenticated HA ownership/commands/UI wiring; live Green validation stays
+separately authorized.
+
 HA-003 bounded retry receipts and paging pass (2026-10-16): private schema three
 adds request-bound reserved operation tokens, atomic original-result metadata and
 a latest-256 reservation window. Expired tokens reject rather than silently replay;

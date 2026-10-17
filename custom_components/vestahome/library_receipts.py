@@ -147,7 +147,7 @@ def decode_result(payload):
         if affected is not None and (type(affected) is not int or affected < 0):
             raise ValueError()
         return OperationResult(generation, tuple(tuple(part) for part in references), affected)
-    except ValueError, TypeError:
+    except ValueError, TypeError, RecursionError:
         raise LibraryStorageError("invalid_library_store") from None
 
 

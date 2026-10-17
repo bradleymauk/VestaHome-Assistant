@@ -60,6 +60,12 @@ class SqliteLibrary:
             write=True,
         )
 
+    def validate_startup(self):
+        """Read-only semantic admission; never repair, migrate or initialize a store."""
+        from .library_validation import validate
+
+        return self._transaction(validate, write=False)
+
     def prepare(self, command, *args, **kwargs):
         """Reserve a bounded retry token before submitting an explicit new action."""
         _off_loop()

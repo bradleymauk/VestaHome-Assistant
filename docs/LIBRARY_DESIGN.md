@@ -256,8 +256,9 @@ not a public wire protocol, sync schema or Saved/Deleted capacity limit:
   Intervening mutation rejects stale continuation; reservations alone do not change
   content generation. Cursors/results are immutable and redact repr.
 
-Async admission/cancellation/shutdown ownership, semantic startup admission and
-1k/10k/50k measurements still precede HA command/UI wiring. A returned result follows
+The isolated async owner/startup validator now complement the receipt/page
+candidate. Large-collection/crash measurements and actual host lifecycle admission
+still precede HA command/UI wiring. A returned result follows
 COMMIT; a generic unavailable error is not proof of rollback. Tests now simulate
 a lost reply after actual COMMIT and reconcile through reopen, plus concurrent
 same-token calls, precommit rollback, expiry, payload-free pages and backup.
@@ -266,6 +267,50 @@ No new database is installed on the HA Green. Transaction/snapshot and keyset
 reasoning follows primary SQLite documentation:
 [transactions](https://www.sqlite.org/lang_transaction.html),
 [scrolling queries](https://www.sqlite.org/rowvalue.html#scrolling_window_queries).
+
+The startup/lifecycle candidate adds the following admission rules, without
+installing a store, choosing a first-use/reset flow or creating an HA command:
+
+- Startup opens only an existing store, read-only, in one coherent transaction.
+  Validate the exact private tables/indexes (allow SQLite-owned planner statistics),
+  quick-check/foreign keys, normalized name keys, complete logical messages/UTC
+  metadata, category order/lifecycle references, identity separation, rank counters
+  and the complete retained receipt window/results. Referenced receipt revisions
+  may be older than current/purged records, never ahead. No mutation, migration,
+  fallback, deletion or repair is performed on failure.
+- Stream identities in batches of 64 and decode one board at a time; reject
+  oversized metadata in SQL before Python materialization. No collection-sized
+  board snapshot or identity set. A cooperative 30-second worker validation budget
+  uses SQLite progress interruption plus checks between Python records. Timeout
+  means incomplete admission, not an empty Library. This provisional budget must
+  be measured against 1k/10k/50k workloads; it is not a content-count cap.
+- The async service is loop-affine and requires a host-supplied executor adapter
+  whose awaitable completes only when the callable has finished. All filesystem,
+  SQLite, request hashing/serialization and semantic scan work stays in the worker.
+  A bounded immutable argument snapshot is taken at admission so a caller cannot
+  mutate a queued reorder list. There is at most one owned executor job and no
+  waiting queue; competing reads/writes/start attempts receive library_busy.
+- Startup states are new/starting/ready/failed. Mutations/reads are unavailable
+  until validation succeeds; failed admission can explicitly Retry. A storage or
+  unexpected worker failure disables admission until startup validation is retried;
+  normal domain conflicts/invalid names do not disable the Library. No automatic
+  replay/new token is performed. Detached failures return safe code-only internal
+  outcomes, not unobserved task exceptions or traceback/private callback content.
+- Close moves immediately to closing, rejects new work and shields the retained
+  worker from caller cancellation. Default wait is 5 seconds, configurable per
+  call up to 60; timeout reports library_shutdown_incomplete. It neither cancels
+  the SQL job nor closes its connection from another thread, releases admission,
+  restores a backup or claims rollback. A later completion closes the owner; a
+  cancelled close waiter can retry waiting. The host must drain before disposing
+  its executor/event loop; unexpected cancellation of the private worker fails
+  closed rather than falsely reporting a drain. Each SQL call still closes its
+  own connection on its worker thread. No new dedicated executor is installed.
+
+Foundation tests use actual temporary SQLite worker threads with the established
+socket-free loop and a test-only bounded polling adapter. Separate isolated HA
+tests use the normal host loop and async_add_executor_job. Neither accesses the
+owner's HA, keys or board. Cancellation ownership follows the pinned Python
+[shield/task rules](https://docs.python.org/3.14/library/asyncio-task.html#shielding-from-cancellation).
 
 Recommend a dedicated integration-owned SQLite file using Python's standard
 sqlite3 adapter, behind an async Library service and UI/network-independent domain

@@ -1,0 +1,154 @@
+"""Read-only bounded-memory semantic admission for the private Library candidate."""
+
+import json
+import sqlite3
+import time
+
+from .domain.library import _identity
+from .library_database import LibraryDatabase, LibraryMetadata, LibraryStorageError
+from .library_receipts import RECEIPT_WINDOW, decode_result
+from .library_schema import schema_statements
+
+VALIDATION_SECONDS = 30
+BATCH_SIZE = 64
+
+
+def _require(condition):
+    if not condition:
+        raise LibraryStorageError("invalid_library_store")
+
+
+def _rows(connection, sql):
+    """Stream a scan without keeping a collection-size identity/payload cache."""
+    cursor = connection.execute(sql)
+    try:
+        while batch := cursor.fetchmany(BATCH_SIZE):
+            yield from batch
+    finally:
+        cursor.close()
+
+
+def validate(records):
+    """Validate one coherent read snapshot; no reset, migration or content writes."""
+    connection = records.connection
+    deadline = time.monotonic() + VALIDATION_SECONDS
+
+    def check_deadline():
+        if time.monotonic() >= deadline:
+            raise LibraryStorageError("library_validation_incomplete")
+
+    connection.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
+    try:
+        result = _validate(records, check_deadline)
+        check_deadline()
+        return result
+    except ValueError, TypeError, OverflowError, RecursionError, sqlite3.Error:
+        # Preserve only the deliberate safe deadline code; no names/SQL/payloads.
+        check_deadline()
+        raise LibraryStorageError("invalid_library_store") from None
+    finally:
+        connection.set_progress_handler(None, 0)
+
+
+def _validate(records, check_deadline):
+    connection = records.connection
+    _require(
+        connection.execute("SELECT 1 FROM sqlite_schema WHERE length(sql)>65536 LIMIT 1").fetchone()
+        is None
+    )
+    objects = connection.execute(
+        "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*' LIMIT 32"
+    ).fetchall()
+    _require(
+        len(objects) == len(schema_statements())
+        and {row[0] for row in objects} == set(schema_statements())
+    )
+    LibraryDatabase._metadata(connection)
+    singleton, collection, generation, rank, count, sequence = connection.execute(
+        "SELECT * FROM collection"
+    ).fetchone()
+    _require(singleton == 1 and min(generation, rank, sequence) >= 0 and count >= 1)
+    _identity(collection)
+    # Reject oversized text in SQL before point decoders materialize private rows.
+    for table in ("categories", "items", "markers"):
+        _require(
+            connection.execute(f"SELECT 1 FROM {table} WHERE length(id)!=36 LIMIT 1").fetchone()
+            is None
+        )
+    for table in ("categories", "items"):
+        _require(
+            connection.execute(
+                f"SELECT 1 FROM {table} WHERE length(CAST(name AS BLOB))>320 OR length(name_key)>640 LIMIT 1"
+            ).fetchone()
+            is None
+        )
+    _require(
+        connection.execute(
+            "SELECT 1 FROM items WHERE length(CAST(payload AS BLOB))>8192 OR length(category_id)!=36 OR length(captured_utc)>40 OR length(deleted_utc)>40 OR length(CAST(deleted_category_name AS BLOB))>320 LIMIT 1"
+        ).fetchone()
+        is None
+    )
+    for left, right in (("categories", "items"), ("categories", "markers"), ("items", "markers")):
+        _require(
+            connection.execute(
+                f"SELECT 1 FROM {left} a JOIN {right} b ON a.id=b.id LIMIT 1"
+            ).fetchone()
+            is None
+        )
+    positions = connection.execute(
+        "SELECT count(*),min(position),max(position) FROM categories WHERE active=1"
+    ).fetchone()
+    _require(positions == (count, 0, count - 1))
+    for (identity,) in _rows(connection, "SELECT id FROM categories"):
+        check_deadline()
+        category, position, active = records.category_state(identity)
+        _require(position >= 0 and (active or category.revision >= 2))
+    _require(
+        connection.execute(
+            "SELECT 1 FROM items i JOIN categories c ON c.id=i.category_id WHERE i.trashed=0 AND c.active=0 LIMIT 1"
+        ).fetchone()
+        is None
+    )
+    for (identity,) in _rows(connection, "SELECT id FROM items"):
+        check_deadline()
+        item = records.item(identity)
+        _require(item.order <= rank)
+    for identity, revision in _rows(connection, "SELECT id,revision FROM markers"):
+        check_deadline()
+        _identity(identity)
+        _require(type(revision) is int and revision >= 1)
+    _require(
+        connection.execute(
+            "SELECT 1 FROM receipts WHERE length(nonce)!=36 OR length(fingerprint)!=32 OR length(CAST(result AS BLOB))>2048 LIMIT 1"
+        ).fetchone()
+        is None
+    )
+    receipts = connection.execute(
+        "SELECT sequence,nonce,fingerprint,result FROM receipts ORDER BY sequence LIMIT ?",
+        (RECEIPT_WINDOW + 1,),
+    ).fetchall()
+    _require(len(receipts) == min(sequence, RECEIPT_WINDOW))
+    for expected, (actual, nonce, fingerprint, payload) in enumerate(
+        receipts, max(1, sequence - RECEIPT_WINDOW + 1)
+    ):
+        check_deadline()
+        _require(actual == expected and type(fingerprint) is bytes and len(fingerprint) == 32)
+        _identity(nonce)
+        if payload is not None:
+            _require(type(payload) is str and len(payload.encode("utf-8")) <= 2048)
+            outcome = decode_result(payload)
+            _require(outcome.generation <= generation)
+            _require(
+                json.dumps(
+                    [outcome.generation, outcome.references, outcome.affected],
+                    separators=(",", ":"),
+                )
+                == payload
+            )
+            for identity, revision in outcome.references:
+                row = connection.execute(
+                    "SELECT revision FROM categories WHERE id=? UNION ALL SELECT revision FROM items WHERE id=? UNION ALL SELECT revision FROM markers WHERE id=?",
+                    (identity, identity, identity),
+                ).fetchone()
+                _require(row is not None and row[0] >= revision)
+    return LibraryMetadata(collection, generation)
