@@ -714,12 +714,29 @@ async def test_desktop_color_context_copy_event_and_transition_picker(installati
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
         await workspace.locator("[data-input]").focus()
         await page.keyboard.insert_text("HELLO")
+        await capture.press("Home")
         copied = await capture.evaluate("""element=>{
             const event=new ClipboardEvent('copy',{clipboardData:new DataTransfer(),dataType:'text/plain',data:'',bubbles:true,cancelable:true});
             element.dispatchEvent(event);
             return {prevented:event.defaultPrevented,text:event.clipboardData.getData('text/plain')};
         }""")
-        assert copied["prevented"] and copied["text"].startswith("HELLO")
+        assert copied["prevented"]
+        assert json.loads(copied["text"]) == {
+            "version": 1,
+            "rows": 1,
+            "columns": 1,
+            "bits": [["H"]],
+        }
+        last = await cells.nth(131).bounding_box()
+        await page.mouse.click(last["x"] + last["width"] / 2, last["y"] + last["height"] / 2)
+        await dispatch_paste(capture, copied["text"])
+        await expect(cells.nth(131)).to_have_text("H")
+        await expect(workspace.locator("[data-error]")).to_be_empty()
+        await capture.press("Control+z")
+        await expect(cells.nth(131)).to_have_text("")
+        await expect(workspace.locator("[data-send]")).to_have_text("Publish")
+        await expect(workspace.locator("[data-now]")).to_have_text("now")
+        await expect(workspace.locator("[data-schedule]")).to_have_text("schedule")
         await capture.press("Home")
         await capture.focus()
         await page.keyboard.press("Shift+F10")
@@ -852,7 +869,7 @@ async def test_desktop_transition_tuning_local_preview_cancel_and_explicit_send(
             "element=>element.reviewCurrentBit=element.current.firstElementChild"
         )
         await play.click()
-        await expect(play).to_have_text("Stop preview")
+        await expect(play).to_have_text("Stop / reset")
         assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
         assert await workspace.evaluate(
             "element=>element.reviewCurrentBit===element.current.firstElementChild"

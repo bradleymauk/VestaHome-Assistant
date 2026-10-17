@@ -82,7 +82,9 @@ direct unittest discovery alone does not establish the full gate.
 
 `contracts.lock.json` pins the authoritative VestaHome Git commit and SHA-256 of
 each selected contract. `contracts/` contains byte-for-byte LF snapshots, not a
-second specification owner. Normal tests/checks never download or update them.
+second specification owner. The pinned WPF AppText source subset additionally
+owns matching command-bar wording/case, generated into shared-labels.js; HA-only
+messages remain local. Normal tests/checks never download or update these inputs.
 An explicit offline import reads committed Git blobs from a supplied source checkout:
 
 ```powershell

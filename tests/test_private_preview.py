@@ -79,7 +79,7 @@ class PrivatePreviewTests(unittest.TestCase):
         sources["tests_frontend/review.html"] = (
             b"__PREVIEW_VERSION__ __TYPING_METADATA__ <script type='module'>import './index.js';</script>"
         )
-        product = b"import { Draft } from './editor.js';\nimport './styles.js';\n"
+        product = b"import { Draft } from './editor.js';\nimport './styles.js';\nimport './shared-labels.js';\n"
         sources["custom_components/vestahome/frontend/index.js"] = product
         sources["custom_components/vestahome/frontend/schedule-review.js"] = (
             b'import "./editor.js";\n'
@@ -98,6 +98,10 @@ class PrivatePreviewTests(unittest.TestCase):
                 )
             self.assertIn(
                 ("./styles.js?v=" + revision).encode(),
+                archive.read("www/vestahome-preview/index.js"),
+            )
+            self.assertIn(
+                ("./shared-labels.js?v=" + revision).encode(),
                 archive.read("www/vestahome-preview/index.js"),
             )
 

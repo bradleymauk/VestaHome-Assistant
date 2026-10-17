@@ -1,0 +1,14 @@
+// Generated from pinned WPF AppText labels; do not edit manually.
+export const UI_LABELS = Object.freeze({
+  "AlignmentLabel": "Alignment",
+  "TransitionsHeading": "Transitions",
+  "TransitionTypeLabel": "Type",
+  "TransitionStepSizeLabel": "Step size",
+  "TransitionIntervalLabel": "Step delay (ms)",
+  "PreviewTransition": "Preview transition",
+  "StopTransitionPreview": "Stop / reset",
+  "PublishHeading": "Publish",
+  "PublishNow": "Publish",
+  "PublishNowOption": "now",
+  "PublishScheduledOption": "schedule"
+});

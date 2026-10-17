@@ -8,6 +8,20 @@ const values = new Set(['Blank', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ']);
 const animationVectors=JSON.parse(readFileSync(new URL('../contracts/spec/test-vectors/animation-v1.json',import.meta.url),'utf8'));
 const flapOrder=['A',...animationVectors.bits.find(item=>item.source==='Violet'&&item.target==='Blue').expected.slice(1),'Violet'];
 
+test('single selected bit copies only that logical cell and pastes at the final cell',()=>{
+  for(const value of ['A','Red','Blank']) {
+    const source=new Draft(glyphs);source.cells[24]=value;source.select(24);
+    const text=source.copy({A:'A',Blank:' '});
+    assert.deepEqual(JSON.parse(text),{version:1,rows:1,columns:1,bits:[[value]]});
+    const target=new Draft(glyphs);target.select(131);
+    target.paste(text,new Set([...values,'Red']));
+    assert.equal(target.cells[131],value);
+    assert.deepEqual(target.cells.slice(0,131),Array(131).fill('Blank'));
+    target.history();assert.equal(target.cells[131],'Blank');
+    assert.equal(source.cells[24],value);
+  }
+});
+
 test('transition options omit Classic/defaults and validate whole-number semantic bounds',()=>{
   assert.deepEqual(transitionOptions('',NaN,NaN),{});
   for(const [strategy,limit] of [['row',6],['diagonal',27],['random',132],['column',22],['edges-to-center',22]]) {

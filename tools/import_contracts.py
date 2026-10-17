@@ -29,11 +29,52 @@ PATHS = frozenset(
         "spec/test-vectors/library-naming-v1.json",
         "spec/test-vectors/library-recovery-v1.json",
         "spec/test-vectors/library-categories-v1.json",
+        "src/VestaHome.Wpf/Resources/Text/AppText.cs",
+        "src/VestaHome.Wpf/Resources/Text/AppText.Playground.cs",
     }
 )
 VALUES = ROOT / "custom_components/vestahome/domain/values.py"
 NATIVE_VALUES = ROOT / "custom_components/vestahome/_native_values.py"
 LIBRARY_NAMES = ROOT / "custom_components/vestahome/domain/_library_names.py"
+UI_LABELS = ROOT / "custom_components/vestahome/frontend/shared-labels.js"
+LABEL_NAMES = {
+    "AppText.cs": (
+        "AlignmentLabel",
+        "TransitionsHeading",
+        "TransitionTypeLabel",
+        "TransitionStepSizeLabel",
+        "TransitionIntervalLabel",
+        "PreviewTransition",
+        "StopTransitionPreview",
+    ),
+    "AppText.Playground.cs": (
+        "PublishHeading",
+        "PublishNow",
+        "PublishNowOption",
+        "PublishScheduledOption",
+    ),
+}
+
+
+def generated_ui_labels(contents):
+    """Reuse a reviewed literal-only WPF label subset; never execute C# source."""
+    labels = {}
+    for filename, names in LABEL_NAMES.items():
+        text = contents["src/VestaHome.Wpf/Resources/Text/" + filename].decode("utf-8")
+        for name in names:
+            matches = re.findall(rf'public const string {name} = ("[^"\\\r\n]*");', text)
+            if len(matches) != 1:
+                raise ValueError("Shared label must have exactly one plain string literal.")
+            value = json.loads(matches[0])
+            if not value or any(char in value for char in '<>&"'):
+                raise ValueError("Shared labels must be nonempty plain text.")
+            labels[name] = value
+    return (
+        "// Generated from pinned WPF AppText labels; do not edit manually.\n"
+        "export const UI_LABELS = Object.freeze("
+        + json.dumps(labels, indent=2, ensure_ascii=True)
+        + ");\n"
+    ).encode("utf-8")
 
 
 def load_lock():
@@ -100,11 +141,13 @@ def import_or_check(source=None):
     values = generated_values(contents)
     native_values = generated_native_values(contents)
     library_names = generated_library_names(contents)
+    ui_labels = generated_ui_labels(contents)
     if source is None:
         if (
             VALUES.read_bytes() != values
             or NATIVE_VALUES.read_bytes() != native_values
             or LIBRARY_NAMES.read_bytes() != library_names
+            or UI_LABELS.read_bytes() != ui_labels
         ):
             raise ValueError("Generated logical vocabulary drifted.")
     else:
@@ -118,6 +161,7 @@ def import_or_check(source=None):
         VALUES.write_bytes(values)
         NATIVE_VALUES.write_bytes(native_values)
         LIBRARY_NAMES.write_bytes(library_names)
+        UI_LABELS.write_bytes(ui_labels)
 
 
 def generated_library_names(contents):

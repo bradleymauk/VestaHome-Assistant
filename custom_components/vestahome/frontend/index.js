@@ -1,6 +1,7 @@
 import { Draft, ROWS, COLUMNS, CELL_COUNT, boardText, writeCopy, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionLimit, transitionOptions, previewTimeline, PreviewPlayer, PREVIEW_GROUP_MS } from './editor.js';
 import { BoardSession } from './session.js';
 import { styles } from './styles.js';
+import { UI_LABELS } from './shared-labels.js';
 
 const COLORS = new Set(COLOR_VALUES.filter(value=>value!=='Blank'));
 const STATUS = { idle:'', sending:'Sending…', acknowledged:'Acknowledged · not proof of delivery', delivery_uncertain:'Delivery uncertain · refresh before deciding to send again', failed:'Send failed', cancelled_before_dispatch:'Cancelled before dispatch' };
@@ -153,9 +154,9 @@ class VestaHomeWorkspace extends VestaHomeView {
       <div class="edit"><div class="board" data-draft aria-hidden="true"></div><textarea class="capture" data-input aria-label="Editable preview board. Tap a cell and type. Arrow keys move; Backspace and Delete erase." aria-describedby="position" spellcheck="false" autocapitalize="characters" autocomplete="off"></textarea></div>
       <div id="position" class="sr-only" aria-live="polite"></div><div data-error class="error" role="alert"></div>
       <div class="actions command-bar" aria-label="Board commands">
-        <section class="command-group" data-alignment-group aria-labelledby="alignment-heading"><h3 id="alignment-heading">Alignment</h3><div data-alignment-host></div><div></div></section>
-        <section class="command-group transition-group" aria-labelledby="transition-heading"><h3 id="transition-heading">Transitions</h3><div class="transition-body"><div data-transition-host></div><div data-tuning-host></div></div><div data-transition-footer></div></section>
-        <section class="command-group publish-group" aria-labelledby="publish-heading"><h3 id="publish-heading">Publish</h3><div><div class="publish-mode" aria-label="Publish mode"><button data-now aria-pressed="true">Now</button><button data-schedule disabled title="Scheduling is not available in the installed integration yet.">Schedule</button></div><small class="muted" data-schedule-help>Scheduling is not available yet.</small></div><div class="publish-actions"><button data-send class="primary">Send board</button></div></section>
+        <section class="command-group" data-alignment-group aria-labelledby="alignment-heading"><h3 id="alignment-heading">${UI_LABELS.AlignmentLabel}</h3><div data-alignment-host></div><div></div></section>
+        <section class="command-group transition-group" aria-labelledby="transition-heading"><h3 id="transition-heading">${UI_LABELS.TransitionsHeading}</h3><div class="transition-body"><div data-transition-host></div><div data-tuning-host></div></div><div data-transition-footer></div></section>
+        <section class="command-group publish-group" aria-labelledby="publish-heading"><h3 id="publish-heading">${UI_LABELS.PublishHeading}</h3><div><div class="publish-mode" aria-label="Publish mode"><button data-now aria-pressed="true">${UI_LABELS.PublishNowOption}</button><button data-schedule disabled title="Scheduling is not available in the installed integration yet.">${UI_LABELS.PublishScheduledOption}</button></div><small class="muted" data-schedule-help>Scheduling is not available yet.</small></div><div class="publish-actions"><button data-send class="primary">${UI_LABELS.PublishNow}</button></div></section>
       </div></section>
       <div class="notice muted" data-notice role="status" aria-atomic="true"></div></main>`;
     this.wireCommon();
@@ -190,7 +191,7 @@ class VestaHomeWorkspace extends VestaHomeView {
       if(!event.clipboardData) { event.preventDefault(); this.copySelection(); return; }
       event.preventDefault();
       event.clipboardData.setData('text/plain',this.draft.copy(this.capabilities.display));
-      this.copyNotice.textContent=this.draft.indices().length>1?'Selection copied with logical colors.':'Preview copied as plain text. Non-text tiles become spaces.';
+      this.copyNotice.textContent='Selection copied with logical colors.';
     };
     this.buildColorPicker();
     this.input.addEventListener('compositionstart', () => { this.composing=true; });
@@ -233,7 +234,7 @@ class VestaHomeWorkspace extends VestaHomeView {
   }
   buildTransitionControls() {
     const controls=document.createElement('div');controls.className='transition-controls';
-    controls.innerHTML='<div class="transition-tuning"><label>Step size<input data-step-size type="number" inputmode="numeric" min="1" step="1" value="1" aria-label="Step size"></label><label>Step delay (ms)<input data-step-delay type="number" inputmode="numeric" min="0" max="10000" step="1" value="0" aria-label="Step delay (ms)"></label></div><small class="muted">0 delay = device default. Preview timing is simulated.</small><button data-play>Preview transition</button>';
+    controls.innerHTML=`<div class="transition-tuning"><label>${UI_LABELS.TransitionStepSizeLabel}<input data-step-size type="number" inputmode="numeric" min="1" step="1" value="1" aria-label="${UI_LABELS.TransitionStepSizeLabel}"></label><label>${UI_LABELS.TransitionIntervalLabel}<input data-step-delay type="number" inputmode="numeric" min="0" max="10000" step="1" value="0" aria-label="${UI_LABELS.TransitionIntervalLabel}"></label></div><small class="muted">0 delay = device default. Preview timing is simulated.</small><button data-play>${UI_LABELS.PreviewTransition}</button>`;
     this.shadowRoot.querySelector('[data-tuning-host]').replaceWith(controls);this.stepSize=controls.querySelector('[data-step-size]');this.stepDelay=controls.querySelector('[data-step-delay]');this.playButton=controls.querySelector('[data-play]');
     this.shadowRoot.querySelector('[data-transition-footer]').append(this.playButton);
     for(const input of [this.stepSize,this.stepDelay]) {
@@ -381,7 +382,7 @@ class VestaHomeWorkspace extends VestaHomeView {
   renderPreview() {
     if (!this.preview || !this.draft) return;
     renderBoard(this.preview,this.previewCells||this.draft.cells,this.capabilities.display,this.player?.active?-1:this.draft.caret,this.player?.active?[]:this.draft.indices());
-    if(this.playButton)this.playButton.textContent=this.player?.active?'Stop preview':'Preview transition';
+    if(this.playButton)this.playButton.textContent=this.player?.active?UI_LABELS.StopTransitionPreview:UI_LABELS.PreviewTransition;
     const caret=Math.min(CELL_COUNT-1,this.draft.caret);
     setText(this.position,`Row ${Math.floor(caret/COLUMNS)+1}, column ${caret%COLUMNS+1}: ${this.draft.cells[caret]}. ${this.draft.indices().length>1?this.draft.indices().length+' selected. ':''}${this.draft.caret===CELL_COUNT?'End of board.':''}`);
   }

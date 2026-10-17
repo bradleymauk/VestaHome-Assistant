@@ -20,6 +20,7 @@ MODULES = (
     "editor.js",
     "session.js",
     "styles.js",
+    "shared-labels.js",
     "library-review.js",
     "schedule-review.js",
 )

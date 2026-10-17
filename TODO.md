@@ -5,6 +5,18 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 desktop labels/clipboard fix (2026-10-16): owner requested Publish instead
+of Send board and shared WPF wording/case. Import an explicit literal-only AppText
+subset from the existing authenticated parent revision; generate/check shared HA
+labels without runtime .NET/checkout access. A single-bit copy now exports 1x1
+logical JSON rather than the entire preview, preserving colors/blanks and allowing
+paste into the final cell. Added foundation, frontend and reused two-engine DOM
+regressions, including exact Publish/now/schedule case. Local pinned offline
+foundation (121 tests) and frontend (39 tests) gates pass with no failures/skips;
+hosted browser validation and deployment remain pending. Owner
+approved backup/replacement of the eight static demo files after checks; no HA
+API, key, configuration, restart or physical board access is authorized here.
+
 HA-003 desktop command-bar/scheduling UX (2026-10-16): owner requested alignment
 fix and scheduling presentation, approved Grid structure and backup/replacement
 of exactly seven static demo files after checks. The command bar now has semantic

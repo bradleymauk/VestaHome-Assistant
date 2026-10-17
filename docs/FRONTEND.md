@@ -43,6 +43,17 @@ Reload the browser after updating frontend source; no HACS publication is implie
 
 ## Direct board typing
 
+Shared command-bar wording and case come from generated `shared-labels.js`:
+Publish, now, schedule, Alignment, Transitions, Step size, Step delay (ms),
+Preview transition and Stop / reset. `tools/import_contracts.py` authenticates a
+small literal-only subset of WPF AppText at the lock's committed revision and
+generates the module; offline checks reject drift. WPF remains the label owner.
+Updating WPF does not silently change an installed HA frontend: explicitly review
+and import a new pinned revision, validate and redeploy. HA-specific statuses,
+accessibility explanations and demo warnings stay separately owned. No .NET or
+neighboring-checkout dependency exists at runtime. Demo packaging versions and
+includes this module alongside the existing files (eight static files total).
+
 The desktop command bar uses a semantic three-section CSS Grid with shared label,
 body and action tracks via row subgrids: Alignment, Transitions and Publish.
 Transitions has its own nested picker/tuning grid. Narrow desktop layouts stack
@@ -101,7 +112,7 @@ it is not implicitly copied from private observed content.
   Page reload/navigation may discard drafts; durable/multi-target draft storage
   is not introduced by this slice.
 
-The Preview copy shortcut exports the draft; Copy Current exports an immutable snapshot of the
+The Preview copy shortcut exports the selected rectangle; Copy Current exports an immutable snapshot of the
 last observed content, including retained stale content, never a send result.
 Current copy is disabled when no observation exists. Plain text preserves all
 six 22-character rows; non-text/color tiles become spaces and cannot round-trip
@@ -116,9 +127,9 @@ overflow/unsupported input still rejects atomically. Mobile control is deferred.
 
 Browser API reference: https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText
 
-With one bit selected, native Ctrl+C/Command+C exports the entire draft as text
-through the copy event's write-only channel. With multiple bits selected it exports
-the rectangle as canonical logical JSON, preserving colors and blanks. Ctrl+V
+With one bit selected, native Ctrl+C/Command+C exports a 1x1 logical rectangle
+through the copy event's write-only channel. Multiple bits export the selected
+rectangle in the same canonical logical JSON, preserving colors and blanks. Ctrl+V
 accepts text or this bounded rectangle, without programmatic clipboard reads or cut.
 Copy Current retains its HTTP fallback; Preview uses the
 same fallback if a native copy event lacks a writable data channel. Closing that

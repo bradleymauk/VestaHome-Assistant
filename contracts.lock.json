@@ -20,6 +20,8 @@
     "spec/library-identities-v1.json": "0c5b7d8dbc72a6f843793133512e3cdb35dccc7132bc279638bd380c8ae960af",
     "spec/test-vectors/library-naming-v1.json": "cf4dfd26bec1e8d57a7578f3dbe51f67039fd9f43003d240c1b83d4a8facdf51",
     "spec/test-vectors/library-recovery-v1.json": "3261cfbc9c48eb70d26a4c7a5384444209ff5ab5ae53d0be811265334ee3bf9b",
-    "spec/test-vectors/library-categories-v1.json": "b8069d320996f4de52bc48dced8163c3ad15bc6178299ff4e64550bb1455c682"
+    "spec/test-vectors/library-categories-v1.json": "b8069d320996f4de52bc48dced8163c3ad15bc6178299ff4e64550bb1455c682",
+    "src/VestaHome.Wpf/Resources/Text/AppText.cs": "3be277c6b2e6f20f4e85bd23f08db79002c801a165e1e0b40786a60ca9012816",
+    "src/VestaHome.Wpf/Resources/Text/AppText.Playground.cs": "67d1456772c0acbbc8d12c89efca55ec4437eee2d9e66e7e41b5198650f696aa"
   }
 }

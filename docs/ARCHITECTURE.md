@@ -22,6 +22,12 @@ license/dependency review and recorded hashes under BACK-001.
 
 ## Ownership
 
+For matching command-bar labels, WPF AppText owns the shared English wording and
+case. The existing authenticated offline importer admits two pinned source-text
+snapshots solely to extract an explicit plain-string allowlist into frontend
+shared-labels.js. It neither compiles/executes C# nor changes behavioral contracts.
+HA-specific statuses and warnings are not imported. See FRONTEND.md for updates.
+
 The approved independent Library domain/transactional storage and desktop flow
 are in [LIBRARY_DESIGN.md](LIBRARY_DESIGN.md). Only a pure memory model, naming
 contract and explicitly synthetic UI prototype currently exist; no durable store

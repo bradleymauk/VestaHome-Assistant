@@ -9,6 +9,27 @@ from tools import import_contracts
 
 
 class ContractDeliveryTests(unittest.TestCase):
+    def test_shared_labels_preserve_case_and_reject_missing_duplicate_or_html(self):
+        contents = {
+            path: (import_contracts.ROOT / "contracts" / path).read_bytes()
+            for path in import_contracts.PATHS
+        }
+        generated = import_contracts.generated_ui_labels(contents)
+        self.assertEqual(generated, import_contracts.UI_LABELS.read_bytes())
+        self.assertIn(b'"PublishNow": "Publish"', generated)
+        self.assertIn(b'"PublishNowOption": "now"', generated)
+        self.assertIn(b'"PublishScheduledOption": "schedule"', generated)
+        path = "src/VestaHome.Wpf/Resources/Text/AppText.Playground.cs"
+        original = contents[path]
+        for replacement in (
+            b"",
+            b'"<b>Publish</b>"',
+            b'"Publish"; public const string PublishNow = "Publish"',
+        ):
+            changed = original.replace(b'"Publish";', replacement + b";", 1)
+            with self.subTest(replacement=replacement), self.assertRaises(ValueError):
+                import_contracts.generated_ui_labels(contents | {path: changed})
+
     def test_checked_in_baseline_and_generated_values_match(self):
         import_contracts.import_or_check()
 

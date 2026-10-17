@@ -146,7 +146,6 @@ export class Draft {
     return Array.from({length:rows[1]-rows[0]+1},(_,row)=>Array.from({length:columns[1]-columns[0]+1},(_,column)=>(rows[0]+row)*COLUMNS+columns[0]+column)).flat();
   }
   copy(display) {
-    if(this.indices().length===1) return boardText(this.cells,display);
     const indices=this.indices(),first=indices[0],last=indices.at(-1);
     const rows=Math.floor(last/COLUMNS)-Math.floor(first/COLUMNS)+1,columns=last%COLUMNS-first%COLUMNS+1;
     return JSON.stringify({version:1,rows,columns,bits:Array.from({length:rows},(_,row)=>this.cells.slice(first+row*COLUMNS,first+row*COLUMNS+columns))});
