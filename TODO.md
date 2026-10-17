@@ -19,7 +19,13 @@ Twenty-one new repository tests exercise all five shared lifecycle traces, all
 seven recovery cases and frozen name-comparison vectors through actual SQL,
 reopen/backup, concurrent duplicate saves/overwrites and injected grouped-write/
 pre-commit rollback. Local pinned foundation gate passes 153 tests, zero failures/
-skips. Hosted validation pending. No HA API, keys, board, production path or new
+skips. Source 31a4f4b passed all five jobs in
+[hosted run 38995262526](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38995262526):
+153 foundation/39 frontend tests on each Windows/Linux lane, 195 isolated HA,
+7 HTTP and 54 Chromium/Firefox cases, no failed/skipped required tests. The
+current canonical maximum-vocabulary 132-cell JSON measures 2564 bytes, below the
+8192-byte per-record candidate guard; this is not a collection-scale benchmark.
+No HA API, keys, board, production path or new
 preview deployment. Remaining before wiring: bounded receipts and generation-
 fenced paging, semantic startup admission, async cancellation/drain and measured
 1k/10k/50k/crash budgets. Search/mobile/AI/catalog/sync remain separate/deferred.
