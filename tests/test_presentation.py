@@ -3,13 +3,18 @@
 import unittest
 
 from custom_components.vestahome.domain.formatting import parse_text_character
-from custom_components.vestahome.domain.presentation import review_metadata, typing_metadata
+from custom_components.vestahome.domain.presentation import (
+    review_metadata,
+    typing_metadata,
+    workspace_metadata,
+)
 from custom_components.vestahome.domain.values import LOGICAL_VALUES
 
 
 class PresentationTests(unittest.TestCase):
-    def test_library_review_metadata_is_explicit_and_not_a_production_capability(self):
+    def test_library_naming_metadata_is_shared_by_workspace_and_review(self):
         self.assertNotIn("library_names", typing_metadata())
+        self.assertEqual(review_metadata(), workspace_metadata())
         first, second = review_metadata(), review_metadata()
         first["library_names"]["trimCodePoints"].clear()
         self.assertEqual(len(second["library_names"]["trimCodePoints"]), 25)

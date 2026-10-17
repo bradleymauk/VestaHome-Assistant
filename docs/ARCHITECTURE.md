@@ -31,8 +31,8 @@ HA-specific statuses and warnings are not imported. See FRONTEND.md for updates.
 The approved independent Library domain/transactional storage and desktop flow
 are in [LIBRARY_DESIGN.md](LIBRARY_DESIGN.md). The memory reference and explicitly
 synthetic UI are complemented by a record-level SQLite backend and domain-owned
-startup/stop adapter. An admin-only Library command is implemented, with permanent
-UI wiring still separate;
+startup/stop adapter. An admin-only Library command and user-only permanent
+Save/Library panel are implemented;
 no durable store has been installed on the owner's HA. TODO.md owns delivery.
 
 The owner approved board-free setup as a genuine virtual Playground. Config flow
@@ -90,8 +90,8 @@ library_initialization.py proves first use only by exclusive private-directory
 creation and otherwise preserves an existing missing/invalid store for recovery.
 library_host.py registers one executor-backed owner and stop listener in domain
 setup, independent of board entry unload/removal; timeout retains the pending
-owner. Authenticated commands use that same service; permanent UI wiring remains
-separate. Generic storage failure is not proof of rollback;
+owner. Authenticated commands and the permanent panel use that same service.
+Generic storage failure is not proof of rollback;
 reconcile the original token and never silently replace an expired token.
 
 `domain/library_names.py` consumes generated frozen ordinal/trim/UTF-16 rules

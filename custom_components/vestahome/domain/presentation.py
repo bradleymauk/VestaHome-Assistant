@@ -27,8 +27,8 @@ def typing_metadata():
     }
 
 
-def review_metadata():
-    """Explicit synthetic-review naming data, not advertised production Library APIs."""
+def workspace_metadata():
+    """Logical editor/naming metadata shared by authenticated UI and review tools."""
     return typing_metadata() | {
         "library_names": {
             "maximumUtf16Units": MAXIMUM_UTF16_UNITS,
@@ -37,3 +37,8 @@ def review_metadata():
             "savedCategoryId": SAVED_CATEGORY_ID,
         }
     }
+
+
+def review_metadata():
+    """Keep review tooling on the same metadata, never a fake production backend."""
+    return workspace_metadata()

@@ -21,6 +21,9 @@ MODULES = (
     "session.js",
     "styles.js",
     "shared-labels.js",
+    "library-client.js",
+    "library-names.js",
+    "library-panel.js",
     "library-review.js",
     "schedule-review.js",
 )

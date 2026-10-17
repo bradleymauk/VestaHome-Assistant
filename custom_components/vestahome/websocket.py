@@ -10,7 +10,7 @@ from homeassistant.core import callback
 
 from .const import CONF_PLAYGROUND, DOMAIN
 from .domain.message import LogicalMessage, MessageFormatError
-from .domain.presentation import typing_metadata
+from .domain.presentation import workspace_metadata
 from .errors import LocalApiError
 
 SEND_COMMAND = f"{DOMAIN}/send"
@@ -84,7 +84,7 @@ def websocket_capabilities(hass, connection, msg):
                 for entry in entries
                 if _loaded_board(hass, entry.entry_id)
             ],
-            **typing_metadata(),
+            **workspace_metadata(),
         },
     )
 

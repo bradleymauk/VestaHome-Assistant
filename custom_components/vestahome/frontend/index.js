@@ -2,6 +2,7 @@ import { Draft, ROWS, COLUMNS, CELL_COUNT, boardText, writeCopy, COLOR_VALUES, T
 import { BoardSession } from './session.js';
 import { styles } from './styles.js';
 import { UI_LABELS } from './shared-labels.js';
+import { LibraryPanel } from './library-panel.js';
 
 const COLORS = new Set(COLOR_VALUES.filter(value=>value!=='Blank'));
 const STATUS = { idle:'', sending:'Sending…', acknowledged:'Acknowledged · not proof of delivery', delivery_uncertain:'Delivery uncertain · refresh before deciding to send again', failed:'Send failed', cancelled_before_dispatch:'Cancelled before dispatch' };
@@ -34,13 +35,13 @@ class VestaHomeView extends HTMLElement {
   }
   set hass(value) {
     const changed = this._hass?.connection !== value.connection;
-    if (changed) { this.stopPreview?.();this.loadGeneration++; this.loading=false; this.session.disconnect(); this.capabilities=null; }
+    if (changed) { this.libraryPanel?.disconnect();this.stopPreview?.();this.loadGeneration++; this.loading=false; this.session.disconnect(); this.capabilities=null; }
     this._hass = value;
     if (this.isConnected && (changed || !this.capabilities)) this.load();
   }
   get hass() { return this._hass; }
   connectedCallback() { if (this._hass) this.load(); }
-  disconnectedCallback() { this.loadGeneration++; this.copyGeneration=(this.copyGeneration||0)+1; this.copyDialog?.close(); if(this.copyText) this.copyText.value=''; this.loading = false; this.session.disconnect(); }
+  disconnectedCallback() { this.libraryPanel?.disconnect();this.loadGeneration++; this.copyGeneration=(this.copyGeneration||0)+1; this.copyDialog?.close(); if(this.copyText) this.copyText.value=''; this.loading = false; this.session.disconnect(); }
   async load() {
     if (!this._hass || !this.isConnected || this.loading) return;
     this.loading = true;
@@ -147,7 +148,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     super.disconnectedCallback();
   }
   build() {
-    if (this.current) { this.updatePicker(); return; }
+    if (this.current) { this.updatePicker();this.libraryPanel?.connect(this._hass);return; }
     this.setAttribute('workspace','');
     this.shadowRoot.innerHTML = `<style>${styles}</style>
       <header><button aria-label="Open Home Assistant sidebar" data-menu><ha-icon icon="mdi:menu"></ha-icon></button><h1>VestaHome Assistant</h1></header>
@@ -217,6 +218,7 @@ class VestaHomeWorkspace extends VestaHomeView {
       if (this.session.state.publish_status==='delivery_uncertain' && !window.confirm('Previous delivery is uncertain. Send this draft as a new attempt?')) return;
       try {const options=this.readTransition();this.stopPreview();this.error.textContent='';this.session.send(this.draft,options.strategy,options);} catch(error) {this.error.textContent=error.message;}
     };
+    if(this.libraryMode!=='review'){this.libraryPanel=new LibraryPanel(this,this.capabilities,renderBoard);this.libraryPanel.connect(this._hass);}
     this.update();
   }
   updatePicker() {

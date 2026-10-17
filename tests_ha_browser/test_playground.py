@@ -85,7 +85,7 @@ async def test_command_layout_matches_wpf_action_placement(installation, browser
     assert rail[0]["x"] >= geometry["transition"]["right"]
     if width > 1100:
         assert abs(geometry["preview"]["bottom"] - geometry["send"]["bottom"]) < 2
-    await expect(workspace.locator("[data-library]")).to_be_disabled()
-    await expect(workspace.locator("[data-save-board]")).to_be_disabled()
+    await expect(workspace.locator("[data-library]")).to_be_enabled()
+    await expect(workspace.locator("[data-save-board]")).to_be_enabled()
     await expect(workspace.locator("[data-history]")).to_be_disabled()
     await expect(workspace.locator(".action-rail svg")).to_have_count(3)

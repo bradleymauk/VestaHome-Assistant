@@ -10,9 +10,9 @@ labeled demo reuses the real editor with synthetic state; it requires no board
 or key and does not bypass physical-board verification.
 Setup offers a no-key virtual Playground or a physical board. Playground Publish
 updates a persistent local Current board; it never sends to hardware. Its editor
-and virtual status remain distinct from observed physical state. Permanent saved
-Library UI, schedules/History and animated virtual Current interpolation are
-still separate work. Physical boards retain the existing-key setup flow and
+and virtual status remain distinct from observed physical state. Permanent user-only
+Save/Library UI is implemented; schedules/History, bundled catalog and animated
+virtual Current interpolation remain separate work. Physical boards retain the existing-key setup flow and
 read-only connection verification. Listener-driven periodic/manual refresh and
 shutdown coordination are implemented for physical targets.
 Read-verified reauthentication and connection editing are implemented. A diagnostic
@@ -90,8 +90,9 @@ See [storage validation](docs/LIBRARY_STORAGE_VALIDATION.md) for measurements,
 abrupt-process recovery evidence, limits and remaining admission work.
 Domain setup owns one private Library service independently of board entries;
 first-use/stop behavior is tested in disposable stores. An admin-only Library
-command exposes bounded reads and receipted mutations without a board entry;
-permanent UI wiring remains next. The hosted demo remains memory-only.
+command exposes bounded reads and receipted mutations without a board entry.
+The permanent workspace now uses it for Save, collision review, paged selection,
+rename/move, deletion/undo and recovery. The hosted demo remains memory-only.
 No private store has been installed on the owner's HA Green.
 
 ## Contract delivery

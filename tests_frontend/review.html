@@ -23,7 +23,7 @@ const hass={connection,callWS:async command=>{
   throw new Error('Unknown synthetic command');
 }};
 const workspace=document.getElementById('workspace'), card=document.getElementById('card');
-workspace.hass=hass;card.setConfig({entry_id:'demo-living'});card.hass=hass;
+workspace.libraryMode='review';workspace.hass=hass;card.setConfig({entry_id:'demo-living'});card.hass=hass;
 mountReviewLibrary(workspace,metadata,renderBoard).then(panel=>{if(panel&&workspace.isConnected)workspace.reviewSchedules=new ReviewSchedulePanel(workspace,renderBoard);});
 // Keep Compose inside the disconnected review, never the installed HA workspace.
 card.addEventListener('click',event=>{if(event.composedPath().some(node=>node?.hasAttribute?.('data-compose'))){event.preventDefault();workspace.hidden=false;card.hidden=true;}},true);

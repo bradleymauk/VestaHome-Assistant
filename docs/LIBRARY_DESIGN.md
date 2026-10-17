@@ -362,7 +362,9 @@ are emitted. Source: [pinned HA lifecycle](https://raw.githubusercontent.com/hom
 
 The separately approved virtual Playground adds board-free config-flow onboarding.
 The independent admin command now uses this retained Library owner; the registration
-alone does not add a permanent Library frontend or a promise about deployed backups.
+alone does not prove the permanent frontend or deployed backups. The user-only
+frontend is now implemented against the authenticated owner; installation remains
+separately authorized.
 The hosted synthetic demo remains memory-only. Never use Recorder tables, another integration's .storage file, a
 Windows database over Samba or browser localStorage/IndexedDB as the durable owner.
 
@@ -434,7 +436,8 @@ or backups under publicly served www.
 Admin-only Library list/get/create/overwrite/rename/move/delete/restore/
 purge/category/order operations now use the existing authenticated HA WebSocket
 boundary. ARCHITECTURE.md owns the private vestahome/library envelope and its
-limits; it is not a frozen cross-application/sync protocol. Permanent UI is next.
+limits; it is not a frozen cross-application/sync protocol. FRONTEND.md owns the
+implemented permanent user-only panel and its remaining presentation increments.
 Recheck authorization, collection lifetime, object revision and payload at each
 operation. Requests address content/category identities, not keys, endpoints or
 HA entity names. Saving/loading must not require a live board entry; sending

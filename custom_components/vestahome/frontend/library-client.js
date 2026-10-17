@@ -25,7 +25,7 @@ export class LibraryClient {
   disconnect() {this.generation++;this.hass=null;}
   get unresolved() {return this.pending!==null&&this.pending.phase!=='committed';}
   async transport(action,payload) {
-    if(!this.hass?.callWS||this.busy)throw libraryError(this.busy?'library_busy':'library_unavailable');
+    if(!this.hass?.callWS||this.hass.connection?.connected===false||this.busy)throw libraryError(this.busy?'library_busy':'library_unavailable');
     const generation=this.generation,hass=this.hass;this.busy=true;
     try {
       const request={type:'vestahome/library',action};

@@ -5,7 +5,27 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
-HA-003 authenticated permanent-Library command pass (2026-10-17, CI pending):
+HA-003 permanent user-only Save/Library UI pass (2026-10-17, CI pending):
+mounted the authenticated client independently of board selection/health. Added
+complete-draft Save, cross-category collision preview/explicit overwrite, paged
+Saved/Deleted lists and category picker, selected-board Preview, undoable transfer,
+separate rename/move, category creation, Delete key, five deletion undos, restore
+and confirmed purge. Protected Saved stays available without loading all category
+metadata; item payloads are retrieved only on demand. Unknown outcomes retain the
+original receipt through modal close/reconnect and expose explicit storage retry/
+reconciliation/original retry, never a new automatic save. Busy controls/async
+modal fences preserve draft/focus and prevent stale success. Shared frontend naming
+consumer now serves both real and synthetic panels; production capabilities expose
+the already admitted naming data. The disconnected demo remains memory-only and
+uses its own explicit composition-root mode. New bundles contain eleven static
+files, exceeding the prior eight-file approval; no HA Green update/install,
+configuration/restart/API/key/board access occurred. Added isolated real-browser
+acceptance cases rather than a new browser project/dependency. Current scope is
+user saves and detailed list preview, not bundled catalog/carousel, category edit/
+order/drag UI or complete Windows parity. Next: exact-source local/hosted evidence,
+then remaining offline presentation increments. Live installation stays separate.
+
+HA-003 authenticated permanent-Library command pass (verified 2026-10-17):
 owner directed continuation on work requiring neither approval nor a board; visual
 confirmation is not a prerequisite. Added independent admin-only status/retry and
 bounded request dispatch through the existing single-worker service. Worker owns
@@ -31,7 +51,11 @@ immutable request capture, one local admission, full-precision receipt counters,
 bounded response validation, reconnect fencing and explicit original-token
 reconciliation/retry. Unknown or expired outcomes block new mutations rather
 than allocating a replacement token. It is not mounted in the workspace yet.
-Next: exact-source CI, then permanent frontend/controller wiring using this
+Corrected source 0b56074 passed all five jobs in
+[run 39068985678](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/39068985678).
+Evidence: 228 foundation/47 frontend per Windows/Linux lane, every required scale
+size, 224 isolated HA, 7 HTTP and 62 Chromium/Firefox cases, no failures/skips.
+Next: permanent frontend/controller wiring using this
 command; deployment still needs separate authorization. AI/search/mobile/
 distribution remain deferred. Visual review can happen independently.
 

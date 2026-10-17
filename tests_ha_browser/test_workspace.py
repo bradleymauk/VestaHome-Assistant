@@ -183,7 +183,7 @@ async def test_real_workspace_typing_undo_send_keeps_observed_current(
         await page.goto(f"{origin}/vestahome?entry_id={entry_id}")
         workspace = page.locator("vestahome-workspace")
         await expect(workspace.locator("[data-send]")).to_be_enabled()
-        await expect(workspace.get_by_role("button", name="Library", exact=True)).to_be_disabled()
+        await expect(workspace.get_by_role("button", name="Library", exact=True)).to_be_enabled()
         current = workspace.locator("[data-current]")
         preview = workspace.locator("[data-draft]")
         await expect(current.locator(".cell")).to_have_count(132)
@@ -622,7 +622,11 @@ async def test_keyboard_navigation_history_focus_and_boundaries(installation, br
         await page.keyboard.press("Tab")
         await expect(workspace.locator("[data-clear]")).to_be_focused()
         await page.keyboard.press("Tab")
+        await expect(workspace.locator("[data-library]")).to_be_focused()
+        await page.keyboard.press("Tab")
         await expect(workspace.get_by_role("button", name="Align top", exact=True)).to_be_focused()
+        await page.keyboard.press("Shift+Tab")
+        await expect(workspace.locator("[data-library]")).to_be_focused()
         await page.keyboard.press("Shift+Tab")
         await expect(workspace.locator("[data-clear]")).to_be_focused()
         await page.keyboard.press("Shift+Tab")
@@ -728,7 +732,7 @@ async def test_desktop_color_context_copy_event_and_transition_picker(installati
         await page.mouse.click(last["x"] + last["width"] / 2, last["y"] + last["height"] / 2)
         await dispatch_paste(capture, copied["text"])
         await expect(cells.nth(131)).to_have_text("H")
-        await expect(workspace.locator("[data-error]")).to_be_empty()
+        await expect(workspace.locator("main [data-error]")).to_be_empty()
         await capture.press("Control+z")
         await expect(cells.nth(131)).to_have_text("")
         await expect(workspace.locator("[data-send]")).to_have_text("Publish")
@@ -1012,7 +1016,7 @@ async def test_inherited_theme_tokens_and_physical_finish_are_independent(
     await expect(workspace.locator(".edit")).to_have_css("outline-style", "solid")
     await expect(workspace.locator(".edit")).to_have_css("outline-width", "2px")
     page, _ = browser_page
-    for name in ("Clear", "Align top", "Align middle", "Align bottom"):
+    for name in ("Clear", "Library", "Align top", "Align middle", "Align bottom"):
         await page.keyboard.press("Tab")
         control = workspace.get_by_role("button", name=name, exact=True)
         await expect(control).to_be_focused()

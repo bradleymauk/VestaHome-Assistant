@@ -52,7 +52,9 @@ Updating WPF does not silently change an installed HA frontend: explicitly revie
 and import a new pinned revision, validate and redeploy. HA-specific statuses,
 accessibility explanations and demo warnings stay separately owned. No .NET or
 neighboring-checkout dependency exists at runtime. Demo packaging versions and
-includes this module alongside the existing files (eight static files total).
+includes this module alongside the existing files. The permanent Library modules
+expand newly built review bundles to eleven static files; prior eight-file update
+approval does not authorize replacing the expanded package on HA Green.
 The same pinned allowlist now supplies Clear, Library, save, Settings and the
 schedules/history action's accessible name. Do not hand-edit generated labels or
 import uncommitted WPF edits.
@@ -67,9 +69,9 @@ Preview-transition button end together. Alignment width includes its divider and
 all three 44-pixel controls. Narrow desktop layouts move Publish below explicitly,
 without horizontal overflow or overlapping the right rail.
 
-Clear changes only the draft as one undoable edit. Installed Library/save and
-schedules/history controls remain visibly disabled with explanations until their
-backends/UI are connected; they are not fake successful actions. Settings links
+Clear changes only the draft as one undoable edit. Installed Library/save now open
+the permanent user-only panel. Schedules/history remain visibly disabled with an
+explanation; they are not fake successful actions. Settings links
 to HA's VestaHome integration configuration. The synthetic review reuses those
 same Library/save slots and the right-hand schedules icon for its existing
 memory-only dialogs, not extra heading/Publish-footer buttons. Its Settings link
@@ -81,10 +83,10 @@ HA loading its ha-icon component. Icon borders/theme fallbacks keep all actions
 visible, including disabled configuration. The closed transition picker shows
 graphic/name only; descriptions remain in the open options, matching WPF.
 
-## Virtual Playground
+## Library command client
 
-The private `library-client.js` adapter is now implemented/tested but is not yet
-mounted in the workspace. It uses only the independent authenticated Library
+The private `library-client.js` adapter is mounted by `library-panel.js` in the
+workspace. It uses only the independent authenticated Library
 command. One bounded local request is admitted with no queue. Save arguments are
 cloned/frozen before prepare; revisions/generations/token counters remain decimal
 strings. No operation or payload is saved to browser storage or logged. Modal
@@ -92,7 +94,56 @@ closure must not discard unresolved tokens: explicit reconciliation checks the
 original receipt, and only a pending receipt permits an explicit retry of the
 same descriptor/token. Unknown/expired/foreign-token outcomes never create a new
 save. Connection replacement fences old replies without forgetting uncertain
-execution. This is controller evidence, not a permanent Save/Library UI claim.
+execution. It never automatically retries a mutation.
+
+## Permanent user-only Save and Library
+
+The installed workspace mounts the panel independently of selected/healthy board
+entries, using shared authenticated naming metadata. The demo explicitly selects
+its separate review adapter before assigning hass; it never mounts this panel or
+calls permanent commands. `library-names.js` centralizes the admitted trim/UTF-16/
+ordinal rules for both frontends; backend validation remains authoritative.
+
+Save captures the complete immutable draft/revision, starts with protected Saved,
+and stays open on error. Blank names disable Save. Cross-category collision lookup
+previews the existing complete board and category; explicit overwrite uses that
+identity/revision and preserves its name/category/position. Cancel/Escape before
+submission changes nothing. Controls/Escape are disabled during an admitted local
+request; detachment/reconnect fences late UI updates without cancelling SQL.
+Uncertain outcomes expose Retry Library, Check original outcome and, only after
+pending reconciliation, Retry original action. Closing preserves the unresolved
+token in the mounted client, not browser storage; fresh-page navigation discards
+that transient token and requires inspecting durable content, never automatic
+new-token replay. Expired/foreign receipts remain explicit unresolved outcomes.
+
+Library initially offers Saved/Deleted lists, a category filter and one detailed
+rendered Preview. Item/category pages are 32 summaries; First/Next controls can
+visit larger collections without list-all, append caches or payload prefetch.
+The picker retains protected Saved and at most the current page plus one selected
+category. Complete content is fetched only for selection, overwrite or explicit
+transfer. Selection never edits the draft. `use in playground` revalidates the
+selected identity/revision and loads one undoable edit, without publish/readback.
+Rename and Move are separate revision-checked actions, not a partial two-command
+Apply. Category creation has empty-name prevention and duplicate feedback.
+
+Delete key or Delete archives one selected user item. Up to five deletion undo
+references live only while Library remains open; inputs retain native text undo.
+Restore reports the actual collision-safe recovered name. Permanent deletion uses
+a separate Cancel-first confirmation and retains the backend's minimal marker.
+Modal close clears transient selection, messages, input drafts and previews;
+connection changes cannot return focus or private content into an obsolete panel.
+
+Bundled catalog/carousel, category rename/removal/order UI, drag sorting and richer
+thumbnails remain follow-ups; their presence in backend commands is not UI parity.
+No Library invalidation stream or automatic background refresh is added: stale
+pages/revisions require explicit Refresh/First. No search/mobile/sync/scheduling
+execution/History/AI feature is added. Isolated browser tests cover persistence
+across page reload, cross-category overwrite, load undo, delete/restore/name reuse,
+purge/reload, lost reply reconciliation, paging/five undos, no-board use, focus,
+Cancel/Escape and bounds at normal/minimum desktop sizes. These are not installed
+Green, actual clipboard/screen-reader or filesystem-power-loss evidence.
+
+## Virtual Playground
 
 The owner approved board-free onboarding as Playground, matching WPF's virtual
 board concept. Setup offers Playground or a verified physical Flagship connection.

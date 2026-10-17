@@ -1,0 +1,236 @@
+"""Permanent Library UI against isolated HA/SQLite; no owner's HA/keys/board."""
+
+from unittest.mock import patch
+
+import pytest
+from playwright.async_api import expect
+
+from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.library_host import DATA_KEY
+from tests_ha_browser.test_workspace import browser_engine as browser_engine
+from tests_ha_browser.test_workspace import browser_page as browser_page
+from tests_ha_browser.test_workspace import open_workspace
+
+
+async def library_dialog(workspace):
+    await workspace.locator("[data-library]").click()
+    dialog = workspace.locator("[data-permanent-library]")
+    await expect(dialog).to_be_visible()
+    await expect(dialog.locator('[data-view="saved"]')).to_be_enabled()
+    return dialog
+
+
+async def save_dialog(workspace):
+    await workspace.locator("[data-save-board]").click()
+    dialog = workspace.locator("[data-permanent-save]")
+    await expect(dialog.locator("[data-library-name]")).to_be_editable()
+    await expect(dialog.locator("[data-library-name]")).to_be_focused()
+    return dialog
+
+
+async def seed(hass, name):
+    service = hass.data[DATA_KEY].service
+    args = ("create", name, SAVED_CATEGORY_ID, LogicalMessage.blank())
+    reserved = await service.async_prepare(*args)
+    return await service.async_execute(reserved, *args)
+
+
+async def test_permanent_save_collision_move_overwrite_reload_and_undoable_load(
+    installation, browser_page, hass
+):
+    workspace = await open_workspace(installation, browser_page)
+    page, _ = browser_page
+    observed = await workspace.locator("[data-current]").inner_text()
+    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        await workspace.locator("[data-input]").focus()
+        await page.keyboard.insert_text("OLD")
+        save = await save_dialog(workspace)
+        await expect(save.locator("[data-submit]")).to_be_disabled()
+        await save.locator("[data-library-name]").fill("  Candle  ")
+        await save.locator("[data-submit]").click()
+        await expect(save).not_to_be_visible()
+        library = await library_dialog(workspace)
+        await library.locator("[data-category-name]").fill("Birthday")
+        await library.locator("[data-add-category]").click()
+        await expect(library.locator("[data-add-category]")).to_be_disabled()
+        await library.get_by_role("button", name="Candle", exact=True).click()
+        await expect(library.locator("[data-move]")).to_be_enabled()
+        await library.locator("[data-move]").click()
+        edit = workspace.get_by_role("dialog", name="Edit saved board", exact=True)
+        await expect(edit.locator("[data-category]")).to_be_enabled()
+        await edit.locator("[data-category]").select_option(label="Birthday")
+        await edit.locator("[data-submit]").click()
+        await expect(edit).not_to_be_visible()
+        await library.locator("[data-close]").click()
+        await workspace.locator("[data-clear]").click()
+        await workspace.locator("[data-input]").focus()
+        await page.keyboard.insert_text("NEW")
+        save = await save_dialog(workspace)
+        await save.locator("[data-library-name]").fill("candle")
+        await save.locator("[data-submit]").click()
+        overwrite = workspace.get_by_role("dialog", name="Overwrite existing board", exact=True)
+        await expect(overwrite.locator("[data-existing-name]")).to_have_text("Candle · Birthday")
+        await expect(overwrite.locator("[data-existing] .cell").first).to_have_text("O")
+        await expect(overwrite.locator("[data-close]")).to_be_focused()
+        await overwrite.press("Escape")
+        await expect(overwrite).not_to_be_visible()
+        await expect(save.locator("[data-library-name]")).to_have_value("candle")
+        await save.locator("[data-submit]").click()
+        await overwrite.locator("[data-submit]").click()
+        await expect(save).not_to_be_visible()
+        await expect(workspace.locator("[data-current]")).to_have_text(observed)
+        await page.reload()
+        await expect(workspace.locator("[data-library]")).to_be_enabled()
+        library = await library_dialog(workspace)
+        await library.get_by_role("button", name="Candle", exact=True).click()
+        await expect(library.locator("[data-detail] .cell").first).to_have_text("N")
+        await library.locator("[data-load]").click()
+        await expect(library).not_to_be_visible()
+        await expect(workspace.locator("[data-input]")).to_be_focused()
+        await expect(workspace.locator("[data-draft] .cell").first).to_have_text("N")
+        await page.keyboard.press("Control+z")
+        await expect(workspace.locator("[data-draft] .cell").first).to_have_text("")
+        library = await library_dialog(workspace)
+        await library.locator('[data-view="deleted"]').click()
+        await library.get_by_role("button", name="Candle", exact=True).click()
+        await expect(library.locator("[data-detail] .cell").first).to_have_text("O")
+        publish.assert_not_called()
+
+
+async def test_permanent_delete_key_name_reuse_restore_and_confirmed_purge(
+    installation, browser_page, hass
+):
+    workspace = await open_workspace(installation, browser_page)
+    page, _ = browser_page
+    await seed(hass, "Candle")
+    library = await library_dialog(workspace)
+    candle = library.get_by_role("button", name="Candle", exact=True)
+    await candle.click()
+    await expect(library.locator("[data-delete]")).to_be_enabled()
+    await candle.press("Delete")
+    await expect(candle).to_have_count(0)
+    await expect(library.locator('[data-view="saved"]')).to_be_enabled()
+    await seed(hass, "CANDLE")
+    await library.locator('[data-view="saved"]').focus()
+    await page.keyboard.press("Control+z")
+    await expect(library.locator("[data-status]")).to_have_text("Restored: Candle (restored 1)")
+    recovered = library.get_by_role("button", name="Candle (restored 1)", exact=True)
+    await expect(recovered).to_be_visible()
+    await recovered.click()
+    await expect(library.locator("[data-delete]")).to_be_enabled()
+    await recovered.press("Delete")
+    await expect(recovered).to_have_count(0)
+    await library.locator('[data-view="deleted"]').click()
+    await recovered.click()
+    await expect(library.locator("[data-purge]")).to_be_enabled()
+    await library.locator("[data-purge]").click()
+    purge = workspace.get_by_role("dialog", name="Delete permanently?", exact=True)
+    await expect(purge.locator("[data-close]")).to_be_focused()
+    await purge.locator("[data-submit]").click()
+    await expect(purge).not_to_be_visible()
+    await expect(recovered).to_have_count(0)
+    await library.locator("[data-close]").click()
+    await page.reload()
+    await expect(workspace.locator("[data-library]")).to_be_enabled()
+    library = await library_dialog(workspace)
+    await expect(library.get_by_role("button", name="CANDLE", exact=True)).to_be_visible()
+    await library.locator('[data-view="deleted"]').click()
+    await expect(recovered).to_have_count(0)
+
+
+@pytest.mark.parametrize("width", [1280, 800])
+async def test_permanent_dialog_bounds_cancel_and_no_board_requirement(
+    installation, browser_page, hass, width
+):
+    workspace = await open_workspace(installation, browser_page, width)
+    page, _ = browser_page
+    _, _, _, entry_id = installation
+    await hass.config_entries.async_unload(entry_id)
+    await page.reload()
+    await expect(workspace.locator("[data-library]")).to_be_enabled()
+    save = await save_dialog(workspace)
+    await save.locator("[data-library-name]").fill("Not saved")
+    await save.press("Escape")
+    await expect(save).not_to_be_visible()
+    library = await library_dialog(workspace)
+    await expect(library.locator("[data-empty]")).to_have_text("No saved boards in this view.")
+    box = await library.bounding_box()
+    viewport = page.viewport_size
+    assert box["x"] >= 0 and box["y"] >= 0
+    assert box["x"] + box["width"] <= viewport["width"] + 1
+    assert box["y"] + box["height"] <= viewport["height"] + 1
+    await expect(
+        library.get_by_role("button", name="use in playground", exact=True)
+    ).to_be_disabled()
+    await library.press("Escape")
+    await expect(workspace.locator("[data-library]")).to_be_focused()
+
+
+async def test_permanent_unknown_save_retains_receipt_and_reconciles_without_resave(
+    installation, browser_page, hass
+):
+    workspace = await open_workspace(installation, browser_page)
+    save = await save_dialog(workspace)
+    await save.locator("[data-library-name]").fill("Unknown reply")
+    repository = hass.data[DATA_KEY].service._repository
+    original, calls = repository.execute, []
+
+    def lose_reply(*args, **kwargs):
+        calls.append(1)
+        original(*args, **kwargs)
+        raise RuntimeError("synthetic private lost reply")
+
+    with patch.object(repository, "execute", new=lose_reply):
+        await save.locator("[data-submit]").click()
+        await expect(save.locator("[data-error]")).to_contain_text(
+            "Library operation not confirmed"
+        )
+    await expect(save.locator("[data-submit]")).to_be_disabled()
+    await expect(save.locator("[data-reconcile]")).to_be_visible()
+    await save.locator("[data-close]").click()
+    save = await save_dialog(workspace)
+    await expect(save.locator("[data-submit]")).to_be_disabled()
+    await save.locator("[data-retry-library]").click()
+    await expect(save.locator("[data-status]")).to_contain_text("Library storage admitted")
+    await save.locator("[data-reconcile]").click()
+    await expect(save).not_to_be_visible()
+    library = await library_dialog(workspace)
+    await expect(library.locator("[data-items] button")).to_have_count(1)
+    await expect(library.get_by_role("button", name="Unknown reply", exact=True)).to_be_visible()
+    assert calls == [1]
+
+
+async def test_permanent_bounded_pages_and_five_delete_undos(installation, browser_page, hass):
+    workspace = await open_workspace(installation, browser_page)
+    page, _ = browser_page
+    for index in range(34):
+        await seed(hass, f"Item {index:02}")
+    library = await library_dialog(workspace)
+    await expect(library.locator("[data-items] button")).to_have_count(32)
+    await library.locator("[data-next]").click()
+    await expect(library.locator("[data-items] button")).to_have_count(2)
+    await expect(library.locator("[data-next]")).to_be_disabled()
+    await library.locator("[data-first]").click()
+    await expect(library.locator("[data-items] button")).to_have_count(32)
+    for index in range(6):
+        row = library.get_by_role("button", name=f"Item {index:02}", exact=True)
+        # Oldest items may be on the second page until prior deletes shorten it.
+        if not await row.count():
+            await library.locator("[data-next]").click()
+        await row.click()
+        await expect(library.locator("[data-delete]")).to_be_enabled()
+        await row.press("Delete")
+        await expect(row).to_have_count(0)
+        await expect(library.locator('[data-view="saved"]')).to_be_enabled()
+    for index in range(5):
+        await library.locator('[data-view="saved"]').focus()
+        await page.keyboard.press("Control+z")
+        await expect(library.locator("[data-status]")).to_have_text(
+            f"Restored: Item {5 - index:02}"
+        )
+        await expect(library.locator('[data-view="saved"]')).to_be_enabled()
+    await page.keyboard.press("Control+z")
+    await library.locator('[data-view="deleted"]').click()
+    await expect(library.locator("[data-items] button")).to_have_count(1)
+    await expect(library.get_by_role("button", name="Item 00", exact=True)).to_be_visible()
