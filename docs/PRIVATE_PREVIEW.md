@@ -106,8 +106,11 @@ does not require HACS or a GitHub token; public distribution remains deferred.
    Choose Playground for a unique virtual board without an address or key.
    Its explicit Publish saves local Current in the integration's private SQLite
    store; it never contacts a board. This is independent of the static demo's
-   memory-only fake adapter. Animated virtual Current remains a follow-up;
-   transition Preview is simulated. Physical-board setup still requires an
+   memory-only fake adapter. Accepted virtual Current changes now animate through
+   the shared logical timeline; initial/reconnected snapshots render immediately
+   and reduced-motion mode settles the complete accepted board. Both Current
+   interpolation and transition Preview are visual simulations, not motor timing.
+   Physical-board setup still requires an
    explicit Local API address/key and a successful complete board read. Add a
    verified physical board later through the same setup menu. Sidebar registration
    depends on integration setup; copying files alone does not provide a configured,

@@ -26,10 +26,24 @@ Added deterministic visual/session tests, expanded isolated HA commit/hint tests
 actual browser virtual publication/supersession/reduced-motion/detach/target/unload
 checks, and desktop geometry/stepper assertions. Local lint/format, 228 foundation,
 62 frontend tests and every required regular/concentrated 1k/2.5k/5k workload pass.
-Exact-source isolated HA/browser verification is pending the hosted run.
-Green and its older static demo remain unchanged. Next offline items: category
-rail/counts and drag sorting; bundled catalog requires separate shared admission.
-Live installation/backup/restart and expanded static deployment need approval.
+Implementation source 5f4c9b2 passed all five jobs in
+[run 39075930126](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/39075930126):
+228 foundation/62 frontend per Windows/Linux lane, all required scale workloads,
+225 isolated HA, 7 HTTP and 94 Chromium/Firefox cases. No required failures,
+warnings or skips; no gates were relaxed.
+With the owner's explicit eleven-file approval, backed up existing static files
+locally under artifacts/private-preview/backups/before-5f4c9b2-b5b9a5d408f648ae9e9d0d3fb6bbf2a9
+and replaced only the eleven demo files in Green's www/vestahome-preview.
+All source, deployed and public static-response SHA-256 values match the reviewed
+archive (774ab85dfd6841eadfaa09311e73f2a8dd81d90f36c34cce0bacc6be995428b8).
+Hosted review identity: 5f4c9b29b45a. The demo remains disconnected/memory-only;
+no permanent Library/integration install, HA API/key/configuration, restart or board
+access occurred. The installed Current lifecycle evidence is isolated CI only.
+Next offline items: category rail/counts and drag sorting; bundled catalog requires
+separate shared admission. Live integration installation/backup/restart still
+requires approval. The owner's $0 GitHub budgets were not changed; the verified
+run was not blocked. CI efficiency review (including documentation-only triggers)
+is a follow-up, not permission to weaken required implementation verification.
 
 HA-003 bounded user-only Graphics carousel pass (2026-10-17):
 added a separate Graphics view over the existing user records, four rendered
