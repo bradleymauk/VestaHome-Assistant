@@ -116,6 +116,13 @@ ordering through the existing authenticated receipt boundary. It gathers bounded
 metadata pages, not board payloads, for exact permutations. This is not a live
 installation or hosted synthetic-demo update; FRONTEND.md owns the UI details.
 
+The permanent Graphics carousel retains one 32-summary page and loads at most
+four visible board payloads sequentially through the same client/service gate.
+A post-read metadata generation check admits the batch before any thumbnail is
+rendered; selection independently revalidates the item. No payload cache,
+background work queue, new command/schema or provider access is introduced.
+Saved/Deleted remain metadata-only lists until explicit selection.
+
 HA-003's proposed dashboard/workspace layouts and review-before-frontend gate
 are owned by INTERFACE_DESIGN.md. Its mockup source is design evidence only,
 not a runtime frontend, dependency or installation instruction. TODO.md owns

@@ -1,12 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LibraryPanel,libraryOrder,moveLibraryIdentity} from '../custom_components/vestahome/frontend/library-panel.js';
+import {LibraryPanel,libraryOrder,moveLibraryIdentity,libraryThumbnails,LIBRARY_THUMBNAILS} from '../custom_components/vestahome/frontend/library-panel.js';
 
 function panel() {
   const value=Object.create(LibraryPanel.prototype);
   Object.assign(value,{library:{open:true},save:{open:false},edit:{},purge:{},undo:[],librarySession:1,undoOwner:1,client:{pending:{reserved:{nonce:'first'},descriptor:{command:'delete'}}}});
   return value;
 }
+
+test('Visible thumbnails read at most four payloads sequentially and fence generation before returning',async()=>{
+  const entries=Array.from({length:LIBRARY_THUMBNAILS},(_,index)=>({id:String(index),revision:'2'})),scope={category_id:'category',trashed:false,generation:'9007199254740993'},events=[];
+  let busy=false;
+  const client={async get(id){assert.equal(busy,false);busy=true;events.push(id);await Promise.resolve();busy=false;return {id,revision:'2',category_id:'category',trashed:false,message:{synthetic:true}};},async page(operation,options){assert.equal(busy,false);assert.equal(operation,'page_items');assert.deepEqual(options,{category_id:'category',trashed:false,limit:1});events.push('fence');return {generation:scope.generation};}};
+  const items=await libraryThumbnails(client,entries,scope,()=>events.push('valid'));
+  assert.equal(items.length,4);assert.deepEqual(events,['0','valid','1','valid','2','valid','3','valid','fence','valid']);
+  await assert.rejects(libraryThumbnails(client,[...entries,entries[0]],scope,()=>{}),{code:'invalid_library_request'});
+  assert.deepEqual(await libraryThumbnails({},[],null,()=>{}),[]);
+});
+
+test('Thumbnail mismatches, changed generations, failed reads and detached sessions expose no partial batch',async()=>{
+  const entries=[{id:'first',revision:'1'},{id:'second',revision:'1'}],scope={category_id:'category',trashed:false,generation:'4'};
+  for(const mode of ['identity','revision','category','lifecycle','generation','failure','detach']){
+    let reads=0,fences=0;const client={async get(id){reads++;if(mode==='failure')throw new Error('synthetic read failure');return {id:mode==='identity'?'different':id,revision:mode==='revision'?'2':'1',category_id:mode==='category'?'other':'category',trashed:mode==='lifecycle'};},async page(){fences++;return {generation:'5'};}};
+    await assert.rejects(libraryThumbnails(client,entries,scope,()=>{if(mode==='detach')throw new Error('detached');}),mode==='failure'?/synthetic read failure/:mode==='detach'?/detached/:{code:mode==='generation'?'stale_page':'stale_revision'});
+    assert.equal(reads,mode==='generation'?2:1);assert.equal(fences,mode==='generation'?1:0);
+  }
+});
 
 test('Permanent Library retains only five undo references and deduplicates receipt replay',()=>{
   const value=panel();

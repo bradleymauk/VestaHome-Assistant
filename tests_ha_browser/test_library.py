@@ -48,6 +48,130 @@ async def select_category(library, name):
     await expect(library.locator('[data-view="saved"]')).to_be_enabled()
 
 
+async def test_graphics_fetches_only_visible_thumbnails_and_revalidates_selection(
+    installation, browser_page, hass
+):
+    workspace = await open_workspace(installation, browser_page)
+    page, _ = browser_page
+    for index in range(33):
+        await seed(hass, f"Item {index:02}")
+    message = LogicalMessage((("A", "Yellow") + ("Blank",) * 20,) + (("Blank",) * 22,) * 5)
+    await change(hass, "create", "Rendered", SAVED_CATEGORY_ID, message)
+    before = await workspace.locator("[data-draft]").inner_text()
+    repository = hass.data[DATA_KEY].service._repository
+    with patch.object(repository, "get", wraps=repository.get) as reads:
+        library = await library_dialog(workspace)
+        await expect(library.locator("[data-items] button")).to_have_count(32)
+        assert reads.call_count == 0
+        await library.locator('[data-view="graphics"]').click()
+        await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
+        await expect(library.locator("[data-thumbnail]")).to_have_count(4)
+        await expect(library.locator("[data-thumbnail] .cell")).to_have_count(528)
+        assert reads.call_count == 4
+        rendered = library.get_by_role("button", name="Rendered", exact=True)
+        await expect(rendered.locator(".cell").first).to_have_text("A")
+        await expect(rendered.locator(".cell").nth(1)).to_have_attribute("data-color", "Yellow")
+        await expect(rendered.locator("[data-thumbnail]")).to_have_attribute("aria-hidden", "true")
+        await expect(library.locator("[data-carousel-prev]")).to_be_disabled()
+        await library.locator("[data-carousel-next]").click()
+        await expect(library.locator("[data-carousel-position]")).to_contain_text("5–8 of 32")
+        await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
+        assert reads.call_count == 8
+        await expect(rendered).to_have_count(0)
+        await library.locator("[data-carousel-prev]").click()
+        await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
+        assert reads.call_count == 12
+        await rendered.click()
+        await expect(library.locator("[data-load]")).to_be_enabled()
+        assert reads.call_count == 13  # Never trust a thumbnail as the mutation/load target.
+        await expect(library.locator("[data-detail] .cell").first).to_have_text("A")
+        await expect(workspace.locator("[data-draft]")).to_have_text(before)
+        await library.locator("[data-load]").click()
+        await expect(library).not_to_be_visible()
+        await expect(workspace.locator("[data-draft] .cell").first).to_have_text("A")
+        await page.keyboard.press("Control+z")
+        await expect(workspace.locator("[data-draft]")).to_have_text(before)
+        library = await library_dialog(workspace)
+        await library.locator('[data-view="graphics"]').click()
+        await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
+        await library.locator("[data-next]").click()
+        await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
+        await expect(library.locator("[data-thumbnail]")).to_have_count(2)
+        await expect(library.locator("[data-carousel-next]")).to_be_disabled()
+        await library.locator('[data-view="deleted"]').click()
+        await expect(library.locator("[data-carousel]")).not_to_be_visible()
+        await expect(library.locator("[data-thumbnail]")).to_have_count(0)
+
+
+async def test_graphics_changed_generation_clears_batch_and_requires_refresh(
+    installation, browser_page, hass
+):
+    workspace = await open_workspace(installation, browser_page)
+    for index in range(4):
+        await seed(hass, f"Item {index}")
+    library = await library_dialog(workspace)
+    repository = hass.data[DATA_KEY].service._repository
+    original, changed = repository.get, []
+
+    def change_during_read(identity):
+        item = original(identity)
+        if not changed:
+            changed.append(identity)
+            repository.rename(identity, item.revision, "Changed elsewhere")
+        return item
+
+    with patch.object(repository, "get", new=change_during_read):
+        await library.locator('[data-view="graphics"]').click()
+        await expect(library.locator("[data-error]")).to_contain_text("The Library changed")
+    await expect(library.locator("[data-thumbnail]")).to_have_count(0)
+    await expect(library.locator("[data-detail] .cell")).to_have_count(0)
+    for row in await library.locator("[data-item]").all():
+        await expect(row).to_be_disabled()
+    for action in ("load", "delete", "rename", "move"):
+        await expect(library.locator(f"[data-{action}]")).to_be_disabled()
+    await library.locator("[data-refresh-library]").click()
+    await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
+    await expect(
+        library.get_by_role("button", name="Changed elsewhere", exact=True)
+    ).to_be_enabled()
+    await expect(library.locator("[data-thumbnail]")).to_have_count(4)
+
+
+async def test_graphics_minimum_desktop_bounds_keyboard_delete_and_session_cleanup(
+    installation, browser_page, hass
+):
+    page, _ = browser_page
+    workspace = await open_workspace(installation, browser_page, width=800)
+    await page.set_viewport_size({"width": 800, "height": 800})
+    for index in range(5):
+        await seed(hass, f"Item {index}")
+    library = await library_dialog(workspace)
+    await library.locator('[data-view="graphics"]').click()
+    await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
+    dimensions = await library.locator("[data-items]").evaluate(
+        "element=>({client:element.clientWidth,scroll:element.scrollWidth})"
+    )
+    assert dimensions["scroll"] <= dimensions["client"] + 1
+    row = library.get_by_role("button", name="Item 4", exact=True)
+    await row.focus()
+    await page.keyboard.press("Enter")
+    await expect(library.locator("[data-delete]")).to_be_enabled()
+    await row.press("Delete")
+    await expect(row).to_have_count(0)
+    await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
+    await library.locator('[data-view="graphics"]').focus()
+    await page.keyboard.press("Control+z")
+    await expect(library.locator("[data-status]")).to_have_text("Restored: Item 4")
+    await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
+    await library.press("Escape")
+    await expect(library).not_to_be_visible()
+    await expect(library.locator("[data-thumbnail]")).to_have_count(0)
+    library = await library_dialog(workspace)
+    await expect(library.locator('[data-view="saved"]')).to_have_attribute("aria-pressed", "true")
+    await expect(library.locator("[data-thumbnail]")).to_have_count(0)
+    await expect(library.locator("[data-items] button")).to_have_count(5)
+
+
 async def test_category_rename_protection_empty_removal_and_keep_items(
     installation, browser_page, hass
 ):

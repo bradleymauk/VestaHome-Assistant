@@ -5,6 +5,7 @@ import {LibraryNames} from './library-names.js';
 
 const ERRORS={invalid_library_name:'Enter a name containing 1–80 UTF-16 units after trimming.',duplicate_name:'That name already exists for this board type. Refresh the collision preview before choosing Overwrite.',duplicate_category:'That category already exists.',stale_revision:'This item changed. Refresh and select it again.',stale_generation:'The Library changed. Refresh before continuing.',stale_page:'The Library changed. Return to the first page.',category_missing:'That category is no longer available.',item_missing:'That item is no longer available.',item_gone:'That item was permanently deleted.',library_busy:'Another Library operation is finishing. Try again when it completes.',library_action_pending:'An earlier operation is unresolved. Check its outcome first.',operation_expired:'The original receipt expired. Inspect Saved and Deleted before any new action. This action will not be replayed.',invalid_operation_token:'The original receipt is unavailable in this collection. No action was replayed.',library_session_changed:'The connection changed. Check the original outcome before retrying.',unauthorized:'Administrator access is required.'};
 const q=(root,selector)=>root.querySelector(selector);
+export const LIBRARY_THUMBNAILS=4;
 Object.assign(ERRORS,{protected_category:'Saved must remain last and cannot be renamed or removed.',category_not_empty:'This category now contains items. Close and review its removal again.',invalid_order:'The complete order could not be validated. Refresh before trying again.',operation_too_large:'This ordering action exceeds the 5000-identity request budget. Nothing was reordered; Library content is not limited or removed.'});
 
 // Reordering requires one complete, coherent metadata permutation, never the
@@ -28,6 +29,16 @@ export function moveLibraryIdentity(entries,identity,direction,savedId) {
   [identities[index],identities[target]]=[identities[target],identities[index]];return identities;
 }
 
+// One visible window only: no collection-wide payload cache or background queue.
+// Recheck the page generation after the sequential reads before rendering any.
+export async function libraryThumbnails(client,entries,scope,valid) {
+  if(entries.length>LIBRARY_THUMBNAILS)throw libraryError('invalid_library_request');
+  const items=[];
+  for(const entry of entries){const item=await client.get(entry.id);valid();if(item.id!==entry.id||item.revision!==entry.revision||item.trashed!==scope.trashed||(scope.category_id&&item.category_id!==scope.category_id))throw libraryError('stale_revision');items.push(item);}
+  if(entries.length){const page=await client.page('page_items',{category_id:scope.category_id,trashed:scope.trashed,limit:1});valid();if(page.generation!==scope.generation)throw libraryError('stale_page');}
+  return items;
+}
+
 export class LibraryPanel {
   constructor(workspace,metadata,renderer) {
     this.workspace=workspace;this.metadata=metadata;this.renderer=renderer;this.names=new LibraryNames(metadata.library_names);this.savedId=metadata.library_names.savedCategoryId;this.client=new LibraryClient(workspace.values);this.epoch=0;this.working=false;this.undo=[];
@@ -41,6 +52,12 @@ export class LibraryPanel {
     this.edit=this.dialog('Edit saved board',`<label data-rename-field>Name<input data-library-name maxlength="80" aria-label="Rename saved board"></label><div data-move-field>${category}</div><footer><button data-close>Cancel</button><button data-submit>Apply</button></footer>`);
     this.categoryEdit=this.dialog('Rename category',`<label>Name<input data-library-name maxlength="80" aria-label="Rename category"></label><footer><button data-close>Cancel</button><button data-submit>Rename category</button></footer>`);
     this.categoryDelete=this.dialog('Remove category',`<p data-category-summary></p><p>Keep items moves active boards to Saved. Delete items archives them in Deleted, where restoring a board can recreate this category. Already-deleted boards are unchanged. This group is not part of the five single-board undos.</p><footer><button data-close>Cancel</button><button data-keep-category>Keep items</button><button data-submit>Delete items</button></footer>`);
+    this.pageEntries=[];this.galleryOffset=0;this.galleryReady=false;
+    const galleryStyle=document.createElement('style');galleryStyle.textContent='.durable-library .saved-list.thumbnail-list{grid-template-columns:repeat(4,minmax(0,1fr));max-height:none;align-items:stretch}.durable-library .thumbnail-list button{min-width:0;padding:8px;display:grid;gap:8px;align-content:start;text-align:center}.durable-library .thumbnail-list .board{box-sizing:border-box;gap:1px;padding:3px;pointer-events:none}.durable-library .thumbnail-list .cell{font-size:clamp(3px,3cqw,10px)}.durable-library .thumbnail-list .item-label{overflow-wrap:anywhere;min-width:0}.durable-library [data-carousel][hidden]{display:none}';workspace.shadowRoot.append(galleryStyle);
+    q(this.library,'[data-view="saved"]').insertAdjacentHTML('beforebegin','<button data-view="graphics">Graphics</button>');
+    q(this.library,'[data-items]').insertAdjacentHTML('afterend','<div class="paging" data-carousel hidden aria-label="Thumbnail navigation"><button data-carousel-prev>Previous thumbnails</button><span data-carousel-position role="status"></span><button data-carousel-next>Next thumbnails</button></div>');
+    for(const [selector,direction] of [['[data-carousel-prev]',-1],['[data-carousel-next]',1]])q(this.library,selector).onclick=()=>this.run(this.library,async valid=>{const offset=this.galleryOffset+direction*LIBRARY_THUMBNAILS;if(offset<0||offset>=this.pageEntries.length)return;this.galleryOffset=offset;await this.drawItems(valid);this.focusAfter=this.library;});
+    this.library.addEventListener('close',()=>{if(!this.library.open){this.pageEntries=[];this.pageScope=null;this.galleryOffset=0;this.galleryReady=false;}});
     q(this.library,'[data-category]').closest('label').insertAdjacentHTML('afterend','<div class="paging" aria-label="Category actions"><button data-category-rename>Rename category</button><button data-category-remove>Remove category</button><button data-category-up>Category up</button><button data-category-down>Category down</button></div>');
     q(this.library,'[data-items]').insertAdjacentHTML('beforebegin','<div class="paging" aria-label="Item ordering"><button data-item-up>Item up</button><button data-item-down>Item down</button><span>Select a category to reorder its saved boards.</span></div>');
     q(this.library,'[data-category-rename]').onclick=()=>this.openCategory('rename');q(this.library,'[data-category-remove]').onclick=()=>this.openCategory('remove');
@@ -96,6 +113,10 @@ export class LibraryPanel {
     q(this.edit,'[data-submit]').disabled=this.working||unresolved||(this.editMode==='rename'&&!this.validName(q(this.edit,'[data-library-name]').value));
     for(const dialog of [this.save,this.library,this.edit])q(dialog,'[data-category-next]').disabled=this.working||!dialog.categoryNext;
     q(this.library,'[data-next]').disabled=this.working||!this.itemNext;
+    const graphics=this.view==='graphics';q(this.library,'[data-carousel]').hidden=!graphics;
+    q(this.library,'[data-carousel-prev]').disabled=this.working||!graphics||this.galleryOffset===0;
+    q(this.library,'[data-carousel-next]').disabled=this.working||!graphics||this.galleryOffset+LIBRARY_THUMBNAILS>=this.pageEntries.length;
+    for(const row of this.library.querySelectorAll('[data-item]'))row.disabled=this.working||(graphics&&!this.galleryReady);
     for(const action of ['load','delete','restore','purge','rename','move']){const button=q(this.library,`[data-${action}]`),deleted=this.view==='deleted';button.hidden=['restore','purge'].includes(action)?!deleted:deleted;button.disabled=this.working||!this.selected||(action!=='load'&&unresolved);}
   }
   async admitted(valid) {const status=await this.client.status();valid();if(status.state!=='ready')throw libraryError(status.error);}
@@ -110,9 +131,24 @@ export class LibraryPanel {
   board(element,message) {this.renderer(element,message.bits.flat(),this.metadata.display,-1,[],'Saved board preview');element.setAttribute('role','img');}
   openLibrary() {if(this.working)return;this.librarySession=(this.librarySession||0)+1;this.view='saved';this.selected=null;this.undo=[];q(this.library,'[data-empty]').textContent='';this.itemNext=null;this.loaded=false;q(this.library,'[data-category-name]').value='';q(this.library,'[data-category]').replaceChildren(new Option('All categories',''),new Option('Saved',this.savedId));this.show(this.library);q(this.library,'[data-view="saved"]').focus();this.run(this.library,async valid=>{await this.admitted(valid);await this.categories(this.library,null,valid);await this.items(null,valid);});}
   async items(cursor,valid) {
-    const select=q(this.library,'[data-category]');const page=await this.client.page('page_items',{limit:32,cursor,trashed:this.view==='deleted',category_id:select.value||null});valid();this.itemNext=page.next_cursor;this.selected=null;q(this.library,'[data-detail]').replaceChildren();
-    q(this.library,'[data-items]').replaceChildren(...page.entries.map(item=>{const button=document.createElement('button');button.textContent=item.name;button.setAttribute('aria-pressed','false');button.dataset.item=item.id;button.onclick=()=>this.run(this.library,async valid=>{this.selected=null;for(const row of this.library.querySelectorAll('[data-item]'))row.setAttribute('aria-pressed','false');q(this.library,'[data-detail]').replaceChildren();const detail=await this.client.get(item.id);valid();if(detail.revision!==item.revision||detail.trashed!==(this.view==='deleted'))throw libraryError('stale_revision');this.selected=detail;for(const row of this.library.querySelectorAll('[data-item]'))row.setAttribute('aria-pressed',String(row.dataset.item===item.id));this.board(q(this.library,'[data-detail]'),detail.message);});return button;}));
-    q(this.library,'[data-empty]').textContent=page.entries.length?'':this.view==='deleted'?'No deleted items in this view.':'No saved boards in this view.';for(const tab of this.library.querySelectorAll('[data-view]'))tab.setAttribute('aria-pressed',String(tab.dataset.view===this.view));this.focusAfter=this.library;
+    // Invalidate old targets before awaiting a new page, including failed reads.
+    this.pageEntries=[];this.pageScope=null;this.itemNext=null;this.galleryOffset=0;this.galleryReady=false;this.clearSelection();q(this.library,'[data-items]').replaceChildren();q(this.library,'[data-empty]').textContent=q(this.library,'[data-carousel-position]').textContent='';
+    const select=q(this.library,'[data-category]'),scope={trashed:this.view==='deleted',category_id:select.value||null};const page=await this.client.page('page_items',{limit:32,cursor,...scope});valid();this.itemNext=page.next_cursor;this.pageEntries=page.entries;this.pageScope={...scope,generation:page.generation};
+    for(const tab of this.library.querySelectorAll('[data-view]'))tab.setAttribute('aria-pressed',String(tab.dataset.view===this.view));
+    await this.drawItems(valid);q(this.library,'[data-empty]').textContent=page.entries.length?'':this.view==='deleted'?'No deleted items in this view.':'No saved boards in this view.';this.focusAfter=this.library;
+  }
+  clearSelection() {this.selected=null;for(const row of this.library.querySelectorAll('[data-item]'))row.setAttribute('aria-pressed','false');q(this.library,'[data-detail]').replaceChildren();}
+  itemButton(item) {
+    const button=document.createElement('button');button.textContent=item.name;button.setAttribute('aria-label',item.name);button.setAttribute('aria-pressed','false');button.dataset.item=item.id;
+    button.onclick=()=>this.run(this.library,async valid=>{this.clearSelection();const detail=await this.client.get(item.id);valid();if(detail.id!==item.id||detail.revision!==item.revision||detail.trashed!==(this.view==='deleted'))throw libraryError('stale_revision');this.selected=detail;for(const row of this.library.querySelectorAll('[data-item]'))row.setAttribute('aria-pressed',String(row.dataset.item===item.id));this.board(q(this.library,'[data-detail]'),detail.message);});return button;
+  }
+  async drawItems(valid) {
+    this.clearSelection();this.galleryReady=false;const graphics=this.view==='graphics',list=q(this.library,'[data-items]');list.classList.toggle('thumbnail-list',graphics);
+    const entries=graphics?this.pageEntries.slice(this.galleryOffset,this.galleryOffset+LIBRARY_THUMBNAILS):this.pageEntries;
+    const buttons=entries.map(item=>this.itemButton(item));list.replaceChildren(...buttons);q(this.library,'[data-carousel-position]').textContent=entries.length?`Page thumbnails ${this.galleryOffset+1}–${this.galleryOffset+entries.length} of ${this.pageEntries.length}`:'No thumbnails';
+    if(graphics){for(const button of buttons){button.disabled=true;button.textContent+=' — thumbnail unavailable until verified';}const items=await libraryThumbnails(this.client,entries,this.pageScope,valid);valid();
+      items.forEach((item,index)=>{const thumbnail=document.createElement('span');thumbnail.className='board';thumbnail.dataset.thumbnail='';this.board(thumbnail,item.message);thumbnail.setAttribute('aria-hidden','true');const label=document.createElement('span');label.className='item-label';label.textContent=item.name;buttons[index].replaceChildren(thumbnail,label);});}
+    this.galleryReady=true;
   }
   async mutation(command,args,valid) {if(command==='delete')this.undoOwner=this.librarySession;const result=await this.client.mutate(command,args);valid();this.recordResult(command,result);return result;}
   recordResult(command,result) {const nonce=this.client.pending?.reserved.nonce;if(this.handled===nonce)return;this.handled=nonce;if(command==='delete'&&this.library.open&&this.undoOwner===this.librarySession){this.undo.push(result.references[0]);if(this.undo.length>5)this.undo.shift();}}

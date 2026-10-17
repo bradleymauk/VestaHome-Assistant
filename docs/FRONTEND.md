@@ -116,12 +116,25 @@ token in the mounted client, not browser storage; fresh-page navigation discards
 that transient token and requires inspecting durable content, never automatic
 new-token replay. Expired/foreign receipts remain explicit unresolved outcomes.
 
-Library initially offers Saved/Deleted lists, a category filter and one detailed
-rendered Preview. Item/category pages are 32 summaries; First/Next controls can
-visit larger collections without list-all, append caches or payload prefetch.
+Library offers a user-only Graphics thumbnail carousel, Saved/Deleted lists,
+a category filter and one detailed rendered Preview. Item/category pages are 32
+summaries; First/Next controls visit larger collections without list-all or append
+caches. Graphics displays a four-item window within that page, with explicit
+Previous/Next thumbnails controls and a page-relative position label. It is
+another view of the same user identities, not a shipped bundled catalog.
 The picker retains protected Saved and at most the current page plus one selected
-category. Complete content is fetched only for selection, overwrite or explicit
-transfer. Selection never edits the draft. `use in playground` revalidates the
+category. Saved/Deleted do not prefetch board contents. Graphics loads only the
+visible window sequentially through the existing client/service admission, then
+checks the collection generation before rendering any thumbnail. At most four
+complete payloads are temporarily retained; there is no payload cache, background
+loader, new worker/queue or browser persistence. A stale revision, identity,
+lifecycle/category mismatch, generation change or failed/detached read cannot
+render a partial batch or leave an old selected destructive target. Refresh is
+explicit. Thumbnails use the canonical read-only board renderer, with hidden
+decorative cells and an accessible name on each keyboard-focusable item button.
+The detailed board remains labeled Preview. Selection fetches/revalidates again,
+never trusting a thumbnail payload as a mutation/transfer target.
+Selection never edits the draft. `use in playground` revalidates the
 selected identity/revision and loads one undoable edit, without publish/readback.
 Rename and Move are separate revision-checked actions, not a partial two-command
 Apply. Category creation has empty-name prevention and duplicate feedback.
@@ -152,15 +165,16 @@ this is not a Library capacity cap. Item selection revisions are checked before
 reordering. No-op edge movement performs no mutation. Normal lists still retain
 only their current 32-summary page. Drag sorting remains separate.
 
-Bundled catalog/carousel, drag sorting and richer thumbnails remain follow-ups;
-these controls do not claim complete Windows parity.
+Bundled catalog admission, category rail/counts and drag sorting remain follow-ups;
+the user-only carousel does not claim complete Windows parity.
 No Library invalidation stream or automatic background refresh is added: stale
 pages/revisions require explicit Refresh/First. No search/mobile/sync/scheduling
 execution/History/AI feature is added. Isolated browser tests cover persistence
 across page reload, cross-category overwrite, load undo, delete/restore/name reuse,
 purge/reload, category rename/protection/removal/dispositions, stale group
 confirmation, category-name reuse recovery, ordering across pages/reload,
-lost reply reconciliation, paging/five undos, no-board use, focus,
+lost reply reconciliation, paging/five undos, visible-only thumbnail reads,
+cross-window navigation, changed-generation batch rejection, no-board use, focus,
 Cancel/Escape and bounds at normal/minimum desktop sizes. These are not installed
 Green, actual clipboard/screen-reader or filesystem-power-loss evidence.
 

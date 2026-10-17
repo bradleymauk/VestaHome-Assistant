@@ -5,6 +5,29 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 bounded user-only Graphics carousel pass (2026-10-17):
+added a separate Graphics view over the existing user records, four rendered
+thumbnails at a time within the existing 32-summary pages, explicit window
+navigation and page-relative position. Saved/Deleted remain flat metadata-only
+lists. The canonical read-only board renderer supplies thumbnails and detailed
+Preview; accessible item names hide decorative thumbnail cell descriptions.
+Visible payload reads are sequential, revision/lifecycle/category-checked and
+collection-generation-fenced before rendering the batch. No partial stale batch,
+payload cache, background queue, list-all API or optimistic destructive target.
+Selection and transfer still fetch/revalidate independently; no draft/publish
+side effect from browsing. Close/reconnect clears transient page/window state.
+Pure tests cover the four-payload bound, sequential ownership and stale/detached/
+failed read fences; isolated browser cases cover fetch counts, paging/navigation,
+logical glyph/color rendering, unchanged draft/undoable transfer, stale generation,
+minimum desktop bounds, keyboard delete/undo and session cleanup. No schema,
+contract/dependency, Green install/static update, key or board access changes.
+Local lint/format, 228 foundation/57 frontend tests and every required regular/
+concentrated 1k/2.5k/5k storage workload pass. Exact-source isolated HA/browser CI
+is pending. Next offline priority: virtual Current animation and
+lifecycle parity. Bundled catalog admission, category rail/counts and drag sorting
+remain separate presentation/contract work; live install/backup/restart and the
+expanded static bundle still require separate approval.
+
 HA-003 category management and keyboard ordering pass (2026-10-17):
 added revision-checked category rename, protected Saved-last pickers, empty-only
 removal without confirmation and explicit Cancel/Keep items/Delete items for a
