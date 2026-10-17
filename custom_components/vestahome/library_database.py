@@ -6,6 +6,7 @@ this synchronous boundary deliberately refuses to run on an active event loop.
 """
 
 import asyncio
+import math
 import os
 import sqlite3
 import time
@@ -19,7 +20,7 @@ from .library_schema import SCHEMA_VERSION, create_schema
 
 APPLICATION_ID = 0x56484C42
 LOCK_TIMEOUT_SECONDS = 0.25
-BACKUP_TIMEOUT_SECONDS = 2
+BACKUP_TIMEOUT_SECONDS = 30
 
 
 class LibraryStorageError(ValueError):
@@ -189,13 +190,17 @@ class LibraryDatabase:
         except sqlite3.Error, OSError:
             raise LibraryStorageError("library_unavailable") from None
 
-    def backup(self, destination):
+    def backup(self, destination, *, timeout=BACKUP_TIMEOUT_SECONDS):
         """Create/verify a coherent private backup without overwriting a target.
 
         A failed destination is preserved but never reported as verified. This is
         not HA backup inclusion, a schema migration or a restore/reset operation.
+        Native copy progress has a 30-second default budget, explicitly bounded
+        to at most 60 seconds; callers can request a shorter positive budget.
         """
         _off_loop()
+        if type(timeout) not in (float, int) or not 0 < timeout <= 60 or not math.isfinite(timeout):
+            raise LibraryStorageError("invalid_backup_timeout")
         target = LibraryDatabase(destination)
         try:
             with closing(self._connect(readonly=True)) as source:
@@ -205,7 +210,7 @@ class LibraryDatabase:
                 except FileExistsError:
                     raise LibraryStorageError("backup_already_exists") from None
                 with closing(target._connect(readonly=False)) as copied:
-                    deadline = time.monotonic() + BACKUP_TIMEOUT_SECONDS
+                    deadline = time.monotonic() + timeout
 
                     def progress(_status, _remaining, _total):
                         if time.monotonic() >= deadline:

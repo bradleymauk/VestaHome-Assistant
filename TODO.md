@@ -11,13 +11,18 @@ normal/traced startup, bounded first/continuation/deep pages, exact complete
 active/Deleted traversal, filled receipt history, real receipted mutations and
 coherent backup/reopen. Local 50k sample: 217.5 MiB file, startup 11.88s, first/deep
 pages 13.1/10.9ms, peak traced Python startup allocation 106.9 KiB (not native/RSS).
-Nine abrupt-child/recovery-guard tests plus three probe/policy cases bring the
-local foundation count to 202; all pass, as do 39 frontend cases and all three
-scale sizes. Real hot-journal tests exposed read-only admission's recovery gap;
+Ten abrupt-child/recovery-guard tests, three probe/policy cases and two backup-
+budget tests bring the local foundation count to 205; all pass, as do 39 frontend
+cases and all three scale sizes. Real hot-journal tests exposed read-only admission's recovery gap;
 only SQLITE_READONLY_ROLLBACK plus valid existing private header/schema can now
 request one native SQLite rollback, never reset/migrate or manually alter journals.
 See LIBRARY_STORAGE_VALIDATION.md for reproducible commands, bounds and exclusions.
-Hosted verification pending the implementation commit. No live HA, keys, board
+Initial source 38a9c8e passed Linux scale/crash, but Windows 50k backup exceeded
+the prototype two-second copy budget in run 39062210832. The runtime default is
+now a bounded 30 seconds, with explicit positive overrides up to 60; original
+short-budget/default expiry and invalid-budget tests preserve incomplete/backup
+retention behavior. No workload, memory, warning, integrity or no-skip gate was
+removed. Hosted verification of the correction is pending. No live HA, keys, board
 or preview deployment. Next: resolve bounded ordering beyond 512 IDs before
 activating large-category ordering; then authenticated HA ownership/commands/UI.
 Green hardware/backup/restore validation remains separately authorized. Process

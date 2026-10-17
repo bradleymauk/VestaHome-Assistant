@@ -44,8 +44,10 @@ or board payloads. No HA configuration or credentials are selected.
   excludes native SQLite caches, process RSS and OS file cache; figures are not
   total application memory usage.
 - Backup/reopen must pass semantic checks and preserve the exact overwrite receipt.
-  Timing includes metadata checks, copy and verification. The existing two-second
-  cooperative budget covers native copy progress, not all metadata checks.
+  Timing includes metadata checks, copy and verification. A cooperative 30-second
+  default budget covers native copy progress, not all metadata checks; an explicit
+  positive per-call override is bounded to 60 seconds. Expiry still preserves the
+  unacknowledged destination, returns incomplete and never implies verification.
 
 ## Local Windows sample, 2026-10-17
 
@@ -63,6 +65,16 @@ At 50k, traced startup took 20.02s, active traversal 2.70s and Deleted traversal
 0.8ms. Coherent backup plus checks took 2.56s. These are observations on this host,
 not promises about HA Green. The maximum payload/long-name mixture intentionally
 costs more disk than many short real boards. Nothing is trimmed or evicted.
+
+The initial source 38a9c8e passed local/Linux probes, but Windows CI's 50k backup
+exceeded the prototype two-second copy budget in
+[run 39062210832](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/39062210832).
+This is measured runtime-policy evidence, not a skipped workload: the default is
+now 30 seconds, capped at 60 for explicit overrides. A test retains the original
+two-second expiry scenario, another verifies default-budget expiry, and invalid
+budgets are rejected before destination creation. All 1k/10k/50k, memory, integrity
+and no-skip gates remain required. The table is the earlier successful local sample;
+fresh CI output measures the current policy on each platform.
 
 ## Abrupt-exit recovery evidence
 
@@ -90,7 +102,8 @@ Recovery now permits one existing-file mode=rw attempt only for the specific
 SQLITE_READONLY_ROLLBACK error, after checking the fixed 100-byte file header,
 private application ID and current schema. Foreign/unsupported headers and
 ordinary read-only errors cannot use that path. SQLite owns locking/rollback;
-no application DML or manual journal parsing/editing/deletion occurs. Sources:
+query_only is enabled after native recovery so even an injected admission write
+is rejected. No application DML or manual journal parsing/editing/deletion occurs. Sources:
 [hot-journal recovery](https://www.sqlite.org/lockingv3.html#dealing_with_hot_journals),
 [file header](https://www.sqlite.org/fileformat.html#the_database_header),
 [Python allocation tracing](https://docs.python.org/3.14/library/tracemalloc.html).

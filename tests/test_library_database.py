@@ -12,6 +12,7 @@ from uuid import UUID
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.library_database import (
     APPLICATION_ID,
+    BACKUP_TIMEOUT_SECONDS,
     SCHEMA_VERSION,
     LibraryDatabase,
     LibraryStorageError,
@@ -117,9 +118,29 @@ class LibraryDatabaseTests(unittest.TestCase):
             "custom_components.vestahome.library_database.time.monotonic", side_effect=(0, 3)
         ):
             with self.assertRaisesRegex(LibraryStorageError, "backup_incomplete"):
+                self.store.backup(destination, timeout=2)
+        self.assertTrue(destination.exists())
+        self.assertEqual(self.store.inspect().collection_id, str(UUID(int=1)))
+
+    def test_default_backup_budget_still_fails_and_preserves_unacknowledged_target(self):
+        self.create()
+        destination = self.root / "default-budget.sqlite3"
+        with patch(
+            "custom_components.vestahome.library_database.time.monotonic",
+            side_effect=(0, BACKUP_TIMEOUT_SECONDS + 1),
+        ):
+            with self.assertRaisesRegex(LibraryStorageError, "backup_incomplete"):
                 self.store.backup(destination)
         self.assertTrue(destination.exists())
         self.assertEqual(self.store.inspect().collection_id, str(UUID(int=1)))
+
+    def test_invalid_backup_budget_is_rejected_before_destination_creation(self):
+        self.create()
+        destination = self.root / "invalid-budget.sqlite3"
+        for timeout in (True, 0, -1, 61, 2**10000, float("nan"), float("inf"), "30"):
+            with self.assertRaisesRegex(LibraryStorageError, "invalid_backup_timeout"):
+                self.store.backup(destination, timeout=timeout)
+            self.assertFalse(destination.exists())
 
     def test_busy_store_fails_safely_and_can_be_retried_after_lock_release(self):
         metadata = self.create()

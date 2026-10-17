@@ -30,6 +30,10 @@ class SqliteLibrary:
                 connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 try:
                     metadata = self.database._metadata(connection, integrity=False)
+                    if recover:
+                        # Native rollback has completed on the writable handle;
+                        # semantic admission itself must still be read-only.
+                        connection.execute("PRAGMA query_only=ON")
                     records = LibraryRecords(connection, metadata.generation)
                     result = operation(records)
                     if records.changed:

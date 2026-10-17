@@ -181,6 +181,24 @@ class LibraryCrashTests(unittest.TestCase):
         self.assertEqual(connect.call_count, 1)
         self.assertTrue(connect.call_args.kwargs["readonly"])
 
+    def test_native_recovery_does_not_allow_application_dml_during_admission(self):
+        self.initialize()
+        args = ("create", "Crash create", SAVED_CATEGORY_ID, self.blank)
+        token = self.store.prepare(*args)
+        self.run_child("before", token=asdict(token), operation="create")
+
+        def invalid_validator(records):
+            records.connection.execute("UPDATE collection SET generation=generation+99")
+
+        with patch(
+            "custom_components.vestahome.library_validation.validate", side_effect=invalid_validator
+        ):
+            with self.assertRaisesRegex(LibraryStorageError, "library_unavailable"):
+                self.store.validate_startup()
+        self.store.validate_startup()
+        self.assertEqual(self.store.generation, 0)
+        self.assertIsNone(self.store.reconcile(token))
+
     def test_hot_journal_foreign_identity_or_old_schema_never_recovers(self):
         self.initialize()
         error = sqlite3.OperationalError("synthetic rollback needed")

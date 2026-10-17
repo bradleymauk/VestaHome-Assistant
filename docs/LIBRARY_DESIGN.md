@@ -182,7 +182,8 @@ explicit transactional initialization and SQLite-backup verification. It has no
 default HA path and refuses active-event-loop calls. Each operation creates/uses/
 closes a same-thread connection. Current candidate policy: rollback DELETE journal,
 synchronous EXTRA, foreign keys on, trusted schema off, 250 ms lock wait, 64-page
-backup steps with a cooperative two-second deadline. New files request owner-only
+backup steps with a cooperative 30-second default copy budget (explicit per-call
+positive override up to 60 seconds). New files request owner-only
 permissions (actual Windows ACL/HA directory permissions remain deployment gates).
 These are provisional measured-test inputs, not admitted production budgets.
 Application ID/schema version/quick-check/collection identity/protected Saved must
