@@ -5,9 +5,11 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 SOURCE = "https://github.com/bradleymauk/VestaHome.git"
 PATHS = frozenset(
     {
@@ -23,6 +25,8 @@ PATHS = frozenset(
         "spec/test-vectors/playground-v1.json",
         "spec/test-vectors/composition-invalid-v1.json",
         "spec/library.md",
+        "spec/graphic-catalog.md",
+        "spec/graphic-catalog-v1.json",
         "spec/library-lifecycle.md",
         "spec/library-naming-v1.json",
         "spec/library-identities-v1.json",
@@ -37,6 +41,7 @@ VALUES = ROOT / "custom_components/vestahome/domain/values.py"
 NATIVE_VALUES = ROOT / "custom_components/vestahome/_native_values.py"
 LIBRARY_NAMES = ROOT / "custom_components/vestahome/domain/_library_names.py"
 UI_LABELS = ROOT / "custom_components/vestahome/frontend/shared-labels.js"
+GRAPHIC_CATALOG = ROOT / "custom_components/vestahome/graphic-catalog-v1.json"
 LABEL_NAMES = {
     "AppText.cs": (
         "Playground",
@@ -149,12 +154,18 @@ def import_or_check(source=None):
     native_values = generated_native_values(contents)
     library_names = generated_library_names(contents)
     ui_labels = generated_ui_labels(contents)
+    catalog = contents["spec/graphic-catalog-v1.json"]
+    # Import only authenticated complete logical data, never executable generators.
+    from custom_components.vestahome.domain.graphic_catalog import parse_catalog
+
+    parse_catalog(catalog.decode("utf-8"))
     if source is None:
         if (
             VALUES.read_bytes() != values
             or NATIVE_VALUES.read_bytes() != native_values
             or LIBRARY_NAMES.read_bytes() != library_names
             or UI_LABELS.read_bytes() != ui_labels
+            or GRAPHIC_CATALOG.read_bytes() != catalog
         ):
             raise ValueError("Generated logical vocabulary drifted.")
     else:
@@ -169,6 +180,7 @@ def import_or_check(source=None):
         NATIVE_VALUES.write_bytes(native_values)
         LIBRARY_NAMES.write_bytes(library_names)
         UI_LABELS.write_bytes(ui_labels)
+        GRAPHIC_CATALOG.write_bytes(catalog)
 
 
 def generated_library_names(contents):

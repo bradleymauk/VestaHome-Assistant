@@ -28,6 +28,14 @@ snapshots solely to extract an explicit plain-string allowlist into frontend
 shared-labels.js. It neither compiles/executes C# nor changes behavioral contracts.
 HA-specific statuses and warnings are not imported. See FRONTEND.md for updates.
 
+The same authenticated committed-blob importer now admits the version-one bundled
+graphics manifest as exact package data. `domain/graphic_catalog.py` validates its
+explicit identities, names, grouping and complete logical boards/variants into
+immutable records. Domain parsing performs no I/O and never runs the C# generator.
+The package copy is byte-checked against its pinned snapshot. It is not yet an
+active combined Library view: original/replacement lifecycle contracts, schema
+admission, transaction overlays, counts/paging and UI integration remain separate.
+
 The approved independent Library domain/transactional storage and desktop flow
 are in [LIBRARY_DESIGN.md](LIBRARY_DESIGN.md). The memory reference and explicitly
 synthetic UI are complemented by a record-level SQLite backend and domain-owned

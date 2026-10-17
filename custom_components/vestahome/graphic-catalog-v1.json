@@ -1,0 +1,1501 @@
+{
+  "schemaVersion": 1,
+  "catalogId": "vestahome-flagship-graphics",
+  "revision": 1,
+  "categories": [
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74a0002",
+      "name": "Color"
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74a0003",
+      "name": "Birthday"
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74a0004",
+      "name": "Sports"
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74a0005",
+      "name": "Music"
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74a0006",
+      "name": "Holidays"
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74a0007",
+      "name": "Weather"
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74a0008",
+      "name": "Food"
+    }
+  ],
+  "assets": [
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b0001",
+      "presetKey": "FullColorSolid",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0002",
+      "name": "Color field",
+      "deviceType": "Flagship",
+      "supportsColor": true,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange"],
+          ["Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange"],
+          ["Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange"],
+          ["Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange"],
+          ["Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange"],
+          ["Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange"]
+        ]
+      },
+      "variants": [
+        {
+          "color": "Red",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red"],
+              ["Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red"],
+              ["Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red"],
+              ["Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red"],
+              ["Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red"],
+              ["Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red"]
+            ]
+          }
+        },
+        {
+          "color": "Orange",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange"],
+              ["Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange"],
+              ["Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange"],
+              ["Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange"],
+              ["Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange"],
+              ["Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange"]
+            ]
+          }
+        },
+        {
+          "color": "Yellow",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow"],
+              ["Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow"],
+              ["Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow"],
+              ["Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow"],
+              ["Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow"],
+              ["Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow"]
+            ]
+          }
+        },
+        {
+          "color": "Green",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green"],
+              ["Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green"],
+              ["Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green"],
+              ["Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green"],
+              ["Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green"],
+              ["Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green"]
+            ]
+          }
+        },
+        {
+          "color": "Blue",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue"],
+              ["Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue"],
+              ["Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue"],
+              ["Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue"],
+              ["Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue"],
+              ["Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue"]
+            ]
+          }
+        },
+        {
+          "color": "Violet",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet"],
+              ["Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet"],
+              ["Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet"],
+              ["Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet"],
+              ["Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet"],
+              ["Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet"]
+            ]
+          }
+        },
+        {
+          "color": "White",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White"],
+              ["White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White"],
+              ["White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White"],
+              ["White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White"],
+              ["White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White"],
+              ["White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White"]
+            ]
+          }
+        },
+        {
+          "color": "Black",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black"],
+              ["Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black"],
+              ["Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black"],
+              ["Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black"],
+              ["Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black"],
+              ["Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black"]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b0002",
+      "presetKey": "BirthdayCandle",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0003",
+      "name": "Candle",
+      "deviceType": "Flagship",
+      "supportsColor": true,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Orange","Orange","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Orange","Orange","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Orange","Orange","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": [
+        {
+          "color": "Red",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Orange","Orange","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Red","Red","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Red","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Red","Red","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Red","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Orange",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Orange","Orange","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Orange","Orange","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Orange","Orange","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Yellow",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Orange","Orange","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Yellow","Yellow","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Yellow","Yellow","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Green",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Orange","Orange","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Green","Green","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Green","Green","Green","Green","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Green","Green","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Green","Green","Green","Green","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Blue",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Orange","Orange","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Blue","Blue","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blue","Blue","Blue","Blue","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Blue","Blue","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blue","Blue","Blue","Blue","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Violet",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Orange","Orange","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Violet","Violet","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Violet","Violet","Violet","Violet","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Violet","Violet","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Violet","Violet","Violet","Violet","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "White",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Orange","Orange","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Black",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Orange","Orange","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Black","Black","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Black","Black","Black","Black","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Black","Black","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Black","Black","Black","Black","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b0003",
+      "presetKey": "BirthdayCake",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0003",
+      "name": "Cake",
+      "deviceType": "Flagship",
+      "supportsColor": true,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Yellow","Blank","Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Blank","Blank","Orange","Blank","Blank","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Orange","White","Orange","Orange","White","Orange","Orange","White","Orange","Orange","White","Orange","Orange","Orange","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": [
+        {
+          "color": "Red",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Yellow","Blank","Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Blank","Blank","Orange","Blank","Blank","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Red","White","Red","Red","White","Red","Red","White","Red","Red","White","Red","Red","Red","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Orange",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Yellow","Blank","Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Blank","Blank","Orange","Blank","Blank","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Orange","White","Orange","Orange","White","Orange","Orange","White","Orange","Orange","White","Orange","Orange","Orange","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Yellow",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Yellow","Blank","Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Blank","Blank","Orange","Blank","Blank","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Yellow","White","Yellow","Yellow","White","Yellow","Yellow","White","Yellow","Yellow","White","Yellow","Yellow","Yellow","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Green",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Yellow","Blank","Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Blank","Blank","Orange","Blank","Blank","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Green","White","Green","Green","White","Green","Green","White","Green","Green","White","Green","Green","Green","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Blue",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Yellow","Blank","Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Blank","Blank","Orange","Blank","Blank","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blue","White","Blue","Blue","White","Blue","Blue","White","Blue","Blue","White","Blue","Blue","Blue","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Violet",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Yellow","Blank","Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Blank","Blank","Orange","Blank","Blank","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Violet","White","Violet","Violet","White","Violet","Violet","White","Violet","Violet","White","Violet","Violet","Violet","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "White",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Yellow","Blank","Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Blank","Blank","Orange","Blank","Blank","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Black",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Yellow","Blank","Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Blank","Blank","Orange","Blank","Blank","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Black","White","Black","Black","White","Black","Black","White","Black","Black","White","Black","Black","Black","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b0004",
+      "presetKey": "BirthdayBalloons",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0003",
+      "name": "Balloons",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Red","Red","Blank","Blank","Blank","Yellow","Yellow","Blank","Blank","Blank","Blue","Blue","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Red","Red","Red","Red","Blank","Yellow","Yellow","Yellow","Yellow","Blank","Blue","Blue","Blue","Blue","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Red","Violet","Blank","Blank","Blank","Yellow","Violet","Blank","Blank","Blank","Blue","Violet","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Violet","Blank","Blank","Blank","Violet","Blank","Blank","Blank","Violet","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Violet","Blank","Violet","Blank","Blank","Blank","Violet","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b0005",
+      "presetKey": "SportsScoreboard",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0004",
+      "name": "Scoreboard",
+      "deviceType": "Flagship",
+      "supportsColor": true,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank"],
+          ["Blank","Orange","Blank","H","O","M","E","Blank","Zero","Zero","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Blank"],
+          ["Blank","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Blank"],
+          ["Blank","Orange","Blank","A","W","A","Y","Blank","Zero","Zero","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Blank"],
+          ["Blank","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Blank"],
+          ["Blank","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank"]
+        ]
+      },
+      "variants": [
+        {
+          "color": "Red",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Blank"],
+              ["Blank","Red","Blank","H","O","M","E","Blank","Zero","Zero","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Red","Blank"],
+              ["Blank","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Red","Blank"],
+              ["Blank","Red","Blank","A","W","A","Y","Blank","Zero","Zero","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Red","Blank"],
+              ["Blank","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Red","Blank"],
+              ["Blank","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Orange",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank"],
+              ["Blank","Orange","Blank","H","O","M","E","Blank","Zero","Zero","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Blank"],
+              ["Blank","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Blank"],
+              ["Blank","Orange","Blank","A","W","A","Y","Blank","Zero","Zero","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Blank"],
+              ["Blank","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Blank"],
+              ["Blank","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Yellow",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Blank"],
+              ["Blank","Yellow","Blank","H","O","M","E","Blank","Zero","Zero","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank"],
+              ["Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank"],
+              ["Blank","Yellow","Blank","A","W","A","Y","Blank","Zero","Zero","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank"],
+              ["Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank"],
+              ["Blank","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Green",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Blank"],
+              ["Blank","Green","Blank","H","O","M","E","Blank","Zero","Zero","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Green","Blank"],
+              ["Blank","Green","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Green","Blank"],
+              ["Blank","Green","Blank","A","W","A","Y","Blank","Zero","Zero","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Green","Blank"],
+              ["Blank","Green","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Green","Blank"],
+              ["Blank","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Blue",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blank"],
+              ["Blank","Blue","Blank","H","O","M","E","Blank","Zero","Zero","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blue","Blank"],
+              ["Blank","Blue","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blue","Blank"],
+              ["Blank","Blue","Blank","A","W","A","Y","Blank","Zero","Zero","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blue","Blank"],
+              ["Blank","Blue","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blue","Blank"],
+              ["Blank","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Violet",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Blank"],
+              ["Blank","Violet","Blank","H","O","M","E","Blank","Zero","Zero","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Violet","Blank"],
+              ["Blank","Violet","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Violet","Blank"],
+              ["Blank","Violet","Blank","A","W","A","Y","Blank","Zero","Zero","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Violet","Blank"],
+              ["Blank","Violet","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Violet","Blank"],
+              ["Blank","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "White",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","Blank"],
+              ["Blank","White","Blank","H","O","M","E","Blank","Zero","Zero","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Blank"],
+              ["Blank","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Blank"],
+              ["Blank","White","Blank","A","W","A","Y","Blank","Zero","Zero","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Blank"],
+              ["Blank","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Blank"],
+              ["Blank","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Black",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Blank"],
+              ["Blank","Black","Blank","H","O","M","E","Blank","Zero","Zero","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Black","Blank"],
+              ["Blank","Black","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Black","Blank"],
+              ["Blank","Black","Blank","A","W","A","Y","Blank","Zero","Zero","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Black","Blank"],
+              ["Blank","Black","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Black","Blank"],
+              ["Blank","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Blank"]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b0006",
+      "presetKey": "SportsPennant",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0004",
+      "name": "Pennant",
+      "deviceType": "Flagship",
+      "supportsColor": true,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","White","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","White","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","White","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","White","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","White","Orange","Orange","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","White","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": [
+        {
+          "color": "Red",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","White","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Red","Red","Red","Red","Red","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Red","Red","Red","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Red","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Orange",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","White","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Orange","Orange","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Yellow",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","White","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Yellow","Yellow","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Green",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","White","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Green","Green","Green","Green","Green","Green","Green","Green","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Green","Green","Green","Green","Green","Green","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Green","Green","Green","Green","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Blue",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","White","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Blue","Blue","Blue","Blue","Blue","Blue","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Blue","Blue","Blue","Blue","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Violet",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","White","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Violet","Violet","Violet","Violet","Violet","Violet","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Violet","Violet","Violet","Violet","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "White",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Black",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","White","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Black","Black","Black","Black","Black","Black","Black","Black","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Black","Black","Black","Black","Black","Black","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","White","Black","Black","Black","Black","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b0007",
+      "presetKey": "SportsFootballField",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0004",
+      "name": "Football field",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Yellow","Blank","Blank","Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Blank","Yellow"],
+          ["Yellow","Blank","Blank","Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Blank","Yellow"],
+          ["Yellow","Yellow","Yellow","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Yellow","Yellow","Yellow"],
+          ["Blank","Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank","Blank"],
+          ["Green","Green","Yellow","Green","Green","White","Green","Green","White","Green","Green","White","Green","Green","White","Green","Green","White","Green","Yellow","Green","Green"],
+          ["Green","Green","Yellow","Green","Green","White","Green","Green","White","Green","Green","White","Green","Green","White","Green","Green","White","Green","Yellow","Green","Green"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b0008",
+      "presetKey": "MusicGuitar",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0005",
+      "name": "Guitar",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Red","Red","Red","Red","Blank","Blank","Blank","Blank","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Blank","White","Blank"],
+          ["Red","Red","Red","White","White","White","White","White","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","White","Yellow","White","Yellow"],
+          ["Red","Red","Red","Red","Red","Red","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Red","Red","Red","Red","Blank","Blank","Blank","Blank","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b0009",
+      "presetKey": "HolidayTree",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0006",
+      "name": "Tree",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Green","Green","Green","Green","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Green","Red","Green","Green","Green","Green","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Green","Green","Green","Green","Green","Red","Green","Green","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Green","Green","Red","Green","Green","Green","Green","Green","Red","Green","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b000a",
+      "presetKey": "HolidayHeart",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0006",
+      "name": "Heart",
+      "deviceType": "Flagship",
+      "supportsColor": true,
+      "defaultColor": "Red",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Red","Red","Blank","Blank","Blank","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Red","Red","Red","Red","Red","Red","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Red","Red","Red","Red","Red","Red","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Red","Red","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": [
+        {
+          "color": "Red",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Red","Red","Blank","Blank","Blank","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Red","Red","Red","Red","Red","Red","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Red","Red","Red","Red","Red","Red","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Red","Red","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Orange",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Orange","Blank","Blank","Blank","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Yellow",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Blank","Blank","Blank","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Yellow","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Green",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Green","Green","Blank","Blank","Blank","Green","Green","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Green","Green","Green","Green","Green","Green","Green","Green","Green","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Green","Green","Green","Green","Green","Green","Green","Green","Green","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Green","Green","Green","Green","Green","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Green","Green","Green","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Green","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Blue",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blue","Blue","Blank","Blank","Blank","Blue","Blue","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blue","Blue","Blue","Blue","Blue","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blue","Blue","Blue","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blue","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Violet",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Violet","Violet","Blank","Blank","Blank","Violet","Violet","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Violet","Violet","Violet","Violet","Violet","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Violet","Violet","Violet","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Violet","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "White",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","Blank","Blank","Blank","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        },
+        {
+          "color": "Black",
+          "message": {
+            "version": 1,
+            "rows": 6,
+            "columns": 22,
+            "bits": [
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Black","Black","Blank","Blank","Blank","Black","Black","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Black","Black","Black","Black","Black","Black","Black","Black","Black","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Black","Black","Black","Black","Black","Black","Black","Black","Black","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Black","Black","Black","Black","Black","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Black","Black","Black","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+              ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Black","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b000b",
+      "presetKey": "HolidayFireworks",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0006",
+      "name": "Fireworks",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Red","Blank","Blue","Blank","Red","Blank","Blank","Blank","Blank","Blank","Blue","Blank","Blank","Blank","Blank","Blank","Red","Blank","Blue","Blank","Red","Blank"],
+          ["Blank","Blue","Red","Blue","Blank","Blank","Blank","Blank","Red","Blue","Blank","Blank","Red","Blank","Blank","Blank","Blank","Blue","Red","Blue","Blank","Blank"],
+          ["Blue","Red","White","Red","Blue","Blue","Blank","Blank","Blank","Blue","Red","Blue","Blank","Blank","Blank","Blue","Blue","Red","White","Red","Blue","Blue"],
+          ["Blank","Blue","Red","Blue","Blank","Blank","Blank","Blue","Blue","Red","White","Red","Blue","Blue","Blank","Blank","Blank","Blue","Red","Blue","Blank","Blank"],
+          ["Red","Blank","Blue","Blank","Red","Blank","Blank","Blank","Blank","Blue","Red","Blue","Blank","Blank","Blank","Blank","Red","Blank","Blue","Blank","Red","Blank"],
+          ["Blank","Blank","Blue","Blank","Blank","Blank","Blank","Blank","Red","Blank","Blue","Blank","Red","Blank","Blank","Blank","Blank","Blank","Blue","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b000c",
+      "presetKey": "HolidayUnitedStatesFlag",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0006",
+      "name": "U.S. flag",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blue","White","Blue","White","Blue","White","Blue","White","Blue","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red"],
+          ["White","Blue","White","Blue","White","Blue","White","Blue","White","White","White","White","White","White","White","White","White","White","White","White","White","White"],
+          ["Blue","White","Blue","White","Blue","White","Blue","White","Blue","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red"],
+          ["White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White"],
+          ["Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red"],
+          ["White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White","White"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b000d",
+      "presetKey": "HolidayTurkey",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0006",
+      "name": "Turkey",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","Blank","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Yellow","Red","Red","Red","Yellow","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Yellow","Yellow","Orange","Orange","Orange","Blank","Blank","Blank","Yellow","Yellow","Orange","Orange","Red","Yellow","Yellow","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Red","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Red","Red","Yellow","Yellow","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Red","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Red","Yellow","Yellow","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Yellow","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b000e",
+      "presetKey": "HolidayPumpkin",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0006",
+      "name": "Pumpkin",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Orange","Orange","Orange","Orange","Green","Orange","Red","Green","Green","Green","Green","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Orange","Orange","Orange","Red","Orange","Green","Orange","Green","Red","Red","Red","Blank","Green","Blank","Blank","Blank","Green","Green","Blank","Blank","Blank"],
+          ["Red","Orange","Orange","Red","Orange","Orange","Orange","Green","Orange","Orange","Red","Red","Red","Blank","Green","Blank","Green","Green","Blank","Green","Blank","Blank"],
+          ["Red","Orange","Orange","Red","Orange","Orange","Orange","Orange","Orange","Orange","Red","Red","Red","Blank","Green","Green","Green","Green","Green","Blank","Blank","Blank"],
+          ["Blank","Red","Orange","Orange","Red","Orange","Orange","Orange","Red","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Green","Blank","Blank","Blank"],
+          ["Blank","Blank","Red","Orange","Red","Orange","Orange","Red","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Green","Green","Blank"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b000f",
+      "presetKey": "HolidayWitchHat",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0006",
+      "name": "Witch hat",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Violet","Violet","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Violet","Violet","Violet","Violet","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Violet","Violet","Violet","Violet","Violet","Violet","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Violet","Violet","Violet","Violet","Yellow","Yellow","Violet","Violet","Violet","Violet","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank","Blank"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b0010",
+      "presetKey": "HolidayBlackCat",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0006",
+      "name": "Black cat",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Violet","Violet","Violet","Violet","Blank","Violet","Violet","Blank","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Yellow","Yellow","Yellow","Violet","Violet","Violet"],
+          ["Violet","Yellow","Violet","Violet","Blank","Blank","Blank","Blank","Violet","Violet","Violet","Violet","Violet","Yellow","Violet","Violet","Violet","Yellow","Yellow","Yellow","Violet","Violet"],
+          ["Violet","Violet","Violet","Violet","Blank","Blank","Blank","Blank","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Yellow","Yellow","Yellow","Violet","Violet","Violet"],
+          ["Violet","Violet","Blank","Violet","Violet","Blank","Blank","Violet","Violet","Violet","Violet","Yellow","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet"],
+          ["Violet","Blank","Violet","Violet","Blank","Blank","Blank","Blank","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet","Violet"],
+          ["Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b0011",
+      "presetKey": "HolidayEaster",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0006",
+      "name": "Easter",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Violet","Violet","Violet","Yellow","Yellow","Yellow","Violet","Violet","Violet","Violet","Violet","Violet","White","White","White","Violet","Violet","Violet","White","White","White","Violet"],
+          ["Violet","Violet","Yellow","Yellow","Yellow","Yellow","Yellow","Violet","Violet","Violet","Violet","White","Red","Violet","White","White","White","White","Violet","Red","White","Violet"],
+          ["Violet","Red","Yellow","Red","Yellow","Red","Yellow","Red","Violet","Violet","White","Red","Violet","Violet","White","White","White","White","Violet","Violet","Red","White"],
+          ["Violet","Yellow","Red","Yellow","Red","Yellow","Red","Yellow","Violet","Violet","Violet","Violet","Violet","White","Blue","White","White","Blue","White","Violet","Violet","Violet"],
+          ["Violet","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Violet","Violet","Violet","White","White","White","White","Red","Red","White","White","White","White","Violet"],
+          ["Violet","Violet","Yellow","Yellow","Yellow","Yellow","Yellow","Violet","Violet","Violet","Violet","Violet","White","White","White","White","White","White","White","White","Violet","Violet"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b0012",
+      "presetKey": "HolidayValentinesDay",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0006",
+      "name": "Valentine’s Day",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Red","Red","Red","Blank","Blank","Blank","Red","Red","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Red","Red","Red","Red","Red","Blank","Red","Red","Red","Red","Red","Blank","Blank","Yellow","Blank","Blank","Blank"],
+          ["Blank","Blank","Yellow","Yellow","Blank","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Blank","Yellow","Blank","Blank","Yellow","Blank"],
+          ["Blank","Yellow","Yellow","Yellow","White","White","Red","Red","Red","Red","Red","Red","White","White","White","White","White","White","White","White","White","Blank"],
+          ["Blank","Blank","Yellow","Yellow","Blank","Blank","Blank","Blank","Red","Red","Red","Red","Red","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Yellow","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Red","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b0013",
+      "presetKey": "WeatherSunny",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0007",
+      "name": "Sunny",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Blank","Blank","Yellow","Yellow","Yellow","Yellow","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Blank","Blank","Yellow","Yellow","Yellow","Yellow","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b0014",
+      "presetKey": "WeatherPartlyCloudy",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0007",
+      "name": "Partly cloudy",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","Blank","Blank","Yellow","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Yellow","Blank","Yellow","Blank","Yellow","Blank","Blank","Blank","Blank","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Yellow","Yellow","Yellow","Blank","Blank","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Yellow","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b0015",
+      "presetKey": "WeatherCloudy",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0007",
+      "name": "Cloudy",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b0016",
+      "presetKey": "WeatherRain",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0007",
+      "name": "Rain",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blue","Blank","Blank","Blank","Blue","Blank","Blank","Blank","Blue","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blue","Blank","Blank","Blank","Blue","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b0017",
+      "presetKey": "WeatherThunderstorm",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0007",
+      "name": "Thunderstorm",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blue","Blank","Blank","Blank","Blank","Yellow","Yellow","Blank","Blank","Blank","Blue","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blue","Blank","Blank","Yellow","Yellow","Blank","Blank","Blank","Blue","Blank","Blank","Blank","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b0018",
+      "presetKey": "WeatherSnow",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0007",
+      "name": "Snow",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","White","Blank","White","Blank","Blank","White","Blank","White","Blank","Blank","White","Blank","White","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","White","Blank","Blank","Blank","Blank","White","Blank","Blank","Blank","Blank","White","Blank","Blank","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b0019",
+      "presetKey": "WeatherWindy",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0007",
+      "name": "Windy",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","Blank","Blank","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blank","Blank","Blank","Blue","Blue","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blue","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blue","Blank","Blue","Blank","Blank","Blue","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blank","Blue","Blue","Blue","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blank","Blank","Blank","Blue","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blue","Blue","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blue","Blue","Blue","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blue","Blue","Blue","Blue","Blue","Blue","Blue","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b001a",
+      "presetKey": "FoodCoffee",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0008",
+      "name": "Coffee",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Blank","Blank","White","Blank","Blank","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Blank","Blank","White","Blank","Blank","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","Blank","White","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b001b",
+      "presetKey": "FoodWine",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0008",
+      "name": "Wine",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Violet","Violet","Violet","Violet","Violet","Violet","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Violet","Violet","Violet","Violet","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b001c",
+      "presetKey": "FoodBeer",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0008",
+      "name": "Beer",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","White","White","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Orange","Yellow","Yellow","Orange","Yellow","Yellow","Yellow","Blank","White","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Orange","Yellow","Yellow","Orange","Yellow","Yellow","Orange","Yellow","Blank","White","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","White","Blank","Blank","Blank","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b001d",
+      "presetKey": "FoodMargarita",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0008",
+      "name": "Margarita",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","White","White","White","White","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Yellow","Yellow","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","Green","Green","Green","Green","Green","Green","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","White","White","White","White","White","White","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": []
+    },
+    {
+      "id": "b34fa6e0-4d76-4fcb-9f82-51dad74b001e",
+      "presetKey": "FoodCheeseburger",
+      "categoryId": "b34fa6e0-4d76-4fcb-9f82-51dad74a0008",
+      "name": "Cheeseburger",
+      "deviceType": "Flagship",
+      "supportsColor": false,
+      "defaultColor": "Orange",
+      "message": {
+        "version": 1,
+        "rows": 6,
+        "columns": 22,
+        "bits": [
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Orange","Orange","White","Orange","Orange","White","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Yellow","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Green","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Red","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Black","Blank","Blank","Blank","Blank","Blank"],
+          ["Blank","Blank","Blank","Blank","Blank","Blank","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Orange","Blank","Blank","Blank","Blank","Blank","Blank"]
+        ]
+      },
+      "variants": []
+    }
+  ]
+}

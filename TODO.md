@@ -5,12 +5,40 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+Shared catalog data admission (2026-10-17): source-local commit f49bcfe freezes
+seven categories, 30 original boards and 48 complete color variants, with a
+passing Windows Release generator/catalog comparison test. HA imports that exact
+committed manifest and specification through the hash-locked importer; all prior
+contract bytes remain unchanged. Added strict immutable domain parsing, packaged
+data integrity and independent motif/invalid-input checks. No runtime catalog,
+SQL/overlay activation or Green installation is implied. Next: shared original/
+replacement/hide/recovery behavior and vectors, then transactional overlays and
+combined Library paging/counts/drag/UI before the real-data pilot. Local-only
+catalog commits are explicitly approved; no repository push or CI is authorized
+for this pass. Existing unrelated Windows changes remain untouched.
+Validation: pinned local lint/format and contract integrity pass; all 240
+foundation and 71 frontend tests pass with no failures or skips. Windows focused
+Release validation passed its one catalog comparison test. This data-only slice
+does not change storage; the preceding regular/concentrated 1k/2.5k/5k evidence
+remains separate, not a new catalog-overlay scale result. No hosted browser or
+live integration validation was run.
+
 Owner requested a static preview upload and continuation of catalog work. Added
 matching Graphics drag interactions to the explicit memory-only review adapter
 so visual testing can cover item/category ordering, cross-category moves,
 Cancel/confirm new-category moves and keyboard alternatives. The shared insertion
 helper is reused; no fake receipt/storage parity is claimed. All static files
-remain the same eleven-file allowlist. Packaging/upload validation in progress.
+remain the same eleven-file allowlist. Local 234 foundation/71 frontend tests pass.
+Built committed source 8977cc3602e8f7886dae7d8de93b7a4d8bcfe138 (archive SHA-256
+a27dbc791b7cecefb6ff67599b311d1d01f281beded78712a36681082b86596e), backed up
+the existing eleven files under artifacts/private-preview/backups/
+before-8977cc3-a576fc72eaf5485c8e8ddbd92ae80b9c, and updated only Green's
+www/vestahome-preview static files. Every deployed/public static-response hash
+matches the package manifest. Review identity: 8977cc3602e8. No HA API/key,
+integration/database install, configuration/restart or physical-board access.
+Source was committed locally for the clean-source packager; no Git push or CI
+inspection/run was performed. Browser interaction remains owner/isolated-check
+evidence to collect, not established by static byte/hash verification.
 
 Owner priority correction (2026-10-17): drag sorting AND bundled graphics are
 required before the first real-data permanent Library UX pilot. They must not be

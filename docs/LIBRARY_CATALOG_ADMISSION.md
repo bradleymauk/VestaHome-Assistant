@@ -27,10 +27,22 @@ AppText owns visible names/case. Existing persisted preset keys must retain thei
 meaning. Do not treat enum ordinal values or mutable labels as portable identity.
 Uncommitted Windows changes are not imported or altered by this inventory.
 
-The current imported library-identities-v1.json admits Saved only. The candidate
-content-sync identity registry is not admitted merely because it lists category
-IDs. No portable catalog manifest, replacement-link contract or complete catalog
-vectors are present in the current admitted subset.
+The imported library-identities-v1.json admits Saved only. The separately reviewed
+graphic-catalog-v1.json now admits explicit original category/asset identities,
+30 default boards and 48 full color variants from source commit
+f49bcfe097efadccf79614d5d94e9f2b54ef0580. All previously imported contract bytes
+are unchanged. This commit exists locally only; it has not been pushed. The
+candidate content-sync registry/schema is not admitted by this subset.
+
+The importer authenticates every committed blob before writing and additionally
+rejects malformed catalog content before any write. It copies the exact manifest
+into the integration package; the pure domain parser produces immutable records
+without filesystem/HA/storage access. Independent checks cover the full inventory,
+Candle's known cells/fixed accents, variant selection, identity/name uniqueness,
+exact types/members, logical payload shape and fail-closed import. This is data
+admission only: no catalog activation, SQL schema, replacement/hide behavior or
+catalog UI is implemented by this slice. Replacement behavior/vectors remain the
+next shared-specification gate before persistent runtime adoption.
 
 ## Ordered implementation
 
