@@ -83,6 +83,17 @@ graphic/name only; descriptions remain in the open options, matching WPF.
 
 ## Virtual Playground
 
+The private `library-client.js` adapter is now implemented/tested but is not yet
+mounted in the workspace. It uses only the independent authenticated Library
+command. One bounded local request is admitted with no queue. Save arguments are
+cloned/frozen before prepare; revisions/generations/token counters remain decimal
+strings. No operation or payload is saved to browser storage or logged. Modal
+closure must not discard unresolved tokens: explicit reconciliation checks the
+original receipt, and only a pending receipt permits an explicit retry of the
+same descriptor/token. Unknown/expired/foreign-token outcomes never create a new
+save. Connection replacement fences old replies without forgetting uncertain
+execution. This is controller evidence, not a permanent Save/Library UI claim.
+
 The owner approved board-free onboarding as Playground, matching WPF's virtual
 board concept. Setup offers Playground or a verified physical Flagship connection.
 Playground has no address/key fields, provider call, connection entity or polling.

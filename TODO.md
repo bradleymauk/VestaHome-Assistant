@@ -21,6 +21,16 @@ schema/import change, live HA/key/board/config access, install, restart or hoste
 demo replacement. Added disposable SQL/worker and actual HA dispatch tests for
 normal lifecycles, duplicate/stale inputs, unknown commit replies, cancellation,
 disconnect/revocation/replacement, safe errors and failed-admission Retry.
+Local gates pass 228 foundation, 47 frontend and all required storage sizes.
+Initial source ceaf41a passed all four Windows/Linux jobs; isolated HA passed 221
+cases and found three tests waiting only for foreground idle while WebSocket
+responders are background tasks. The corrected tests explicitly await both
+worker and lease completion before checking replies/restoring ownership; no
+production timeout or gate changed. Added a pure frontend Library client with
+immutable request capture, one local admission, full-precision receipt counters,
+bounded response validation, reconnect fencing and explicit original-token
+reconciliation/retry. Unknown or expired outcomes block new mutations rather
+than allocating a replacement token. It is not mounted in the workspace yet.
 Next: exact-source CI, then permanent frontend/controller wiring using this
 command; deployment still needs separate authorization. AI/search/mobile/
 distribution remain deferred. Visual review can happen independently.

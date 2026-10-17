@@ -219,6 +219,14 @@ async def test_inflight_commit_is_owned_but_private_reply_is_fenced(hass, librar
                 hass.data[DATA_KEY] = object()
         finally:
             release.set()
+            # HA excludes WebSocket background responders from its default idle
+            # wait. Wait for both owners, not merely unrelated foreground tasks.
+            async with asyncio.timeout(3):
+                while (
+                    library.service._worker is not None
+                    or "vestahome_library_request" in client.subscriptions
+                ):
+                    await asyncio.sleep(0.001)
             await hass.async_block_till_done()
             hass.data[DATA_KEY] = library
     if change == "disconnect":
