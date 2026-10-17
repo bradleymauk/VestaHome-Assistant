@@ -36,6 +36,162 @@ async def seed(hass, name):
     return await service.async_execute(reserved, *args)
 
 
+async def change(hass, *args, **kwargs):
+    service = hass.data[DATA_KEY].service
+    reserved = await service.async_prepare(*args, **kwargs)
+    return await service.async_execute(reserved, *args, **kwargs)
+
+
+async def select_category(library, name):
+    await expect(library.locator("[data-category]")).to_be_enabled()
+    await library.locator("[data-category]").select_option(label=name)
+    await expect(library.locator('[data-view="saved"]')).to_be_enabled()
+
+
+async def test_category_rename_protection_empty_removal_and_keep_items(
+    installation, browser_page, hass
+):
+    workspace = await open_workspace(installation, browser_page)
+    category = await change(hass, "add_category", "Birthday")
+    item = await seed(hass, "Candle")
+    await change(hass, "move", item.references[0][0], 1, category.references[0][0])
+    library = await library_dialog(workspace)
+    await select_category(library, "Saved")
+    for action in ("rename", "remove", "up", "down"):
+        await expect(library.locator(f"[data-category-{action}]")).to_be_disabled()
+    await select_category(library, "Birthday")
+    await library.locator("[data-category-rename]").click()
+    rename = workspace.get_by_role("dialog", name="Rename category", exact=True)
+    await expect(rename.locator("[data-library-name]")).to_be_focused()
+    await rename.locator("[data-library-name]").fill("   ")
+    await expect(rename.locator("[data-submit]")).to_be_disabled()
+    await rename.locator("[data-library-name]").fill(" saved ")
+    await rename.locator("[data-submit]").click()
+    await expect(rename.locator("[data-error]")).to_have_text("That category already exists.")
+    await rename.locator("[data-library-name]").fill("  Celebrations  ")
+    await rename.locator("[data-submit]").click()
+    await expect(rename).not_to_be_visible()
+    await select_category(library, "Celebrations")
+    await library.locator("[data-category-remove]").click()
+    remove = workspace.get_by_role("dialog", name="Remove category", exact=True)
+    await expect(remove.locator("[data-close]")).to_be_focused()
+    await remove.press("Escape")
+    await expect(remove).not_to_be_visible()
+    await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
+    await library.locator("[data-category-remove]").click()
+    await remove.locator("[data-keep-category]").click()
+    await expect(remove).not_to_be_visible()
+    await select_category(library, "Saved")
+    await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
+    await library.locator("[data-category-name]").fill("Empty")
+    await library.locator("[data-add-category]").click()
+    await select_category(library, "Empty")
+    await library.locator("[data-category-remove]").click()
+    await expect(library.locator("[data-category] option", has_text="Empty")).to_have_count(0)
+    await expect(remove).not_to_be_visible()
+
+
+async def test_category_stale_confirmation_archive_and_identity_safe_restore(
+    installation, browser_page, hass
+):
+    workspace = await open_workspace(installation, browser_page)
+    category = await change(hass, "add_category", "Birthday")
+    item = await seed(hass, "Candle")
+    await change(hass, "move", item.references[0][0], 1, category.references[0][0])
+    library = await library_dialog(workspace)
+    await select_category(library, "Birthday")
+    await library.locator("[data-category-remove]").click()
+    remove = workspace.get_by_role("dialog", name="Remove category", exact=True)
+    await expect(remove.locator("[data-submit]")).to_be_enabled()
+    await seed(hass, "Concurrent")
+    await remove.locator("[data-submit]").click()
+    await expect(remove.locator("[data-error]")).to_contain_text("The Library changed")
+    await remove.locator("[data-close]").click()
+    await library.locator("[data-category-remove]").click()
+    await remove.locator("[data-submit]").click()
+    await expect(remove).not_to_be_visible()
+    await change(hass, "add_category", "Birthday")
+    await library.locator('[data-view="deleted"]').click()
+    await library.get_by_role("button", name="Candle", exact=True).click()
+    await expect(library.locator("[data-restore]")).to_be_enabled()
+    await library.locator("[data-restore]").click()
+    await expect(library.locator("[data-status]")).to_have_text("Restored: Candle")
+    await library.locator('[data-view="saved"]').click()
+    await library.locator("[data-category-first]").click()
+    await select_category(library, "Birthday (restored 1)")
+    await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
+    await select_category(library, "Birthday")
+    await expect(library.locator("[data-items] button")).to_have_count(0)
+
+
+async def test_complete_item_order_crosses_pages_and_category_order_survives_reload(
+    installation, browser_page, hass
+):
+    workspace = await open_workspace(installation, browser_page)
+    page, _ = browser_page
+    for name in ("First", "Second"):
+        await change(hass, "add_category", name)
+    for index in range(66):
+        await seed(hass, f"Item {index:02}")
+    library = await library_dialog(workspace)
+    await select_category(library, "Second")
+    await library.locator("[data-category-up]").click()
+    await expect(library.locator("[data-status]")).to_contain_text("Order saved")
+    assert await library.locator("[data-category] option").all_text_contents() == [
+        "All categories",
+        "Second",
+        "First",
+        "Saved",
+    ]
+    await select_category(library, "Saved")
+    await library.get_by_role("button", name="Item 34", exact=True).click()
+    await expect(library.locator("[data-item-down]")).to_be_enabled()
+    await library.locator("[data-item-down]").click()
+    await expect(library.locator("[data-status]")).to_contain_text("Order saved")
+    await expect(library.locator("[data-items] button").last).to_have_text("Item 33")
+    await library.locator("[data-next]").click()
+    await expect(library.locator("[data-items] button").first).to_have_text("Item 34")
+    await page.reload()
+    await expect(workspace.locator("[data-library]")).to_be_enabled()
+    library = await library_dialog(workspace)
+    await select_category(library, "Saved")
+    await library.locator("[data-next]").click()
+    await expect(library.locator("[data-items] button").first).to_have_text("Item 34")
+
+
+async def test_category_unknown_commit_reconciles_original_without_second_removal(
+    installation, browser_page, hass
+):
+    workspace = await open_workspace(installation, browser_page)
+    category = await change(hass, "add_category", "Birthday")
+    item = await seed(hass, "Candle")
+    await change(hass, "move", item.references[0][0], 1, category.references[0][0])
+    library = await library_dialog(workspace)
+    await select_category(library, "Birthday")
+    await library.locator("[data-category-remove]").click()
+    remove = workspace.get_by_role("dialog", name="Remove category", exact=True)
+    repository = hass.data[DATA_KEY].service._repository
+    original, calls = repository.execute, []
+
+    def lose_reply(*args, **kwargs):
+        calls.append(1)
+        original(*args, **kwargs)
+        raise RuntimeError("synthetic lost reply")
+
+    with patch.object(repository, "execute", new=lose_reply):
+        await remove.locator("[data-keep-category]").click()
+        await expect(remove.locator("[data-error]")).to_contain_text("not confirmed")
+    await expect(remove.locator("[data-submit]")).to_be_disabled()
+    await expect(remove.locator("[data-keep-category]")).to_be_disabled()
+    await remove.locator("[data-retry-library]").click()
+    await expect(remove.locator("[data-status]")).to_contain_text("storage admitted")
+    await remove.locator("[data-reconcile]").click()
+    await expect(remove).not_to_be_visible()
+    await select_category(library, "Saved")
+    await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
+    assert calls == [1]
+
+
 async def test_permanent_save_collision_move_overwrite_reload_and_undoable_load(
     installation, browser_page, hass
 ):

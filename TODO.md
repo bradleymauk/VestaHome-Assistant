@@ -5,6 +5,26 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 category management and keyboard ordering pass (2026-10-17):
+added revision-checked category rename, protected Saved-last pickers, empty-only
+removal without confirmation and explicit Cancel/Keep items/Delete items for a
+nonempty category. Captured generation/revision fences the whole removal; stale
+confirmation requires reopening. Group archive remains durable Deleted, not five
+single-board undo entries. Original-receipt reconciliation refreshes categories
+and closes the nested modal only after confirmed commit. Keyboard-accessible
+category/item Up/Down gathers a coherent metadata-only complete permutation in
+bounded pages, never sorts only the visible page, and preserves the existing
+5000-identity request budget without a content cap. Added pure budget/race/order
+tests and isolated real-browser category/recovery/order/lost-reply scenarios.
+No schema, imported contract, dependency, live HA, stored-key, board, hosted-demo
+or installation/configuration changes. Local gates pass 228 foundation and 54
+frontend tests, lint/format and every regular/concentrated 1k/2.5k/5k storage
+workload. Exact-source isolated HA/browser evidence is pending the hosted run.
+Remaining offline presentation priority: bounded carousel/thumbnails, then virtual
+Current animation/lifecycle parity. Drag sorting and bundled catalog admission
+remain separate; Green integration/backup/restart and expanded static deployment
+still require separate authorization.
+
 HA-003 permanent user-only Save/Library UI pass (verified 2026-10-17):
 mounted the authenticated client independently of board selection/health. Added
 complete-draft Save, cross-category collision preview/explicit overwrite, paged

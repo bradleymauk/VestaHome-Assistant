@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
+import {LibraryPanel,libraryOrder,moveLibraryIdentity} from '../custom_components/vestahome/frontend/library-panel.js';
 
 function panel() {
   const value=Object.create(LibraryPanel.prototype);
@@ -15,6 +15,43 @@ test('Permanent Library retains only five undo references and deduplicates recei
   value.recordResult('delete',{references:[{id:'5',revision:'2'}]});
   assert.equal(value.undo.length,5);
   assert.deepEqual(Object.keys(value.undo[0]),['id','revision']);
+});
+
+test('Ordering gathers metadata pages with one generation, scope and hard request budget',async()=>{
+  let calls=0,validations=0;const cursor={opaque:'cursor'};
+  const client={page:async(operation,options)=>{assert.equal(operation,'page_items');assert.equal(options.category_id,'category');assert.equal(options.trashed,false);assert.equal(options.limit,64);calls++;assert.equal(options.cursor,calls===1?null:cursor);return {generation:'9007199254740993',entries:[{id:String(calls),revision:'2'}],next_cursor:calls===1?cursor:null};}};
+  const snapshot=await libraryOrder(client,'page_items',{category_id:'category',trashed:false},()=>validations++);
+  assert.equal(snapshot.generation,'9007199254740993');assert.equal(validations,2);assert.deepEqual(snapshot.entries.map(entry=>entry.id),['1','2']);
+});
+
+test('Ordering rejects stale, repeated, interrupted or oversized metadata without returning a partial order',async()=>{
+  for(const mode of ['stale','repeat','oversize','empty']){
+    let calls=0,total=0;
+    const client={page:async()=>{calls++;const size=mode==='oversize'?64:mode==='empty'?0:1;return {generation:mode==='stale'?String(calls):'1',entries:Array.from({length:size},()=>({id:mode==='repeat'?'same':String(total++),revision:'1'})),next_cursor:{page:calls}};}};
+    await assert.rejects(libraryOrder(client,'page_categories',{},()=>{}),{code:mode==='stale'?'stale_page':mode==='repeat'?'invalid_order':'operation_too_large'});
+    assert.ok(calls<=79);
+  }
+  await assert.rejects(libraryOrder({page:async()=>({generation:'1',entries:[],next_cursor:null})},'page_categories',{},()=>{throw new Error('detached');}),/detached/);
+});
+
+test('Ordering admits exactly 5000 identities and preserves Saved last without mutating metadata',async()=>{
+  let offset=0;const snapshot=await libraryOrder({page:async()=>{const count=Math.min(64,5000-offset),entries=Array.from({length:count},()=>({id:String(offset++),revision:'1'}));return {generation:'9',entries,next_cursor:offset===5000?null:{position:offset}};}},'page_categories',{},()=>{});
+  assert.equal(snapshot.entries.length,5000);
+  const entries=[{id:'a'},{id:'b'},{id:'saved'}];assert.deepEqual(moveLibraryIdentity(entries,'b',-1,'saved'),['b','a','saved']);
+  assert.deepEqual(entries.map(entry=>entry.id),['a','b','saved']);
+  for(const [id,direction] of [['a',-1],['b',1],['saved',-1]])assert.equal(moveLibraryIdentity(entries,id,direction,'saved'),null);
+  assert.throws(()=>moveLibraryIdentity(entries,'missing',1,'saved'),{code:'stale_generation'});
+  assert.throws(()=>moveLibraryIdentity(entries,'a',0,'saved'),{code:'invalid_order'});
+});
+
+test('Reconciled category mutations refresh categories and close nested confirmation exactly once',async()=>{
+  for(const command of ['rename_category','delete_category']){
+    const value=panel(),events=[],status={textContent:''};const dialog={querySelector:()=>status,close:()=>events.push('close')};
+    value.categoryEdit=command==='rename_category'?dialog:{};value.categoryDelete=command==='delete_category'?dialog:{};
+    value.client.pending.descriptor.command=command;value.refreshCategory=async valid=>{valid();events.push('refresh');};
+    await value.confirmRecovered(dialog,{references:[]},()=>events.push('valid'));
+    assert.deepEqual(events,['valid','refresh','close']);assert.equal(value.undo.length,0);
+  }
 });
 
 test('Reconciled deletion cannot recreate an undo stack from a closed or previous Library session',()=>{

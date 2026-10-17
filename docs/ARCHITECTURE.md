@@ -111,7 +111,10 @@ purged-item markers. The memory model is synchronous with no concurrent admissio
 HA event-loop I/O, durable transaction or receipt guarantee. Its complete tuple
 views and collection scans are reference-test conveniences, not production paging
 or performance evidence. The browser demo remains a separate smaller fake adapter;
-these new category commands are not installed UI actions or a live demo update.
+the permanent panel now exposes category rename/removal and complete-ID keyboard
+ordering through the existing authenticated receipt boundary. It gathers bounded
+metadata pages, not board payloads, for exact permutations. This is not a live
+installation or hosted synthetic-demo update; FRONTEND.md owns the UI details.
 
 HA-003's proposed dashboard/workspace layouts and review-before-frontend gate
 are owned by INTERFACE_DESIGN.md. Its mockup source is design evidence only,

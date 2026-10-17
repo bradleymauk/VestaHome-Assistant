@@ -133,8 +133,27 @@ a separate Cancel-first confirmation and retains the backend's minimal marker.
 Modal close clears transient selection, messages, input drafts and previews;
 connection changes cannot return focus or private content into an obsolete panel.
 
-Bundled catalog/carousel, category rename/removal/order UI, drag sorting and richer
-thumbnails remain follow-ups; their presence in backend commands is not UI parity.
+Category Rename captures the selected identity/revision and preserves references.
+Saved cannot be renamed, removed or moved; pickers keep it last. Empty category
+removal uses the backend's generation-fenced empty-only command without another
+confirmation. Nonempty removal captures revision/generation and offers Cancel
+first, Keep items (move active boards to Saved), or Delete items (archive them).
+Already-Deleted content is unchanged; group archive is not five single-item undos.
+Stale confirmations change nothing and must be reopened. Recovery uses the same
+original receipt and refreshes categories before closing the nested modal.
+
+Category and selected-item Up/Down buttons are keyboard accessible. Item ordering
+requires an active category, not All/Deleted. Each action gathers only metadata
+in coherent 64-summary pages and submits one exact identity permutation with its
+captured generation; Saved remains last. The bounded scratch list contains at
+most 5000 identities (the existing mutation request budget), never board payloads.
+Oversized, stale, duplicate or interrupted scans never submit a partial order;
+this is not a Library capacity cap. Item selection revisions are checked before
+reordering. No-op edge movement performs no mutation. Normal lists still retain
+only their current 32-summary page. Drag sorting remains separate.
+
+Bundled catalog/carousel, drag sorting and richer thumbnails remain follow-ups;
+these controls do not claim complete Windows parity.
 No Library invalidation stream or automatic background refresh is added: stale
 pages/revisions require explicit Refresh/First. No search/mobile/sync/scheduling
 execution/History/AI feature is added. Isolated browser tests cover persistence
