@@ -18,8 +18,12 @@ same-token concurrency, rollback/pending, all command outcomes, eviction/expiry,
 reopen/backup, malformed requests/cursors and equal-rank ties. The new event-loop
 guard test uses a fake running-loop indicator because a real Windows loop opens
 an internal socket forbidden by the unchanged offline gate. Local pinned gates
-pass 168 foundation and 39 frontend tests, no failures/skips. Hosted verification
-pending this implementation commit. No HA, keys, board or preview deployment.
+pass 168 foundation and 39 frontend tests, no failures/skips. Implementation
+bc56fba passed all five jobs in
+[hosted run 38996196064](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38996196064):
+168 foundation/39 frontend cases on each Windows/Linux lane, 195 isolated HA,
+7 HTTP and 54 Chromium/Firefox cases, no failed/skipped required tests.
+No live HA, keys, board or preview deployment.
 Next: semantic startup validation and async admission/cancellation/drain, then
 scale/crash/resource measurements before authenticated command/UI wiring.
 
