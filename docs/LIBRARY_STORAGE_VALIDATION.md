@@ -56,6 +56,11 @@ historical one-time evidence, not requirements or additional recurring jobs.
 
 ## Current Windows sample, 2026-10-17
 
+Source 3524317 passed every job in
+[run 39063393647](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/39063393647):
+all three current sizes and 205 foundation/39 frontend cases on each Windows/Linux
+lane, plus 197 isolated HA, 7 HTTP and 54 Chromium/Firefox cases, none failed/skipped.
+
 CPython 3.14.8, SQLite 3.50.4; one desktop run, not a hardware-independent SLA.
 Peak allocations below are traced Python only, not native/whole-process memory.
 
@@ -96,6 +101,11 @@ original sizes stayed required. The owner subsequently reduced the recurring
 ceiling to 5k; memory, integrity, deadline and no-skip gates are unchanged. The
 table preserves the earlier successful local sample; fresh CI output measures
 the current 1k/2.5k/5k policy on each platform.
+
+The corrected larger historical source 0332163 also passed all five jobs in
+[run 39062814030](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/39062814030)
+before the owner reduced the recurring workload ceiling. Larger workloads are
+not required by the current CI policy.
 
 ## Abrupt-exit recovery evidence
 

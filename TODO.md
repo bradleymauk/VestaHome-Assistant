@@ -13,7 +13,10 @@ measurements below remain evidence, not current test requirements. Integrity,
 memory, deadline, crash/recovery and no-skip gates remain unchanged. All three
 local sizes passed; the 5k sample used 21.56 MiB with 1.22s normal startup and
 93 KiB peak traced Python allocation (not native/RSS). Full local gates pass
-205 foundation/39 frontend tests; hosted verification of this policy is pending.
+205 foundation/39 frontend tests. Source 3524317 passed all five jobs in
+[hosted run 39063393647](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/39063393647):
+all 1k/2.5k/5k sizes and 205 foundation/39 frontend cases on each Windows/Linux
+lane, 197 isolated HA, 7 HTTP and 54 Chromium/Firefox cases, no required failures/skips.
 No live HA, keys, board or Green
 changes. Next remains bounded ordering beyond 512 IDs and remaining storage fault
 checks, then authenticated HA commands/UI, followed by separately approved Green
@@ -36,7 +39,7 @@ the prototype two-second copy budget in run 39062210832. The runtime default is
 now a bounded 30 seconds, with explicit positive overrides up to 60; original
 short-budget/default expiry and invalid-budget tests preserve incomplete/backup
 retention behavior. No workload, memory, warning, integrity or no-skip gate was
-removed. Both storage lanes passed the correction in run 39062814030; current
+removed. Source 0332163 passed all five jobs in run 39062814030; current
 workloads/verification are owned by the newer checkpoint above. No live HA, keys, board
 or preview deployment. Next: resolve bounded ordering beyond 512 IDs before
 activating large-category ordering; then authenticated HA ownership/commands/UI.
