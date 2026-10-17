@@ -105,7 +105,7 @@ async def test_stop_timeout_retains_owner_and_later_worker_completion_closes(has
     owner = await async_setup_library(hass)
     entered, release = threading.Event(), threading.Event()
 
-    def held():
+    def held(**_kwargs):
         entered.set()
         if not release.wait(5):
             raise RuntimeError("synthetic release timeout")
