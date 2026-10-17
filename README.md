@@ -78,6 +78,12 @@ synthetic logical messages only. Generated contract/value files must not be edit
 by hand. `python -B tools/import_contracts.py --check` is the smaller drift check;
 direct unittest discovery alone does not establish the full gate.
 
+Library/storage changes additionally require the network-free synthetic scale gate:
+`python -B -W error tools/validate_library_storage.py`. It uses owned temporary
+1k/10k/50k stores, not HA or board access, and runs in both foundation CI lanes.
+See [storage validation](docs/LIBRARY_STORAGE_VALIDATION.md) for measurements,
+abrupt-process recovery evidence, limits and remaining admission work.
+
 ## Contract delivery
 
 `contracts.lock.json` pins the authoritative VestaHome Git commit and SHA-256 of

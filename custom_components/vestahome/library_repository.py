@@ -1,7 +1,7 @@
 """Synchronous record-level SQLite candidate; no installed HA command or UI.
 
 Reserved operation tokens reconcile lost replies without repeating committed work.
-Async admission/drain and startup/scale gates still precede runtime wiring.
+The async owner remains unwired; no production path or HA command is installed.
 """
 
 import sqlite3
@@ -23,10 +23,10 @@ class SqliteLibrary:
         self.database = LibraryDatabase(path)
         self.new_id, self.now = new_id, now
 
-    def _transaction(self, operation, *, write):
+    def _transaction(self, operation, *, write, startup=False, recover=False):
         _off_loop()
         try:
-            with closing(self.database._connect(readonly=not write)) as connection:
+            with closing(self.database._connect(readonly=not (write or recover))) as connection:
                 connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 try:
                     metadata = self.database._metadata(connection, integrity=False)
@@ -45,7 +45,19 @@ class SqliteLibrary:
                     if connection.in_transaction:
                         connection.execute("ROLLBACK")
                     raise
-        except sqlite3.Error, OSError:
+        except sqlite3.Error as error:
+            if (
+                startup
+                and not recover
+                and getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_READONLY_ROLLBACK
+            ):
+                # The failed read-only connection is already closed. Let SQLite
+                # acquire its recovery locks and restore the hot journal using
+                # mode=rw (never create). No application DML, reset or migration.
+                self.database.admit_journal_recovery()
+                return self._transaction(operation, write=False, startup=True, recover=True)
+            raise LibraryStorageError("library_unavailable") from None
+        except OSError:
             raise LibraryStorageError("library_unavailable") from None
 
     def _before_commit(self, _connection):
@@ -61,10 +73,10 @@ class SqliteLibrary:
         )
 
     def validate_startup(self):
-        """Read-only semantic admission; never repair, migrate or initialize a store."""
+        """Semantic admission; only SQLite's hot-journal rollback may write pages."""
         from .library_validation import validate
 
-        return self._transaction(validate, write=False)
+        return self._transaction(validate, write=False, startup=True)
 
     def prepare(self, command, *args, **kwargs):
         """Reserve a bounded retry token before submitting an explicit new action."""

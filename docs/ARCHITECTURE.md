@@ -56,8 +56,14 @@ waiting queue. Caller cancellation never releases its gate; close stops admissio
 and drains without cancelling SQL. Timeouts remain incomplete until the worker
 finishes. Safe immutable outcome envelopes prevent detached exceptions from being
 logged by shield callbacks. No module registers itself with HA. Measured resource/
-crash gates and actual host lifecycle wiring remain before production command/UI
-use. Generic storage failure is not proof of rollback after an unknown commit;
+crash evidence is exercised by the synthetic scale gate and abrupt-exit tests;
+see [storage validation](LIBRARY_STORAGE_VALIDATION.md). Startup first uses read-only
+admission. Only SQLITE_READONLY_ROLLBACK, after a private file-header/application-
+ID/schema guard, permits one existing-file mode=rw native SQLite recovery attempt.
+SQLite owns journal locks/rollback; no application DML, reset, migration or manual
+journal deletion is used. Other read-only/corruption failures remain closed.
+Actual host lifecycle/command/UI wiring and large-category ordering admission
+remain separate. Generic storage failure is not proof of rollback;
 reconcile the original token and never silently replace an expired token.
 
 `domain/library_names.py` consumes generated frozen ordinal/trim/UTF-16 rules

@@ -133,6 +133,28 @@ class LibraryDatabase:
         except sqlite3.Error, OSError:
             raise LibraryStorageError("library_unavailable") from None
 
+    def admit_journal_recovery(self):
+        """Guard native rollback with the existing private file's format/identity.
+
+        Called only after SQLITE_READONLY_ROLLBACK, never a general read-only
+        failure. SQLite owns journal interpretation/locking; no journal is edited.
+        Header reads cannot establish semantic integrity; full admission follows.
+        """
+        _off_loop()
+        try:
+            with self._path.open("rb") as source:
+                header = source.read(100)
+        except OSError:
+            raise LibraryStorageError("library_unavailable") from None
+        if (
+            len(header) != 100
+            or header[:16] != b"SQLite format 3\x00"
+            or int.from_bytes(header[68:72], "big") != APPLICATION_ID
+        ):
+            raise LibraryStorageError("invalid_library_store")
+        if int.from_bytes(header[60:64], "big") != SCHEMA_VERSION:
+            raise LibraryStorageError("unsupported_library_schema")
+
     def create(self, *, new_id=uuid4):
         """Create only at an explicitly missing path; never replace existing bytes.
 

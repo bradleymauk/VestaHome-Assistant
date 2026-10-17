@@ -271,13 +271,21 @@ reasoning follows primary SQLite documentation:
 The startup/lifecycle candidate adds the following admission rules, without
 installing a store, choosing a first-use/reset flow or creating an HA command:
 
-- Startup opens only an existing store, read-only, in one coherent transaction.
+- Startup first opens only an existing store, read-only, in one coherent transaction.
   Validate the exact private tables/indexes (allow SQLite-owned planner statistics),
   quick-check/foreign keys, normalized name keys, complete logical messages/UTC
   metadata, category order/lifecycle references, identity separation, rank counters
   and the complete retained receipt window/results. Referenced receipt revisions
   may be older than current/purged records, never ahead. No mutation, migration,
-  fallback, deletion or repair is performed on failure.
+  fallback, deletion or application-level repair is performed on failure. Abrupt-
+  process tests exposed the need for native hot-journal recovery: only SQLite's
+  specific SQLITE_READONLY_ROLLBACK error permits one mode=rw existing-file retry,
+  after checking the fixed SQLite header, private application ID and current schema.
+  SQLite acquires its own locks and rolls back the journal before semantic checks;
+  application content/schema DML is still forbidden. Foreign/old-schema headers,
+  arbitrary read-only errors and failed recovery never trigger a broader retry,
+  migration, fresh store or manual journal deletion. See measured acceptance and
+  remaining gates in [storage validation](LIBRARY_STORAGE_VALIDATION.md).
 - Stream identities in batches of 64 and decode one board at a time; reject
   oversized metadata in SQL before Python materialization. No collection-sized
   board snapshot or identity set. A cooperative 30-second worker validation budget

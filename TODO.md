@@ -5,6 +5,24 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 Library scale/crash pass (2026-10-17): added the required network-free
+1k/10k/50k temporary-store gate to both Windows/Linux foundation lanes. Measures
+normal/traced startup, bounded first/continuation/deep pages, exact complete
+active/Deleted traversal, filled receipt history, real receipted mutations and
+coherent backup/reopen. Local 50k sample: 217.5 MiB file, startup 11.88s, first/deep
+pages 13.1/10.9ms, peak traced Python startup allocation 106.9 KiB (not native/RSS).
+Nine abrupt-child/recovery-guard tests plus three probe/policy cases bring the
+local foundation count to 202; all pass, as do 39 frontend cases and all three
+scale sizes. Real hot-journal tests exposed read-only admission's recovery gap;
+only SQLITE_READONLY_ROLLBACK plus valid existing private header/schema can now
+request one native SQLite rollback, never reset/migrate or manually alter journals.
+See LIBRARY_STORAGE_VALIDATION.md for reproducible commands, bounds and exclusions.
+Hosted verification pending the implementation commit. No live HA, keys, board
+or preview deployment. Next: resolve bounded ordering beyond 512 IDs before
+activating large-category ordering; then authenticated HA ownership/commands/UI.
+Green hardware/backup/restore validation remains separately authorized. Process
+crashes are not proof of power-loss, disk-full or damaged-media recovery.
+
 HA-003 startup and async Library ownership pass (verified 2026-10-17): added read-only
 semantic admission for the private schema/records/receipt window using bounded
 identity batches, one board decoder and a cooperative deadline. Corrupt/missing/
