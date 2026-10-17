@@ -43,6 +43,22 @@ Reload the browser after updating frontend source; no HACS publication is implie
 
 ## Direct board typing
 
+The desktop command bar uses a semantic three-section CSS Grid with shared label,
+body and action tracks via row subgrids: Alignment, Transitions and Publish.
+Transitions has its own nested picker/tuning grid. Narrow desktop layouts stack
+explicit sections rather than depending on bottom-aligned flex children. Whole-
+board alignment semantics and direct Send admission are unchanged.
+
+The synthetic review alone imports schedule-review.js for a temporary scheduling
+UX: Now/Schedule, captured board/transition preview, explicit target, future local
+date/time, Once/Daily/Weekly recurrence, visible demo scheduler zone, and editable/
+deletable memory-only drafts. No timers, background tasks, storage, HA commands,
+retry or scheduled send exist. A draft acknowledgement says only that the demo
+retained it in memory; reload clears it. DST/quiet-hours/durable execution remain
+unimplemented and are stated in the dialog. The installed workspace's Schedule
+action remains disabled, with an explanation, until an admitted backend exists.
+This UI request does not resume schedule sync, failover or live execution.
+
 The synthetic review alone imports library-review.js for temporary Save/Library
 dialogs. Installed index.js does not import or mount it. These prototype actions
 create no browser/HA durable storage, issue no Library/device API calls and retain

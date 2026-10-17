@@ -77,6 +77,16 @@ Windows styling. Classic/default omission, semantic step size/delay and a local
 Stop-capable transition preview are now approved desktop scope. HA-owned scheduling
 remains separate work. Mobile control remains deferred.
 
+Owner requested a Grid-based command-bar alignment correction and scheduling UX
+on 2026-10-16. This resumes the desktop scheduling presentation prototype only,
+not schedule persistence/execution or Windows/HA synchronization. Reuse semantic
+Alignment/Transitions/Publish sections with shared Grid rows and nested controls,
+HA colors and Now/Schedule actions. The schedule review must capture an immutable
+complete board/transition, show target/date/time/recurrence/time-zone context,
+preserve captures during edits, and make Cancel/Escape and temporary status clear.
+The demo must never imply an executing schedule or hide missing DST/quiet-hours
+validation. Installed scheduling stays unavailable until its own backend gates.
+
 Owner removed the auxiliary editor row: no Row/Column selectors, Type in selected
 cell, Copy Preview or Undo/Redo buttons, and no visible position text. Board click
 and keyboard navigation/editing remain; Home/End select board endpoints. Preserve

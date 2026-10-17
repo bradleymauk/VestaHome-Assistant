@@ -15,7 +15,14 @@ sys.path.insert(0, str(ROOT))
 
 from custom_components.vestahome.domain.presentation import review_metadata as typing_metadata  # noqa: E402
 
-MODULES = ("index.js", "editor.js", "session.js", "styles.js", "library-review.js")
+MODULES = (
+    "index.js",
+    "editor.js",
+    "session.js",
+    "styles.js",
+    "library-review.js",
+    "schedule-review.js",
+)
 
 
 def package_bytes(sources, revision, metadata):

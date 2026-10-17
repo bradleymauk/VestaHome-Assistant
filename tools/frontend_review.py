@@ -31,6 +31,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
             "/session.js",
             "/styles.js",
             "/library-review.js",
+            "/schedule-review.js",
         }:
             data = (ASSETS / self.path[1:]).read_bytes()
             content_type = "text/javascript; charset=utf-8"

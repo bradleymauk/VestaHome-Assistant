@@ -152,7 +152,11 @@ class VestaHomeWorkspace extends VestaHomeView {
       <section class="panel"><div class="heading"><h2>Preview</h2><span class="accent">Editable · not sent</span></div>
       <div class="edit"><div class="board" data-draft aria-hidden="true"></div><textarea class="capture" data-input aria-label="Editable preview board. Tap a cell and type. Arrow keys move; Backspace and Delete erase." aria-describedby="position" spellcheck="false" autocapitalize="characters" autocomplete="off"></textarea></div>
       <div id="position" class="sr-only" aria-live="polite"></div><div data-error class="error" role="alert"></div>
-      <div class="actions"><div data-transition-host></div><button data-send class="primary">Send board</button></div></section>
+      <div class="actions command-bar" aria-label="Board commands">
+        <section class="command-group" data-alignment-group aria-labelledby="alignment-heading"><h3 id="alignment-heading">Alignment</h3><div data-alignment-host></div><div></div></section>
+        <section class="command-group transition-group" aria-labelledby="transition-heading"><h3 id="transition-heading">Transitions</h3><div class="transition-body"><div data-transition-host></div><div data-tuning-host></div></div><div data-transition-footer></div></section>
+        <section class="command-group publish-group" aria-labelledby="publish-heading"><h3 id="publish-heading">Publish</h3><div><div class="publish-mode" aria-label="Publish mode"><button data-now aria-pressed="true">Now</button><button data-schedule disabled title="Scheduling is not available in the installed integration yet.">Schedule</button></div><small class="muted" data-schedule-help>Scheduling is not available yet.</small></div><div class="publish-actions"><button data-send class="primary">Send board</button></div></section>
+      </div></section>
       <div class="notice muted" data-notice role="status" aria-atomic="true"></div></main>`;
     this.wireCommon();
     this.buildTransitionPicker();
@@ -230,7 +234,8 @@ class VestaHomeWorkspace extends VestaHomeView {
   buildTransitionControls() {
     const controls=document.createElement('div');controls.className='transition-controls';
     controls.innerHTML='<div class="transition-tuning"><label>Step size<input data-step-size type="number" inputmode="numeric" min="1" step="1" value="1" aria-label="Step size"></label><label>Step delay (ms)<input data-step-delay type="number" inputmode="numeric" min="0" max="10000" step="1" value="0" aria-label="Step delay (ms)"></label></div><small class="muted">0 delay = device default. Preview timing is simulated.</small><button data-play>Preview transition</button>';
-    this.transitionPicker.after(controls);this.stepSize=controls.querySelector('[data-step-size]');this.stepDelay=controls.querySelector('[data-step-delay]');this.playButton=controls.querySelector('[data-play]');
+    this.shadowRoot.querySelector('[data-tuning-host]').replaceWith(controls);this.stepSize=controls.querySelector('[data-step-size]');this.stepDelay=controls.querySelector('[data-step-delay]');this.playButton=controls.querySelector('[data-play]');
+    this.shadowRoot.querySelector('[data-transition-footer]').append(this.playButton);
     for(const input of [this.stepSize,this.stepDelay]) {
       input.onbeforeinput=event=>{if(event.data&&!/^\d+$/.test(event.data))event.preventDefault();};
       input.onkeydown=event=>{if(['e','E','+','-','.'].includes(event.key)&&!event.ctrlKey&&!event.metaKey)event.preventDefault();};
@@ -257,8 +262,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.stepSize.disabled=this.stepDelay.disabled=!this.strategy.value;
   }
   buildAlignmentControls() {
-    const group=document.createElement('fieldset');group.className='alignment-controls';
-    const legend=document.createElement('legend');legend.textContent='Alignment';group.append(legend);
+    const group=document.createElement('div');group.className='alignment-controls';group.setAttribute('role','group');group.setAttribute('aria-label','Whole-board alignment');
     const buttons=document.createElement('div');
     const choices=[
       ['top','vertical','start','M4 4H20 M7 8H17 M7 12H17 M7 16H17'],
@@ -274,7 +278,7 @@ class VestaHomeWorkspace extends VestaHomeView {
       const shape=document.createElementNS('http://www.w3.org/2000/svg','path');shape.setAttribute('d',path);graphic.append(shape);button.append(graphic);
       button.onclick=()=>this.edit(()=>this.draft.align(axis,alignment));buttons.append(button);
     }
-    group.append(buttons);this.transitionPicker.before(group);
+    group.append(buttons);this.shadowRoot.querySelector('[data-alignment-host]').replaceWith(group);
   }
   buildColorPicker() {
     this.colorDialog=document.createElement('dialog');

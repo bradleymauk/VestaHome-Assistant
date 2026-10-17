@@ -5,6 +5,21 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 desktop command-bar/scheduling UX (2026-10-16): owner requested alignment
+fix and scheduling presentation, approved Grid structure and backup/replacement
+of exactly seven static demo files after checks. The command bar now has semantic
+Alignment/Transitions/Publish sections, shared row subgrids and nested Type/tuning
+controls with explicit narrow-desktop stacking. Added a demo-only scheduling
+module: captured immutable board/transition, target/future local time/recurrence,
+visible demo zone, Cancel/Escape and memory-only editable/deletable drafts.
+There are no schedule timers, HA commands, persistence, actual execution or sync;
+DST/quiet-hours checks are explicitly not implemented. Installed Schedule remains
+disabled. Local 119 foundation/38 frontend tests pass; reused two-engine browser
+flow covers geometry, future-time errors, captured preview and zero sends. Hosted
+browser execution and approved seven-file deployment remain pending. No new
+browser dependency, live API/key/config/restart or board access. The backend
+Library storage continuation remains separate from this requested UX pass.
+
 HA-003 user category/lifecycle/order pass (2026-10-16): parent 1afc88a admits the
 user-only local reference semantics and five synthetic traces, imported through
 the authenticated contract lock without changing existing name/bit/animation data.

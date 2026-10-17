@@ -217,7 +217,14 @@ async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
         "__TYPING_METADATA__", json.dumps(metadata).replace("<", "\\u003c")
     ).replace("__PREVIEW_VERSION__", "synthetic-library-test")
     assets = {"index.html": html}
-    for name in ("index.js", "editor.js", "session.js", "styles.js", "library-review.js"):
+    for name in (
+        "index.js",
+        "editor.js",
+        "session.js",
+        "styles.js",
+        "library-review.js",
+        "schedule-review.js",
+    ):
         assets[name] = (ROOT / "custom_components/vestahome/frontend" / name).read_text(
             encoding="utf-8"
         )
@@ -305,6 +312,67 @@ async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
     assert await workspace.evaluate("element=>element.reviewLibrary.undo.length") == 0
     assert await workspace.locator("[data-current]").inner_text() == current
     await expect(page.locator("#count")).to_contain_text("0 simulated sends")
+    await verify_schedule_review(page, workspace, current)
+
+
+async def verify_schedule_review(page, workspace, current):
+    """Review-only scheduling never sends, changes Current or registers a timer."""
+    await page.set_viewport_size({"width": 1280, "height": 1100})
+    geometry = await workspace.evaluate("""element=>{
+      const root=element.shadowRoot,bar=root.querySelector('.command-bar');
+      return {labels:[...bar.querySelectorAll('.command-group>h3')].map(node=>node.getBoundingClientRect().top),
+        controls:[root.querySelector('.transition-picker'),root.querySelector('[data-step-size]').closest('label')].map(node=>node.getBoundingClientRect().top),
+        actions:[root.querySelector('[data-play]'),root.querySelector('[data-send]')].map(node=>node.getBoundingClientRect().top),
+        grid:getComputedStyle(bar).display,overflow:bar.scrollWidth>bar.clientWidth};
+    }""")
+    assert geometry["grid"] == "grid" and not geometry["overflow"]
+    for key in ("labels", "controls", "actions"):
+        assert max(geometry[key]) - min(geometry[key]) < 2
+    trigger = workspace.locator("[data-schedule]")
+    await expect(trigger).to_be_enabled()
+    await trigger.click()
+    dialog = workspace.get_by_role("dialog", name="Schedule preview", exact=True)
+    await expect(dialog).to_contain_text("Nothing will run or be sent")
+    await expect(dialog.locator("[data-captured] .cell")).to_have_count(132)
+    await expect(dialog.locator("[data-captured] .cell").first).to_have_text("W")
+    await expect(dialog.locator("[data-when]")).to_be_focused()
+    await dialog.locator("[data-when]").fill("2020-01-01T12:00")
+    await expect(dialog.locator("[data-keep]")).to_be_disabled()
+    await expect(dialog.locator("[data-error]")).to_contain_text("future date")
+    await page.keyboard.press("Escape")
+    await expect(trigger).to_be_focused()
+    await trigger.click()
+    await dialog.locator("[data-repeat]").select_option("Weekly")
+    await dialog.locator("[data-target]").select_option("demo-studio")
+    await dialog.locator("[data-keep]").click()
+    manage = workspace.locator("[data-manage-schedules]")
+    await expect(manage).to_have_text("Demo schedules (1)")
+    await manage.click()
+    listing = workspace.get_by_role("dialog", name="Demo schedules", exact=True)
+    await expect(listing).to_contain_text("DEMO Studio")
+    await expect(listing).to_contain_text("Weekly")
+    await expect(listing).to_contain_text("Draft only · will not run")
+    await listing.get_by_role("button", name="Edit draft").click()
+    await expect(dialog.locator("[data-target]")).to_have_value("demo-studio")
+    await expect(dialog.locator("[data-repeat]")).to_have_value("Weekly")
+    await dialog.locator("[data-cancel]").click()
+    await listing.get_by_role("button", name="Delete draft", exact=True).click()
+    confirm = workspace.get_by_role("dialog", name="Delete demo schedule?", exact=True)
+    await expect(confirm.get_by_role("button", name="Cancel")).to_be_focused()
+    await page.keyboard.press("Escape")
+    await expect(listing).to_contain_text("DEMO Studio")
+    await listing.get_by_role("button", name="Delete draft", exact=True).click()
+    await confirm.locator("[data-delete]").click()
+    await expect(listing).to_contain_text("No temporary schedule drafts")
+    await listing.get_by_role("button", name="Close", exact=True).click()
+    for width in (900, 700):
+        await page.set_viewport_size({"width": width, "height": 1000})
+        assert await workspace.locator(".command-bar").evaluate(
+            "node=>node.scrollWidth<=node.clientWidth"
+        )
+    assert await workspace.locator("[data-current]").inner_text() == current
+    await expect(page.locator("#count")).to_contain_text("0 simulated sends")
+    await expect(workspace.locator("[data-now]")).to_have_attribute("aria-pressed", "true")
 
 
 async def configure_dashboard(installation):
