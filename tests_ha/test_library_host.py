@@ -55,7 +55,7 @@ async def test_board_entry_removal_does_not_close_or_delete_domain_library(hass)
     token = await owner.service.async_prepare(*args)
     result = await owner.service.async_execute(token, *args)
     coordinator = SimpleNamespace(async_shutdown=AsyncMock())
-    entry = SimpleNamespace(runtime_data=coordinator)
+    entry = SimpleNamespace(runtime_data=coordinator, data={})
     with patch.object(hass.config_entries, "async_unload_platforms", return_value=True):
         assert await async_unload_entry(hass, entry)
     coordinator.async_shutdown.assert_awaited_once()
@@ -104,13 +104,15 @@ async def test_setup_cancellation_retains_one_worker_and_stop_drains_it(hass):
 async def test_stop_timeout_retains_owner_and_later_worker_completion_closes(hass, caplog):
     owner = await async_setup_library(hass)
     entered, release = threading.Event(), threading.Event()
+    loop_thread = threading.get_ident()
 
     def held(**_kwargs):
+        assert threading.get_ident() != loop_thread
         entered.set()
         if not release.wait(5):
             raise RuntimeError("synthetic release timeout")
 
-    with patch.object(owner.service._repository, "page_items", side_effect=held):
+    with patch.object(owner.service._repository, "page_items", new=held):
         task = asyncio.create_task(owner.service.async_page_items())
         try:
             async with asyncio.timeout(2):

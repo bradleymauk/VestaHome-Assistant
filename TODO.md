@@ -18,8 +18,9 @@ Tests cover fresh/reopen, interrupted creation, missing/foreign/future data,
 type/permission/loop guards, singleton setup, cancellation, board removal and
 normal/timeout drain. Initial source 73a9c91 exposed a test-double signature error
 in the isolated stop-timeout case (page_items supplies keyword arguments); 201
-other isolated HA cases passed. Corrected the fake, without changing production
-timeouts or weakening a gate. Local strict gates pass 216 foundation/39 frontend cases and
+other isolated HA cases passed. The first correction still let the harness execute
+the MagicMock on-loop; use a real synchronous replacement and assert worker-thread
+identity. Production timeouts/admission and quality gates are unchanged. Local strict gates pass 216 foundation/39 frontend cases and
 all required scale sizes. No new dependency, Library command/UI, board-free onboarding,
 live HA/key/board access or Green deployment. Next: authenticated command boundary
 and durable frontend; live installation/backup/restore requires separate approval.
