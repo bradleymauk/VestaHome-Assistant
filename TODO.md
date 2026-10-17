@@ -24,6 +24,16 @@ acceptance cases rather than a new browser project/dependency. Current scope is
 user saves and detailed list preview, not bundled catalog/carousel, category edit/
 order/drag UI or complete Windows parity. Next: exact-source local/hosted evidence,
 then remaining offline presentation increments. Live installation stays separate.
+Initial UI source f8b4d2e passed all 12 new permanent-Library browser scenarios
+across both engines (58 browser cases passed overall); 16 existing theme cases
+exposed an editor-error locator now matching all five new modal error regions.
+Scoped the editor assertion to main and added modal error-color checks, preserving
+all theme/reset/focus assertions. Follow-up refinement prevents an old selection
+remaining a destructive target after a stale read, limits recovered deletion undo
+to the original open Library session, refreshes/closes nested edit/purge after
+reconciliation, and clears stale empty-state text before unavailable admission.
+Three pure panel-state tests complement a new real-browser stale-selection case.
+Local strict evidence: 228 foundation/50 frontend; final exact-source CI pending.
 
 HA-003 authenticated permanent-Library command pass (verified 2026-10-17):
 owner directed continuation on work requiring neither approval nor a board; visual

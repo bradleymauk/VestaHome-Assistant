@@ -75,7 +75,11 @@ async def assert_workspace_theme(workspace, tokens):
     await expect(workspace.locator("[data-health]")).to_have_css(
         "color", rgb(tokens["secondary-text-color"])
     )
-    await expect(workspace.locator("[data-error]")).to_have_css("color", rgb(tokens["error-color"]))
+    await expect(workspace.locator("main [data-error]")).to_have_css(
+        "color", rgb(tokens["error-color"])
+    )
+    for region in await workspace.locator(".durable-library [data-error]").all():
+        await expect(region).to_have_css("color", rgb(tokens["error-color"]))
     await expect(workspace.locator("[data-send]")).to_have_css(
         "background-color", rgb(tokens["primary-color"])
     )

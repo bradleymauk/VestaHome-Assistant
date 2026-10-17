@@ -234,3 +234,27 @@ async def test_permanent_bounded_pages_and_five_delete_undos(installation, brows
     await library.locator('[data-view="deleted"]').click()
     await expect(library.locator("[data-items] button")).to_have_count(1)
     await expect(library.get_by_role("button", name="Item 00", exact=True)).to_be_visible()
+
+
+async def test_stale_selection_clears_old_preview_and_destructive_target(
+    installation, browser_page, hass
+):
+    workspace = await open_workspace(installation, browser_page)
+    await seed(hass, "First")
+    second = await seed(hass, "Second")
+    library = await library_dialog(workspace)
+    await library.get_by_role("button", name="First", exact=True).click()
+    await expect(library.locator("[data-delete]")).to_be_enabled()
+    service = hass.data[DATA_KEY].service
+    args = ("rename", second.references[0][0], 1, "Changed elsewhere")
+    token = await service.async_prepare(*args)
+    await service.async_execute(token, *args)
+    await library.get_by_role("button", name="Second", exact=True).click()
+    await expect(library.locator("[data-error]")).to_contain_text("This item changed")
+    await expect(library.locator("[data-delete]")).to_be_disabled()
+    await expect(library.locator("[data-load]")).to_be_disabled()
+    await expect(library.locator("[data-detail] .cell")).to_have_count(0)
+    await library.locator("[data-refresh-library]").click()
+    await expect(
+        library.get_by_role("button", name="Changed elsewhere", exact=True)
+    ).to_be_visible()
