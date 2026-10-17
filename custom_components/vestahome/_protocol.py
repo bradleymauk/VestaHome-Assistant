@@ -4,19 +4,12 @@ import json
 from types import MappingProxyType
 
 from ._native_values import NATIVE_VALUES
-from .const import MAX_RESPONSE_BYTES, MAX_TRANSITION_INTEGER
+from .const import MAX_RESPONSE_BYTES
 from .domain.message import LogicalMessage
-from .errors import BoardTypeMismatch, InvalidPublishMessage, InvalidTransition, LocalApiError
+from .errors import BoardTypeMismatch, InvalidPublishMessage, LocalApiError
+from .transition_options import validate_transition
 
 _LOCAL_CODES = MappingProxyType({name: code for code, name in NATIVE_VALUES.items()})
-_STRATEGIES = (
-    "column",
-    "reverse-column",
-    "edges-to-center",
-    "row",
-    "diagonal",
-    "random",
-)
 
 
 def encode_message(
@@ -27,16 +20,7 @@ def encode_message(
         value not in _LOCAL_CODES for row in message.bits for value in row
     ):
         raise InvalidPublishMessage()
-    if strategy is None:
-        if step_interval_ms is not None or step_size is not None:
-            raise InvalidTransition()
-    elif type(strategy) is not str or strategy not in _STRATEGIES:
-        raise InvalidTransition()
-    for value, minimum in ((step_interval_ms, 0), (step_size, 1)):
-        if value is not None and (
-            type(value) is not int or not minimum <= value <= MAX_TRANSITION_INTEGER
-        ):
-            raise InvalidTransition()
+    validate_transition(strategy=strategy, step_interval_ms=step_interval_ms, step_size=step_size)
     matrix = [[_LOCAL_CODES[value] for value in row] for row in message.bits]
     payload = matrix
     if strategy is not None:

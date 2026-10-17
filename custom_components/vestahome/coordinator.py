@@ -17,11 +17,12 @@ from .domain.configuration import ConnectionDraft
 from .domain.message import LogicalMessage
 from .domain.publication import PublishStatus, ReadbackStatus
 from .errors import CannotConnect, DeliveryUncertain, InvalidAuth, LocalApiError, OperationBusy
+from .presentation_source import PresentationSource
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class BoardCoordinator(DataUpdateCoordinator[LogicalMessage]):
+class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]):
     """One network operation at a time; only reads establish observed current state."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry, draft: ConnectionDraft):
@@ -69,43 +70,10 @@ class BoardCoordinator(DataUpdateCoordinator[LogicalMessage]):
     def readback_status(self):
         return self._readback_status
 
-    @callback
-    def async_add_presentation_listener(self, update, close):
-        """Own a presentation subscription and its polling/unload cleanup."""
-        if self._closing or len(self._presentation_listeners) >= 64:
-            raise OperationBusy()
+    def _attach_presentation(self):
         # Keep HA's normal polling ownership without emitting its intermediate
         # read callbacks before health/timestamp restoration has completed.
-        remove_polling = self.async_add_listener(lambda: None, context="websocket")
-        token = object()
-        self._presentation_listeners[token] = (update, close)
-
-        @callback
-        def remove():
-            if self._presentation_listeners.pop(token, None) is not None:
-                remove_polling()
-
-        return remove
-
-    @callback
-    def _notify_presentation(self):
-        if self._closing:
-            return
-        for update, close in list(self._presentation_listeners.values()):
-            try:
-                update()
-            except Exception:
-                _LOGGER.error("Board presentation update failed.")
-                self._close_presentation(close)
-
-    @staticmethod
-    @callback
-    def _close_presentation(close):
-        try:
-            close()
-        except Exception:
-            # A disconnected consumer must never interrupt network/task drain.
-            _LOGGER.error("Board presentation close failed.")
+        return self.async_add_listener(lambda: None, context="websocket")
 
     @callback
     def _schedule_refresh(self):
@@ -279,8 +247,7 @@ class BoardCoordinator(DataUpdateCoordinator[LogicalMessage]):
     async def async_shutdown(self):
         """Close admission, fence late results and drain reads, sends and readback."""
         self._closing = True
-        for _, close in list(self._presentation_listeners.values()):
-            self._close_presentation(close)
+        self._close_presentations()
         self._generation += 1
         self._invalidate_readback()
         await super().async_shutdown()

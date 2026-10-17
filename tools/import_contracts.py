@@ -46,12 +46,18 @@ LABEL_NAMES = {
         "TransitionIntervalLabel",
         "PreviewTransition",
         "StopTransitionPreview",
+        "ClearPlayground",
+        "History",
+        "Settings",
+        "Save",
     ),
     "AppText.Playground.cs": (
         "PublishHeading",
         "PublishNow",
         "PublishNowOption",
         "PublishScheduledOption",
+        "GraphicButton",
+        "OpenManage",
     ),
 }
 

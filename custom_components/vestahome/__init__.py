@@ -32,10 +32,26 @@ async def async_setup_entry(hass, entry):
         ConfigEntryError,
     )
 
-    from .const import CONF_ORIGIN
+    from .const import CONF_ORIGIN, CONF_PLAYGROUND
     from .coordinator import BoardCoordinator
     from .domain.configuration import ConnectionDraft, InvalidCredential, InvalidOrigin
     from .entity import PLATFORMS
+
+    if entry.data.get(CONF_PLAYGROUND) is True:
+        from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+
+        from .library_host import async_setup_library
+        from .playground import PlaygroundCoordinator
+
+        if set(entry.data) != {CONF_PLAYGROUND}:
+            raise ConfigEntryError("Playground configuration is invalid.")
+        coordinator = PlaygroundCoordinator(await async_setup_library(hass))
+        await coordinator.async_start()
+        entry.runtime_data = coordinator
+        entry.async_on_unload(
+            hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, coordinator.async_shutdown)
+        )
+        return True
 
     try:
         draft = ConnectionDraft(entry.data[CONF_ORIGIN], entry.data[CONF_API_KEY])
@@ -63,8 +79,13 @@ async def async_setup_entry(hass, entry):
 
 async def async_unload_entry(hass, entry):
     """Drain the active read and timers before dropping current-state ownership."""
+    from .const import CONF_PLAYGROUND
     from .entity import PLATFORMS
 
+    if entry.data.get(CONF_PLAYGROUND) is True:
+        await entry.runtime_data.async_shutdown()
+        entry.runtime_data = None
+        return True
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
     await entry.runtime_data.async_shutdown()

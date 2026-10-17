@@ -22,11 +22,23 @@ DATA = {"origin": "http://synthetic.invalid:7000", "api_key": "synthetic-private
 VERIFY = "custom_components.vestahome.config_flow.async_verify_connection"
 
 
+async def begin_board(hass, data=None):
+    menu = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert menu["type"] is FlowResultType.MENU
+    assert menu["menu_options"] == ["playground", "board"]
+    result = await hass.config_entries.flow.async_configure(
+        menu["flow_id"], {"next_step_id": "board"}
+    )
+    if data is not None:
+        return await hass.config_entries.flow.async_configure(result["flow_id"], data)
+    return result
+
+
 async def test_initial_form_has_password_selector_and_no_verification(hass):
     with patch(VERIFY) as verify:
-        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+        result = await begin_board(hass)
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
+    assert result["step_id"] == "board"
     assert result["errors"] == {}
     assert "synthetic-private-key" not in repr(result)
     schema = result["data_schema"].schema
@@ -39,11 +51,7 @@ async def test_verified_entry_saves_normalized_address_only_after_success(hass):
         patch(VERIFY, return_value=LogicalMessage.blank()) as verify,
         patch("custom_components.vestahome.async_setup_entry", return_value=True),
     ):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_USER},
-            data=DATA | {"origin": " HTTP://SYNTHETIC.invalid:7000/ "},
-        )
+        result = await begin_board(hass, DATA | {"origin": " HTTP://SYNTHETIC.invalid:7000/ "})
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == DATA
@@ -69,9 +77,7 @@ async def test_flow_through_real_validator_transport_and_decoder_with_fake_http(
         ),
         patch("custom_components.vestahome.async_setup_entry", return_value=True),
     ):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}, data=DATA
-        )
+        result = await begin_board(hass, DATA)
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == DATA
@@ -92,9 +98,7 @@ async def test_flow_through_real_validator_transport_and_decoder_with_fake_http(
 )
 async def test_verification_failure_stays_in_form_and_saves_nothing(hass, error, code):
     with patch(VERIFY, side_effect=error):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}, data=DATA
-        )
+        result = await begin_board(hass, DATA)
     assert result["errors"] == {"base": code}
     assert hass.config_entries.async_entries(DOMAIN) == []
     assert DATA["api_key"] not in repr(result)
@@ -109,9 +113,7 @@ async def test_verification_failure_stays_in_form_and_saves_nothing(hass, error,
 )
 async def test_invalid_input_never_verifies_or_saves(hass, updates, errors):
     with patch(VERIFY) as verify:
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}, data=DATA | updates
-        )
+        result = await begin_board(hass, DATA | updates)
     assert result["errors"] == errors
     verify.assert_not_called()
     assert hass.config_entries.async_entries(DOMAIN) == []
@@ -121,9 +123,7 @@ async def test_existing_endpoint_aborts_before_verification(hass):
     entry = MockConfigEntry(domain=DOMAIN, data=DATA)
     entry.add_to_hass(hass)
     with patch(VERIFY) as verify:
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}, data=DATA
-        )
+        result = await begin_board(hass, DATA)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     verify.assert_not_called()
@@ -135,9 +135,7 @@ async def test_concurrent_saved_endpoint_is_rechecked_after_verification(hass):
         return LogicalMessage.blank()
 
     with patch(VERIFY, side_effect=verify):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}, data=DATA
-        )
+        result = await begin_board(hass, DATA)
     assert result["type"] is FlowResultType.ABORT
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
 
@@ -145,9 +143,7 @@ async def test_concurrent_saved_endpoint_is_rechecked_after_verification(hass):
 async def test_cancelled_verification_never_creates_an_entry(hass):
     with patch(VERIFY, side_effect=asyncio.CancelledError()):
         with pytest.raises(asyncio.CancelledError):
-            await hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": SOURCE_USER}, data=DATA
-            )
+            await begin_board(hass, DATA)
     assert hass.config_entries.async_entries(DOMAIN) == []
 
 
@@ -156,9 +152,7 @@ async def test_failed_attempt_can_retry_without_enablement(hass):
         patch(VERIFY, side_effect=[CannotConnect(), LogicalMessage.blank()]) as verify,
         patch("custom_components.vestahome.async_setup_entry", return_value=True),
     ):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": SOURCE_USER}, data=DATA
-        )
+        result = await begin_board(hass, DATA)
         result = await hass.config_entries.flow.async_configure(result["flow_id"], DATA)
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY

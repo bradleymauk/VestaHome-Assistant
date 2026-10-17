@@ -12,6 +12,7 @@ function validateState(state, values) {
       !['idle','pending','matched','different','failed','superseded'].includes(state.readback_status)) {
     throw new Error('Invalid board status.');
   }
+  if (state.virtual !== undefined && typeof state.virtual !== 'boolean') throw new Error('Invalid board status.');
 }
 
 // Own one stream. A delayed subscription, old callback or send response cannot
@@ -114,7 +115,7 @@ export class BoardSession {
       await this.hass.callWS({ type: 'vestahome/send', entry_id: this.entryId,
         message: JSON.stringify(message), ...options });
       if (generation !== this.generation) return;
-      this.notice = draft.revision === revision ? 'Acknowledged. Waiting for observed readback.' : 'Previous draft acknowledged. Newer edits remain unsent.';
+      this.notice = this.state?.virtual ? 'Published locally to Playground. No hardware contacted.' : draft.revision === revision ? 'Acknowledged. Waiting for observed readback.' : 'Previous draft acknowledged. Newer edits remain unsent.';
     } catch {
       if (generation === this.generation) this.notice = 'Delivery not confirmed. Do not retry automatically; refresh before deciding.';
     } finally {

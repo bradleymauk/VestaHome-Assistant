@@ -8,7 +8,7 @@ from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import callback
 
-from .const import DOMAIN
+from .const import CONF_PLAYGROUND, DOMAIN
 from .domain.message import LogicalMessage, MessageFormatError
 from .domain.presentation import typing_metadata
 from .errors import LocalApiError
@@ -41,7 +41,7 @@ def _loaded_board(hass, entry_id):
 
 def _snapshot(coordinator):
     """An explicit allowlist: no credential, origin, exception or draft fields."""
-    return {
+    state = {
         "current": json.loads(coordinator.data.to_json()),
         "read_success": coordinator.last_update_success,
         "stale": not coordinator.last_update_success,
@@ -51,6 +51,9 @@ def _snapshot(coordinator):
         "publish_status": str(coordinator.publish_status),
         "readback_status": str(coordinator.readback_status),
     }
+    if getattr(coordinator, "virtual", False):
+        state["virtual"] = True
+    return state
 
 
 def _request_board(hass, connection, msg):
@@ -76,6 +79,7 @@ def websocket_capabilities(hass, connection, msg):
                 {
                     "entry_id": entry.entry_id,
                     "name": entry.title if len(entry.title) <= 256 else "Configured board",
+                    **({"virtual": True} if entry.data.get(CONF_PLAYGROUND) is True else {}),
                 }
                 for entry in entries
                 if _loaded_board(hass, entry.entry_id)
@@ -270,4 +274,10 @@ async def websocket_send(hass, connection, msg):
             msg["id"], "delivery_uncertain", "Board connection changed during send."
         )
         return
-    connection.send_result(msg["id"], {"publish_status": "acknowledged"})
+    connection.send_result(
+        msg["id"],
+        {
+            "publish_status": "acknowledged",
+            **({"virtual": True} if getattr(coordinator, "virtual", False) else {}),
+        },
+    )

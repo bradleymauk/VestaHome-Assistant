@@ -1,6 +1,8 @@
 """Product/configuration constants; no credentials or native codes."""
 
 DOMAIN = "vestahome"
+CONF_PLAYGROUND = "playground"
+PLAYGROUND_UNIQUE_ID = "virtual-playground"
 CONF_ORIGIN = "origin"
 DEFAULT_ORIGIN = "http://vestaboard.local:7000"
 REQUEST_TIMEOUT_SECONDS = 8

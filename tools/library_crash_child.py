@@ -118,6 +118,8 @@ def main():
         )
     elif operation == "restore":
         store.execute(token, "restore", request["id"], request["revision"])
+    elif operation == "playground":
+        store.publish_playground(LogicalMessage([["Red"] * 22 for _ in range(6)]), 0)
     else:
         raise ValueError("Invalid fixture operation")
     raise AssertionError("Crash phase not reached")

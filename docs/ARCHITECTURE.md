@@ -34,6 +34,25 @@ synthetic UI are complemented by a record-level SQLite backend and domain-owned
 startup/stop adapter. No Library WebSocket command or permanent UI is exposed;
 no durable store has been installed on the owner's HA. TODO.md owns delivery.
 
+The owner approved board-free setup as a genuine virtual Playground. Config flow
+offers Playground or physical Flagship verification. One stable virtual entry has
+no address/key or entity platforms; physical connection setup is unchanged.
+`playground.py` adapts the existing authenticated target commands to local durable
+publication/refresh, never a provider call. `presentation_source.py` centralizes
+the bounded loop-owned subscription registry for physical and virtual targets;
+only physical registration acquires polling listeners. `transition_options.py`
+centralizes preflight without native encoding in the virtual path.
+
+`library_playground.py` owns one logical Current message, timestamp and independent
+revision in private schema four, using the existing serialized SQL service. No
+saved item, receipt/archive/History or Library generation is created by virtual
+publication. Unknown commit replies reconcile by explicit Refresh; client retry
+is never automatic. Entry unload drains its retained safe-result publication task
+without closing the domain Library, and normal HA stop drains both owners. The
+frontend labels virtual Current/local publication separately from physical
+observation/acknowledgement/readback. There is no device simulation masquerading
+as a verified physical connection and no browser-backed persistence.
+
 `domain/library_mutations.py` owns user-record business rules over transaction-
 local record primitives. `library_records.py` maps those primitives to SQL without
 loading/saving the whole memory Library. `library_repository.py` owns same-thread

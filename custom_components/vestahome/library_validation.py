@@ -6,6 +6,7 @@ import time
 
 from .domain.library import _identity
 from .library_database import LibraryDatabase, LibraryMetadata, LibraryStorageError
+from .library_playground import read as read_playground
 from .library_receipts import RECEIPT_WINDOW, decode_result
 from .library_schema import schema_statements
 
@@ -64,6 +65,7 @@ def _validate(records, check_deadline):
         and {row[0] for row in objects} == set(schema_statements())
     )
     LibraryDatabase._metadata(connection)
+    read_playground(records)
     singleton, collection, generation, rank, count, sequence = connection.execute(
         "SELECT * FROM collection"
     ).fetchone()

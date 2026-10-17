@@ -1,0 +1,207 @@
+"""Board-free onboarding and real authenticated virtual commands, without devices."""
+
+import asyncio
+import json
+import threading
+from unittest.mock import patch
+
+import pytest
+from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER, ConfigEntryState
+from homeassistant.data_entry_flow import FlowResultType
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.vestahome.const import CONF_PLAYGROUND, PLAYGROUND_UNIQUE_ID
+from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.errors import OperationBusy
+from custom_components.vestahome.library_host import DATA_KEY
+from custom_components.vestahome.websocket import (
+    CAPABILITIES_COMMAND,
+    REFRESH_COMMAND,
+    SEND_COMMAND,
+)
+from tests_ha.test_websocket import dispatch
+from tests_ha.ws_helpers import connection
+
+
+@pytest.fixture
+async def playground(hass):
+    entry = MockConfigEntry(
+        domain="vestahome",
+        title="Playground",
+        unique_id=PLAYGROUND_UNIQUE_ID,
+        data={CONF_PLAYGROUND: True},
+    )
+    entry.add_to_hass(hass)
+    with patch("custom_components.vestahome.coordinator.async_verify_connection") as verify:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        verify.assert_not_called()
+    yield entry
+    if entry.state is ConfigEntryState.LOADED:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_playground_flow_has_no_credentials_and_creates_exactly_one_entry(hass):
+    with patch("custom_components.vestahome.config_flow.async_verify_connection") as verify:
+        menu = await hass.config_entries.flow.async_init(
+            "vestahome", context={"source": SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            menu["flow_id"], {"next_step_id": "playground"}
+        )
+        assert result["step_id"] == "playground" and not result["data_schema"].schema
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+        await hass.async_block_till_done()
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        entry = result["result"]
+        assert entry.data == {CONF_PLAYGROUND: True}
+        assert entry.unique_id == PLAYGROUND_UNIQUE_ID
+        assert entry.state is ConfigEntryState.LOADED
+        menu = await hass.config_entries.flow.async_init(
+            "vestahome", context={"source": SOURCE_USER}
+        )
+        duplicate = await hass.config_entries.flow.async_configure(
+            menu["flow_id"], {"next_step_id": "playground"}
+        )
+        assert duplicate["type"] is FlowResultType.ABORT
+        assert len(hass.config_entries.async_entries("vestahome")) == 1
+        verify.assert_not_called()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_playground_does_not_offer_connection_reconfiguration(hass, playground):
+    result = await hass.config_entries.flow.async_init(
+        "vestahome", context={"source": SOURCE_RECONFIGURE, "entry_id": playground.entry_id}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "playground_entry"
+
+
+async def test_virtual_publish_refresh_reload_never_contacts_a_provider(hass, playground):
+    target = LogicalMessage([["Heart"] * 22 for _ in range(6)])
+    with (
+        patch("custom_components.vestahome.coordinator.async_publish_message") as publish,
+        patch("custom_components.vestahome.coordinator.async_verify_connection") as verify,
+    ):
+        client, replies = connection(hass)
+        client.async_handle({"id": 1, "type": CAPABILITIES_COMMAND})
+        assert replies[0]["result"]["boards"] == [
+            {"entry_id": playground.entry_id, "name": "Playground", "virtual": True}
+        ]
+        client, replies = connection(hass)
+        result = await dispatch(
+            hass,
+            client,
+            replies,
+            {
+                "id": 1,
+                "type": SEND_COMMAND,
+                "entry_id": playground.entry_id,
+                "message": target.to_json(),
+                "strategy": "row",
+                "step_size": 2,
+            },
+        )
+        assert result["success"]
+        client, replies = connection(hass)
+        refreshed = await dispatch(
+            hass,
+            client,
+            replies,
+            {"id": 1, "type": REFRESH_COMMAND, "entry_id": playground.entry_id},
+        )
+        assert refreshed["result"]["current"] == json.loads(target.to_json())
+        assert refreshed["result"]["virtual"] is True
+        assert refreshed["result"]["readback_status"] == "idle"
+        owner = hass.data[DATA_KEY]
+        assert (await owner.service.async_page_items()).entries == ()
+        assert await hass.config_entries.async_reload(playground.entry_id)
+        assert playground.runtime_data.data == target
+        assert hass.data[DATA_KEY] is owner and owner.service.state == "ready"
+        publish.assert_not_called()
+        verify.assert_not_called()
+
+
+async def test_virtual_nonadmin_and_invalid_transition_cannot_change_current(hass, playground):
+    for admin, updates, code in (
+        (False, {}, "unauthorized"),
+        (True, {"strategy": "PRIVATE"}, "invalid_transition"),
+    ):
+        client, replies = connection(hass, admin=admin)
+        result = await dispatch(
+            hass,
+            client,
+            replies,
+            {
+                "id": 1,
+                "type": SEND_COMMAND,
+                "entry_id": playground.entry_id,
+                "message": LogicalMessage.blank().to_json(),
+                **updates,
+            },
+        )
+        assert result["error"]["code"] == code
+    assert playground.runtime_data._snapshot.revision == 0
+
+
+async def test_virtual_lost_commit_reply_requires_explicit_refresh_not_replay(hass, playground):
+    coordinator = playground.runtime_data
+    repository = hass.data[DATA_KEY].service._repository
+    target = LogicalMessage([["Green"] * 22 for _ in range(6)])
+    with patch.object(repository, "_after_commit", side_effect=OSError("synthetic")):
+        client, replies = connection(hass)
+        result = await dispatch(
+            hass,
+            client,
+            replies,
+            {
+                "id": 1,
+                "type": SEND_COMMAND,
+                "entry_id": playground.entry_id,
+                "message": target.to_json(),
+            },
+        )
+    assert result["error"]["code"] == "playground_unavailable"
+    assert coordinator.data == LogicalMessage.blank()
+    client, replies = connection(hass)
+    refreshed = await dispatch(
+        hass, client, replies, {"id": 1, "type": REFRESH_COMMAND, "entry_id": playground.entry_id}
+    )
+    assert refreshed["success"] and coordinator.data == target
+    assert coordinator._snapshot.revision == 1
+
+
+async def test_cancelled_virtual_caller_keeps_gate_and_unload_waits_for_commit(hass, playground):
+    coordinator = playground.runtime_data
+    repository = hass.data[DATA_KEY].service._repository
+    entered, release = threading.Event(), threading.Event()
+    target = LogicalMessage([["Blue"] * 22 for _ in range(6)])
+
+    def held(_connection):
+        entered.set()
+        if not release.wait(5):
+            raise RuntimeError("synthetic release timeout")
+
+    with patch.object(repository, "_before_commit", new=held):
+        task = asyncio.create_task(coordinator.async_publish(target))
+        try:
+            async with asyncio.timeout(2):
+                while not entered.is_set():
+                    await asyncio.sleep(0.001)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            with pytest.raises(OperationBusy):
+                await coordinator.async_publish(LogicalMessage.blank())
+            closing = asyncio.create_task(hass.config_entries.async_unload(playground.entry_id))
+            await asyncio.sleep(0)
+            assert not closing.done()
+        finally:
+            release.set()
+            await asyncio.gather(task, return_exceptions=True)
+            if "closing" in locals():
+                assert await closing
+    owner = hass.data[DATA_KEY]
+    assert owner.service.state == "ready"
+    assert (await owner.service.async_get_playground()).message == target
+    assert await hass.config_entries.async_setup(playground.entry_id)
+    assert playground.runtime_data.data == target

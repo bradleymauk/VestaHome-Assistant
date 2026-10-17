@@ -148,6 +148,9 @@ before reopening. This is process-crash evidence, not power-loss proof.
    receipt. Retry restores once with a collision-safe name, preserving newer data.
 9. After restore COMMIT but before reply: replay returns the original receipt,
    with exactly one active item and no duplicate recovery.
+10. Before/after virtual Playground COMMIT: reopen retains the prior/committed
+    complete virtual Current respectively, without changing Library generation
+    or committing an unrelated pending receipt. No physical provider is involved.
 
 Native quota-failure tests restrict only a disposable connection's SQLite
 max_page_count; they never fill the OS volume. Actual SQLITE_FULL during overwrite

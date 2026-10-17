@@ -11,7 +11,7 @@ function setText(element,text) {
   if (element.textContent !== text) element.textContent=text;
 }
 
-export function renderBoard(element, cells, display, caret = -1, selection=[]) {
+export function renderBoard(element, cells, display, caret = -1, selection=[], source='Last observed board') {
   const selected=new Set(selection);
   element.replaceChildren(...cells.map((value,index) => {
     const cell = document.createElement('span');
@@ -20,7 +20,7 @@ export function renderBoard(element, cells, display, caret = -1, selection=[]) {
     if (COLORS.has(value)) cell.dataset.color = value;
     return cell;
   }));
-  if (caret < 0) element.setAttribute('aria-label', 'Last observed board. ' + Array.from({length:ROWS},(_,r) => cells.slice(r*COLUMNS,(r+1)*COLUMNS).map(v => display[v] || (COLORS.has(v)?` ${v} `:' ')).join('')).join('. '));
+  if (caret < 0) element.setAttribute('aria-label', source + '. ' + Array.from({length:ROWS},(_,r) => cells.slice(r*COLUMNS,(r+1)*COLUMNS).map(v => display[v] || (COLORS.has(v)?` ${v} `:' ')).join('')).join('. '));
 }
 
 class VestaHomeView extends HTMLElement {
@@ -99,9 +99,12 @@ class VestaHomeView extends HTMLElement {
   update() {
     if (!this.current || !this.capabilities) return;
     const state = this.session.state;
-    renderBoard(this.current, state ? state.current.bits.flat() : Array(CELL_COUNT).fill('Blank'),this.capabilities.display);
-    setText(this.health,!this.session.ready ? 'Unavailable · last observed content may be stale' : state.stale ? 'Last read failed · stale' : `Last read: ${state.last_observed_at ? new Date(state.last_observed_at).toLocaleString() : 'unknown'}`);
-    const outcome = state && (READBACK[state.readback_status] || STATUS[state.publish_status]);
+    const virtual=state?.virtual===true;
+    renderBoard(this.current, state ? state.current.bits.flat() : Array(CELL_COUNT).fill('Blank'),this.capabilities.display,-1,[],virtual?'Virtual Playground board':'Last observed board');
+    const heading=this.shadowRoot.querySelector('#current-heading');
+    if(heading){setText(heading,virtual?'Playground board':'Current board');setText(heading.nextElementSibling,virtual?'Virtual · last locally published · read-only':'Last observed · read-only');}
+    setText(this.health,!this.session.ready ? 'Unavailable · last known content may be stale' : state.stale ? 'Last read failed · stale' : virtual ? `Virtual Playground · ${state.last_observed_at ? 'Last local publication: '+new Date(state.last_observed_at).toLocaleString() : 'No local publication yet'}` : `Last read: ${state.last_observed_at ? new Date(state.last_observed_at).toLocaleString() : 'unknown'}`);
+    const outcome = state && (virtual ? ({sending:'Publishing to Playground…',acknowledged:'Published locally to Playground · no hardware contacted',failed:'Playground publication failed · refresh before retrying'}[state.publish_status]||'') : (READBACK[state.readback_status] || STATUS[state.publish_status]));
     setText(this.notice,(!this.session.ready ? this.session.notice : outcome || this.session.notice) || '');
     this.setDisabled(this.refresh,this.session.busy || !this.session.hass);
     this.setDisabled(this.copyCurrent,!state);
@@ -154,9 +157,11 @@ class VestaHomeWorkspace extends VestaHomeView {
       <div class="edit"><div class="board" data-draft aria-hidden="true"></div><textarea class="capture" data-input aria-label="Editable preview board. Tap a cell and type. Arrow keys move; Backspace and Delete erase." aria-describedby="position" spellcheck="false" autocapitalize="characters" autocomplete="off"></textarea></div>
       <div id="position" class="sr-only" aria-live="polite"></div><div data-error class="error" role="alert"></div>
       <div class="actions command-bar" aria-label="Board commands">
+        <div class="library-actions" aria-label="Draft and Library actions"><button data-clear>${UI_LABELS.ClearPlayground}</button><button data-library disabled title="Permanent Library UI is not connected yet.">${UI_LABELS.GraphicButton}</button></div>
         <section class="command-group" data-alignment-group aria-labelledby="alignment-heading"><h3 id="alignment-heading">${UI_LABELS.AlignmentLabel}</h3><div data-alignment-host></div><div></div></section>
         <section class="command-group transition-group" aria-labelledby="transition-heading"><h3 id="transition-heading">${UI_LABELS.TransitionsHeading}</h3><div class="transition-body"><div data-transition-host></div><div data-tuning-host></div></div><div data-transition-footer></div></section>
         <section class="command-group publish-group" aria-labelledby="publish-heading"><h3 id="publish-heading">${UI_LABELS.PublishHeading}</h3><div><div class="publish-mode" aria-label="Publish mode"><button data-now aria-pressed="true">${UI_LABELS.PublishNowOption}</button><button data-schedule disabled title="Scheduling is not available in the installed integration yet.">${UI_LABELS.PublishScheduledOption}</button></div><small class="muted" data-schedule-help>Scheduling is not available yet.</small></div><div class="publish-actions"><button data-send class="primary">${UI_LABELS.PublishNow}</button></div></section>
+        <nav class="action-rail" aria-label="Workspace actions"><button data-history disabled aria-label="${UI_LABELS.OpenManage}" title="Schedules and history are not implemented in the installed integration yet."><ha-icon icon="mdi:history" aria-hidden="true"></ha-icon></button><button data-save-board disabled aria-label="${UI_LABELS.Save}" title="Permanent Library saving is not connected yet."><ha-icon icon="mdi:content-save-outline" aria-hidden="true"></ha-icon></button><a data-settings href="/config/integrations/integration/vestahome" aria-label="${UI_LABELS.Settings}" title="${UI_LABELS.Settings}"><ha-icon icon="mdi:cog-outline" aria-hidden="true"></ha-icon></a></nav>
       </div></section>
       <div class="notice muted" data-notice role="status" aria-atomic="true"></div></main>`;
     this.wireCommon();
@@ -178,6 +183,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.input = this.shadowRoot.querySelector('[data-input]');
     this.preview = this.shadowRoot.querySelector('[data-draft]');
     this.error = this.shadowRoot.querySelector('[data-error]');
+    this.shadowRoot.querySelector('[data-clear]').onclick=()=>this.edit(()=>this.draft.load({version:1,rows:ROWS,columns:COLUMNS,bits:Array.from({length:ROWS},()=>Array(COLUMNS).fill('Blank'))},this.values));
     this.position = this.shadowRoot.querySelector('#position');
     this.input.onpointerdown = event => {
       if(event.button!==0) return;
@@ -233,7 +239,7 @@ class VestaHomeWorkspace extends VestaHomeView {
   }
   buildTransitionControls() {
     const controls=document.createElement('div');controls.className='transition-controls';
-    controls.innerHTML=`<div class="transition-tuning"><label>${UI_LABELS.TransitionStepSizeLabel}<input data-step-size type="number" inputmode="numeric" min="1" step="1" value="1" aria-label="${UI_LABELS.TransitionStepSizeLabel}"></label><label>${UI_LABELS.TransitionIntervalLabel}<input data-step-delay type="number" inputmode="numeric" min="0" max="10000" step="1" value="0" aria-label="${UI_LABELS.TransitionIntervalLabel}"></label></div><small class="muted">0 delay = device default. Preview timing is simulated.</small><button data-play>${UI_LABELS.PreviewTransition}</button>`;
+    controls.innerHTML=`<div class="transition-tuning"><label>${UI_LABELS.TransitionStepSizeLabel}<input data-step-size type="number" inputmode="numeric" min="1" step="1" value="1" aria-label="${UI_LABELS.TransitionStepSizeLabel}"></label><label title="0 uses the device default. Preview timing is simulated.">${UI_LABELS.TransitionIntervalLabel}<input data-step-delay type="number" inputmode="numeric" min="0" max="10000" step="1" value="0" aria-label="${UI_LABELS.TransitionIntervalLabel}"></label></div><button data-play>${UI_LABELS.PreviewTransition}</button>`;
     this.shadowRoot.querySelector('[data-tuning-host]').replaceWith(controls);this.stepSize=controls.querySelector('[data-step-size]');this.stepDelay=controls.querySelector('[data-step-delay]');this.playButton=controls.querySelector('[data-play]');
     this.shadowRoot.querySelector('[data-transition-footer]').append(this.playButton);
     for(const input of [this.stepSize,this.stepDelay]) {
@@ -350,7 +356,8 @@ class VestaHomeWorkspace extends VestaHomeView {
     list.onkeydown=event=>this.navigateChoices(event,list);
     this.transitionPicker.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();this.transitionPicker.open=false;summary.focus();}};
     this.transitionPicker.onfocusout=event=>{if(!this.transitionPicker.contains(event.relatedTarget))this.transitionPicker.open=false;};
-    this.transitionPicker.append(summary,list);original.replaceWith(this.transitionPicker,this.strategy);
+    const column=document.createElement('div');column.className='transition-type';const label=document.createElement('span');label.className='field-label';label.textContent=UI_LABELS.TransitionTypeLabel;column.append(label,this.transitionPicker);
+    this.transitionPicker.append(summary,list);original.replaceWith(column,this.strategy);
     this.shadowRoot.addEventListener('pointerdown',event=>{if(!this.transitionPicker.contains(event.target))this.transitionPicker.open=false;});
   }
   flushInput() { const value=this.input.value; this.input.value=''; if(value) this.edit(()=>this.draft.write(value)); }

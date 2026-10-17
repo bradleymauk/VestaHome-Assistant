@@ -66,7 +66,7 @@ class LibraryDatabase:
     """Explicit temporary-store candidate, with no default production path.
 
     Missing/empty/foreign/corrupt stores never become a successful empty Library.
-    Schema three adds bounded retry receipts to the isolated user-record candidate.
+    Private schema four includes bounded receipts and the virtual Playground row.
     Migration and HA ownership remain admission gates, not installed behavior.
     """
 

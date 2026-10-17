@@ -11,6 +11,15 @@ Neither approval authorizes a new runtime dependency, installation or live-syste
 
 ## First-release scope: direct board typing
 
+Owner clarification, 2026-10-17: Playground must be available without a physical
+board/key, as in WPF. It is a real virtual target with durable local Current,
+independent editable Preview and explicit local Publish/Refresh; it must never
+claim physical delivery. Physical-board onboarding still verifies a read. The
+command row follows WPF placement: Clear/Library left, alignment/transitions/
+Publish center, and schedules/history, save, configuration vertically on the
+right. Features without an admitted implementation remain explicitly unavailable,
+not fake successful controls. FRONTEND.md owns implementation boundaries.
+
 The owner selected direct board typing as the only first-release composition UI.
 There is no separate text box/editor, VBML editor or template editor. This decision
 supersedes the editor/preview split and input-mode tabs in the earlier mockups.

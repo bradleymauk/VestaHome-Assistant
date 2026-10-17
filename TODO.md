@@ -5,7 +5,36 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
-HA-003 HA-owned Library lifecycle pass (2026-10-17, hosted verification pending):
+HA-003 Playground/command-layout pass (2026-10-17, hosted verification pending):
+owner approved board-free onboarding and clarified that it must be WPF-style
+Playground, not merely a Library-only label. Added a unique no-key virtual target;
+real Flagship setup remains read-verified. Explicit virtual Publish commits one
+bounded Current board in private schema four before success, with local revision/
+timestamp, reload/backup/crash preservation and no physical I/O, saved item,
+Library generation, History, schedule or sync side effect. Unknown replies require
+explicit local Refresh; cancellation/unload retain/drain the admitted write.
+Prior undeployed schemas are preserved/rejected, not silently migrated/reset.
+Shared subscription ownership and transition preflight were extracted without
+changing physical provider policy. Virtual labels/status never claim device
+observation/readback. Animated virtual Current interpolation remains a follow-up;
+existing simulated transition Preview still works.
+
+Rebuilt the command grid to follow WPF placement: Clear/Library left; Alignment,
+Transitions, Publish center; schedules/history, save, Settings in a vertical right
+rail. Shared subgrid tracks align actual controls/action bottoms, not wrappers.
+Removed duplicate Preview-heading actions and the demo's extra Publish-footer
+management button. Reuse existing memory-only review dialogs in those slots;
+installed unimplemented actions stay disabled, Settings links to HA configuration.
+Expanded generated labels from the same authenticated pinned WPF blobs, not
+uncommitted parent edits. Added real-target/virtual publication tests and existing
+Chromium/Firefox geometry checks at 1280/1024/800 desktop widths. No new dependency,
+live HA, stored key, board, production config/data or Green deployment.
+Local strict gates pass 221 foundation/40 frontend cases, plus all required
+1k/2.5k/5k startup/backup/page/order workloads; no required failures/skips.
+Next: exact-source CI, owner visual review, then authenticated permanent Library
+commands/UI. Mobile, AI, search and distribution remain deferred.
+
+HA-003 HA-owned Library lifecycle pass (verified 2026-10-17):
 domain setup now retains one executor-backed Library owner and normal-stop drain,
 independent of board entry unload/removal. Private path is config/vestahome/
 library.sqlite3, never www, Recorder, another integration's .storage or a Windows
@@ -24,6 +53,10 @@ identity. Production timeouts/admission and quality gates are unchanged. Local s
 all required scale sizes. No new dependency, Library command/UI, board-free onboarding,
 live HA/key/board access or Green deployment. Next: authenticated command boundary
 and durable frontend; live installation/backup/restore requires separate approval.
+Corrected source eec8fd2 passed all five jobs in
+[run 39066283114](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/39066283114):
+216 foundation/39 frontend per Windows/Linux lane, every required scale size,
+202 isolated HA, 7 HTTP and 54 Chromium/Firefox cases, no failures/skips.
 
 HA-003 exact-order/storage-fault pass (2026-10-17): admits complete 5000-UUID
 permutations within 256 KiB without partial ordering, silent chunking or a Library

@@ -53,12 +53,59 @@ and import a new pinned revision, validate and redeploy. HA-specific statuses,
 accessibility explanations and demo warnings stay separately owned. No .NET or
 neighboring-checkout dependency exists at runtime. Demo packaging versions and
 includes this module alongside the existing files (eight static files total).
+The same pinned allowlist now supplies Clear, Library, save, Settings and the
+schedules/history action's accessible name. Do not hand-edit generated labels or
+import uncommitted WPF edits.
 
-The desktop command bar uses a semantic three-section CSS Grid with shared label,
-body and action tracks via row subgrids: Alignment, Transitions and Publish.
-Transitions has its own nested picker/tuning grid. Narrow desktop layouts stack
-explicit sections rather than depending on bottom-aligned flex children. Whole-
-board alignment semantics and direct Send admission are unchanged.
+The desktop command bar follows WPF placement: Clear/Library on the left;
+Alignment, Transitions and Publish in the center; schedules/history, save and
+Settings in one vertical icon rail on the right. Library/save do not also appear
+in the Preview heading. Shared CSS Grid/subgrid tracks own headings, field labels,
+actual controls and action bottoms, not independent flex wrappers. The transition
+Type control and both number inputs start together; the large Publish button and
+Preview-transition button end together. Alignment width includes its divider and
+all three 44-pixel controls. Narrow desktop layouts move Publish below explicitly,
+without horizontal overflow or overlapping the right rail.
+
+Clear changes only the draft as one undoable edit. Installed Library/save and
+schedules/history controls remain visibly disabled with explanations until their
+backends/UI are connected; they are not fake successful actions. Settings links
+to HA's VestaHome integration configuration. The synthetic review reuses those
+same Library/save slots and the right-hand schedules icon for its existing
+memory-only dialogs, not extra heading/Publish-footer buttons. Its Settings link
+is disabled because the disconnected demo has no HA configuration owner.
+Browser geometry checks compare visible summary/input edges, action bottoms and
+rail rectangles at 1280/1024/800 desktop widths, not just wrapper coordinates.
+
+## Virtual Playground
+
+The owner approved board-free onboarding as Playground, matching WPF's virtual
+board concept. Setup offers Playground or a verified physical Flagship connection.
+Playground has no address/key fields, provider call, connection entity or polling.
+One stable virtual entry per HA installation shares the domain-owned private store;
+real boards can be added separately and still require a successful verification
+read. Removing/recreating Playground does not erase its Current or saved Library.
+
+Preview is still the independent editable draft. Explicit Publish commits the
+complete logical message to the virtual Current board before acknowledging; it
+does not create a saved item, History record or scheduled job. Virtual Current
+survives entry reload and HA restart through the bounded SQLite singleton.
+Refresh reads that local state, never a physical board. Browser reload discards
+the component-local draft, not the durable virtual Current. Known rollback keeps
+the prior Current; unknown/lost acknowledgement requires explicit Refresh, not
+automatic republishing. A cancelled caller cannot release the admitted write;
+unload/stop drain the retained task without cancelling SQL or closing the Library.
+
+Authenticated capability/state responses explicitly label the target virtual.
+The heading, accessible image name, health and publication messages distinguish
+Playground/local persistence from physical observation, delivery and readback.
+Existing color, alignment, clipboard, undo and simulated transition-preview
+controls remain available. Current changes to the committed final virtual board;
+animated virtual Current interpolation is not yet implemented. Scheduling and
+History remain deferred. The static hosted demo is still memory-only: none of
+these changes installs a private store/integration on the owner's Green.
+
+## Synthetic Library and scheduling review
 
 The synthetic review alone imports schedule-review.js for a temporary scheduling
 UX: Now/Schedule, captured board/transition preview, explicit target, future local

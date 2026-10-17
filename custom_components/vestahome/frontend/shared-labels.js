@@ -7,8 +7,14 @@ export const UI_LABELS = Object.freeze({
   "TransitionIntervalLabel": "Step delay (ms)",
   "PreviewTransition": "Preview transition",
   "StopTransitionPreview": "Stop / reset",
+  "ClearPlayground": "Clear",
+  "History": "History",
+  "Settings": "Settings",
+  "Save": "save",
   "PublishHeading": "Publish",
   "PublishNow": "Publish",
   "PublishNowOption": "now",
-  "PublishScheduledOption": "schedule"
+  "PublishScheduledOption": "schedule",
+  "GraphicButton": "Library",
+  "OpenManage": "Open schedules and history"
 });

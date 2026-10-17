@@ -35,6 +35,18 @@
         }
       },
       "user": {
+        "title": "Set up VestaHome Assistant",
+        "description": "Start with a virtual Playground, or connect a physical board. They share the same private saved Library.",
+        "menu_options": {
+          "playground": "Playground — no board or key required",
+          "board": "Connect a physical Vestaboard Flagship"
+        }
+      },
+      "playground": {
+        "title": "Create the Playground",
+        "description": "Use the editor and publish to a persistent virtual board. Nothing is sent to hardware. A physical board can be added separately later and must pass connection verification. Permanent Library UI is still being implemented."
+      },
+      "board": {
         "title": "Connect a Vestaboard Flagship",
         "description": "Use an existing Local API key. Verification reads the board; it does not send a message or enable the API. The key is stored in Home Assistant configuration and may be included in backups; protect access to both. HTTP traffic is not encrypted. The address does not prove the physical board or its finish.",
         "data": {
@@ -56,7 +68,8 @@
       "board_type_mismatch": "This address returned a 3 × 15 Note board. A 6 × 22 Flagship is required."
     },
     "abort": {
-      "already_configured": "This board address is already configured.",
+      "already_configured": "This board or Playground is already configured.",
+      "playground_entry": "Playground has no board address or key. Add another VestaHome Assistant entry to connect a physical board.",
       "configuration_changed": "The saved connection changed or was removed. Start again to use its current settings."
     }
   }

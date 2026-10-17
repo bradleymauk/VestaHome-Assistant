@@ -38,7 +38,7 @@ export class ReviewSchedulePanel {
     this.workspace=workspace;this.renderBoard=renderBoard;this.model=new ScheduleReviewStore();
     const root=workspace.shadowRoot;this.trigger=root.querySelector('[data-schedule]');this.now=root.querySelector('[data-now]');
     this.trigger.disabled=false;this.trigger.title='Review a temporary schedule draft; nothing will execute.';this.trigger.setAttribute('aria-pressed','false');root.querySelector('[data-schedule-help]').textContent=HELP;
-    this.manage=document.createElement('button');this.manage.textContent='Demo schedules (0)';this.manage.dataset.manageSchedules='';root.querySelector('.publish-actions').append(this.manage);
+    this.manage=root.querySelector('[data-history]');this.manage.disabled=false;this.manage.setAttribute('aria-label','Demo schedules (0)');this.manage.title='Temporary schedule drafts only; History and actual execution are not implemented.';this.manage.dataset.manageSchedules='';
     const style=document.createElement('style');style.textContent='.schedule-review{max-height:90vh;overflow:auto}.schedule-review .schedule-fields{display:grid;gap:12px}.schedule-review footer{display:flex;justify-content:end;gap:8px;margin-top:16px}.schedule-review .board{margin:12px 0}.schedule-review .schedule-record{border-top:1px solid var(--divider-color);padding:12px 0}.schedule-review .schedule-record p{margin:4px 0}.schedule-review [data-list]{max-height:55vh;overflow:auto}.schedule-review h3{font-size:14px}';root.append(style);
     this.form=this.dialog('Schedule preview','<div class="schedule-fields"><label>Board<select data-target aria-label="Schedule board"></select></label><label>Date and time<input data-when type="datetime-local" step="60" aria-label="Schedule date and time"></label><label>Repeat<select data-repeat aria-label="Schedule recurrence"><option>Once</option><option>Daily</option><option>Weekly</option></select></label></div><p data-zone class="muted"></p><p class="muted">Time-zone transitions and quiet hours are not evaluated by this UX prototype. HA must validate these before real scheduling.</p><h3>Captured board · preview</h3><div class="board" data-captured></div><p data-transition class="muted"></p><p data-error class="error" role="alert"></p><footer><button data-cancel>Cancel</button><button data-keep class="primary">Keep demo draft</button></footer>');
     this.list=this.dialog('Demo schedules','<div data-list></div><p data-status role="status"></p><footer><button data-close>Close</button></footer>');
@@ -74,12 +74,12 @@ export class ReviewSchedulePanel {
       const workspace=this.workspace,capture=this.capture;
       if(!capture||capture.revision!==workspace.draft.revision||capture.entry_id!==workspace.entryId||capture.source_transition!==JSON.stringify(workspace.readTransition()))fail('The source draft or target changed. Cancel and reopen Schedule.');
       this.model.save(this.fields(),capture,workspace.capabilities.boards,this.zone,workspace.values,new Date(),this.expected);
-      this.form.close();this.manage.textContent=`Demo schedules (${this.model.list().length})`;if(this.list.open)this.renderList();
+      this.form.close();this.manage.setAttribute('aria-label',`Demo schedules (${this.model.list().length})`);if(this.list.open)this.renderList();
       workspace.copyNotice.textContent='Demo schedule draft retained temporarily. Nothing will execute; reload clears it.';
     }catch(error){this.form.querySelector('[data-error]').textContent=error.message;}
   }
   renderList(){
-    this.manage.textContent=`Demo schedules (${this.model.list().length})`;const list=this.list.querySelector('[data-list]');list.replaceChildren();this.list.querySelector('[data-status]').textContent='';
+    this.manage.setAttribute('aria-label',`Demo schedules (${this.model.list().length})`);const list=this.list.querySelector('[data-list]');list.replaceChildren();this.list.querySelector('[data-status]').textContent='';
     for(const record of this.model.list()){
       const row=document.createElement('section');row.className='schedule-record';const title=document.createElement('h3');title.textContent=this.workspace.capabilities.boards.find(board=>board.entry_id===record.entry_id)?.name||'Unavailable demo target';
       const detail=document.createElement('p');detail.textContent=`${record.local_datetime.replace('T',' ')} · ${record.time_zone} · ${record.recurrence}`;

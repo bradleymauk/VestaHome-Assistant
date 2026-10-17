@@ -7,9 +7,14 @@ This is a development foundation, **not a HACS release or ready for live use**.
 For a private board-free interface review, see
 [private preview installation and removal](docs/PRIVATE_PREVIEW.md). The clearly
 labeled demo reuses the real editor with synthetic state; it requires no board
-or key and does not bypass the production integration's verified-read setup.
-An existing-key setup flow and read-only connection verification are implemented;
-listener-driven periodic/manual refresh and shutdown coordination are implemented.
+or key and does not bypass physical-board verification.
+Setup offers a no-key virtual Playground or a physical board. Playground Publish
+updates a persistent local Current board; it never sends to hardware. Its editor
+and virtual status remain distinct from observed physical state. Permanent saved
+Library UI, schedules/History and animated virtual Current interpolation are
+still separate work. Physical boards retain the existing-key setup flow and
+read-only connection verification. Listener-driven periodic/manual refresh and
+shutdown coordination are implemented for physical targets.
 Read-verified reauthentication and connection editing are implemented. A diagnostic
 Connection entity and read-only Refresh button now use the shared coordinator;
 the first packaged dashboard/workspace frontend now adds observed-board display,

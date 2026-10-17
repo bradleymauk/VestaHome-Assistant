@@ -1,0 +1,114 @@
+"""HA virtual Playground: durable local Current, never physical provider I/O."""
+
+import asyncio
+from datetime import datetime
+
+from homeassistant.exceptions import ConfigEntryError
+
+from .domain.message import LogicalMessage
+from .domain.publication import PublishStatus, ReadbackStatus
+from .errors import InvalidPublishMessage, LocalApiError, OperationBusy
+from .presentation_source import PresentationSource
+from .transition_options import validate_transition
+
+
+class PlaygroundUnavailable(LocalApiError):
+    code = "playground_unavailable"
+
+
+class PlaygroundCoordinator(PresentationSource):
+    """One HA-owned virtual target backed by the existing serialized SQL worker."""
+
+    virtual = True
+    readback_status = ReadbackStatus.IDLE
+
+    def __init__(self, owner):
+        self._owner = owner
+        self._closing = False
+        self._presentation_listeners = {}
+        self._write_task = None
+        self._snapshot = None
+        self.publish_status = PublishStatus.IDLE
+        self.last_update_success = False
+        self.last_observed_at = None
+
+    @property
+    def closed(self):
+        return self._closing
+
+    @property
+    def data(self):
+        return self._snapshot.message if self._snapshot is not None else None
+
+    def _accept(self, snapshot):
+        self._snapshot = snapshot
+        self.last_observed_at = (
+            datetime.fromisoformat(snapshot.published_utc) if snapshot.published_utc else None
+        )
+        self.last_update_success = True
+
+    async def async_start(self):
+        await self._owner.async_start()
+        try:
+            self._accept(await self._owner.service.async_get_playground())
+        except Exception:
+            raise ConfigEntryError("Private Playground storage is unavailable.") from None
+
+    async def async_request_refresh(self):
+        if self._closing:
+            raise asyncio.CancelledError()
+        if self._write_task is not None and not self._write_task.done():
+            raise OperationBusy()
+        try:
+            await self._owner.async_start()
+            snapshot = await self._owner.service.async_get_playground()
+            if self._closing:
+                raise asyncio.CancelledError()
+            self._accept(snapshot)
+        except Exception:
+            self.last_update_success = False
+            raise PlaygroundUnavailable() from None
+        finally:
+            self._notify_presentation()
+
+    async def _commit(self, message):
+        try:
+            snapshot = await self._owner.service.async_publish_playground(
+                message, self._snapshot.revision
+            )
+            self._accept(snapshot)
+            self.publish_status = PublishStatus.ACKNOWLEDGED
+            return True
+        except Exception:
+            self.publish_status = PublishStatus.FAILED
+            return False
+        finally:
+            self._notify_presentation()
+
+    async def async_publish(self, message, **options):
+        if not isinstance(message, LogicalMessage):
+            raise InvalidPublishMessage()
+        validate_transition(**options)
+        if self._closing:
+            raise asyncio.CancelledError()
+        if self._write_task is not None and not self._write_task.done():
+            raise OperationBusy()
+        self.publish_status = PublishStatus.SENDING
+        self._notify_presentation()
+        # The retained safe-result task owns the complete durable update. Caller
+        # cancellation/unload must not cancel a thread or falsely claim rollback.
+        self._write_task = asyncio.create_task(self._commit(message), name="vestahome-playground")
+        if not await asyncio.shield(self._write_task):
+            raise PlaygroundUnavailable()
+        if self._closing:
+            raise asyncio.CancelledError()
+
+    async def async_shutdown(self, _event=None):
+        self._closing = True
+        self._close_presentations()
+        if self._write_task is not None:
+            try:
+                async with asyncio.timeout(60):
+                    await asyncio.shield(self._write_task)
+            except TimeoutError:
+                raise ConfigEntryError("Playground shutdown is incomplete.") from None

@@ -183,7 +183,7 @@ async def test_real_workspace_typing_undo_send_keeps_observed_current(
         await page.goto(f"{origin}/vestahome?entry_id={entry_id}")
         workspace = page.locator("vestahome-workspace")
         await expect(workspace.locator("[data-send]")).to_be_enabled()
-        await expect(workspace.get_by_role("button", name="Library", exact=True)).to_have_count(0)
+        await expect(workspace.get_by_role("button", name="Library", exact=True)).to_be_disabled()
         current = workspace.locator("[data-current]")
         preview = workspace.locator("[data-draft]")
         await expect(current.locator(".cell")).to_have_count(132)
@@ -246,7 +246,7 @@ async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
     current = await workspace.locator("[data-current]").inner_text()
     await capture.focus()
     await page.keyboard.insert_text("HELLO")
-    await workspace.get_by_role("button", name="Save", exact=True).click()
+    await workspace.get_by_role("button", name="save", exact=True).click()
     save = workspace.get_by_role("dialog", name="Save board", exact=True)
     await expect(save.get_by_role("button", name="Save", exact=True)).to_be_disabled()
     name = save.get_by_role("textbox", name="Saved board name", exact=True)
@@ -271,7 +271,7 @@ async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
     await expect(workspace.locator("[data-draft] .cell").first).to_have_text("H")
     await capture.press("Control+z")
     await expect(workspace.locator("[data-draft] .cell").first).to_have_text("W")
-    await workspace.get_by_role("button", name="Save", exact=True).click()
+    await workspace.get_by_role("button", name="save", exact=True).click()
     await name.fill("CANDLE")
     await save.get_by_role("combobox", name="Save category", exact=True).select_option(index=0)
     await save.get_by_role("button", name="Save", exact=True).click()
@@ -315,8 +315,8 @@ async def verify_schedule_review(page, workspace, current):
     geometry = await workspace.evaluate("""element=>{
       const root=element.shadowRoot,bar=root.querySelector('.command-bar');
       return {labels:[...bar.querySelectorAll('.command-group>h3')].map(node=>node.getBoundingClientRect().top),
-        controls:[root.querySelector('.transition-picker'),root.querySelector('[data-step-size]').closest('label')].map(node=>node.getBoundingClientRect().top),
-        actions:[root.querySelector('[data-play]'),root.querySelector('[data-send]')].map(node=>node.getBoundingClientRect().top),
+        controls:[root.querySelector('.transition-picker summary'),root.querySelector('[data-step-size]'),root.querySelector('[data-step-delay]')].map(node=>node.getBoundingClientRect().top),
+        actions:[root.querySelector('[data-play]'),root.querySelector('[data-send]')].map(node=>node.getBoundingClientRect().bottom),
         grid:getComputedStyle(bar).display,overflow:bar.scrollWidth>bar.clientWidth};
     }""")
     assert geometry["grid"] == "grid" and not geometry["overflow"]

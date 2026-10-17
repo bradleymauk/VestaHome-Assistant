@@ -190,6 +190,14 @@ class LibraryService:
         """Retrieve a bounded category metadata page off-loop."""
         return await self._call(self._repository.page_categories, limit=limit, cursor=cursor)
 
+    async def async_get_playground(self):
+        """Read one durable virtual board without any provider operation."""
+        return await self._call(self._repository.get_playground)
+
+    async def async_publish_playground(self, message, revision):
+        """Commit one revision-checked virtual Current update, never a device send."""
+        return await self._call(self._repository.publish_playground, message, revision)
+
     async def async_close(self, *, timeout=5):
         """Close admission and drain; timeout/caller cancellation never stops SQL."""
         self._on_loop()

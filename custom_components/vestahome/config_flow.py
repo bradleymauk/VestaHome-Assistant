@@ -9,7 +9,7 @@ from homeassistant.const import CONF_API_KEY
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
 
 from .connection import async_verify_connection
-from .const import CONF_ORIGIN, DEFAULT_ORIGIN, DOMAIN
+from .const import CONF_ORIGIN, CONF_PLAYGROUND, DEFAULT_ORIGIN, DOMAIN, PLAYGROUND_UNIQUE_ID
 from .domain.configuration import ConnectionDraft, InvalidCredential, InvalidOrigin
 from .errors import LocalApiError
 
@@ -20,7 +20,19 @@ class VestaHomeConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return await self._async_connection_step("user", user_input)
+        return self.async_show_menu(step_id="user", menu_options=["playground", "board"])
+
+    async def async_step_board(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Physical boards still require a successful complete read before setup."""
+        return await self._async_connection_step("board", user_input)
+
+    async def async_step_playground(self, user_input=None):
+        """One explicitly virtual installation entry, without address/key fields."""
+        await self.async_set_unique_id(PLAYGROUND_UNIQUE_ID)
+        self._abort_if_unique_id_configured()
+        if user_input is not None:
+            return self.async_create_entry(title="Playground", data={CONF_PLAYGROUND: True})
+        return self.async_show_form(step_id="playground", data_schema=probatio.Schema({}))
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
@@ -46,6 +58,8 @@ class VestaHomeConfigFlow(ConfigFlow, domain=DOMAIN):
         self, step: str, user_input: dict[str, Any] | None, entry: ConfigEntry | None = None
     ) -> ConfigFlowResult:
         errors = {}
+        if entry and entry.data.get(CONF_PLAYGROUND) is True:
+            return self.async_abort(reason="playground_entry")
         original = dict(entry.data) if entry else None
         if entry:
             if not hasattr(self, "_entry_snapshot"):

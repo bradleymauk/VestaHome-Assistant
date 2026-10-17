@@ -205,6 +205,20 @@ class LibraryCrashTests(unittest.TestCase):
         self.assertEqual(len(self.store.page_items().entries), 1)
         self.assertEqual(self.store.page_items(trashed=True).entries, ())
 
+    def test_virtual_current_survives_before_and_after_commit_process_exits(self):
+        self.initialize()
+        token = self.store.prepare("add_category", "Unused reservation")
+        self.run_child("before", token=asdict(token), operation="playground")
+        self.store.validate_startup()
+        self.assertEqual(self.store.get_playground().message, self.blank)
+        self.assertEqual(self.store.get_playground().revision, 0)
+        self.run_child("after", token=asdict(token), operation="playground")
+        self.store.validate_startup()
+        self.assertEqual(self.store.get_playground().message, self.red)
+        self.assertEqual(self.store.get_playground().revision, 1)
+        self.assertEqual(self.store.generation, 0)
+        self.assertIsNone(self.store.reconcile(token))
+
     def test_exit_during_backup_preserves_source_and_unacknowledged_destination(self):
         seed(self.path, 1000)
         before = self.path.read_bytes()

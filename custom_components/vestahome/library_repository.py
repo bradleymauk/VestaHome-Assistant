@@ -1,7 +1,7 @@
 """Synchronous record-level SQLite candidate; no installed HA command or UI.
 
 Reserved operation tokens reconcile lost replies without repeating committed work.
-The async owner remains unwired; no production path or HA command is installed.
+The host supplies the private path/executor; this module does not register commands.
 """
 
 import sqlite3
@@ -9,7 +9,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from . import library_pages, library_receipts
+from . import library_pages, library_playground, library_receipts
 from .domain.library import _identity
 from .domain.library_mutations import LibraryMutations
 from .library_database import LibraryDatabase, LibraryStorageError, _off_loop
@@ -126,6 +126,17 @@ class SqliteLibrary:
                 records, categories=True, limit=limit, cursor=cursor
             ),
             write=False,
+        )
+
+    def get_playground(self):
+        """Read the one committed virtual Current board, not saved-item content."""
+        return self._transaction(library_playground.read, write=False)
+
+    def publish_playground(self, message, revision):
+        """Commit an explicit virtual publication fenced by its prior revision."""
+        return self._transaction(
+            lambda records: library_playground.publish(records, message, revision, self.now),
+            write=True,
         )
 
     @property

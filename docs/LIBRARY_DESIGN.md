@@ -21,8 +21,9 @@ needed to design or fake-test them.
    restores and transfers existing content; it has no second new-board Save form.
 4. Library access/mutations do not require a healthy board or trigger a device
    read. Retain content if a board entry is unloaded, reconfigured or removed.
-   Current production integration setup still requires a verified board read:
-   this proposal does not add board-free onboarding or a fake config entry.
+   The owner additionally approved a genuine virtual Playground setup on
+   2026-10-17, without a board/key; it is not a fake verified physical entry.
+   Physical-board setup still requires a successful verification read.
 5. No search UI/semantics, templates/prompts/AI UI, mobile gestures, schedule
    execution, History capture, content export/import, pairing or cross-app sync
    is added by this slice. Preserve extension points without placeholder records,
@@ -194,6 +195,17 @@ migration is implemented. Tests use temporary stores, including committed WAL
 pages, bounded busy failure and injected rollback/deadline outcomes. The selected
 default remains DELETE; the WAL test proves backup coherence, not a policy switch.
 
+The private schema also contains one bounded Playground logical message, its
+independent local revision and optional last-publication UTC timestamp. Initialize
+it blank only inside the same explicit new-store transaction. Startup validates
+the complete singleton alongside Library data; missing/malformed content blocks
+admission unchanged. Virtual publication uses the same serialized worker and
+explicit SQLite commit, with its prior virtual revision checked inside the
+transaction. It does not advance saved-Library generation or create a saved item,
+receipt/archive/History record. Unknown commit replies reconcile through explicit
+local Refresh, never automatic republishing. The shared HA process owns one
+virtual target; this does not define sync of Playground state or new sync fields.
+
 The synchronous isolated repository now implements user create/overwrite/rename/
 move/delete/restore/purge and category create/rename/removal/recreation/ordering.
 Each operation admits one immediate transaction and advances generation exactly
@@ -203,7 +215,7 @@ and recreates missing category identities atomically. Category removal returns a
 affected count, not an unbounded collection of private boards. Reorder requests
 are exact identity permutations fenced by generation; no-ops preserve all state.
 
-Private schema three stores metadata, category/recovery state, one logical payload
+Private schema four stores metadata, category/recovery state, one logical payload
 per item and minimal purged-ID markers as separate records. Derived name keys are
 UTF-8 bytes of the frozen comparison key (BLOB), not SQLite NOCASE. Partial unique
 indexes protect active category names/positions and active device-family item
@@ -222,9 +234,9 @@ avoid repeating a full quick-check on every point operation. Startup semantic
 admission remains a runtime gate. Restored-name probe count is
 bounded by the current namespace cardinality, not a product content cap.
 
-Schema one was an undeployed temporary ownership prototype. It is now rejected
-unchanged as unsupported, not auto-migrated, reset or imported. Schemas two/three
-are also private test evidence, not deployed compatibility or sync contracts.
+Schemas one through three were undeployed private prototypes. They are rejected
+unchanged as unsupported, not auto-migrated, reset or imported. Schema four is also
+private test evidence, not a deployed compatibility or synchronization contract.
 No schema change to an installed store is authorized; eventual migration still
 requires its own verified coherent backup/admission and interruption tests.
 
@@ -347,8 +359,9 @@ it cannot force rollback, cancel SQL or guarantee survival of a later forced hos
 termination. No lifecycle Information logs, paths, payloads or exception inputs
 are emitted. Source: [pinned HA lifecycle](https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/core.py).
 
-This registration does not add board-free config-flow onboarding, an authenticated
-Library command, a permanent frontend or a promise about deployed HA backups.
+The separately approved virtual Playground adds board-free config-flow onboarding,
+but this registration does not add an authenticated saved-Library command,
+a permanent Library frontend or a promise about deployed HA backups.
 The hosted synthetic demo remains memory-only. Never use Recorder tables, another integration's .storage file, a
 Windows database over Samba or browser localStorage/IndexedDB as the durable owner.
 

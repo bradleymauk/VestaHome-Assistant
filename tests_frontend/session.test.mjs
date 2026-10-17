@@ -30,6 +30,14 @@ test('ordered events, malformed content and terminal closure gate sending',async
   f.callbacks[0]({closed:true});assert.equal(session.canSend,false);session.disconnect();
 });
 
+test('virtual Playground status is explicit and does not claim physical readback',async()=>{
+  const f=fake(),session=new BoardSession(()=>{});await session.connect(f.hass,'playground',values);
+  f.callbacks[0]({sequence:1,state:{...state(),virtual:true}});
+  await session.send(draft(),'');
+  assert.match(session.notice,/Published locally to Playground/);assert.doesNotMatch(session.notice,/observed readback/);
+  f.callbacks[0]({sequence:2,state:{...state(),virtual:'true'}});assert.equal(session.ready,false);session.disconnect();
+});
+
 test('one send binds a complete snapshot and suppresses duplicates',async()=>{
   const f=fake(), pending=deferred(), session=new BoardSession(()=>{});await session.connect(f.hass,'board',values);
   f.callbacks[0]({sequence:1,state:state()});
