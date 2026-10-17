@@ -15,8 +15,14 @@ Deleted snapshots retain the observed category label; lifecycle changes preserve
 capture metadata, and stale/no-op/failure results cannot partially publish groups.
 Fifteen added Python tests include the five shared traces, Unicode category
 recovery, failed staged restoration, stale membership/order confirmations and
-clock failures. Local 119 foundation and 35 frontend tests pass, no required skips;
-broader hosted execution is pending. No durable store/HA command/UI action or new
+clock failures. Local 119 foundation and 35 frontend tests pass, no required skips.
+Implementation c5506f0 passed all five jobs in
+[hosted run 38984199522](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/38984199522):
+119 foundation/35 frontend tests on each Windows/Linux lane, 195 isolated HA,
+7 HTTP and 54 Chromium/Firefox cases, no failed/skipped required tests. Parent
+1afc88a passed its full Release/Debug hosted run 38983975556; Windows runtime is
+unchanged and that run does not establish category/order conformance.
+No durable store/HA command/UI action or new
 demo deployment is added. The approved browser demo remains the earlier temporary
 adapter, not these backend category operations. Full Windows category/order parity
 remains explicitly unverified; Windows runtime is unchanged. Next HA-003 pass:
