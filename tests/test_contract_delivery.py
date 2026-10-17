@@ -16,6 +16,7 @@ class ContractDeliveryTests(unittest.TestCase):
         }
         generated = import_contracts.generated_ui_labels(contents)
         self.assertEqual(generated, import_contracts.UI_LABELS.read_bytes())
+        self.assertIn(b'"Playground": "Playground"', generated)
         self.assertIn(b'"PublishNow": "Publish"', generated)
         self.assertIn(b'"PublishNowOption": "now"', generated)
         self.assertIn(b'"PublishScheduledOption": "schedule"', generated)

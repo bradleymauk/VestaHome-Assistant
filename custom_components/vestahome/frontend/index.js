@@ -159,7 +159,7 @@ class VestaHomeWorkspace extends VestaHomeView {
       <header><button aria-label="Open Home Assistant sidebar" data-menu><ha-icon icon="mdi:menu"></ha-icon></button><h1>VestaHome Assistant</h1></header>
       <main><div class="target"><label>Board<select data-picker aria-label="Board"></select></label><label>Board finish<select data-finish aria-label="Board finish"><option>Black</option><option>White</option></select></label><span data-name></span><button data-reconnect>Reconnect</button></div>
       <section class="panel" aria-labelledby="current-heading"><div class="heading"><h2 id="current-heading">Current board</h2><span class="muted">Last observed · read-only</span></div><div class="board" data-current role="img" aria-describedby="read-health"></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span><button data-refresh>Refresh</button></div></section>
-      <section class="panel"><div class="heading"><h2>Preview</h2><span class="accent">Editable · not sent</span></div>
+      <section class="panel"><div class="heading"><h2>${UI_LABELS.Playground}</h2><span class="accent">Editable · not sent</span></div>
       <div class="edit"><div class="board" data-draft aria-hidden="true"></div><textarea class="capture" data-input aria-label="Editable preview board. Tap a cell and type. Arrow keys move; Backspace and Delete erase." aria-describedby="position" spellcheck="false" autocapitalize="characters" autocomplete="off"></textarea></div>
       <div id="position" class="sr-only" aria-live="polite"></div><div data-error class="error" role="alert"></div>
       <div class="actions command-bar" aria-label="Board commands">

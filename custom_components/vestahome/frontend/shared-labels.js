@@ -1,5 +1,6 @@
 // Generated from pinned WPF AppText labels; do not edit manually.
 export const UI_LABELS = Object.freeze({
+  "Playground": "Playground",
   "AlignmentLabel": "Alignment",
   "TransitionsHeading": "Transitions",
   "TransitionTypeLabel": "Type",

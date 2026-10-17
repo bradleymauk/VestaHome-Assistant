@@ -326,6 +326,12 @@ async def verify_schedule_review(page, workspace, current):
     await expect(trigger).to_be_enabled()
     await trigger.click()
     dialog = workspace.get_by_role("dialog", name="Schedule preview", exact=True)
+    when = await dialog.locator("[data-when]").bounding_box()
+    repeat = await dialog.locator("[data-repeat]").bounding_box()
+    assert when is not None and repeat is not None
+    assert abs(when["y"] - repeat["y"]) < 2
+    assert when["x"] + when["width"] < repeat["x"]
+    assert when["width"] > repeat["width"]
     await expect(dialog).to_contain_text("Nothing will run or be sent")
     await expect(dialog.locator("[data-captured] .cell")).to_have_count(132)
     await expect(dialog.locator("[data-captured] .cell").first).to_have_text("W")

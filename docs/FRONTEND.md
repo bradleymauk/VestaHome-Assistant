@@ -68,7 +68,12 @@ Type control and both equal-width number controls start together. Preview
 transition occupies only the space below Step size/Delay, not a full-width footer.
 The dropdown spans the input and Preview rows; its bottom matches Preview and the
 shorter inline Publish button. Shared grid tracks own these bottoms, rather than
-independent height/margin adjustments. Explicit 32-by-26-pixel up/down buttons
+independent height/margin adjustments. Publish occupies only the 44-pixel bottom
+action track, with now/schedule directly above in the input track; this avoids
+inflating the shared label track. Wrapped Publish is also 44 pixels high. Numeric
+values are right-aligned. The expanded transition menu is at least the closed
+picker width and otherwise 360 pixels, capped by viewport space, so graphic-left
+descriptions need not wrap into a narrow column. Explicit 32-by-26-pixel up/down buttons
 replace tiny browser-native spinners, with Increase/Decrease accessible names,
 keyboard activation and the same min/max/whole-number rules. Classic disables
 both inputs and their steppers. Alignment width includes its divider and
@@ -89,6 +94,16 @@ Rail icons are inline SVG, so the disconnected static review does not depend on
 HA loading its ha-icon component. Icon borders/theme fallbacks keep all actions
 visible, including disabled configuration. The closed transition picker shows
 graphic/name only; descriptions remain in the open options, matching WPF.
+The editable board heading uses the pinned WPF AppText.Playground label
+("Playground"), not "Preview". Transition Preview and Library item Preview retain
+their separate action/presentation meanings.
+The temporary schedule review resolves transition names from the same TRANSITIONS
+list as the picker, not raw strategy identifiers. Shared tuning labels, explicit
+delay units and wrapping summary segments with 20-pixel horizontal gaps keep the
+captured settings readable; no execution or persistence is added.
+The schedule dialog keeps Board full width, then Date and time on the left and
+Repeat on the right in a shared 2:1 grid row. Very narrow viewports stack these
+fields to avoid clipping the native date/time input; mobile control remains deferred.
 
 ## Library command client
 

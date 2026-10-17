@@ -5,6 +5,25 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 compact command-row follow-up (2026-10-17): owner requested a shorter
+Publish, a wider expanded transition menu and right-aligned tuning numbers.
+Publish now uses only the 44-pixel bottom action track (also when wrapped);
+now/schedule shares the input track instead of inflating the shared label row.
+The expanded menu prefers 360 pixels independently of the compact closed picker,
+bounded by viewport space. Step size/Delay text is right-aligned with unchanged
+equal widths, 32-by-26 steppers and integer limits. Expanded the existing isolated
+Chromium/Firefox geometry assertions for these requirements. The editable heading
+now consumes the existing pinned WPF Playground literal through the label importer;
+transition/Library Preview wording is unchanged. The temporary schedule summary
+also uses canonical picker display names, shared tuning labels, explicit delay
+units and spaced, wrapping segments instead of raw strategy names. The schedule
+dialog places Date and time/Repeat on one 2:1 row, with Repeat on the right and
+Board full width above; very narrow viewports stack the inputs without overflow.
+Added isolated browser geometry assertions for the shared row. Local validation
+passes: 228 foundation and 63 frontend tests, lint/format, pinned-label integrity
+and diff checks. The expanded browser geometry assertions have not yet run in CI;
+the hosted demo remains on verified source 5f4c9b29b45a until an approved update.
+
 HA-003 virtual Current animation and command-row refinement (2026-10-17):
 added a separate visual Current owner reusing the shared logical timeline and
 existing cancellable player. It animates accepted virtual changes only; initial

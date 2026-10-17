@@ -1,11 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { schedulerClock,validateScheduleFields,ScheduleReviewStore } from '../custom_components/vestahome/frontend/schedule-review.js';
+import { schedulerClock,validateScheduleFields,ScheduleReviewStore,scheduleTransitionDetails } from '../custom_components/vestahome/frontend/schedule-review.js';
+import { TRANSITIONS } from '../custom_components/vestahome/frontend/editor.js';
 
 const now=new Date('2026-10-16T12:00:00Z'),zone='America/New_York';
 const boards=[{entry_id:'demo-a'},{entry_id:'demo-b'}],values=new Set(['Blank','Red']);
 const fields=()=>({entry_id:'demo-a',local_datetime:'2026-10-17T09:30',recurrence:'Once'});
 const capture=()=>({message:{version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))},transition:{}});
+
+test('schedule transition summary uses picker display names, shared labels and explicit delay units',()=>{
+  for(const choice of TRANSITIONS)assert.equal(scheduleTransitionDetails({strategy:choice.value})[0],`Transition: ${choice.name}`);
+  assert.deepEqual(scheduleTransitionDetails({strategy:'reverse-column',step_size:1,step_interval_ms:15}),['Transition: Drift','Step size: 1','Step delay (ms): 15 ms']);
+  assert.deepEqual(scheduleTransitionDetails({}),['Transition: Classic','Device default']);
+  assert.equal(scheduleTransitionDetails({strategy:'column',step_interval_ms:0})[2],'Step delay (ms): Device default');
+  assert.throws(()=>scheduleTransitionDetails({strategy:'unknown'}));
+});
 
 test('schedule UX validates calendar, future wall time, recurrence and target without claiming DST resolution',()=>{
   assert.equal(schedulerClock(now,zone),'2026-10-16T08:00');

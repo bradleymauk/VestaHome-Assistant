@@ -197,6 +197,7 @@ async def test_real_playground_publish_reopen_and_clear_undo(installation, brows
 @pytest.mark.parametrize("width", [1280, 1024, 800])
 async def test_command_layout_matches_wpf_action_placement(installation, browser_page, width):
     workspace = await open_workspace(installation, browser_page, width)
+    await expect(workspace.get_by_role("heading", name="Playground", exact=True)).to_be_visible()
     geometry = await workspace.evaluate("""element=>{
       const root=element.shadowRoot,bar=root.querySelector('.command-bar');
       const rect=selector=>{const box=root.querySelector(selector).getBoundingClientRect();return {x:box.x,y:box.y,width:box.width,height:box.height,bottom:box.bottom,right:box.right};};
@@ -226,8 +227,15 @@ async def test_command_layout_matches_wpf_action_placement(installation, browser
     if width > 1100:
         assert abs(geometry["preview"]["bottom"] - geometry["send"]["bottom"]) < 2
         assert abs(geometry["send"]["bottom"] - geometry["summary"]["bottom"]) < 2
-        assert abs(geometry["send"]["y"] - geometry["summary"]["y"]) < 2
-        assert geometry["send"]["height"] <= 110
+        assert abs(geometry["send"]["y"] - geometry["preview"]["y"]) < 2
+    assert abs(geometry["send"]["height"] - 44) < 2
+    for selector in ("[data-step-size]", "[data-step-delay]"):
+        assert (
+            await workspace.locator(selector).evaluate(
+                "element=>getComputedStyle(element).textAlign"
+            )
+            == "right"
+        )
     await expect(workspace.locator("[data-library]")).to_be_enabled()
     await expect(workspace.locator("[data-save-board]")).to_be_enabled()
     await expect(workspace.locator("[data-history]")).to_be_disabled()
@@ -235,6 +243,11 @@ async def test_command_layout_matches_wpf_action_placement(installation, browser
     increase = workspace.get_by_role("button", name="Increase Step size", exact=True)
     await expect(increase).to_be_disabled()
     await workspace.locator(".transition-picker summary").click()
+    menu = await workspace.locator(".transition-options").bounding_box()
+    assert menu is not None
+    assert menu["width"] >= 350
+    assert menu["width"] > geometry["summary"]["width"]
+    assert menu["x"] >= 0 and menu["x"] + menu["width"] <= width
     await workspace.locator('.transition-picker [data-value="row"]').click()
     await increase.click()
     await expect(workspace.locator("[data-step-size]")).to_have_value("2")

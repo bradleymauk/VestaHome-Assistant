@@ -39,6 +39,7 @@ LIBRARY_NAMES = ROOT / "custom_components/vestahome/domain/_library_names.py"
 UI_LABELS = ROOT / "custom_components/vestahome/frontend/shared-labels.js"
 LABEL_NAMES = {
     "AppText.cs": (
+        "Playground",
         "AlignmentLabel",
         "TransitionsHeading",
         "TransitionTypeLabel",

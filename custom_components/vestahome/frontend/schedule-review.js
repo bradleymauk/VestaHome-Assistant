@@ -1,10 +1,17 @@
 // Temporary scheduling UX only. No timers, persistence, HA commands or execution.
-import { validateMessage } from './editor.js';
+import { validateMessage, TRANSITIONS } from './editor.js';
+import { UI_LABELS } from './shared-labels.js';
 
 const RECURRENCES=['Once','Daily','Weekly'];
 const HELP='Demo schedule drafts only. Lost on reload. Nothing will run or be sent.';
 function fail(message){throw new Error(message);}
 function freeze(value){if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;}
+export function scheduleTransitionDetails(options) {
+  const choice=TRANSITIONS.find(item=>item.value===(options.strategy||''));
+  if(!choice)fail('Unknown transition.');
+  if(!choice.value)return [`Transition: ${choice.name}`, 'Device default'];
+  return [`Transition: ${choice.name}`, `${UI_LABELS.TransitionStepSizeLabel}: ${options.step_size??1}`, `${UI_LABELS.TransitionIntervalLabel}: ${options.step_interval_ms?options.step_interval_ms+' ms':'Device default'}`];
+}
 export function schedulerClock(now,zone) {
   const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now).map(part=>[part.type,part.value]));
   return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
@@ -63,7 +70,7 @@ export class ReviewSchedulePanel {
       this.form.querySelector('[data-when]').value=record?.local_datetime||schedulerClock(new Date(Date.now()+3600000),zone);this.form.querySelector('[data-repeat]').value=record?.recurrence||'Once';
       this.form.querySelector('[data-zone]').textContent=`Demo scheduler time zone: ${zone} · recurring drafts retain this wall-clock time.`;this.form.querySelector('[data-error]').textContent='';
       const board=this.form.querySelector('[data-captured]');this.renderBoard(board,this.capture.message.bits.flat(),workspace.capabilities.display);board.setAttribute('role','img');board.setAttribute('aria-label','Captured schedule board preview');
-      this.form.querySelector('[data-transition]').textContent=this.capture.transition.strategy?`Transition: ${this.capture.transition.strategy}; step size ${this.capture.transition.step_size}; delay ${this.capture.transition.step_interval_ms||'device default'}.`:'Transition: Classic · device default.';
+      const transitionDetail=this.form.querySelector('[data-transition]');transitionDetail.classList.add('transition-detail');transitionDetail.replaceChildren(...scheduleTransitionDetails(this.capture.transition).map(text=>{const part=document.createElement('span');part.textContent=text;return part;}));
       this.checkFields();this.mode(true);this.form.showModal();this.form.querySelector('[data-when]').focus();
     }catch{this.capture=null;this.workspace.error.textContent='Unable to open the demo schedule. Check transition settings.';this.mode(false);}
   }
