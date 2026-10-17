@@ -5,7 +5,7 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
-HA-003 permanent user-only Save/Library UI pass (2026-10-17, CI pending):
+HA-003 permanent user-only Save/Library UI pass (verified 2026-10-17):
 mounted the authenticated client independently of board selection/health. Added
 complete-draft Save, cross-category collision preview/explicit overwrite, paged
 Saved/Deleted lists and category picker, selected-board Preview, undoable transfer,
@@ -33,7 +33,24 @@ remaining a destructive target after a stale read, limits recovered deletion und
 to the original open Library session, refreshes/closes nested edit/purge after
 reconciliation, and clears stale empty-state text before unavailable admission.
 Three pure panel-state tests complement a new real-browser stale-selection case.
-Local strict evidence: 228 foundation/50 frontend; final exact-source CI pending.
+Final implementation source e0a835a passed all five jobs in
+[run 39070217120](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/39070217120):
+228 foundation/50 frontend per Windows/Linux lane, all required regular and
+concentrated 1k/2.5k/5k workloads, 224 isolated HA, 7 HTTP and 76 Chromium/Firefox
+cases, no required warnings/failures/skips. Local exact-source gates passed too.
+Prepared only the source-identified package under ignored artifacts/private-preview/
+e0a835a61755 (SHA-256 74cbc6807e7192e395544fbeccbd22a1d39adedc72b205d4dc6ed27f90134766).
+It was not copied to HA; the hosted eight-file demo remains at c4f1ab22e7e9.
+
+Next offline increments, in priority order (no live HA/key/board or owner visual
+confirmation needed): category rename/removal and ordering presentation against
+the existing atomic commands; richer user-item carousel/thumbnail presentation
+with bounded retrieval; animated virtual Current parity and lifecycle checks.
+Bundled catalog admission remains a separate shared-identity/vector gate.
+Actual integration/private-database installation, coherent Green backup/restore
+and restart need separate authorization. Replacing the newly expanded eleven-file
+static demo also needs separate approval; no such action is implied by this pass.
+AI, search, mobile, sync and distribution remain deferred/separate.
 
 HA-003 authenticated permanent-Library command pass (verified 2026-10-17):
 owner directed continuation on work requiring neither approval nor a board; visual

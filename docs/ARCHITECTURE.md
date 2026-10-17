@@ -512,7 +512,7 @@ Authenticated cached Current/status commands now use the same observation owner.
 The first dependency-free frontend now consumes this boundary; FRONTEND.md owns
 its package layout, transient drafts, input rules, validation and remaining gates.
 
-## HA-003 authenticated send boundary
+## HA-003 authenticated command boundaries
 
 ### Independent saved-Library command
 
