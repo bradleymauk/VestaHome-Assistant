@@ -175,8 +175,12 @@ current-page selection and all-bundled snapshot are reviewed before confirmation
 no cross-page selection is retained. Originals restore before selected user copies
 so recovery does not immediately re-archive a selected linked copy. The original
 count-only receipt is replay-safe; names are inspected through bounded point reads
-after commit. Bulk permanent deletion remains separate unfinished work. This
-private transport does not change the shared naming/identity contracts.
+after commit. Explicit current-page permanent deletion now shares the same
+bounded generation fence and count-only receipt, with its own named review and
+irrecoverability warning. All members must still be Deleted. User payload purge
+retains stale-ID markers; original purge affects its overlay, not its package or
+reserved name. Active replacements and unselected items remain unchanged. This
+private transport does not change the shared naming/identity contracts or schema.
 
 Restore preserves a user item's ID/content. If its name is active/reserved again,
 choose the first unused ` (restored N)` suffix within the same type's namespace,

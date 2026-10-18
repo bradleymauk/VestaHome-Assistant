@@ -374,6 +374,71 @@ async def test_deleted_selected_recovery_reviews_exact_items_and_returns_real_na
         publish.assert_not_called()
 
 
+async def test_bulk_permanent_delete_cancel_confirm_and_reload_preserve_unselected_items(
+    installation, browser_page, hass
+):
+    workspace = await open_workspace(installation, browser_page)
+    page, _ = browser_page
+    draft = await workspace.evaluate("element=>element.draft.snapshot()")
+    for name in ("Trash one", "Keep deleted"):
+        created = await seed(hass, name)
+        await change(hass, "delete", *created.references[0])
+    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        library = await library_dialog(workspace)
+        await select_category(library, "Birthday")
+        await library.locator('[data-view="graphics"]').click()
+        await library.get_by_role("button", name="Candle", exact=True).click()
+        await expect(library.locator("[data-delete]")).to_be_enabled()
+        await library.locator("[data-delete]").click()
+        await library.locator('[data-view="deleted"]').click()
+        await select_category(library, "All categories")
+        await library.get_by_role("button", name="Candle", exact=True).click()
+        await expect(library.locator('[data-view="saved"]')).to_be_enabled()
+        await library.get_by_role("button", name="Trash one", exact=True).click(
+            modifiers=["Control"]
+        )
+        await expect(library.locator("[data-purge-selected]")).to_be_visible()
+        await expect(library.locator("[data-purge]")).to_be_hidden()
+        generation = int(
+            await workspace.evaluate("element=>element.libraryPanel.pageScope.generation")
+        )
+        await library.locator("[data-purge-selected]").click()
+        review = workspace.get_by_role(
+            "dialog", name="Permanently delete selected items?", exact=True
+        )
+        await expect(review.locator("[data-close]")).to_be_focused()
+        await expect(review.locator("[data-recovery-items] li")).to_have_count(2)
+        await expect(review.locator("[data-recovery-items]")).to_contain_text("Candle")
+        await expect(review.locator("[data-recovery-items]")).to_contain_text("Trash one")
+        await expect(review.locator("p").first).to_contain_text("cannot be recovered")
+        await review.locator("[data-close]").click()
+        await expect(library.get_by_role("button", name="Trash one", exact=True)).to_be_visible()
+        assert (
+            int(await workspace.evaluate("element=>element.libraryPanel.pageScope.generation"))
+            == generation
+        )
+        await library.locator("[data-purge-selected]").click()
+        await review.locator("[data-submit]").click()
+        await expect(review).not_to_be_visible()
+        await expect(library.locator("[data-status]")).to_contain_text("Permanently deleted 2")
+        assert (
+            int(await workspace.evaluate("element=>element.libraryPanel.pageScope.generation"))
+            == generation + 1
+        )
+        await expect(library.get_by_role("button", name="Candle", exact=True)).to_have_count(0)
+        await expect(library.get_by_role("button", name="Trash one", exact=True)).to_have_count(0)
+        await expect(library.get_by_role("button", name="Keep deleted", exact=True)).to_be_visible()
+        assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
+        await library.locator("[data-close]").click()
+        await page.reload()
+        await expect(workspace.locator("[data-library]")).to_be_enabled()
+        library = await library_dialog(workspace)
+        await library.locator('[data-view="deleted"]').click()
+        await expect(library.get_by_role("button", name="Trash one", exact=True)).to_have_count(0)
+        await expect(library.get_by_role("button", name="Keep deleted", exact=True)).to_be_visible()
+        publish.assert_not_called()
+
+
 async def test_restore_all_bundled_reviews_across_categories_not_only_visible_deletions(
     installation, browser_page, hass
 ):

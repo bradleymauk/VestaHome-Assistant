@@ -166,17 +166,19 @@ class LibraryMutations:
         )
         return self._write(restored)
 
-    def _recovery_selection(self, identities, generation):
+    def _recovery_selection(
+        self, identities, generation, *, error_code="invalid_recovery_selection"
+    ):
         if type(generation) is not int or generation != self.records.generation:
             raise LibraryError("stale_generation")
         if (
             type(identities) not in (list, tuple)
             or not 1 <= len(identities) <= MAX_RECOVERY_SELECTION
         ):
-            raise LibraryError("invalid_recovery_selection")
+            raise LibraryError(error_code)
         selected = tuple(_identity(identity) for identity in identities)
         if len(set(selected)) != len(selected):
-            raise LibraryError("invalid_recovery_selection")
+            raise LibraryError(error_code)
         return selected
 
     def restore_selected(self, identities, generation):
@@ -192,6 +194,18 @@ class LibraryMutations:
     def purge(self, identity, revision):
         item = self._expected(identity, revision, trashed=True)
         self.records.purge(item.id, item.revision + 1)
+
+    def purge_selected(self, identities, generation):
+        """Purge only an admitted Deleted selection in the caller's transaction."""
+        selected = self._recovery_selection(
+            identities, generation, error_code="invalid_deleted_selection"
+        )
+        items = [self.records.item(identity) for identity in selected]
+        if any(not item.trashed for item in items):
+            raise LibraryError("invalid_deleted_selection")
+        for item in items:
+            self.purge(item.id, item.revision)
+        return len(items)
 
     def delete_category(self, identity, revision, generation, *, disposition="empty"):
         if type(generation) is not int or generation != self.records.generation:

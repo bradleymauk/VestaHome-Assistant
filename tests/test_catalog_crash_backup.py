@@ -147,6 +147,38 @@ class CatalogCrashBackupTests(CatalogMutationFixture, unittest.TestCase):
                 self.assertFalse(reopened.get(identity).trashed)
                 self.assertFalse(reopened.get_original(CANDLE)[1].hidden)
 
+    def test_bulk_purge_abrupt_exit_keeps_entire_batch_or_original_count_receipt(self):
+        from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+
+        for phase in ("overlay", "before", "after"):
+            with self.subTest(phase=phase):
+                path = self.fresh()
+                store = self.store(path)
+                created = self.execute(store, "create", "Deleted", SAVED_CATEGORY_ID, board("Blue"))
+                identity, revision = created.references[0]
+                deleted = self.execute(store, "delete", identity, revision)
+                hidden = self.execute(store, "hide_original", CANDLE, 1, deleted.generation)
+                arguments = ([CANDLE, identity], hidden.generation)
+                token = store.prepare("purge_selected", *arguments)
+                self.run_child(
+                    path, phase, token=asdict(token), command="purge_selected", args=list(arguments)
+                )
+                reopened = self.store(path)
+                result = reopened.reconcile(token)
+                self.assertEqual(result is None, phase != "after")
+                self.assertEqual(reopened.get_original(CANDLE)[1].purged, phase == "after")
+                entries = reopened.page_items(trashed=True).entries
+                self.assertEqual(
+                    {entry.id for entry in entries},
+                    set() if phase == "after" else {CANDLE, identity},
+                )
+                result = reopened.execute(token, "purge_selected", *arguments)
+                self.assertEqual(
+                    (result.affected, result.references, result.generation),
+                    (2, (), hidden.generation + 1),
+                )
+                self.assertEqual(reopened.page_items(trashed=True).entries, ())
+
     def test_exit_after_archive_or_detach_rolls_back_both_user_and_overlay(self):
         for phase in ("archive", "overlay"):
             with self.subTest(phase=phase):

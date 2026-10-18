@@ -103,6 +103,11 @@ generation once. Its domain owner prevalidates membership/lifecycle before write
 catalog originals restore before user copies, preserving both when jointly selected.
 Any failure rolls the entire batch back. Retry returns its original count without
 another mutation. No schema or whole-collection payload cache is introduced.
+`purge_selected` uses the same 1–64-ID/generation admission and count-only receipt.
+It prevalidates all members as Deleted before changing any record. User payloads
+are purged with identity markers; bundled originals are marked purged only in
+their overlays. Active saved replacements and unselected items are never added
+to the request implicitly. Selection review/confirmation is mandatory in the UI.
 The catalog-only `deleted_originals` read projects at most thirty fixed registry
 identities and overlay metadata; it never loads user boards or enumerates their
 Deleted collection. The UI reviews that exact global original snapshot, or its

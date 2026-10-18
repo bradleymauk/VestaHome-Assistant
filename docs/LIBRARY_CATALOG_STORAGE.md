@@ -71,6 +71,14 @@ fixed registry/overlay metadata for at most thirty recoverable originals, withou
 reading user payloads; it is not a general unpaged Library API. See FRONTEND.md for
 captured review, page-selection scope and unresolved-result behavior.
 
+`purge_selected` shares the 1–64-ID/exact-generation private batch boundary and
+count-only receipt. Prevalidation rejects active, purged, missing or duplicate
+members before writes. Original overlays are purged before selected user copies;
+purging a linked user detaches its association in the same transaction. An active
+replacement is never implicitly included. A lost reply replays the original
+receipt, not the deletion. Owned child-process probes exercise mid-overlay,
+pre-COMMIT and post-COMMIT exit/reopen/retry. This is not physical power-loss proof.
+
 The same owner handles exact mixed original/user permutations and drag-to-new-
 category. Hidden/Deleted/missing/foreign/duplicate IDs are rejected; exact no-ops
 preserve revisions and generation. Rank updates write only metadata and do not

@@ -23,6 +23,7 @@ MUTATIONS = {
     "delete": ({"identity", "revision"}, set()),
     "restore": ({"identity", "revision"}, set()),
     "restore_selected": ({"identities", "generation"}, set()),
+    "purge_selected": ({"identities", "generation"}, set()),
     "purge": ({"identity", "revision"}, set()),
     "add_category": ({"name"}, set()),
     "rename_category": ({"identity", "revision", "name"}, set()),
@@ -122,11 +123,15 @@ def _arguments(command, value, mutations):
     if type(command) is not str or command not in mutations:
         raise LibraryError("invalid_operation")
     fields(value, *mutations[command])
-    if command == "restore_selected" and (
+    if command in ("restore_selected", "purge_selected") and (
         type(value["identities"]) is not list
         or not 1 <= len(value["identities"]) <= MAX_RECOVERY_SELECTION
     ):
-        raise LibraryError("invalid_recovery_selection")
+        raise LibraryError(
+            "invalid_recovery_selection"
+            if command == "restore_selected"
+            else "invalid_deleted_selection"
+        )
     result = {}
     for key, part in value.items():
         if key in ("identity", "category_id"):

@@ -37,6 +37,7 @@ export function libraryCategoryRows(page,selected,savedId,deleted=false) {
 Object.assign(ERRORS,{protected_category:'Saved must remain last and cannot be renamed or removed.',category_not_empty:'This category now contains items. Close and review its removal again.',invalid_order:'The complete order could not be validated. Refresh before trying again.',operation_too_large:'This ordering action exceeds the 5000-identity request budget. Nothing was reordered; Library content is not limited or removed.'});
 Object.assign(ERRORS,{stale_catalog_review:'The bundled graphic or its saved replacement changed. Close this review and try again.',catalog_confirmation_required:'This name belongs to a bundled graphic. Review its existing board before replacing it.',catalog_reconciliation_required:'This bundled name needs reconciliation. Nothing was changed.',original_missing:'That bundled graphic is unavailable.',original_gone:'That bundled graphic was permanently removed from this Library.',invalid_lifecycle:'This graphic changed state. Refresh before continuing.'});
 ERRORS.invalid_recovery_selection='Select 1–64 distinct deleted items from this page. Refresh if an item is no longer deleted. Nothing was restored.';
+ERRORS.invalid_deleted_selection='Select 1–64 distinct deleted items from this page. Refresh if an item is no longer deleted. Nothing was permanently deleted.';
 
 export function libraryTrashed(item) {return item.is_original===true?item.hidden||item.purged:item.trashed;}
 export async function libraryDetail(client,entry) {return client.get(entry.id,entry.is_original===true?'get_original':'get');}
@@ -130,7 +131,7 @@ export class LibraryPanel {
     q(this.library,'[data-category-name]').oninput=()=>this.buttons();q(this.library,'[data-add-category]').onclick=()=>this.run(this.library,async valid=>{const name=this.names.normalize(q(this.library,'[data-category-name]').value);await this.mutation('add_category',{name},valid);q(this.library,'[data-category-name]').value='';await this.categories(this.library,null,valid);await this.items(null,valid);});
     q(this.library,'[data-delete]').onclick=()=>this.changeItem('delete');q(this.library,'[data-restore]').onclick=()=>this.changeItem('restore');
     q(this.library,'[data-purge]').onclick=()=>this.openItemConfirmation('purge');
-    q(this.purge,'[data-submit]').onclick=()=>this.purgeMode==='restore-selected'?this.restoreBulkSelection():this.run(this.purge,async valid=>{const action=libraryItemCommand(this.purgeMode,this.purgeTarget,this.confirmGeneration);await this.mutation(action.command,action.args,valid);await this.categories(this.library,null,valid);await this.items(null,valid);this.purge.close();});
+    q(this.purge,'[data-submit]').onclick=()=>this.purgeMode==='restore-selected'?this.restoreBulkSelection():this.purgeMode==='purge-selected'?this.purgeBulkSelection():this.run(this.purge,async valid=>{const action=libraryItemCommand(this.purgeMode,this.purgeTarget,this.confirmGeneration);await this.mutation(action.command,action.args,valid);await this.categories(this.library,null,valid);await this.items(null,valid);this.purge.close();});
     for(const mode of ['rename','move'])q(this.library,`[data-${mode}]`).onclick=()=>{this.edit.setAttribute('aria-label','Edit saved board');q(this.edit,'h2').textContent='Edit saved board';q(this.edit,'[data-library-name]').setAttribute('aria-label','Rename saved board');this.openEdit(mode);};
     q(this.edit,'[data-library-name]').oninput=()=>this.buttons();q(this.edit,'[data-submit]').onclick=()=>this.submitEdit();
     q(this.library,'[data-load]').onclick=()=>this.loadSelected();
@@ -333,9 +334,9 @@ export class LibraryPanel {
     for(const action of ['load','delete','restore','purge','rename','move']){const button=q(this.library,`[data-${action}]`),deleted=this.view==='deleted';button.hidden=(['restore','purge'].includes(action)?!deleted:deleted)||(action==='rename'&&this.selected?.is_original===true);button.disabled=this.working||!this.selected||(action!=='load'&&unresolved);}
     if(this.recoveryInstalled){const deleted=this.view==='deleted',count=this.deletedSelection?.size||0,multiple=deleted&&count>1;
       for(const action of ['restore','purge','load'])if(multiple)q(this.library,`[data-${action}]`).hidden=true;
-      const selected=q(this.library,'[data-restore-selected]'),bundled=q(this.library,'[data-restore-bundled]'),status=q(this.library,'[data-recovery-selection]');selected.hidden=!multiple;bundled.hidden=!deleted||!this.client.catalog;selected.disabled=bundled.disabled=this.working||unresolved;
+      const selected=q(this.library,'[data-restore-selected]'),purge=q(this.library,'[data-purge-selected]'),bundled=q(this.library,'[data-restore-bundled]'),status=q(this.library,'[data-recovery-selection]');selected.hidden=purge.hidden=!multiple;bundled.hidden=!deleted||!this.client.catalog;selected.disabled=purge.disabled=bundled.disabled=this.working||unresolved;
       status.hidden=!deleted;status.textContent=`${count} selected on this page. Ctrl-click toggles; Shift-click selects a range. Changing page, category or tab clears the selection.`;
-      if(this.purgeMode==='restore-selected')q(this.purge,'[data-submit]').disabled=this.working||unresolved||!this.bulkCapture;
+      if(['restore-selected','purge-selected'].includes(this.purgeMode))q(this.purge,'[data-submit]').disabled=this.working||unresolved||!this.bulkCapture;
     }
     this.syncGraphicPatternControls();
   }
@@ -379,9 +380,10 @@ export class LibraryPanel {
   }
   installBulkRecovery() {
     this.recoveryInstalled=true;
-    q(this.library,'footer').insertAdjacentHTML('afterbegin','<button data-restore-bundled hidden></button><button data-restore-selected hidden></button>');
+    q(this.library,'footer').insertAdjacentHTML('afterbegin','<button data-restore-bundled hidden></button><button data-purge-selected hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg></button><button data-restore-selected hidden></button>');
     q(this.library,'[data-restore-bundled]').textContent=UI_LABELS.RestoreAllBundled;q(this.library,'[data-restore-selected]').textContent=UI_LABELS.RestoreSelectedDeletedItems;
     q(this.library,'[data-restore-bundled]').onclick=()=>this.openBulkRecovery(true);q(this.library,'[data-restore-selected]').onclick=()=>this.openBulkRecovery(false);
+    const purge=q(this.library,'[data-purge-selected]');purge.title=UI_LABELS.DeleteTitleCase+' selected items permanently';purge.setAttribute('aria-label',purge.title);purge.onclick=()=>this.openBulkPurge();
     q(this.library,'[data-items]').insertAdjacentHTML('beforebegin','<p data-recovery-selection hidden role="status"></p>');
     q(this.purge,'p').insertAdjacentHTML('afterend','<ul data-recovery-items></ul>');
     this.library.addEventListener('close',()=>{if(!this.library.open){this.deletedSelection=new Set();this.deletedAnchor=null;}});
@@ -398,23 +400,27 @@ export class LibraryPanel {
       if(this.selected)this.board(q(this.library,'[data-detail]'),detail.message);else q(this.library,'[data-detail]').replaceChildren();
     });
   }
-  openBulkRecovery(bundled=false) {
+  openBulkRecovery(bundled=false) {return this.openBulkDeleted(bundled,false);}
+  openBulkPurge() {return this.openBulkDeleted(false,true);}
+  openBulkDeleted(bundled,permanent) {
     if(this.working||this.client.unresolved||this.view!=='deleted')return;
     return this.run(this.library,async valid=>{
-      let entries,generation;
+      let entries,generation;const invalid=permanent?'invalid_deleted_selection':'invalid_recovery_selection';
       if(bundled){const snapshot=await this.client.deletedOriginals();valid();entries=snapshot.entries;generation=snapshot.generation;}
-      else{entries=this.pageEntries.filter(entry=>this.deletedSelection?.has(entry.id));generation=this.pageScope.generation;const page=await this.client.page('page_items',{category_id:this.pageScope.category_id,trashed:true,limit:1});valid();if(page.generation!==generation)throw libraryError('stale_generation');}
-      if(!entries.length){if(!bundled)throw libraryError('invalid_recovery_selection');q(this.library,'[data-status]').textContent='No deleted bundled graphics to restore.';return;}
-      if(entries.length>LIBRARY_RECOVERY_LIMIT||new Set(entries.map(entry=>entry.id)).size!==entries.length)throw libraryError('invalid_recovery_selection');
-      this.bulkCapture=Object.freeze({generation,entries:Object.freeze(entries.map(entry=>Object.freeze({id:entry.id,name:entry.name,is_original:entry.is_original===true})))});
+      else{entries=this.pageEntries.filter(entry=>this.deletedSelection?.has(entry.id));if(entries.length!==(this.deletedSelection?.size||0))throw libraryError(invalid);generation=this.pageScope.generation;const page=await this.client.page('page_items',{category_id:this.pageScope.category_id,trashed:true,limit:1});valid();if(page.generation!==generation)throw libraryError('stale_generation');}
+      if(!entries.length){if(!bundled)throw libraryError(invalid);q(this.library,'[data-status]').textContent='No deleted bundled graphics to restore.';return;}
+      if(entries.length>LIBRARY_RECOVERY_LIMIT||new Set(entries.map(entry=>entry.id)).size!==entries.length)throw libraryError(invalid);
+      this.bulkCapture=Object.freeze({command:permanent?'purge_selected':'restore_selected',generation,entries:Object.freeze(entries.map(entry=>Object.freeze({id:entry.id,name:entry.name,is_original:entry.is_original===true})))});
       this.purgeMode='restore-selected';this.purge.setAttribute('aria-label','Restore deleted items?');q(this.purge,'h2').textContent='Restore deleted items?';q(this.purge,'[data-submit]').textContent=UI_LABELS.RestoreSelectedDeletedItems;
       q(this.purge,'p').textContent=`Restore exactly these ${entries.length} items in one action. ${bundled?'All recoverable bundled originals across all categories are included. ':''}${entries.some(entry=>entry.is_original)?'Restoring originals can move their active saved replacements to Deleted. Selected user copies are restored after originals, with unused names. ':''}Name collisions receive a recovery suffix; newer items are never overwritten. Nothing is published.`;
+      if(permanent){this.purgeMode='purge-selected';this.purge.setAttribute('aria-label','Permanently delete selected items?');q(this.purge,'h2').textContent='Permanently delete selected items?';q(this.purge,'[data-submit]').textContent=UI_LABELS.DeleteTitleCase;
+        q(this.purge,'p').textContent=`Permanently delete exactly these ${entries.length} selected items on this page. Saved board contents cannot be recovered. Bundled originals are removed from Deleted, not their installed package or reserved names. Active replacements and all unselected items are unchanged. Nothing is published.`;}
       q(this.purge,'[data-recovery-items]').replaceChildren(...entries.map(entry=>{const row=document.createElement('li');row.textContent=entry.name+(entry.is_original?' · bundled original':' · saved board');return row;}));
       this.show(this.purge);q(this.purge,'[data-close]').focus();
     });
   }
   restoreBulkSelection() {
-    if(!this.bulkCapture||this.client.unresolved)return;
+    if(!this.bulkCapture||this.bulkCapture.command==='purge_selected'||this.client.unresolved)return;
     const capture=this.bulkCapture;
     return this.run(this.purge,async valid=>{
       const result=await this.mutation('restore_selected',{identities:capture.entries.map(entry=>entry.id),generation:capture.generation},valid);
@@ -428,6 +434,20 @@ export class LibraryPanel {
     try{await this.categories(this.library,null,valid);await this.items(null,valid);
       if(capture){const names=[];for(const entry of capture.entries){const item=await libraryDetail(this.client,entry);valid();names.push(item.name);}q(this.library,'[data-status]').textContent=`Restored ${result.affected} items. Current names: ${names.join('; ')}`;}
     }catch{valid();q(this.library,'[data-error]').textContent='Restore committed, but the display refresh could not finish. Refresh Library; do not repeat the restore.';}
+  }
+  purgeBulkSelection() {
+    if(this.bulkCapture?.command!=='purge_selected'||this.client.unresolved)return;
+    const capture=this.bulkCapture;
+    return this.run(this.purge,async valid=>{
+      const result=await this.mutation('purge_selected',{identities:capture.entries.map(entry=>entry.id),generation:capture.generation},valid);
+      this.bulkCapture=null;await this.finishBulkPurge(result,valid,capture);this.purge.close();
+    });
+  }
+  async finishBulkPurge(result,valid,capture=null) {
+    if(capture){const purged=new Set(capture.entries.map(entry=>entry.id));this.undo=(this.undo||[]).filter(entry=>!purged.has(entry.id));}
+    q(this.library,'[data-status]').textContent=`Permanently deleted ${result.affected} items. Nothing was published.`;
+    try{await this.categories(this.library,null,valid);await this.items(null,valid);}
+    catch{valid();q(this.library,'[data-error]').textContent='Deletion committed, but the display refresh could not finish. Refresh Library; do not repeat the deletion.';}
   }
   installGraphicColors() {
     const host=document.createElement('div');host.className='graphic-colors';host.style.visibility='hidden';host.style.minHeight='128px';host.style.marginTop='12px';
@@ -517,5 +537,5 @@ export class LibraryPanel {
     await this.mutation(kind==='category'?'reorder_categories':'reorder_items',{...(kind==='item'?{category_id:category}:{}),identities,generation:snapshot.generation},valid);
     if(kind==='category')await this.categories(this.library,null,valid);await this.items(null,valid);q(this.library,'[data-status]').textContent='Order saved. Nothing was published.';
   });}
-  async confirmRecovered(dialog,result,valid) {const command=this.client.pending.descriptor.command;this.recordResult(command,result);q(dialog,'[data-status]').textContent='Original operation committed.';if(['create','overwrite','replace_original'].includes(command)&&this.save.open){this.saved();return;}if(this.library.open){if(command==='restore_selected'){const capture=this.bulkCapture;this.bulkCapture=null;await this.finishBulkRecovery(result,valid,capture);if(this.purge.open)this.purge.close();return;}if(command==='restore'&&result.references[0]){const restored=await this.client.get(result.references[0].id);valid();q(dialog,'[data-status]').textContent='Restored: '+restored.name;}if(['rename_category','delete_category'].includes(command))await this.refreshCategory(valid);else{if(['add_category','reorder_categories','move_to_new_category','move_graphic_to_new_category','restore_original'].includes(command))await this.categories(this.library,null,valid);await this.items(null,valid);}if([this.edit,this.purge,this.categoryEdit,this.categoryDelete].includes(dialog))dialog.close();}}
+  async confirmRecovered(dialog,result,valid) {const command=this.client.pending.descriptor.command;this.recordResult(command,result);q(dialog,'[data-status]').textContent='Original operation committed.';if(['create','overwrite','replace_original'].includes(command)&&this.save.open){this.saved();return;}if(this.library.open){if(command==='purge_selected'){const capture=this.bulkCapture?.command==='purge_selected'?this.bulkCapture:{entries:this.client.pending.descriptor.arguments.identities.map(id=>({id}))};this.bulkCapture=null;await this.finishBulkPurge(result,valid,capture);if(this.purge.open)this.purge.close();return;}if(command==='restore_selected'){const capture=this.bulkCapture;this.bulkCapture=null;await this.finishBulkRecovery(result,valid,capture);if(this.purge.open)this.purge.close();return;}if(command==='restore'&&result.references[0]){const restored=await this.client.get(result.references[0].id);valid();q(dialog,'[data-status]').textContent='Restored: '+restored.name;}if(['rename_category','delete_category'].includes(command))await this.refreshCategory(valid);else{if(['add_category','reorder_categories','move_to_new_category','move_graphic_to_new_category','restore_original'].includes(command))await this.categories(this.library,null,valid);await this.items(null,valid);}if([this.edit,this.purge,this.categoryEdit,this.categoryDelete].includes(dialog))dialog.close();}}
 }

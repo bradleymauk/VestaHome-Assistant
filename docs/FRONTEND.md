@@ -646,6 +646,20 @@ prove the custom element executes successfully.
 
 ## Permanent Deleted selection and bulk recovery
 
+Multiple Deleted selection also exposes a trash action before Restore all selected,
+matching WPF's action order. It opens an exact named current-page review, focuses
+Cancel and warns that saved contents cannot be recovered. Nothing is removed until
+explicit confirmation. The frozen 1–64-ID/generation request is atomic; bundled
+originals lose their Deleted overlay, not their installed package/reserved name.
+Active replacements and unselected items remain unchanged. There is no purge-all
+or cross-page implicit selection. Confirmed purges remove only matching entries
+from the five-deletion undo stack; stale IDs still cannot resurrect payloads.
+Receipt reconciliation reports its original affected count without reading purged
+payloads. A later display-refresh failure explicitly says deletion committed and
+must not be repeated. No automatic retry, Save/Publish or board request is added.
+The authored installed cancel/confirm/reload case remains unexecuted while CI is
+deferred; offline DOM checks are not native focus/layout proof.
+
 Deleted supports native-button Ctrl-click toggles and Shift-click ranges on its
 current metadata page. Pressed state and a selection-count/instruction status are
 explicit. Changing page, category, tab, connection or closing Library discards the
@@ -656,7 +670,7 @@ metadata snapshot across all categories, not just the visible filter/page. It do
 not traverse or load the user's whole Deleted collection. An empty snapshot makes
 no mutation. Single-item restoration remains available through its existing path.
 
-Both bulk actions open an exact named-item list with Cancel focused. Original
+Both restoration actions open an exact named-item list with Cancel focused. Original
 recovery warns that an active replacement may be archived, not erased; user copies
 get free recovery names rather than overwriting newer items. The authenticated
 command captures immutable ordered IDs and exact generation. One transaction
@@ -726,6 +740,10 @@ Linux HA/browser runner; lint/source checks on Windows are not browser evidence.
 Desktop category navigation/commands have an independently bounded scroll area.
 Revealing the new-category drop target must leave the carousel source in view;
 native drag tests assert both bounds rather than synthesizing a successful drop.
+Private page cursors retain their server ordering semantics: category positions
+start at zero, while item ranks start at one. Both still require canonical bounded
+decimal strings and matching collection/generation/scope. The same validation
+applies to legacy and catalog pages, including context-menu generation probes.
 
 ## Remaining native input and spoken-output checks (HA-003)
 

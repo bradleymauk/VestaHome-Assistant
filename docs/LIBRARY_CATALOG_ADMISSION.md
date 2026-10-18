@@ -83,9 +83,14 @@ activation may bypass its separate persistence and deployment gates.
 
 ## Ordered implementation
 
-The fresh-file SQL foundation for step 3 is described in
-[LIBRARY_CATALOG_STORAGE.md](LIBRARY_CATALOG_STORAGE.md). This opt-in test
-candidate does not activate the catalog or complete steps 3–7.
+The fresh-file SQL owner and conservative installation selector are described in
+[LIBRARY_CATALOG_STORAGE.md](LIBRARY_CATALOG_STORAGE.md). Fresh installations
+select the catalog owner; existing user-only stores remain on their original
+owner without migration. The historical data/reference slices above do not by
+themselves establish this runtime wiring or installed proof. TODO.md owns current
+evidence for steps 3–7. Offline archive preparation/inspection may proceed while
+installed verification is deferred, but cannot admit step 8 or waive its gates;
+see [private pilot preparation](PRIVATE_PREVIEW.md).
 
 1. Export and freeze a small shared manifest in the VestaHome spec owner. Include
    catalog/version identity, explicit stable category/asset registry, ordered

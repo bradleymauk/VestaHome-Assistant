@@ -77,6 +77,8 @@ export const styles = `
   .durable-library .category-sidebar,.durable-library .library-content { min-width:0; }
   .durable-library .category-sidebar { border-right:1px solid var(--divider-color);padding-right:12px;max-height:calc(90vh - 180px);overflow-y:auto;scrollbar-gutter:stable; }
   .durable-library .category-sidebar select { width:100%; }
+  .durable-library [data-purge-selected] { color:var(--error-color); }
+  .durable-library [data-purge-selected] svg { width:18px;height:18px;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round; }
   .durable-library .category-rail { display:grid;gap:4px;max-height:360px;overflow:auto; }
   .durable-library .category-rail button { display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;border:1px solid var(--divider-color); }
   .durable-library .category-rail button>span:first-child { min-width:0;overflow-wrap:anywhere; }

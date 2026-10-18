@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {LibraryPanel,libraryMenuActions,libraryMenuPosition} from '../custom_components/vestahome/frontend/library-panel.js';
+import {LibraryClient} from '../custom_components/vestahome/frontend/library-client.js';
 import {UI_LABELS} from '../custom_components/vestahome/frontend/shared-labels.js';
 import {ColorPatternState,createColorPattern,PATTERN_COLORS} from '../custom_components/vestahome/frontend/color-pattern.js';
 
@@ -75,6 +76,36 @@ test('Selected recovery refuses stale page scope and reports a committed restore
   assert.match(nodes.get('[data-status]').textContent,/Restored 2/);assert.match(nodes.get('[data-error]').textContent,/Restore committed/);assert.deepEqual(value.events,[]);
 }));
 
+test('Bulk permanent deletion reviews immutable current-page names, focuses Cancel and mutates only on confirmation',()=>withDocument(async()=>{
+  const {value,item}=fixture(),nodes=new Map();value.view='deleted';value.purge=node('dialog');value.purge.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,node());return nodes.get(selector);};
+  const entries=[{...item,name:'Candle'},{...item,id:'second',name:'Saved copy',is_original:false},{...item,id:'unselected',name:'Keep'}];value.pageEntries=entries;value.deletedSelection=new Set(['original','second']);value.show=dialog=>{dialog.open=true;};
+  await value.openBulkPurge();assert.equal(value.purge.open,true);assert.equal(value.purgeMode,'purge-selected');assert.equal(nodes.get('[data-close]').focused,1);assert.equal(value.bulkCapture.command,'purge_selected');assert.deepEqual(value.bulkCapture.entries.map(entry=>entry.name),['Candle','Saved copy']);assert.deepEqual(value.events,[]);
+  assert.match(nodes.get('p').textContent,/cannot be recovered/);assert.match(nodes.get('p').textContent,/Active replacements and all unselected items are unchanged/);assert.equal(nodes.get('[data-recovery-items]').children.length,2);
+  entries[0].id='changed';value.deletedSelection.clear();assert.equal(value.bulkCapture.entries[0].id,'original');assert.equal(Object.isFrozen(value.bulkCapture.entries[0]),true);
+  value.finishBulkPurge=async(result,_valid,capture)=>value.events.push({count:result.affected,ids:capture.entries.map(entry=>entry.id)});value.mutation=async(command,args)=>{value.events.push({command,args});return {affected:'2',references:[]};};
+  await value.restoreBulkSelection();assert.deepEqual(value.events,[]);
+  await value.purgeBulkSelection();assert.deepEqual(value.events,[{command:'purge_selected',args:{identities:['original','second'],generation:'9'}},{count:'2',ids:['original','second']}]);assert.equal(value.bulkCapture,null);assert.equal(value.purge.open,false);
+  await value.purgeBulkSelection();assert.equal(value.events.length,2);
+}));
+
+test('Bulk purge rejects stale or empty review and cannot act while an outcome is unresolved',()=>withDocument(async()=>{
+  const {value,item}=fixture();value.view='deleted';value.deletedSelection=new Set([item.id]);value.client.page=async()=>({generation:'10'});
+  await assert.rejects(value.openBulkPurge(),{code:'stale_generation'});assert.equal(value.bulkCapture,undefined);assert.deepEqual(value.events,[]);
+  value.client.page=async()=>({generation:'9'});value.deletedSelection.clear();await assert.rejects(value.openBulkPurge(),{code:'invalid_deleted_selection'});
+  value.deletedSelection=new Set([item.id,'off-page']);await assert.rejects(value.openBulkPurge(),{code:'invalid_deleted_selection'});assert.deepEqual(value.events,[]);
+  value.bulkCapture={command:'purge_selected',entries:[item],generation:'9'};value.client.unresolved=true;await value.purgeBulkSelection();assert.deepEqual(value.events,[]);
+}));
+
+test('Committed bulk purge never rereads purged payloads or offers retry after a refresh failure',()=>withDocument(async()=>{
+  const {value}=fixture(),nodes=new Map();value.library.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,{textContent:''});return nodes.get(selector);};value.undo=[{id:'original',revision:'2'},{id:'keep',revision:'1'}];value.client.get=()=>assert.fail('No read of a purged payload');value.categories=async()=>{throw {code:'library_unavailable'};};
+  await value.finishBulkPurge({affected:'2'},()=>{},{entries:[{id:'original'},{id:'second'}]});assert.deepEqual(value.undo,[{id:'keep',revision:'1'}]);assert.match(nodes.get('[data-status]').textContent,/Permanently deleted 2/);assert.match(nodes.get('[data-error]').textContent,/Deletion committed/);assert.match(nodes.get('[data-error]').textContent,/do not repeat/);
+}));
+
+test('Lost bulk-purge reply reconciles the original count after its dialog/capture was closed',()=>withDocument(async()=>{
+  const {value}=fixture(),events=[];value.client.pending={descriptor:{command:'purge_selected',arguments:{identities:['original','second']}}};value.recordResult=()=>{};value.purge=node('dialog');value.bulkCapture=null;value.finishBulkPurge=async(result,_valid,capture)=>events.push([result.affected,capture]);
+  await value.confirmRecovered(value.library,{affected:'2',references:[]},()=>{});assert.deepEqual(events,[['2',{entries:[{id:'original'},{id:'second'}]}]]);
+}));
+
 test('Pattern gestures change only local previews, retain the same native inputs and preserve session controls',()=>withDocument(async()=>{
   const {value,item}=fixture();value.graphicColors=node();const original={...item,color_pattern:true,colors:PATTERN_COLORS,color:'Red'};value.selected=original;let draws=0;value.patternState=new ColorPatternState({color:'Red',seedSource:()=>++draws});value.drawGraphicColors();const controls=value.patternControls;
   value.client.variant=value.client.get=value.client.page=()=>assert.fail('No API reads for local pattern gestures');value.events=[];assert.equal(value.selectGraphicColor('Blue'),true);assert.equal(original.color,'Red');assert.equal(original.message,item.message);assert.equal(value.selected.message.bits.flat().every(cell=>cell==='Blue'),true);assert.equal(draws,1);
@@ -120,6 +151,19 @@ test('Right-click reads/selects the actual original without mutation; Delete use
   const {value,row,item}=fixture();await value.openLibraryContext(row,{clientX:980,clientY:690});
   assert.equal(value.selected,item);assert.deepEqual(value.events,['preview']);assert.equal(value.contextMenu.open,true);assert.equal(value.contextChoices.children[0].textContent,'Delete');assert.equal(value.contextTarget.is_original,true);
   await value.chooseLibraryContext('delete');assert.deepEqual(value.events.at(-1),{command:'hide_original',args:{identity:'original',revision:'3',generation:'9'}});assert.equal(value.contextMenu.open,false);
+}));
+
+test('Category menu generation probe accepts an actual zero-position cursor through the real client codec',()=>withDocument(async()=>{
+  for(const catalog of [false,true]){
+    const {value,row}=fixture('category'),client=new LibraryClient(new Set(['Blank'])),id='00000000-0000-4000-8000-000000000001',calls=[];
+    client.connect({connection:{},callWS:async request=>{
+      const query=JSON.parse(request.payload);calls.push(query);assert.equal(query.op,'page_categories');assert.equal(query.limit,1);
+      return {payload:JSON.stringify({generation:'9',entries:[{id,name:'First category',revision:'1',category_id:null}],next_cursor:{collection_id:id,generation:'9',scope:[(catalog?'catalog-':'')+'categories',null,false],position:'0',identity:id}})};
+    }});client.catalog=catalog;
+    value.client.page=(...args)=>client.page(...args);
+    await value.openLibraryContext(row);
+    assert.equal(value.contextMenu.open,true);assert.deepEqual(value.contextChoices.children.map(button=>button.textContent),['Edit','Delete']);assert.equal(calls.length,1);assert.deepEqual(value.events,[]);
+  }
 }));
 
 test('Context dismissal clears private targets/listeners and restores only a still-connected origin',()=>withDocument(async()=>{

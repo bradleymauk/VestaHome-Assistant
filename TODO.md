@@ -5,6 +5,11 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Owner scope and priority
 
+- Owner deferred CI until November 2026 on 2026-10-18 because the account hold
+  cannot be resolved earlier. Continue offline; do not dispatch/rerun hosted jobs
+  or trigger them through pushes. Keep installed-browser evidence explicitly
+  pending. No automatic restart date or billing change is authorized.
+
 - HA AI is deferred until WPF AI is finished. Do not begin HA AI implementation
   or treat it as a prerequisite for the desktop catalog/Library pilot.
 - Replicate the current WPF desktop UX as closely as possible, including layout,
@@ -16,6 +21,65 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
   accessibility checks remain applicable.
 
 ## Current checkpoint
+
+HA-003 offline private-pilot package preparation (2026-10-18): owner approved the
+local review/commit/package step, not a push or installation. Reviewed the pending
+category-cursor and bounded permanent-deletion changes and their synthetic tests.
+Fresh pinned checks pass all 356 foundation and 126 frontend tests, zero failures
+or skips, plus all twelve isolated user/catalog 1k/2.5k/5k storage workloads with
+unchanged guards. Updated PRIVATE_PREVIEW.md's twelve-file static-demo inventory
+and added an installed Playground checklist for catalog, save/edit/overwrite,
+ordering, deletion/recovery and browser/HA restart persistence. Clarified backup,
+code-versus-data rollback, conservative existing-store admission and no live
+database copying/reset. Reconciled the admission plan's obsolete opt-in-only
+description without declaring its installed gate passed. This reviewed source
+is to be committed locally for exact-source archive preparation/inspection;
+the ignored archive and its manifest retain source/file hashes. No deployment
+admission is implied: installed-browser verification and the documented upstream
+heartbeat issue remain open. A live pilot requires explicit owner risk/gate
+review and separate backup/copy/install/restart authorization. CI remains deferred
+until owner resumes it in November or later. No push, Green/API/key/configuration,
+restart, physical board, dependency install or WPF change in this pass.
+
+HA-003 bounded permanent-deletion continuation (2026-10-18): inspected WPF's
+Deleted view, captured selected-item confirmation and purge coordinator before
+implementation. Added the private purge_selected command to existing legacy/
+catalog transaction, receipt and wire owners: 1–64 distinct IDs, exact generation,
+all-Deleted prevalidation, count-only receipt, one generation advance, atomic
+rollback and explicit original-token reconciliation. Original overlays/package/
+reserved names remain distinct; active replacements and unselected items are not
+implicitly removed. No schema, stored-item cap, new dependency or shared contract
+change. Multiple Deleted selection now shows trash before Restore all selected;
+an exact immutable named review focuses Cancel and states irrecoverability.
+No mutation before confirmation, no read of purged payloads, and a post-commit
+refresh failure cannot invite a second deletion. Selected purged undo entries are
+removed without discarding unselected ones. Added disposable SQL and real abrupt-
+process probes, offline review/retry/receipt tests and an authored installed
+cancel/confirm/reload case. All 356 offline foundation and 126 frontend tests pass
+with zero failures/skips; lint, formatting, source/contract and diff checks pass.
+All twelve required user/catalog regular/concentrated 1k/2.5k/5k storage workloads
+pass in a separate run with unchanged guards. The final JS reconciliation update
+also passes the frontend and source gates. Installed-browser/layout evidence is
+authored only, not executed. Process-exit evidence is not physical power-loss proof.
+CI stays deferred until owner resumes it in November or later. No push/commit,
+Green install/restart/configuration, locally stored key or physical board access.
+
+HA-003 offline category cursor correction (2026-10-18): traced menu admission
+through the real JS client and SQL page owner. Category positions are zero-based,
+but JS required every continuation position to be strictly positive. The menu's
+one-category generation probe therefore rejected the first category's position 0.
+A new local test reproduced invalid_library_response before the fix (17 focused
+client tests passed, one failed). Accept zero only for category cursors in both
+legacy and catalog modes; item ranks remain strictly positive. Keep canonical
+decimal, signed-64-bit upper bound, collection/generation/identity/scope checks.
+No menu focus/scroll heuristic or timeout change is used to mask the rejection.
+All 347 offline foundation and 120 frontend tests pass without failures/skips;
+lint, formatting, source/contract and diff checks pass. Added a menu regression
+using the real client cursor parser, covering both legacy and catalog modes,
+besides malformed/zero/maximum cursor positions. Native/browser confirmation is
+still unexecuted after this fix. Storage/scale evidence is unchanged, not rerun.
+CI and installed-browser execution remain deferred until owner resumes them in
+November or later. This pass stays local; no Green, keys, board or deployment.
 
 HA-003 hosted verification blocked (2026-10-18): latest pushed code/test revision
 5c48ea45e8cb298d432bff8dc0530cb4029361f6; run 39099696128 started no job steps.

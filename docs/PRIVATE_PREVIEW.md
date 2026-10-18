@@ -32,10 +32,10 @@ test runtimes, artifacts directory or local configuration into HA.
 
 ## A. Recommended first: board-free interface review
 
-Newly built packages include eleven static files: index.html, index.js, editor.js,
+Newly built packages include twelve static files: index.html, index.js, editor.js,
 session.js, styles.js, shared-labels.js, library-client.js, library-names.js,
-library-panel.js, library-review.js and schedule-review.js. Installed code mounts
-the permanent Library panel; the explicitly disconnected review composition root
+library-panel.js, color-pattern.js, library-review.js and schedule-review.js.
+Installed code mounts the permanent Library panel; the disconnected review composition root
 selects its separate memory-only adapter and never calls the permanent backend.
 Library items and schedule drafts are temporary memory only and lost on reload.
 The Graphics demo supports user-item/category drag sorting, category moves and
@@ -44,7 +44,7 @@ temporary saved boards/categories first; no bundled catalog is installed yet.
 Schedules never execute, register timers or call HA; time-zone transitions and
 quiet hours are not evaluated by the prototype. Installed scheduling remains
 unavailable. Existing approval to replace fewer files does
-not authorize deploying this expanded eleven-file package; obtain separate approval
+not authorize deploying this expanded twelve-file package; obtain separate approval
 before updating the owner's hosted preview. No hosted update is performed merely
 by building it. The prototype is not an installed HA Library or a durability test.
 
@@ -96,6 +96,15 @@ does not authorize binding it to the LAN or opening firewall/router ports.
 
 ## B. Optional later: installed integration review
 
+An archive can be prepared and inspected offline while deployment gates remain
+open. That is a preparation artifact, not admission to install it. Before any
+live copy/restart, review the unresolved upstream heartbeat defect in
+HA_TEST_ENVIRONMENT.md and the installed-browser evidence recorded in TODO.md.
+Deferring CI does not establish a passing installed-interface gate or authorize
+an exception. Any proposed owner-only pilot exception needs an explicit decision
+covering those risks, its target/version, backup and rollback; it is not a release
+waiver. Do not change dependencies, patch HA or disable heartbeats to proceed.
+
 This is separate from the static demo and requires approval to modify/restart
 the chosen HA instance. The tested baseline is HA 2026.10.1. Other installed
 versions need compatibility review before copying code. A private manual copy
@@ -131,6 +140,62 @@ first if created, remove only its explicitly added dashboard card/resource,
 then remove custom_components/vestahome (or restore the prior backed-up folder)
 and restart with approval. Do not hand-edit .storage or remove unrelated entities,
 integrations, dashboards or configuration. The static demo folder is independent.
+
+### Permanent-Library pilot checklist (after gate review and approval)
+
+Use synthetic, disposable boards only until this preview has been accepted. The
+installed sidebar workspace, not `/local/vestahome-preview/index.html`, owns this
+test. The static demo cannot prove database persistence. No board or key is needed.
+
+Before installation, record the actual HA version, source commit and archive hash
+and verify the archive's per-file hashes locally. Confirm a completed HA backup
+and a recoverable copy of any existing custom_components/vestahome folder. Agree
+on the restart window. Copy only that integration folder; do not copy the ZIP's
+www tree merely to test the permanent Library. Do not inspect secrets.yaml,
+.storage, local credentials or the live SQLite files to discover configuration.
+
+For a fresh installation, setup must admit a new private catalog-backed Library.
+If an existing store is present, preserve it: a user-only schema-four store stays
+user-only, and an unknown/invalid store must fail closed. Missing graphics are not
+permission to delete a database or force fresh setup. Stop and review recovery
+rather than repairing, resetting or migrating live storage.
+
+Record each result against the package identity:
+
+1. Add Playground without a physical connection. Open the administrator sidebar
+   workspace and confirm the bundled category/catalog display, including Candle.
+2. Load a graphic into the editor. Change its content and save a uniquely named
+   test board; verify name, category and complete preview after closing/reopening
+   Library. Loading/editing must not implicitly Publish or change Current.
+3. Save with an existing name across categories; inspect the existing preview,
+   cancel first, then explicitly overwrite. Check that the previous saved version
+   is recoverable in Deleted. Original graphics retain their distinct replacement
+   and restore-original confirmation behavior.
+4. Rename and move a saved item, reorder the carousel, drag between categories and
+   cancel/confirm drag-to-new-category. Verify names, counts and ordering after
+   browser reload. Test category context menus and keyboard alternatives.
+5. Delete disposable items, recover with Ctrl-Z while Library remains open, and
+   restore from Deleted after a name has been reused. Both boards must survive
+   under distinct names. Review/cancel permanent deletion before confirming it
+   only for disposable selected items; unselected items must remain.
+6. Explicitly Publish a distinct Playground board. Current must persist separately
+   from the editable draft and saved items; it must never contact hardware.
+7. Reload the browser, then perform a separately approved HA restart. Reopen the
+   installed workspace and verify saved content, categories/order, Deleted state
+   and virtual Current. Unsaved editor drafts are not durable Library records.
+
+On missing/changed content, storage admission errors, uncertain mutation replies
+or shutdown failure, stop repeated writes and preserve the backup. Use the UI's
+explicit original-request reconciliation where offered; do not silently resend
+or allocate a fresh retry token. Record safe error codes and package identity,
+not private payloads/keys. Never copy or replace a running SQLite database through
+Samba. Restoring code alone does not undo Library changes: any data rollback uses
+the approved HA backup/restore procedure with its own downtime authorization.
+Do not delete the integration-private data folder as part of ordinary removal.
+
+Scheduling execution, History, AI, mobile, physical publication and public/HACS
+distribution are outside this board-free pilot. Passing it does not establish
+full browser accessibility, hardware timing or resolution of upstream defects.
 
 Official hosting behavior checked 2026-10-16:
 https://www.home-assistant.io/integrations/http/#hosting-files

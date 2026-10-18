@@ -215,6 +215,31 @@ class CatalogMutations(LibraryMutations):
             raise LibraryError("invalid_lifecycle")
         return state if state.purged else self.catalog.update(state, purged=True)
 
+    def purge_selected(self, identities, generation):
+        """Purge selected overlays/user payloads only, never active replacements."""
+        self.catalog.guard()
+        selected = self._recovery_selection(
+            identities, generation, error_code="invalid_deleted_selection"
+        )
+        original_ids = {asset.identity for asset in self.catalog.catalog.assets}
+        originals, items = [], []
+        for identity in selected:
+            if identity in original_ids:
+                state = self.catalog.get(identity)
+                if not state.hidden or state.purged:
+                    raise LibraryError("invalid_deleted_selection")
+                originals.append(state)
+            else:
+                item = self.records.item(identity)
+                if not item.trashed:
+                    raise LibraryError("invalid_deleted_selection")
+                items.append(item)
+        for state in originals:
+            self.purge_original(state.original_id, state.revision, generation)
+        for item in items:
+            self.purge(item.id, item.revision)
+        return len(selected)
+
     def hide_original(self, identity, revision, generation):
         return self.catalog.hide_original(identity, revision, generation)
 

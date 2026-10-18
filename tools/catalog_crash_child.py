@@ -125,7 +125,7 @@ def main():
             CatalogReview(**values),
             LogicalMessage([["Red"] * 22 for _ in range(6)]),
         )
-    elif command in {"rename", "delete_category", "restore_selected"}:
+    elif command in {"rename", "delete_category", "restore_selected", "purge_selected"}:
         store.execute(token, command, *request["args"], **request.get("kwargs", {}))
     else:
         raise ValueError("Invalid fixture command")

@@ -8,10 +8,47 @@ const committed={status:'committed',generation:'9007199254740994',references:[{i
 function harness(handler){const calls=[],client=new LibraryClient(new Set(['Blank']));const hass={connection:{},async callWS(message){assert.equal(message.type,'vestahome/library');calls.push(structuredClone(message));const result=await handler(message.payload?JSON.parse(message.payload):message.action);return message.action==='request'?{payload:JSON.stringify(result)}:result;}};client.connect(hass);return {client,hass,calls};}
 function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}
 
+test('Category continuation admits zero-based position for legacy and catalog generation checks',async()=>{
+  for(const catalog of [false,true]){
+    const prefix=catalog?'catalog-':'',entry={id,name:'First category',revision:'1',category_id:null};
+    const cursor={collection_id:id,generation:'9',scope:[prefix+'categories',null,false],position:'0',identity:id};
+    const first={generation:'9',entries:[entry],next_cursor:cursor};
+    const {client,calls}=harness(request=>request.cursor?{...first,entries:[],next_cursor:null}:first);client.catalog=catalog;
+    const page=await client.page('page_categories',{limit:1});assert.equal(page.next_cursor.position,'0');
+    await client.page('page_categories',{limit:1,cursor:page.next_cursor});assert.deepEqual(JSON.parse(calls[1].payload).cursor,cursor);
+  }
+});
+
+test('Cursor position keeps positive item ranks and canonical bounded category positions',async()=>{
+  for(const catalog of [false,true])for(const op of ['page_items','page_categories']){
+    const prefix=catalog?'catalog-':'',scope=prefix+(op==='page_items'?'items':'categories');
+    let reply;const {client}=harness(()=>reply);client.catalog=catalog;
+    for(const position of [0,true,null,'-1','01','9223372036854775808',...(op==='page_items'?['0']:[])]){
+      reply={generation:'9',entries:[],next_cursor:{collection_id:id,generation:'9',scope:[scope,null,false],position,identity:id}};
+      await assert.rejects(client.page(op,{limit:1}),{code:'invalid_library_response'});
+    }
+    reply={generation:'9',entries:[],next_cursor:{collection_id:id,generation:'9',scope:[scope,null,false],position:'9223372036854775807',identity:id}};
+    assert.equal((await client.page(op)).next_cursor.position,'9223372036854775807');
+  }
+});
+
 test('Counted category pages require canonical bounded decimal counters without rounding',async()=>{
   const base={generation:'1',entries:[{id,name:'Saved',revision:'1',category_id:null,active_count:'9007199254740993',deleted_count:'0'}],next_cursor:null,counts:{active:'9007199254740993',deleted:'0',saved_active:'9007199254740993',saved_deleted:'0'}};
   let reply=base;const {client}=harness(()=>reply);assert.equal((await client.page('page_categories',{include_counts:true})).counts.active,'9007199254740993');
   for(const value of [undefined,0,-1,'-1','01','9223372036854775808',true]){reply={...base,counts:{...base.counts,active:value}};await assert.rejects(client.page('page_categories',{include_counts:true}),{code:'invalid_library_response'});reply={...base,entries:[{...base.entries[0],active_count:value}]};await assert.rejects(client.page('page_categories',{include_counts:true}),{code:'invalid_library_response'});}
+});
+
+test('Bulk purge retry keeps the confirmed identity selection and original token after reply loss',async()=>{
+  const gate=deferred();let attempts=0;const outcome={...committed,references:[],affected:'2'};
+  const {client,calls}=harness(async request=>{if(request.op==='prepare'){await gate.promise;return receipt;}if(request.op==='reconcile')return {status:'pending'};if(attempts++===0)throw new Error('synthetic lost reply');return outcome;});
+  const args={identities:[id,receipt.nonce],generation:'7'},saving=client.mutate('purge_selected',args);args.identities.length=0;args.generation='8';gate.resolve();await assert.rejects(saving,{code:'library_unavailable'});
+  assert.equal(client.unresolved,true);await client.reconcile();assert.deepEqual(await client.retryOriginal(),outcome);
+  const executions=calls.map(call=>JSON.parse(call.payload)).filter(request=>request.op==='execute');assert.deepEqual(executions[0],executions[1]);assert.deepEqual(executions[0].arguments,{identities:[id,receipt.nonce],generation:'7'});
+});
+
+test('Invalid Deleted selection releases the failed purge receipt without retrying or changing the review',async()=>{
+  const {client,calls}=harness(request=>{if(request.op==='prepare')return receipt;throw {code:'invalid_deleted_selection'};});
+  await assert.rejects(client.mutate('purge_selected',{identities:[id],generation:'7'}),{code:'invalid_deleted_selection'});assert.equal(client.unresolved,false);assert.equal(calls.length,2);
 });
 
 test('Library saves capture immutable arguments and exact 64-bit receipt counters',async()=>{

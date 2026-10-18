@@ -29,6 +29,7 @@ COMMANDS = {
         "restore",
         "restore_selected",
         "purge",
+        "purge_selected",
         "reorder_categories",
         "reorder_items",
     )
