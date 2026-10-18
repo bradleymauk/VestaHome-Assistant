@@ -17,6 +17,22 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 installed catalog regression preparation (2026-10-18): continuing without
+CI or live access. Added authored browser cases for random/solid/density keyboard
+controls, stable slider node/focus, local-only gestures, session cancellation,
+exact generated-board load/undo/redo/save/rename/reload and default-original
+preservation. Mixed bundled/user drag order, cross-category move and cancel/
+confirm-new-category now have catalog-backed reload cases rather than relying
+only on the legacy user-only suite. Existing installed cases cover overwrite,
+recovery and inline category editing. Browser execution remains pending: the
+reviewed runner requires an unprivileged loopback-only Linux namespace and pinned
+HA/browser tooling, not this Windows host. No installation, dependency download,
+push, CI, live HA/API/key/configuration/restart, board or demo update performed.
+Pinned lint/format/contracts/source checks pass; all 346 foundation and 117
+offline frontend tests pass without failures/skips. The three new installed
+browser cases are authored, not executed. This pass changes tests/docs only;
+the previous twelve-workload storage evidence is unchanged, not a fresh run.
+
 HA-003 color-pattern wiring and all-edits commit preparation (2026-10-18): owner
 authorized committing all outstanding edits in both repositories locally, including
 existing Windows edits; no push or CI. Shared pattern specification/vector/Core

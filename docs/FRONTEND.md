@@ -715,6 +715,15 @@ The memory-only static demo is unchanged. Offline DOM tests do not
 prove native tooltip/focus/rendering; the authored installed browser case still
 requires separate execution.
 
+Authored installed catalog regressions now include native range Home/End/arrow
+keys, unchanged slider node/focus, random/solid occupancy and retained color,
+zero backend requests during gestures, cancellation/session retention, exact
+generated-board load/undo/redo/save/rename/reload, and unchanged bundled defaults.
+Mixed original/user carousel ordering, cross-category moves and confirmed new
+categories are checked across reloads. Existing cases cover overwrite/original
+recovery and category inline editing. These cases require the reviewed isolated
+Linux HA/browser runner; lint/source checks on Windows are not browser evidence.
+
 ## Remaining native input and spoken-output checks (HA-003)
 
 Owner scope: mobile/iPhone control is optional bottom-of-backlog work, not a

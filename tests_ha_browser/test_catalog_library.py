@@ -5,10 +5,132 @@ from unittest.mock import patch
 from playwright.async_api import expect
 
 from custom_components.vestahome.library_host import DATA_KEY
-from tests_ha_browser.test_library import library_dialog, save_dialog, select_category
+from tests_ha_browser.test_library import change, library_dialog, save_dialog, seed, select_category
 from tests_ha_browser.test_workspace import browser_engine as browser_engine
 from tests_ha_browser.test_workspace import browser_page as browser_page
 from tests_ha_browser.test_workspace import open_workspace
+
+
+async def color_field(library):
+    await select_category(library, "Color")
+    await library.locator('[data-view="graphics"]').click()
+    await library.get_by_role("button", name="Color field", exact=True).click()
+    await expect(library.locator("[data-pattern-density]")).to_be_enabled()
+
+
+async def preview_colors(library):
+    # Selection reads finish asynchronously; do not compare the previous board.
+    await expect(library.locator("[data-load]")).to_be_enabled()
+    return await library.locator("[data-detail] .cell").evaluate_all(
+        "cells=>cells.map(cell=>cell.dataset.color||'Blank')"
+    )
+
+
+async def test_pattern_keyboard_modes_density_focus_and_cancel_have_no_backend_writes(
+    installation, browser_page, hass
+):
+    workspace = await open_workspace(installation, browser_page)
+    draft = await workspace.evaluate("element=>element.draft.snapshot()")
+    current = await workspace.locator("[data-current]").inner_text()
+    library = await library_dialog(workspace)
+    await color_field(library)
+    service = hass.data[DATA_KEY].service
+    with patch.object(service, "async_request", wraps=service.async_request) as requests:
+        blue = library.locator('[data-graphic-color="Blue"]')
+        await blue.click()
+        density = library.locator("[data-pattern-density]")
+        handle = await density.element_handle()
+        await density.focus()
+        await density.press("Home")
+        await expect(density).to_have_value("0")
+        assert await preview_colors(library) == ["Blank"] * 132
+        await density.press("End")
+        await expect(density).to_have_value("100")
+        assert await preview_colors(library) == ["Blue"] * 132
+        await density.press("ArrowLeft")
+        await expect(density).to_be_focused()
+        await expect(density).to_have_value("99")
+        assert await density.evaluate("(element,original)=>element===original", handle)
+        await handle.dispose()
+        solid = await preview_colors(library)
+        random = library.locator('[data-pattern-mode="random"]')
+        await random.check()
+        await expect(random).to_be_checked()
+        await expect(library.locator(".graphic-swatches")).to_be_hidden()
+        mixed = await preview_colors(library)
+        assert [value == "Blank" for value in mixed] == [value == "Blank" for value in solid]
+        await library.locator('[data-pattern-mode="solid"]').check()
+        await expect(blue).to_have_attribute("aria-pressed", "true")
+        assert await preview_colors(library) == solid
+        await random.check()
+        assert await preview_colors(library) == mixed
+        requests.assert_not_called()
+    assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
+    await expect(workspace.locator("[data-current]")).to_have_text(current)
+    await library.locator("[data-close]").click()
+    library = await library_dialog(workspace)
+    await color_field(library)
+    await expect(library.locator('[data-pattern-mode="random"]')).to_be_checked()
+    await expect(library.locator("[data-pattern-density]")).to_have_value("99")
+    assert await preview_colors(library) == mixed
+    assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
+
+
+async def test_generated_pattern_load_save_reload_retains_exact_cells_and_original_default(
+    installation, browser_page, hass
+):
+    workspace = await open_workspace(installation, browser_page)
+    page, _ = browser_page
+    before = await workspace.evaluate("element=>element.draft.snapshot()")
+    current = await workspace.locator("[data-current]").inner_text()
+    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        library = await library_dialog(workspace)
+        await color_field(library)
+        await library.locator('[data-pattern-mode="random"]').check()
+        await library.locator("[data-pattern-density]").press("ArrowLeft")
+        captured = await preview_colors(library)
+        assert len(captured) == 132
+        await library.locator("[data-load]").click()
+        await expect(library).not_to_be_visible()
+        await expect(workspace.locator("[data-input]")).to_be_focused()
+        assert (await workspace.evaluate("element=>element.draft.snapshot()"))["cells"] == captured
+        await page.keyboard.press("Control+z")
+        assert (await workspace.evaluate("element=>element.draft.snapshot()"))["cells"] == before[
+            "cells"
+        ]
+        await page.keyboard.press("Control+y")
+        assert (await workspace.evaluate("element=>element.draft.snapshot()"))["cells"] == captured
+        save = await save_dialog(workspace)
+        await save.locator("[data-library-name]").fill("Generated pattern")
+        await save.locator("[data-submit]").click()
+        await expect(save).not_to_be_visible()
+        await expect(workspace.locator("[data-current]")).to_have_text(current)
+        await page.reload()
+        await expect(workspace.locator("[data-library]")).to_be_enabled()
+        library = await library_dialog(workspace)
+        await select_category(library, "Saved")
+        await library.get_by_role("button", name="Generated pattern", exact=True).click()
+        assert await preview_colors(library) == captured
+        await library.locator("[data-rename]").click()
+        edit = workspace.get_by_role("dialog", name="Edit saved board", exact=True)
+        await edit.locator("[data-library-name]").fill("Renamed pattern")
+        await edit.locator("[data-submit]").click()
+        await expect(edit).not_to_be_visible()
+        await library.locator("[data-close]").click()
+        await page.reload()
+        await expect(workspace.locator("[data-library]")).to_be_enabled()
+        library = await library_dialog(workspace)
+        await select_category(library, "Saved")
+        await expect(
+            library.get_by_role("button", name="Generated pattern", exact=True)
+        ).to_have_count(0)
+        await library.get_by_role("button", name="Renamed pattern", exact=True).click()
+        assert await preview_colors(library) == captured
+        await color_field(library)
+        await expect(library.locator('[data-pattern-mode="solid"]')).to_be_checked()
+        await expect(library.locator("[data-pattern-density]")).to_have_value("100")
+        assert await preview_colors(library) == ["Orange"] * 132
+        publish.assert_not_called()
 
 
 async def test_solid_pattern_color_preview_load_and_cancel_never_save_or_publish(
@@ -45,6 +167,79 @@ async def test_solid_pattern_color_preview_load_and_cancel_never_save_or_publish
         assert set((await workspace.evaluate("element=>element.draft.snapshot()"))["cells"]) == {
             "Blue"
         }
+        publish.assert_not_called()
+
+
+async def test_mixed_catalog_carousel_drag_order_move_and_new_category_survive_reload(
+    installation, browser_page, hass
+):
+    workspace = await open_workspace(installation, browser_page)
+    page, _ = browser_page
+    draft = await workspace.evaluate("element=>element.draft.snapshot()")
+    created = await seed(hass, "Mixed saved")
+    library = await library_dialog(workspace)
+    birthday = await library.locator('[data-category] option:has-text("Birthday")').get_attribute(
+        "value"
+    )
+    await change(hass, "move", *created.references[0], birthday)
+    await library.locator("[data-refresh-library]").click()
+    await select_category(library, "Birthday")
+    await library.locator('[data-view="graphics"]').click()
+    labels = library.locator("[data-items] .item-label")
+    await expect(labels).to_have_count(4)
+    initial = await labels.all_text_contents()
+    assert initial[0] == "Mixed saved"
+    candle = library.get_by_role("button", name="Candle", exact=True)
+    saved = library.get_by_role("button", name="Mixed saved", exact=True)
+    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        await candle.click()
+        original = await preview_colors(library)
+        await expect(candle).to_have_attribute("draggable", "true")
+        await candle.drag_to(saved, target_position={"x": 2, "y": 2})
+        ordered = ["Candle", *[name for name in initial if name != "Candle"]]
+        await expect(labels).to_have_text(ordered)
+        assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
+        await library.locator("[data-close]").click()
+        await page.reload()
+        await expect(workspace.locator("[data-library]")).to_be_enabled()
+        library = await library_dialog(workspace)
+        await select_category(library, "Birthday")
+        await library.locator('[data-view="graphics"]').click()
+        await expect(library.locator("[data-items] .item-label")).to_have_text(ordered)
+        candle = library.get_by_role("button", name="Candle", exact=True)
+        color_id = await library.locator('[data-category] option:has-text("Color")').get_attribute(
+            "value"
+        )
+        destination = library.locator(f'[data-category-id="{color_id}"]')
+        await expect(destination).to_have_accessible_name("Color (1)")
+        await candle.drag_to(destination)
+        await expect(destination).to_have_accessible_name("Color (2)")
+        await destination.click()
+        await candle.click()
+        assert await preview_colors(library) == original
+        await candle.drag_to(library.locator("[data-item-new-category]"))
+        edit = workspace.get_by_role("dialog", name="Move to new category", exact=True)
+        await expect(edit.locator("[data-library-name]")).to_be_focused()
+        await edit.locator("[data-close]").click()
+        await expect(destination).to_have_accessible_name("Color (2)")
+        await candle.drag_to(library.locator("[data-item-new-category]"))
+        await edit.locator("[data-library-name]").fill("Catalog moves")
+        await edit.locator("[data-submit]").click()
+        await expect(edit).not_to_be_visible()
+        await expect(library.locator("[data-category] option:checked")).to_have_text(
+            "Catalog moves"
+        )
+        await library.get_by_role("button", name="Candle", exact=True).click()
+        assert await preview_colors(library) == original
+        assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
+        await library.locator("[data-close]").click()
+        await page.reload()
+        await expect(workspace.locator("[data-library]")).to_be_enabled()
+        library = await library_dialog(workspace)
+        await select_category(library, "Catalog moves")
+        await library.locator('[data-view="graphics"]').click()
+        await library.get_by_role("button", name="Candle", exact=True).click()
+        assert await preview_colors(library) == original
         publish.assert_not_called()
 
 
