@@ -17,6 +17,15 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 remaining category menu investigation (2026-10-18): d107d04 run
+39098921785 passed sixteen installed browser cases, including mixed native drag,
+recovery/replacement and carousel menus in both engines. First unresolved failure:
+direct right-click on a newly added category produced no menu entries. The test
+already waits for the row to be enabled; no preceding selection click occurs.
+Do not attribute this to category-read timing without evidence. Added bounded
+synthetic scroll/context/focus/menu state tracing; full browser/pilot gate remains
+red. No live HA/key/board access or production menu change is claimed.
+
 HA-003 mixed-catalog drop investigation (2026-10-18): run 39098098215 passed all
 six pattern/solid browser cases, then failed opening the new-category dialog after
 an original's successful mixed reorder/reload and cross-category move. No dialog

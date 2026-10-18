@@ -438,9 +438,24 @@ async def test_wpf_category_context_inline_edit_double_click_and_protected_saved
     rail = library.locator("[data-category-rail]")
     category = rail.get_by_role("button", name="Custom category (0)", exact=True)
     await expect(category).to_be_enabled()
+    await workspace.evaluate("""element=>{
+      element.testMenuTrace=[];const panel=element.libraryPanel;
+      for(const type of ['scroll','contextmenu'])panel.library.addEventListener(type,event=>{
+        if(element.testMenuTrace.length<16)element.testMenuTrace.push({type,target:event.target.className,working:panel.working,open:panel.contextMenu.open,choices:panel.contextChoices.children.length});
+      },true);
+      for(const type of ['close','focusin'])panel.contextMenu.addEventListener(type,()=>{
+        if(element.testMenuTrace.length<16)element.testMenuTrace.push({type,open:panel.contextMenu.open,choices:panel.contextChoices.children.length});
+      });
+    }""")
     await category.click(button="right")
     menu = workspace.locator("[data-library-context]")
-    await expect(menu.get_by_role("menuitem")).to_have_text(["Edit", "Delete"])
+    try:
+        await expect(menu.get_by_role("menuitem")).to_have_text(["Edit", "Delete"])
+    finally:
+        print(
+            "Synthetic category menu trace:",
+            await workspace.evaluate("element=>element.testMenuTrace"),
+        )
     await menu.get_by_role("menuitem", name="Edit", exact=True).click()
     editor = library.locator("[data-category-editor]")
     name = editor.get_by_role("textbox", name="Category name", exact=True)
