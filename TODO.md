@@ -17,6 +17,19 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 hosted verification blocked (2026-10-18): latest pushed code/test revision
+5c48ea45e8cb298d432bff8dc0530cb4029361f6; run 39099696128 started no job steps.
+GitHub check-run annotations report: recent account payments failed or the
+spending limit needs increasing; check Billing & plans. Do not retry or change
+billing without owner direction. This is a scheduler/account hold, not evidence
+of a code/test failure on that revision. Previous executable run 39099306098
+passed sixteen browser cases before the unresolved category context-menu failure.
+The next diagnostic now runs that case first and captures its Library error plus
+bounded scroll/menu events. No full browser pass, pilot readiness or Green install
+is claimed. Resume the isolated run only after owner resolves the account hold;
+no stored HA key, physical board or live HA access is needed. This status note is
+committed locally without another push/CI attempt.
+
 HA-003 remaining category menu investigation (2026-10-18): d107d04 run
 39098921785 passed sixteen installed browser cases, including mixed native drag,
 recovery/replacement and carousel menus in both engines. First unresolved failure:
