@@ -75,7 +75,7 @@ export const styles = `
   .transition-detail { display:flex;flex-wrap:wrap;gap:6px 20px;line-height:1.7;margin:12px 0; }
   .durable-library .library-browser { display:grid;grid-template-columns:190px minmax(0,1fr);gap:16px;margin-top:12px; }
   .durable-library .category-sidebar,.durable-library .library-content { min-width:0; }
-  .durable-library .category-sidebar { border-right:1px solid var(--divider-color);padding-right:12px; }
+  .durable-library .category-sidebar { border-right:1px solid var(--divider-color);padding-right:12px;max-height:calc(90vh - 180px);overflow-y:auto;scrollbar-gutter:stable; }
   .durable-library .category-sidebar select { width:100%; }
   .durable-library .category-rail { display:grid;gap:4px;max-height:360px;overflow:auto; }
   .durable-library .category-rail button { display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;border:1px solid var(--divider-color); }
@@ -110,5 +110,5 @@ export const styles = `
   @media(max-width:700px) { .command-bar { grid-template-columns:minmax(0,1fr) 54px;grid-template-rows:auto; } .library-actions { grid-column:1;grid-row:1;flex-direction:row; } .command-group { grid-column:1;grid-row:auto;grid-template-rows:auto auto 52px 44px;border-left:0;padding:0; } .publish-group { grid-template-rows:auto auto 44px;padding-top:12px; } .action-rail { grid-column:2;grid-row:1/span 4;justify-content:start; } }
   @media(max-width:500px) { main { padding:12px; } .panel,.card-shell { padding:12px; } .board { gap:1px; padding:6px; } header { padding:14px; } }
   @media(max-width:480px) { .schedule-review .schedule-fields { grid-template-columns:minmax(0,1fr); } }
-  @media(max-width:700px) { .durable-library .library-browser { grid-template-columns:minmax(0,1fr); } .durable-library .category-sidebar { border-right:0;padding-right:0; } }
+  @media(max-width:700px) { .durable-library .library-browser { grid-template-columns:minmax(0,1fr); } .durable-library .category-sidebar { border-right:0;padding-right:0;max-height:none;overflow-y:visible; } }
 `;

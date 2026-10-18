@@ -236,6 +236,9 @@ async def test_mixed_catalog_carousel_drag_order_move_and_new_category_survive_r
           });
         }""")
         move_target = library.locator("[data-item-new-category]")
+        await move_target.scroll_into_view_if_needed()
+        await expect(move_target).to_be_in_viewport()
+        await expect(candle).to_be_in_viewport()
         print(
             "Synthetic catalog drag bounds:",
             await candle.bounding_box(),

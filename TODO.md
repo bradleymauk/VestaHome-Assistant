@@ -23,6 +23,11 @@ an original's successful mixed reorder/reload and cross-category move. No dialog
 or alert was present in the captured DOM. Added bounded synthetic drag target/
 event/working-state evidence to discriminate missed native drop versus handler
 admission; no production fix, sleep, timeout or assertion change is claimed.
+Diagnostic run 39098385515 recorded carousel y=274, new-category target y=1119
+and no drag events: revealing the off-screen target displaced the source via
+whole-dialog scrolling. Bound the desktop sidebar to its own vertical scroll area;
+retain the narrow stacked layout. Native tests now reveal the target and require
+both source/target in the viewport before dragging. Full browser proof is pending.
 
 HA-003 browser diagnosis (2026-10-18): run 39097736449 on 68c21ab produced a
 concrete first failure. Both engines passed pattern keyboard/density/local-only

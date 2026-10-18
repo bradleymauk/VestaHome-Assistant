@@ -723,6 +723,9 @@ Mixed original/user carousel ordering, cross-category moves and confirmed new
 categories are checked across reloads. Existing cases cover overwrite/original
 recovery and category inline editing. These cases require the reviewed isolated
 Linux HA/browser runner; lint/source checks on Windows are not browser evidence.
+Desktop category navigation/commands have an independently bounded scroll area.
+Revealing the new-category drop target must leave the carousel source in view;
+native drag tests assert both bounds rather than synthesizing a successful drop.
 
 ## Remaining native input and spoken-output checks (HA-003)
 
