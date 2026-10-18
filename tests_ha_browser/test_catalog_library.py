@@ -26,6 +26,64 @@ async def preview_colors(library):
     )
 
 
+async def test_wpf_category_context_inline_edit_double_click_and_protected_saved(
+    installation, browser_page, hass
+):
+    workspace = await open_workspace(installation, browser_page)
+    library = await library_dialog(workspace)
+    await library.locator("[data-category-name]").fill("Custom category")
+    await library.locator("[data-add-category]").click()
+    rail = library.locator("[data-category-rail]")
+    category = rail.get_by_role("button", name="Custom category (0)", exact=True)
+    await expect(category).to_be_enabled()
+    await workspace.evaluate("""element=>{
+      element.testMenuTrace=[];const panel=element.libraryPanel;
+      for(const type of ['scroll','contextmenu'])panel.library.addEventListener(type,event=>{
+        if(element.testMenuTrace.length<16)element.testMenuTrace.push({type,target:event.target.className,working:panel.working,open:panel.contextMenu.open,choices:panel.contextChoices.children.length});
+      },true);
+      for(const type of ['close','focusin'])panel.contextMenu.addEventListener(type,()=>{
+        if(element.testMenuTrace.length<16)element.testMenuTrace.push({type,open:panel.contextMenu.open,choices:panel.contextChoices.children.length});
+      });
+    }""")
+    await category.click(button="right")
+    menu = workspace.locator("[data-library-context]")
+    try:
+        await expect(menu.get_by_role("menuitem")).to_have_text(["Edit", "Delete"])
+    finally:
+        print(
+            "Synthetic category menu trace:",
+            await workspace.evaluate(
+                "element=>({trace:element.testMenuTrace,error:element.libraryPanel.library.querySelector('[data-error]').textContent})"
+            ),
+        )
+    await menu.get_by_role("menuitem", name="Edit", exact=True).click()
+    editor = library.locator("[data-category-editor]")
+    name = editor.get_by_role("textbox", name="Category name", exact=True)
+    await expect(name).to_be_focused()
+    await name.fill("   ")
+    await expect(editor.get_by_role("button", name="save", exact=True)).to_be_disabled()
+    await name.fill("Birthday")
+    await name.press("Enter")
+    await expect(library.locator("[data-error]")).to_have_text("That category already exists.")
+    await expect(editor).to_be_visible()
+    await name.press("Escape")
+    await expect(editor).not_to_be_visible()
+    await expect(category).to_be_focused()
+    await category.dblclick()
+    await expect(name).to_be_focused()
+    await name.fill("Renamed category")
+    await name.press("Enter")
+    await expect(editor).not_to_be_visible()
+    renamed = rail.get_by_role("button", name="Renamed category (0)", exact=True)
+    await expect(renamed).to_be_focused()
+    await renamed.click(button="right")
+    await menu.get_by_role("menuitem", name="Delete", exact=True).click()
+    await expect(renamed).not_to_be_visible()
+    saved = rail.locator('[data-category-id="b34fa6e0-4d76-4fcb-9f82-51dad74a0001"]')
+    await saved.click(button="right")
+    await expect(menu).not_to_be_visible()
+
+
 async def test_pattern_keyboard_modes_density_focus_and_cancel_have_no_backend_writes(
     installation, browser_page, hass
 ):
@@ -426,59 +484,3 @@ async def test_wpf_carousel_context_delete_keyboard_cancel_and_session_undo(
         await expect(candle).to_be_visible()
         assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
         publish.assert_not_called()
-
-
-async def test_wpf_category_context_inline_edit_double_click_and_protected_saved(
-    installation, browser_page, hass
-):
-    workspace = await open_workspace(installation, browser_page)
-    library = await library_dialog(workspace)
-    await library.locator("[data-category-name]").fill("Custom category")
-    await library.locator("[data-add-category]").click()
-    rail = library.locator("[data-category-rail]")
-    category = rail.get_by_role("button", name="Custom category (0)", exact=True)
-    await expect(category).to_be_enabled()
-    await workspace.evaluate("""element=>{
-      element.testMenuTrace=[];const panel=element.libraryPanel;
-      for(const type of ['scroll','contextmenu'])panel.library.addEventListener(type,event=>{
-        if(element.testMenuTrace.length<16)element.testMenuTrace.push({type,target:event.target.className,working:panel.working,open:panel.contextMenu.open,choices:panel.contextChoices.children.length});
-      },true);
-      for(const type of ['close','focusin'])panel.contextMenu.addEventListener(type,()=>{
-        if(element.testMenuTrace.length<16)element.testMenuTrace.push({type,open:panel.contextMenu.open,choices:panel.contextChoices.children.length});
-      });
-    }""")
-    await category.click(button="right")
-    menu = workspace.locator("[data-library-context]")
-    try:
-        await expect(menu.get_by_role("menuitem")).to_have_text(["Edit", "Delete"])
-    finally:
-        print(
-            "Synthetic category menu trace:",
-            await workspace.evaluate("element=>element.testMenuTrace"),
-        )
-    await menu.get_by_role("menuitem", name="Edit", exact=True).click()
-    editor = library.locator("[data-category-editor]")
-    name = editor.get_by_role("textbox", name="Category name", exact=True)
-    await expect(name).to_be_focused()
-    await name.fill("   ")
-    await expect(editor.get_by_role("button", name="save", exact=True)).to_be_disabled()
-    await name.fill("Birthday")
-    await name.press("Enter")
-    await expect(library.locator("[data-error]")).to_have_text("That category already exists.")
-    await expect(editor).to_be_visible()
-    await name.press("Escape")
-    await expect(editor).not_to_be_visible()
-    await expect(category).to_be_focused()
-    await category.dblclick()
-    await expect(name).to_be_focused()
-    await name.fill("Renamed category")
-    await name.press("Enter")
-    await expect(editor).not_to_be_visible()
-    renamed = rail.get_by_role("button", name="Renamed category (0)", exact=True)
-    await expect(renamed).to_be_focused()
-    await renamed.click(button="right")
-    await menu.get_by_role("menuitem", name="Delete", exact=True).click()
-    await expect(renamed).not_to_be_visible()
-    saved = rail.locator('[data-category-id="b34fa6e0-4d76-4fcb-9f82-51dad74a0001"]')
-    await saved.click(button="right")
-    await expect(menu).not_to_be_visible()

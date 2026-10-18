@@ -25,6 +25,11 @@ already waits for the row to be enabled; no preceding selection click occurs.
 Do not attribute this to category-read timing without evidence. Added bounded
 synthetic scroll/context/focus/menu state tracing; full browser/pilot gate remains
 red. No live HA/key/board access or production menu change is claimed.
+Run 39099306098 captured contextmenu with working=false followed by a category-
+rail scroll with working=true and cleared choices. Add the visible Library error
+to this bounded trace and run the unresolved case first; all other cases remain
+collected and required for a successful pass. No focus/scroll production change
+is justified until the admission error is identified.
 
 HA-003 mixed-catalog drop investigation (2026-10-18): run 39098098215 passed all
 six pattern/solid browser cases, then failed opening the new-category dialog after
