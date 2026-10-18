@@ -148,6 +148,11 @@ async def test_solid_pattern_color_preview_load_and_cancel_never_save_or_publish
         await expect(colors.locator("[data-graphic-color]")).to_have_count(8)
         blue = colors.get_by_role("button", name="Blue", exact=True)
         await blue.focus()
+        # Enter keyboard modality; programmatic focus after clicking the carousel
+        # intentionally does not match the keyboard-only :focus-visible rule.
+        await blue.press("Tab")
+        await browser_page[0].keyboard.press("Shift+Tab")
+        await expect(blue).to_be_focused()
         await expect(blue.locator(".graphic-color-tooltip")).to_be_visible()
         await blue.click()
         await expect(blue).to_have_attribute("aria-pressed", "true")

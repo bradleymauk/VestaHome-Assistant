@@ -17,6 +17,15 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 browser diagnosis (2026-10-18): run 39097736449 on 68c21ab produced a
+concrete first failure. Both engines passed pattern keyboard/density/local-only
+gestures and generated load/undo/redo/save/rename/reload (four browser cases).
+The existing solid-color tooltip case used programmatic focus after pointer
+selection, which does not establish :focus-visible keyboard modality. Updated
+the test to Tab away/back and assert actual focus before tooltip visibility;
+no CSS/production behavior, timeout or assertion was weakened. Full browser
+verification remains pending; do not install the permanent Library on Green yet.
+
 HA-003 first hosted catalog run (2026-10-18): pushed 6b2be706a52879b5ee75aac17767b980466692e7
 with its local HA prerequisites; run 39096743772 passed both Windows/Linux
 foundation/storage and frontend jobs. Isolated HA runtime passed 226 cases and
