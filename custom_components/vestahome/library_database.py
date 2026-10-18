@@ -94,11 +94,11 @@ class LibraryDatabase:
             raise
 
     @staticmethod
-    def _metadata(connection, *, integrity=True):
+    def _metadata(connection, *, integrity=True, expected_version=SCHEMA_VERSION):
         if connection.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
             raise LibraryStorageError("invalid_library_store")
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version != SCHEMA_VERSION:
+        if version != expected_version:
             raise LibraryStorageError("unsupported_library_schema")
         if integrity and (
             connection.execute("PRAGMA quick_check(1)").fetchone() != ("ok",)
@@ -141,6 +141,15 @@ class LibraryDatabase:
         failure. SQLite owns journal interpretation/locking; no journal is edited.
         Header reads cannot establish semantic integrity; full admission follows.
         """
+        return self._admit_journal_recovery(expected_version=SCHEMA_VERSION)
+
+    def _admit_journal_recovery(self, *, expected_version):
+        """Internal format guard shared by explicitly selected private owners."""
+        if self.header_version() != expected_version:
+            raise LibraryStorageError("unsupported_library_schema")
+
+    def header_version(self):
+        """Read a bounded existing header for selection, never semantic admission."""
         _off_loop()
         try:
             with self._path.open("rb") as source:
@@ -153,8 +162,7 @@ class LibraryDatabase:
             or int.from_bytes(header[68:72], "big") != APPLICATION_ID
         ):
             raise LibraryStorageError("invalid_library_store")
-        if int.from_bytes(header[60:64], "big") != SCHEMA_VERSION:
-            raise LibraryStorageError("unsupported_library_schema")
+        return int.from_bytes(header[60:64], "big")
 
     def create(self, *, new_id=uuid4):
         """Create only at an explicitly missing path; never replace existing bytes.
@@ -163,6 +171,16 @@ class LibraryDatabase:
         Failed initialization leaves its newly reserved file for explicit recovery;
         no automatic deletion/reset or fallback can conceal a partial first use.
         """
+
+        def initialize(connection, identity):
+            create_schema(connection, identity)
+            connection.execute(f"PRAGMA application_id={APPLICATION_ID}")
+            connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+        return self._create(initialize, self._metadata, new_id=new_id)
+
+    def _create(self, initialize, validator, *, new_id=uuid4):
+        """Exclusive creation shared by explicit owners; no upgrade or fallback."""
         _off_loop()
         identity = _identity(str(new_id()))
         try:
@@ -177,10 +195,8 @@ class LibraryDatabase:
                     raise LibraryStorageError("library_unavailable")
                 connection.execute("BEGIN IMMEDIATE")
                 try:
-                    create_schema(connection, identity)
-                    connection.execute(f"PRAGMA application_id={APPLICATION_ID}")
-                    connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
-                    metadata = self._metadata(connection)
+                    initialize(connection, identity)
+                    metadata = validator(connection)
                     connection.execute("COMMIT")
                     return metadata
                 except BaseException:
@@ -198,13 +214,21 @@ class LibraryDatabase:
         Native copy progress has a 30-second default budget, explicitly bounded
         to at most 60 seconds; callers can request a shorter positive budget.
         """
+        return self._backup(destination, timeout=timeout, expected_version=SCHEMA_VERSION)
+
+    def _backup(self, destination, *, timeout, expected_version, validator=None):
+        """Internal native-copy boundary; optional semantic admission owns a snapshot."""
         _off_loop()
         if type(timeout) not in (float, int) or not 0 < timeout <= 60 or not math.isfinite(timeout):
             raise LibraryStorageError("invalid_backup_timeout")
         target = LibraryDatabase(destination)
         try:
             with closing(self._connect(readonly=True)) as source:
-                self._metadata(source)
+                if validator is not None:
+                    source.execute("BEGIN")
+                    metadata = validator(source)
+                else:
+                    metadata = self._metadata(source, expected_version=expected_version)
                 try:
                     _reserve(target._path)
                 except FileExistsError:
@@ -217,6 +241,13 @@ class LibraryDatabase:
                             raise LibraryStorageError("backup_incomplete")
 
                     source.backup(copied, pages=64, progress=progress, sleep=0.01)
-                    return self._metadata(copied)
+                    if validator is not None:
+                        copied.execute("PRAGMA query_only=ON")
+                        copied.execute("BEGIN")
+                        verified = validator(copied)
+                        if verified != metadata:
+                            raise LibraryStorageError("backup_incomplete")
+                        return verified
+                    return self._metadata(copied, expected_version=expected_version)
         except sqlite3.Error, OSError:
             raise LibraryStorageError("library_unavailable") from None

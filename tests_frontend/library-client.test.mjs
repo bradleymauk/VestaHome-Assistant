@@ -66,3 +66,71 @@ test('One local admission with no queue; reconnect/status never retries a mutati
   await assert.rejects(client.status(),{code:'library_busy'});client.connect(hass);assert.equal(calls.length,1);
   gate.resolve({state:'ready',error:null});assert.equal((await pending).state,'ready');assert.equal(calls.length,1);
 });
+
+const message={version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))};
+const review={original_id:id,catalog_revision:'1',overlay_revision:'2',generation:'9007199254740993',linked_id:null,linked_revision:null,target_id:null,message};
+
+test('Catalog capability is explicit, reset on connection change and never inferred from item IDs',async()=>{
+  let reply={state:'ready',error:null,catalog:true};const {client,hass}=harness(()=>reply);
+  assert.equal(client.catalog,false);await client.status();assert.equal(client.catalog,true);
+  client.connect(hass);assert.equal(client.catalog,true);client.connect({...hass,connection:{}});assert.equal(client.catalog,false);
+  reply={state:'ready',error:null,catalog:'true'};await assert.rejects(client.status(),{code:'invalid_library_response'});
+  reply={state:'ready',error:null};await client.status();assert.equal(client.catalog,false);
+});
+
+test('Catalog pages admit typed mixed identities and only matching catalog cursor scopes',async()=>{
+  let reply={generation:'1',entries:[{id,name:'Candle',revision:'2',category_id:id,is_original:true}],next_cursor:{collection_id:id,generation:'1',position:'1',identity:id,scope:['catalog-items',id,false]}};
+  const {client}=harness(()=>reply);client.catalog=true;
+  assert.equal((await client.page('page_items',{category_id:id})).entries[0].is_original,true);
+  for(const scope of [['items',id,false],['catalog-categories',id,false],['catalog-items',null,false],['catalog-items',id,true]]){reply.next_cursor.scope=scope;await assert.rejects(client.page('page_items',{category_id:id}),{code:'invalid_library_response'});}
+  reply.next_cursor=null;delete reply.entries[0].is_original;await assert.rejects(client.page('page_items'),{code:'invalid_library_response'});
+});
+
+test('Original point reads and reviews reject mixed ownership, invalid links, counters and boards',async()=>{
+  const original={id,name:'Candle',revision:'2',category_id:id,is_original:true,device_type:'Flagship',message,hidden:false,purged:false,replacement_id:null};
+  let reply=original;const {client,calls}=harness(()=>reply);client.catalog=true;
+  assert.equal((await client.detail({id,is_original:true})).id,id);assert.equal(JSON.parse(calls[0].payload).op,'get_original');
+  reply={...original,is_original:false};await assert.rejects(client.get(id,'get_original'),{code:'invalid_library_response'});
+  reply={...original,hidden:false,purged:true};await assert.rejects(client.get(id,'get_original'),{code:'invalid_library_response'});
+  reply=review;assert.equal((await client.originalReview('Candle',true)).generation,'9007199254740993');
+  for(const change of [{generation:9007199254740992},{linked_revision:'1'},{target_id:id},{message:{...message,bits:[]}}]){reply={...review,...change};await assert.rejects(client.originalReview(id),{code:'invalid_library_response'});}
+  reply=null;assert.equal(await client.originalReview('Not bundled',true),null);await assert.rejects(client.originalReview(id),{code:'invalid_library_response'});
+});
+
+test('Captured catalog replacement survives lost reply with the same review, draft and token',async()=>{
+  let attempts=0;const {client,calls}=harness(request=>{if(request.op==='prepare')return receipt;if(request.op==='reconcile')return {status:'pending'};if(attempts++===0)throw new Error('lost reply');return committed;});
+  client.catalog=true;const args={review:structuredClone(review),message:structuredClone(message)};
+  await assert.rejects(client.mutate('replace_original',args),{code:'library_unavailable'});args.review.generation='0';args.message.bits[0][0]='Changed';
+  await client.reconcile();await client.retryOriginal();const executions=calls.map(call=>JSON.parse(call.payload)).filter(request=>request.op==='execute');assert.deepEqual(executions[0],executions[1]);assert.equal(executions[1].arguments.review.generation,review.generation);assert.equal(executions[1].arguments.message.bits[0][0],'Blank');
+});
+
+test('Known catalog review and lifecycle failures release pending actions without automatic retry',async()=>{
+  for(const code of ['stale_catalog_review','invalid_catalog_review','original_missing','original_gone','invalid_lifecycle','catalog_confirmation_required','catalog_reconciliation_required']){
+    const {client,calls}=harness(request=>{if(request.op==='prepare')return receipt;throw {code};});
+    await assert.rejects(client.mutate('hide_original',{identity:id,revision:'1',generation:'2'}),{code});assert.equal(client.unresolved,false);assert.equal(calls.length,2);
+  }
+});
+
+test('Variant reads validate exact admitted colors, identity and ownership without mutations',async()=>{
+  const colors=['Red','Orange','Yellow','Green','Blue','Violet','White','Black'];
+  const original={id,name:'Color',revision:'2',category_id:id,is_original:true,device_type:'Flagship',message,hidden:false,purged:false,replacement_id:null,colors,color:'Blue',color_pattern:true};
+  let reply=original;const {client,calls}=harness(()=>reply);client.catalog=true;
+  assert.equal((await client.variant(id,'Blue')).color,'Blue');assert.deepEqual(JSON.parse(calls[0].payload),{op:'get_original_variant',identity:id,color:'Blue'});assert.equal(client.pending,null);
+  for(const change of [{color:'Red'},{colors:colors.slice(1)},{colors:[...colors].reverse()},{color_pattern:'true'},{colors:[],color:'Blue'},{id:receipt.nonce},{is_original:false}]){reply={...original,...change};await assert.rejects(client.variant(id,'Blue'),{code:'invalid_library_response'});}
+  const before=calls.length;for(const color of ['blue','Blank',null,true])await assert.rejects(client.variant(id,color),{code:'invalid_library_request'});client.catalog=false;await assert.rejects(client.variant(id,'Blue'),{code:'invalid_library_request'});assert.equal(calls.length,before);
+});
+
+test('Bundled recovery snapshot is bounded metadata with unique original identities and exact generation',async()=>{
+  const base={generation:'9007199254740993',entries:[{id,name:'Candle',revision:'2',category_id:id,is_original:true}]};let reply=base;const {client,calls}=harness(()=>reply);client.catalog=true;
+  assert.equal((await client.deletedOriginals()).entries[0].id,id);assert.deepEqual(JSON.parse(calls[0].payload),{op:'deleted_originals'});
+  for(const change of [{generation:1},{entries:Array(31).fill(base.entries[0])},{entries:[base.entries[0],base.entries[0]]},{entries:[{...base.entries[0],is_original:false}]},{entries:[{...base.entries[0],message}]}]){reply={...base,...change};await assert.rejects(client.deletedOriginals(),{code:'invalid_library_response'});}
+  client.catalog=false;const count=calls.length;await assert.rejects(client.deletedOriginals(),{code:'invalid_library_request'});assert.equal(calls.length,count);
+});
+
+test('Atomic recovery binds exact identities and count across lost replies and rejects ambiguous outcomes',async()=>{
+  const affected={...committed,affected:'2',references:[]};let lost=true;const {client,calls}=harness(request=>{if(request.op==='prepare')return receipt;if(request.op==='execute'&&lost){lost=false;throw new Error('lost');}return affected;});
+  const args={identities:[id,receipt.nonce],generation:'9'};await assert.rejects(client.mutate('restore_selected',args),{code:'library_unavailable'});args.identities.reverse();assert.equal(client.unresolved,true);
+  assert.equal((await client.reconcile()).affected,'2');assert.equal(calls.filter(call=>JSON.parse(call.payload).op==='execute').length,1);assert.deepEqual(client.pending.descriptor.arguments.identities,[id,receipt.nonce]);
+  for(const result of [{...affected,affected:null},{...affected,affected:'1'},{...affected,references:committed.references}]){const other=harness(request=>request.op==='prepare'?receipt:result).client;await assert.rejects(other.mutate('restore_selected',{identities:[id,receipt.nonce],generation:'9'}),{code:'invalid_library_response'});assert.equal(other.unresolved,true);await assert.rejects(other.reconcile(),{code:'invalid_library_response'});}
+  const rejected=harness(request=>{if(request.op==='prepare')return receipt;throw {code:'invalid_recovery_selection'};}).client;await assert.rejects(rejected.mutate('restore_selected',{identities:[id],generation:'9'}),{code:'invalid_recovery_selection'});assert.equal(rejected.unresolved,false);
+});

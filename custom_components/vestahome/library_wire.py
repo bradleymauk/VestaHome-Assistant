@@ -8,6 +8,7 @@ import json
 import re
 
 from .domain.library import LibraryError, _identity
+from .domain.library_mutations import MAX_RECOVERY_SELECTION
 from .domain.message import LogicalMessage, MessageFormatError
 from .library_database import LibraryStorageError, _off_loop
 from .library_pages import PageCursor
@@ -21,6 +22,7 @@ MUTATIONS = {
     "move_to_new_category": ({"identity", "revision", "name"}, set()),
     "delete": ({"identity", "revision"}, set()),
     "restore": ({"identity", "revision"}, set()),
+    "restore_selected": ({"identities", "generation"}, set()),
     "purge": ({"identity", "revision"}, set()),
     "add_category": ({"name"}, set()),
     "rename_category": ({"identity", "revision", "name"}, set()),
@@ -59,6 +61,10 @@ def token(value):
 
 
 def cursor(value):
+    return _cursor(value, ("items", "categories"))
+
+
+def _cursor(value, scopes):
     if value is None:
         return None
     fields(value, {"collection_id", "generation", "scope", "position", "identity"})
@@ -66,7 +72,7 @@ def cursor(value):
     if (
         type(scope) is not list
         or len(scope) != 3
-        or scope[0] not in ("items", "categories")
+        or scope[0] not in scopes
         or type(scope[2]) is not bool
     ):
         raise LibraryError("invalid_page_cursor")
@@ -109,9 +115,18 @@ def parse(payload):
 
 
 def arguments(command, value):
-    if type(command) is not str or command not in MUTATIONS:
+    return _arguments(command, value, MUTATIONS)
+
+
+def _arguments(command, value, mutations):
+    if type(command) is not str or command not in mutations:
         raise LibraryError("invalid_operation")
-    fields(value, *MUTATIONS[command])
+    fields(value, *mutations[command])
+    if command == "restore_selected" and (
+        type(value["identities"]) is not list
+        or not 1 <= len(value["identities"]) <= MAX_RECOVERY_SELECTION
+    ):
+        raise LibraryError("invalid_recovery_selection")
     result = {}
     for key, part in value.items():
         if key in ("identity", "category_id"):

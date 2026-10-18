@@ -20,6 +20,9 @@ class ContractDeliveryTests(unittest.TestCase):
         self.assertIn(b'"PublishNow": "Publish"', generated)
         self.assertIn(b'"PublishNowOption": "now"', generated)
         self.assertIn(b'"PublishScheduledOption": "schedule"', generated)
+        self.assertIn(b'"DeleteTitleCase": "Delete"', generated)
+        self.assertIn(b'"LibraryCategoryEdit": "Edit"', generated)
+        self.assertIn(b'"LibraryPreviewLabel": "preview"', generated)
         path = "src/VestaHome.Wpf/Resources/Text/AppText.Playground.cs"
         original = contents[path]
         for replacement in (

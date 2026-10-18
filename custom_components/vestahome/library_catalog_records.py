@@ -1,0 +1,234 @@
+"""Transaction-local schema-five overlay primitives, not runtime command admission.
+
+The owner must validate startup, serialize one same-thread transaction, roll back
+on failure, advance generation once when changed and acknowledge only after COMMIT.
+These primitives are used by the private catalog command candidate, never an HA
+entry point; runtime registration remains a separate admission gate.
+"""
+
+from dataclasses import replace
+
+from .domain._library_names import SAVED_CATEGORY_ID
+from .domain.catalog_library import CatalogOverlay
+from .domain.library import LibraryError, _identity
+from .domain.library_names import comparison_key
+from .library_catalog_schema import CATALOG_ID, CATALOG_SCHEMA_VERSION, asset_row, baseline
+from .library_database import LibraryDatabase, LibraryStorageError, _off_loop
+
+
+class CatalogRecords:
+    """Point reads and metadata writes over the caller's owned transaction."""
+
+    def __init__(self, records, text):
+        _off_loop()
+        self.records, self.connection = records, records.connection
+        if not self.connection.in_transaction:
+            raise LibraryStorageError("catalog_transaction_required")
+        metadata = LibraryDatabase._metadata(
+            self.connection, integrity=False, expected_version=CATALOG_SCHEMA_VERSION
+        )
+        if records.generation != metadata.generation:
+            raise LibraryError("stale_generation")
+        self.catalog, digest = baseline(text)
+        expected = (1, CATALOG_ID, self.catalog.revision, digest)
+        if self.connection.execute(
+            "SELECT * FROM catalog_state WHERE length(catalog_id)<=80 AND length(manifest_sha256)=32 LIMIT 2"
+        ).fetchall() != [expected]:
+            raise LibraryStorageError("invalid_library_store")
+        self._ranks = {
+            asset.identity: len(self.catalog.assets) - index
+            for index, asset in enumerate(self.catalog.assets)
+        }
+
+    def guard(self):
+        """Reject escaped transaction objects before any further record access."""
+        _off_loop()
+        if not self.connection.in_transaction:
+            raise LibraryStorageError("catalog_transaction_required")
+        current = self.connection.execute("SELECT generation FROM collection").fetchone()[0]
+        if type(self.records.generation) is not int or self.records.generation != current:
+            raise LibraryError("stale_generation")
+
+    def get(self, identity):
+        """Decode one overlay while returning its original content only from package data."""
+        self.guard()
+        _identity(identity)
+        if identity not in self._ranks:
+            raise LibraryError("original_missing")
+        try:
+            asset = self.catalog.asset(identity)
+            registry = self.connection.execute(
+                "SELECT * FROM catalog_assets WHERE id=? AND length(preset_key)<=80 AND length(CAST(name AS BLOB))<=320 AND length(name_key)<=640 AND length(category_id)=36",
+                (identity,),
+            ).fetchone()
+            row = self.connection.execute(
+                "SELECT revision,category_id,rank,hidden,purged,replacement_id FROM catalog_overlays WHERE id=? AND length(category_id)=36 AND (replacement_id IS NULL OR length(replacement_id)=36)",
+                (identity,),
+            ).fetchone()
+            if registry != asset_row(asset, self._ranks[identity]) or row is None:
+                raise ValueError()
+            revision, category, rank, hidden, purged, linked = row
+            limit = self.connection.execute("SELECT next_order FROM collection").fetchone()[0]
+            if (
+                revision < 1
+                or not 1 <= rank <= limit
+                or hidden not in (0, 1)
+                or purged not in (0, 1)
+                or purged > hidden
+            ):
+                raise ValueError()
+            _, _, active = self.records.category_state(_identity(category))
+            if not hidden and not active:
+                raise ValueError()
+            if linked is not None:
+                item = self.records.item(_identity(linked))
+                if not hidden or comparison_key(item.name) != comparison_key(asset.name):
+                    raise ValueError()
+            return CatalogOverlay(
+                identity, revision, bool(hidden), bool(purged), linked, category, rank
+            )
+        except ValueError, TypeError, KeyError:
+            raise LibraryStorageError("invalid_library_store") from None
+
+    def _expected(self, identity, revision, generation):
+        _off_loop()
+        if not self.connection.in_transaction:
+            raise LibraryStorageError("catalog_transaction_required")
+        current = self.connection.execute("SELECT generation FROM collection").fetchone()[0]
+        if (
+            type(generation) is not int
+            or generation != self.records.generation
+            or generation != current
+        ):
+            raise LibraryError("stale_generation")
+        state = self.get(identity)
+        if type(revision) is not int or revision != state.revision:
+            raise LibraryError("stale_revision")
+        return state
+
+    def linked(self, identity):
+        """Probe the unique replacement association without scanning user payloads."""
+        self.guard()
+        _identity(identity)
+        row = self.connection.execute(
+            "SELECT CASE WHEN length(id)=36 THEN id END FROM catalog_overlays WHERE replacement_id=?",
+            (identity,),
+        ).fetchone()
+        if row is not None and row[0] is None:
+            raise LibraryStorageError("invalid_library_store")
+        return self.get(row[0]) if row is not None else None
+
+    def update(self, state, **changes):
+        """Write one fenced overlay; commit and generation belong to the caller."""
+        current = self._expected(state.original_id, state.revision, self.records.generation)
+        updated = replace(current, revision=current.revision + 1, **changes)
+        result = self.connection.execute(
+            "UPDATE catalog_overlays SET revision=?,category_id=?,rank=?,hidden=?,purged=?,replacement_id=? "
+            "WHERE id=? AND revision=?",
+            (
+                updated.revision,
+                updated.category_id,
+                updated.order,
+                int(updated.hidden),
+                int(updated.purged),
+                updated.replacement_id,
+                current.original_id,
+                current.revision,
+            ),
+        )
+        if result.rowcount != 1:
+            raise LibraryError("stale_revision")
+        self.records.changed = True
+        return updated
+
+    def hide_original(self, identity, revision, generation):
+        """Change visibility only; repeated current hide is an exact no-op."""
+        state = self._expected(identity, revision, generation)
+        if state.hidden:
+            return state
+        changed = self.connection.execute(
+            "UPDATE catalog_overlays SET hidden=1,revision=revision+1 WHERE id=? AND revision=?",
+            (identity, revision),
+        )
+        if changed.rowcount != 1:
+            raise LibraryError("stale_revision")
+        self.records.changed = True
+        return replace(state, hidden=True, revision=revision + 1)
+
+    def move_original(self, identity, revision, generation, category_id):
+        """Move one visible original's category metadata, retaining its logical payload/rank."""
+        state = self._expected(identity, revision, generation)
+        category = self.records.category(_identity(category_id))
+        if state.hidden:
+            raise LibraryError("invalid_lifecycle")
+        if state.category_id == category.id:
+            return state
+        changed = self.connection.execute(
+            "UPDATE catalog_overlays SET category_id=?,revision=revision+1 WHERE id=? AND revision=?",
+            (category.id, identity, revision),
+        )
+        if changed.rowcount != 1:
+            raise LibraryError("stale_revision")
+        self.records.changed = True
+        return replace(state, category_id=category.id, revision=revision + 1)
+
+    def visible_count(self, category_id):
+        self.guard()
+        return self.connection.execute(
+            "SELECT count(*) FROM catalog_overlays WHERE category_id=? AND hidden=0",
+            (category_id,),
+        ).fetchone()[0]
+
+    def member_key(self, category_id, identity):
+        self.guard()
+        if identity not in self._ranks:
+            return self.records.member_key(category_id, identity)
+        state = self.get(identity)
+        if state.hidden or state.category_id != category_id:
+            raise LibraryError("invalid_order")
+        return -state.order, identity
+
+    def reorder(self, order):
+        """Update only metadata for the caller-validated combined permutation."""
+        self.guard()
+        highest = self.connection.execute(
+            "UPDATE collection SET next_order=next_order+? WHERE singleton=1 RETURNING next_order",
+            (len(order),),
+        ).fetchone()[0]
+        for index, identity in enumerate(order):
+            rank = highest - index
+            if identity in self._ranks:
+                self.update(self.get(identity), order=rank)
+            else:
+                state = self.linked(identity)
+                self.connection.execute(
+                    "UPDATE items SET rank=?,revision=revision+1 WHERE id=?", (rank, identity)
+                )
+                if state is not None:
+                    self.update(state)
+        self.records.changed = True
+
+    def retire_category(self, category, disposition, timestamp):
+        """Coordinate fixed-size overlays and indexed user updates in one transaction."""
+        self.guard()
+        for asset in self.catalog.assets:
+            state = self.get(asset.identity)
+            assigned = state.category_id == category.id
+            linked_member = (
+                state.replacement_id is not None
+                and self.connection.execute(
+                    "SELECT 1 FROM items WHERE id=? AND category_id=? AND trashed=0",
+                    (state.replacement_id, category.id),
+                ).fetchone()
+                is not None
+            )
+            changes = {}
+            if assigned and disposition != "delete":
+                changes["category_id"] = SAVED_CATEGORY_ID
+            elif assigned and not state.hidden:
+                changes["hidden"] = True
+            if changes or linked_member:
+                self.update(state, **changes)
+        self.records.retire_members(
+            category, "keep" if disposition != "delete" else "delete", timestamp
+        )

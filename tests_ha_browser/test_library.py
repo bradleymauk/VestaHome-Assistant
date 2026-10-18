@@ -1,5 +1,6 @@
 """Permanent Library UI against isolated HA/SQLite; no owner's HA/keys/board."""
 
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -8,9 +9,18 @@ from playwright.async_api import expect
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.library_host import DATA_KEY
+from custom_components.vestahome.library_initialization import InstallationLibrary
 from tests_ha_browser.test_workspace import browser_engine as browser_engine
 from tests_ha_browser.test_workspace import browser_page as browser_page
 from tests_ha_browser.test_workspace import open_workspace
+
+
+@pytest.fixture(autouse=True)
+async def existing_user_only_library(hass):
+    """Exercise legacy UI compatibility explicitly, not a fresh catalog install."""
+    await hass.async_add_executor_job(
+        InstallationLibrary(Path(hass.config.path("vestahome", "library.sqlite3"))).validate_startup
+    )
 
 
 async def library_dialog(workspace):
@@ -138,7 +148,9 @@ async def test_category_rail_counts_selection_deletion_refresh_and_bounds(
     await change(hass, "create", "Candle", category, LogicalMessage.blank())
     await seed(hass, "Saved item")
     original = await workspace.evaluate("element=>element.draft.snapshot()")
-    repository = hass.data[DATA_KEY].service._repository
+    repository = await hass.async_add_executor_job(
+        lambda: hass.data[DATA_KEY].service._repository.repository
+    )
     with patch.object(repository, "get", wraps=repository.get) as reads:
         library = await library_dialog(workspace)
         rail = library.locator("[data-category-rail]")
@@ -202,7 +214,9 @@ async def test_graphics_fetches_only_visible_thumbnails_and_revalidates_selectio
     message = LogicalMessage((("A", "Yellow") + ("Blank",) * 20,) + (("Blank",) * 22,) * 5)
     await change(hass, "create", "Rendered", SAVED_CATEGORY_ID, message)
     before = await workspace.locator("[data-draft]").inner_text()
-    repository = hass.data[DATA_KEY].service._repository
+    repository = await hass.async_add_executor_job(
+        lambda: hass.data[DATA_KEY].service._repository.repository
+    )
     with patch.object(repository, "get", wraps=repository.get) as reads:
         library = await library_dialog(workspace)
         await expect(library.locator("[data-items] button")).to_have_count(32)
@@ -254,7 +268,9 @@ async def test_graphics_changed_generation_clears_batch_and_requires_refresh(
     for index in range(4):
         await seed(hass, f"Item {index}")
     library = await library_dialog(workspace)
-    repository = hass.data[DATA_KEY].service._repository
+    repository = await hass.async_add_executor_job(
+        lambda: hass.data[DATA_KEY].service._repository.repository
+    )
     original, changed = repository.get, []
 
     def change_during_read(identity):
@@ -329,15 +345,16 @@ async def test_category_rename_protection_empty_removal_and_keep_items(
         await expect(library.locator(f"[data-category-{action}]")).to_be_disabled()
     await select_category(library, "Birthday")
     await library.locator("[data-category-rename]").click()
-    rename = workspace.get_by_role("dialog", name="Rename category", exact=True)
-    await expect(rename.locator("[data-library-name]")).to_be_focused()
-    await rename.locator("[data-library-name]").fill("   ")
-    await expect(rename.locator("[data-submit]")).to_be_disabled()
-    await rename.locator("[data-library-name]").fill(" saved ")
-    await rename.locator("[data-submit]").click()
-    await expect(rename.locator("[data-error]")).to_have_text("That category already exists.")
-    await rename.locator("[data-library-name]").fill("  Celebrations  ")
-    await rename.locator("[data-submit]").click()
+    rename = library.locator("[data-category-editor]")
+    name = rename.get_by_role("textbox", name="Category name", exact=True)
+    await expect(name).to_be_focused()
+    await name.fill("   ")
+    await expect(rename.locator("[data-category-inline-save]")).to_be_disabled()
+    await name.fill(" saved ")
+    await rename.locator("[data-category-inline-save]").click()
+    await expect(library.locator("[data-error]")).to_have_text("That category already exists.")
+    await name.fill("  Celebrations  ")
+    await rename.locator("[data-category-inline-save]").click()
     await expect(rename).not_to_be_visible()
     await select_category(library, "Celebrations")
     await library.locator("[data-category-remove]").click()
@@ -438,7 +455,9 @@ async def test_category_unknown_commit_reconciles_original_without_second_remova
     await select_category(library, "Birthday")
     await library.locator("[data-category-remove]").click()
     remove = workspace.get_by_role("dialog", name="Remove category", exact=True)
-    repository = hass.data[DATA_KEY].service._repository
+    repository = await hass.async_add_executor_job(
+        lambda: hass.data[DATA_KEY].service._repository.repository
+    )
     original, calls = repository.execute, []
 
     def lose_reply(*args, **kwargs):
@@ -597,7 +616,9 @@ async def test_permanent_unknown_save_retains_receipt_and_reconciles_without_res
     workspace = await open_workspace(installation, browser_page)
     save = await save_dialog(workspace)
     await save.locator("[data-library-name]").fill("Unknown reply")
-    repository = hass.data[DATA_KEY].service._repository
+    repository = await hass.async_add_executor_job(
+        lambda: hass.data[DATA_KEY].service._repository.repository
+    )
     original, calls = repository.execute, []
 
     def lose_reply(*args, **kwargs):

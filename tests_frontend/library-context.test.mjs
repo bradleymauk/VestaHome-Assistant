@@ -1,0 +1,205 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {LibraryPanel,libraryMenuActions,libraryMenuPosition} from '../custom_components/vestahome/frontend/library-panel.js';
+import {UI_LABELS} from '../custom_components/vestahome/frontend/shared-labels.js';
+import {ColorPatternState,createColorPattern,PATTERN_COLORS} from '../custom_components/vestahome/frontend/color-pattern.js';
+
+// Deliberately small DOM double: tests assert ownership/routing, not rendering
+// or native browser focus. Installed-interface cases remain a separate gate.
+function node(tag='div') {
+  const value={tag,children:[],dataset:{},style:{},attributes:{},listeners:new Map(),isConnected:true,disabled:false,open:false,value:'',focused:0,
+    setAttribute(key,value){this.attributes[key]=value;},hasAttribute(key){return key==='data-item'?this.dataset.item!==undefined:this.attributes[key]!==undefined;},
+    append(...children){for(const child of children){child.parentElement=this;this.children.push(child);}},replaceChildren(...children){this.children=[];this.append(...children);},
+    querySelectorAll(selector){const all=this.children.flatMap(child=>[child,...child.querySelectorAll('*')]);return selector==='button'?all.filter(child=>child.tag==='button'):selector==='[data-category-id]'?all.filter(child=>child.dataset.categoryId!==undefined):all;},querySelector(selector){return this.querySelectorAll(selector)[0];},
+    insertBefore(child,before){if(child.parentElement)child.parentElement.children=child.parentElement.children.filter(value=>value!==child);const index=before?this.children.indexOf(before):this.children.length;this.children.splice(index,0,child);child.parentElement=this;},
+    addEventListener(key,listener){this.listeners.set(key,listener);},removeEventListener(key,listener){if(this.listeners.get(key)===listener)this.listeners.delete(key);},
+    focus(){this.focused++;if(this.shadow)this.shadow.activeElement=this;},select(){this.selectedText=true;},remove(){this.isConnected=false;if(this.parentElement)this.parentElement.children=this.parentElement.children.filter(child=>child!==this);},
+    showModal(){this.open=true;},close(){this.open=false;},getBoundingClientRect(){return {left:20,top:30,bottom:70,right:220,width:200,height:40};},contains(candidate){return candidate===this||this.children.some(child=>child.contains(candidate));},closest(){return this;}
+  };return value;
+}
+async function withDocument(operation) {
+  const previous=globalThis.document;globalThis.document={createElement:tag=>node(tag)};
+  try{await operation();}finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+}
+
+test('Use in playground loads the selected verified variant instead of the original default',()=>withDocument(async()=>{
+  const {value,item}=fixture();value.selected={...item,colors:['Red','Blue'],color:'Blue',replacement_id:null};value.client.get=()=>assert.fail('Do not fetch the default original');
+  value.client.variant=async(id,color)=>{assert.equal(id,item.id);assert.equal(color,'Blue');return {...value.selected,message:{verified:'Blue'}};};
+  value.workspace.edit=operation=>{value.events.push('edit');operation();};value.workspace.draft={load:message=>value.events.push(message)};
+  await value.loadSelected();assert.deepEqual(value.events,['edit',{verified:'Blue'}]);assert.equal(value.loaded,true);assert.equal(value.library.open,false);
+}));
+
+test('Variant load refuses changed identity revision category lifecycle link selection session or generation',()=>withDocument(async()=>{
+  for(const mode of ['identity','revision','category','hidden','link','color','type','selection','session','generation']){
+    const {value,item}=fixture();value.selected={...item,colors:['Blue'],color:'Blue',replacement_id:null};const captured=value.selected;
+    value.client.variant=async()=>{const reply={...captured};const fields={identity:'id',revision:'revision',category:'category_id',hidden:'hidden',link:'replacement_id',color:'color',type:'is_original'};if(fields[mode])reply[fields[mode]]=mode==='hidden'?true:mode==='type'?false:'changed';if(mode==='selection')value.selected={...captured};return reply;};
+    if(mode==='generation')value.client.page=async()=>({generation:'10'});if(mode==='session')value.run=async(_dialog,operation)=>operation(()=>{throw {code:'library_session_changed'};});
+    value.workspace.edit=()=>assert.fail('Do not load stale content');await assert.rejects(value.loadSelected(),{code:mode==='generation'?'stale_generation':mode==='session'?'library_session_changed':'stale_revision'});assert.equal(value.library.open,true);assert.equal(value.loaded,undefined);
+  }
+}));
+
+test('User item load keeps its typed point read and does not request an original variant',()=>withDocument(async()=>{
+  const {value,item}=fixture();value.selected={...item,is_original:false,trashed:false};value.client.get=async(id,op)=>{assert.equal(id,item.id);assert.equal(op,'get');return value.selected;};value.client.variant=()=>assert.fail('A user board is not a package variant');value.workspace.edit=operation=>operation();value.workspace.draft={load:message=>value.events.push(message)};
+  await value.loadSelected();assert.deepEqual(value.events,[item.message]);assert.equal(value.loaded,true);
+}));
+
+test('Graphic solid colors use admitted order, readable tooltips and selection; other artwork has no controls',()=>withDocument(async()=>{
+  const {value,item}=fixture();value.graphicColors=node();const colors=['Red','Orange','Yellow','Green','Blue','Violet','White','Black'];value.selected={...item,color_pattern:true,colors,color:'Blue'};
+  value.drawGraphicColors();assert.equal(value.graphicColors.style.visibility,'visible');assert.equal(value.graphicColors.children[0].textContent,UI_LABELS.GraphicColorMode);
+  const buttons=value.patternControls.buttons;assert.deepEqual(buttons.map(button=>button.attributes['aria-label']),colors);assert.equal(buttons[4].attributes['aria-pressed'],'true');assert.equal(buttons[4].children[1].children[1].textContent,'Blue');assert.equal(buttons[4].children[1].children[0].dataset.color,'Blue');
+  value.selected={...item,color_pattern:false,colors,color:'Blue'};value.drawGraphicColors();assert.equal(value.graphicColors.style.visibility,'hidden');assert.equal(value.patternControls.buttons,buttons);assert.equal(buttons.every(button=>button.disabled),true);
+  value.selected={...item,color_pattern:true,colors,color:'Red',hidden:true};value.drawGraphicColors();assert.equal(value.graphicColors.style.visibility,'hidden');
+}));
+
+test('Deleted multi-selection revalidates the pointed item/page without mutation and refuses stale reads',()=>withDocument(async()=>{
+  const {value,item}=fixture();value.view='deleted';item.hidden=true;const other={...item,id:'second'};value.pageEntries=[item,other];value.client.get=async id=>id===item.id?item:other;
+  await value.selectDeletedItem(item);assert.deepEqual([...value.deletedSelection],[item.id]);await value.selectDeletedItem(other,{ctrlKey:true});assert.deepEqual([...value.deletedSelection],[item.id,other.id]);assert.equal(value.selected,other);assert.deepEqual(value.events,['preview','preview']);
+  value.client.page=async()=>({generation:'10'});await assert.rejects(value.selectDeletedItem(item),{code:'stale_generation'});assert.equal(value.selected,other);assert.deepEqual([...value.deletedSelection],[item.id,other.id]);
+  value.client.unresolved=true;await value.selectDeletedItem(item);assert.equal(value.selected,other);
+}));
+
+test('Bundled recovery reviews an immutable exact global snapshot before one explicitly confirmed batch',()=>withDocument(async()=>{
+  const {value,item}=fixture(),nodes=new Map();value.view='deleted';value.purge=node('dialog');value.purge.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,node());return nodes.get(selector);};
+  const entries=[{...item,name:'Candle'},{...item,id:'second',name:'Other'}];value.client.deletedOriginals=async()=>({generation:'11',entries});value.show=dialog=>{dialog.open=true;};
+  await value.openBulkRecovery(true);assert.equal(value.purge.open,true);assert.equal(nodes.get('[data-close]').focused,1);assert.equal(value.bulkCapture.generation,'11');assert.deepEqual(value.events,[]);assert.match(nodes.get('p').textContent,/active saved replacements/);assert.match(nodes.get('p').textContent,/across all categories/);
+  entries[0].id='changed';assert.equal(value.bulkCapture.entries[0].id,'original');assert.equal(Object.isFrozen(value.bulkCapture.entries),true);
+  value.finishBulkRecovery=async(result,_valid,capture)=>value.events.push({count:result.affected,names:capture.entries.map(entry=>entry.name)});value.mutation=async(command,args)=>{value.events.push({command,args});return {affected:'2',references:[]};};
+  await value.restoreBulkSelection();assert.deepEqual(value.events,[{command:'restore_selected',args:{identities:['original','second'],generation:'11'}},{count:'2',names:['Candle','Other']}]);assert.equal(value.bulkCapture,null);assert.equal(value.purge.open,false);
+  await value.restoreBulkSelection();assert.equal(value.events.length,2);
+}));
+
+test('Selected recovery refuses stale page scope and reports a committed restore separately from refresh failure',()=>withDocument(async()=>{
+  const {value,item}=fixture();value.view='deleted';value.deletedSelection=new Set([item.id]);value.client.page=async()=>({generation:'10'});
+  await assert.rejects(value.openBulkRecovery(false),{code:'stale_generation'});assert.deepEqual(value.events,[]);
+  const nodes=new Map();value.library.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,{textContent:''});return nodes.get(selector);};value.categories=async()=>{throw {code:'library_unavailable'};};await value.finishBulkRecovery({affected:'2'},()=>{});
+  assert.match(nodes.get('[data-status]').textContent,/Restored 2/);assert.match(nodes.get('[data-error]').textContent,/Restore committed/);assert.deepEqual(value.events,[]);
+}));
+
+test('Pattern gestures change only local previews, retain the same native inputs and preserve session controls',()=>withDocument(async()=>{
+  const {value,item}=fixture();value.graphicColors=node();const original={...item,color_pattern:true,colors:PATTERN_COLORS,color:'Red'};value.selected=original;let draws=0;value.patternState=new ColorPatternState({color:'Red',seedSource:()=>++draws});value.drawGraphicColors();const controls=value.patternControls;
+  value.client.variant=value.client.get=value.client.page=()=>assert.fail('No API reads for local pattern gestures');value.events=[];assert.equal(value.selectGraphicColor('Blue'),true);assert.equal(original.color,'Red');assert.equal(original.message,item.message);assert.equal(value.selected.message.bits.flat().every(cell=>cell==='Blue'),true);assert.equal(draws,1);
+  controls.range.valueAsNumber=37.5;controls.range.oninput();const solid=value.selected.message;assert.equal(draws,2);assert.equal(controls.range.attributes['aria-valuetext'],'37.5%');assert.equal(value.patternControls,controls);
+  controls.random.checked=true;controls.random.onchange();assert.equal(draws,2);assert.equal(controls.swatches.hidden,true);assert.deepEqual(value.selected.message.bits.flat().map(cell=>cell==='Blank'),solid.bits.flat().map(cell=>cell==='Blank'));
+  assert.equal(value.selectGraphicColor('Red'),false);controls.solid.checked=true;controls.solid.onchange();assert.equal(controls.swatches.hidden,false);assert.equal(value.patternState.color,'Blue');assert.equal(value.patternControls.range,controls.range);
+  value.selected=null;value.drawGraphicColors();value.selected=original;value.drawGraphicColors();assert.equal(value.patternState.color,'Blue');assert.equal(value.patternState.percent,37.5);assert.equal(draws,2);
+  value.working=true;value.syncGraphicPatternControls();assert.equal(controls.range.disabled,true);assert.equal(value.configureGraphicPattern({percent:50}),false);assert.equal(draws,2);
+}));
+
+test('Generated pattern load checks original admission before loading the captured full logical board',()=>withDocument(async()=>{
+  for(const mode of ['ok','flag','palette','revision','generation','selection']){
+    const {value,item}=fixture();value.graphicColors=node();const original={...item,color_pattern:true,colors:PATTERN_COLORS,color:'Orange',replacement_id:null};value.selected=original;value.patternState=new ColorPatternState({seedSource:()=>42});value.drawGraphicColors();value.configureGraphicPattern({randomColors:true,percent:37.5});const expected=createColorPattern(value.patternState.snapshot());value.events=[];
+    value.client.variant=()=>assert.fail('Do not replace a generated preview with a solid variant');value.client.get=async(_id,op)=>{assert.equal(op,'get_original');const result={...original};if(mode==='flag')result.color_pattern=false;if(mode==='palette')result.colors=['Blue'];if(mode==='revision')result.revision='changed';if(mode==='selection')value.selected={...value.selected};return result;};if(mode==='generation')value.client.page=async()=>({generation:'10'});value.workspace.edit=operation=>operation();value.workspace.draft={load:message=>value.events.push(message)};
+    if(mode==='ok'){await value.loadSelected();assert.deepEqual(value.events,[expected]);assert.equal(value.loaded,true);}else{await assert.rejects(value.loadSelected(),{code:mode==='generation'?'stale_generation':'stale_revision'});assert.deepEqual(value.events,[]);}
+  }
+}));
+function fixture(kind='item') {
+  const value=Object.create(LibraryPanel.prototype),row=node('button'),library=node('dialog'),shadow=node(),viewport=node(),detail=node(),error=node();
+  viewport.innerWidth=1000;viewport.innerHeight=700;library.open=true;library.append(row);row.dataset[kind==='item'?'item':'categoryId']=kind==='item'?'original':'category';row.shadow=shadow;
+  const category={id:'category',revision:'2',name:'Birthday'},item={id:'original',revision:'3',name:'Candle',is_original:true,category_id:'category',hidden:false,purged:false,message:{synthetic:true}};
+  Object.assign(value,{workspace:{isConnected:true,shadowRoot:shadow,ownerDocument:{defaultView:viewport}},library,view:'graphics',epoch:1,librarySession:2,savedId:'saved',working:false,railReady:true,pageScope:{generation:'9',category_id:'category'},categoryPage:{generation:'9',entries:[category]},pageEntries:[item],selected:{id:'old'},client:{unresolved:false,get:async(id,op)=>op==='get_category'?category:item,page:async()=>({generation:'9',entries:[]})},events:[]});
+  library.querySelector=selector=>selector==='[data-detail]'?detail:error;library.querySelectorAll=()=>[row];
+  value.run=async(_dialog,operation)=>operation(()=>{});value.board=()=>value.events.push('preview');value.clearSelection=()=>{value.selected=null;};value.buttons=()=>{};value.clearDrag=()=>{};
+  value.mutation=async(command,args)=>{value.events.push({command,args});return {references:[]};};value.categories=value.items=async()=>{};
+  value.names={normalize:name=>{if(!name.trim())throw {code:'invalid_library_name'};return name.trim();}};
+  value.installLibraryContext();return {value,row,library,shadow,viewport,item,category};
+}
+
+test('Library menu entries and label case match WPF exactly, with no Saved/All/Deleted menu',()=>{
+  assert.deepEqual(libraryMenuActions('item','original','saved','graphics'),[{action:'delete',label:'Delete'}]);
+  assert.deepEqual(libraryMenuActions('category','category','saved','graphics'),[{action:'edit',label:'Edit'},{action:'delete',label:'Delete'}]);
+  for(const [kind,id,view] of [['category','saved','graphics'],['category','','saved'],['item','user','deleted'],['category','category','deleted']])assert.deepEqual(libraryMenuActions(kind,id,'saved',view),[]);
+  assert.equal(UI_LABELS.LibraryPreviewLabel,'preview');assert.equal(UI_LABELS.Save,'save');
+});
+
+test('Context position clamps to the viewport instead of overflowing at the pointer',()=>{
+  assert.deepEqual(libraryMenuPosition({x:980,y:690},{width:140,height:80},{width:1000,height:700}),{left:848,top:608});
+  assert.deepEqual(libraryMenuPosition({x:-100,y:-20},{width:140,height:80},{width:1000,height:700}),{left:12,top:12});
+});
+
+test('Right-click reads/selects the actual original without mutation; Delete uses its dedicated owner',()=>withDocument(async()=>{
+  const {value,row,item}=fixture();await value.openLibraryContext(row,{clientX:980,clientY:690});
+  assert.equal(value.selected,item);assert.deepEqual(value.events,['preview']);assert.equal(value.contextMenu.open,true);assert.equal(value.contextChoices.children[0].textContent,'Delete');assert.equal(value.contextTarget.is_original,true);
+  await value.chooseLibraryContext('delete');assert.deepEqual(value.events.at(-1),{command:'hide_original',args:{identity:'original',revision:'3',generation:'9'}});assert.equal(value.contextMenu.open,false);
+}));
+
+test('Context dismissal clears private targets/listeners and restores only a still-connected origin',()=>withDocument(async()=>{
+  const {value,row,viewport}=fixture();await value.openLibraryContext(row);assert.equal(viewport.listeners.has('resize'),true);value.closeLibraryContext();
+  assert.equal(value.contextTarget,null);assert.equal(value.contextChoices.children.length,0);assert.equal(viewport.listeners.has('resize'),false);assert.equal(row.focused,1);
+  await value.openLibraryContext(row);row.isConnected=false;value.closeLibraryContext();assert.equal(row.focused,1);
+}));
+
+test('Changed identity, revision, lifecycle, type, category, generation or session never admits a menu action',()=>withDocument(async()=>{
+  for(const mode of ['identity','revision','lifecycle','type','category','generation','session','detached']){
+    const {value,row,item}=fixture();await value.openLibraryContext(row);const changed={...item};
+    if(mode==='identity')changed.id='other';if(mode==='revision')changed.revision='4';if(mode==='lifecycle')changed.hidden=true;if(mode==='type')changed.is_original=false;if(mode==='category')changed.category_id='other';
+    value.client.get=async()=>changed;if(mode==='generation')value.client.page=async()=>({generation:'10'});if(mode==='session')value.librarySession++;if(mode==='detached')row.isConnected=false;
+    await assert.rejects(value.chooseLibraryContext('delete'),{code:['session','detached'].includes(mode)?'library_session_changed':mode==='generation'?'stale_generation':'stale_revision'});
+    assert.deepEqual(value.events,['preview']);assert.equal(value.contextTarget,null);
+  }
+}));
+
+test('Saved and unresolved menus do no reads; failed opening clears an old selected destructive target',()=>withDocument(async()=>{
+  const {value,row}=fixture('category');row.dataset.categoryId='saved';value.client.get=()=>assert.fail('No protected-category read');await value.openLibraryContext(row);assert.equal(value.contextMenu.open,false);
+  const second=fixture();second.value.client.unresolved=true;second.value.client.get=()=>assert.fail('No unresolved action read');await second.value.openLibraryContext(second.row);assert.equal(second.value.contextMenu.open,false);
+  const third=fixture();third.value.client.get=async()=>{throw {code:'stale_revision'};};await assert.rejects(third.value.openLibraryContext(third.row),{code:'stale_revision'});assert.equal(third.value.selected,null);assert.equal(third.value.contextTarget,undefined);
+}));
+
+test('Category Edit stays inline, captures its identity/revision, and saves without changing the filter',()=>withDocument(async()=>{
+  const {value,row,category}=fixture('category'),parent=node();parent.append(row);await value.openLibraryContext(row);assert.equal(value.selected.id,'old');
+  await value.chooseLibraryContext('edit');const editing=value.inlineCategory;assert.equal(editing.input.value,category.name);assert.equal(editing.input.attributes['aria-label'],'Category name');assert.equal(editing.save.textContent,'save');assert.equal(row.draggable,false);assert.equal(value.focusAfterElement,editing.input);
+  editing.input.value=' Renamed ';await value.saveInlineCategory();assert.deepEqual(value.events,[{command:'rename_category',args:{identity:'category',revision:'2',name:'Renamed'}}]);assert.equal(value.inlineCategory,null);assert.equal(value.railFocus,'category');
+}));
+
+test('Inline invalid/duplicate names keep the editor; Escape changes nothing and cannot cancel an admitted save',()=>withDocument(async()=>{
+  const {value,row}=fixture('category'),parent=node();parent.append(row);await value.openLibraryContext(row);await value.chooseLibraryContext('edit');let editing=value.inlineCategory;
+  editing.input.value=' ';await assert.rejects(value.saveInlineCategory(),{code:'invalid_library_name'});assert.equal(value.inlineCategory,editing);assert.deepEqual(value.events,[]);
+  editing.input.value='Duplicate';value.mutation=async()=>{throw {code:'duplicate_category'};};await assert.rejects(value.saveInlineCategory(),{code:'duplicate_category'});assert.equal(value.inlineCategory,editing);
+  const event={key:'Escape',preventDefault(){},stopPropagation(){}};value.working=true;editing.input.onkeydown(event);assert.equal(value.inlineCategory,editing);value.working=false;editing.input.onkeydown(event);assert.equal(value.inlineCategory,null);assert.equal(row.focused,1);
+}));
+
+test('Category Delete targets the menu category, not a previously selected filter, and stale review is rejected',()=>withDocument(async()=>{
+  const {value,row}=fixture('category');await value.openLibraryContext(row);await value.chooseLibraryContext('delete');
+  assert.deepEqual(value.events,[{command:'delete_category',args:{identity:'category',revision:'2',generation:'9',disposition:'empty'}}]);
+  const changed=fixture('category');await changed.value.openLibraryContext(changed.row);changed.value.client.get=async()=>({...changed.category,revision:'3'});await assert.rejects(changed.value.chooseLibraryContext('delete'),{code:'stale_revision'});assert.deepEqual(changed.value.events,[]);
+}));
+
+test('Context-menu keyboard entry, arrow navigation and Escape operate without a mutation',()=>withDocument(async()=>{
+  const {value,row,library,shadow}=fixture('category');let task;const open=value.openLibraryContext.bind(value);value.openLibraryContext=(...args)=>(task=open(...args));
+  let prevented=false;library.listeners.get('keydown')({key:'F10',shiftKey:true,target:row,preventDefault(){prevented=true;}});await task;assert.equal(prevented,true);
+  const buttons=value.contextChoices.children;buttons.forEach(button=>button.shadow=shadow);buttons[0].focus();value.contextMenu.onkeydown({key:'ArrowDown',preventDefault(){}});assert.equal(shadow.activeElement,buttons[1]);value.contextMenu.onkeydown({key:'Home',preventDefault(){}});assert.equal(shadow.activeElement,buttons[0]);
+  value.contextMenu.onkeydown({key:'Escape',preventDefault(){}});assert.equal(value.contextMenu.open,false);assert.deepEqual(value.events,[]);assert.equal(row.focused,1);
+}));
+
+test('Category selection refresh retains the row for a native double-click, which opens inline edit directly',()=>withDocument(async()=>{
+  const {value,library}=fixture('category'),host=node(),select={value:'category',selectedOptions:[{textContent:'Birthday'}]};
+  value.categoryPage={generation:'9',entries:[{id:'category',name:'Birthday',revision:'2',active_count:'3',deleted_count:'0'},{id:'saved',name:'Saved',revision:'1',active_count:'0',deleted_count:'0'}],counts:{active:'3',deleted:'0',saved_active:'0',saved_deleted:'0'}};
+  library.querySelector=selector=>selector==='[data-category-rail]'?host:select;
+  value.drawCategoryRail(true);const row=host.children[1].children[0],label=row.children[0];value.drawCategoryRail(false);value.drawCategoryRail(true);assert.equal(host.children[1].children[0],row);assert.equal(row.children[0],label);
+  const events=[];value.run=()=>events.push('selection');value.openLibraryContext=(source,event,action)=>events.push([source,event,action]);
+  row.onclick({detail:2});assert.deepEqual(events,[]);row.ondblclick();assert.deepEqual(events,[[row,undefined,'edit']]);
+}));
+
+test('A successful context deletion returns keyboard focus to the gallery instead of a tab',()=>withDocument(async()=>{
+  const {value,row,library}=fixture(),remaining=node('button');await value.openLibraryContext(row);
+  value.run=LibraryPanel.prototype.run;value.items=async()=>{row.isConnected=false;library.querySelectorAll=()=>[remaining];};
+  await value.chooseLibraryContext('delete');assert.equal(remaining.focused,1);assert.equal(row.focused,0);
+}));
+
+test('Refreshing a carousel after deletion retains a valid window and clamps only an emptied last window',()=>withDocument(async()=>{
+  for(const [size,requested,expected] of [[10,4,4],[8,8,4],[1,12,0],[0,4,0]]){
+    const {value,library}=fixture();const selector={value:'category'};const base=library.querySelector.bind(library);library.querySelector=key=>key==='[data-category]'?selector:base(key);
+    value.client.page=async()=>({generation:'9',entries:Array.from({length:size},(_,index)=>({id:String(index),revision:'1'})),next_cursor:null});value.drawCategoryRail=()=>{};value.drawItems=async()=>{};value.items=LibraryPanel.prototype.items;
+    await value.items(null,()=>{},requested);assert.equal(value.galleryOffset,expected);
+  }
+}));
+
+test('One explicit double-click intent survives a slow selection read, but not failure or an obsolete context',()=>withDocument(async()=>{
+  for(const mode of ['good','generation','session','closed','detached','failure']){
+    const {value,row,category}=fixture('category'),opened=[];let release;const gate=new Promise(resolve=>{release=resolve;});
+    value.run=async(_dialog,operation)=>{value.working=true;try{await operation(()=>{});}catch{assert.equal(mode,'failure');}finally{value.working=false;}};
+    value.items=async()=>{await gate;if(mode==='failure')throw new Error('synthetic selection read');};value.openLibraryContext=(...args)=>opened.push(args);
+    const selecting=value.selectCategoryRow(category,row,{detail:1});assert.equal(value.working,true);value.doubleClickCategory(row);value.doubleClickCategory(row);assert.equal(value.categorySelection.pendingEdit,true);assert.deepEqual(opened,[]);
+    if(mode==='generation')value.pageScope.generation='10';if(mode==='session')value.librarySession++;if(mode==='closed')value.library.open=false;if(mode==='detached')row.isConnected=false;
+    release();await selecting;assert.equal(value.categorySelection,null);assert.deepEqual(opened,mode==='good'?[[row,undefined,'edit']]:[]);
+  }
+}));

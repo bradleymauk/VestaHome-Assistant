@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from custom_components.vestahome.domain.presentation import review_metadata  # noqa: E402
+from tools.build_private_preview import MODULES  # noqa: E402
 
 ASSETS = ROOT / "custom_components/vestahome/frontend"
 
@@ -25,14 +26,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 .encode()
             )
             content_type = "text/html; charset=utf-8"
-        elif self.path in {
-            "/index.js",
-            "/editor.js",
-            "/session.js",
-            "/styles.js",
-            "/library-review.js",
-            "/schedule-review.js",
-        }:
+        elif self.path in {"/" + name for name in MODULES}:
             data = (ASSETS / self.path[1:]).read_bytes()
             content_type = "text/javascript; charset=utf-8"
         else:

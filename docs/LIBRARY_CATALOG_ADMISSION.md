@@ -83,6 +83,10 @@ activation may bypass its separate persistence and deployment gates.
 
 ## Ordered implementation
 
+The fresh-file SQL foundation for step 3 is described in
+[LIBRARY_CATALOG_STORAGE.md](LIBRARY_CATALOG_STORAGE.md). This opt-in test
+candidate does not activate the catalog or complete steps 3–7.
+
 1. Export and freeze a small shared manifest in the VestaHome spec owner. Include
    catalog/version identity, explicit stable category/asset registry, ordered
    category membership, exact visible names, device family, default logical

@@ -34,9 +34,17 @@ _ERRORS = frozenset(
         "category_not_empty",
         "invalid_disposition",
         "invalid_order",
+        "invalid_recovery_selection",
         "item_missing",
         "item_gone",
         "category_missing",
+        "catalog_confirmation_required",
+        "catalog_reconciliation_required",
+        "stale_catalog_review",
+        "invalid_catalog_review",
+        "original_missing",
+        "original_gone",
+        "invalid_lifecycle",
         "library_busy",
         "library_not_ready",
         "library_closed",
@@ -99,7 +107,11 @@ async def websocket_library(hass, connection, msg):
     if action == "status":
         connection.send_result(
             msg["id"],
-            {"state": owner.service.state, "error": _code(owner.error) if owner.error else None},
+            {
+                "state": owner.service.state,
+                "error": _code(owner.error) if owner.error else None,
+                "catalog": owner.service.catalog_supported,
+            },
         )
         return
     if _LEASE in connection.subscriptions:
@@ -115,6 +127,7 @@ async def websocket_library(hass, connection, msg):
                 result = {
                     "state": owner.service.state,
                     "error": _code(owner.error) if owner.error else None,
+                    "catalog": owner.service.catalog_supported,
                 }
             else:
                 result = {"payload": await owner.service.async_request(msg.get("payload"))}

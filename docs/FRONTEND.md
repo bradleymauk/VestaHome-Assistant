@@ -86,7 +86,7 @@ all three 44-pixel controls. Narrow desktop layouts move Publish below explicitl
 without horizontal overflow or overlapping the right rail.
 
 Clear changes only the draft as one undoable edit. Installed Library/save now open
-the permanent user-only panel. Schedules/history remain visibly disabled with an
+the permanent Library panel. Schedules/history remain visibly disabled with an
 explanation; they are not fake successful actions. Settings links
 to HA's VestaHome integration configuration. The synthetic review reuses those
 same Library/save slots and the right-hand schedules icon for its existing
@@ -123,7 +123,37 @@ same descriptor/token. Unknown/expired/foreign-token outcomes never create a new
 save. Connection replacement fences old replies without forgetting uncertain
 execution. It never automatically retries a mutation.
 
-## Permanent user-only Save and Library
+## Permanent Save and Library
+
+Fresh installations create the catalog-backed schema-five Library. Existing
+schema-four stores stay user-only, without migration or catalog-name reservation.
+The panel follows its fully admitted owner's explicit capability. Status/retry
+advertises a content-free `catalog` boolean. The client clears it on connection
+replacement and keeps catalog/user page types and continuation scopes distinct.
+Legacy responses without the field remain user-only.
+
+Catalog-enabled pages identify immutable originals versus user saves. The same
+four-visible-thumbnail limit, independent selection read and generation fence
+apply to mixed pages. Save checks reserved bundled names across categories first,
+shows the actual captured original/current-replacement board, and requires
+explicit Overwrite before submitting the exact review plus captured draft.
+Repeated overwrite retains the prior replacement in Deleted. Generic create or
+user overwrite cannot bypass that confirmation. Lost replies retain the same
+operation token and captured content for explicit reconciliation/retry.
+
+Original Delete/Move/Purge/Restore and drag-to-new-category use dedicated commands
+with the captured generation; original names cannot be edited. Mixed ordering
+still submits the complete coherent identity permutation. Restoring an original
+uses Cancel-first confirmation explaining that an active saved replacement moves
+to Deleted. Five Library-session deletion undos retain typed identity/revision
+references, never payloads; original undo revalidates visibility/revision/link
+and refuses to archive a newer replacement implicitly. Browsing/organization never
+publishes or changes the Playground draft.
+
+This catalog branch has offline client/panel tests, not installed HA/browser
+evidence. Fresh catalog first-use/reopen has separate disposable SQL/worker tests;
+isolated installed-interface verification remains required. The hosted demo remains memory-only. The
+user-only behavior below remains supported for existing stores.
 
 The installed workspace mounts the panel independently of selected/healthy board
 entries, using shared authenticated naming metadata. The demo explicitly selects
@@ -232,8 +262,8 @@ small in-memory model reuses the insertion helper but is not the SQL owner or
 an oracle for permanent receipts/rollback. All demo records still vanish on reload;
 no bundled catalog or permanent storage is implied by these visual interactions.
 
-Bundled catalog admission remains a follow-up (see LIBRARY_CATALOG_ADMISSION.md);
-the user-only carousel does not claim complete Windows parity.
+Bundled catalog first-use/host admission and installed checks remain follow-ups
+(see LIBRARY_CATALOG_ADMISSION.md); neither UI branch claims complete Windows parity.
 No Library invalidation stream or automatic background refresh is added: stale
 pages/revisions require explicit Refresh/First. No search/mobile/sync/scheduling
 execution/History/AI feature is added. Isolated browser tests cover persistence
@@ -244,6 +274,56 @@ lost reply reconciliation, paging/five undos, visible-only thumbnail reads,
 cross-window navigation, changed-generation batch rejection, no-board use, focus,
 Cancel/Escape and bounds at normal/minimum desktop sizes. These are not installed
 Green, actual clipboard/screen-reader or filesystem-power-loss evidence.
+
+### WPF desktop Library interaction alignment
+
+Use the current WPF UX as the close layout/gesture/wording reference, not merely
+functional inspiration. Retain HA-native configuration and browser-required
+differences explicitly rather than silently inventing a different workflow.
+The existing pinned AppText snapshots now also generate the menu Edit/Delete,
+Category name, use in playground and lowercase preview labels. No source revision,
+contract bytes or logical behavior changed to admit these additional literals.
+
+The active carousel/item context menu contains only Delete, matching WPF.
+Right-click first selects/revalidates that item and renders its own Preview;
+it cannot delete a previously selected neighbor. Category menus contain Edit and
+Delete and target the invoked category without silently changing the active
+filter. Saved and All have no application menu, nor does the Deleted view.
+Shift+F10/the context-menu key opens the same menu; arrows/Home/End navigate,
+native Enter/Space choose, and Escape/Tab/outside click dismiss. The compact themed
+popup has no dim backdrop and is bounded to the viewport. Dismissal restores its
+still-connected origin; scroll, resize, new work, close and disconnect clear
+targets/listeners. No private payload enters the menu state or DataTransfer.
+
+Edit and category double-click open one inline rail editor with selected name,
+shared lowercase save and Enter-to-save. The existing category-rename action
+uses this same inline path. Escape cancels before admission. Blank names disable
+save; duplicate/stale errors retain the draft. An admitted request cannot be
+cancelled by Escape. Category rows retain DOM identity through count/selection
+refresh so native double-click/focus can survive; the second click does not start
+a competing selection read. During that read only its originating category stays
+clickable for the native second click, with dragging/actions still blocked. One
+bounded edit intent may finish after that read; failure, changed generation/view/
+session, close or detach discards it. It is neither a mutation queue nor a retry.
+Saving uses the existing expected-revision receipt,
+and unknown completion retains the original token for explicit reconciliation.
+Saved cannot enter editing. Refresh/close/disconnect discards an unsaved editor.
+
+Every menu action rechecks identity/revision, original ownership, lifecycle,
+category, page generation and mounted session before its existing command path.
+Category deletion retains its prior empty/nonempty confirmation rules. Item
+deletion preserves a valid visible thumbnail window within the refreshed metadata
+page and returns focus to a remaining gallery item (or empty gallery), keeping
+Delete/Ctrl+Z usable. It does not create a collection cache or prefetch another
+window. The existing bounded page navigation is not a claim of WPF's continuous
+carousel scrolling parity.
+
+Offline DOM doubles cover routing, captured targets, cancellation, keyboard
+ownership, row reuse and window bounds. Installed Chromium/Firefox cases are
+authored for the actual popup, focus, inline editing, double-click, undo and
+duplicate feedback, but remain unexecuted locally. Those doubles do not prove
+native focus/geometry or complete WPF visual parity. The hosted memory-only demo
+is unchanged; it does not mount this permanent Library panel.
 
 ## Virtual Playground
 
@@ -564,7 +644,84 @@ See HA_TEST_ENVIRONMENT.md for the independent loopback-only policy. The separat
 browser gate above checks rendering; stored card config alone does not
 prove the custom element executes successfully.
 
+## Permanent Deleted selection and bulk recovery
+
+Deleted supports native-button Ctrl-click toggles and Shift-click ranges on its
+current metadata page. Pressed state and a selection-count/instruction status are
+explicit. Changing page, category, tab, connection or closing Library discards the
+selection; there is no hidden cross-page selection. More than one selection hides
+single-item Restore/Purge/Load and shows WPF's shared `restore all selected` label.
+The catalog-only `restore all bundled` action takes a separate fixed-original
+metadata snapshot across all categories, not just the visible filter/page. It does
+not traverse or load the user's whole Deleted collection. An empty snapshot makes
+no mutation. Single-item restoration remains available through its existing path.
+
+Both bulk actions open an exact named-item list with Cancel focused. Original
+recovery warns that an active replacement may be archived, not erased; user copies
+get free recovery names rather than overwriting newer items. The authenticated
+command captures immutable ordered IDs and exact generation. One transaction
+restores the whole selection or none, processing originals before user copies so
+jointly selected linked copies remain restored under unused names. The 64-item
+request bound is not a Library capacity limit; current pages contain at most 32
+items, and the admitted catalog has thirty originals. The receipt returns an exact
+affected count, never an unbounded reference array or board payload.
+
+Unknown replies retain the existing original-descriptor/token reconciliation path;
+new actions are blocked and nothing is automatically retried. A committed count
+is distinguished from a later refresh failure, with no second restore offered.
+Normal completion refreshes metadata and reads at most the captured selection's
+current names, one point read at a time. The five single-deletion undos are not
+enlarged or populated by bulk recovery. No Save/Publish, browser storage or provider
+call is attached. The static demo is unchanged. Complete native WPF extended-list
+arrow-key/screen-reader behavior is not established by offline button tests; the
+authored installed browser review/cancel/selection/global-scope cases remain a
+separate unexecuted gate.
+
+## Permanent catalog color-pattern selection
+
+The Graphics view mirrors WPF's distinction between its Color field pattern and
+ordinary artwork. Only the active admitted Color field original displays pattern
+controls above the detailed board. The group uses shared WPF Colors/random/solid
+labels, eight ordered logical-color swatches, pressed state and larger hover/focus
+previews with the color name beneath. Its empty configuration track is retained
+for other selections to limit preview movement. Saved/Deleted items and other
+artwork do not gain guessed recoloring controls.
+
+The catalog worker's explicit `get_original_variant` point read accepts only
+identity and one admitted color. The response contains one complete frozen board,
+bounded color metadata and existing overlay identity/revision/lifecycle; it does
+not modify SQL, receipts, ordering or original defaults. The client validates
+ownership, color order and requested color. The panel rechecks the captured
+selection, overlay/category/link and page generation before replacing only its
+preview. Use in playground remains explicit and undoable; neither selection nor
+loading is a Save or Publish. Use in playground re-reads the selected admitted
+color variant, not the original default, and rechecks identity, ownership,
+revision, category, replacement link, lifecycle, mounted selection and page
+generation before loading. Ordinary user boards retain their separate typed
+point-read path.
+
+Random/solid mode and a 0–100% density slider now use the separately imported
+`spec/color-pattern.md` contract. Independent Python and browser generators consume
+all seventeen shared complete-board cases. Mode/color changes retain the seed;
+an actual density change renews it. Random mode hides but retains the solid color.
+Controls remain mounted during interaction. These options survive Library
+close/reopen within the mounted client, and reset on disconnect/target reset.
+Gestures generate only a local preview: no SQL, API request, Save or Publish.
+Explicit use in playground re-reads and fences the original's identity, revision,
+category, replacement link, lifecycle, palette and generation before regenerating
+the captured options as one complete undoable board. Immutable catalog defaults
+remain unchanged. No new backend pattern command is introduced.
+The memory-only static demo is unchanged. Offline DOM tests do not
+prove native tooltip/focus/rendering; the authored installed browser case still
+requires separate execution.
+
 ## Remaining native input and spoken-output checks (HA-003)
+
+Owner scope: mobile/iPhone control is optional bottom-of-backlog work, not a
+requirement or desktop acceptance/release gate. The device-specific touch/mobile
+steps below are retained only for that optional future work. Desktop keyboard,
+IME, focus and screen-reader verification remain applicable. HA AI is deferred
+until WPF AI is finished; it is not part of these checks or the Library pilot.
 
 Use a separately approved disposable HA/test-device arrangement, synthetic users
 and fake board I/O. A physical phone cannot reach CI's loopback-only namespace;

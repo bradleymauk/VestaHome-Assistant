@@ -1,5 +1,12 @@
 # Python foundation and boundaries
 
+Color-pattern math is owned by the imported shared `spec/color-pattern.md`, not
+by the immutable bundled catalog. Independent Python/browser generators accept
+explicit seed, finite density, logical color and mode; they do not load .NET or
+copy third-party implementation code. Browser controls generate local previews;
+an explicit fenced Library load transfers a complete board into the editor.
+There is no new SQL schema, persistence format or backend pattern command.
+
 The product is VestaHome Assistant. The HA domain is `vestahome`, not
 `vestaboard`, to avoid colliding with the existing community integration. There is
 no prior manifest/config-entry identity to migrate. The first manual config flow
@@ -32,9 +39,74 @@ The same authenticated committed-blob importer now admits the version-one bundle
 graphics manifest as exact package data. `domain/graphic_catalog.py` validates its
 explicit identities, names, grouping and complete logical boards/variants into
 immutable records. Domain parsing performs no I/O and never runs the C# generator.
-The package copy is byte-checked against its pinned snapshot. It is not yet an
-active combined Library view: schema admission, transaction overlays, counts/
-paging and UI integration remain separate.
+The package copy is byte-checked against its pinned snapshot. Package admission
+does not itself activate a combined Library: the candidate below separates
+storage/read evidence from HA host, command and UI adoption.
+
+The [bundled catalog SQL owner](LIBRARY_CATALOG_STORAGE.md) now adds
+fresh-file schema-five registry/overlay records. `domain/catalog_mutations.py`
+reuses user-record rules for reserved-name-aware replacement/recovery, mixed
+ordering, category removal/recreation and atomic drag-to-new-category. The SQL
+adapter owns point/metadata writes, not domain or HA lifetime. Original payloads
+remain package-owned. Explicit candidate
+validation extends, rather than bypasses, the existing full read-only validator.
+The standalone schema-four owner remains unchanged and rejects schema five;
+the installation selector below preserves existing stores on that owner.
+The separate `library_catalog_repository.py` owns explicit catalog
+startup and receipted transactions. Its fingerprint allowlist does not enlarge
+the default user command API; original references are verified only in candidate
+validation. `library_catalog_pages.py` provides bounded combined metadata/count
+queries with distinct cursor scopes and no SQL board-payload reads. The installation
+host selects one admitted owner, never both. The catalog owner also reuses guarded native rollback
+and snapshot-held, semantically verified native backups. Actual abrupt-exit
+fixtures cover transaction/overlay/archive/category/backup boundaries; no physical
+power-loss claim is implied. Required local probes now cover regular/concentrated
+combined workloads through 5k, and a committed-WAL backup test covers journal
+pages without changing the default DELETE policy. Migration and installed
+command/UI admission remain separate gates; hosted Linux/HA proof is not implied.
+
+`library_catalog_wire.py` is now an explicit catalog-aware worker adapter for an
+injected catalog repository: typed originals, captured-review replacement and
+separate cursor scopes preserve user/original ownership. `library_service.py`
+selects it by repository type only, retaining the same serialized executor and
+cancellation/drain rules. `library_installation.py` creates schema five only when
+its invocation exclusively creates the private directory. It reads the fixed
+bounded packaged catalog on the worker, reserves the store exclusively, initializes
+and fully validates one transaction before COMMIT. Existing files use a bounded
+header solely to select schema-four or schema-five admission; each selected owner
+still runs full semantic validation and its version-specific recovery guard.
+Unknown/foreign/partial stores never fall back, migrate, reset or become empty.
+An existing schema-four store neither loads catalog data nor reserves its names.
+The default host now constructs this selector. It exposes only a validated owner
+to worker commands, and a content-free capability to the event loop. The same
+retained worker covers selection, first use, cancellation, retry and shutdown.
+The frontend admits the explicitly advertised catalog capability
+and typed combined pages, original point reads and captured-review replacements.
+Original lifecycle/move commands carry the page generation, immutable originals
+cannot be renamed, and restoration is Cancel-first when it can archive a saved
+replacement. The same bounded carousel, receipt recovery and worker gate remain.
+This wiring is offline-tested, not an installed catalog interface.
+
+The same worker adapter has an explicit read-only original-variant point command.
+It selects one admitted frozen board, not a recoloring algorithm or SQL mutation,
+and returns at most eight ordered color names plus a Color field pattern flag.
+The frontend's session/selection/overlay/page fences precede preview adoption.
+Only the Color field original exposes solid controls, following WPF; ordinary
+artwork and user boards do not. Random/density semantics remain outside this
+frozen catalog contract. See FRONTEND.md for the bounded interaction and remaining
+installed verification.
+
+Explicit bulk recovery reuses the existing schema/serialized transaction and
+receipt owners. `restore_selected` binds an ordered selection of at most 64 stable
+IDs and one collection generation, returns only an affected count, and advances
+generation once. Its domain owner prevalidates membership/lifecycle before writes;
+catalog originals restore before user copies, preserving both when jointly selected.
+Any failure rolls the entire batch back. Retry returns its original count without
+another mutation. No schema or whole-collection payload cache is introduced.
+The catalog-only `deleted_originals` read projects at most thirty fixed registry
+identities and overlay metadata; it never loads user boards or enumerates their
+Deleted collection. The UI reviews that exact global original snapshot, or its
+explicit current-page user/original selection, before requesting recovery.
 
 `domain/catalog_library.py` extends only the synchronous memory reference with
 the admitted original/replacement lifecycle. It reuses user-item commands and
@@ -71,7 +143,7 @@ need their own evidence; these traces do not prove a deployed bundled Library.
 The approved independent Library domain/transactional storage and desktop flow
 are in [LIBRARY_DESIGN.md](LIBRARY_DESIGN.md). The memory reference and explicitly
 synthetic UI are complemented by a record-level SQLite backend and domain-owned
-startup/stop adapter. An admin-only Library command and user-only permanent
+startup/stop adapter. An admin-only Library command and typed permanent
 Save/Library panel are implemented;
 no durable store has been installed on the owner's HA. TODO.md owns delivery.
 
@@ -138,8 +210,9 @@ SQLite owns journal locks/rollback; no application DML, reset, migration or manu
 journal deletion is used. Other read-only/corruption failures remain closed.
 Exact ordering admits a bounded 5000-ID/256-KiB request, measured with concentrated
 categories at every current scale size; this is not a collection capacity cap.
-library_initialization.py proves first use only by exclusive private-directory
-creation and otherwise preserves an existing missing/invalid store for recovery.
+library_initialization.py shares the exclusive private-directory first-use guard;
+library_installation.py uses it for fresh catalog creation and conservative
+existing-store selection, preserving missing/invalid stores for recovery.
 library_host.py registers one executor-backed owner and stop listener in domain
 setup, independent of board entry unload/removal; timeout retains the pending
 owner. Authenticated commands and the permanent panel use that same service.
@@ -193,6 +266,17 @@ explicit naming dialog and one private move_to_new_category transaction/receipt,
 which creates the category and moves the expected active item together. A failed
 write rolls both back; a lost reply reconciles both original references. This
 composition reuses the admitted user naming/move rules, not a new sync envelope.
+
+The permanent panel now mirrors WPF's Delete-only item and Edit/Delete category
+context menus and inline category editing. Menu state holds bounded metadata and
+a mounted-origin reference, not a board copy. Invocation and action each recheck
+point identity/revision/lifecycle and metadata generation; all mutations still
+use the same receipted service. Protected Saved/All, stale/unresolved work and
+obsolete origins cannot enter a menu command. Category row reuse preserves the
+native double-click target through selection/count refresh; inline save remains
+one revision-checked rename. Popup/inline ownership is cleared on context changes
+and disconnect, with no global listener retained after dismissal. FRONTEND.md owns
+interaction details and the distinction between offline doubles and installed proof.
 
 HA-003's proposed dashboard/workspace layouts and review-before-frontend gate
 are owned by INTERFACE_DESIGN.md. Its mockup source is design evidence only,

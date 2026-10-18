@@ -32,6 +32,14 @@ historical one-time evidence, not requirements or additional recurring jobs.
 
 ## Workload and bounds
 
+The same required command now additionally runs the private catalog candidate's
+regular and concentrated mixed original/user probes at every current size.
+See [catalog candidate workload/ownership](LIBRARY_CATALOG_STORAGE.md) for fixture
+and evidence boundaries. Existing user-only probes below remain required and all
+original guards are unchanged. Combined sizes include thirty immutable originals,
+not an extra thirty beyond the 5k baseline. Actual replacement/archive commands
+may add their retained recovery records; this is a test scale, not a content cap.
+
 - 32 categories; 80% active / 20% Deleted; stable UUIDs, strict UTC metadata, long
   well-formed Unicode names. Each 132-cell board uses the longest canonical logical
   value (2564 JSON bytes). Bulk fixture SQL is **not** a public save-throughput

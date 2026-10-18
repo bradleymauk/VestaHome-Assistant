@@ -4,7 +4,7 @@ import logging
 
 from .const import DOMAIN
 from .library_database import LibraryStorageError
-from .library_initialization import InstallationLibrary
+from .library_installation import InstallationRepository
 from .library_service import LibraryService
 
 DATA_KEY = "vestahome_library"
@@ -44,7 +44,7 @@ async def async_setup_library(hass):
 
     if DATA_KEY in hass.data:
         return hass.data[DATA_KEY]
-    repository = InstallationLibrary(hass.config.path(DOMAIN, "library.sqlite3"))
+    repository = InstallationRepository(hass.config.path(DOMAIN, "library.sqlite3"))
     owner = LibraryHost(repository, hass.async_add_executor_job)
     hass.data[DATA_KEY] = owner
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, owner.async_stop)

@@ -12,6 +12,8 @@ from .library import LibraryCategory, LibraryError, LibraryItem, _identity
 from .library_names import comparison_key, normalize_name, recovery_name
 from .message import LogicalMessage
 
+MAX_RECOVERY_SELECTION = 64
+
 
 class LibraryMutations:
     """Apply rules through a caller-owned unit of work; never report commit here."""
@@ -163,6 +165,29 @@ class LibraryMutations:
             revision=item.revision + 1,
         )
         return self._write(restored)
+
+    def _recovery_selection(self, identities, generation):
+        if type(generation) is not int or generation != self.records.generation:
+            raise LibraryError("stale_generation")
+        if (
+            type(identities) not in (list, tuple)
+            or not 1 <= len(identities) <= MAX_RECOVERY_SELECTION
+        ):
+            raise LibraryError("invalid_recovery_selection")
+        selected = tuple(_identity(identity) for identity in identities)
+        if len(set(selected)) != len(selected):
+            raise LibraryError("invalid_recovery_selection")
+        return selected
+
+    def restore_selected(self, identities, generation):
+        """Restore exactly a bounded captured selection in the owning transaction."""
+        selected = self._recovery_selection(identities, generation)
+        items = [self.records.item(identity) for identity in selected]
+        if any(not item.trashed for item in items):
+            raise LibraryError("invalid_recovery_selection")
+        for item in items:
+            self.restore(item.id, item.revision)
+        return len(items)
 
     def purge(self, identity, revision):
         item = self._expected(identity, revision, trashed=True)

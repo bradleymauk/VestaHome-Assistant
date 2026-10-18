@@ -1,0 +1,77 @@
+# Shared configurable color field, version 1
+
+This subset freezes the current Windows `CreateColorPattern` behavior for HA-003.
+It is application-authored graphic behavior, not Vestaboard firmware, native bit
+codes, physical animation, a catalog revision or a storage/transport schema.
+The immutable Color field catalog original remains unchanged. Generated previews
+are separate complete logical boards; only explicit Save/Publish can persist or
+publish them through their existing owners.
+
+## Inputs and complete output
+
+The output is exactly six rows by 22 columns, traversed row first. All initially
+unoccupied cells are logical Blank. Input color must be one of Red, Orange,
+Yellow, Green, Blue, Violet, White, Black, in that order. Black is occupied color,
+not Blank. The selected color must be valid even when random colors are enabled.
+`randomColors` is a Boolean, density is a finite binary64 fraction in [0, 1], and
+an explicit deterministic seed is a signed 32-bit integer. Future wire adapters
+must reject malformed types, non-finite density, out-of-range values and unknown
+members rather than coercing or clamping them. This admitted finite subset does
+not assert the current public .NET API's behavior for NaN outside this subset.
+
+There are independent placement and color streams. Placement uses the seed;
+color uses signed-32-bit `seed XOR 0x9E3779B9`. Draw one placement sample for every
+cell, including at density zero/one. Occupy the cell only when its sample is
+strictly less than density. In solid mode assign the selected logical color and
+consume no color sample. In random mode consume one color sample for each
+occupied cell and choose palette index floor(sample * 8). Empty cells consume no
+color sample. Thus a fixed seed/density has the same occupancy in either mode;
+changing selected color cannot change random-mode output. Density is a
+probability threshold, not an exact requested count or rounded cell quota.
+
+## Seeded stream, compatibility version 1
+
+The stream matches the seeded compatibility generator used by the existing .NET
+implementation. Define M=2147483647; all integer subtraction wraps signed 32-bit.
+Use a 56-slot zeroed array A. Let x=161803398-abs(seed), substituting M for
+abs(-2147483648). Set A[55]=x and y=1. For i=1..54, set j=(21*i)%55, A[j]=y,
+y=x-y (add M if negative), then x=A[j]. For four passes, visit i=1..55: subtract
+A[1+(i+30)%55] from A[i], adding M if negative. Start indices p=0 and q=21.
+For each sample, advance both indices through 1..55 cyclically; subtract A[q]
+from A[p]. Replace a result equal to M with M-1, add M if negative, store it in
+A[p], and return result * (1.0/M) using binary64 arithmetic. Multiplication by
+the binary64 reciprocal, rather than integer division, is intentional.
+
+Reference inspected 2026-10-17: [.NET seeded compatibility implementation](https://raw.githubusercontent.com/dotnet/runtime/v10.0.0/src/libraries/System.Private.CoreLib/src/System/Random.CompatImpl.cs).
+This is a mathematical description, not imported third-party source or a new
+runtime dependency. The actual repository-pinned .NET runtime is checked by the
+consumer tests; a future runtime mismatch requires review, never fixture rewrite.
+No guarantee is made about `Random.Shared` algorithms or identical unseeded
+sessions across installations.
+
+## Desktop control behavior
+
+The configuration track belongs only to the bundled FullColorSolid/Color field
+pattern, not ordinary artwork or saved boards. Follow Windows' current placement:
+Colors heading, random/solid mode and swatches, then Density with a 0–100 slider.
+The default is solid, 100 percent. Random mode hides swatches but retains the
+selected solid color. Mode/color changes reuse the current seed and recompute
+only the preview. An actual density change chooses a fresh session seed, then
+recomputes; assigning the same value is a no-op. Tick frequency is ten, not a
+requirement to snap or round to ten-percent increments. Convert percentage to
+density by binary64 division by 100. Session seed/mode/density are not catalog
+overlays, Saved content metadata or provider instructions. Explicit use in
+playground loads the complete preview through the editor's undoable load action.
+
+## Frozen cases and evidence boundary
+
+`test-vectors/color-pattern-v1.json` uses a fixed logical-color legend and six
+22-symbol rows per case, representing all 132 positions, not cropped thumbnails.
+Seventeen cases cover empty/full/partial modes, ignored selected color in random
+mode, zero/positive/negative/extreme seeds, sparse Black, fractional percentages,
+near-one density and strict binary64 threshold equality/next-value behavior.
+Expectations were independently calculated from the described stream and must
+match the actual Windows generator in `ColorPatternContractTests`. No generator
+or test rewrites the fixture. Python consumption, authenticated committed-source
+import, worker/UI wiring and native browser verification remain distinct gates;
+the existence of this contract does not establish HA delivery or full UX parity.

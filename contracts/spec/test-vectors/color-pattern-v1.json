@@ -1,0 +1,281 @@
+{
+  "schemaVersion": 1,
+  "palette": [
+    "Red",
+    "Orange",
+    "Yellow",
+    "Green",
+    "Blue",
+    "Violet",
+    "White",
+    "Black"
+  ],
+  "legend": {
+    ".": "Blank",
+    "R": "Red",
+    "O": "Orange",
+    "Y": "Yellow",
+    "G": "Green",
+    "B": "Blue",
+    "V": "Violet",
+    "W": "White",
+    "K": "Black"
+  },
+  "cases": [
+    {
+      "id": "empty-solid",
+      "seed": 42,
+      "color": "Blue",
+      "randomColors": false,
+      "density": 0,
+      "rows": [
+        "......................",
+        "......................",
+        "......................",
+        "......................",
+        "......................",
+        "......................"
+      ]
+    },
+    {
+      "id": "empty-random",
+      "seed": 42,
+      "color": "Blue",
+      "randomColors": true,
+      "density": 0,
+      "rows": [
+        "......................",
+        "......................",
+        "......................",
+        "......................",
+        "......................",
+        "......................"
+      ]
+    },
+    {
+      "id": "full-solid",
+      "seed": 42,
+      "color": "White",
+      "randomColors": false,
+      "density": 1,
+      "rows": [
+        "WWWWWWWWWWWWWWWWWWWWWW",
+        "WWWWWWWWWWWWWWWWWWWWWW",
+        "WWWWWWWWWWWWWWWWWWWWWW",
+        "WWWWWWWWWWWWWWWWWWWWWW",
+        "WWWWWWWWWWWWWWWWWWWWWW",
+        "WWWWWWWWWWWWWWWWWWWWWW"
+      ]
+    },
+    {
+      "id": "full-random",
+      "seed": 42,
+      "color": "Blue",
+      "randomColors": true,
+      "density": 1,
+      "rows": [
+        "RVVBGROKRBYRRBYGRYKRWO",
+        "ROOYBGOWGBYOGRVVBRBWRG",
+        "YBBGWGBRGYVWBBYOGVWYOV",
+        "VWRYWYWWGROVWBVRVWOYOR",
+        "BVGRGGBWRVYVWVYBVYYBWV",
+        "BKVVGGRRRWBVYGKVKGYVKG"
+      ]
+    },
+    {
+      "id": "partial-solid",
+      "seed": 42,
+      "color": "Blue",
+      "randomColors": false,
+      "density": 0.35,
+      "rows": [
+        ".BB.BB..B.BB.B.B.B...B",
+        "B...B.B...BBB..B....BB",
+        "B..BB.B.BB..B...BB.BB.",
+        "B.B....B.BBB.B.....B.B",
+        "....B...B..B.BB.B.BBB.",
+        ".....B...BB.BBBBB..B.B"
+      ]
+    },
+    {
+      "id": "partial-random",
+      "seed": 42,
+      "color": "Blue",
+      "randomColors": true,
+      "density": 0.35,
+      "rows": [
+        ".RV.VB..G.RO.K.R.B...Y",
+        "R...R.B...YGR..Y....KR",
+        "W..OR.O.OY..B...GO.WG.",
+        "B.Y....O.GRV.V.....B.R",
+        "....B...W..R.GY.B.BGW.",
+        ".....G...BR.GYVWB..B.Y"
+      ]
+    },
+    {
+      "id": "random-ignores-selected-color",
+      "seed": 42,
+      "color": "Red",
+      "randomColors": true,
+      "density": 0.35,
+      "rows": [
+        ".RV.VB..G.RO.K.R.B...Y",
+        "R...R.B...YGR..Y....KR",
+        "W..OR.O.OY..B...GO.WG.",
+        "B.Y....O.GRV.V.....B.R",
+        "....B...W..R.GY.B.BGW.",
+        ".....G...BR.GYVWB..B.Y"
+      ]
+    },
+    {
+      "id": "zero-seed",
+      "seed": 0,
+      "color": "Orange",
+      "randomColors": true,
+      "density": 0.5,
+      "rows": [
+        "....O..B.OGY.W.O...W..",
+        ".G.....BYYK...WVV...RV",
+        "..KYWKV..KG......W..W.",
+        "K..V.O...G..B.RY.O.Y..",
+        "...O..WR.BGY....Y.O..Y",
+        "OB..WO..Y.OK.WB...R.O."
+      ]
+    },
+    {
+      "id": "one-seed",
+      "seed": 1,
+      "color": "Orange",
+      "randomColors": true,
+      "density": 0.28,
+      "rows": [
+        "VK......W.BV.........V",
+        "V..Y.......B...K..R...",
+        "....O..V...Y.G...YBYK.",
+        ".....VKO.....W..O....B",
+        "....GV.B...KR.....WWG.",
+        ".YB..........GKBOR.OB."
+      ]
+    },
+    {
+      "id": "negative-seed",
+      "seed": -42,
+      "color": "Blue",
+      "randomColors": true,
+      "density": 0.35,
+      "rows": [
+        ".RY.RK..Y.WR.K.Y.Y...W",
+        "B...G.B...VVK..B....RW",
+        "R..VG.W.GB..O...VV.GO.",
+        "R.R....Y.ORY.R.....K.O",
+        "....R...Y..O.VG.G.OGR.",
+        ".....V...WR.WVRYW..O.B"
+      ]
+    },
+    {
+      "id": "minimum-seed",
+      "seed": -2147483648,
+      "color": "Blue",
+      "randomColors": true,
+      "density": 0.5,
+      "rows": [
+        "....W..Y.RKB.O.R...B..",
+        ".V.....YRYR...VKR...RW",
+        "..GVKRG..BR......W..K.",
+        "R..V.W...Y..B.KV.G.O..",
+        "...V..BW.KGG....B.G..R",
+        "YG..RY..O.VK.OV...B.W."
+      ]
+    },
+    {
+      "id": "maximum-seed",
+      "seed": 2147483647,
+      "color": "Blue",
+      "randomColors": true,
+      "density": 0.5,
+      "rows": [
+        "....Y..V.WOR.R.B...R..",
+        ".W.....VWOV...OVV...GG",
+        "..GRRYB..WR......B..V.",
+        "V..K.B...V..W.GW.W.Y..",
+        "...B..YK.BOV....R.B..B",
+        "OW..RY..Y.WY.KW...W.R."
+      ]
+    },
+    {
+      "id": "sparse-black",
+      "seed": 17,
+      "color": "Black",
+      "randomColors": false,
+      "density": 0.01,
+      "rows": [
+        "................K.....",
+        "......................",
+        "......................",
+        "......................",
+        "......................",
+        "......................"
+      ]
+    },
+    {
+      "id": "near-full",
+      "seed": 0,
+      "color": "Orange",
+      "randomColors": true,
+      "density": 0.9999999999999999,
+      "rows": [
+        "OBOGYWOWGBYYKWVVRVKYWK",
+        "VKGWWKVOGBRYOYOWRBGYYO",
+        "YOBWOYOKWBROKOKGKOOOOV",
+        "YVBYBOVGKBBBBYOKWYRGWG",
+        "OKGKKBBORRRBWKOWWKYYBB",
+        "VYVBOKGKOWKKGVKBYRWWGB"
+      ]
+    },
+    {
+      "id": "fractional-percent",
+      "seed": 17,
+      "color": "Violet",
+      "randomColors": false,
+      "density": 0.375,
+      "rows": [
+        "...V....V...VV..V.V.VV",
+        "..V..VV...V...V.V....V",
+        "..V..............V.VV.",
+        ".....VV.V.V.V.V....V.V",
+        "....V..V..V.VV...VV...",
+        ".V.VVV......V..V...V.."
+      ]
+    },
+    {
+      "id": "threshold-equal",
+      "seed": 42,
+      "color": "Green",
+      "randomColors": false,
+      "density": 0.6681064659115423,
+      "rows": [
+        ".GGGGG.GG.GGGGGGGG.GGG",
+        "G..GG.G..GGGGG.GG..GGG",
+        "G.GGG.GGGGGGGG.GGGGGG.",
+        "GGG.GGGG.GGGGG..GGGGGG",
+        "G.GGG.G.G..G.GGGG.GGGG",
+        "G....GG.GGG.GGGGGGGG.G"
+      ]
+    },
+    {
+      "id": "threshold-above",
+      "seed": 42,
+      "color": "Green",
+      "randomColors": false,
+      "density": 0.6681064659115424,
+      "rows": [
+        "GGGGGG.GG.GGGGGGGG.GGG",
+        "G..GG.G..GGGGG.GG..GGG",
+        "G.GGG.GGGGGGGG.GGGGGG.",
+        "GGG.GGGG.GGGGG..GGGGGG",
+        "G.GGG.G.G..G.GGGG.GGGG",
+        "G....GG.GGG.GGGGGGGG.G"
+      ]
+    }
+  ]
+}

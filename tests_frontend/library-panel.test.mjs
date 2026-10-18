@@ -1,6 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LibraryPanel,libraryOrder,moveLibraryIdentity,insertLibraryIdentity,libraryThumbnails,LIBRARY_THUMBNAILS,libraryCategoryRows} from '../custom_components/vestahome/frontend/library-panel.js';
+import {LibraryPanel,libraryOrder,moveLibraryIdentity,insertLibraryIdentity,libraryThumbnails,LIBRARY_THUMBNAILS,libraryCategoryRows,libraryItemCommand,libraryTrashed,libraryDeletedSelection,LIBRARY_RECOVERY_LIMIT} from '../custom_components/vestahome/frontend/library-panel.js';
+
+test('Deleted selection follows Ctrl toggle and Shift ranges in visible order, never off-page identities',()=>{
+  const entries=['a','b','c','d'].map(id=>({id}));assert.equal(LIBRARY_RECOVERY_LIMIT,64);
+  assert.deepEqual(libraryDeletedSelection(entries,['off-page'],'b'),{identities:['b'],anchor:'b'});
+  assert.deepEqual(libraryDeletedSelection(entries,['a','b'],'b',{toggle:true}),{identities:['a'],anchor:'b'});
+  assert.deepEqual(libraryDeletedSelection(entries,['d'],'a',{range:true,anchor:'c'}),{identities:['a','b','c'],anchor:'c'});
+  assert.deepEqual(libraryDeletedSelection(entries,['d'],'a',{range:true,toggle:true,anchor:'b'}),{identities:['a','b','d'],anchor:'b'});
+  assert.deepEqual(libraryDeletedSelection(entries,['d'],'a',{range:true,anchor:'off-page'}),{identities:['a'],anchor:'a'});
+  assert.throws(()=>libraryDeletedSelection(entries,[],'missing'),{code:'stale_revision'});
+});
+
+test('Committed bulk recovery is refresh-only after lost-reply reconciliation, never another mutation',async()=>{
+  const value=panel(),events=[];value.client.pending.descriptor.command='restore_selected';value.bulkCapture=null;value.library.querySelector=()=>({textContent:''});value.finishBulkRecovery=async(result,_valid,capture)=>events.push([result.affected,capture]);value.purge.open=false;
+  await value.confirmRecovered(value.library,{affected:'2',references:[]},()=>{});assert.deepEqual(events,[['2',null]]);
+});
 
 test('Drag insertion preserves complete membership, before/after placement and Saved last',()=>{
   const entries=['a','b','c','saved'].map(id=>({id})),before=structuredClone(entries);
@@ -149,4 +164,70 @@ test('Reconciled nested edit or purge refreshes the parent before closing, witho
     assert.equal(status.textContent,'Original operation committed.');
     assert.equal(value.undo.length,0);
   }
+});
+
+test('Original lifecycle routing never submits an immutable identity as a user mutation',()=>{
+  const item={id:'original',revision:'9007199254740993',is_original:true};
+  for(const [command,expected] of [['delete','hide_original'],['restore','restore_original'],['purge','purge_original'],['move','move_original'],['new-category','move_graphic_to_new_category']])assert.deepEqual(libraryItemCommand(command,item,'9007199254740994'),{command:expected,args:{identity:item.id,revision:item.revision,generation:'9007199254740994'}});
+  assert.throws(()=>libraryItemCommand('rename',item,'1'),{code:'invalid_library_request'});
+  assert.deepEqual(libraryItemCommand('move',{id:'user',revision:'2'},'3'),{command:'move',args:{identity:'user',revision:'2'}});
+  assert.equal(libraryTrashed({...item,hidden:false,purged:false}),false);assert.equal(libraryTrashed({...item,hidden:true,purged:false}),true);
+});
+
+test('Mixed carousel reads typed originals and users without a collection payload cache',async()=>{
+  const entries=[{id:'original',revision:'2',is_original:true},{id:'user',revision:'3',is_original:false}],calls=[];
+  const client={get:async(id,op)=>{calls.push([id,op]);return {id,revision:id==='original'?'2':'3',is_original:id==='original',hidden:false,purged:false,trashed:false,category_id:'category'};},page:async()=>({generation:'4'})};
+  const items=await libraryThumbnails(client,entries,{category_id:'category',trashed:false,generation:'4'},()=>{});assert.equal(items.length,2);assert.deepEqual(calls,[['original','get_original'],['user','get']]);
+  client.get=async()=>({id:'original',revision:'2',is_original:false,trashed:false,category_id:'category'});await assert.rejects(libraryThumbnails(client,entries,{category_id:'category',trashed:false,generation:'4'},()=>{}),{code:'stale_revision'});
+});
+
+test('Dragging an original to a category uses the captured generation and original move owner',async()=>{
+  const value=Object.create(LibraryPanel.prototype),events=[];value.library={querySelector:()=>({textContent:''})};
+  value.client={get:async(id,op)=>{assert.equal(op,'get_original');return {id,revision:'2',is_original:true,hidden:false,purged:false,category_id:'old'};}};
+  value.run=async(_dialog,op)=>op(()=>{});value.mutation=async(command,args)=>events.push({command,args});value.categories=value.items=async()=>{};
+  await value.applyDrop({kind:'item',id:'original',is_original:true,revision:'2',generation:'8',category_id:'old'},{kind:'move',id:'new'});
+  assert.deepEqual(events,[{command:'move_original',args:{identity:'original',revision:'2',generation:'8',category_id:'new'}}]);
+});
+
+test('Restoring a bundled original requires confirmation instead of silently archiving its replacement',async()=>{
+  const value=panel(),calls=[];value.selected={id:'original',is_original:true};value.openItemConfirmation=command=>calls.push(command);value.run=()=>assert.fail('No mutation before confirmation');
+  await value.changeItem('restore');assert.deepEqual(calls,['restore']);
+});
+
+test('Five deletion undos retain typed original references, not board payloads, and deduplicate replay',()=>{
+  const value=panel();value.recordResult('hide_original',{references:[{id:'original',revision:'2'}]});value.recordResult('hide_original',{references:[{id:'original',revision:'2'}]});
+  assert.deepEqual(value.undo,[{id:'original',revision:'2',is_original:true}]);
+});
+
+test('Original undo revalidates visibility, revision and link before attempting any restoration',async()=>{
+  for(const mode of ['good','replaced','stale']){
+    const value=panel(),events=[],nodes={textContent:''};value.library.querySelector=()=>nodes;value.undo=[{id:'original',revision:'2',is_original:true}];
+    value.run=async(_dialog,op)=>op(()=>{});let reads=0;value.client.get=async(_id,op)=>{assert.equal(op,'get_original');reads++;return {id:'original',name:'Candle',revision:mode==='stale'?'3':'2',is_original:true,hidden:reads===1,purged:false,replacement_id:mode==='replaced'?'user':null};};value.client.page=async()=>({generation:'9'});value.mutation=async(command,args)=>events.push({command,args});value.categories=value.items=async()=>{};
+    if(mode==='good'){await value.undoDelete();assert.deepEqual(events,[{command:'restore_original',args:{identity:'original',revision:'2',generation:'9'}}]);assert.equal(value.undo.length,0);}else{await assert.rejects(value.undoDelete(),{code:mode==='stale'?'stale_revision':'stale_catalog_review'});assert.deepEqual(events,[]);assert.equal(value.undo.length,1);}
+  }
+});
+
+test('Reconciled catalog replacement closes Save without creating or replaying a new mutation',async()=>{
+  const value=panel(),events=[];value.save.open=true;value.client.pending.descriptor.command='replace_original';value.saved=()=>events.push('saved');const dialog={querySelector:()=>({textContent:''})};
+  await value.confirmRecovered(dialog,{references:[{id:'replacement',revision:'1'}]},()=>{});assert.deepEqual(events,['saved']);assert.equal(value.undo.length,0);
+});
+
+test('Saving a bundled name reviews the actual existing payload before any create or replacement',async()=>{
+  const value=panel(),events=[],nodes=new Map();value.save={querySelector(selector){if(!nodes.has(selector))nodes.set(selector,{value:selector==='[data-library-name]'?' Candle ':'Saved'});return nodes.get(selector);}};
+  value.overwrite={querySelector(selector){if(!nodes.has('overwrite'+selector))nodes.set('overwrite'+selector,{textContent:'',focus:()=>events.push('cancel-focus')});return nodes.get('overwrite'+selector);}};
+  const review={original_id:'original',generation:'9',target_id:'replacement',message:{synthetic:'existing replacement'}};value.capture={message:{synthetic:'draft'}};value.names={normalize:value=>value.trim()};
+  value.run=async(_dialog,op)=>op(()=>{});value.checkCapture=()=>{};value.client.catalog=true;value.client.originalReview=async(name,byName)=>{assert.equal(name,'Candle');assert.equal(byName,true);return review;};value.client.find=()=>assert.fail('Reserved name must not use user collision path');value.mutation=()=>assert.fail('Review is not consent');value.board=(_element,message)=>events.push(message);value.show=dialog=>assert.equal(dialog,value.overwrite);
+  // saveDraft intentionally starts run without returning it; retain the task in
+  // this test owner so the assertions cover completion, not just admission.
+  let task;const run=value.run;value.run=(...args)=>(task=run(...args));value.saveDraft();await task;
+  assert.deepEqual(value.target,{review});assert.deepEqual(events,[review.message,'cancel-focus']);assert.match(nodes.get('overwritep').textContent,/previous saved replacement/);
+});
+
+test('Moving an original to a new category submits one generation-fenced atomic command',async()=>{
+  const value=panel(),events=[],select={options:[],insertBefore(option){this.options.push(option);},value:''};value.library.querySelector=()=>select;value.savedId='saved';
+  value.editTarget={id:'original',revision:'2',is_original:true};value.editGeneration='7';value.editMode='new-category';value.edit={querySelector:()=>({value:'Events'}),close:()=>events.push('close')};value.names={normalize:value=>value};value.run=async(_dialog,op)=>op(()=>{});
+  value.mutation=async(command,args)=>{events.push({command,args});return {references:[{id:'category',revision:'1'},{id:'original',revision:'3'}]};};value.categories=value.items=async()=>{};value.client.get=async()=>({id:'category',name:'Events'});
+  const prior=globalThis.Option;globalThis.Option=class{constructor(text,value){this.text=text;this.value=value;}};
+  try{await value.submitEdit();}finally{if(prior===undefined)delete globalThis.Option;else globalThis.Option=prior;}
+  assert.deepEqual(events,[{command:'move_graphic_to_new_category',args:{identity:'original',revision:'2',generation:'7',name:'Events'}},'close']);assert.equal(select.value,'category');
 });

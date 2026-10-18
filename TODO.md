@@ -3,7 +3,434 @@
 Parent roadmap: VestaHome RMAP-006 / HA-001–003 / SPEC-006. This file tracks only
 Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
+## Owner scope and priority
+
+- HA AI is deferred until WPF AI is finished. Do not begin HA AI implementation
+  or treat it as a prerequisite for the desktop catalog/Library pilot.
+- Replicate the current WPF desktop UX as closely as possible, including layout,
+  gestures, selection/focus, labels and case. Keep required HA/browser-specific
+  differences explicit; functional equivalence alone is not the visual target.
+- Mobile/iPhone control is not a requirement. It is optional, lowest-priority
+  backlog work, below the desktop work and other deferred features; it does not
+  block desktop acceptance or release. Desktop keyboard/IME, focus and spoken
+  accessibility checks remain applicable.
+
 ## Current checkpoint
+
+HA-003 color-pattern wiring and all-edits commit preparation (2026-10-18): owner
+authorized committing all outstanding edits in both repositories locally, including
+existing Windows edits; no push or CI. Shared pattern specification/vector/Core
+consumer were committed separately as b3186e7f14c957db800ca6a8808763ac2e543c2d.
+Authenticated import now pins that revision. Independent Python/browser generators
+match all seventeen complete-board vectors. Permanent Library now has random/solid
+mode, retained solid color and density controls with stable DOM/focus, session seed
+semantics and captured-option loading after original/generation admission checks.
+No preview gesture writes SQL, saves or publishes. Updated the authored installed
+browser expectation for same-client option retention; execution remains pending.
+Fresh pinned offline gates pass 346 foundation and 117 frontend tests, zero
+failures/skips; Windows focused Release analyzer build and 17 startup/path/XAML
+cases pass with zero warnings/errors/failures/skips. Earlier all-Core evidence is
+102 passing tests. All twelve required user/catalog regular/concentrated storage
+workloads at 1k/2.5k/5k passed in a separate run with unchanged guards. Final
+documentation/browser-expectation edits pass lint, formatting and diff checks.
+Full Strict/coverage/native WPF and installed HA/browser remain
+unverified. No live HA/API/key/configuration/restart, board, demo update or
+dependency install. Historical preparation checkpoints below retain their original
+scope; their pending-approval statements are superseded by this checkpoint.
+
+HA-003 random/density contract preparation (2026-10-17): inspected the actual
+Windows generator and view-model/Library controls before defining shared behavior.
+Three new uncommitted parent files are ready: spec/color-pattern.md,
+spec/test-vectors/color-pattern-v1.json and the Core ColorPatternContractTests.cs
+consumer. Seventeen complete-board cases independently calculated from the
+described seeded stream match the actual Windows generator, including signed seed
+boundaries, sparse Black, mode-invariant placement, fractional density and exact
+binary64 threshold equality/next-value behavior. No production Windows code changed.
+Pinned Release Core analyzer builds pass with zero warnings/errors: 16 focused
+graphics tests, then all 102 Core tests, zero failures/skips. This is not full
+solution coverage, native WPF or a Strict release gate. The first workflow attempt
+hit a sandbox permission error in its disposable Git fixture before compilation;
+the same supported workflow passed with the required temporary-folder access.
+A permission-review timeout left the first HA patch unapplied; source inspection
+confirmed that, and one retry applied the correction. No commits occurred.
+While tracing the upcoming controller, found and fixed a real existing HA gap:
+use in playground re-read an original default after a solid-color variant preview.
+It now revalidates the selected frozen variant and captured identity, ownership,
+revision, category, replacement link, lifecycle, mounted selection and generation
+before an undoable editor load. User boards retain their typed point-read route.
+All 342 HA foundation tests and pinned lint/format/contracts pass. All 112 frontend
+tests pass, including the new load route and ten stale-response permutations.
+A sandboxed frontend run emitted a startup real-location diagnostic; a clean
+required-access rerun passed all 112 without it. All twelve required synthetic
+Library workloads at 1k/2.5k/5k pass alone with unchanged guards. No SQL/domain
+storage behavior changed. Installed browser/native evidence remains unexecuted;
+the existing authored solid-pattern case includes a full selected-variant load.
+Next requires owner approval to commit only those three new shared parent files
+locally so the authenticated HA importer can admit them. Do not commit existing
+Windows edits, push or trigger CI. HA's current contract pin/bytes remain unchanged;
+Python/browser consumption of these new cases and random/density UI wiring are
+not implemented or claimed complete. No HA/API/key/configuration/restart, board,
+demo update, dependency install, production Windows edit, commit, push or CI.
+
+HA-003 bounded bulk recovery (2026-10-17): read WPF's Deleted view and restoration
+coordinator before implementing. Permanent Deleted now supports current-page
+Ctrl-click toggles/Shift-click ranges with explicit count and selection scope.
+Changing page/category/tab or closing clears selection. Multiple selection hides
+single-item actions and exposes shared lowercase restore all selected. The catalog
+restore all bundled action reads recoverable original metadata across all categories,
+not the visible page or user payload collection. Both actions review an exact named
+list with Cancel focused and warn that original recovery can archive active saved
+replacements. No mutation happens before explicit confirmation.
+The existing legacy/catalog worker/transaction/receipt owners now admit
+restore_selected with at most 64 explicit IDs and an exact generation. Every member
+is prevalidated, originals restore before selected user copies, collisions allocate
+unused names, and failures roll back the whole batch. Mixed linked selections keep
+both original and recovered user copy active. Generation advances once; replay
+returns the original affected count, not another restore or an unbounded reference
+list. No schema, retention rule, collection cache or five-undo expansion was added.
+Normal completion shows bounded point-read current names. Committed recovery is
+distinguished from later refresh failure; uncertain replies retain original-token
+reconciliation and block new commands. Shared labels were generated from the same
+pinned WPF source; contract bytes/lock are unchanged.
+All 342 foundation tests and pinned lint/format/contracts pass without failures or
+skips. Ten focused SQL tests cover user-only/catalog recovery, 64-member success,
+collision names/content/IDs, originals and linked copies, late failure rollback,
+lost acknowledgement, bounded metadata without user payload reads, and abrupt
+exits mid-write/before/after COMMIT. All 109 offline frontend tests pass. The first
+frontend attempt found two new DOM-fixture wrappers missing their simulated
+document; corrected fixtures passed the complete gate.
+The first scale attempt overlapped foundation validation and stopped at the 5k
+user regular traversal's unchanged 60-second guard. Cause is unconfirmed; it was
+not bypassed or relaxed. A complete unchanged isolated rerun passed all twelve
+required user/catalog workloads at 1k/2.5k/5k; its 5k user active traversal was
+0.328s and catalog active traversal 1.272s. These are desktop samples, not HA Green
+performance or an explanation of the initial timing failure.
+Two installed browser cases for selection/review/Cancel/actual restored names and
+cross-category all-bundled scope were authored but remain unexecuted. Offline
+doubles do not establish native focus/rendering or WPF extended-list keyboard/
+spoken-output parity. Bulk permanent deletion is separate unfinished work.
+Next offline: portable random-pattern/seed/density behavior and remaining WPF
+controls; isolated installed desktop verification remains required before a live
+pilot. No HA/API/key/configuration/restart, board, demo deployment, dependencies,
+WPF edits/build, commit, push or CI. All accumulated HA changes remain local.
+
+HA-003 solid catalog color controls (2026-10-17): read the actual WPF Library
+configuration and view-model visibility rules. Its configurable panel is for the
+FullColorSolid/Color field pattern, not every color-supporting artwork. Added
+solid controls for that active original in permanent Graphics: shared Colors/solid
+labels, eight ordered swatches, pressed state, enlarged hover/focus preview and
+color name beneath. Other artwork, saved boards and Deleted do not expose guessed
+recoloring. An empty configuration track remains to limit preview movement.
+The worker-only get_original_variant command returns one exact frozen logical
+board and bounded color metadata through the existing serialized service. It
+never modifies SQL, receipts, original defaults or ordering. The client validates
+identity/ownership/color order/requested color; the panel checks captured selection,
+overlay revision/category/link/lifecycle and page generation before changing only
+its preview. Explicit use in playground loads that board through existing undoable
+editor behavior, without Save/Publish. Closing/reopening uses the catalog default.
+Expanded the authenticated shared-label allowlist and regenerated from the already
+pinned source; imported contract bytes and contracts.lock.json are unchanged.
+All 332 foundation tests and pinned lint/format/contracts pass without failures
+or skips. All 102 offline frontend tests pass, including malformed variant reply,
+read-only selection, stale selection/page/session, control visibility and tooltip
+content cases. Actual SQL point reads compare all 48 admitted color variants with
+their complete frozen payloads and verify unchanged store bytes; malformed colors,
+extra fields and non-color originals reject without writes. All twelve required
+user/catalog regular/concentrated workloads through 5k pass with unchanged guards.
+The new installed browser case covers solid preview/focus, default on reopen,
+explicit Playground load and no provider publication; it remains unexecuted, not
+native rendering/focus proof. The static demo and HA Green remain unchanged.
+Next offline: bounded bulk recovery and the remaining WPF pattern controls.
+Random colors/seed/density need a portable shared behavior contract beyond frozen
+solid variants; this pass does not claim that parity or complete WPF layout parity.
+No live HA/API/key/configuration/restart, board, demo deployment, dependencies,
+WPF edits/builds, commit, push or CI. Accumulated HA work remains uncommitted.
+
+HA-003 WPF desktop interaction continuation (2026-10-17): followed the owner's
+instruction to replicate the current WPF UX as closely as possible. Read the
+actual Graphics Library menu/selection/category-editor sources before changing
+HA. Added the same Delete-only active item/carousel menu and Edit/Delete category
+menu; protected Saved/All and Deleted have no application menu. Right-click selects
+and point-revalidates its own item, never a previously selected neighbor. Context
+actions recheck captured identity/revision, original type, lifecycle, category,
+generation and mounted session before using existing receipted commands.
+Category Edit, double-click and the existing rename action now use an inline rail
+editor with selected name, shared lowercase save, Enter and Escape. Blank names
+disable save; duplicate/stale errors retain the draft. The originating row stays
+available for a fast native second click during its own selection read, with all
+commands/drag still blocked. One coalesced explicit edit intent may finish only
+after that read; failure or changed view/generation/session/connection discards it.
+No delay, mutation queue or automatic retry was added. Rows and label hit targets
+retain DOM identity through count/selection refresh. Deletion retains a valid
+thumbnail window within the current refreshed page and returns keyboard focus to
+the gallery, preserving session Ctrl+Z. Existing page navigation is not continuous
+WPF scrolling parity.
+Keyboard ContextMenu/Shift+F10, arrow/Home/End navigation, Escape/Tab/outside
+dismissal, viewport clamping and popup/inline cleanup are implemented without
+browser persistence, provider work or a new backend command/schema. Extended the
+literal allowlist and regenerated Edit/Delete/Category name/use in playground/
+lowercase preview from the existing authenticated WPF commit. Imported contract
+bytes and contracts.lock.json remain unchanged; generated labels were not edited
+manually. The permanent panel, not the memory-only demo, owns this work.
+All 330 foundation tests and pinned lint/format/contracts pass without failures/
+skips. Final JS syntax/offline frontend checks pass all 99 tests, including fourteen
+new context/inline/gesture cases. Two early failures were new DOM-double fixture
+errors (attempting to mutate a frozen target and leaving a mocked items method in
+place); corrected fixtures passed the complete gate. After a final label-hit-target
+reuse refinement, all frontend checks and source/contract checks passed again.
+No SQL/storage rules changed in this presentation pass; the previous twelve
+required workloads through 5k remain the latest scale evidence, not rerun here.
+Installed Chromium/Firefox cases were authored/updated for actual menus, focus,
+geometry, inline duplicate feedback, double-click, delete/undo and Saved protection;
+they remain unexecuted locally. Offline doubles are not native browser/rendering,
+screen-reader or complete visual-parity evidence.
+Next offline: admitted bundled graphic variant/pattern controls and bounded bulk
+recovery, continuing WPF layout/gesture matching. Isolated installed verification
+remains required before the separately approved live pilot. AI/mobile scope stays
+as recorded above. No live HA/API/key/configuration/restart, physical board, demo
+update, dependency installation, WPF code/build, commit, push or CI occurred. All
+accumulated work remains local/uncommitted; unrelated Windows changes are intact.
+
+HA-003 fresh-catalog installation continuation (2026-10-17): the actual domain
+host now constructs a conservative worker-owned installation selector. An
+exclusively created private directory permits one exclusive fresh schema-five
+creation from the fixed bounded package manifest. Schema/registry/overlays and
+full semantic checks finish in the same transaction before COMMIT. The shared
+creation boundary retains private permissions, DELETE journal, synchronous policy
+and preservation of failed partial files. Existing schema-four stores stay
+user-only, byte-preserved, with their current names and no catalog package read.
+Existing schema-five stores require full catalog admission. Bounded header
+selection never replaces validation or authorizes upgrade/reset/repair/fallback.
+The selected owner is exposed only after validation; its explicit service surface
+and wire dispatch retain the existing single-worker/cancellation/drain rules.
+New synthetic tests cover first use/reopen, thirty originals/eight categories,
+replacement receipts and Playground Current, unchanged legacy Candle saves,
+unknown/corrupt headers and schema, package/access/redirect/race failures,
+unadmitted calls and cancelled setup retaining its worker. Real abrupt exits
+before first COMMIT preserve a partial unadmitted file; after COMMIT, reopen
+admits the complete catalog without duplication. Existing HA/browser user-only
+regressions now explicitly seed legacy stores; separate fresh-catalog host/admin
+and browser preview/confirmation/replacement/reload/restore cases were authored.
+These isolated HA/browser cases remain unexecuted locally, not passing evidence.
+Final pinned lint/format/contracts and all 330 foundation tests pass without
+failures/skips. All 85 frontend tests and all twelve required regular/concentrated
+user/catalog storage workloads at 1k/2.5k/5k pass with unchanged guards. The first
+full-gate attempt found a formatting-only blank-line issue; it was corrected
+before the final passing run. Parent repository text policy/diff checks pass for
+the backlog-only edits; no WPF code/build work occurred.
+Owner scope is recorded above and in the parent RMAP-006 backlog: HA AI waits
+until WPF AI is finished; mobile/iPhone is optional bottom-of-backlog work, not
+a requirement or desktop acceptance/release gate.
+Next offline desktop UX: Library item/category context menus, admitted graphic
+variant/pattern controls and bounded bulk recovery, plus isolated installed-
+interface verification when its execution is resumed. First-use/catalog activation
+is implemented locally, not installed on the owner's HA Green. No live HA/API/
+keys/configuration/restart, board, demo update, dependency installation, commit,
+push or CI occurred. All accumulated HA work remains uncommitted; unrelated
+Windows changes are untouched.
+
+HA-003 catalog frontend continuation (2026-10-17): wired the permanent client/
+panel to an explicit content-free catalog capability from the actual service
+owner. Catalog/user item types and cursor scopes remain distinct; connection
+replacement clears capability without forgetting an unresolved operation.
+Mixed visible thumbnails/selection load originals through original point reads,
+never user get/edit/delete. Reserved-name Save previews the captured original or
+active replacement before explicit confirmation, then binds that review and
+immutable draft to replace_original. Generic user saves remain supported.
+Original hide/move/purge/restore/new-category drag use dedicated generation-fenced
+commands; mixed sorting retains complete metadata permutations. Immutable names
+cannot be renamed. Restore-original is Cancel-first and discloses replacement
+archiving. Five session undos retain typed references only and refuse an original
+undo that could silently archive a later replacement. Lost replies retain explicit
+same-token reconciliation/retry, without new work or optimistic content updates.
+Pinned lint/format/contracts and all 319 foundation tests pass without failures/
+skips. All 85 offline frontend tests pass, including typed reads/routing, stale
+reviews/links, captured replacement replay, cross-category drag, atomic new-category
+move, Cancel-before-restore and original undo. The HA status assertion was updated
+but isolated HA/browser tests were not executed. No new SQL schema or record
+mutation rules were introduced in this UI pass; the previous twelve required
+storage workloads through 5k remain the latest scale evidence, not rerun here.
+Shared lifecycle traces establish the admitted WPF/HA behavior subset, not full
+UI parity. Complete Windows category identity/reused-name recovery parity remains
+explicitly unestablished by the shared category contract.
+Next offline: conservative fresh-catalog first-use/host selection while preserving
+existing user-only stores, followed by isolated installed-interface checks. The
+actual host still creates schema four; this is not yet an installed catalog UX.
+No live HA/API/key/configuration/restart, physical board, demo update, commit,
+Git push or CI access occurred. All accumulated candidate work is uncommitted;
+unrelated Windows changes are untouched.
+
+HA-003 catalog worker-command continuation (2026-10-17): added a separate bounded
+catalog wire adapter selected by explicit repository type inside the existing
+single-worker service. The default installation host still constructs the
+schema-four user-only owner; neither host selection nor frontend was activated.
+Combined item summaries identify originals versus user saves and retain separate
+cursor scopes. Explicit original point/review/name lookup and captured-review
+replacement preserve immutable installed payloads and generation/revision fences.
+Legacy user command/cursor allowlists remain unchanged; shared parsing helpers
+retain duplicate/unknown-member, complete-message, size and decimal-counter checks.
+The safe WebSocket error allowlist now includes catalog confirmation/review/
+lifecycle codes without changing admin/lease/privacy behavior.
+Candidate category/name point reads now serve the adapter; name lookup retains
+the Flagship filter needed by the existing active-name index. Virtual Playground
+read/publication reuses the same owner and changes neither Library generation nor
+catalog/user content. Seven new SQL wire/injected-host/service tests cover typed
+original/user responses, review/restore/replay, legacy isolation, stale/malformed
+requests, exact counters above JavaScript's safe integer, worker-thread parsing,
+normal shutdown and caller cancellation with retained ownership/reconciliation.
+Final pinned lint/format/contracts and all 318 foundation tests pass without
+failures/skips; all 71 unchanged frontend tests and all twelve required regular/
+concentrated user/catalog storage workloads through 5k pass within unchanged
+guards. This is offline injected-host evidence, not installed HA
+WebSocket/browser behavior, first-use adoption or a deployed catalog Library.
+Next offline: catalog-aware Library client/panel and first-use/host selection,
+then isolated runtime/installability checks before the separately approved pilot.
+WPF BACK-061 remains backlog-only. No real HA/API/key/configuration/restart,
+board, static demo update, Git push or CI access occurred. All candidate work
+remains uncommitted; unrelated Windows changes are untouched.
+
+HA-003 catalog WAL/combined-scale continuation (2026-10-17): added committed-WAL
+backup coverage with a retained reader so journal pages cannot disappear before
+the copy. The first fixture lacked that reader and failed to retain a WAL file;
+the focused corrected test passes, proving the backup includes newly committed
+replacement data and corrupt-source rejection preserves main/journal bytes and
+creates no target. This is not a switch from the default DELETE policy or a
+WAL/power-loss crash certification.
+Added required combined catalog/user regular and concentrated-order probes to
+the existing network-free storage gate at 1k/2.5k/5k, alongside all existing
+user-only cases. Combined baseline sizes include thirty originals and the
+remaining synthetic user records. Regular probes stream exact active/Deleted
+identities, compare category/global counts, exercise replacement/overwrite/replay
+and reopen verified backups. Concentrated probes reject incomplete/duplicate/
+foreign/stale orders, then verify mixed original/user identity/revision ordering,
+same-token replay and no-op generations. A gate contract requires all four
+workload families at every selected size. No larger recurring workload, content
+cap, timeout bypass or relaxed memory/latency/semantic guard was introduced.
+Final pinned lint/format/contracts and all 311 foundation tests pass with no
+failures/skips; all 71 frontend tests and all twelve regular/concentrated user/
+combined storage workloads pass. One Windows 5k combined sample: normal startup
+0.706779s, traced startup peak 1251658 bytes, maximum traced point allocation
+1238581 bytes and mixed reorder commit 1.275154s. These are local observations,
+not whole-process memory, HA Green, Linux or UX SLA claims.
+At the owner's corrected instruction, WPF hardening was added only to the parent
+backlog as BACK-061 (P2); Windows repository text policy/diff checks pass. No WPF
+source changes or .NET builds were performed. HA remains the active implementation.
+Next offline: candidate-aware host/command/frontend wiring and isolated runtime
+checks before the separately authorized real-data pilot. Static demo and live
+HA integration/database are unchanged. No HA API/key/configuration/restart,
+physical board, Git push or CI access occurred; all candidate work is uncommitted.
+
+HA-003 catalog crash/backup continuation (2026-10-17): added candidate-specific
+startup recovery only after SQLite's rollback-required error and the existing
+file's application/schema header guard. Native rollback is followed by query-only
+full semantic validation; other errors cannot reopen writable or admit/reset data.
+The default schema-four guard remains selected by its unchanged public API.
+Candidate backup holds a fully validated source snapshot through the native copy,
+then semantically validates the copied collection/generation, catalog, user data,
+Playground and receipts before reporting success. Targets are exclusive; failed
+or interrupted copies remain preserved and unacknowledged. Default copy timeout,
+step size and storage policies are unchanged.
+New owned child-process fixtures force real abrupt exits before/after COMMIT,
+after archive/detach/category writes and during backup. Reopen proves coherent
+links/payloads, pending/committed receipt handling and once-only retries. Additional
+tests cover header/error-specific guards, validator DML rejection, verified copy
+reopen, deadlines and overwrite/source preservation. Pinned lint/format/contracts
+and all 307 foundation tests pass with no failures/skips; all 71 frontend tests
+pass. Required regular/concentrated 1k/2.5k/5k user-store scale regressions also
+pass within unchanged guards. This is not physical power-loss or candidate
+WAL/combined-scale/installed-HA evidence.
+Next offline: additional catalog backup/journal coverage and combined workloads
+through 5k, then host/command/UI wiring and isolated installation checks.
+No HA/API/key/configuration/restart/demo/device access, Git push or CI occurred.
+All candidate changes remain uncommitted; unrelated Windows edits are untouched.
+An owner-requested read-only WPF comparison found transactions, generation fences,
+serialized workers, corruption/schema admission and verified migration backups;
+its storage tests cover injected disk-full/lock/permission/migration failures.
+No equivalent abrupt-exit/operation-receipt suite was located in that review, and
+the active editing service still hydrates a complete session. No WPF edits or
+fresh WPF test execution were performed for the comparison.
+
+HA-003 catalog receipts/combined reads (2026-10-17): added a separate opt-in
+schema-five repository with mandatory read-only startup admission, same-thread
+transactions, rollback, once-per-change generation and post-COMMIT results. It
+never creates/upgrades/resets stores or registers with HA. Catalog commands use
+an explicit allowlist and fingerprint namespace, reusing bounded token retention
+and small result metadata. Original review and captured draft are both fingerprinted;
+names/boards are never persisted in receipts. Retained retries return the original
+result without another user/archive mutation; expired/mismatched tokens reject.
+Candidate startup checks original-overlay receipt references alongside unchanged
+user/category/purge-marker checks. The default schema-four API remains unchanged.
+Combined metadata pages return at most 64 summaries plus a continuation fenced
+by collection, query scope and generation. Active/Deleted originals, replacements
+and user items share coherent category/global counts; purged originals are excluded
+from ordinary Deleted, while archives of removed categories remain in global totals.
+Explicit original/user point reads are separate from listing. Payload-denied SQL
+tests prove item/category/count queries do not read board payload columns.
+Pinned lint/format/contracts and all 300 foundation tests pass with no failures/
+skips; all 71 frontend tests pass. New tests cover lost replies, rollback, concurrent
+same-token execution, expiry, review/draft binding, no-op generations, cursor
+scope/staleness, count consistency and schema/loop/default-API isolation.
+Required regular/concentrated 1k/2.5k/5k user-store regressions pass within the
+unchanged guards. This does not yet establish combined catalog-scale or
+crash/power-loss/backup evidence.
+Next offline: candidate-specific crash recovery/admission and coherent backup,
+then combined workloads through 5k before host/command/UI wiring and isolated HA
+installation checks. A hot journal currently fails closed; no recovery fallback
+is enabled. All accumulated candidate changes remain uncommitted. No Git push,
+CI, demo update, HA API/key/configuration/restart, installed database, physical
+board or unrelated Windows edits were touched. See docs/LIBRARY_CATALOG_STORAGE.md.
+
+HA-003 persistent catalog lifecycle/category continuation (2026-10-17): added a
+record-oriented domain mutation owner, reusing user-record rules rather than
+serializing the memory reference. Explicit reviews fence the existing complete
+preview, catalog/overlay/user revisions and generation. First/repeated replacement,
+rename-away, linked delete/recovery/purge and restore-original now operate on the
+schema-five candidate in owned temporary transactions. Original names remain
+reserved; detached recovery probes the reserved namespace and never overwrites a
+newer item. Original IDs cannot be allocated for users. Prior replacement content,
+capture/category/rank metadata and recovery IDs are retained.
+Implemented metadata-only mixed original/user ordering, no-op/stale membership
+guards, atomic new-category moves, and category keep/empty/delete with hidden/
+purged assignment handling and identity-safe category recreation after name reuse.
+Actual SQL/reopen tests consume all 21 shared lifecycle steps and all four declared
+Python category cases, comparing complete retained boards, metadata and links.
+Additional injected failures after archive, detach, rank updates and category
+changes roll back every record; invalid clock/identity/review/order inputs preserve
+file bytes. Pinned lint/format/contracts and all 288 foundation tests pass with no
+failures/skips; all 71 frontend tests pass. Required regular/concentrated
+1k/2.5k/5k user-store regressions pass within unchanged guards; this is not yet
+combined catalog-scale evidence.
+No source contracts, Windows edits, runtime schema selection, HA commands, host,
+frontend or demo were changed. The candidate remains uncommitted with the preceding
+foundation; no Git push, CI, live HA/API/key/configuration/restart or board access.
+Next offline: candidate-aware receipted repository admission and combined bounded
+pages/counts/original views, then crash/backup/5k combined evidence, host/command/UI
+and isolated installation checks. Drag sorting and bundled graphics still precede
+the separately authorized real-data pilot. See docs/LIBRARY_CATALOG_STORAGE.md.
+
+HA-003 persistent catalog foundation (2026-10-17): added an explicitly opt-in
+fresh-file schema-five candidate, with an authenticated immutable registry and
+local visibility/category/order/replacement-link records. Original boards and
+variants remain package-owned; SQL stores no original payload copies. Reused the
+full existing read-only validator with explicit candidate admission, preserving
+the default schema-four runtime and all its checks. Added transaction-local
+original hide/move point primitives with revision/generation fencing and exact
+no-ops. No runtime command, host, frontend, migration or installed-store activation
+is enabled. Nine synthetic temporary-store tests cover reopen, rollback, stale/
+Boolean fences, corruption/baseline rejection, reserved-name/link validation,
+transaction/event-loop guards and unchanged existing stores. Final foundation
+lint/format/contracts and all 277 tests pass with no failures/skips; all 71
+frontend tests also pass. Required regular/concentrated 1k/2.5k/5k user-store
+storage regressions pass within unchanged guards; these are not catalog-scale
+results. See docs/LIBRARY_CATALOG_STORAGE.md for the candidate boundary.
+Previous approved HA reference/import work was committed locally as ee620d2;
+this new SQL candidate remains uncommitted. No Git push, CI, demo update, HA API,
+key/configuration/restart, production-data or board access occurred.
+Next offline: atomic catalog replacement/recovery/category/order commands and
+reserved-name-aware user admission, then receipts, combined bounded pages/counts,
+crash/backup/5k catalog evidence and bundled Library UI/drag integration before
+the separately approved real-data pilot. Drag sorting and bundled graphics remain
+required before that pilot. Unrelated Windows edits remain untouched.
 
 HA-003 category-removal/recovery continuation (2026-10-17): implemented staged
 mixed original/user category removal in the offline reference. Keep/empty moves

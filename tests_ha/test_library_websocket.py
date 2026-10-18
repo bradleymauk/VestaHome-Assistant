@@ -3,6 +3,7 @@
 import asyncio
 import json
 import threading
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -11,6 +12,7 @@ from custom_components.vestahome import async_setup
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.library_host import DATA_KEY
+from custom_components.vestahome.library_initialization import InstallationLibrary
 from custom_components.vestahome.library_websocket import COMMAND
 from tests_ha.ws_helpers import connection
 
@@ -46,9 +48,53 @@ def creation(name="Synthetic private candle"):
 
 @pytest.fixture
 async def library(hass):
+    # Preserve the existing user-only command regression suite as an explicit
+    # legacy installation. Fresh catalog admission has separate tests.
+    await hass.async_add_executor_job(
+        InstallationLibrary(Path(hass.config.path("vestahome", "library.sqlite3"))).validate_startup
+    )
     assert await async_setup(hass, {})
     yield hass.data[DATA_KEY]
     await hass.data[DATA_KEY].service.async_close()
+
+
+async def test_fresh_catalog_status_and_original_review_use_registered_admin_boundary(hass):
+    assert await async_setup(hass, {})
+    owner = hass.data[DATA_KEY]
+    try:
+        client, responses = connection(hass)
+        status = await call(hass, client, responses, action="status")
+        assert status["result"] == {"state": "ready", "error": None, "catalog": True}
+        page = decoded(
+            await call(hass, client, responses, payload={"op": "page_items", "limit": 1})
+        )
+        assert page["entries"][0]["is_original"]
+        assert page["next_cursor"]["scope"][0] == "catalog-items"
+        review = decoded(
+            await call(hass, client, responses, payload={"op": "find_original", "name": "Candle"})
+        )
+        descriptor = {
+            "command": "replace_original",
+            "arguments": {
+                "review": review,
+                "message": json.loads(LogicalMessage.blank().to_json()),
+            },
+        }
+        token = decoded(
+            await call(hass, client, responses, payload={"op": "prepare", **descriptor})
+        )
+        result = decoded(
+            await call(
+                hass, client, responses, payload={"op": "execute", "token": token, **descriptor}
+            )
+        )
+        assert result["status"] == "committed"
+        denied, replies = connection(hass, admin=False)
+        assert (await call(hass, denied, replies, action="status"))["error"][
+            "code"
+        ] == "unauthorized"
+    finally:
+        await owner.service.async_close()
 
 
 async def test_registered_once_admin_read_write_without_any_board(hass, library):
@@ -62,7 +108,7 @@ async def test_registered_once_admin_read_write_without_any_board(hass, library)
         patch("custom_components.vestahome.coordinator.async_publish_message") as send,
     ):
         status = await call(hass, client, responses, action="status")
-        assert status["result"] == {"state": "ready", "error": None}
+        assert status["result"] == {"state": "ready", "error": None, "catalog": False}
         token = decoded(
             await call(hass, client, responses, payload={"op": "prepare", **creation()})
         )
@@ -149,8 +195,9 @@ async def test_lost_commit_reply_retries_admission_and_reconciles_original_only(
 ):
     client, responses = connection(hass)
     token = decoded(await call(hass, client, responses, payload={"op": "prepare", **creation()}))
+    repository = await hass.async_add_executor_job(lambda: library.service._repository.repository)
     with patch.object(
-        library.service._repository,
+        repository,
         "_after_commit",
         side_effect=RuntimeError("private database path and content"),
     ):
@@ -192,7 +239,8 @@ async def test_inflight_commit_is_owned_but_private_reply_is_fenced(hass, librar
 
     responses.clear()
     responses.received.clear()
-    with patch.object(library.service._repository, "_before_commit", new=held):
+    repository = await hass.async_add_executor_job(lambda: library.service._repository.repository)
+    with patch.object(repository, "_before_commit", new=held):
         client.async_handle(
             {
                 "id": client.last_id + 1,
@@ -248,8 +296,6 @@ async def test_inflight_commit_is_owned_but_private_reply_is_fenced(hass, librar
 
 
 async def test_failed_admission_retry_preserves_existing_invalid_store(hass, caplog):
-    from pathlib import Path
-
     directory = Path(hass.config.path("vestahome"))
     directory.mkdir()
     path = directory / "library.sqlite3"

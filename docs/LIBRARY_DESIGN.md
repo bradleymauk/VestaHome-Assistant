@@ -169,6 +169,15 @@ Library clears only this stack. A purged or concurrently changed item cannot be
 resurrected from an old undo entry. Bulk mutations are atomic and restore only the
 explicit selection; bulk permanent deletion states its scope and requires consent.
 
+The private HA adapter's implemented recovery batch is limited to 64 explicit
+stable IDs with an exact collection generation, not a stored-item limit. The
+current-page selection and all-bundled snapshot are reviewed before confirmation;
+no cross-page selection is retained. Originals restore before selected user copies
+so recovery does not immediately re-archive a selected linked copy. The original
+count-only receipt is replay-safe; names are inspected through bounded point reads
+after commit. Bulk permanent deletion remains separate unfinished work. This
+private transport does not change the shared naming/identity contracts.
+
 Restore preserves a user item's ID/content. If its name is active/reserved again,
 choose the first unused ` (restored N)` suffix within the same type's namespace,
 shortening only the base name at a valid Unicode boundary to retain the full suffix
@@ -249,6 +258,17 @@ unchanged as unsupported, not auto-migrated, reset or imported. Schema four is a
 private test evidence, not a deployed compatibility or synchronization contract.
 No schema change to an installed store is authorized; eventual migration still
 requires its own verified coherent backup/admission and interruption tests.
+
+A fresh-file schema-five catalog owner is documented in
+[LIBRARY_CATALOG_STORAGE.md](LIBRARY_CATALOG_STORAGE.md). The installation selector
+now uses it for new stores, preserves schema-four stores unchanged and readmits
+schema-five stores only after full validation. It never upgrades schema four. Its transaction rules
+cover replacement/recovery and mixed category/order behavior. The separate private
+candidate owner now admits receipts, bounded combined pages/counts, narrowly
+guarded native journal recovery and semantically verified snapshot backups.
+Required local combined probes now run through 5k, with additional committed-WAL
+backup coverage and no change to the default journal policy. Hosted/installed
+platform evidence and live installation remain separate.
 
 The receipt/page candidate now implements the following local engineering limits,
 not a public wire protocol, sync schema or Saved/Deleted capacity limit:

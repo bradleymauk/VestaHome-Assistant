@@ -1,0 +1,152 @@
+"""Bounded combined catalog/user metadata pages; no payload reads or wire API."""
+
+from dataclasses import dataclass, replace
+
+from . import library_pages
+from .domain._library_names import SAVED_CATEGORY_ID
+from .domain.library import LibraryError, _identity
+from .domain.library_names import comparison_key, normalize_name
+from .library_database import LibraryStorageError
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class CatalogSummary:
+    id: str
+    name: str
+    revision: int
+    category_id: str
+    is_original: bool
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class CatalogPage:
+    generation: int
+    entries: tuple[CatalogSummary, ...]
+    next_cursor: library_pages.PageCursor | None
+
+
+def items(catalog, *, category_id=None, trashed=False, limit=32, cursor=None):
+    catalog.guard()
+    records, connection = catalog.records, catalog.connection
+    if (
+        type(limit) is not int
+        or not 1 <= limit <= library_pages.PAGE_SIZE
+        or type(trashed) is not bool
+    ):
+        raise LibraryError("invalid_page")
+    if category_id is not None:
+        category_id = _identity(category_id)
+        records.category_state(category_id)
+    scope = ("catalog-items", category_id, trashed)
+    collection = connection.execute(
+        "SELECT collection_id FROM collection WHERE singleton=1"
+    ).fetchone()[0]
+    if cursor is not None:
+        if (
+            type(cursor) is not library_pages.PageCursor
+            or cursor.collection_id != collection
+            or cursor.scope != scope
+            or type(cursor.generation) is not int
+            or type(cursor.position) is not int
+            or not 1 <= cursor.position <= 2**63 - 1
+        ):
+            raise LibraryError("invalid_page_cursor")
+        _identity(cursor.identity)
+        if cursor.generation != records.generation:
+            raise LibraryError("stale_page")
+    sql = (
+        "WITH candidates AS (SELECT id,name,revision,category_id,rank,name_key,0 AS original "
+        "FROM items WHERE trashed=? UNION ALL "
+        "SELECT o.id,a.name,o.revision,o.category_id,o.rank,a.name_key,1 FROM catalog_overlays o "
+        "JOIN catalog_assets a ON a.id=o.id WHERE o.hidden=? AND o.purged=0) "
+        "SELECT CASE WHEN length(id)=36 THEN id END, "
+        "CASE WHEN length(CAST(name AS BLOB))<=320 THEN name END,revision,"
+        "CASE WHEN length(category_id)=36 THEN category_id END,rank,"
+        "CASE WHEN length(name_key)<=640 THEN name_key END,original FROM candidates WHERE 1=1"
+    )
+    parameters = [int(trashed), int(trashed)]
+    if category_id is not None:
+        sql += " AND category_id=?"
+        parameters.append(category_id)
+    if cursor is not None:
+        sql += " AND rank<=? AND (rank<? OR (rank=? AND id>?))"
+        parameters.extend((cursor.position, cursor.position, cursor.position, cursor.identity))
+    sql += " ORDER BY rank DESC,id LIMIT ?"
+    parameters.append(limit + 1)
+    rows = connection.execute(sql, parameters).fetchall()
+    entries = []
+    try:
+        for identity, name, revision, category, rank, key, original in rows[:limit]:
+            if (
+                normalize_name(name) != name
+                or key != comparison_key(name).encode("utf-8")
+                or type(revision) is not int
+                or revision < 1
+                or type(rank) is not int
+                or not 1 <= rank <= 2**63 - 1
+                or original not in (0, 1)
+            ):
+                raise ValueError()
+            entries.append(
+                CatalogSummary(
+                    _identity(identity), name, revision, _identity(category), bool(original)
+                )
+            )
+    except ValueError, TypeError:
+        raise LibraryStorageError("invalid_library_store") from None
+    continuation = None
+    if len(rows) > limit:
+        last = rows[limit - 1]
+        continuation = library_pages.PageCursor(
+            collection, records.generation, scope, last[4], last[0]
+        )
+    return CatalogPage(records.generation, tuple(entries), continuation)
+
+
+def categories(catalog, *, limit=32, cursor=None, include_counts=False):
+    catalog.guard()
+    if cursor is not None:
+        if type(cursor) is not library_pages.PageCursor or cursor.scope != (
+            "catalog-categories",
+            None,
+            False,
+        ):
+            raise LibraryError("invalid_page_cursor")
+        cursor = replace(cursor, scope=("categories", None, False))
+    page = library_pages.page(
+        catalog.records, categories=True, limit=limit, cursor=cursor, include_counts=include_counts
+    )
+    continuation = (
+        replace(page.next_cursor, scope=("catalog-categories", None, False))
+        if page.next_cursor
+        else None
+    )
+    if not include_counts:
+        return replace(page, next_cursor=continuation)
+
+    def counts(category=None):
+        sql = "SELECT hidden,count(*) FROM catalog_overlays WHERE purged=0"
+        parameters = ()
+        if category is not None:
+            sql += " AND category_id=?"
+            parameters = (category,)
+        return dict(catalog.connection.execute(sql + " GROUP BY hidden", parameters))
+
+    entries = []
+    for entry in page.entries:
+        extra = counts(entry.id)
+        entries.append(
+            replace(
+                entry,
+                active_count=entry.active_count + extra.get(0, 0),
+                deleted_count=entry.deleted_count + extra.get(1, 0),
+            )
+        )
+    total, saved = counts(), counts(SAVED_CATEGORY_ID)
+    combined = library_pages.LibraryCounts(
+        page.counts.active + total.get(0, 0),
+        page.counts.deleted + total.get(1, 0),
+        page.counts.saved_active + saved.get(0, 0),
+        page.counts.saved_deleted + saved.get(1, 0),
+    )
+    return replace(page, entries=tuple(entries), next_cursor=continuation, counts=combined)

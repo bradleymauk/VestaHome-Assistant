@@ -8,7 +8,9 @@ from functools import partial
 from .domain.library import LibraryError
 from .domain.library_names import LibraryNameError
 from .domain.message import LogicalMessage
+from .library_catalog_repository import CatalogRepository
 from .library_database import LibraryStorageError
+from .library_installation import InstallationRepository
 from .library_pages import PageCursor
 from .library_receipts import ORDER_IDS, OperationToken
 
@@ -20,6 +22,16 @@ class _Outcome:
     value: object = None
     failure: str | None = None
     storage: bool = True
+
+
+def _dispatch(repository, payload):
+    if isinstance(repository, InstallationRepository):
+        repository = repository.repository
+    if isinstance(repository, CatalogRepository):
+        from .library_catalog_wire import dispatch
+    else:
+        from .library_wire import dispatch
+    return dispatch(repository, payload)
 
 
 def _freeze(value):
@@ -78,6 +90,13 @@ class LibraryService:
         self._loop = None
         self._worker = None
         self._state = "new"
+
+    @property
+    def catalog_supported(self):
+        """Explicit owner capability, never inferred from requested commands."""
+        if isinstance(self._repository, InstallationRepository):
+            return self._repository.catalog_supported
+        return isinstance(self._repository, CatalogRepository)
 
     @property
     def state(self):
@@ -167,12 +186,11 @@ class LibraryService:
     async def async_request(self, payload):
         """Parse/hash/dispatch/serialize a bounded UI request on the same worker."""
         from .library_receipts import REQUEST_BYTES
-        from .library_wire import dispatch
 
         self._admit()
         if type(payload) is not str or not 1 <= len(payload) <= REQUEST_BYTES:
             raise LibraryError("invalid_library_request")
-        return await self._wait(self._launch(partial(dispatch, self._repository, payload)))
+        return await self._wait(self._launch(partial(_dispatch, self._repository, payload)))
 
     async def async_prepare(self, command, *args, **kwargs):
         """Reserve a request-bound token; no implicit new-action retries."""

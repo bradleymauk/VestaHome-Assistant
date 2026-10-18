@@ -120,7 +120,8 @@ async def test_virtual_publish_refresh_reload_never_contacts_a_provider(hass, pl
         assert refreshed["result"]["readback_status"] == "idle"
         assert refreshed["result"]["playground_transition"] is None
         owner = hass.data[DATA_KEY]
-        assert (await owner.service.async_page_items()).entries == ()
+        items = (await owner.service.async_page_items()).entries
+        assert len(items) == 30 and all(item.is_original for item in items)
         assert await hass.config_entries.async_reload(playground.entry_id)
         assert playground.runtime_data.data == target
         assert playground.runtime_data.visual_transition is None
@@ -160,7 +161,9 @@ async def test_visual_hint_normalizes_optional_none_and_survives_failed_replacem
     target = LogicalMessage([["A"] * 22 for _ in range(6)])
     await coordinator.async_publish(target, strategy=None, step_size=None, step_interval_ms=None)
     assert coordinator.visual_transition == {}
-    repository = hass.data[DATA_KEY].service._repository
+    repository = await hass.async_add_executor_job(
+        lambda: hass.data[DATA_KEY].service._repository.repository
+    )
     with patch.object(repository, "_before_commit", side_effect=OSError("synthetic")):
         with pytest.raises(PlaygroundUnavailable):
             await coordinator.async_publish(LogicalMessage.blank(), strategy="row", step_size=2)
@@ -170,7 +173,9 @@ async def test_visual_hint_normalizes_optional_none_and_survives_failed_replacem
 
 async def test_virtual_lost_commit_reply_requires_explicit_refresh_not_replay(hass, playground):
     coordinator = playground.runtime_data
-    repository = hass.data[DATA_KEY].service._repository
+    repository = await hass.async_add_executor_job(
+        lambda: hass.data[DATA_KEY].service._repository.repository
+    )
     target = LogicalMessage([["Green"] * 22 for _ in range(6)])
     with patch.object(repository, "_after_commit", side_effect=OSError("synthetic")):
         client, replies = connection(hass)
@@ -200,7 +205,9 @@ async def test_virtual_lost_commit_reply_requires_explicit_refresh_not_replay(ha
 
 async def test_cancelled_virtual_caller_keeps_gate_and_unload_waits_for_commit(hass, playground):
     coordinator = playground.runtime_data
-    repository = hass.data[DATA_KEY].service._repository
+    repository = await hass.async_add_executor_job(
+        lambda: hass.data[DATA_KEY].service._repository.repository
+    )
     entered, release = threading.Event(), threading.Event()
     target = LogicalMessage([["Blue"] * 22 for _ in range(6)])
 

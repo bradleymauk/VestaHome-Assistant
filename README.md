@@ -10,9 +10,12 @@ labeled demo reuses the real editor with synthetic state; it requires no board
 or key and does not bypass physical-board verification.
 Setup offers a no-key virtual Playground or a physical board. Playground Publish
 updates a persistent local Current board; it never sends to hardware. Its editor
-and virtual status remain distinct from observed physical state. Permanent user-only
-Save/Library UI and cancellable virtual Current interpolation are implemented;
-schedules/History and bundled catalog remain separate work. Physical boards retain the existing-key setup flow and
+and virtual status remain distinct from observed physical state. Permanent
+Save/Library UI and cancellable virtual Current interpolation are implemented.
+Fresh installations now create a catalog-backed Library; existing user-only
+stores remain unchanged and usable, without automatic migration. The client/panel
+uses the admitted owner's explicit capability. Isolated installed checks remain
+required before a live pilot. Schedules/History remain separate work. Physical boards retain the existing-key setup flow and
 read-only connection verification. Listener-driven periodic/manual refresh and
 shutdown coordination are implemented for physical targets.
 Read-verified reauthentication and connection editing are implemented. A diagnostic

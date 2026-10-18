@@ -27,6 +27,7 @@ COMMANDS = {
         "move_to_new_category",
         "delete",
         "restore",
+        "restore_selected",
         "purge",
         "reorder_categories",
         "reorder_items",
@@ -54,10 +55,15 @@ class OperationResult:
 
 def request(command, args, kwargs):
     """Freeze a bounded request before I/O and bind it to an explicit command."""
-    if type(command) is not str or command not in COMMANDS:
+    return _request(command, args, kwargs, COMMANDS)
+
+
+def _request(command, args, kwargs, commands):
+    """Shared scalar/order freezing; only internal owners provide an allowlist."""
+    if type(command) is not str or command not in commands:
         raise LibraryError("invalid_operation")
     try:
-        bound = inspect.signature(COMMANDS[command]).bind(None, *args, **kwargs)
+        bound = inspect.signature(commands[command]).bind(None, *args, **kwargs)
     except TypeError:
         raise LibraryError("invalid_operation") from None
     bound.apply_defaults()

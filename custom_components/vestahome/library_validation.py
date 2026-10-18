@@ -8,7 +8,7 @@ from .domain.library import _identity
 from .library_database import LibraryDatabase, LibraryMetadata, LibraryStorageError
 from .library_playground import read as read_playground
 from .library_receipts import RECEIPT_WINDOW, decode_result
-from .library_schema import schema_statements
+from .library_schema import SCHEMA_VERSION, schema_statements
 
 VALIDATION_SECONDS = 30
 BATCH_SIZE = 64
@@ -29,7 +29,7 @@ def _rows(connection, sql):
         cursor.close()
 
 
-def validate(records):
+def validate(records, *, catalog_text=None):
     """Validate one coherent read snapshot; no reset, migration or content writes."""
     connection = records.connection
     deadline = time.monotonic() + VALIDATION_SECONDS
@@ -40,7 +40,17 @@ def validate(records):
 
     connection.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
     try:
-        result = _validate(records, check_deadline)
+        expected, version = schema_statements(), SCHEMA_VERSION
+        if catalog_text is not None:
+            from .library_catalog_schema import CATALOG_SCHEMA_VERSION, catalog_statements
+
+            expected += catalog_statements()
+            version = CATALOG_SCHEMA_VERSION
+        result = _validate(records, check_deadline, expected, version)
+        if catalog_text is not None:
+            from .library_catalog_schema import validate_catalog_records
+
+            validate_catalog_records(records, catalog_text, check_deadline)
         check_deadline()
         return result
     except ValueError, TypeError, OverflowError, RecursionError, sqlite3.Error:
@@ -51,7 +61,7 @@ def validate(records):
         connection.set_progress_handler(None, 0)
 
 
-def _validate(records, check_deadline):
+def _validate(records, check_deadline, expected, version):
     connection = records.connection
     _require(
         connection.execute("SELECT 1 FROM sqlite_schema WHERE length(sql)>65536 LIMIT 1").fetchone()
@@ -60,11 +70,8 @@ def _validate(records, check_deadline):
     objects = connection.execute(
         "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*' LIMIT 32"
     ).fetchall()
-    _require(
-        len(objects) == len(schema_statements())
-        and {row[0] for row in objects} == set(schema_statements())
-    )
-    LibraryDatabase._metadata(connection)
+    _require(len(objects) == len(expected) and {row[0] for row in objects} == set(expected))
+    LibraryDatabase._metadata(connection, expected_version=version)
     read_playground(records)
     singleton, collection, generation, rank, count, sequence = connection.execute(
         "SELECT * FROM collection"
@@ -148,9 +155,14 @@ def _validate(records, check_deadline):
                 == payload
             )
             for identity, revision in outcome.references:
+                sql = "SELECT revision FROM categories WHERE id=? UNION ALL SELECT revision FROM items WHERE id=? UNION ALL SELECT revision FROM markers WHERE id=?"
+                parameters = (identity, identity, identity)
+                if version == 5:
+                    sql += " UNION ALL SELECT revision FROM catalog_overlays WHERE id=?"
+                    parameters += (identity,)
                 row = connection.execute(
-                    "SELECT revision FROM categories WHERE id=? UNION ALL SELECT revision FROM items WHERE id=? UNION ALL SELECT revision FROM markers WHERE id=?",
-                    (identity, identity, identity),
+                    sql,
+                    parameters,
                 ).fetchone()
                 _require(row is not None and row[0] >= revision)
     return LibraryMetadata(collection, generation)

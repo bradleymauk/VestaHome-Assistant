@@ -20,6 +20,9 @@ async def test_domain_setup_owns_one_library_and_normal_stop_closes_admission(ha
     assert await async_setup(hass, {})
     owner = hass.data[DATA_KEY]
     assert owner.service.state == "ready"
+    assert owner.service.catalog_supported
+    page = await owner.service.async_page_items()
+    assert len(page.entries) == 30 and all(entry.is_original for entry in page.entries)
     assert owner.error is None
     args = ("create", "Synthetic candle", SAVED_CATEGORY_ID, LogicalMessage.blank())
     token = await owner.service.async_prepare(*args)
@@ -67,9 +70,9 @@ async def test_board_entry_removal_does_not_close_or_delete_domain_library(hass)
 
 async def test_setup_cancellation_retains_one_worker_and_stop_drains_it(hass):
     entered, release = threading.Event(), threading.Event()
-    from custom_components.vestahome.library_initialization import InstallationLibrary
+    from custom_components.vestahome.library_installation import InstallationRepository
 
-    original = InstallationLibrary.validate_startup
+    original = InstallationRepository.validate_startup
 
     def held(repository):
         entered.set()
@@ -77,7 +80,7 @@ async def test_setup_cancellation_retains_one_worker_and_stop_drains_it(hass):
             raise RuntimeError("synthetic release timeout")
         return original(repository)
 
-    with patch.object(InstallationLibrary, "validate_startup", held):
+    with patch.object(InstallationRepository, "validate_startup", held):
         task = asyncio.create_task(async_setup_library(hass))
         try:
             async with asyncio.timeout(2):
