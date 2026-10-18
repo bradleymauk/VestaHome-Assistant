@@ -202,7 +202,8 @@ async def test_mixed_catalog_carousel_drag_order_move_and_new_category_survive_r
         await candle.click()
         original = await preview_colors(library)
         await expect(candle).to_have_attribute("draggable", "true")
-        await candle.drag_to(saved, target_position={"x": 2, "y": 2})
+        # Rounded corners are outside the button hit area in Firefox.
+        await candle.drag_to(saved, target_position={"x": 12, "y": 12})
         ordered = ["Candle", *[name for name in initial if name != "Candle"]]
         await expect(labels).to_have_text(ordered)
         assert await workspace.evaluate("element=>element.draft.snapshot()") == draft

@@ -73,14 +73,14 @@ async def test_drag_reorder_cross_category_and_confirmed_new_category(
     first = library.get_by_role("button", name="First", exact=True)
     third = library.get_by_role("button", name="Third", exact=True)
     await expect(first).to_have_attribute("draggable", "true")
-    await first.drag_to(third, target_position={"x": 2, "y": 2})
+    await first.drag_to(third, target_position={"x": 12, "y": 12})
     await expect(library.locator("[data-items] button")).to_have_text(["First", "Third", "Second"])
     await library.locator('[data-view="graphics"]').click()
     await expect(library.locator("[data-thumbnail]")).to_have_count(3)
     second = library.get_by_role("button", name="Second", exact=True)
     box = await second.bounding_box()
     assert box is not None
-    await first.drag_to(second, target_position={"x": box["width"] - 2, "y": 2})
+    await first.drag_to(second, target_position={"x": box["width"] - 12, "y": 12})
     await expect(library.locator("[data-items] .item-label")).to_have_text(
         ["Third", "Second", "First"]
     )
@@ -116,7 +116,7 @@ async def test_category_drag_saved_protection_and_external_drop_rejection(
     rail = library.locator("[data-category-rail]")
     birthday = rail.get_by_role("button", name="Birthday (0)", exact=True)
     events = rail.get_by_role("button", name="Events (0)", exact=True)
-    await events.drag_to(birthday, target_position={"x": 2, "y": 2})
+    await events.drag_to(birthday, target_position={"x": 12, "y": 12})
     await expect(library.locator("[data-category] option")).to_have_text(
         ["All categories", "Events", "Birthday", "Saved"]
     )

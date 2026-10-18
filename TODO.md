@@ -28,6 +28,11 @@ and no drag events: revealing the off-screen target displaced the source via
 whole-dialog scrolling. Bound the desktop sidebar to its own vertical scroll area;
 retain the narrow stacked layout. Native tests now reveal the target and require
 both source/target in the viewport before dragging. Full browser proof is pending.
+Run 39098630719 passed the entire Chromium mixed reorder/move/new-category/reload
+case. Firefox failed earlier because the test's (2,2) corner drop landed outside
+the rounded button hit area; Playwright identified the parent list intercepting
+it. Use a 12-pixel inset for the same before/after halves in catalog and equivalent
+legacy drag tests. Native actionability remains enforced; no forced/synthetic drop.
 
 HA-003 browser diagnosis (2026-10-18): run 39097736449 on 68c21ab produced a
 concrete first failure. Both engines passed pattern keyboard/density/local-only
