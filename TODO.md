@@ -17,6 +17,13 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 mixed-catalog drop investigation (2026-10-18): run 39098098215 passed all
+six pattern/solid browser cases, then failed opening the new-category dialog after
+an original's successful mixed reorder/reload and cross-category move. No dialog
+or alert was present in the captured DOM. Added bounded synthetic drag target/
+event/working-state evidence to discriminate missed native drop versus handler
+admission; no production fix, sleep, timeout or assertion change is claimed.
+
 HA-003 browser diagnosis (2026-10-18): run 39097736449 on 68c21ab produced a
 concrete first failure. Both engines passed pattern keyboard/density/local-only
 gestures and generated load/undo/redo/save/rename/reload (four browser cases).

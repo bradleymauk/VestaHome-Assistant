@@ -224,7 +224,28 @@ async def test_mixed_catalog_carousel_drag_order_move_and_new_category_survive_r
         await destination.click()
         await candle.click()
         assert await preview_colors(library) == original
-        await candle.drag_to(library.locator("[data-item-new-category]"))
+        await workspace.evaluate("""element=>{
+          const panel=element.libraryPanel,dialog=panel.library;
+          element.testDragTrace=[];
+          for(const name of ['dragstart','dragover','drop','dragend'])dialog.addEventListener(name,event=>{
+            const target=event.target.closest('[data-item],[data-item-new-category],[data-category-id]');
+            const record={name,target:target?.hasAttribute('data-item-new-category')?'new':target?.hasAttribute('data-item')?'item':'other',working:panel.working,drag:!!panel.drag};
+            if(name!=='dragover'||element.testDragTrace.at(-1)?.target!==record.target){
+              if(element.testDragTrace.length<24)element.testDragTrace.push(record);
+            }
+          });
+        }""")
+        move_target = library.locator("[data-item-new-category]")
+        print(
+            "Synthetic catalog drag bounds:",
+            await candle.bounding_box(),
+            await move_target.bounding_box(),
+        )
+        await candle.drag_to(move_target)
+        print(
+            "Synthetic catalog drag trace:",
+            await workspace.evaluate("element=>element.testDragTrace"),
+        )
         edit = workspace.get_by_role("dialog", name="Move to new category", exact=True)
         await expect(edit.locator("[data-library-name]")).to_be_focused()
         await edit.locator("[data-close]").click()
