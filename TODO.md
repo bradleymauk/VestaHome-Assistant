@@ -25,6 +25,10 @@ selection, which does not establish :focus-visible keyboard modality. Updated
 the test to Tab away/back and assert actual focus before tooltip visibility;
 no CSS/production behavior, timeout or assertion was weakened. Full browser
 verification remains pending; do not install the permanent Library on Green yet.
+Follow-up run 39097922459 confirmed tooltip visibility, then exposed the same
+legacy test reading the draft before the asynchronous original admission/load
+completed (Blank instead of Blue). Added observable Library-close and editor-focus
+waits before its exact content assertion, matching the passing generated-load case.
 
 HA-003 first hosted catalog run (2026-10-18): pushed 6b2be706a52879b5ee75aac17767b980466692e7
 with its local HA prerequisites; run 39096743772 passed both Windows/Linux

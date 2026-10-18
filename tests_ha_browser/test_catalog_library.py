@@ -169,6 +169,8 @@ async def test_solid_pattern_color_preview_load_and_cancel_never_save_or_publish
         )
         await library.locator('[data-graphic-color="Blue"]').click()
         await library.locator("[data-load]").click()
+        await expect(library).not_to_be_visible()
+        await expect(workspace.locator("[data-input]")).to_be_focused()
         assert set((await workspace.evaluate("element=>element.draft.snapshot()"))["cells"]) == {
             "Blue"
         }
