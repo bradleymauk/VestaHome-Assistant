@@ -1,5 +1,6 @@
 """Offline browser admission checks; do not launch or install a browser locally."""
 
+import configparser
 import copy
 import io
 import tempfile
@@ -12,6 +13,14 @@ from tools import bootstrap_ha_browser, run_ha_browser_tests
 
 
 class BrowserPolicyTests(unittest.TestCase):
+    def test_browser_fail_fast_reports_case_without_relaxing_limits_or_discovery(self):
+        configuration = configparser.ConfigParser()
+        configuration.read(run_ha_browser_tests.ROOT / "pytest-ha-browser.ini")
+        self.assertEqual(
+            configuration["pytest"]["addopts"].split(),
+            ["-vv", "-x", "--tb=short", "--strict-config", "--strict-markers", "--timeout=90"],
+        )
+
     def test_exact_browser_tool_review_and_shared_graph(self):
         report = bootstrap_ha_browser.check_browser_review()
         self.assertEqual(report["browser"]["version"], "156.0.8078.4")

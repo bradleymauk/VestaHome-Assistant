@@ -17,6 +17,16 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 first hosted catalog run (2026-10-18): pushed 6b2be706a52879b5ee75aac17767b980466692e7
+with its local HA prerequisites; run 39096743772 passed both Windows/Linux
+foundation/storage and frontend jobs. Isolated HA runtime passed 226 cases and
+HTTP passed seven. Browser output recorded failures before the 15-minute job
+limit cancelled it at partial completion; no full browser pass or pilot readiness
+is claimed. Quiet progress output deferred tracebacks until the end, so the next
+diagnostic pass names each case and stops at the first failure. Existing case/job
+timeouts, assertions, required discovery and no-skip rules remain unchanged.
+No Green, keys, board or production deployment access. WPF commits remain local.
+
 HA-003 installed catalog regression preparation (2026-10-18): continuing without
 CI or live access. Added authored browser cases for random/solid/density keyboard
 controls, stable slider node/focus, local-only gestures, session cancellation,

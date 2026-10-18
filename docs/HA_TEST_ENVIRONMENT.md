@@ -75,6 +75,11 @@ reviewed in DEPENDENCIES.md; system libraries are not installed automatically.
 This two-engine matrix is not Safari/WebKit, native mobile IME or screen-reader
 speech evidence. TODO.md records actual passing runs rather than authored scope.
 
+Browser output names each case and stops on the first failure with a short
+traceback. This prevents repeated failing waits from exhausting the job before
+diagnostics print. A successful run still requires every collected case; fatal
+warnings, no-skip checks, the 90-second per-case limit and job limit are unchanged.
+
 After the unchanged socket-free and HTTP gates, tools/bootstrap_ha_browser.py
 installs the supplementary reviewed driver wheels and verifies/extracts the
 matching browser archive. This explicit download stage is network-enabled; tests
