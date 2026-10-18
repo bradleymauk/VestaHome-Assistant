@@ -143,13 +143,16 @@ Rename-away detaches the replacement and reveals the original; Deleted recovery
 must not create a second visible item with that reserved name. Catalog upgrades
 retain overlays and expose incompatible changes for review.
 
-No bundled manifest currently ships in HA. Before adding one, define/authenticate
-its logical payloads, IDs, category registry and catalog revision in the owning
-shared source. Do not parse C# at runtime, regenerate identities from titles,
-copy thumbnails as authoritative content or assume the draft overlay schema
-already represents Windows' replacement links. On first catalog admission, any
-pre-existing user-name collision requires explicit reconciliation, never silent
-replacement, deletion or renaming.
+The package now contains an authenticated immutable manifest of logical boards,
+IDs, categories and color variants; it is not yet activated in the Library.
+The replacement lifecycle vectors have independent Windows and HA memory
+consumers; the declared category/order reference subset is also hash-admitted.
+Schema/transaction/UI adoption and complete Windows recovery parity remain
+separate gates. Do not parse C# at runtime,
+regenerate identities from titles, copy thumbnails as authoritative content or
+assume the draft overlay schema already represents Windows' replacement links.
+On first catalog activation, any pre-existing user-name collision requires
+explicit reconciliation, never silent replacement, deletion or renaming.
 
 ## 5. Delete, undo and recovery
 

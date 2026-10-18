@@ -1,7 +1,7 @@
 # Bundled graphics admission work plan
 
-This is the next implementation plan, not an admitted catalog, a replacement for
-the shared specification or evidence of installed/runtime parity. TODO.md owns
+This is the ordered implementation plan, not a replacement for the shared
+specification or evidence of installed/runtime parity. TODO.md owns
 status. The owner requires drag sorting and bundled graphics before the first
 real-data Library UX pilot on HA Green. All work below can be prepared offline.
 
@@ -41,8 +41,45 @@ without filesystem/HA/storage access. Independent checks cover the full inventor
 Candle's known cells/fixed accents, variant selection, identity/name uniqueness,
 exact types/members, logical payload shape and fail-closed import. This is data
 admission only: no catalog activation, SQL schema, replacement/hide behavior or
-catalog UI is implemented by this slice. Replacement behavior/vectors remain the
-next shared-specification gate before persistent runtime adoption.
+catalog UI is implemented by that data slice.
+
+The separately admitted library-catalog-lifecycle.md and its trace fixture capture
+first/repeated replacement, rename-away, linked deletion/recovery, restore-original
+and original/user purge, originally admitted at source
+0c9b3227351f0421439633c9b49e5985f9a1cec4; prior imported bytes remain unchanged.
+The independent Python memory consumer and actual Windows command consumer
+exercise the traces, checking complete retained payloads and identities. Negative
+reference checks cover reserved hidden/purged names, stale/malformed reviews,
+exact non-Boolean fences, no-op generations, bad clock/ID admission and purged
+undo. This is not a persistent overlay, combined query or installed UI.
+
+The offline Python reference additionally prototypes combined original/user
+ordering and placement. It preserves immutable original content, hides originals
+behind active replacements without duplication, validates complete visible-ID
+permutations and generation, preserves original custom slots through replacement/
+restore, and stages source moves with new-category creation. Original assignment
+and a separately moved replacement remain distinct. Category rename/order reuse
+the user-reference identity rules, with Saved protected/last. These additional
+methods are reference behavior, not runtime delivery or complete cross-platform
+parity. The declared shared category subset is admitted; persistence admission
+remains required before SQL/UI adoption. The reference stages category removal
+and recovery. Keep/empty moves all
+original assignments to Saved, while already-Deleted user references remain.
+Delete hides visible originals and archives active users once. Missing categories
+are recreated atomically on original/user recovery, first replacement or
+rename-away; reused names receive a distinct restored suffix without merging IDs.
+Missing metadata and bad clock/identity inputs preserve the entire prior state.
+
+Authoritative library-catalog-categories.md and its four-case vector are imported
+from local source 8ee14c1342efda618eedf052ca39809f8e5f1ac8, with actual Windows
+command checks for the three declared
+observable ordering/keep/delete cases. Python independently checks all four,
+including identity-safe recreation after name reuse; that extra recovery behavior
+is not claimed as complete Windows parity. The normal offline gate consumes
+authenticated checked-in snapshots, not a patched candidate input. The current
+full revision and per-file hashes live in contracts.lock.json. All prior contract
+bytes remain unchanged. Source/import commits remain local only. No schema/runtime
+activation may bypass its separate persistence and deployment gates.
 
 ## Ordered implementation
 

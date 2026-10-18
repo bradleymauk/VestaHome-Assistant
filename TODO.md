@@ -5,6 +5,75 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Current checkpoint
 
+HA-003 category-removal/recovery continuation (2026-10-17): implemented staged
+mixed original/user category removal in the offline reference. Keep/empty moves
+all original assignments (including hidden ones) to Saved while prior Deleted
+users retain category identity; delete hides originals/archives active users with
+one UTC timestamp. Original recovery, first replacement and rename-away stage
+category recreation with identity/position preservation and collision-safe names.
+Clock/identity/metadata failure preserves every record and leaves no empty category.
+Added authoritative category/order specification, four declared shared
+cases and an actual Windows subset consumer: all 142 focused Playground/catalog
+tests and the Release analyzer build pass with no warnings/errors/failures/skips.
+After explicit approval, only the three shared specification/vector/test files
+were committed locally in VestaHome as 8ee14c1; unrelated Windows edits remain
+untouched. HA imports that complete revision through its hash-locked importer;
+all prior contract bytes remain unchanged. The required independent Python
+consumer now passes all four cases from real pinned snapshots, not patched
+candidate input. The complete offline foundation gate passes all 268 tests with
+zero failures/skips, lint/format and contract checks. Complete Windows reused-
+category identity parity is explicitly not claimed. Final checks pass: all 71
+frontend tests and regular/concentrated 1k/2.5k/5k storage regressions within the
+unchanged guards. This is user-store regression work, not a durable-catalog
+benchmark. The matching reviewed HA pass is approved for a local-only commit.
+Next: review/admit the persistent overlay schema/transactions/receipts and bounded
+combined pages/counts before wiring bundled Library UX. No Git push, CI, native
+UI, hosted demo update, HA API/key/configuration/restart, installed store or board
+access. All unrelated Windows edits remain untouched and unstaged.
+
+HA-003 continuation/visual-preview request (2026-10-17): all eleven public static
+demo files were checked against source 8977cc3602e8's existing package and matched
+SHA-256; no frontend source changes exist since that upload, so no replacement
+was needed. The live review URL remains /local/vestahome-preview/index.html?
+review=8977cc3602e8. This was public static-file verification only, not HA API or
+installed storage access. The newer lifecycle/ordering work is not visible there.
+Extended the independent offline catalog memory reference with provisional
+combined original/user views and exact ordering, original metadata moves, category
+rename/order, custom-slot preservation through replacement/restore, and atomic
+drag-to-new-category. Added nine tests for payload/identity preservation, stale/
+invalid/duplicate/hidden-ID permutations, no-op generations, Saved protection,
+bad identity admission and new-category atomicity. Original-category removal and
+removal of user categories referenced by hidden originals remain blocked.
+Pinned lint/format/contracts and all 259 foundation tests pass. Required regular
+and concentrated 1k/2.5k/5k storage regressions pass within unchanged guards. This
+is user-store regression evidence, not a new durable-catalog scale result.
+These additional reference methods still need shared trace admission; no combined
+SQL query, durable overlay/schema change, runtime command or UI wiring is implied.
+Next: finish that shared category/order/removal admission, then persistent overlay
+transactions/receipts, combined pages/counts and actual Library UI/drag integration
+before the required isolated checks and real-data pilot. Current HA work remains
+uncommitted; no repository push, CI or live configuration/integration/board action.
+
+HA-003 catalog lifecycle continuation (2026-10-17): locally committed only the
+three new authoritative lifecycle specification/vector/test files in VestaHome
+as 0c9b322, after explicit approval. All 141 focused Windows Playground/catalog
+tests pass; Release analyzer build has zero warnings/errors and no required
+failures/skips. The exact source subset is hash-imported into HA without changing
+any prior contract bytes. Added an independent pure memory reference for original
+name reservation, explicit replacements, archive-preserving repeated overwrite,
+rename-away, linked deletion/recovery and original/user purge. All four shared
+traces (21 steps) pass in both implementations with full retained-board checks.
+HA lint/format/contracts and all 250 foundation/71 frontend tests pass. Existing
+user-only recovery is reused through one naming-policy hook; SQL/HA/runtime/UI
+owners are not changed or wired to the memory reference. Catalog category/move/
+order commands remain explicitly outside that reference's admitted scope.
+Next: admit the remaining original category/order behavior, then persistent
+overlay/schema admission, atomic mutations/receipts, combined counts/paging and
+UI/drag before the required synthetic/isolated checks and real-data pilot.
+HA changes remain uncommitted in this continuation. No Git push, hosted CI,
+native UI, Green demo/integration/database update, keys, restart or board access.
+Unrelated Windows changes remain unstaged and untouched.
+
 Shared catalog data admission (2026-10-17): source-local commit f49bcfe freezes
 seven categories, 30 original boards and 48 complete color variants, with a
 passing Windows Release generator/catalog comparison test. HA imports that exact

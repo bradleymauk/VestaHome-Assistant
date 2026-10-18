@@ -343,10 +343,7 @@ class MemoryLibrary:
         """Restore by ID with a collision-safe name; never overwrite a newer item."""
         item = self._expected(identity, revision, trashed=True)
         categories, order, removed = self._restored_category(item.category_id)
-        occupied = {
-            comparison_key(active.name) for active in self._items.values() if not active.trashed
-        }
-        name = restored_name(item.name, occupied)
+        name = self._recovery_name(item)
         restored = replace(
             item,
             name=name,
@@ -364,6 +361,13 @@ class MemoryLibrary:
         self._items = items
         self.generation += 1
         return restored
+
+    def _recovery_name(self, item):
+        """Allow the catalog reference to add reserved names without duplicating restore."""
+        occupied = {
+            comparison_key(active.name) for active in self._items.values() if not active.trashed
+        }
+        return restored_name(item.name, occupied)
 
     def _restored_category(self, identity):
         if identity in self._categories:

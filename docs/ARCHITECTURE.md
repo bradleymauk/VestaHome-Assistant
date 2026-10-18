@@ -33,8 +33,40 @@ graphics manifest as exact package data. `domain/graphic_catalog.py` validates i
 explicit identities, names, grouping and complete logical boards/variants into
 immutable records. Domain parsing performs no I/O and never runs the C# generator.
 The package copy is byte-checked against its pinned snapshot. It is not yet an
-active combined Library view: original/replacement lifecycle contracts, schema
-admission, transaction overlays, counts/paging and UI integration remain separate.
+active combined Library view: schema admission, transaction overlays, counts/
+paging and UI integration remain separate.
+
+`domain/catalog_library.py` extends only the synchronous memory reference with
+the admitted original/replacement lifecycle. It reuses user-item commands and
+the recovery-name allocator, adding immutable overlay/review records, reserved
+original names, explicit first/repeated replacement, rename-away, hide/purge/
+restore-original and linked-user recovery. A review captures catalog/overlay/user
+revisions, generation and the complete existing preview. Its new message argument
+is an explicit immutable captured draft, never a later editor read. Failed/no-op
+commands retain the reference's atomic/generation rules. Additional reference
+placement/order methods now combine immutable original views with active user
+items, apply exact generation-fenced permutations, preserve custom original slots
+through replacement/restore, move original metadata independently from a moved
+user replacement, and validate atomic drag-to-new-category. Category rename/order
+reuse user-reference identity rules; Saved stays protected/last. These extra
+methods have independent Python checks and a declared shared category subset.
+SQL/UI adoption still needs its separate persistence gates. Category removal stages
+original placement/visibility, active-user moves/archives and retained category
+metadata together. Keep/empty removal moves every assigned original to Saved,
+including hidden originals, matching Windows' current path; already-Deleted users
+retain their old references. Delete hides visible originals and archives active
+users once with a shared timestamp. Recovery, first replacement and rename-away
+can stage missing-category recreation with a collision-safe name, retaining its
+ID and position. Failed name/clock/identity checks leave neither partial group
+changes nor an empty recreated category. Missing recovery metadata fails closed.
+The shared category subset is authenticated through the committed-source importer;
+it must not be mistaken for an installed/persistent catalog implementation. Its limited
+Windows cases do not establish complete identity-safe category recovery parity.
+The user-only memory owner adds only a recovery-name policy hook. No SQL/HA owner
+instantiates this reference; it must not be serialized or used as a runtime
+whole-collection cache. Shared traces drive actual Windows commands and this
+independent Python reference. Persistent transactions, receipts, restart and UI
+need their own evidence; these traces do not prove a deployed bundled Library.
 
 The approved independent Library domain/transactional storage and desktop flow
 are in [LIBRARY_DESIGN.md](LIBRARY_DESIGN.md). The memory reference and explicitly

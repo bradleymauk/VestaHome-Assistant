@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "custom-slot-replace-restore",
+      "consumers": ["dotnet", "python"],
+      "orderedNames": ["Cake", "Balloons", "Candle"],
+      "expectedOriginalCategory": "Birthday"
+    },
+    {
+      "id": "mixed-category-keep",
+      "consumers": ["dotnet", "python"],
+      "disposition": "keep",
+      "activeNames": ["Candle", "User"],
+      "deletedNames": ["Prior"],
+      "expectedOriginalCategory": "Saved"
+    },
+    {
+      "id": "mixed-category-delete",
+      "consumers": ["dotnet", "python"],
+      "disposition": "delete",
+      "activeNames": [],
+      "deletedNames": ["Candle", "User", "Prior"],
+      "expectedOriginalCategory": "Birthday"
+    },
+    {
+      "id": "recreate-category-after-name-reuse",
+      "consumers": ["python"],
+      "categoryName": "Moved",
+      "restoredCategoryName": "Moved (restored 1)",
+      "expectedOriginalCategory": "Moved (restored 1)"
+    }
+  ]
+}
