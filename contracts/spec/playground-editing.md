@@ -1,0 +1,45 @@
+# Playground editing contract
+
+WPF and HA desktop editors share a 6 x 22 logical board and rectangular anchor/
+active-corner selection. This contract owns editing, not protocol codes or durable
+Library/Publish History retention. Owner decisions recorded 2026-10-18:
+
+- Keep at most 25 changed-board undo and redo snapshots with their selection.
+  No-op edits preserve redo; a real new edit clears redo. Ctrl+Z undoes;
+  Ctrl+Y and Ctrl+Shift+Z redo. Library deletion recovery remains separately bounded.
+- Delete blanks current then advances; Backspace blanks current then moves left,
+  wrapping across rows. A selected rectangle is blanked without collapsing it.
+  Modified Delete/Backspace must not mutate the board.
+- Enter collapses to column one of the next row from the active corner. On the
+  last row it leaves content/selection unchanged quietly, without wrapping.
+- Supported direct typing advances across rows. After the last bit, keep it
+  selected and quietly ignore further typed/delete input until selection moves.
+  Unsupported direct characters are quiet no-ops. External text paste is atomic
+  and reports unsupported input/overflow rather than truncating it.
+- Shift+R/O/Y/G/B/V/W/K fills Red/Orange/Yellow/Green/Blue/Violet/White/Black;
+  a single bit advances, a range retains selection. Heart requires target support;
+  Shift+H is ordinary H on Flagship. CapsLock alone does not select colors.
+- Copy one bit as its logical name; paste a trimmed case-insensitive logical name
+  across the selection. Copy ranges as version/rows/columns/bits JSON; paste at the
+  active corner, reject overflow atomically, then select the pasted rectangle.
+  JSON whitespace, member order and property-name casing do not change meaning.
+  Reject duplicate members (including case aliases), unknown members, unknown bit
+  names and internal numeric enum ordinals. Block bit names are case-sensitive.
+- Cut writes the copied data before blanking selection; failed clipboard writes
+  leave content and undo untouched. Browser clipboard access has a browser-specific
+  recoverable fallback; it must not falsely report success or cut without copying.
+- Clear preserves selection and records only content/draft changes. Alignment
+  resets selection to the first bit. Neither operation publishes.
+- Palette mouse-open focuses the current color (Red fallback); keyboard-open
+  starts at Red. Arrow/Tab navigation wraps its three-column choices. Escape or
+  outside click dismisses without applying; dismissal restores editor focus.
+
+Clipboard errors use equivalent central wording: invalid data is “The clipboard
+does not contain a recognized logical bit value.” Selection overflow is “The copied
+selection does not fit from the selected position.” OS-specific clipboard guidance
+may differ. HA retains accepted external multiline text paste and desktop browser
+Home/End, Select All and Escape-collapse extras; these are explicit extensions.
+
+Shared synthetic cases are in test-vectors/playground-editing-v1.json. HA may
+stage a byte-identical test-only candidate before an authorized source commit;
+that is not a pinned imported/runtime contract or verified browser acceptance.

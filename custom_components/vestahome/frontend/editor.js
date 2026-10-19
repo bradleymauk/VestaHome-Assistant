@@ -2,6 +2,33 @@
 export const ROWS = 6;
 export const COLUMNS = 22;
 export const CELL_COUNT = ROWS * COLUMNS;
+export const EDIT_HISTORY_CAPACITY = 25;
+export const EDIT_TEXT = Object.freeze({
+  invalidClipboard:'The clipboard does not contain a recognized logical bit value.',
+  pasteOverflow:'The copied selection does not fit from the selected position.',
+  clipboardUnavailable:'The clipboard is currently unavailable.',
+  undo:'Undid the last board edit.', redo:'Restored the last undone board edit.',
+  copied:value=>`Copied ${value} from the selected bit.`,
+  copiedRange:count=>`Copied ${count} selected bits.`,
+  cut:value=>`Cut ${value} from the selected bit.`, cutRange:count=>`Cut ${count} selected bits.`,
+  pasted:value=>`Pasted ${value} into the selected bit.`, pastedRange:count=>`Pasted ${count} bits at the selected position.`,
+  textPasted:'Text pasted into the Playground.',
+  cleared:'Draft and preview cleared.',
+});
+
+// Parse the bounded selection vocabulary, preserving duplicate-member rejection
+// while allowing JSON whitespace, member ordering and Web-style property casing.
+function selectionDocument(text) {
+  const keys=new Set();
+  const normalized=text.replace(/"(?:[^"\\]|\\.)*"\s*:/g, token=>{
+    const name=JSON.parse(token.slice(0,token.lastIndexOf(':')).trim()).toLowerCase();
+    if(keys.has(name))throw new Error(EDIT_TEXT.invalidClipboard);
+    keys.add(name);return JSON.stringify(name)+':';
+  });
+  const document=JSON.parse(normalized);
+  if(keys.size!==4||[...keys].sort().join(',')!=='bits,columns,rows,version')throw new Error(EDIT_TEXT.invalidClipboard);
+  return document;
+}
 export const PREVIEW_FLAP_MS = 18;
 export const PREVIEW_GROUP_MS = 75;
 export const PREVIEW_SLOWDOWN = 3;
@@ -162,10 +189,11 @@ export class Draft {
     this.caret = 0;
     this.anchor = 0;
     this.revision = 0;
+    this.exhausted = false;
     this.undoStack = [];
     this.redoStack = [];
   }
-  snapshot() { return { cells: [...this.cells], caret: this.caret, anchor:this.anchor }; }
+  snapshot() { return { cells: [...this.cells], caret: this.caret, anchor:this.anchor, exhausted:this.exhausted }; }
   indices() {
     const end=Math.min(this.caret,CELL_COUNT-1),anchor=Math.min(this.anchor,CELL_COUNT-1);
     const rows=[Math.floor(anchor/COLUMNS),Math.floor(end/COLUMNS)].sort((a,b)=>a-b);
@@ -174,38 +202,69 @@ export class Draft {
   }
   copy(display) {
     const indices=this.indices(),first=indices[0],last=indices.at(-1);
+    if(indices.length===1)return this.cells[first];
     const rows=Math.floor(last/COLUMNS)-Math.floor(first/COLUMNS)+1,columns=last%COLUMNS-first%COLUMNS+1;
     return JSON.stringify({version:1,rows,columns,bits:Array.from({length:rows},(_,row)=>this.cells.slice(first+row*COLUMNS,first+row*COLUMNS+columns))});
   }
   paste(text,values) {
-    if(!text.trimStart().startsWith('{')) {this.write(text);return;}
-    if(text.length>8192) throw new Error('Invalid selection. Nothing changed.');
+    if(typeof text!=='string'||text.length>8192) throw new Error(EDIT_TEXT.invalidClipboard);
+    if(!text.trimStart().startsWith('{')) {
+      const logical=[...values].find(value=>value.toLowerCase()===text.trim().toLowerCase());
+      if(logical!==undefined){const count=this.indices().length;this.fill(logical);return {count,value:logical};}
+      this.write(text);return {text:true};
+    }
     let document;
-    try {document=JSON.parse(text);} catch {throw new Error('Invalid selection. Nothing changed.');}
-    // Accept only the canonical Windows/app selection form. This additionally
-    // rejects duplicate members, alternate spellings and oversized input.
-    if(text.length>8192||text.trim()!==JSON.stringify(document)||Object.keys(document||{}).sort().join(',')!=='bits,columns,rows,version'||document.version!==1||!Number.isInteger(document.rows)||document.rows<1||document.rows>ROWS||!Number.isInteger(document.columns)||document.columns<1||document.columns>COLUMNS||!Array.isArray(document.bits)||document.bits.length!==document.rows||document.bits.some(row=>!Array.isArray(row)||row.length!==document.columns||row.some(value=>!values.has(value)))) throw new Error('Invalid selection. Nothing changed.');
-    const first=this.indices()[0],row=Math.floor(first/COLUMNS),column=first%COLUMNS;
-    if(row+document.rows>ROWS||column+document.columns>COLUMNS) throw new Error('Not enough cells. Nothing changed.');
-    this.remember();document.bits.forEach((bits,offset)=>bits.forEach((value,index)=>{this.cells[first+offset*COLUMNS+index]=value;}));
-    this.anchor=first;this.caret=first+(document.rows-1)*COLUMNS+document.columns-1;this.revision++;
+    try {document=selectionDocument(text);} catch {throw new Error(EDIT_TEXT.invalidClipboard);}
+    if(document.version!==1||!Number.isInteger(document.rows)||document.rows<1||document.rows>ROWS||!Number.isInteger(document.columns)||document.columns<1||document.columns>COLUMNS||!Array.isArray(document.bits)||document.bits.length!==document.rows||document.bits.some(row=>!Array.isArray(row)||row.length!==document.columns||row.some(value=>typeof value!=='string'||!values.has(value)))) throw new Error(EDIT_TEXT.invalidClipboard);
+    // WPF pastes a block at the active corner, not the rectangle's minimum bounds.
+    const first=Math.min(this.caret,CELL_COUNT-1),row=Math.floor(first/COLUMNS),column=first%COLUMNS;
+    if(row+document.rows>ROWS||column+document.columns>COLUMNS) throw new Error(EDIT_TEXT.pasteOverflow);
+    const changed=document.bits.some((bits,offset)=>bits.some((value,index)=>this.cells[first+offset*COLUMNS+index]!==value));
+    if(changed){this.remember();document.bits.forEach((bits,offset)=>bits.forEach((value,index)=>{this.cells[first+offset*COLUMNS+index]=value;}));this.revision++;}
+    this.anchor=first;this.caret=first+(document.rows-1)*COLUMNS+document.columns-1;this.exhausted=false;
+    return {count:document.rows*document.columns,value:document.bits[0][0]};
   }
   remember() {
     this.undoStack.push(this.snapshot());
-    if (this.undoStack.length > 50) this.undoStack.shift();
+    if (this.undoStack.length > EDIT_HISTORY_CAPACITY) this.undoStack.shift();
     this.redoStack.length = 0;
   }
   select(index,extend=false) {
     if (!Number.isInteger(index) || index < 0 || index >= CELL_COUNT) throw new Error('Invalid cell.');
     this.caret = index;
+    this.exhausted=false;
     if(!extend) this.anchor=index;
   }
-  move(delta,extend=false) { this.select(Math.max(0, Math.min(CELL_COUNT - 1, this.caret + delta)),extend); }
+  move(delta,extend=false) {
+    if(![-1,1,-COLUMNS,COLUMNS].includes(delta))throw new Error('Invalid navigation.');
+    const base=Math.min(extend?this.caret:this.anchor,CELL_COUNT-1);
+    let row=Math.floor(base/COLUMNS),column=base%COLUMNS;
+    if(Math.abs(delta)===1)column=Math.max(0,Math.min(COLUMNS-1,column+delta));
+    else row=Math.max(0,Math.min(ROWS-1,row+delta/COLUMNS));
+    this.anchor=Math.min(this.anchor,CELL_COUNT-1);
+    this.select(row*COLUMNS+column,extend);
+  }
   nextRow() {
     const next = (Math.floor(this.caret / COLUMNS) + 1) * COLUMNS;
-    if (next >= CELL_COUNT) throw new Error('No more rows.');
-    this.caret = next;
-    this.anchor=next;
+    if (next >= CELL_COUNT) return;
+    this.select(next);
+  }
+  type(text,{shift=false,supportsHeart=false}={}) {
+    if(this.exhausted)return;
+    const shortcuts={R:'Red',O:'Orange',Y:'Yellow',G:'Green',B:'Blue',V:'Violet',W:'White',K:'Black',...(supportsHeart?{H:'Heart'}:{})};
+    if(shift&&Object.hasOwn(shortcuts,text.toUpperCase())) {
+      const single=this.indices().length===1;this.fill(shortcuts[text.toUpperCase()]);
+      if(single)this.advance();return;
+    }
+    // Direct unsupported keystrokes are intentional quiet no-ops, unlike an
+    // external paste, which validates the entire text before changing anything.
+    if([...text].length===1&&!Object.hasOwn(this.glyphs,text))return;
+    this.write(text);
+  }
+  advance(backward=false) {
+    const position=this.caret+(backward?-1:1);
+    this.exhausted=!backward&&position>=CELL_COUNT;
+    this.caret=Math.max(0,Math.min(CELL_COUNT-1,position));this.anchor=this.caret;
   }
   write(text) {
     if (typeof text !== 'string' || text.length > 4096) throw new Error('Input is too large.');
@@ -229,19 +288,18 @@ export class Draft {
         wrapped = position % COLUMNS === 0;
       }
     }
-    this.remember();
-    this.cells = next;
-    this.caret = position;
-    this.anchor=position;
-    this.revision++;
+    if(next.some((value,index)=>value!==this.cells[index])){this.remember();this.cells=next;this.revision++;}
+    this.exhausted=position>=CELL_COUNT;
+    this.caret = Math.min(position,CELL_COUNT-1);
+    this.anchor=this.caret;
   }
   erase(backward = false) {
+    if(this.exhausted)return;
     if(this.indices().length>1) {this.fill('Blank');return;}
-    this.remember();
-    if (backward) this.caret = Math.max(0, this.caret - 1);
-    if (this.caret < CELL_COUNT) this.cells[this.caret] = 'Blank';
-    this.anchor=this.caret;
-    this.revision++;
+    this.fill('Blank');this.advance(backward);
+  }
+  clear() {
+    if(this.cells.some(value=>value!=='Blank')){this.remember();this.cells.fill('Blank');this.revision++;}
   }
   paint(value) {
     if(!COLOR_VALUES.includes(value) || this.caret>=CELL_COUNT) throw new Error('Select a valid bit and color.');
@@ -271,16 +329,18 @@ export class Draft {
     const to = redo ? this.undoStack : this.redoStack;
     if (!from.length) return;
     to.push(this.snapshot());
+    if(to.length>EDIT_HISTORY_CAPACITY)to.shift();
     const state = from.pop();
     this.cells = state.cells;
     this.caret = state.caret;
     this.anchor = state.anchor;
+    this.exhausted = state.exhausted;
     this.revision++;
   }
   load(message,values) {
     const cells=validateMessage(message,values);
     if(cells.some((value,index)=>value!==this.cells[index])) {this.remember();this.cells=[...cells];this.revision++;}
-    this.caret=this.anchor=0;
+    this.caret=this.anchor=0;this.exhausted=false;
   }
   message() {
     return { version: 1, rows: ROWS, columns: COLUMNS,

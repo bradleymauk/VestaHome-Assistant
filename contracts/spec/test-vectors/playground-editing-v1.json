@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "undoCapacity": 25,
+  "enter": [
+    {"start": [1, 5], "expected": [2, 0]},
+    {"start": [0, 21], "expected": [1, 0]},
+    {"start": [5, 8], "expected": [5, 8]},
+    {"start": [5, 21], "expected": [5, 21]}
+  ],
+  "clipboard": [
+    {"text": "{ \"Bits\": [[\"A\",\"Red\"]], \"Columns\": 2, \"Rows\": 1, \"Version\": 1 }", "valid": true},
+    {"text": "{\"version\":1,\"Version\":1,\"rows\":1,\"columns\":1,\"bits\":[[\"A\"]]}", "valid": false},
+    {"text": "{\"version\":1,\"rows\":1,\"columns\":1,\"bits\":[[\"1\"]]}", "valid": false},
+    {"text": "{\"version\":1,\"rows\":1,\"columns\":1,\"bits\":[[\"red\"]]}", "valid": false},
+    {"text": "{\"version\":1,\"rows\":1,\"columns\":1,\"bits\":[[\"A\"]],\"extra\":0}", "valid": false}
+  ]
+}

@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {LibraryPanel,libraryKeyboardTarget,libraryViewportStep,libraryTypeAhead} from '../custom_components/vestahome/frontend/library-panel.js';
+
+// Routing and geometry inputs only; native render/key/pointer evidence is separate.
+const fold=text=>text.toUpperCase();
+function fixture(view='saved') {
+  const events=[],entries=['Alpine','Apple','Beta','Candle','Delta','Echo'].map((name,index)=>({id:String(index),name,revision:'1',category_id:'category',is_original:false,trashed:view==='deleted',message:{synthetic:name}}));
+  const rows=entries.map(entry=>({dataset:{item:entry.id},isConnected:true,disabled:false,hidden:false,focus(){events.push('focus:'+entry.id);},matches:()=>false,closest(selector){return selector.includes('data-item')||selector.includes('data-saved-row')?this:null;},getBoundingClientRect:()=>({height:40,right:500,top:50}),setAttribute(){}}));
+  const list={clientHeight:160,contains:row=>rows.includes(row)},status={textContent:'',replaceChildren(){}},library={open:true,contains:row=>rows.includes(row),querySelector:key=>key==='[data-items]'?list:key==='[data-item]'?rows[0]:status,querySelectorAll:()=>rows};
+  const host={hidden:true,style:{},getBoundingClientRect:()=>({width:330,height:110})},board={replaceChildren(){events.push('clear-hover');}};
+  const value=Object.assign(Object.create(LibraryPanel.prototype),{workspace:{isConnected:true,shadowRoot:{activeElement:null},ownerDocument:{defaultView:{innerWidth:800,innerHeight:600}}},library,view,epoch:1,librarySession:1,pageEntries:entries,pageScope:{generation:'9',category_id:null,trashed:view==='deleted',users_only:view==='saved'},categoryPage:{generation:'9'},galleryReady:true,galleryOffset:0,savedSelection:new Set(),deletedSelection:new Set(),hoverHost:host,hoverBoard:board,hoverTitle:{},names:{key:fold},undo:[],
+    client:{catalog:true,unresolved:false,get:async id=>{events.push('get:'+id);return entries.find(entry=>entry.id===id);},page:async(op,args)=>{events.push({op,args});return {generation:'9'};}}});
+  value.run=async(_dialog,operation)=>operation(()=>{});value.buttons=value.clearDrag=value.closeLibraryContext=value.closeInlineSaved=value.drawGraphicColors=()=>{};value.board=(_element,message)=>events.push(message);
+  const event=(key,index=0,extra={})=>({key,target:rows[index],timeStamp:100,...extra,preventDefault(){this.defaultPrevented=true;},stopPropagation(){this.stopped=true;}});
+  return {value,entries,rows,list,host,events,event};
+}
+
+test('Page Up/Down use bounded viewport-sized steps and clamp at current-page edges',async()=>{
+  assert.equal(libraryViewportStep(220,40),5);assert.equal(libraryViewportStep(10000,1),64);for(const value of [0,NaN,Infinity,-1])assert.equal(libraryViewportStep(value,40),1);
+  const {value,entries,event}=fixture();assert.equal(libraryKeyboardTarget(entries,'0','PageDown',4),'4');assert.equal(libraryKeyboardTarget(entries,'5','PageDown',4),'5');assert.equal(libraryKeyboardTarget(entries,'5','PageUp',4),'1');
+  await value.handleLibraryKey(event('PageDown'));assert.deepEqual([...value.savedSelection],['4']);assert.equal(value.focusAfterElement.dataset.item,'4');
+  await value.handleLibraryKey(event('PageUp',4,{shiftKey:true}));assert.deepEqual([...value.savedSelection],['0','1','2','3','4']);
+});
+
+test('Type-ahead wraps within metadata, cycles repeated letters, extends prefixes and bounds timeout/input',()=>{
+  const {entries}=fixture();let match=libraryTypeAhead(entries,'0','a',null,1,fold);assert.equal(match.identity,'1');match=libraryTypeAhead(entries,'1','a',match.state,2,fold);assert.equal(match.identity,'0');
+  match=libraryTypeAhead(entries,'0','p',match.state,3,fold);assert.equal(match.identity,'1');assert.equal(match.state.prefix,'ap');
+  assert.equal(libraryTypeAhead(entries,'1','b',match.state,2000,fold).identity,'2');assert.equal(libraryTypeAhead(entries,null,'a',null,0,fold).identity,'0');
+  for(const key of ['Dead','Process',' ','\ud800'])assert.equal(libraryTypeAhead(entries,'0',key,null,1,fold),null);
+  assert.equal(libraryTypeAhead(entries,'0','z',null,1,fold),null);assert.equal(libraryTypeAhead(entries,'0','a',null,NaN,fold),null);
+  assert.equal(libraryTypeAhead(entries,'0','\u00a0',null,1,()=>{throw {code:'invalid_library_name'};}),null);
+});
+
+test('List type-ahead reuses pointed selection but Ctrl letters and IME never search or mutate',async()=>{
+  for(const view of ['saved','deleted']){const {value,event,events}=fixture(view),key=event('b');await value.handleLibraryKey(key);assert.equal(key.defaultPrevented,true);assert.equal(value.focusAfterElement.dataset.item,'2');assert.ok(events.includes('get:2'));assert.equal(events.some(event=>event.command),false);}
+  const upper=fixture();await upper.value.handleLibraryKey(upper.event('B',0,{shiftKey:true}));assert.deepEqual([...upper.value.savedSelection],['2']);
+  for(const extra of [{ctrlKey:true},{metaKey:true},{altKey:true},{isComposing:true},{keyCode:229}]){const {value,event,events}=fixture();await value.handleLibraryKey(event('b',0,extra));assert.deepEqual(events,[]);}
+});
+
+test('Hover paints only its separate tooltip after point and generation validation',async()=>{
+  for(const view of ['saved','deleted']){const {value,rows,host,events,entries}=fixture(view),selected={id:'selected'};value.selected=selected;await value.requestLibraryHover(rows[0]);assert.equal(host.hidden,false);assert.equal(value.selected,selected);assert.equal(value.savedSelection.size,0);assert.equal(value.deletedSelection.size,0);assert.equal(events.filter(event=>typeof event==='string'&&event.startsWith('get:')).length,1);assert.ok(events.includes(entries[0].message));assert.ok(Number.parseInt(host.style.left)>=12);assert.equal(value.hoverTask,null);value.cancelLibraryHover();assert.equal(host.hidden,true);}
+});
+
+test('Visible hover owns and releases its viewport callback when resized or cancelled',async()=>{
+  const {value,rows,host}=fixture(),listeners=new Map(),viewport=value.workspace.ownerDocument.defaultView;viewport.addEventListener=(event,callback)=>listeners.set(event,callback);viewport.removeEventListener=(event,callback)=>{if(listeners.get(event)===callback)listeners.delete(event);};
+  await value.requestLibraryHover(rows[0]);assert.equal(listeners.size,1);listeners.get('resize')();assert.equal(host.hidden,true);assert.equal(listeners.size,0);assert.equal(value.hoverViewport,null);
+});
+
+test('Late hover reads after leave/session/page/close/drag changes cannot paint, queue or steal selection',async()=>{
+  for(const mode of ['leave','session','scope','closed','drag']){const {value,rows,entries,host}=fixture();let release;value.client.get=()=>new Promise(resolve=>{release=resolve;});const task=value.requestLibraryHover(rows[0]);assert.equal(value.requestLibraryHover(rows[1]),undefined);if(mode==='leave')value.cancelLibraryHover();if(mode==='session')value.librarySession++;if(mode==='scope')value.pageScope={...value.pageScope};if(mode==='closed')value.library.open=false;if(mode==='drag')value.drag={};release(entries[0]);await task;assert.equal(host.hidden,true);assert.equal(value.hoverTask,null);}
+});
+
+test('Stale type/revision/lifecycle/generation or busy/modal hover admission never exposes a preview',async()=>{
+  for(const mode of ['revision','type','lifecycle','generation','busy','modal','uncertain']){const {value,rows,entries,host}=fixture();if(mode==='revision')entries[0]={...entries[0],revision:'2'};const original=value.pageEntries[0];value.client.get=async()=>({...original,...(mode==='revision'?{revision:'3'}:mode==='type'?{is_original:true}:mode==='lifecycle'?{trashed:true}:{})});if(mode==='generation')value.client.page=async()=>({generation:'10'});if(mode==='busy')value.client.busy=true;if(mode==='modal')value.purge={open:true};if(mode==='uncertain')value.client.unresolved=true;await value.requestLibraryHover(rows[0]);assert.equal(host.hidden,true);}
+});
+
+test('Foreground work cancels visual hover and drains its one retained read before using the client',async()=>{
+  const {value,rows,entries,events,host}=fixture();let release;value.client.get=()=>new Promise(resolve=>{release=resolve;});const hover=value.requestLibraryHover(rows[0]);value.run=LibraryPanel.prototype.run;
+  const action=value.run(value.library,async()=>events.push('foreground'));assert.equal(events.includes('foreground'),false);assert.equal(host.hidden,true);release(entries[0]);await hover;await action;assert.equal(events.at(-1),'foreground');assert.equal(value.working,false);assert.equal(value.hoverTask,null);
+});
+
+test('Hover scheduling is single-owner/cancellable and Escape dismisses a tooltip without closing Library',()=>{
+  const {value,rows,event,host}=fixture(),timers=new Map();let next=0;const priorSet=globalThis.setTimeout,priorClear=globalThis.clearTimeout;
+  globalThis.setTimeout=callback=>{timers.set(++next,callback);return next;};globalThis.clearTimeout=id=>timers.delete(id);
+  try{const requests=[];value.requestLibraryHover=row=>requests.push(row);value.scheduleLibraryHover(rows[0]);const obsolete=timers.get(next);value.scheduleLibraryHover(rows[1]);assert.equal(timers.size,1);obsolete();assert.equal(requests.length,0);timers.get(next)();assert.deepEqual(requests,[rows[1]]);host.hidden=false;const key=event('Escape');value.handleLibraryKey(key);assert.equal(host.hidden,true);assert.equal(value.library.open,true);assert.equal(key.defaultPrevented,true);}finally{globalThis.setTimeout=priorSet;globalThis.clearTimeout=priorClear;}
+});
+
+test('Carousel window navigation retains bounded windows and focuses a verified cross-window identity only',async()=>{
+  const {value,rows,events}=fixture('graphics');value.drawItems=async()=>events.push('window');value.selectLibraryItem=async(entry,row)=>events.push({id:entry.id,row});
+  await value.focusCarouselIdentity('5');assert.equal(value.galleryOffset,4);assert.equal(events[0],'window');assert.deepEqual(events[1],{id:'5',row:rows[5]});
+  events.length=0;await value.navigateLibraryCarousel(1);assert.deepEqual(events,[]);await value.navigateLibraryCarousel(-1);assert.equal(value.galleryOffset,0);assert.deepEqual(events,['window']);
+});
+
+test('Failed or obsolete carousel windows cannot select a row or load a board',async()=>{
+  for(const mode of ['failed','session','scope']){const {value}=fixture('graphics');value.drawItems=async()=>{if(mode==='failed')value.galleryReady=false;if(mode==='session')value.librarySession++;if(mode==='scope')value.pageScope={...value.pageScope};};value.selectLibraryItem=()=>assert.fail('No obsolete selection');await value.focusCarouselIdentity('5');}
+});
+
+test('Keyboard and carousel navigation cannot interrupt an admitted Library drag',async()=>{
+  for(const view of ['saved','deleted','graphics']){const {value,event,events}=fixture(view),drag={id:'captured'};value.drag=drag;await value.handleLibraryKey(event(view==='graphics'?'End':'PageDown'));await value.navigateLibraryCarousel(1);await value.focusCarouselIdentity('5');assert.deepEqual(events,[]);assert.equal(value.drag,drag);}
+});

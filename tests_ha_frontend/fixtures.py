@@ -79,6 +79,9 @@ async def installation(
         return_value=LogicalMessage.blank(),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.data["vestahome_library"].service.async_history_request(
+        '{"op":"initialize","confirm":true}'
+    )
     await hass.async_block_till_done()
     server = hass.http._server
     assert server is not None and server.is_serving()

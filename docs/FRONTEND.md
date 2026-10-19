@@ -1,10 +1,61 @@
 # HA-003 frontend implementation and validation boundary
 
+## Desktop editing contract
+
+Owner-approved parity follows VestaHome spec/playground-editing.md: 25 changed-board
+undo/redo entries with selection, Ctrl+Z Undo and Ctrl+Y/Ctrl+Shift+Z Redo; current-
+cell-first Backspace, advancing Delete, range fills, quiet last-row Enter and quiet
+exhausted/unsupported direct typing. External multiline text paste remains atomic
+and error-reporting. Shift colors are intercepted only without Ctrl/Alt/Meta;
+Flagship Shift+H remains H. No unsupported target capability is inferred.
+Clear preserves selection, returns editor focus for immediate keyboard Undo, and
+no-op edits preserve redo. Palette right-click
+focuses the current color; keyboard-open starts at Red; arrows/Tab wrap choices,
+Escape/outside click dismiss and return editor focus. Copy/Cut use logical names
+or rectangles; Cut changes content only after clipboard write. Numeric enum
+ordinals are not clipboard bit names. JSON formatting/order/property casing are
+accepted, duplicate aliases/unknown fields remain rejected. Central EDIT_TEXT
+owns editor errors and equivalent copy/cut/paste/undo status wording; browser-only
+fallback guidance remains platform-specific.
+
+The editing tests read contracts/spec/test-vectors/playground-editing-v1.json,
+authenticated from committed WPF source through the existing importer and pinned
+contracts.lock.json. The temporary candidate mirror is replaced by that owned
+contract; runtime imports still do not load .NET code. Offline Draft/event tests
+do not prove native clipboard/IME, dialog geometry or installed HA browser acceptance.
+
 The first dependency-free ES-module frontend lives entirely under
 `custom_components/vestahome/frontend/`. It is not the historical design fragment.
 It consumes the authenticated logical commands; it never receives board keys,
 origins or native character codes. It does not use external scripts, npm packages,
 browser storage, telemetry, source-text/VBML editors or implicit publishing.
+
+## Publish History
+
+The installed workspace's right action-rail History button opens the permanent
+History modal. It shows at most thirty newest-first source/name/local-date rows,
+with point-read preview only after selection. Explicit use in playground rechecks
+the displayed store/revision/item and current draft/target session, loads through
+the existing undo stack, closes and restores editor focus. Browsing/preview never
+edits, changes Current or publishes. Shared labels/case use the pinned WPF module.
+Close/disconnect fences late replies and clears private list/preview content.
+
+First use is explicit in this dialog, with Cancel initially focused. It can create
+an empty History only when no database/registration exists; it never repairs or
+replaces a registered store. Startup, refresh and Publish do not initialize data.
+Without admitted History, Playground publication fails without a Current-only
+fallback. Physical acknowledgement is preserved if History persistence fails;
+history_status produces a separate warning, never an automatic resend.
+
+Data uses the administrator-only vestahome/history command, bounded worker parsing,
+connection leases and administrator/owner post-await checks. Static assets contain
+no messages. The disconnected demo retains its separate memory-only workflow and
+does not call this command; its package now includes the new imported module.
+
+Offline client/routing tests cover wire validation, stale/disconnected suppression,
+read-only preview and undoable transfer. Actual HA auth/coordinator/browser cases
+are authored but unexecuted here: installed rendering, modal focus, revocation and
+physical-coordinator evidence remain pending until the isolated Linux gates can run.
 
 ## Packaging and access
 
@@ -132,6 +183,22 @@ advertises a content-free `catalog` boolean. The client clears it on connection
 replacement and keeps catalog/user page types and continuation scopes distinct.
 Legacy responses without the field remain user-only.
 
+On a catalog installation, Saved requests the explicit user-only projection for
+its item pages and category counts. A fresh Saved list is empty; an active saved
+replacement is a saved item, while restoring its bundled original removes that
+archived replacement from Saved. Originals remain in Graphics and recoverable
+originals remain in Deleted. Filtering occurs in SQL before paging, never by
+discarding originals from a received combined page. All configured categories and
+protected Saved retain their identities/order, with user-only counters on Saved.
+The client rejects originals in projected item responses and keeps the new cursor
+scopes separate. Tab switches refresh counts when the projection changes even if
+generation is unchanged. Context/inline-edit admission retains the captured item
+projection; pickers and complete mixed-order requests keep their own read scopes.
+Category removal still applies to the entire category, not only the current tab;
+its confirmation explicitly includes bundled graphics and saved boards. An empty
+Saved filter must not silently admit empty-only removal of a graphics-filled group.
+Legacy installations send no new flag. No content is changed by tab navigation.
+
 Catalog-enabled pages identify immutable originals versus user saves. The same
 four-visible-thumbnail limit, independent selection read and generation fence
 apply to mixed pages. Save checks reserved bundled names across categories first,
@@ -212,11 +279,71 @@ Rail selection changes only the Library filter, preserving the editor draft and
 returning focus to the selected category after a successful refresh. Close/reset
 clears the rail's transient metadata. At narrow widths the sidebar stacks rather
 than overflowing. The separate synthetic demo is not a permanent-storage test.
-Rename and Move are separate revision-checked actions, not a partial two-command
-Apply. Category creation has empty-name prevention and duplicate feedback.
+Graphics retains separate revision-checked Rename and Move alternatives. Saved-row
+double-click and its row Edit action open a combined inline name/category
+draft. Its Save submits one private atomic `edit`, not a partial two-command Apply.
+Category creation has empty-name prevention and duplicate feedback.
 
-Delete key or Delete archives one selected user item. Up to five deletion undo
-references live only while Library remains open; inputs retain native text undo.
+Saved rows use a separate selection button and sibling Edit/Delete/use in
+playground actions in the same order as WPF. Icon actions have shared-label
+tooltips and accessible names including the exact board name. User names enter
+text/attribute APIs, never HTML. The action group sits to the right, using a
+minmax/auto grid; it wraps below the name at narrow widths. Buttons are not nested
+and action gestures do not invoke row selection/double-click. Row actions target
+their captured identity/revision/page/projection/session, even when another board
+was previously selected. Load and Delete reuse existing pointed read/mutation
+owners; no cached preview is trusted and no new backend operation is introduced.
+Edit reuses the combined inline draft inside that row. Cancel restores the name
+button and its focus; editing hides the row action groups. Multiple selection
+hides single-row actions, and busy/unresolved work disables them. Saved no longer
+shows the duplicate single-item footer actions or separate Rename/Move editors;
+the reviewed multiple-selection Delete remains in the footer. Graphics/Deleted
+retain their existing footer paths. Layout, native activation and focus cases are
+authored but require the deferred isolated browser runner; offline doubles do not
+establish visual parity.
+
+Saved additionally requests strict `include_details: true` on its existing item
+page, combined with the catalog user-only projection where applicable. Active
+user summaries return bounded canonical `captured_utc` and current `category_name`
+in the same generation-fenced read snapshot. No per-row category/board request or
+whole-collection prefetch is added. Category pages, Graphics, Deleted and point/
+generation probes do not request these fields. Query membership/order/cursors do
+not change; details are an optional read shape, not a new collection or schema.
+Client admission rejects malformed UTC, oversized/missing category names and
+board payloads in detail summaries. Native `<time>` retains the exact UTC value
+and shows browser-local culture/timezone with numeric year and short time, matching
+WPF's local general-date/time intent rather than guaranteeing identical platform
+locale punctuation. The name/time occupy the left column, category a bounded
+middle column, actions the right; descriptions connect time/category to the name
+button without changing its exact accessible name or selection target. Text is
+never interpreted as HTML. Narrow layouts stack; inline editing hides the static
+category and action group. Native visual/focus evidence remains pending.
+
+The row editor captures the pointed saved identity/revision and admitted page
+context; immutable originals cannot enter it. One double-click intent can survive
+the same row's slow initial selection read, but not failed/obsolete selection.
+The name is focused/selected; category options use the existing bounded page
+owner with First/More controls, retained current/off-page selection and protected
+Saved last. Paging rechecks the captured generation; a mismatch fences Save
+until the draft is closed/reopened. Competing selected-row actions are disabled
+while the draft is open. Save changes neither the
+board editor nor Current and never publishes. Name collisions retain both input
+fields and ask for a different name, not Overwrite. Cancel/Escape or a selection,
+page/tab/context change closes the draft; admitted SQL work cannot be cancelled
+by that gesture. Busy/uncertain edits disable Save and preserve original receipt
+ownership. A committed edit refresh failure explicitly forbids repeating it;
+reconciliation refreshes metadata, without another edit. Successful refresh
+returns focus to the edited row or the item surface if it left the current filter.
+
+The explicit Delete action archives one selected item. The unmodified Delete key
+is limited to Graphics with keyboard focus inside the carousel, matching WPF;
+category/footer focus, Saved/Deleted tabs and modified Delete do not invoke it.
+Up to five deletion undo references live only while Library remains open.
+Ctrl+Z (or the browser-platform Meta equivalent) invokes deletion undo only on
+Graphics, with an available history entry and no Shift/Alt, text editing, modal,
+pending outcome or busy operation. Redo shortcuts and IME commits are not consumed.
+Inputs retain native text undo. Successful undo requests focus on the restored
+visible item, or the carousel container when it is outside the visible window.
 Restore reports the actual collision-safe recovered name. Permanent deletion uses
 a separate Cancel-first confirmation and retains the backend's minimal marker.
 Modal close clears transient selection, messages, input drafts and previews;
@@ -315,8 +442,14 @@ Category deletion retains its prior empty/nonempty confirmation rules. Item
 deletion preserves a valid visible thumbnail window within the refreshed metadata
 page and returns focus to a remaining gallery item (or empty gallery), keeping
 Delete/Ctrl+Z usable. It does not create a collection cache or prefetch another
-window. The existing bounded page navigation is not a claim of WPF's continuous
-carousel scrolling parity.
+window. Left/Right and Home/End now select across verified four-thumbnail windows
+within the current metadata page. Previous/Next and horizontal/Shift-wheel
+navigation use that same bounded window owner and preserve a valid focus target.
+Ordinary vertical wheel movement is not intercepted. No key or wheel gesture
+implicitly fetches another metadata page; explicit page/category controls remain.
+This is not WPF's continuous whole-collection scrolling/drag-edge autoscroll or
+persisted window/rail sizing. Those platform differences must not be hidden by a
+claim of pixel-identical Library parity.
 
 Offline DOM doubles cover routing, captured targets, cancellation, keyboard
 ownership, row reuse and window bounds. Installed Chromium/Firefox cases are
@@ -438,10 +571,12 @@ overflow/unsupported input still rejects atomically. Mobile control is deferred.
 
 Browser API reference: https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText
 
-With one bit selected, native Ctrl+C/Command+C exports a 1x1 logical rectangle
-through the copy event's write-only channel. Multiple bits export the selected
-rectangle in the same canonical logical JSON, preserving colors and blanks. Ctrl+V
-accepts text or this bounded rectangle, without programmatic clipboard reads or cut.
+With one bit selected, native Ctrl+C/Command+C exports the canonical logical value
+name (for example Red, A or Blank), matching WPF. Pasting a trimmed, case-insensitive
+logical name fills the entire selected rectangle without collapsing it, in one
+undo step; a no-op fill adds no history. Multiple bits export a canonical logical
+JSON rectangle, preserving colors and blanks. Ctrl+V also retains external text
+paste support, without programmatic clipboard reads or cut.
 Copy Current retains its HTTP fallback; Preview uses the
 same fallback if a native copy event lacks a writable data channel. Closing that
 fallback returns focus to the board. Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z retain history
@@ -455,13 +590,22 @@ the previous content, anchor and caret. Multi-character text starts at selection
 top-left and retains atomic typing rules; alignment still moves the entire board,
 not just the selected rectangle.
 
+Unmodified arrows move one cell from the selection's original anchor and collapse
+to that cell, including reversed drags. Shift-arrows instead extend/reduce from the
+active end, retaining the anchor. Each row/column is clamped independently: left/
+right never wrap rows, and up/down at board edges preserve the column. This follows
+the existing WPF TryMoveSelection implementation and its forward/reverse/Shift
+regression cases; selection-only navigation does not add content undo history.
+
 Rectangle copy uses the existing Windows `version/rows/columns/bits` JSON shape
 with logical names, never native codes. Paste validates geometry, exact vocabulary,
 field allowlist and canonical JSON spelling before changing content. Canonical
 form rejects duplicate members; pretty-printed/escaped alternative spellings are
 not admitted by this clipboard-only parser. Up to 8192 characters and 132 cells
-are allowed; overflow rejects atomically. Rectangles paste from selection top-left
-and become the new selection. This is not a new storage/sync wire protocol.
+are allowed; overflow rejects atomically. Rectangles paste from the active selected
+corner (WPF SelectedRow/SelectedColumn), not necessarily the top-left, and become
+the new selection. Existing 1x1 JSON remains a block; new single-bit copies use the
+logical-name fill path. This is not a new storage/sync wire protocol.
 
 Desktop right-click selects the bit under the pointer and opens a color palette
 with the eight existing colors plus Blank. Shift+F10/the context-menu key opens
@@ -570,6 +714,31 @@ unsubscribe failures are consumed. Detach removes connection event handlers and
 cached Current. A closed stream requires Reconnect; last observed content remains
 visibly unavailable until a valid new snapshot arrives. No new polling loop exists.
 
+## WPF desktop source comparison
+
+The comparison baseline is Windows source revision
+303859d (PlaygroundViewModel, UnifiedLibraryWindow, GraphicsLibraryView,
+SavedLibraryView, DeletedLibraryView and SaveBoardView). This records observable
+source responsibilities, not native screenshot/focus certification. Shared labels
+still come only from the authenticated importer, not a manually edited module.
+
+| Surface | WPF reference | Installed HA behavior/boundary |
+| --- | --- | --- |
+| Open Library | Library command selects Graphics | Opens Graphics and starts a new session; Saved is explicit navigation. |
+| Gallery keyboard | Unmodified Delete while gallery owns focus; Ctrl+Z on Graphics outside text entry | Same scope, with composition/modal/pending-operation guards; Meta is a browser-platform alternative, not a Windows shortcut. |
+| Saved/Deleted keyboard | Native extended-list navigation and selection | Page-bounded arrows/Home/End/PageUp/PageDown, timed name type-ahead, Shift ranges, Ctrl focus-only navigation and Ctrl+Space toggles. Existing pointed reads/fences precede selection; full native/screen-reader proof remains pending. |
+| Save | Name initially focused; enabled Save is default; overwrite focuses Cancel | Enter in the name field uses the existing validated save path; category pickers/buttons keep native Enter. Overwrite has no new default shortcut. Save action uses shared wording/case. |
+| Gallery organization | Right-click selects its target; category Edit is inline; drag reorder/move/new category | Captured identity/revision/generation admission remains required; browser paging and explicit ordering alternatives remain. |
+| Deleted | Name/type rows; permanent-delete icon before lowercase restore; extended selection and reviewed bulk actions | Same row action order/type details from bounded metadata; pointed unselected-row targeting, distinct recovery warnings and exact named Cancel-first reviews. Current-page batch selection only; native layout/focus evidence pending. |
+| Saved rows | User saves only, local capture time/category, extended selection, row actions, double-click inline name/category edit | Saved has bounded user-only metadata/counts with local time/category columns, page-bounded Ctrl/Shift selection, reviewed bulk deletion and combined inline edit. Edit/Delete/use in playground follow WPF placement/order. Full native extended-list keyboard behavior and rendered verification remain. |
+| Desktop command row | Library left, alignment/transitions/Publish, History/Save/settings rail right | Same grouping and imported labels; installed History/scheduling execution remain unavailable. Pixel bounds and native interactions require rendered verification. |
+
+Save and keyboard routing tests use synthetic controls and do not execute browser
+default actions or prove focus rendering/IME behavior. Installed browser cases
+must verify native Enter/Cancel, negative shortcut scope and restored-item focus.
+No change here implements Templates, AI, scheduling execution, History, mobile or
+whole-collection selection. TODO.md owns remaining parity priorities and evidence.
+
 ## Verification and remaining gates
 
 Run both local gates from the repository root:
@@ -644,7 +813,114 @@ See HA_TEST_ENVIRONMENT.md for the independent loopback-only policy. The separat
 browser gate above checks rendering; stored card config alone does not
 prove the custom element executes successfully.
 
+## Permanent Saved selection and bulk deletion
+
+Saved/Deleted name buttons admit current-page ArrowUp/ArrowDown, Home/End and
+PageUp/PageDown. Page jumps use the rendered viewport/current row height with
+bounded fallback/clamping, never another metadata page. Short typed prefixes use
+the shared ordinal name comparator, expire after one second, cap at 80 UTF-16
+units and wrap at most once through the current page. Repeated letters cycle
+matches; uppercase Shift typing selects one match rather than creating a range.
+This is list navigation, not the deferred collection-search feature. Metadata
+replacement, connection/session/modal or pointer changes reset transient input;
+no typed prefix is persisted. Plain navigation keys select one pointed item and
+Shift extends from the retained
+anchor (or focused row when no anchor exists). Ctrl+navigation moves focus only,
+without a point read, preview change or selection change. Ctrl+Space toggles the
+focused row; Ctrl+Shift range keys union their range with the existing selection.
+Plain Space selects one row and prevents a second native-button activation.
+Enter and Tab retain native button behavior. Meta is the existing browser-platform
+control alternative; Alt and simultaneous Ctrl+Meta are not captured. No key
+crosses a metadata page or fetches the next page. A focused item surface after
+deletion can resume with arrows/Home/End; off-page or detached rows cannot.
+
+Navigation invokes the existing pointed Saved/Deleted selection readers, including
+revision/type/lifecycle and page-generation checks. Successful Deleted selection
+now restores row focus just as Saved does. Busy or uncertain work queues no held
+key actions. Text/select/contenteditable, IME, inline editing, child modals, row
+action buttons and categories keep their existing behavior. No keyboard change
+adds Delete/undo on Saved/Deleted or bypasses batch confirmation. These custom
+buttons are not proof of full native list/screen-reader parity.
+Visible instructions and name-button aria-keyshortcuts advertise the supported
+keys. Offline ownership/routing cases and authored native key/default/focus cases
+are distinct; installed browser execution remains pending with CI.
+
+Saved/Deleted name-row hover opens a separate 330px logical board tooltip after
+a cancellable 400ms delay. It performs one typed point read followed by a bounded
+generation probe, with identity/revision/type/category/lifecycle and mounted
+session/page checks before painting. There is one scheduled tooltip and one
+retained read, no hover queue, collection payload cache or automatic retry.
+Foreground actions cancel the visual owner and drain an already-admitted hover
+read before using the same private client. Leave, pointer-down, scroll, drag,
+viewport resize, page/tab/modal changes, close and disconnect hide/release the
+preview and fence late responses. Escape closes a visible tooltip first, not the
+Library. Keyboard users retain explicit selection previews; focus-only navigation
+does not start hover I/O. Tooltips never select, load, restore, delete, publish or
+alter Current/Playground, and hover errors cannot replace mutation outcomes.
+Rendered tooltip geometry and real pointer/default-key behavior remain authored
+native acceptance checks, not claims established by offline doubles.
+
+Saved reuses the page-bounded Ctrl-click toggle/Shift-click range calculation
+used by Deleted, without mixing their selections. Successful selection rechecks
+the user-only generation and returns focus to the clicked row. One remaining
+selected row owns the normal actions; multiple selection hides single-item
+Load/Edit/Rename/Move/Delete and disables dragging, exposing a shared-label Delete
+action instead. Double-click cannot edit a multiple selection. Page/category/tab,
+close and connection changes clear selection; no cross-page selection is retained.
+
+The batch action opens a named, Cancel-focused review of exactly the selected
+saved user IDs. Confirmation sends one frozen `delete_selected` descriptor with
+its exact generation. Both legacy and catalog owners validate the full active
+user selection before writing, then archive all or none in one existing receipted
+transaction. Bundled original IDs cannot enter this operation. Linked overlay
+revision changes share that transaction, but original visibility/associations
+are not implicitly restored or detached. No schema or content-cap change occurs.
+
+Each archived item retains its payload, capture/order, category-name snapshot and
+deletion timestamp, advances revision once, and remains recoverable in Deleted.
+Name reuse during recovery gets the existing free-name suffix; newer items are
+never overwritten. The batch does not populate the five Graphics single-delete
+undo actions. The 64-ID request budget is separate from the 32-row current page
+and is not a Library capacity limit. Replies/reconciliation return a count only,
+with no payload/reference array; the client verifies the count matches the frozen
+selection. Unknown outcomes block new work and never auto-retry. A committed
+refresh failure says to refresh rather than repeat deletion. Neither review nor
+completion changes Playground/Current or publishes. Native browser cases are
+authored only while the isolated runner is deferred; offline routing tests do not
+prove rendering, native focus or full WPF extended-list keyboard parity.
+
 ## Permanent Deleted selection and bulk recovery
+
+Deleted uses the WPF row structure: exact name, `Type Saved`/`Type Graphics` detail,
+then a permanent-delete icon and shared lowercase `restore` action. Type/Restore/
+permanent-delete wording and case come from the existing authenticated, pinned
+WPF AppText snapshot via the explicit importer allowlist; no source revision/hash
+or behavioral contract changed. Details use the already bounded typed item page;
+there is no payload read, timestamp invention, category cache or database change
+for rendering these rows. In particular, WPF's Deleted list shows asset type, not
+Saved's capture-time/category columns. HA does not fabricate those for originals.
+
+Sibling action buttons capture their own row, including an unselected row, and
+revalidate revision/type/category/Deleted lifecycle plus the page generation and
+session before acting. Purged originals cannot acquire a review. Single-row
+actions hide during multiple selection and lock while busy or outcome-uncertain.
+There is no Deleted Load action. Duplicate single-item footer actions are hidden;
+reviewed selected/all-bundled actions stay in the footer.
+
+User restoration uses the existing collision-safe restore directly and reports
+the resulting current name. Original restoration always opens the named,
+Cancel-focused review warning that an active replacement can move to Deleted.
+Permanent deletion of either type always reviews the exact name/type first;
+saved-board content loss and original package/reserved-name/active-replacement
+preservation have distinct warnings. Captured original generation is retained for
+confirmation; a later page generation cannot replace it. Commands remain existing
+typed user/original operations. A committed refresh failure explicitly forbids
+repeating the action; retained single-action capture supports original-receipt
+reconciliation after review closure, without a new mutation. Purge completion
+does not reread a removed payload and removes only that identity's undo reference.
+Named review uses text APIs, never user HTML. Current/Playground are unchanged;
+nothing is published. Offline routing tests and authored mixed-row/cancel/reload
+browser cases remain separate from pending native rendering/focus evidence.
 
 Multiple Deleted selection also exposes a trash action before Restore all selected,
 matching WPF's action order. It opens an exact named current-page review, focuses

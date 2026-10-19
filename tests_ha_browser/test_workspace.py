@@ -614,12 +614,14 @@ async def test_keyboard_navigation_history_focus_and_boundaries(installation, br
         await page.keyboard.press("ArrowLeft")
         await page.keyboard.press("Delete")
         await expect(cells.nth(1)).to_have_text("")
+        await expect(workspace.locator("#position")).to_contain_text("Row 1, column 3")
         await page.keyboard.press("Backspace")
-        await expect(cells.nth(0)).to_have_text("")
-        await page.keyboard.press("Control+z")
         await expect(cells.nth(0)).to_have_text("A")
+        await expect(workspace.locator("#position")).to_contain_text("Row 1, column 2")
+        await page.keyboard.press("Control+z")
+        await expect(cells.nth(1)).to_have_text("B")
         await page.keyboard.press("Control+Shift+z")
-        await expect(cells.nth(0)).to_have_text("")
+        await expect(cells.nth(1)).to_have_text("")
         await page.keyboard.press("Enter")
         await expect(workspace.locator("#position")).to_contain_text("Row 2, column 1")
         await page.keyboard.press("ArrowUp")
@@ -640,7 +642,7 @@ async def test_keyboard_navigation_history_focus_and_boundaries(installation, br
         await select_last_cell(workspace)
         await workspace.locator("[data-input]").focus()
         await page.keyboard.press("Enter")
-        await expect(workspace.get_by_role("alert")).to_have_text("No more rows.")
+        await expect(workspace.get_by_role("alert")).to_be_empty()
         await expect(workspace.locator("#position")).to_contain_text("Row 6, column 22")
         await expect(capture).to_be_focused()
         publish.assert_not_awaited()
@@ -666,6 +668,70 @@ async def dispatch_paste(capture, text):
     )
 
 
+async def test_desktop_editing_parity_colors_cut_final_cell_and_25_undos(
+    installation, browser_page
+):
+    """Real DOM/keyboard routing; synthetic clipboard channel, never a real board."""
+    workspace = await open_workspace(installation, browser_page)
+    capture = workspace.locator("[data-input]")
+    cells = workspace.locator("[data-draft] .cell")
+    observed = await workspace.locator("[data-current]").inner_text()
+    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        await workspace.locator("[data-clear]").click()
+        await expect(capture).to_be_focused()
+        await capture.focus()
+        await capture.press("Home")
+        await capture.press("Shift+r")
+        await expect(cells.nth(0)).to_have_attribute("data-color", "Red")
+        await capture.press("Home")
+        await capture.press("Shift+ArrowRight")
+        await capture.press("Shift+ArrowDown")
+        await capture.press("Shift+b")
+        for index in (0, 1, 22, 23):
+            await expect(cells.nth(index)).to_have_attribute("data-color", "Blue")
+        copied = await capture.evaluate("""element=>{
+            const event=new ClipboardEvent('cut',{clipboardData:new DataTransfer(),
+                dataType:'text/plain',data:'',bubbles:true,cancelable:true});
+            element.dispatchEvent(event);return event.clipboardData.getData('text/plain');
+        }""")
+        assert json.loads(copied)["bits"] == [["Blue", "Blue"], ["Blue", "Blue"]]
+        for index in (0, 1, 22, 23):
+            await expect(cells.nth(index)).not_to_have_attribute("data-color", "Blue")
+        await capture.press("Control+z")
+        await expect(workspace.locator("[data-draft] .selected")).to_have_count(4)
+        await expect(cells.nth(23)).to_have_attribute("data-color", "Blue")
+        await select_last_cell(workspace)
+        await capture.focus()
+        await capture.press("a")
+        await capture.press("b")
+        await capture.press("Enter")
+        await expect(cells.nth(131)).to_have_text("A")
+        await expect(workspace.get_by_role("alert")).to_be_empty()
+        await expect(workspace.locator("#position")).to_contain_text("Row 6, column 22")
+        await capture.press("Shift+F10")
+        palette = workspace.get_by_role("dialog", name="Bit color", exact=True)
+        await expect(palette.get_by_role("button", name="Red", exact=True)).to_be_focused()
+        await palette.get_by_role("button", name="Green", exact=True).click()
+        await expect(cells.nth(131)).to_have_attribute("data-color", "Green")
+        await expect(capture).to_be_focused()
+        await workspace.locator("[data-clear]").click()
+        await capture.focus()
+        await capture.press("Home")
+        for index in range(30):
+            await capture.press("Shift+r" if index % 2 == 0 else "Shift+b")
+        assert await workspace.evaluate("element=>element.draft.undoStack.length") == 25
+        for _ in range(25):
+            await capture.press("Control+z")
+        assert (
+            await workspace.evaluate(
+                "element=>element.draft.cells.filter(value=>value!=='Blank').length"
+            )
+            == 5
+        )
+        assert await workspace.locator("[data-current]").inner_text() == observed
+        publish.assert_not_awaited()
+
+
 async def test_desktop_copy_fallback_snapshot_focus_and_round_trip(installation, browser_page):
     workspace = await open_workspace(installation, browser_page)
     page, _ = browser_page
@@ -688,7 +754,7 @@ async def test_desktop_copy_fallback_snapshot_focus_and_round_trip(installation,
         text = dialog.get_by_role("textbox", name="Board text", exact=True)
         await expect(text).to_be_focused()
         content = await text.input_value()
-        assert json.loads(content) == {"version": 1, "rows": 1, "columns": 1, "bits": [["H"]]}
+        assert content == "H"
         assert await text.evaluate("element=>element.selectionEnd-element.selectionStart") == len(
             content
         )
@@ -728,12 +794,7 @@ async def test_desktop_color_context_copy_event_and_transition_picker(installati
             return {prevented:event.defaultPrevented,text:event.clipboardData.getData('text/plain')};
         }""")
         assert copied["prevented"]
-        assert json.loads(copied["text"]) == {
-            "version": 1,
-            "rows": 1,
-            "columns": 1,
-            "bits": [["H"]],
-        }
+        assert copied["text"] == "H"
         last = await cells.nth(131).bounding_box()
         await page.mouse.click(last["x"] + last["width"] / 2, last["y"] + last["height"] / 2)
         await dispatch_paste(capture, copied["text"])

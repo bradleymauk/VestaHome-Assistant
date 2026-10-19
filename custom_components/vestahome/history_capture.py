@@ -1,0 +1,109 @@
+"""Publication-owned logical captures and retained local writes; no HA or HTTP."""
+
+import asyncio
+from dataclasses import replace
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from .domain.history import HistoryError, HistoryRecord, HistorySummary
+from .domain.publication import PublishStatus
+
+
+class PublishHistory:
+    """Keep delivery acknowledgement independent of local History persistence."""
+
+    def __init__(
+        self,
+        service,
+        target_id,
+        name,
+        source,
+        notify=lambda: None,
+        *,
+        clock=lambda: datetime.now(UTC),
+        new_id=uuid4,
+    ):
+        self.service, self.target_id, self.name, self.source = service, target_id, name, source
+        self.notify, self.clock, self.new_id = notify, clock, new_id
+        self.status = "idle"
+        self._latest = None
+        self._tasks = set()
+        self._closed = False
+
+    def _time(self):
+        return self.clock().astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+    def prepare(self, message):
+        name = self.name()
+        try:
+            summary = HistorySummary(
+                str(self.new_id()), self.target_id, name, self.source, self._time()
+            )
+        except HistoryError:
+            summary = HistorySummary(
+                str(self.new_id()), self.target_id, "Configured board", self.source, self._time()
+            )
+        record = HistoryRecord(summary, message)
+        self._latest = record.summary.identity
+        self.status = "idle"
+        return record
+
+    def _status(self, record, value):
+        if not self._closed and self._latest == record.summary.identity:
+            self.status = value
+            try:
+                self.notify()
+            except Exception:
+                # Presentation errors cannot reinterpret device acknowledgement.
+                pass
+
+    async def async_virtual(self, record, current_revision):
+        self._status(record, "pending")
+        try:
+            state, _ = await self.service.async_history_metadata()
+            result = await self.service.async_publish_with_history(
+                record, current_revision, state.revision
+            )
+        except BaseException:
+            self._status(record, "failed")
+            raise
+        self._status(record, "saved")
+        return result
+
+    def acknowledged(self, record):
+        """Start one retained local capture only after an actual physical ACK."""
+        try:
+            record = replace(record, summary=replace(record.summary, published_utc=self._time()))
+        except Exception:
+            self._status(record, "failed")
+            return None
+        if self._closed or len(self._tasks) >= 8:
+            self._status(record, "failed")
+            return None
+        self._status(record, "pending")
+        task = asyncio.create_task(self._record(record), name="vestahome-publish-history")
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+    async def _record(self, record):
+        try:
+            state, _ = await self.service.async_history_metadata()
+            await self.service.async_record_history(
+                record, PublishStatus.ACKNOWLEDGED, state.revision
+            )
+        except Exception, asyncio.CancelledError:
+            # A local failure/cancel cannot reinterpret or repeat the device POST.
+            self._status(record, "failed")
+            return False
+        self._status(record, "saved")
+        return True
+
+    async def async_close(self):
+        self._closed = True
+        if self._tasks:
+            try:
+                async with asyncio.timeout(60):
+                    await asyncio.shield(asyncio.gather(*self._tasks))
+            except TimeoutError:
+                raise HistoryError("history_shutdown_incomplete") from None

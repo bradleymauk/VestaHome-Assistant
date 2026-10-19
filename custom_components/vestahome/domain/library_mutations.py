@@ -120,6 +120,17 @@ class LibraryMutations:
             return item
         return self._write(replace(item, category_id=category.id, revision=item.revision + 1))
 
+    def edit(self, identity, revision, name, category_id):
+        """Commit a captured name/category edit as one item revision, or neither."""
+        item = self._expected(identity, revision, trashed=False)
+        category = self._category(category_id)
+        normalized = self._free_name(name, excluding=identity)
+        if (normalized, category.id) == (item.name, item.category_id):
+            return item
+        return self._write(
+            replace(item, name=normalized, category_id=category.id, revision=item.revision + 1)
+        )
+
     def delete(self, identity, revision):
         item = self._expected(identity, revision, trashed=False)
         return self._write(
@@ -189,6 +200,20 @@ class LibraryMutations:
             raise LibraryError("invalid_recovery_selection")
         for item in items:
             self.restore(item.id, item.revision)
+        return len(items)
+
+    def delete_selected(self, identities, generation):
+        """Archive exactly the reviewed active user records, never originals."""
+        selected = self._recovery_selection(
+            identities, generation, error_code="invalid_saved_selection"
+        )
+        items = [self.records.item(identity) for identity in selected]
+        if any(item.trashed for item in items):
+            raise LibraryError("invalid_saved_selection")
+        # Admit the entire batch before the first write. Catalog subclasses keep
+        # each linked overlay change inside this same receipted transaction.
+        for item in items:
+            self.delete(item.id, item.revision)
         return len(items)
 
     def purge(self, identity, revision):

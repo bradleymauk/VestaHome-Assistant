@@ -201,7 +201,7 @@ test('Five deletion undos retain typed original references, not board payloads, 
 
 test('Original undo revalidates visibility, revision and link before attempting any restoration',async()=>{
   for(const mode of ['good','replaced','stale']){
-    const value=panel(),events=[],nodes={textContent:''};value.library.querySelector=()=>nodes;value.undo=[{id:'original',revision:'2',is_original:true}];
+    const value=panel(),events=[],nodes={textContent:''};value.library.querySelector=()=>nodes;value.library.querySelectorAll=()=>[];value.undo=[{id:'original',revision:'2',is_original:true}];
     value.run=async(_dialog,op)=>op(()=>{});let reads=0;value.client.get=async(_id,op)=>{assert.equal(op,'get_original');reads++;return {id:'original',name:'Candle',revision:mode==='stale'?'3':'2',is_original:true,hidden:reads===1,purged:false,replacement_id:mode==='replaced'?'user':null};};value.client.page=async()=>({generation:'9'});value.mutation=async(command,args)=>events.push({command,args});value.categories=value.items=async()=>{};
     if(mode==='good'){await value.undoDelete();assert.deepEqual(events,[{command:'restore_original',args:{identity:'original',revision:'2',generation:'9'}}]);assert.equal(value.undo.length,0);}else{await assert.rejects(value.undoDelete(),{code:mode==='stale'?'stale_revision':'stale_catalog_review'});assert.deepEqual(events,[]);assert.equal(value.undo.length,1);}
   }

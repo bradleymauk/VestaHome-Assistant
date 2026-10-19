@@ -31,5 +31,10 @@ export const UI_LABELS = Object.freeze({
   "GraphicSolidColorsTooltip": "Use one selected color.",
   "GraphicDensityTooltip": "Adjust how many board positions the graphic fills.",
   "RestoreAllBundled": "restore all bundled",
-  "RestoreSelectedDeletedItems": "restore all selected"
+  "RestoreSelectedDeletedItems": "restore all selected",
+  "RestoreMessage": "restore",
+  "PermanentlyDeleteItem": "Permanently delete item",
+  "DeletedAssetTypeLabel": "Type",
+  "SavedMessagesHeading": "Saved",
+  "LibraryGraphicsTab": "Graphics"
 });

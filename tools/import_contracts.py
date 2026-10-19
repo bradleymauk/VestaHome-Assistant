@@ -18,6 +18,8 @@ PATHS = frozenset(
         "spec/message.schema.json",
         "spec/bit-values.json",
         "spec/formatting.md",
+        "spec/playground-editing.md",
+        "spec/test-vectors/playground-editing-v1.json",
         "spec/errors.md",
         "spec/vbml.md",
         "spec/templates.md",
@@ -84,6 +86,11 @@ LABEL_NAMES = {
         "GraphicDensityTooltip",
         "RestoreAllBundled",
         "RestoreSelectedDeletedItems",
+        "RestoreMessage",
+        "PermanentlyDeleteItem",
+        "DeletedAssetTypeLabel",
+        "SavedMessagesHeading",
+        "LibraryGraphicsTab",
     ),
 }
 

@@ -29,6 +29,25 @@ license/dependency review and recorded hashes under BACK-001.
 
 ## Ownership
 
+The explicit-path operational Publish History candidate is documented in
+[HISTORY_DESIGN.md](HISTORY_DESIGN.md). Its pure immutable domain types and
+independent bounded SQLite owner preserve existing Library schemas. Domain setup
+now admits registered History at the private history.sqlite3 path; explicit admin
+initialization, never startup/publish, may reserve a fresh store. Playground commits
+Current and History together. Physical ACK starts a retained local capture without
+reinterpreting ACK or replaying POST on History failure. All SQL/wire work shares
+Library's retained worker/shutdown drain, with separate History outcome/status.
+An optional registered History wrapper now owns explicit first-use marker/store
+binding, guarded native rollback and synthetic multi-file crash recovery. Normal
+startup creates no missing History data. The explicit History backup candidate
+holds both DELETE-mode read snapshots through native copies/full admission and
+writes a digest completion record last; it shares the retained worker. It is not
+an installed HA backup or restore policy. Admin-only History metadata/point commands
+and the workspace History preview/undoable transfer are implemented with connection,
+owner, store/revision, draft and target-session fences. Actual HA/auth/browser tests
+are authored but remain unexecuted in this Windows continuation; offline evidence
+is not installed or user-ready acceptance.
+
 For matching command-bar labels, WPF AppText owns the shared English wording and
 case. The existing authenticated offline importer admits two pinned source-text
 snapshots solely to extract an explicit plain-string allowlist into frontend
@@ -56,8 +75,31 @@ The separate `library_catalog_repository.py` owns explicit catalog
 startup and receipted transactions. Its fingerprint allowlist does not enlarge
 the default user command API; original references are verified only in candidate
 validation. `library_catalog_pages.py` provides bounded combined metadata/count
-queries with distinct cursor scopes and no SQL board-payload reads. The installation
-host selects one admitted owner, never both. The catalog owner also reuses guarded native rollback
+queries with distinct cursor scopes and no SQL board-payload reads. Its strict
+catalog-only `users_only` read projection delegates to the existing user metadata
+query/count owner before LIMIT. `catalog-user-items`/`catalog-user-categories`
+cursors cannot cross into combined or legacy queries. Saved requests that
+projection; Graphics/Deleted retain combined reads. Category-count adoption is
+fenced by both generation and projection, including same-generation tab switches.
+No schema, migration, duplicate payload store or write operation is introduced.
+The optional exact-Boolean `include_details` read shape adds bounded canonical UTC
+capture time and current category name for active user pages only. Both storage
+owners reuse the indexed user-page query and bounded category point subqueries
+in the same read snapshot; there are no board reads or per-row frontend requests.
+Catalog combined/original, Deleted and category reads cannot request details.
+Existing collection/generation/category/lifecycle cursor membership is unchanged.
+The private wire emits the fields only when requested; browser admission validates
+the metadata before rendering local time/category text. This is not a new schema,
+storage owner, public sync format or cached whole-collection projection.
+Saved extended selection now uses a separate bounded `delete_selected` mutation:
+the existing user mutation owner validates the entire active-user selection and
+generation, then dispatches each archive through the admitted owner in one receipt
+transaction. Catalog-linked overlay revisions participate; originals are never
+admitted as user records. The count-only result and frozen descriptor retain the
+existing original-token replay/reconciliation rules. No new persistence layer or
+cross-page UI selection is introduced.
+The installation host selects one admitted owner, never both. The catalog owner
+also reuses guarded native rollback
 and snapshot-held, semantically verified native backups. Actual abrupt-exit
 fixtures cover transaction/overlay/archive/category/backup boundaries; no physical
 power-loss claim is implied. Required local probes now cover regular/concentrated
@@ -223,6 +265,15 @@ setup, independent of board entry unload/removal; timeout retains the pending
 owner. Authenticated commands and the permanent panel use that same service.
 Generic storage failure is not proof of rollback;
 reconcile the original token and never silently replace an expired token.
+
+The private `edit` mutation captures one active saved-item identity/revision,
+name and destination category. Both fields are validated before one item write;
+one changed edit advances the item revision and owning collection generation
+once, with payload, capture time and order unchanged. Catalog edits also stage
+reserved-name/link and rename-away original-reveal effects in that transaction.
+Existing Rename/Move entry points reuse that catalog rule owner. No schema,
+public sync operation or whole-collection memory model is added. The usual
+prepare/execute/reconcile receipt fences and original-token retry apply.
 
 `domain/library_names.py` consumes generated frozen ordinal/trim/UTF-16 rules
 from the authenticated shared subset; `domain/library.py` owns immutable records

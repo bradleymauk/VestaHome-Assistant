@@ -1,4 +1,4 @@
-"""Bounded combined catalog/user metadata pages; no payload reads or wire API."""
+"""Bounded combined or user-only metadata pages; no payload reads or wire API."""
 
 from dataclasses import dataclass, replace
 
@@ -16,6 +16,8 @@ class CatalogSummary:
     revision: int
     category_id: str
     is_original: bool
+    captured_utc: str | None = None
+    category_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -25,18 +27,60 @@ class CatalogPage:
     next_cursor: library_pages.PageCursor | None
 
 
-def items(catalog, *, category_id=None, trashed=False, limit=32, cursor=None):
+def items(
+    catalog,
+    *,
+    category_id=None,
+    trashed=False,
+    limit=32,
+    cursor=None,
+    users_only=False,
+    include_details=False,
+):
     catalog.guard()
     records, connection = catalog.records, catalog.connection
     if (
         type(limit) is not int
         or not 1 <= limit <= library_pages.PAGE_SIZE
         or type(trashed) is not bool
+        or type(users_only) is not bool
+        or type(include_details) is not bool
+        or (include_details and (not users_only or trashed))
     ):
         raise LibraryError("invalid_page")
     if category_id is not None:
         category_id = _identity(category_id)
         records.category_state(category_id)
+    if users_only:
+        scope = ("catalog-user-items", category_id, trashed)
+        if cursor is not None:
+            if type(cursor) is not library_pages.PageCursor or cursor.scope != scope:
+                raise LibraryError("invalid_page_cursor")
+            cursor = replace(cursor, scope=("items", category_id, trashed))
+        page = library_pages.page(
+            records,
+            category_id=category_id,
+            trashed=trashed,
+            limit=limit,
+            cursor=cursor,
+            include_details=include_details,
+        )
+        return CatalogPage(
+            page.generation,
+            tuple(
+                CatalogSummary(
+                    entry.id,
+                    entry.name,
+                    entry.revision,
+                    entry.category_id,
+                    False,
+                    entry.captured_utc,
+                    entry.category_name,
+                )
+                for entry in page.entries
+            ),
+            replace(page.next_cursor, scope=scope) if page.next_cursor else None,
+        )
     scope = ("catalog-items", category_id, trashed)
     collection = connection.execute(
         "SELECT collection_id FROM collection WHERE singleton=1"
@@ -103,25 +147,20 @@ def items(catalog, *, category_id=None, trashed=False, limit=32, cursor=None):
     return CatalogPage(records.generation, tuple(entries), continuation)
 
 
-def categories(catalog, *, limit=32, cursor=None, include_counts=False):
+def categories(catalog, *, limit=32, cursor=None, include_counts=False, users_only=False):
     catalog.guard()
+    if type(users_only) is not bool:
+        raise LibraryError("invalid_page")
+    scope = ("catalog-user-categories" if users_only else "catalog-categories", None, False)
     if cursor is not None:
-        if type(cursor) is not library_pages.PageCursor or cursor.scope != (
-            "catalog-categories",
-            None,
-            False,
-        ):
+        if type(cursor) is not library_pages.PageCursor or cursor.scope != scope:
             raise LibraryError("invalid_page_cursor")
         cursor = replace(cursor, scope=("categories", None, False))
     page = library_pages.page(
         catalog.records, categories=True, limit=limit, cursor=cursor, include_counts=include_counts
     )
-    continuation = (
-        replace(page.next_cursor, scope=("catalog-categories", None, False))
-        if page.next_cursor
-        else None
-    )
-    if not include_counts:
+    continuation = replace(page.next_cursor, scope=scope) if page.next_cursor else None
+    if not include_counts or users_only:
         return replace(page, next_cursor=continuation)
 
     def counts(category=None):

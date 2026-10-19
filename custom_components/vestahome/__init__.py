@@ -6,6 +6,7 @@ async def async_setup(hass, config):
     from homeassistant.components import websocket_api
 
     from .frontend_setup import async_schedule_frontend
+    from .history_websocket import websocket_history
     from .library_host import async_setup_library
     from .library_websocket import websocket_library
     from .websocket import (
@@ -22,6 +23,7 @@ async def async_setup(hass, config):
     websocket_api.async_register_command(hass, websocket_capabilities)
     websocket_api.async_register_command(hass, websocket_refresh)
     websocket_api.async_register_command(hass, websocket_library)
+    websocket_api.async_register_command(hass, websocket_history)
     async_schedule_frontend(hass)
     await async_setup_library(hass)
     return True
@@ -47,7 +49,9 @@ async def async_setup_entry(hass, entry):
 
         if set(entry.data) != {CONF_PLAYGROUND}:
             raise ConfigEntryError("Playground configuration is invalid.")
-        coordinator = PlaygroundCoordinator(await async_setup_library(hass))
+        coordinator = PlaygroundCoordinator(
+            await async_setup_library(hass), target_id=entry.entry_id, name=lambda: entry.title
+        )
         await coordinator.async_start()
         entry.runtime_data = coordinator
         entry.async_on_unload(
@@ -59,7 +63,11 @@ async def async_setup_entry(hass, entry):
         draft = ConnectionDraft(entry.data[CONF_ORIGIN], entry.data[CONF_API_KEY])
     except InvalidOrigin, InvalidCredential, KeyError:
         raise ConfigEntryError("Local API configuration or response is invalid.") from None
-    coordinator = BoardCoordinator(hass, entry, draft)
+    from .library_host import async_setup_library
+
+    coordinator = BoardCoordinator(
+        hass, entry, draft, history_owner=await async_setup_library(hass)
+    )
     try:
         await coordinator.async_config_entry_first_refresh()
         entry.runtime_data = coordinator

@@ -17,6 +17,7 @@ from .domain.configuration import ConnectionDraft
 from .domain.message import LogicalMessage
 from .domain.publication import PublishStatus, ReadbackStatus
 from .errors import CannotConnect, DeliveryUncertain, InvalidAuth, LocalApiError, OperationBusy
+from .history_capture import PublishHistory
 from .presentation_source import PresentationSource
 
 _LOGGER = logging.getLogger(__name__)
@@ -25,7 +26,9 @@ _LOGGER = logging.getLogger(__name__)
 class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]):
     """One network operation at a time; only reads establish observed current state."""
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, draft: ConnectionDraft):
+    def __init__(
+        self, hass: HomeAssistant, entry: ConfigEntry, draft: ConnectionDraft, *, history_owner=None
+    ):
         self._closing = False
         self._draft = draft
         self._read_lock = asyncio.Lock()
@@ -40,6 +43,17 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
         self._readback_status = ReadbackStatus.IDLE
         self.last_observed_at = None
         self._presentation_listeners = {}
+        self._history = (
+            PublishHistory(
+                history_owner.service,
+                entry.entry_id,
+                lambda: entry.title,
+                "physical",
+                self._notify_presentation,
+            )
+            if history_owner is not None
+            else None
+        )
         super().__init__(
             hass,
             _LOGGER,
@@ -65,6 +79,10 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
     @property
     def publish_status(self):
         return self._publish_status
+
+    @property
+    def history_status(self):
+        return self._history.status if self._history else "idle"
 
     @property
     def readback_status(self):
@@ -156,6 +174,7 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
             raise asyncio.CancelledError()
         if self._publishing:
             raise OperationBusy()
+        capture = self._history.prepare(message) if self._history else None
         self._invalidate_readback()
         self._generation += 1
         generation = self._generation
@@ -176,9 +195,10 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
                     name="vestahome-send",
                 )
                 await self._send_task
+                self._publish_status = PublishStatus.ACKNOWLEDGED
+                history_task = self._history.acknowledged(capture) if self._history else None
                 if self._closing or asyncio.current_task().cancelling():
                     raise asyncio.CancelledError()
-                self._publish_status = PublishStatus.ACKNOWLEDGED
                 self._readback_status = ReadbackStatus.PENDING
                 task = asyncio.create_task(
                     self._async_readback(generation, message), name="vestahome-readback"
@@ -186,10 +206,13 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
                 self._verification_task = task
                 self._verification_tasks.add(task)
                 task.add_done_callback(self._verification_tasks.discard)
+                if history_task is not None:
+                    await asyncio.shield(history_task)
         except asyncio.CancelledError:
-            self._publish_status = (
-                PublishStatus.UNCERTAIN if dispatched else PublishStatus.CANCELLED
-            )
+            if self._publish_status != PublishStatus.ACKNOWLEDGED:
+                self._publish_status = (
+                    PublishStatus.UNCERTAIN if dispatched else PublishStatus.CANCELLED
+                )
             raise
         except LocalApiError as error:
             if self._closing or asyncio.current_task().cancelling():
@@ -257,3 +280,5 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        if self._history:
+            await self._history.async_close()

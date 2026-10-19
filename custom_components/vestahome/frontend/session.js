@@ -6,6 +6,7 @@ function dispose(unsubscribe) {
 }
 
 function validateState(state, values) {
+  if(state?.history_status!==undefined&&!['idle','pending','saved','failed'].includes(state.history_status))throw new Error('Invalid History status.');
   validateMessage(state?.current, values);
   if (typeof state.read_success !== 'boolean' || typeof state.stale !== 'boolean' ||
       !['idle','sending','acknowledged','delivery_uncertain','failed','cancelled_before_dispatch'].includes(state.publish_status) ||

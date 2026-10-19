@@ -111,11 +111,18 @@ class SqliteLibrary:
 
         return self._transaction(read, write=False)
 
-    def page_items(self, *, category_id=None, trashed=False, limit=32, cursor=None):
+    def page_items(
+        self, *, category_id=None, trashed=False, limit=32, cursor=None, include_details=False
+    ):
         """Read a stable bounded metadata page, rejecting changed generations."""
         return self._transaction(
             lambda records: library_pages.page(
-                records, category_id=category_id, trashed=trashed, limit=limit, cursor=cursor
+                records,
+                category_id=category_id,
+                trashed=trashed,
+                limit=limit,
+                cursor=cursor,
+                include_details=include_details,
             ),
             write=False,
         )

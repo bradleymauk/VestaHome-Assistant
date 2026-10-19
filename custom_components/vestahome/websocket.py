@@ -50,6 +50,7 @@ def _snapshot(coordinator):
         ),
         "publish_status": str(coordinator.publish_status),
         "readback_status": str(coordinator.readback_status),
+        "history_status": getattr(coordinator, "history_status", "idle"),
     }
     if getattr(coordinator, "virtual", False):
         state["virtual"] = True

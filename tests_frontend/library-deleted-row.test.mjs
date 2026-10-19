@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
+import {UI_LABELS} from '../custom_components/vestahome/frontend/shared-labels.js';
+
+// Metadata/command ownership doubles, not native layout or browser focus proof.
+function node(tag='div') {
+  return {tag,children:[],dataset:{},attributes:{},isConnected:true,open:true,focused:0,
+    append(...children){for(const child of children){this.children.push(child);child.parentElement=this;}},
+    setAttribute(key,value){this.attributes[key]=value;},replaceChildren(...children){this.children=[];this.append(...children);},
+    contains(child){return this===child||this.children.some(value=>value.contains(child));},
+    querySelectorAll(selector){const all=this.children.flatMap(child=>[child,...child.querySelectorAll(selector)]);return all.filter(child=>selector==='button'?child.tag==='button':selector==='[data-deleted-actions]'?'deletedActions' in child.dataset:selector==='[data-item]'?'item' in child.dataset:false);},
+    focus(){this.focused++;},close(){this.open=false;}};
+}
+async function withDocument(action) {
+  const prior=globalThis.document;globalThis.document={createElement:tag=>node(tag)};
+  try{await action();}finally{if(prior===undefined)delete globalThis.document;else globalThis.document=prior;}
+}
+function fixture(original=false) {
+  const value=Object.create(LibraryPanel.prototype),library=node(),purge=node(),nodes=new Map(),events=[];
+  const control=key=>{if(!nodes.has(key))nodes.set(key,node());return nodes.get(key);};library.querySelector=purge.querySelector=control;
+  const item={id:'target',name:'<Recovery target>',revision:'3',category_id:'category',is_original:original,trashed:true,hidden:original,purged:false,replacement_id:original?'replacement':null,message:{synthetic:true}},row=node('button');row.dataset.item=item.id;library.append(row);
+  Object.assign(value,{library,purge,selected:{id:'previous',is_original:!original},pageEntries:[item],pageScope:{generation:'9',category_id:null},categoryPage:{generation:'9'},view:'deleted',deletedSelection:new Set(['previous']),epoch:1,librarySession:2,undo:[],workspace:{isConnected:true},
+    client:{catalog:true,unresolved:false,get:async(id,op)=>{events.push({id,op});return {...item,name:item.name+' (restored 1)'};},page:async(op,args)=>{events.push({op,args});return {generation:'9'};}}});
+  value.run=async(_dialog,operation)=>operation(()=>{});value.show=dialog=>{assert.equal(dialog,purge);events.push('review');};value.board=value.closeInlineSaved=value.drawGraphicColors=()=>{};
+  value.mutation=async(command,args)=>{events.push({command,args});return {references:[{id:item.id,revision:'4'}]};};value.categories=value.items=async()=>{};
+  return {value,row,item,library,purge,events,nodes};
+}
+
+test('Deleted rows use shared WPF type/restore labels and sibling permanent-delete then restore controls',()=>withDocument(async()=>{
+  assert.equal(UI_LABELS.RestoreMessage,'restore');assert.equal(UI_LABELS.PermanentlyDeleteItem,'Permanently delete item');
+  for(const original of [false,true]){
+    const {value,row,item}=fixture(original),wrapper=value.deletedBoardRow(item,row),type=row.children[1],actions=wrapper.children[1];
+    assert.equal(wrapper.dataset.deletedRow,item.id);assert.equal(type.textContent,'Type '+(original?'Graphics':'Saved'));assert.equal(row.attributes['aria-describedby'],type.id);assert.equal(row.children[0].textContent,item.name);assert.equal(row.children[0].innerHTML,undefined);
+    assert.deepEqual(actions.children.map(control=>control.dataset.deletedAction),['purge','restore']);assert.equal(actions.children[1].textContent,'restore');assert.equal(actions.children[0].attributes['aria-label'],'Permanently delete item — '+item.name);assert.ok(row.children.every(child=>child.tag!=='button'));
+    const calls=[];value.activateDeletedRow=(source,command)=>calls.push([source,command]);let stopped=0;for(const control of actions.children){control.onclick({stopPropagation(){stopped++;}});control.ondblclick({stopPropagation(){stopped++;}});}assert.deepEqual(calls,[[row,'purge'],[row,'restore']]);assert.equal(stopped,4);
+  }
+}));
+
+test('Restoring an unselected user row targets that row even if a different original was selected',async()=>{
+  const {value,row,events,nodes}=fixture();await value.activateDeletedRow(row,'restore');
+  assert.deepEqual(events.slice(0,3),[{id:'target',op:'get'},{op:'page_items',args:{category_id:null,trashed:true,limit:1}},{command:'restore',args:{identity:'target',revision:'3'}}]);assert.equal(events.includes('review'),false);assert.match(nodes.get('[data-status]').textContent,/restored 1/);assert.equal(value.selected,null);assert.equal(value.deletedActionCapture,null);
+});
+
+test('Original restoration and both purge types require exact named Cancel-focused review before mutation',()=>withDocument(async()=>{
+  for(const [original,command] of [[true,'restore'],[true,'purge'],[false,'purge']]){
+    const {value,row,item,events,nodes}=fixture(original);await value.activateDeletedRow(row,command);
+    assert.equal(events.some(event=>event.command),false);assert.equal(nodes.get('[data-close]').focused,1);assert.match(nodes.get('[data-recovery-items]').children[0].textContent,/<Recovery target>/);assert.equal(value.purgeTarget.id,'target');
+    if(command==='restore')assert.match(nodes.get('p').textContent,/active saved replacement.*Deleted/);else assert.match(nodes.get('p').textContent,original?/installed package.*not erased/:/cannot be recovered/);
+    value.pageScope.generation='10';await value.confirmItemAction();const mutation=events.find(event=>event.command);assert.deepEqual(mutation,{command:original?command+'_original':command,args:{identity:item.id,revision:item.revision,...(original?{generation:'9'}:{})}});assert.equal(value.purge.open,false);
+  }
+}));
+
+test('Busy uncertain multiple wrong-view and detached Deleted rows cannot start actions',async()=>{
+  for(const mode of ['busy','uncertain','multiple','view','detached','unknown']){
+    const {value,row,events}=fixture();if(mode==='busy')value.working=true;if(mode==='uncertain')value.client.unresolved=true;if(mode==='multiple')value.deletedSelection.add('target');if(mode==='view')value.view='saved';if(mode==='detached')row.isConnected=false;if(mode==='unknown')value.pageEntries=[];
+    for(const command of ['restore','purge'])await value.activateDeletedRow(row,command);assert.deepEqual(events,[]);
+  }
+});
+
+test('Changed type lifecycle revision category generation session or purge state cannot acquire review or mutate',()=>withDocument(async()=>{
+  for(const mode of ['type','active','revision','category','generation','session','purged']){
+    const {value,row,item,events}=fixture(true);value.client.get=async()=>{if(mode==='session')value.librarySession++;return {...item,...({type:{is_original:false},active:{hidden:false},revision:{revision:'4'},category:{category_id:'other'},purged:{purged:true}}[mode]||{})};};if(mode==='generation')value.client.page=async()=>({generation:'10'});
+    await assert.rejects(value.activateDeletedRow(row,'purge'),{code:mode==='session'?'library_session_changed':mode==='generation'?'stale_generation':'stale_revision'});assert.equal(events.includes('review'),false);assert.equal(events.some(event=>event.command),false);
+  }
+}));
+
+test('Permanent deletion refresh failure reports committed state and removes only its undo reference without payload reads',async()=>{
+  const {value,nodes}=fixture();value.undo=[{id:'target'},{id:'keep'}];value.client.get=()=>assert.fail('No purged payload read');value.categories=async()=>{throw {code:'library_unavailable'};};
+  await value.finishDeletedAction({id:'target',name:'Target',command:'purge',is_original:false},{references:[]},()=>{});assert.deepEqual(value.undo,[{id:'keep'}]);assert.match(nodes.get('[data-status]').textContent,/Permanently deleted: Target/);assert.match(nodes.get('[data-error]').textContent,/committed.*do not repeat/);
+});
+
+test('Lost single-action reply uses its retained capture for refresh-only reconciliation, never a new mutation',async()=>{
+  const {value,events}=fixture(true);value.deletedActionCapture={id:'target',name:'Target',is_original:true,command:'restore_original'};value.client.pending={descriptor:{command:'restore_original',arguments:{identity:'target'}}};value.recordResult=()=>{};
+  await value.confirmRecovered(value.library,{references:[]},()=>{});assert.equal(events.some(event=>event.command),false);assert.equal(value.deletedActionCapture,null);assert.equal(value.purge.open,false);
+});
+
+test('Deleted groups hide for multiple selection and disable all actions while busy or uncertain',()=>withDocument(async()=>{
+  const {value,row,item,library}=fixture(),wrapper=value.deletedBoardRow(item,row);library.replaceChildren(wrapper);const actions=wrapper.children[1];
+  value.syncDeletedRowActions();assert.equal(actions.hidden,false);assert.ok(actions.children.every(control=>!control.disabled));value.working=true;value.syncDeletedRowActions();assert.ok(actions.children.every(control=>control.disabled));value.working=false;value.client.unresolved=true;value.syncDeletedRowActions();assert.ok(actions.children.every(control=>control.disabled));value.client.unresolved=false;value.deletedSelection.add('target');value.syncDeletedRowActions();assert.equal(actions.hidden,true);value.deletedSelection.clear();value.syncDeletedRowActions();assert.equal(actions.hidden,false);
+}));

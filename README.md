@@ -15,7 +15,10 @@ Save/Library UI and cancellable virtual Current interpolation are implemented.
 Fresh installations now create a catalog-backed Library; existing user-only
 stores remain unchanged and usable, without automatic migration. The client/panel
 uses the admitted owner's explicit capability. Isolated installed checks remain
-required before a live pilot. Schedules/History remain separate work. Physical boards retain the existing-key setup flow and
+required before a live pilot. Publish History now has runtime capture and an admin
+browse/preview/undoable Playground transfer UI, with explicit first-use initialization;
+actual isolated HA/browser acceptance is still pending. Schedules remain separate
+work. Physical boards retain the existing-key setup flow and
 read-only connection verification. Listener-driven periodic/manual refresh and
 shutdown coordination are implemented for physical targets.
 Read-verified reauthentication and connection editing are implemented. A diagnostic

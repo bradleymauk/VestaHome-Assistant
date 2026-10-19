@@ -81,15 +81,25 @@ def seed(path, count, *, concentrated=False):
     return store, catalog, users
 
 
-def walk(store, expected, *, trashed=False, revisions=None):
+def walk(store, expected, *, trashed=False, revisions=None, users_only=False):
     """Assert every identity with only a page, cursor and streaming expectation."""
     expected = iter(expected)
     count, cursor, last_cursor = 0, None, None
     while True:
-        page = store.page_items(trashed=trashed, limit=64, cursor=cursor)
+        page = store.page_items(
+            trashed=trashed,
+            limit=64,
+            cursor=cursor,
+            users_only=users_only,
+            include_details=users_only and not trashed,
+        )
         if not 1 <= len(page.entries) <= 64:
             raise AssertionError("Synthetic combined page bound failed")
         for entry in page.entries:
+            if users_only and entry.is_original:
+                raise AssertionError("Synthetic saved projection included an original")
+            if users_only and not trashed and (not entry.captured_utc or not entry.category_name):
+                raise AssertionError("Synthetic saved details missing")
             if entry.id != next(expected, None):
                 raise AssertionError("Synthetic combined identity walk failed")
             if revisions is not None and entry.revision != revisions[0 if entry.is_original else 1]:
@@ -132,6 +142,21 @@ def scale(path, count):
         or sum(entry.deleted_count for entry in page.entries) != deleted
     ):
         raise AssertionError("Synthetic combined counts failed")
+    _, user_first_page = measured(
+        lambda: store.page_items(users_only=True, include_details=True, limit=64), memory=True
+    )
+    user_page, user_counts = measured(
+        lambda: store.page_categories(users_only=True, limit=64, include_counts=True), memory=True
+    )
+    expected_users = (str(UUID(int=1000 + index)) for index in range(users, 0, -1) if index % 5)
+    (visible_users, _), user_walk = measured(lambda: walk(store, expected_users, users_only=True))
+    if (
+        visible_users != active - len(catalog.assets)
+        or user_page.counts.active != visible_users
+        or user_page.counts.deleted != deleted
+        or sum(entry.active_count for entry in user_page.entries) != visible_users
+    ):
+        raise AssertionError("Synthetic saved projection counts failed")
     original = catalog.assets[1].identity
     args = ("replace_original", store.review_original(original), LogicalMessage.blank())
     token = store.prepare(*args)
@@ -155,14 +180,23 @@ def scale(path, count):
         original
     ) != store.get_original(original):
         raise AssertionError("Synthetic catalog backup failed")
-    points = (first_page, continuation, deep_page, counts, replacement, overwrite)
+    points = (
+        first_page,
+        continuation,
+        deep_page,
+        counts,
+        user_first_page,
+        user_counts,
+        replacement,
+        overwrite,
+    )
     if startup_traced["python_peak_bytes"] > 16 * MIB or any(
         value["python_peak_bytes"] > 2 * MIB for value in points
     ):
         raise AssertionError("Synthetic catalog memory guard failed")
     if (
         any(value["seconds"] > 5 for value in points)
-        or max(active_walk["seconds"], deleted_walk["seconds"]) > 60
+        or max(active_walk["seconds"], deleted_walk["seconds"], user_walk["seconds"]) > 60
     ):
         raise AssertionError("Synthetic catalog time guard failed")
     return {
@@ -177,6 +211,9 @@ def scale(path, count):
         "category_counts": counts,
         "active_walk": active_walk,
         "deleted_walk": deleted_walk,
+        "user_first_page": user_first_page,
+        "user_counts": user_counts,
+        "user_walk": user_walk,
         "replacement": replacement,
         "overwrite": overwrite,
         "backup": backup,

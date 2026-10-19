@@ -5,9 +5,14 @@ import math
 from dataclasses import dataclass, replace
 from functools import partial
 
+from .domain.history import HistoryError, HistoryRecord
 from .domain.library import LibraryError
 from .domain.library_names import LibraryNameError
 from .domain.message import LogicalMessage
+from .domain.publication import PublishStatus
+from .history_backup import backup as backup_history
+from .history_installation import HistoryInstallation
+from .history_publication import publish_playground as publish_with_history
 from .library_catalog_repository import CatalogRepository
 from .library_database import LibraryStorageError
 from .library_installation import InstallationRepository
@@ -22,6 +27,7 @@ class _Outcome:
     value: object = None
     failure: str | None = None
     storage: bool = True
+    history: bool = False
 
 
 def _dispatch(repository, payload):
@@ -34,9 +40,33 @@ def _dispatch(repository, payload):
     return dispatch(repository, payload)
 
 
+def _publish_with_history(repository, history, record, current_revision, history_revision):
+    if isinstance(repository, InstallationRepository):
+        repository = repository.repository
+    if isinstance(history, HistoryInstallation):
+        history = history.repository
+    return publish_with_history(history, repository, record, current_revision, history_revision)
+
+
+def _backup_history(repository, history, destination, timeout):
+    if isinstance(repository, InstallationRepository):
+        repository = repository.repository
+    return backup_history(history, repository, destination, timeout=timeout)
+
+
+def _history_request(history, payload):
+    from .history_wire import dispatch
+
+    return dispatch(history, payload)
+
+
 def _freeze(value):
     """Take a bounded immutable admission snapshot without JSON or database work."""
     if value is None or type(value) is bool or isinstance(value, LogicalMessage):
+        return value
+    if type(value) in (HistoryRecord, PublishStatus):
+        # These exact domain types are immutable and already bounded/validated.
+        # No dictionary, browser payload or arbitrary enum gains admission.
         return value
     if type(value) is int and 0 <= value <= 2**63 - 1:
         return value
@@ -85,11 +115,17 @@ class LibraryService:
     this owner before ending the event loop/executor. No forced connection close.
     """
 
-    def __init__(self, repository, executor):
+    def __init__(self, repository, executor, *, history=None):
         self._repository, self._executor = repository, executor
+        self._history = history
         self._loop = None
         self._worker = None
         self._state = "new"
+
+    @property
+    def history_configured(self):
+        """Injection capability only; not proof of storage admission or readiness."""
+        return self._history is not None
 
     @property
     def catalog_supported(self):
@@ -131,6 +167,10 @@ class LibraryService:
     async def _perform(self, call):
         try:
             return _Outcome(await self._executor(call))
+        except HistoryError as error:
+            # History failures are separate from Library/delivery outcomes.
+            # The retained task still consumes every detached exception.
+            return _Outcome(failure=error.code, storage=False, history=True)
         except LibraryError as error:
             return _Outcome(failure=error.code, storage=False)
         except LibraryNameError:
@@ -143,6 +183,8 @@ class LibraryService:
     async def _wait(self, task):
         outcome = await asyncio.shield(task)
         if outcome.failure is not None:
+            if outcome.history:
+                raise HistoryError(outcome.failure)
             failure = LibraryStorageError if outcome.storage else LibraryError
             raise failure(outcome.failure)
         return outcome.value
@@ -229,6 +271,52 @@ class LibraryService:
     async def async_publish_playground(self, message, revision):
         """Commit one revision-checked virtual Current update, never a device send."""
         return await self._call(self._repository.publish_playground, message, revision)
+
+    def _history_owner(self):
+        if self._history is None:
+            raise HistoryError("history_not_configured")
+        return self._history
+
+    async def async_start_history(self):
+        """Admit an explicitly supplied existing store, never create or reset one."""
+        return await self._call(self._history_owner().validate_startup)
+
+    async def async_history_metadata(self):
+        """Read bounded summaries on the shared worker, without board payloads."""
+        return await self._call(self._history_owner().list_metadata)
+
+    async def async_history_request(self, payload):
+        """Bounded parse/read/explicit initialization on the retained SQL worker."""
+        self._admit()
+        if type(payload) is not str or not 1 <= len(payload) <= 8192:
+            raise HistoryError("invalid_history_request")
+        return await self._wait(
+            self._launch(partial(_history_request, self._history_owner(), payload))
+        )
+
+    async def async_history_get(self, identity, revision):
+        """Read one captured logical message at the displayed History revision."""
+        return await self._call(self._history_owner().get, identity, revision)
+
+    async def async_record_history(self, record, status, revision):
+        """Internal acknowledged-capture admission; never sends or retries a board."""
+        return await self._call(self._history_owner().append, record, status, revision)
+
+    async def async_publish_with_history(self, record, current_revision, history_revision):
+        """Retain one atomic virtual Current/History commit through cancellation."""
+        history = self._history_owner()
+        return await self._call(
+            partial(_publish_with_history, self._repository, history),
+            record,
+            current_revision,
+            history_revision,
+        )
+
+    async def async_backup_history(self, destination, *, timeout=30):
+        """Create an explicit private verified pair on the same retained worker."""
+        return await self._call(
+            partial(_backup_history, self._repository, self._history_owner()), destination, timeout
+        )
 
     async def async_close(self, *, timeout=5):
         """Close admission and drain; timeout/caller cancellation never stops SQL."""

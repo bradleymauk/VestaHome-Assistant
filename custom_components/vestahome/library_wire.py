@@ -19,8 +19,10 @@ MUTATIONS = {
     "overwrite": ({"identity", "revision", "message"}, set()),
     "rename": ({"identity", "revision", "name"}, set()),
     "move": ({"identity", "revision", "category_id"}, set()),
+    "edit": ({"identity", "revision", "name", "category_id"}, set()),
     "move_to_new_category": ({"identity", "revision", "name"}, set()),
     "delete": ({"identity", "revision"}, set()),
+    "delete_selected": ({"identities", "generation"}, set()),
     "restore": ({"identity", "revision"}, set()),
     "restore_selected": ({"identities", "generation"}, set()),
     "purge_selected": ({"identities", "generation"}, set()),
@@ -123,14 +125,16 @@ def _arguments(command, value, mutations):
     if type(command) is not str or command not in mutations:
         raise LibraryError("invalid_operation")
     fields(value, *mutations[command])
-    if command in ("restore_selected", "purge_selected") and (
+    if command in ("restore_selected", "purge_selected", "delete_selected") and (
         type(value["identities"]) is not list
         or not 1 <= len(value["identities"]) <= MAX_RECOVERY_SELECTION
     ):
         raise LibraryError(
-            "invalid_recovery_selection"
-            if command == "restore_selected"
-            else "invalid_deleted_selection"
+            {
+                "restore_selected": "invalid_recovery_selection",
+                "purge_selected": "invalid_deleted_selection",
+                "delete_selected": "invalid_saved_selection",
+            }[command]
         )
     result = {}
     for key, part in value.items():
@@ -193,6 +197,7 @@ def page(value):
                 "name": entry.name,
                 "revision": str(entry.revision),
                 "category_id": entry.category_id,
+                **summary_details(entry),
                 **(
                     {
                         "active_count": str(entry.active_count),
@@ -226,6 +231,15 @@ def page(value):
     }
 
 
+def summary_details(entry):
+    """Optional bounded Saved display metadata, never a board payload."""
+    return (
+        {"captured_utc": entry.captured_utc, "category_name": entry.category_name}
+        if entry.captured_utc is not None
+        else {}
+    )
+
+
 def dispatch(repository, payload):
     """Use only the explicit request allowlist; never arbitrary method dispatch."""
     _off_loop()
@@ -244,6 +258,7 @@ def dispatch(repository, payload):
             "arguments",
             "token",
             "include_counts",
+            "include_details",
         },
     )
     op = request["op"]
@@ -281,7 +296,11 @@ def dispatch(repository, payload):
             request,
             {"op"},
             {"limit", "cursor"}
-            | ({"category_id", "trashed"} if op == "page_items" else {"include_counts"}),
+            | (
+                {"category_id", "trashed", "include_details"}
+                if op == "page_items"
+                else {"include_counts"}
+            ),
         )
         values = {"limit": request.get("limit", 32), "cursor": cursor(request.get("cursor"))}
         if op == "page_items":
@@ -290,7 +309,10 @@ def dispatch(repository, payload):
                 _identity(category_id)
             result = page(
                 repository.page_items(
-                    **values, category_id=category_id, trashed=request.get("trashed", False)
+                    **values,
+                    category_id=category_id,
+                    trashed=request.get("trashed", False),
+                    include_details=request.get("include_details", False),
                 )
             )
         else:

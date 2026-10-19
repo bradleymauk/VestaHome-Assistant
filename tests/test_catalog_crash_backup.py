@@ -49,6 +49,73 @@ class CatalogCrashBackupTests(CatalogMutationFixture, unittest.TestCase):
     def execute(self, store, command, *args, **kwargs):
         return store.execute(store.prepare(command, *args, **kwargs), command, *args, **kwargs)
 
+    def test_atomic_saved_edit_exit_preserves_name_category_link_or_complete_receipt(self):
+        from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+
+        for phase in ("overlay", "archive", "before", "after"):
+            with self.subTest(phase=phase):
+                path = self.fresh()
+                store = self.store(path)
+                result = self.execute(
+                    store, "replace_original", store.review_original(CANDLE), board("Red")
+                )
+                identity, revision = result.references[0]
+                original = store.get(identity)
+                args = (identity, revision, "Personal candle", SAVED_CATEGORY_ID)
+                token = store.prepare("edit", *args)
+                self.run_child(path, phase, token=asdict(token), command="edit", args=args)
+                reopened = self.store(path)
+                committed = reopened.reconcile(token)
+                self.assertEqual(committed is not None, phase == "after")
+                item = reopened.get(identity)
+                self.assertEqual(
+                    item.name, "Personal candle" if phase == "after" else original.name
+                )
+                self.assertEqual(
+                    item.category_id,
+                    SAVED_CATEGORY_ID if phase == "after" else original.category_id,
+                )
+                self.assertEqual(reopened.get_original(CANDLE)[1].hidden, phase != "after")
+                final = reopened.execute(token, "edit", *args)
+                self.assertEqual(final.references, ((identity, revision + 1),))
+                self.assertEqual(final.generation, result.generation + 1)
+                self.assertEqual(reopened.get(identity).message, original.message)
+
+    def test_saved_batch_exit_keeps_all_active_or_all_deleted_with_one_receipt(self):
+        from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+
+        for phase in ("archive", "overlay", "before", "after"):
+            with self.subTest(phase=phase):
+                path = self.fresh()
+                store = self.store(path)
+                first = self.execute(
+                    store, "create", "Personal", SAVED_CATEGORY_ID, board("Blue")
+                ).references[0][0]
+                linked = self.execute(
+                    store, "replace_original", store.review_original(CANDLE), board("Red")
+                )
+                second = linked.references[0][0]
+                original = store.get_original(CANDLE)[1]
+                args = ([first, second], linked.generation)
+                token = store.prepare("delete_selected", *args)
+                self.run_child(
+                    path, phase, token=asdict(token), command="delete_selected", args=args
+                )
+                reopened = self.store(path)
+                committed = reopened.reconcile(token)
+                self.assertEqual(committed is not None, phase == "after")
+                self.assertEqual(
+                    [reopened.get(identity).trashed for identity in (first, second)],
+                    [phase == "after"] * 2,
+                )
+                result = reopened.execute(token, "delete_selected", *args)
+                self.assertEqual(result.affected, 2)
+                self.assertEqual(result.generation, linked.generation + 1)
+                state = reopened.get_original(CANDLE)[1]
+                self.assertEqual(state.revision, original.revision + 1)
+                self.assertTrue(state.hidden)
+                self.assertEqual(state.replacement_id, second)
+
     def run_child(self, path, phase, **request):
         environment = {
             key: os.environ[key] for key in ("SystemRoot", "WINDIR") if key in os.environ

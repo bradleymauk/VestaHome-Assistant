@@ -1,8 +1,9 @@
-import { Draft, ROWS, COLUMNS, CELL_COUNT, boardText, writeCopy, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionLimit, transitionOptions, previewTimeline, previewPlayback, PreviewPlayer, CurrentVisual, PREVIEW_GROUP_MS } from './editor.js';
+import { Draft, EDIT_TEXT, ROWS, COLUMNS, CELL_COUNT, boardText, writeCopy, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionLimit, transitionOptions, previewTimeline, previewPlayback, PreviewPlayer, CurrentVisual, PREVIEW_GROUP_MS } from './editor.js';
 import { BoardSession } from './session.js';
 import { styles } from './styles.js';
 import { UI_LABELS } from './shared-labels.js';
 import { LibraryPanel } from './library-panel.js';
+import { HistoryPanel } from './history-panel.js';
 
 const COLORS = new Set(COLOR_VALUES.filter(value=>value!=='Blank'));
 const STATUS = { idle:'', sending:'Sending…', acknowledged:'Acknowledged · not proof of delivery', delivery_uncertain:'Delivery uncertain · refresh before deciding to send again', failed:'Send failed', cancelled_before_dispatch:'Cancelled before dispatch' };
@@ -35,13 +36,13 @@ class VestaHomeView extends HTMLElement {
   }
   set hass(value) {
     const changed = this._hass?.connection !== value.connection;
-    if (changed) { this.stopCurrentMotion();this.libraryPanel?.disconnect();this.stopPreview?.();this.loadGeneration++; this.loading=false; this.session.disconnect(); this.capabilities=null; }
+    if (changed) { this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.stopPreview?.();this.loadGeneration++; this.loading=false; this.session.disconnect(); this.capabilities=null; }
     this._hass = value;
     if (this.isConnected && (changed || !this.capabilities)) this.load();
   }
   get hass() { return this._hass; }
   connectedCallback() { this.startCurrentMotion();if (this._hass) this.load(); }
-  disconnectedCallback() { this.stopCurrentMotion();this.libraryPanel?.disconnect();this.loadGeneration++; this.copyGeneration=(this.copyGeneration||0)+1; this.copyDialog?.close(); if(this.copyText) this.copyText.value=''; this.loading = false; this.session.disconnect(); }
+  disconnectedCallback() { this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.loadGeneration++; this.copyGeneration=(this.copyGeneration||0)+1; this.copyDialog?.close(); if(this.copyText) this.copyText.value=''; this.loading = false; this.session.disconnect(); }
   async load() {
     if (!this._hass || !this.isConnected || this.loading) return;
     this.loading = true;
@@ -109,7 +110,8 @@ class VestaHomeView extends HTMLElement {
     if(heading){setText(heading,virtual?'Playground board':'Current board');setText(heading.nextElementSibling,virtual?'Virtual · last locally published · read-only':'Last observed · read-only');}
     setText(this.health,!this.session.ready ? 'Unavailable · last known content may be stale' : state.stale ? 'Last read failed · stale' : virtual ? `Virtual Playground · ${state.last_observed_at ? 'Last local publication: '+new Date(state.last_observed_at).toLocaleString() : 'No local publication yet'}` : `Last read: ${state.last_observed_at ? new Date(state.last_observed_at).toLocaleString() : 'unknown'}`);
     const outcome = state && (virtual ? ({sending:'Publishing to Playground…',acknowledged:'Published locally to Playground · no hardware contacted',failed:'Playground publication failed · refresh before retrying'}[state.publish_status]||'') : (READBACK[state.readback_status] || STATUS[state.publish_status]));
-    setText(this.notice,(!this.session.ready ? this.session.notice : outcome || this.session.notice) || '');
+    const historyWarning=state?.history_status==='failed'?' History was not saved. Open History to review storage; do not republish solely to repair History.':'';
+    setText(this.notice,((!this.session.ready ? this.session.notice : outcome || this.session.notice) || '')+historyWarning);
     this.setDisabled(this.refresh,this.session.busy || !this.session.hass);
     this.setDisabled(this.copyCurrent,!state);
     if (this.compose) this.compose.href = `/vestahome?entry_id=${encodeURIComponent(this.entryId || '')}`;
@@ -153,7 +155,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     super.disconnectedCallback();
   }
   build() {
-    if (this.current) { this.updatePicker();this.libraryPanel?.connect(this._hass);return; }
+    if (this.current) { this.updatePicker();this.libraryPanel?.connect(this._hass);this.historyPanel?.connect(this._hass);return; }
     this.setAttribute('workspace','');
     this.shadowRoot.innerHTML = `<style>${styles}</style>
       <header><button aria-label="Open Home Assistant sidebar" data-menu><ha-icon icon="mdi:menu"></ha-icon></button><h1>VestaHome Assistant</h1></header>
@@ -190,7 +192,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.input = this.shadowRoot.querySelector('[data-input]');
     this.preview = this.shadowRoot.querySelector('[data-draft]');
     this.error = this.shadowRoot.querySelector('[data-error]');
-    this.shadowRoot.querySelector('[data-clear]').onclick=()=>this.edit(()=>this.draft.load({version:1,rows:ROWS,columns:COLUMNS,bits:Array.from({length:ROWS},()=>Array(COLUMNS).fill('Blank'))},this.values));
+    this.shadowRoot.querySelector('[data-clear]').onclick=()=>this.clearDraft();
     this.position = this.shadowRoot.querySelector('#position');
     this.input.onpointerdown = event => {
       if(event.button!==0) return;
@@ -200,17 +202,20 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.input.onpointermove = event => {if(this.dragPointer===event.pointerId){if(event.buttons&1)this.edit(()=>this.draft.select(this.cellAt(event),true));else this.dragPointer=null;}};
     const endDrag=()=>{this.dragPointer=null;};this.input.onpointerup=endDrag;this.input.onpointercancel=endDrag;this.input.onlostpointercapture=endDrag;
     this.input.oncontextmenu = event => { event.preventDefault(); if(event.clientX||event.clientY) {const index=this.cellAt(event);if(!this.draft.indices().includes(index))this.edit(()=>this.draft.select(index));} this.openColors(event); };
-    this.input.oncopy = event => {
-      if(!event.clipboardData) { event.preventDefault(); this.copySelection(); return; }
-      event.preventDefault();
-      event.clipboardData.setData('text/plain',this.draft.copy(this.capabilities.display));
-      this.copyNotice.textContent='Selection copied with logical colors.';
-    };
+    this.input.oncopy = event => this.copyClipboardEvent(event);
+    this.input.oncut = event => this.copyClipboardEvent(event,true);
     this.buildColorPicker();
     this.input.addEventListener('compositionstart', () => { this.composing=true; });
     this.input.addEventListener('compositionend', () => { this.composing=false; this.flushInput(); });
     this.input.oninput = event => { if (!this.composing && !event.isComposing) this.flushInput(); };
-    this.input.onpaste = event => { event.preventDefault(); this.edit(()=>this.draft.paste(event.clipboardData.getData('text/plain'),this.values)); this.input.value=''; };
+    this.input.onpaste = event => {
+      event.preventDefault();
+      this.edit(()=>{
+        if(!event.clipboardData)throw new Error(EDIT_TEXT.clipboardUnavailable);
+        const pasted=this.draft.paste(event.clipboardData.getData('text/plain'),this.values);
+        this.copyNotice.textContent=pasted.text?EDIT_TEXT.textPasted:pasted.count===1?EDIT_TEXT.pasted(pasted.value):EDIT_TEXT.pastedRange(pasted.count);
+      });this.input.value='';
+    };
     this.input.onbeforeinput = event => {
       if (event.isComposing || this.composing) return;
       if (['deleteContentBackward','deleteContentForward'].includes(event.inputType)) { event.preventDefault(); this.edit(()=>this.draft.erase(event.inputType==='deleteContentBackward')); }
@@ -224,7 +229,7 @@ class VestaHomeWorkspace extends VestaHomeView {
       if (this.session.state.publish_status==='delivery_uncertain' && !window.confirm('Previous delivery is uncertain. Send this draft as a new attempt?')) return;
       try {const options=this.readTransition();this.stopPreview();this.error.textContent='';this.session.send(this.draft,options.strategy,options);} catch(error) {this.error.textContent=error.message;}
     };
-    if(this.libraryMode!=='review'){this.libraryPanel=new LibraryPanel(this,this.capabilities,renderBoard);this.libraryPanel.connect(this._hass);}
+    if(this.libraryMode!=='review'){this.libraryPanel=new LibraryPanel(this,this.capabilities,renderBoard);this.libraryPanel.connect(this._hass);this.historyPanel=new HistoryPanel(this,this.capabilities,renderBoard);this.historyPanel.connect(this._hass);}
     this.update();
   }
   updatePicker() {
@@ -313,6 +318,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.colorDialog.append(choices);
     const close=document.createElement('button'); close.textContent='Cancel'; close.onclick=()=>this.colorDialog.close(); this.colorDialog.append(close);
     this.colorDialog.onclose=()=>{if(this.isConnected) this.input.focus();};
+    this.colorDialog.onclick=event=>{if(event.target===this.colorDialog){const bounds=this.colorDialog.getBoundingClientRect();if(event.clientX<bounds.left||event.clientX>bounds.right||event.clientY<bounds.top||event.clientY>bounds.bottom)this.colorDialog.close();}};
     this.shadowRoot.append(this.colorDialog);
   }
   openColors(event) {
@@ -323,7 +329,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.colorDialog.style.left=Math.max(12,Math.min(event?.clientX||bit.left,innerWidth-rect.width-12))+'px';
     this.colorDialog.style.top=Math.max(12,Math.min(event?.clientY||bit.bottom,innerHeight-rect.height-12))+'px';
     const value=this.draft.cells[this.draft.caret];
-    const index=Math.max(0,COLOR_VALUES.indexOf(value));
+    const index=event?Math.max(0,COLOR_VALUES.indexOf(value)):0;
     this.colorDialog.querySelectorAll('.color-choices button')[index].focus();
   }
   navigateChoices(event,container,columns=1) {
@@ -332,6 +338,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     const offsets={ArrowLeft:-1,ArrowRight:1,ArrowUp:-columns,ArrowDown:columns};
     let next;
     if(event.key in offsets) next=(index+offsets[event.key]+buttons.length)%buttons.length;
+    else if(event.key==='Tab'&&container.className==='color-choices') next=(index+(event.shiftKey?-1:1)+buttons.length)%buttons.length;
     else if(event.key==='Home') next=0;
     else if(event.key==='End') next=buttons.length-1;
     else return;
@@ -371,23 +378,44 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.transitionPicker.append(summary,list);original.replaceWith(column,this.strategy);
     this.shadowRoot.addEventListener('pointerdown',event=>{if(!this.transitionPicker.contains(event.target))this.transitionPicker.open=false;});
   }
-  flushInput() { const value=this.input.value; this.input.value=''; if(value) this.edit(()=>this.draft.write(value)); }
+  flushInput() { const value=this.input.value; this.input.value=''; if(value) this.edit(()=>this.draft.type(value)); }
+  clearDraft() {
+    this.edit(()=>this.draft.clear());
+    this.copyNotice.textContent=EDIT_TEXT.cleared;
+    this.input.focus();
+  }
+  copyClipboardEvent(event,cut=false) {
+    event.preventDefault();this.copyNotice.textContent='';
+    if(!event.clipboardData){
+      if(cut)this.error.textContent=EDIT_TEXT.clipboardUnavailable;else this.copySelection();
+      return;
+    }
+    try {
+      const count=this.draft.indices().length,value=this.draft.cells[this.draft.caret];
+      event.clipboardData.setData('text/plain',this.draft.copy(this.capabilities.display));
+      if(cut)this.edit(()=>this.draft.fill('Blank'));else this.error.textContent='';
+      this.copyNotice.textContent=count===1?(cut?EDIT_TEXT.cut(value):EDIT_TEXT.copied(value)):(cut?EDIT_TEXT.cutRange(count):EDIT_TEXT.copiedRange(count));
+    } catch {this.error.textContent=EDIT_TEXT.clipboardUnavailable;}
+  }
   edit(operation) {
     this.stopPreview();
+    if(this.copyNotice)this.copyNotice.textContent='';
     try { operation(); this.error.textContent=''; } catch(error) { this.error.textContent=error.message; }
     this.update();
   }
   key(event) {
     if (event.isComposing || this.composing) return;
+    if(['Backspace','Delete'].includes(event.key)&&(event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)){event.preventDefault();return;}
+    if(event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&/^[roygbvwk]$/i.test(event.key)) {event.preventDefault();this.edit(()=>this.draft.type(event.key,{shift:true}));return;}
     if(event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')) { event.preventDefault(); this.openColors(); return; }
     const movement = {ArrowLeft:-1,ArrowRight:1,ArrowUp:-COLUMNS,ArrowDown:COLUMNS};
     if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='a') {event.preventDefault();this.edit(()=>{this.draft.select(0);this.draft.select(CELL_COUNT-1,true);});}
     else if (event.key==='Escape') {event.preventDefault();this.edit(()=>this.draft.select(Math.min(this.draft.caret,CELL_COUNT-1)));}
     else if (event.key==='Home'||event.key==='End') { event.preventDefault(); this.edit(()=>this.draft.select(event.key==='Home'?0:CELL_COUNT-1,event.shiftKey)); }
     else if (event.key in movement) { event.preventDefault(); this.edit(()=>this.draft.move(movement[event.key],event.shiftKey)); }
-    else if (event.key==='Backspace'||event.key==='Delete') { event.preventDefault(); this.edit(()=>this.draft.erase(event.key==='Backspace')); }
+    else if ((event.key==='Backspace'||event.key==='Delete')&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.shiftKey) { event.preventDefault(); this.edit(()=>this.draft.erase(event.key==='Backspace')); }
     else if (event.key==='Enter') { event.preventDefault(); this.edit(()=>this.draft.nextRow()); }
-    else if ((event.ctrlKey||event.metaKey)&&['z','y'].includes(event.key.toLowerCase())) { event.preventDefault(); this.edit(()=>this.draft.history(event.shiftKey||event.key.toLowerCase()==='y')); }
+    else if ((event.ctrlKey||event.metaKey)&&['z','y'].includes(event.key.toLowerCase())) { event.preventDefault(); const redo=event.shiftKey||event.key.toLowerCase()==='y',available=(redo?this.draft.redoStack:this.draft.undoStack).length;this.edit(()=>this.draft.history(redo));if(available)this.copyNotice.textContent=redo?EDIT_TEXT.redo:EDIT_TEXT.undo; }
   }
   update() {
     super.update();

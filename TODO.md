@@ -5,6 +5,13 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Owner scope and priority
 
+- HA-001 upstream WebSocket heartbeat follow-up: owner explicitly backlogged
+  remediation on 2026-10-18. Do not start an upstream patch/submission, dependency
+  override or HA workaround. Retain the defect characterization and narrow test
+  cleanup; this deferral does not resolve the deployment gate or authorize a live
+  pilot exception. Revisit a compatible upstream fix and the documented strict
+  verification when owner resumes this item.
+
 - Owner deferred CI until November 2026 on 2026-10-18 because the account hold
   cannot be resolved earlier. Continue offline; do not dispatch/rerun hosted jobs
   or trigger them through pushes. Keep installed-browser evidence explicitly
@@ -12,6 +19,9 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 - HA AI is deferred until WPF AI is finished. Do not begin HA AI implementation
   or treat it as a prerequisite for the desktop catalog/Library pilot.
+- Owner deferred HA Advanced Workbench on 2026-10-18. Do not add separate Text,
+  VBML, template-source/data or logical-JSON editors; direct board typing remains
+  the approved composition interface. Existing backend compilers stay intact.
 - Replicate the current WPF desktop UX as closely as possible, including layout,
   gestures, selection/focus, labels and case. Keep required HA/browser-specific
   differences explicit; functional equivalence alone is not the visual target.
@@ -21,6 +31,568 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
   accessibility checks remain applicable.
 
 ## Current checkpoint
+
+HA-003 / SPEC-006 local commit checkpoint (2026-10-18): owner explicitly requested
+Commit all, covering both repositories but no push/CI. WPF 1671875 contains the
+reviewed editing changes, 25-entry undo, next-row Enter and shared editing
+contract/vectors with passing 150-test Release/Debug evidence. HA now admits that
+exact committed baseline via contracts.lock.json and the existing hash-verified
+offline importer. Frontend editing tests consume the authenticated shared vector;
+the temporary candidate copy is removed. All prior pending Library interactions,
+History persistence/coordinator/UI, editing parity, tests and owning docs are
+included in the HA commit scope. Baseline review found only one other blob change:
+AppText.Playground.cs changes initial sample VESTABOARD to VESTAHOME; that exact
+committed rename was reviewed before updating its hash. The generated allowlisted
+labels and all other previous contract bytes are unchanged. Fresh pinned offline
+validation passes all 473 foundation tests and 214 frontend tests with zero
+failures/skips, plus lint/format/text/contract checks; staged diff checks pass.
+Generated artifacts, static backups, screenshots, private files and local tooling
+remain ignored. No hosted CI, integration installation/restart, HA API/key or
+board access. Isolated Linux HA/auth/browser acceptance remains pending and the
+owner-deferred upstream heartbeat deployment gate is not waived.
+
+HA-003 visible static editor acceptance (2026-10-18): owner said Go after the
+approved 25-edit parity implementation/preview refresh. Exercised the hosted
+disconnected demo through real in-app browser controls at 1280 x 900: direct
+typing, current-first Backspace, advancing Delete, Shift colors, one-bit Copy/
+range Paste, range Cut/Undo, 25 of 30 edits undone (26th is a no-op), no-op Delete
+preserving all 25 redo entries, next-row/last-row Enter, final-cell exhaustion,
+palette application at the final bit, right-click current-color focus, keyboard
+Red start/Tab movement, Escape/outside dismissal and formatted JSON/overflow
+wording. Current remained synthetic WELCOME HOME; zero simulated sends.
+This UI pass found Clear leaving focus on its button; fixed production handler
+to restore editor focus and replace its status, with immediate Clear/Undo regression.
+Also cleared stale copied/pasted success on subsequent edits/errors; overflow
+retest now shows only its matching error. All 214 offline frontend tests pass,
+zero failures/skips; pinned foundation passes 473 tests plus lint/format/contracts,
+and final source text/diff/browser-test lint/format checks pass. No browser console
+errors/warnings captured in this session. Screenshot evidence is retained in the
+sibling WPF checkout's ignored artifacts/ha-editor-review/clear-undo-review.jpg.
+After the owner-approved static refresh, worktree-572bb231d533 is hosted. Ten
+files changed; all thirteen static files byte-match over Samba and served HTTP.
+Previous files are backed up locally beneath artifacts/private-preview/
+worktree-572bb231d533-20261019T005256Z/backup with STATIC_REVIEW.json beside it.
+No integration/database/configuration changes, restart, HA API, key, board,
+commit/push, CI, OS install or new dependencies. The browser skill drove visible
+gesture/focus verification instead of treating source/unit evidence as UI proof.
+This is not Firefox/native-IME/screen-reader evidence, the isolated Linux HA/auth/
+browser suite, or permanent Library/History acceptance. Those gates remain open.
+Next HA-003: isolated Linux installed-interface execution when available, followed
+by separately authorized board-free installed storage acceptance after HA-001 gate
+review. Committed provenance/import of new editing vectors still needs explicit
+commit authorization; CI and upstream remediation remain owner-deferred.
+
+HA-003 / SPEC-006 editing parity implementation (2026-10-18): owner approved
+25-entry board-edit undo/redo in both apps, WPF next-row Enter with quiet last-row
+stop, Ctrl+Shift+Z Redo, logical-name-only clipboard data, selection-preserving
+no-op-aware Clear and matching palette focus/dismissal. HA now blanks current
+before Backspace movement, advances single Delete, retains range fills, ignores
+modified deletion, supports Shift colors and keeps the final cell usable while
+quietly consuming exhausted typing. Unsupported direct typing is quiet; external
+text paste keeps atomic rejection and its accepted browser extensions. Clipboard
+JSON admits formatting/order/property case but rejects duplicate aliases, unknown
+fields and numeric names. Cut is undoable only after clipboard write; failures
+retain content/selection/history and never show copied success. Equivalent editor
+errors/statuses are centralized. Twenty-five board edits are independent from
+the existing five Library-deletion undos and durable Publish History.
+Seven new Draft/shared-candidate and three production event-routing tests pass:
+212 frontend tests, no failures/skips. Full pinned foundation: 473 tests pass,
+zero failures/skips, lint/format/text/contracts pass. Updated conflicting browser
+expectations and added an actual-DOM color/Cut/final-cell/25-undo case, authored
+but not executed: read-only WSL inspection confirms no Linux installation and
+hosted CI remains deferred. No new environment/dependencies/OS installed.
+Shared WPF-owned editing vectors have a test-only normalized candidate mirror;
+committed-source/pinned import remains pending explicit commit authorization.
+Owner subsequently approved the static refresh: worktree-dbc2139a0ddb is now
+hosted. Ten files changed; all thirteen were byte-verified on the share and served
+HTTP URLs. Prior static files are retained under artifacts/private-preview/
+worktree-dbc2139a0ddb-20261019T004455Z/backup with STATIC_REVIEW.json beside it.
+No integration/database/configuration change, restart, HA API/key/board/native
+clipboard, commit/push or CI. The demo remains disconnected and memory-only.
+Steps 1-2 are implemented; WPF Release analyzer build and all 150 focused tests
+pass with zero build warnings/errors or failed/skipped tests; the same Debug
+analyzer build and 150 tests also pass. Full Strict/coverage is not claimed.
+Step 3 test
+updates are ready but Linux HA/auth/browser execution remains an explicit gap.
+Next HA-003: owner desktop acceptance of the updated static editor; isolated Linux
+execution when available, without using the owner's HA to bypass that gate.
+
+HA-003 static preview updated and broader editing diagnosis (2026-10-18): owner
+authorized the hosted preview update. Working-tree static source identity
+worktree-25ab214c36d6 is deployed; twelve files changed and all thirteen static
+files were byte-verified through both Samba and the served HTTP URLs. Prior files
+are retained locally beneath artifacts/private-preview/
+worktree-25ab214c36d6-20261019T001947Z/backup with STATIC_REVIEW.json beside it.
+This identity is not a Git commit. No integration/database/configuration change,
+restart, key, board, commit/push or CI. The demo remains synthetic/in-memory;
+installed History is not enabled in this static composition root.
+All 202 isolated frontend tests pass with zero failures/skips. Nine synthetic
+reproductions and WPF source/existing-test comparison found additional mismatches:
+Backspace clears the wrong relative cell, Delete does not advance, Shift-color
+shortcuts are absent, final-cell typing leaves an unusable palette sentinel,
+and no-op erase/write can destroy redo. Enter, Cut, undo depth/shortcut routing,
+JSON admission, errors/statuses, Clear and palette dismissal/focus also differ.
+Full dated evidence: docs/reviews/2026-10-18-playground-editing-parity.md.
+Diagnosis only for these new findings; no runtime fix or native/browser acceptance
+is claimed. Existing arrow/single-bit paste fixes are included in the hosted demo.
+
+Prioritized plan at the audit checkpoint (superseded by implementation above):
+1. HA-003: fix destructive editing/redo and end-of-board issues, then Shift-color
+   shortcuts; add WPF-derived regressions and a narrow shared editing contract.
+   Offline work, no HA/key/board or new owner interaction needed to implement
+   once requested. Preserve capability-dependent Heart handling.
+2. HA-003 / SPEC-006: complete Enter, Cut, five-edit undo, clipboard/name admission,
+   centralized equivalent errors/statuses and Clear/palette parity. Keep accepted
+   external-text paste and explicitly classify browser-only shortcuts rather than
+   silently removing them. Do not standardize WPF numeric enum parsing by accident.
+3. HA-003: update existing conflicting browser expectations; run isolated actual
+   HA/auth/desktop clipboard/focus/IME and Library/History browser acceptance on
+   the compatible Linux environment when available. No owner's HA or board.
+   Hosted CI remains owner-deferred until explicitly resumed; no new browser
+   infrastructure or dependency work is implicitly authorized.
+4. HA-001: retain upstream heartbeat deployment gate; remediation is owner-backlogged.
+   Resume only on owner instruction, then verify a compatible upstream baseline.
+5. HA-003: review exact committed package/hash, target version, HA backup/rollback
+   and restart window before separately authorized board-free installed pilot.
+   Test bundled catalog, real save/edit/overwrite/delete/restore/reorder/category
+   persistence, reload/restart, Playground Current and explicit History first use,
+   capture/browse/preview/undoable transfer. Static demo is not this evidence.
+6. HA-003: close remaining desktop History-management and real scheduling parity
+   gaps after scoped design/approval; scheduling is still a nonexecuting review
+   prototype, not durable HA execution. Do not silently promote it into live jobs.
+7. HA-002 / RMAP-001 / SPEC-005: real connection, type/finish verification, errors,
+   publish/readback and transition evidence require a physical board, owner-supplied
+   connection details and separate live authorization.
+8. ENG-005 / ENG-009 / RMAP-008: remaining WPF DPI/accessibility/long-session quality
+   evidence is separate; native checks need approved idle desktop time. BACK-061
+   scoped WPF database hardening is complete, not a new blocker for the HA pilot.
+9. BACK-055 -> BACK-054 + BACK-056: separately gated Windows gateway, record sync
+   and ownership presentation after independent HA foundation; no shared live DB.
+Owner-deferred: hosted CI, HA-001 remediation, public/distribution readiness,
+Advanced Workbench, HA AI until WPF AI finishes, search/content channels/OnAir
+migration and optional lowest-priority mobile. None is resumed by this audit.
+
+HA-003 WPF arrow/paste parity fix (2026-10-18): after owner confirmed implementation,
+HA Draft now moves unmodified arrows from the original selection anchor, uses the
+active end for Shift extension, and clamps rows/columns independently without
+wrapping. Single-bit copy emits the WPF logical value name; trimmed/case-insensitive
+logical-name paste fills the entire selected rectangle, preserves selection and
+adds one undo entry only when content changes. Multi-cell JSON paste now uses the
+active corner like WPF, with atomic overflow rejection; external text paste stays
+available. No-op block/fill avoids empty undo entries. WPF source is unchanged.
+Seven new parity regressions cover both drag directions, Shift shrink/extension,
+edges, logical color/text/Blank fills, no-op/undo/redo and active-corner blocks;
+all 202 offline frontend tests pass with no failures/skips. Existing authored HA
+browser single-cell copy assertions now expect the logical name but remain
+unexecuted. The pinned foundation gate passes all 473 tests with zero failures/
+skips plus lint/format/text/contract checks. No live HA, key, board, native clipboard, deployment,
+commit/push or CI. Prior diagnosis below is superseded by this implementation.
+Next HA-003: isolated browser keyboard/clipboard acceptance (Linux/resumed CI,
+not the owner's HA or a board), then explicitly approved preview deployment.
+
+HA-003 Publish History + browsing/preview implementation (2026-10-18): domain setup
+now admits a private registered History owner; first use is explicit in the admin
+History modal and never triggered by startup, refresh or Publish. Playground uses
+atomic Current/History publication. Physical ACK starts a retained exact submission/
+admission-label capture, with ACK timestamp and separate History outcome; failed,
+uncertain, observed or previewed content never appends. Local persistence/caller
+cancellation cannot downgrade actual ACK or trigger another POST. Capture shutdown
+is drained, not cancelled; outstanding local captures are bounded.
+Admin vestahome/history supports bounded metadata list, store/revision-fenced get
+and confirmed first use only. Worker parsing rejects duplicate/unknown fields and
+all append/publish commands; connection/admin/domain-owner post-await fences protect
+private replies. Frontend History rail/modal lists up to thirty dated/source-labelled
+entries, point previews read-only, and explicitly transfers through one undoable
+Playground load after draft/session/revision checks. Uses pinned WPF wording/case;
+late/closed sessions cannot repaint or overwrite newer edits. Separate History
+failure warning tells users not to republish to repair local storage. No schedules.
+Ten new pure worker/publication cases pass. The final frozen-source foundation
+gate passes all 473 tests with zero failures/skips and passing lint/format/text/
+contract gates; all 195 frontend tests and twelve storage workloads through 5k
+pass. Auth/coordinator/browser cases are authored and
+fixtures updated for explicit first use and new commit seams, but are NOT executed
+on this Windows-only foundation. Initial JS test fixture used the wrong undo API;
+an operation-token naming syntax error was also corrected before the passing run.
+No weakened gates or dependency additions. Private-preview module graph is updated,
+but no package/deployment was produced. Next: isolated actual HA/auth/browser
+acceptance, then an explicitly approved installation review when deployment gates
+are resolved. That acceptance needs Linux or resumed CI, not the owner's HA, keys
+or a physical board. CI and the HA-001 upstream issue remain owner-deferred.
+No live access, deployment, commit/push or CI; installed History is not yet accepted.
+
+HA-003 editor parity findings (2026-10-18, diagnosis only): owner reported multi-bit
+arrow and one-bit paste differences. Compared current WPF control/model code and
+existing arrow regression tests against the HA Draft/key path; synthetic Node
+reproduction confirms HA non-Shift arrows move from the caret/end, whereas WPF
+moves from the selection anchor/start. HA's linear index clamp also wraps horizontal
+row edges and can alter columns at top/bottom; WPF clamps row/column independently,
+including Shift extension. HA single-bit Copy always emits a 1x1 logical JSON block;
+Paste writes that one cell and collapses the selection. WPF copies a single logical
+value name and fills the entire selected rectangle on single-value paste. A six-cell
+HA reproduction changed only one cell and left one selected. No editor fix, WPF
+edit/build, native input, live HA, board or deployment was performed for diagnosis.
+Recommended next HA-003 code item: match anchor-based/clamped navigation and
+single-bit fill semantics, with forward/reverse/Shift/edge/paste/undo regression
+cases before isolated browser acceptance. No live HA, key or board is needed.
+
+HA-003 coherent Library/History backup candidate (2026-10-18): explicit private
+bundles hold both DELETE-mode read snapshots while native-copying and fully
+admitting Library, Current and registered History. Preserves source identities,
+revisions, Saved data and registration; conflicting virtual publishers cannot
+commit between copies. Reserves a new private directory/files exclusively,
+never overwrites a destination, and writes the bounded digest completion record
+last. Partial artifacts remain incomplete. WAL is rejected without retuning;
+copy-boundary/progress budget is 1–60 integer seconds (default 30). Internal
+LibraryService backup uses the same retained worker, busy gate and shutdown drain.
+All twenty backend backup cases and the worker cancellation/stop case pass.
+The pinned offline foundation gate passes all 463 tests with zero failures/skips
+plus lint/format/text/contract checks. All twelve storage workloads through 5k
+pass. No frontend code changed; installed HA/browser evidence remains deferred.
+Includes six actual backup child exits across both Library formats; no automatic
+backup, live-file replacement/restore, public command, path or deployment added.
+Next: default-path/first-use admission and Publish coordinator integration, then
+authenticated WPF-like History browse/preview/undoable Playground transfer.
+Installed HA backup/restore and UI evidence remain pending. No live HA, keys,
+board, deployment, commit/push or CI; no hardware power-loss claim.
+
+HA-003 registered History initialization/crash recovery (2026-10-18): optional
+HistoryInstallation explicitly reserves a private registration marker and fresh
+database, then binds the fsynced marker to the admitted store UUID. Startup never
+creates/adopts/resets missing, partial, foreign or replaced files. Registered
+History unwraps on the existing retained worker for atomic virtual publication;
+the default HA setup remains unchanged. HistoryRepository now admits native
+rollback only after exact SQLITE_READONLY_ROLLBACK and bounded existing-header
+identity/version checks, followed by query-only full semantic admission. No
+manual journal editing, broad read-only fallback, schema change or migration.
+Nine targeted initialization/recovery tests pass, including nineteen actual
+abrupt child exits: three registration phases plus sixteen publication cases
+across both Library formats and startup orders. Every precommit case requires a
+real journal and observes the recovery guard; postcommit cases stay committed.
+The registered-worker publication case also passes. The pinned offline foundation
+gate passes all 442 tests with zero failures/skips and passing lint/format/text/
+contract gates. All twelve synthetic Library scale workloads through 5k pass.
+Next: coherent Library/History backup, default-path admission and publication
+coordinator wiring, then authenticated WPF-like History browsing/transfer. No
+installed/runtime, hardware power-loss or inside-SQLite-commit failure proof.
+No live HA, keys, board, deployment, commit/push or CI.
+
+HA-003 retained History worker/lifecycle continuation (2026-10-18): LibraryService
+and LibraryHost now accept an optional explicitly supplied History owner. Its
+startup/metadata/point reads/acknowledged captures and atomic virtual publication
+share the existing one-worker/no-queue gate with Library operations. Immutable
+typed captures/status cross admission; InstallationRepository resolves off-loop.
+Caller/startup/stop cancellation cannot cancel retained SQL; the existing stop
+budget drains either store and preserves ownership on timeout. Expected History
+failures stay typed and do not disable unrelated Library readiness; unexpected
+worker errors stay redacted and require explicit readmission. Host history_error
+is startup status only, not per-publication delivery status.
+All fourteen new synthetic worker/host cases pass. The pinned offline foundation
+gate passes all 432 tests with zero failures/skips plus lint/format/text/contract
+checks. All twelve Library scale workloads through 5k pass. No frontend code was
+changed; no new installed HA or browser evidence is claimed.
+The default HA setup still supplies no History owner/path. No new store is
+created on startup, no missing/future file reset, no coordinator/browser hook,
+schema change, migration or automatic POST/retry. Next: private-path initialization
+and guarded multi-file recovery/backup evidence before runtime activation, then
+coordinator capture and authenticated WPF-like browse/preview/Playground transfer.
+No live HA, keys, board, deployment, commit/push or CI.
+
+HA-003 atomic virtual Publish History boundary (2026-10-18): explicit-path
+history_publication.py commits Playground Current and bounded History in one
+attached-file SQLite transaction for either Library schema. Requires same-directory
+regular files, full Library admission plus transaction-local identity/generation
+checks, pinned History identity, DELETE journals and synchronous EXTRA. Rejects
+WAL/unsafe policies without retuning; no schema/migration/Saved generation change.
+Exact retained retry reconciles a lost reply without advancing Current twice;
+newer Current rejects replay rather than reverting. Twenty-two targeted synthetic
+cases pass across both Library formats, including rollback/pruning, locks on
+either file, stale/reused capture, WAL, replacement and missing/foreign files.
+The pinned offline foundation gate passes all 418 tests with zero failures/skips
+and passing lint/format/text/contract checks. All twelve synthetic Library scale
+workloads through 5k pass. Initial targeted failures were fixture admission and
+lint defects; corrected without weakening storage admission or quality gates.
+This is a backend candidate, not a runtime publish hook or installed History UI.
+Next: private History lifecycle/guarded recovery and retained-worker integration,
+then publication-owner wiring with physical acknowledgement preserved on History
+failure. Authenticated browse/preview/undoable Playground transfer follows.
+No live HA, stored keys, boards, demo deployment, commit/push or CI.
+
+HA-003 persistent Publish History started (2026-10-18): owner authorized the next
+coding item after WPF BACK-061. Implemented only the explicit-path storage/domain
+candidate described in docs/HISTORY_DESIGN.md. Uses WPF's active 30-entry working
+History retention, not a Saved/Deleted cap or its separate 100-entry file bound.
+Immutable logical captures distinguish physical acknowledgement from virtual
+publication; typed admission rejects failed/uncertain/cancelled/observed input.
+One transaction appends, prunes and advances revision; exact retained replay is a
+no-op, while mismatched identity or unknown/evicted stale replay fails. Metadata
+is bounded/payload-free, previews are point/revision-fenced, store identity is
+pinned and startup validates complete retained records read-only without reset.
+All 396 foundation tests pass, including seventeen History cases, with zero
+failures/skips and lint/format/text/contract gates passing. The twelve Library
+scale workloads through 5k also pass; Library code is unchanged by the final
+History input-bound/direct-loop-guard test correction. The initial full run's
+single socket-audit failure came from constructing a Windows test loop; the
+fixture now uses the established direct active-loop guard test without weakening
+network isolation. SQL tracing proves metadata lists do not select payloads.
+No installed/runtime/browser or abrupt-process History proof is claimed.
+No production registration, default path, public
+History command, publish hook, installed UI, Library schema change, migration,
+Current change or new dependency. Earlier uncommitted Library work is preserved.
+Next: host lifecycle and publication integration, including the coherent virtual
+Current/History commit boundary, then authenticated browse/preview/Playground UX.
+No live HA, stored keys, boards, demo deployment, commit/push or CI.
+
+HA-003 Library interaction completion slice (2026-10-18): Advanced Workbench is
+explicitly deferred here and in the parent roadmap. Saved/Deleted now support
+page-local PageUp/PageDown using measured viewport rows and one-second name
+type-ahead, including repeated-letter cycling and existing pointed selection
+checks. Keyboard focus-only movement still performs no preview reads. Saved and
+Deleted pointer hover can show a temporary, separately verified board tooltip;
+it never selects, loads or changes the editor. One admitted preview read is
+drained before foreground client work. Timers, stale sessions/pages, scrolling,
+modal work, drag and closure cannot expose an obsolete preview; Escape dismisses
+the tooltip first. Graphics supports Left/Right/Home/End, horizontal or Shift-wheel
+navigation and focus retention across existing four-thumbnail windows. An active
+drag cannot be interrupted by these navigation paths. Existing drag/category
+move, recovery, review and mutation ownership remain intact.
+All 379 foundation and 188 frontend tests pass with zero failures/skips, plus
+lint/format/source/contracts/diff checks. Three installed-browser cases were
+authored, not executed; native rendering/focus/accessibility acceptance remains
+pending. Explicit metadata pages and bounded thumbnail windows remain intentional
+differences: no whole-collection continuous scrolling, drag-edge auto-scroll or
+persisted window/rail sizing is claimed. No storage change; prior twelve-workload
+scale evidence is retained, not rerun. Parent documentation-only text policy
+passes for 839 candidate files. Earlier uncommitted changes remain intact.
+No commit/push, CI, new dependencies, Green/API/key/board access, deployment,
+configuration or restart. Existing 38c6a24 installation ZIP remains unchanged and
+excludes these uncommitted parity changes.
+
+HA-003 Deleted row actions and typed recovery details (2026-10-18): inspected
+WPF DeletedLibraryView and its asset-type construction. It shows Type Saved/Type
+Graphics, not Saved's timestamp/category columns; reused existing bounded typed
+metadata instead of adding database fields or inventing original timestamps.
+Deleted now uses sibling name/type and permanent-delete-before-restore controls,
+with no Load action or duplicate single-item footer controls. Five shared labels
+were extracted through the existing importer from already pinned/authenticated
+WPF source blobs; revision/hashes/contracts and other generated data are unchanged.
+Row actions validate their own captured identity/revision/type/category/Deleted
+lifecycle/page generation/session, including unselected rows. Purged originals
+cannot acquire review. Multiple selection hides single-row actions; busy/unknown
+work disables them. User restore uses existing collision-safe recovery; original
+restore and every permanent deletion require a named, Cancel-focused review with
+distinct content-loss versus original/package/reserved-name/replacement warnings.
+Original confirmation keeps the captured generation. Existing typed commands,
+receipts and storage owners are reused. Completion reports committed outcomes
+even when refresh fails, prunes only the purged undo identity, never rereads a
+purged payload, and retains metadata capture for refresh-only original-receipt
+reconciliation after dialog closure. No Publish/Current/Playground mutation.
+Eight new offline cases cover markup/case/order, exact unselected-row ownership,
+review/confirmation, stale/invalid contexts, action fencing and reply recovery.
+All 379 foundation and 176 frontend tests pass with zero failures/skips, plus
+lint/format/source/contract/diff checks. One mixed original/user browser case is
+authored only for type/row order, recovery name collision, Cancel/confirm and
+reload; existing browser selectors now use row actions. Native rendering/focus
+remains pending. No storage change; the preceding twelve-workload scale pass is
+retained evidence, not a newly rerun gate. Page-local PageUp/PageDown and type-ahead
+followed in the checkpoint above; native/screen-reader evidence
+still must not be inferred from routing tests. Prior uncommitted work is intact.
+No commit/push, CI, WPF edits, Green/API/key/board access, demo deployment,
+configuration or restart. Existing 38c6a24 installation ZIP is unchanged and
+does not include these uncommitted parity changes.
+
+HA-003 Saved/Deleted keyboard navigation (2026-10-18): added current-page arrows
+and Home/End, single selection, Shift ranges, Ctrl focus-only movement, Ctrl+Space
+toggles and Ctrl+Shift union ranges. Plain Space selects one row while preventing
+duplicate native-button activation; Enter/Tab retain native behavior. Meta is the
+existing browser-platform alternative; Alt and simultaneous Ctrl+Meta are ignored.
+Navigation from the focused item surface after deletion resumes at a visible page
+edge; keys never fetch another page or retain off-page selection. Selection reuses
+existing pointed revision/type/lifecycle and page-generation checks. Successful
+Deleted selection now restores clicked/navigated row focus. Focus-only movement
+performs no reads and changes neither selection nor preview. Text/select/editable,
+IME, inline editing, child modals, categories, row actions, disabled/hidden/detached
+rows and busy/uncertain work retain their existing guards; held keys are not queued.
+Saved/Deleted Delete and undo remain unbound; no confirmation is bypassed and no
+mutation/Publish is added. Visible instructions and aria-keyshortcuts advertise
+supported keys. Seven new offline cases cover targeting/clamping, anchor/range,
+focus-only/toggle, list-surface resume, negative scope and stale/held-key ownership.
+Two installed browser cases are authored only for native defaults/focus/current-
+page bounds and unchanged storage/editor; not executed. All 379 foundation and
+168 frontend tests pass, zero failures/skips, plus lint/format/source/contracts/
+diff checks. Storage code is unchanged; the preceding twelve-workload scale pass
+remains applicable, not a new scale run. PageUp/PageDown, type-ahead, full native
+list/screen-reader behavior and rendering remain separate evidence/work; this is
+not complete WPF keyboard parity or an installed HA claim. Deleted row action
+placement and typed recovery details followed in the checkpoint above, retaining
+original/user ownership and explicit irreversible-deletion confirmation. Earlier
+uncommitted work remains intact. No commit/push, CI, WPF edits, Green/API/key/board
+access, demo deployment, configuration or restart. Existing 38c6a24 installation
+ZIP is unchanged and excludes these uncommitted parity changes.
+
+HA-003 Saved capture-time/category columns (2026-10-18): inspected WPF's
+CapturedAt local general-date/time formatting and existing Saved row layout.
+Saved now places name/local capture time left, current category in a bounded
+middle column and the existing actions right. Native time retains exact UTC;
+accessible descriptions connect time/category without changing selection-button
+names. User text never enters HTML. Narrow layouts stack and inline editing hides
+static category/actions. The existing private page command admits optional exact-
+Boolean include_details only for active users; catalog requests also require the
+user-only projection. Both storage owners return bounded canonical UTC/category
+name/key metadata in the existing read snapshot, without payloads, overlay reads,
+per-row frontend requests or collection caching. Cursor membership/order and
+generation fences are unchanged. Default, Graphics, Deleted and category query
+shapes remain unchanged. No schema, migration, mutation, dependency or content-cap
+change. Four new disposable SQL/wire cases cover paging, read-only/payload denial,
+fresh category rename/move/overwrite metadata, strict scopes and corrupt/oversized
+fields without repair. Three new frontend cases cover metadata admission, flags,
+local formatting and accessible/text-safe markup; Saved projection tests also
+assert the detail flag is scoped correctly. The authored native row-action case
+now checks time/category/descriptions, but remains unexecuted. All 379 foundation
+and 161 frontend tests pass with zero failures/skips, plus lint/format/source/
+contract/diff gates. All twelve 1k/2.5k/5k regular/concentrated storage workloads
+pass under unchanged guards, with active legacy pages/traversals and catalog
+user pages/traversals now exercising richer detail metadata. No native visual,
+focus, installed HA or power-loss claim. Saved/Deleted extended-list keyboard
+navigation followed in the checkpoint above, retaining page bounds, selection
+ownership, text/IME/modal guards and explicit actions. Earlier uncommitted work remains
+intact. No commit/push, CI, WPF edits, Green/API/key/board access, demo deployment,
+configuration or restart. Existing 38c6a24 installation ZIP is unchanged and
+excludes these uncommitted parity changes.
+
+HA-003 Saved row action placement (2026-10-18): inspected WPF SavedLibraryView's
+Edit/Delete/use in playground ordering and multiple-selection action visibility.
+Saved now renders sibling selection and action controls in a minmax/auto row,
+with shared-label icon tooltips and named accessibility groups. Names use text/
+attribute APIs, not HTML; buttons are not nested. An action on an unselected row
+captures that row's identity/revision/page/projection/session, never the previous
+selection. Existing pointed context checks precede the existing load/delete/edit
+owners. Inline editing remains inside its row, Cancel restores selection-button
+focus, multiple selection hides row actions, and busy/unknown work disables them.
+Removed the duplicate Saved footer Edit action; Saved single Load/Delete/Rename/
+Move footer controls are hidden, while Graphics/Deleted and reviewed bulk Delete
+retain their established paths. No new backend command, metadata query, schema,
+storage owner, dependency or item-cap change. Added seven offline markup/routing/
+ownership/stale-context regressions; all 158 frontend tests pass. Full foundation
+gate passes all 375 tests, zero failures/skips, with lint/format/source/contracts.
+Storage code is unchanged in this slice; the prior twelve scale-workload passes
+remain the applicable storage evidence, not a newly rerun scale gate. Updated
+authored installed scenarios to select item buttons independently of row actions
+and use the inline editor. One added browser case covers unselected row targeting,
+Cancel/focus, sibling controls, action order and horizontal bounds; it is authored
+only, not executed. Native rendering/focus/full extended-list behavior remains
+pending with CI. Saved capture-time/category columns followed in the checkpoint
+above, using bounded metadata rather than loading every board. Earlier uncommitted work
+is preserved. No commit/push, hosted CI, WPF edits, HA Green/API/key/board access,
+demo deployment, configuration or restart. The 38c6a24 installation ZIP is unchanged
+and does not contain these uncommitted parity changes.
+
+HA-003 Saved extended selection and reviewed bulk deletion (2026-10-18): compared
+WPF's staged multiple-Saved confirmation and separate single-item deletion.
+Saved now supports page-bounded Ctrl/Shift selection, pressed/count feedback,
+clicked-row focus and clearing on page/category/tab/connection/close changes.
+Multiple selection hides single-item actions and disables dragging/inline editing;
+the shared-label Delete action opens an exact named, Cancel-focused review.
+Confirmation freezes user IDs and generation into one `delete_selected` mutation.
+Both admitted storage owners prevalidate every active user before archiving in one
+existing receipted transaction, including catalog-linked overlay revision changes.
+Originals/unselected items are not implicitly deleted, restored or detached.
+Deleted preserves payload/capture/order/category snapshot and collision-safe
+recovery. The batch does not use the five Graphics undo slots. Count-only receipts
+are checked against the frozen selection; unknown replies block new actions,
+original-token recovery never reapplies committed work, and refresh failures
+explicitly forbid repeating deletion. No schema, migration, dependency or item-cap
+change. Six new synthetic foundation cases cover both owners, exact 64/65 limits,
+wire/replay, admission, mid-batch/overlay rollback, reply loss and recovery naming;
+one additional abrupt-process case covers first archive, overlay and COMMIT phases.
+Six new frontend cases cover routing/selection, immutable review, invalid captures,
+refresh/recovery and receipt-count admission. Two installed browser cases are
+authored only, not executed. All 375 foundation and 151 frontend tests pass, zero
+failures/skips, plus lint/format/source/contract/diff gates. All twelve regular/
+concentrated 1k/2.5k/5k storage workloads pass under unchanged guards. This is not
+native rendering/focus/extended-list keyboard, installed HA or power-loss proof.
+Saved single-item action placement followed in the checkpoint above, retaining
+inline-edit, selection and pending-operation fences.
+Prior uncommitted work remains intact; no commit/push, CI, WPF edits, HA Green/API/
+key/board access, demo deployment, configuration or restart. The existing 38c6a24
+installation ZIP is unchanged and excludes these uncommitted parity changes.
+
+HA-003 saved-user-only projection (2026-10-18): Saved now requests an explicit
+read-only catalog projection, rather than dropping originals from a combined
+page. It reuses the existing indexed user metadata/count query owner before
+keyset LIMIT; no board payload or original-overlay reads are needed. Distinct
+catalog-user-items/catalog-user-categories cursors retain collection, generation,
+category/lifecycle, canonical-counter and zero-category-position fences. Flags
+are exact Booleans and catalog-only; legacy wire/capability behavior is unchanged.
+Fresh Saved is empty; active replacements remain saved user records. Graphics
+and Deleted keep their combined views. Frontend scope/count ownership refreshes
+on same-generation tab switches and captured context/edit admission retains its
+projection. Category removal still reviews the whole category, with an explicit
+bundled/user scope warning; an empty Saved filter cannot silently remove a group
+containing graphics. No schema, data migration, mutation, dependency or item-cap
+change. Added six disposable SQL/wire/authorizer/lifecycle/cursor regressions and
+five offline client/panel cases. Two installed browser tests are authored only;
+the existing original-restoration expectation now checks that originals return
+to Graphics, not Saved. All 368 foundation and 145 frontend tests pass with zero
+failures/skips, plus lint/format/source/contract/diff gates. All twelve regular/
+concentrated user/catalog 1k/2.5k/5k storage workloads pass with unchanged guards;
+regular catalog probes additionally measure user pages/counts and independently
+walk every active saved identity. No installed rendering/native interaction or
+physical power-loss claim. Saved extended selection and reviewed atomic bulk
+deletion subsequently followed in the checkpoint above. Prior parity/editing/backlog
+changes remain intact. No commit/push, CI, WPF edits, Green/API/key/board access,
+demo deployment, configuration or restart. Existing 38c6a24 ZIP is unchanged and
+does not include these uncommitted changes.
+
+HA-003 Saved-row inline atomic editing (2026-10-18): compared Windows
+PlaygroundViewModel.SavedEditing and SavedLibraryView before implementation.
+Added private `edit` to existing user/catalog wire, domain and receipt owners:
+captured identity/revision, name/category validation, one changed item revision
+and generation, unchanged payload/capture/order, no-op preservation and original-
+token replay. Catalog rename-away/reveal/link effects share the transaction;
+existing catalog Rename/Move reuse that owner. No schema, shared contract,
+dependency or stored-item limit change. Added disposable wire/reopen/rollback/
+lost-reply tests and four abrupt-exit phases around overlay/item/COMMIT boundaries.
+Saved copies now support native double-click intent and an accessible Edit action
+opening an inline combined draft. Name focus/selection, bounded category paging,
+Cancel/Escape, stale-context fences, busy/uncertain guards, duplicate feedback and
+post-commit refresh-only recovery are covered offline. Competing row actions are
+disabled while editing; originals cannot enter the editor. One authored installed
+cancel/duplicate/save/reload case remains unexecuted, not browser focus/layout
+proof. All 362 foundation and 140 frontend tests pass with zero failures/skips;
+lint, format, source/contract and diff gates pass. All twelve user/catalog regular/
+concentrated 1k/2.5k/5k storage workloads pass separately with unchanged guards.
+Process-exit probes do not establish physical power-loss safety. Next parity
+priority: an explicit bounded saved-user-only projection (the current catalog
+Saved tab still includes originals), then Saved extended selection/reviewed bulk
+actions and closer row-action presentation. Do not filter a combined page after
+retrieval and silently lose paging/counts. AI/mobile/History/scheduling execution
+remain deferred/outside this slice. Changes remain uncommitted, including the
+preceding parity pass and owner WebSocket backlog note. The existing 38c6a24 ZIP
+does not include them. No WPF change, push, CI, demo deployment, Green/API/key/
+configuration/restart, physical board access or dependency installation.
+
+HA-003 WPF desktop parity audit (2026-10-18): compared current Windows source
+303859d, including Library entry point, gallery key routing/focus, Saved row
+editing/actions, Deleted selection/footer and Save default/overwrite focus. New
+offline tests reproduced deletion outside carousel focus and Ctrl+Shift+Z invoking
+deletion undo before correction. Permanent HA Library now opens Graphics like
+WPF; Delete is unmodified and carousel-focus-only. Deletion undo is Graphics-only,
+does not consume redo/Alt/text/IME/modal/pending input, and returns focus to the
+restored visible item or gallery. Save name Enter uses the existing validated
+path, never a category picker, Cancel button or overwrite default; its action
+uses imported Save wording/case. Added five offline routing regressions, two
+authored installed-browser cases, and updated existing browser scope/read-spy
+expectations explicitly rather than weakening payload bounds. All 356 foundation
+and 131 frontend tests pass with zero failures/skips; lint, format, source and
+contract gates pass. Browser cases remain authored only; no native layout/focus/
+IME proof or complete parity is claimed. Storage/schema are unchanged; previous
+scale evidence is retained, not rerun. FRONTEND.md records the comparison boundary.
+Next parity priorities: Saved row double-click/inline atomic name/category edit,
+then Saved extended selection and reviewed bulk actions; rendered desktop bounds
+and native focus verification remain pending. Templates/AI/History/scheduling
+execution/mobile are not added by this pass. Changes remain local/uncommitted;
+the 38c6a24 ZIP predates them and must not be represented as including these fixes.
+No WPF edits, push, CI, demo update, install, live HA/key/board access or restart.
 
 HA-003 offline private-pilot package preparation (2026-10-18): owner approved the
 local review/commit/package step, not a push or installation. Reviewed the pending

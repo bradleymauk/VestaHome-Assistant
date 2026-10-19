@@ -24,6 +24,7 @@ MODULES = (
     "library-client.js",
     "library-names.js",
     "library-panel.js",
+    "history-panel.js",
     "color-pattern.js",
     "library-review.js",
     "schedule-review.js",

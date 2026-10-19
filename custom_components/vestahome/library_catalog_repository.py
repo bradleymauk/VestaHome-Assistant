@@ -173,17 +173,36 @@ class CatalogRepository:
 
         return self._transaction(read)
 
-    def page_items(self, *, category_id=None, trashed=False, limit=32, cursor=None):
+    def page_items(
+        self,
+        *,
+        category_id=None,
+        trashed=False,
+        limit=32,
+        cursor=None,
+        users_only=False,
+        include_details=False,
+    ):
         return self._transaction(
             lambda catalog: library_catalog_pages.items(
-                catalog, category_id=category_id, trashed=trashed, limit=limit, cursor=cursor
+                catalog,
+                category_id=category_id,
+                trashed=trashed,
+                limit=limit,
+                cursor=cursor,
+                users_only=users_only,
+                include_details=include_details,
             )
         )
 
-    def page_categories(self, *, limit=32, cursor=None, include_counts=False):
+    def page_categories(self, *, limit=32, cursor=None, include_counts=False, users_only=False):
         return self._transaction(
             lambda catalog: library_catalog_pages.categories(
-                catalog, limit=limit, cursor=cursor, include_counts=include_counts
+                catalog,
+                limit=limit,
+                cursor=cursor,
+                include_counts=include_counts,
+                users_only=users_only,
             )
         )
 

@@ -5,8 +5,57 @@ import {LibraryClient} from '../custom_components/vestahome/frontend/library-cli
 const id='00000000-0000-4000-8000-000000000001';
 const receipt={collection_id:id,sequence:'9007199254740993',nonce:'00000000-0000-4000-8000-000000000002'};
 const committed={status:'committed',generation:'9007199254740994',references:[{id,revision:'1'}],affected:null};
+
+test('Saved batch deletion freezes exact identities and rejects mismatched or content-bearing receipts',async()=>{
+  for(const mode of ['good','count','references']){
+    const reply={...committed,references:mode==='references'?committed.references:[],affected:mode==='count'?'1':'2'};
+    const {client,calls}=harness(request=>request.op==='prepare'?receipt:reply);const identities=[id,receipt.nonce],operation=client.mutate('delete_selected',{identities,generation:'9'});identities.reverse();
+    if(mode==='good'){await operation;assert.equal(client.unresolved,false);}else{await assert.rejects(operation,{code:'invalid_library_response'});assert.equal(client.unresolved,true);}
+    const execute=calls.map(call=>JSON.parse(call.payload)).find(request=>request.op==='execute');assert.deepEqual(execute.arguments.identities,[id,receipt.nonce]);
+  }
+});
 function harness(handler){const calls=[],client=new LibraryClient(new Set(['Blank']));const hass={connection:{},async callWS(message){assert.equal(message.type,'vestahome/library');calls.push(structuredClone(message));const result=await handler(message.payload?JSON.parse(message.payload):message.action);return message.action==='request'?{payload:JSON.stringify(result)}:result;}};client.connect(hass);return {client,hass,calls};}
 function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}
+
+test('Saved details require canonical UTC and bounded category metadata without payloads',async()=>{
+  const entry={id,name:'Board',revision:'1',category_id:id,captured_utc:'2026-01-01T00:00:00.123456Z',category_name:'Saved'};let reply={generation:'1',entries:[entry],next_cursor:null};const {client,calls}=harness(()=>reply);
+  await client.page('page_items',{include_details:true});assert.equal(JSON.parse(calls[0].payload).include_details,true);
+  for(const change of [{captured_utc:null},{captured_utc:'2026-02-30T00:00:00Z'},{captured_utc:'0000-01-01T00:00:00Z'},{captured_utc:'2026-01-01T00:00:00.000000Z'},{captured_utc:'2026-01-01T00:00:00+00:00'},{captured_utc:'2026-01-01T00:00:00.123Z'},{category_name:'x'.repeat(81)},{category_name:null},{message:{bits:[]}}]){reply={...reply,entries:[{...entry,...change}]};await assert.rejects(client.page('page_items',{include_details:true}),{code:'invalid_library_response'});}
+});
+
+test('Saved detail flags reject malformed or wrong-view requests before transport',async()=>{
+  const {client,calls}=harness(()=>assert.fail('No malformed detail request'));
+  for(const include_details of [null,0,1,'true',[]])await assert.rejects(client.page('page_items',{include_details}),{code:'invalid_library_request'});
+  await assert.rejects(client.page('page_categories',{include_details:false}),{code:'invalid_library_request'});await assert.rejects(client.page('page_items',{include_details:true,trashed:true}),{code:'invalid_library_request'});
+  client.catalog=true;await assert.rejects(client.page('page_items',{include_details:true}),{code:'invalid_library_request'});assert.deepEqual(calls,[]);
+});
+
+test('Saved-only pages use distinct cursor scopes and reject originals in a projected item page',async()=>{
+  for(const op of ['page_items','page_categories']){
+    const item=op==='page_items',entry={id,name:'Saved board',revision:'1',category_id:item?id:null,...(item?{is_original:false}:{})};
+    const cursor={collection_id:id,generation:'9',scope:['catalog-user-'+(item?'items':'categories'),null,false],position:item?'1':'0',identity:id};
+    let reply={generation:'9',entries:[entry],next_cursor:cursor};const {client,calls}=harness(()=>reply);client.catalog=true;
+    const page=await client.page(op,{users_only:true,limit:1});assert.deepEqual(page.next_cursor,cursor);assert.equal(JSON.parse(calls[0].payload).users_only,true);
+    await assert.rejects(client.page(op),{code:'invalid_library_response'});
+    reply={...reply,next_cursor:{...cursor,scope:[item?'catalog-items':'catalog-categories',null,false]}};
+    await assert.rejects(client.page(op,{users_only:true}),{code:'invalid_library_response'});
+    if(item){reply={generation:'9',entries:[{...entry,is_original:true}],next_cursor:null};await assert.rejects(client.page(op,{users_only:true}),{code:'invalid_library_response'});}
+  }
+});
+
+test('Projection flags require exact booleans and catalog capability before any transport work',async()=>{
+  const {client,calls}=harness(()=>assert.fail('No malformed projection request'));
+  for(const catalog of [false,true]){client.catalog=catalog;for(const flag of [null,0,1,'true',[],...(catalog?[]:[false,true])])await assert.rejects(client.page('page_items',{users_only:flag}),{code:'invalid_library_request'});}
+  assert.deepEqual(calls,[]);
+});
+
+test('Atomic saved edit freezes both fields and explicitly retries only its original token after reply loss',async()=>{
+  const gate=deferred();let executions=0;
+  const {client,calls}=harness(async request=>{if(request.op==='prepare'){await gate.promise;return receipt;}if(request.op==='reconcile')return {status:'pending'};if(executions++===0)throw new Error('synthetic reply loss');return committed;});
+  const args={identity:id,revision:'1',name:'After',category_id:receipt.nonce},saving=client.mutate('edit',args);args.name='Later';args.category_id=id;gate.resolve();
+  await assert.rejects(saving,{code:'library_unavailable'});assert.equal(client.unresolved,true);await client.reconcile();await client.retryOriginal();
+  const attempts=calls.map(call=>JSON.parse(call.payload)).filter(request=>request.op==='execute');assert.deepEqual(attempts[0],attempts[1]);assert.deepEqual(attempts[0].arguments,{identity:id,revision:'1',name:'After',category_id:receipt.nonce});
+});
 
 test('Category continuation admits zero-based position for legacy and catalog generation checks',async()=>{
   for(const catalog of [false,true]){

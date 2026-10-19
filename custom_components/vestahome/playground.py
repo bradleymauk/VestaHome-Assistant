@@ -8,6 +8,7 @@ from homeassistant.exceptions import ConfigEntryError
 from .domain.message import LogicalMessage
 from .domain.publication import PublishStatus, ReadbackStatus
 from .errors import InvalidPublishMessage, LocalApiError, OperationBusy
+from .history_capture import PublishHistory
 from .presentation_source import PresentationSource
 from .transition_options import validate_transition
 
@@ -22,7 +23,7 @@ class PlaygroundCoordinator(PresentationSource):
     virtual = True
     readback_status = ReadbackStatus.IDLE
 
-    def __init__(self, owner):
+    def __init__(self, owner, *, target_id="virtual-playground", name=lambda: "Playground"):
         self._owner = owner
         self._closing = False
         self._presentation_listeners = {}
@@ -32,6 +33,15 @@ class PlaygroundCoordinator(PresentationSource):
         self.publish_status = PublishStatus.IDLE
         self.last_update_success = False
         self.last_observed_at = None
+        self._history = (
+            PublishHistory(owner.service, target_id, name, "playground", self._notify_presentation)
+            if owner.service.history_configured
+            else None
+        )
+
+    @property
+    def history_status(self):
+        return self._history.status if self._history else "idle"
 
     @property
     def closed(self):
@@ -79,11 +89,14 @@ class PlaygroundCoordinator(PresentationSource):
         finally:
             self._notify_presentation()
 
-    async def _commit(self, message, options):
+    async def _commit(self, message, options, capture):
         try:
-            snapshot = await self._owner.service.async_publish_playground(
-                message, self._snapshot.revision
-            )
+            if self._history:
+                snapshot = await self._history.async_virtual(capture, self._snapshot.revision)
+            else:
+                snapshot = await self._owner.service.async_publish_playground(
+                    message, self._snapshot.revision
+                )
             self._accept(snapshot, options)
             self.publish_status = PublishStatus.ACKNOWLEDGED
             return True
@@ -107,7 +120,9 @@ class PlaygroundCoordinator(PresentationSource):
         # cancellation/unload must not cancel a thread or falsely claim rollback.
         self._write_task = asyncio.create_task(
             self._commit(
-                message, {key: value for key, value in options.items() if value is not None}
+                message,
+                {key: value for key, value in options.items() if value is not None},
+                self._history.prepare(message) if self._history else None,
             ),
             name="vestahome-playground",
         )
@@ -125,3 +140,5 @@ class PlaygroundCoordinator(PresentationSource):
                     await asyncio.shield(self._write_task)
             except TimeoutError:
                 raise ConfigEntryError("Playground shutdown is incomplete.") from None
+        if self._history:
+            await self._history.async_close()

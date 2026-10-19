@@ -36,6 +36,9 @@ async def playground(hass):
     with patch("custom_components.vestahome.coordinator.async_verify_connection") as verify:
         assert await hass.config_entries.async_setup(entry.entry_id)
         verify.assert_not_called()
+    await hass.data[DATA_KEY].service.async_history_request(
+        json.dumps({"op": "initialize", "confirm": True})
+    )
     yield entry
     if entry.state is ConfigEntryState.LOADED:
         assert await hass.config_entries.async_unload(entry.entry_id)
@@ -162,7 +165,7 @@ async def test_visual_hint_normalizes_optional_none_and_survives_failed_replacem
     await coordinator.async_publish(target, strategy=None, step_size=None, step_interval_ms=None)
     assert coordinator.visual_transition == {}
     repository = await hass.async_add_executor_job(
-        lambda: hass.data[DATA_KEY].service._repository.repository
+        lambda: hass.data[DATA_KEY].service._history.repository
     )
     with patch.object(repository, "_before_commit", side_effect=OSError("synthetic")):
         with pytest.raises(PlaygroundUnavailable):
@@ -174,7 +177,7 @@ async def test_visual_hint_normalizes_optional_none_and_survives_failed_replacem
 async def test_virtual_lost_commit_reply_requires_explicit_refresh_not_replay(hass, playground):
     coordinator = playground.runtime_data
     repository = await hass.async_add_executor_job(
-        lambda: hass.data[DATA_KEY].service._repository.repository
+        lambda: hass.data[DATA_KEY].service._history.repository
     )
     target = LogicalMessage([["Green"] * 22 for _ in range(6)])
     with patch.object(repository, "_after_commit", side_effect=OSError("synthetic")):
@@ -206,7 +209,7 @@ async def test_virtual_lost_commit_reply_requires_explicit_refresh_not_replay(ha
 async def test_cancelled_virtual_caller_keeps_gate_and_unload_waits_for_commit(hass, playground):
     coordinator = playground.runtime_data
     repository = await hass.async_add_executor_job(
-        lambda: hass.data[DATA_KEY].service._repository.repository
+        lambda: hass.data[DATA_KEY].service._history.repository
     )
     entered, release = threading.Event(), threading.Event()
     target = LogicalMessage([["Blue"] * 22 for _ in range(6)])

@@ -1,0 +1,99 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
+
+// Small ownership doubles, not native DOM, focus, select-picker or IME proof.
+function node() {
+  return {children:[],dataset:{},isConnected:true,disabled:false,open:true,focused:0,
+    append(child){this.children.push(child);child.parentElement=this;},
+    insertBefore(child){this.append(child);},replaceChildren(...children){this.children=children;},
+    remove(){this.removed=true;},focus(){this.focused++;},setAttribute(){},
+    contains(child){return this===child||this.children.includes(child);}};
+}
+function fixture() {
+  const value=Object.create(LibraryPanel.prototype),library=node(),row=node(),status={},error={},controls=new Map();
+  row.dataset.item='user';library.append(row);library.querySelector=key=>key==='[data-status]'?status:key==='[data-error]'?error:row;library.querySelectorAll=()=>[row];
+  const item={id:'user',revision:'3',name:'Before',category_id:'category',is_original:false,trashed:false,message:{synthetic:true}},events=[];
+  Object.assign(value,{library,workspace:{isConnected:true},view:'saved',epoch:1,librarySession:2,savedId:'saved',working:false,railReady:true,pageScope:{generation:'9',category_id:null},categoryPage:{generation:'9'},pageEntries:[item],selected:item,
+    client:{unresolved:false,get:async(_id,op)=>op==='get_category'?{id:'category',name:'Birthday',revision:'1'}:item,page:async()=>({generation:'9'})}});
+  value.run=async(_dialog,operation)=>operation(()=>{});value.closeInlineCategory=value.clearDrag=value.buttons=value.drawGraphicColors=value.board=()=>{};
+  value.names={normalize:name=>{if(!name.trim())throw {code:'invalid_library_name'};return name.trim();}};
+  value.categories=async element=>{element.categoryNext={position:'0'};};value.items=async()=>{};
+  value.mutation=async(command,args)=>{events.push({command,args});return {references:[{id:'user',revision:'4'}]};};
+  value.createSavedEditor=(detail,source)=>{
+    const element=node(),input={value:detail.name},select={value:detail.category_id,replaceChildren(){}},save={};
+    for(const key of ['[data-inline-cancel]','[data-category-first]','[data-category-next]'])controls.set(key,{});
+    element.querySelector=key=>controls.get(key);
+    return {element,input,select,save,row:source,identity:detail.id,revision:detail.revision,generation:'9',epoch:1,session:2};
+  };
+  return {value,library,row,item,events,status,error,controls};
+}
+async function options(operation) {
+  const previous=globalThis.Option;globalThis.Option=class {constructor(text,value){this.text=text;this.value=value;}};
+  try{await operation();}finally{if(previous===undefined)delete globalThis.Option;else globalThis.Option=previous;}
+}
+
+test('Saved row edit captures its exact identity/revision, reads bounded categories and never mutates on opening',()=>options(async()=>{
+  const {value,row,events}=fixture();await value.beginSavedEdit(row);const edit=value.inlineSaved;
+  assert.equal(row.hidden,true);assert.equal(edit.input.value,'Before');assert.equal(edit.select.value,'category');assert.equal(edit.revision,'3');assert.equal(value.focusAfterElement,edit.input);assert.deepEqual(events,[]);
+  edit.input.value=' After ';edit.select.value='destination';await value.saveInlineSaved();
+  assert.deepEqual(events,[{command:'edit',args:{identity:'user',revision:'3',name:'After',category_id:'destination'}}]);assert.equal(value.inlineSaved,null);assert.equal(row.hidden,false);
+}));
+
+test('Escape cancels the complete inline draft, restores its row focus and does not mutate',()=>options(async()=>{
+  const {value,row,events}=fixture();await value.beginSavedEdit(row);const edit=value.inlineSaved;edit.input.value='Not saved';edit.select.value='destination';let prevented=false;
+  edit.element.onkeydown({key:'Escape',preventDefault(){prevented=true;},stopPropagation(){}});
+  assert.equal(prevented,true);assert.equal(value.inlineSaved,null);assert.equal(row.hidden,false);assert.equal(row.focused,1);assert.deepEqual(events,[]);
+}));
+
+test('Duplicate/invalid names retain both draft fields; busy or uncertain edits cannot start another mutation',()=>options(async()=>{
+  const {value,row,events}=fixture();await value.beginSavedEdit(row);const edit=value.inlineSaved;edit.input.value=' ';edit.select.value='destination';
+  await assert.rejects(value.saveInlineSaved(),{code:'invalid_library_name'});assert.equal(value.inlineSaved,edit);assert.deepEqual(events,[]);
+  edit.input.value='Taken';value.mutation=async()=>{throw {code:'duplicate_name'};};await assert.rejects(value.saveInlineSaved(),{code:'duplicate_name'});assert.equal(edit.input.value,'Taken');assert.equal(edit.select.value,'destination');assert.equal(row.hidden,true);
+  value.mutation=()=>assert.fail('No second action');value.client.unresolved=true;await value.saveInlineSaved();value.client.unresolved=false;value.working=true;await value.saveInlineSaved();
+  edit.element.onkeydown({key:'Escape',preventDefault(){},stopPropagation(){}});assert.equal(value.inlineSaved,edit);
+}));
+
+test('An inline duplicate error asks for a new name, never an overwrite, and retains the complete draft',()=>options(async()=>{
+  const {value,row,error}=fixture();await value.beginSavedEdit(row);const edit=value.inlineSaved;
+  edit.input.value='Taken';edit.select.value='destination';value.run=LibraryPanel.prototype.run;
+  value.mutation=async()=>{throw {code:'duplicate_name'};};await value.saveInlineSaved();
+  assert.match(error.textContent,/Choose a different name/);assert.doesNotMatch(error.textContent,/Overwrite/);assert.equal(value.inlineSaved,edit);assert.equal(edit.select.value,'destination');
+}));
+
+test('Originals and obsolete generation/session/row contexts never acquire a mutable saved editor',()=>options(async()=>{
+  for(const mode of ['original','generation','session','detached']){
+    const {value,row,item,events}=fixture();
+    if(mode==='original')item.is_original=true;
+    if(mode==='generation')value.client.page=async()=>({generation:'10'});
+    if(mode==='session')value.client.get=async()=>{value.librarySession++;return item;};
+    if(mode==='detached')row.isConnected=false;
+    if(mode==='original')await value.beginSavedEdit(row);else await assert.rejects(value.beginSavedEdit(row),{code:mode==='generation'?'stale_generation':'library_session_changed'});
+    assert.equal(value.inlineSaved,undefined);assert.notEqual(row.hidden,true);assert.deepEqual(events,[]);
+  }
+}));
+
+test('Category paging that detects a changed generation fences Save until the draft is closed',()=>options(async()=>{
+  const {value,row,events}=fixture();await value.beginSavedEdit(row);const edit=value.inlineSaved;edit.input.value='After';edit.select.value='destination';
+  value.client.page=async()=>({generation:'10'});
+  await assert.rejects(value.inlineSavedCategories(edit,null,()=>{}),{code:'stale_generation'});assert.equal(edit.stale,true);
+  await assert.rejects(value.saveInlineSaved(),{code:'stale_generation'});assert.deepEqual(events,[]);assert.equal(edit.input.value,'After');
+}));
+
+test('A committed edit refresh failure reports committed state, not a new Save, and receipt recovery is refresh-only',async()=>{
+  const {value,status,error,events}=fixture();value.categories=async()=>{throw {code:'library_unavailable'};};
+  await value.finishSavedEdit({references:[{id:'user',revision:'4'}]},()=>{});assert.match(status.textContent,/Changes saved/);assert.match(error.textContent,/Changes committed/);assert.match(error.textContent,/do not repeat/);assert.deepEqual(events,[]);
+  value.client.pending={descriptor:{command:'edit'}};value.recordResult=()=>{};value.finishSavedEdit=async result=>events.push(result);const result={references:[{id:'user',revision:'4'}]};
+  await value.confirmRecovered(value.library,result,()=>{});assert.deepEqual(events,[result]);
+});
+
+test('Slow saved selection retains one double-click intent but not a failed or obsolete selection',async()=>{
+  for(const mode of ['good','generation','session','closed','failure']){
+    const {value,row,item}=fixture(),opened=[];let release;const gate=new Promise(resolve=>{release=resolve;});
+    value.run=async(_dialog,operation)=>{value.working=true;try{await operation(()=>{});}catch{assert.equal(mode,'failure');}finally{value.working=false;}};
+    value.client.get=async()=>{await gate;if(mode==='failure')throw {code:'library_unavailable'};return item;};value.beginSavedEdit=source=>opened.push(source);
+    const selecting=value.selectLibraryItem(item,row,{detail:1});value.doubleClickSaved(row);value.doubleClickSaved(row);assert.equal(value.itemSelection.pendingEdit,true);
+    if(mode==='generation')value.pageScope.generation='10';if(mode==='session')value.librarySession++;if(mode==='closed')value.library.open=false;
+    release();await selecting;assert.deepEqual(opened,mode==='good'?[row]:[]);
+  }
+});

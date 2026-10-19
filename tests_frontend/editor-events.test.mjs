@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {Draft,EDIT_TEXT} from '../custom_components/vestahome/frontend/editor.js';
+
+// Exercise production event routing without a DOM package, browser, clipboard or
+// HA server. This supplements, not replaces, the authored actual-browser cases.
+const registry=new Map(),saved=new Map();
+for(const name of ['HTMLElement','customElements','window'])saved.set(name,Object.getOwnPropertyDescriptor(globalThis,name));
+globalThis.HTMLElement=class {};
+globalThis.customElements={get:name=>registry.get(name),define:(name,value)=>registry.set(name,value)};
+globalThis.window={};
+let Workspace;
+try {await import('../custom_components/vestahome/frontend/index.js');Workspace=registry.get('vestahome-workspace');}
+finally {for(const [name,descriptor] of saved){if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}}
+function workspace(){
+  const w=Object.create(Workspace.prototype);w.draft=new Draft({A:'A',R:'R',' ':'Blank'});w.capabilities={display:{}};
+  w.error={textContent:''};w.copyNotice={textContent:''};w.edit=fn=>{try{fn();w.error.textContent='';}catch(error){w.error.textContent=error.message;}};return w;
+}
+function key(w,value,modifiers={}){let prevented=false;w.key({key:value,...modifiers,preventDefault(){prevented=true;}});return prevented;}
+
+test('Actual key routing handles Shift colors, quiet Enter, modified deletion and both redo shortcuts',()=>{
+  const w=workspace();assert.equal(key(w,'R',{shiftKey:true}),true);assert.equal(w.draft.cells[0],'Red');
+  for(const modifier of ['ctrlKey','altKey','metaKey','shiftKey'])for(const value of ['Backspace','Delete']){const before=w.draft.snapshot();key(w,value,{[modifier]:true});assert.deepEqual(w.draft.snapshot(),before);}
+  key(w,'z',{ctrlKey:true});assert.equal(w.draft.cells[0],'Blank');key(w,'Z',{ctrlKey:true,shiftKey:true});assert.equal(w.draft.cells[0],'Red');
+  key(w,'z',{ctrlKey:true});key(w,'y',{ctrlKey:true});assert.equal(w.draft.cells[0],'Red');w.draft.select(131);key(w,'Enter');assert.equal(w.draft.caret,131);assert.equal(w.error.textContent,'');
+});
+
+test('Production Cut writes exact selection first; failures do not mutate content/selection/history or claim success',()=>{
+  for(const size of [1,4]){
+    const w=workspace();w.draft.cells.fill('Red');w.draft.select(0);if(size===4)w.draft.select(23,true);const before=w.draft.snapshot();let copied;
+    w.copyClipboardEvent({preventDefault(){},clipboardData:{setData(type,text){assert.equal(type,'text/plain');assert.deepEqual(w.draft.snapshot(),before);copied=text;}}},true);
+    assert.ok(copied);assert.ok(w.draft.indices().every(i=>w.draft.cells[i]==='Blank'));assert.equal(w.draft.undoStack.length,1);w.draft.history();assert.deepEqual(w.draft.snapshot(),before);
+    for(const channel of [undefined,{setData(){throw Error('Synthetic unavailable');}}]){
+      const original=w.draft.snapshot(),undo=w.draft.undoStack.length,redo=w.draft.redoStack.length;
+      w.copyClipboardEvent({preventDefault(){},clipboardData:channel},true);assert.deepEqual(w.draft.snapshot(),original);assert.equal(w.draft.undoStack.length,undo);assert.equal(w.draft.redoStack.length,redo);assert.equal(w.error.textContent,EDIT_TEXT.clipboardUnavailable);assert.equal(w.copyNotice.textContent,'');
+    }
+  }
+});
+
+test('Production Copy failure leaves board unchanged and clears previous success feedback',()=>{
+  const w=workspace();w.draft.fill('Red');const before=w.draft.snapshot();w.copyNotice.textContent='Old success';
+  w.copyClipboardEvent({preventDefault(){},clipboardData:{setData(){throw Error('Synthetic blocked');}}});
+  assert.equal(w.error.textContent,EDIT_TEXT.clipboardUnavailable);assert.equal(w.copyNotice.textContent,'');assert.deepEqual(w.draft.snapshot(),before);
+});
+
+test('Clear returns focus to the editor so immediate keyboard undo restores content and selection',()=>{
+  const w=workspace();let focused=0;w.input={focus(){focused++;}};
+  w.draft.select(22);w.draft.fill('Red');const before=w.draft.snapshot();w.clearDraft();
+  assert.equal(focused,1);assert.equal(w.draft.caret,22);assert.equal(w.draft.cells[22],'Blank');assert.equal(w.copyNotice.textContent,EDIT_TEXT.cleared);
+  key(w,'z',{ctrlKey:true});assert.deepEqual(w.draft.snapshot(),before);
+});
+
+test('A new failed editing action removes stale success feedback before showing its error',()=>{
+  const w=workspace();w.stopPreview=()=>{};w.update=()=>{};w.copyNotice.textContent='Pasted 2 bits at the selected position.';
+  Workspace.prototype.edit.call(w,()=>{throw new Error(EDIT_TEXT.pasteOverflow);});
+  assert.equal(w.copyNotice.textContent,'');assert.equal(w.error.textContent,EDIT_TEXT.pasteOverflow);
+});

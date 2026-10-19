@@ -18,7 +18,7 @@ test('single selected bit copies only that logical cell and pastes at the final 
   for(const value of ['A','Red','Blank']) {
     const source=new Draft(glyphs);source.cells[24]=value;source.select(24);
     const text=source.copy({A:'A',Blank:' '});
-    assert.deepEqual(JSON.parse(text),{version:1,rows:1,columns:1,bits:[[value]]});
+    assert.equal(text,value);
     const target=new Draft(glyphs);target.select(131);
     target.paste(text,new Set([...values,'Red']));
     assert.equal(target.cells[131],value);
@@ -164,7 +164,7 @@ test('full-board text copy pastes back without skipping automatically wrapped ro
   const source=new Draft(glyphs); source.write('A'.repeat(132));
   const target=new Draft(glyphs);
   target.write(boardText(source.cells,{A:'A'}));
-  assert.deepEqual(target.cells,source.cells); assert.equal(target.caret,132);
+  assert.deepEqual(target.cells,source.cells); assert.equal(target.caret,131);
   assert.equal(target.undoStack.length,1); target.history();
   assert.ok(target.cells.every(cell=>cell==='Blank'));
   const rows=new Draft(glyphs); rows.write('B'.repeat(22)+'\nC');
@@ -197,12 +197,12 @@ test('character and overflow errors are atomic, including paste', () => {
   }
 });
 
-test('full board retains an end sentinel instead of overwriting the last cell', () => {
+test('full board retains the last selected cell and quietly consumes exhausted typing', () => {
   const draft=new Draft(glyphs); draft.write('A'.repeat(132));
-  assert.equal(draft.caret,132);
-  assert.throws(()=>draft.write('B'));
+  assert.equal(draft.caret,131);
+  draft.type('B');
   assert.equal(draft.cells[131],'A');
-  draft.erase(true); assert.equal(draft.caret,131); assert.equal(draft.cells[131],'Blank');
+  draft.select(131);draft.erase(true); assert.equal(draft.caret,130); assert.equal(draft.cells[131],'Blank');
 });
 
 test('multiline paste starts following lines at the next row; CR and tab normalize', () => {
@@ -217,18 +217,18 @@ test('multiline paste starts following lines at the next row; CR and tab normali
 test('enter and navigation are bounded with no silent row overflow', () => {
   const draft=new Draft(glyphs); draft.move(-1); assert.equal(draft.caret,0);
   draft.nextRow(); assert.equal(draft.caret,22);
-  draft.select(131); assert.throws(()=>draft.nextRow());
+  draft.select(131); draft.nextRow();assert.equal(draft.caret,131);
   draft.move(22); assert.equal(draft.caret,131);
   for(const index of [-1,132,1.5,NaN]) assert.throws(()=>draft.select(index));
 });
 
 test('delete, undo, redo and new edits preserve bounded history', () => {
-  const draft=new Draft(glyphs); draft.write('AB'); draft.erase(true);
+  const draft=new Draft(glyphs); draft.write('AB'); draft.select(1);draft.erase(true);
   assert.equal(draft.cells[1],'Blank'); draft.history(); assert.equal(draft.cells[1],'B');
   draft.history(true); assert.equal(draft.cells[1],'Blank'); draft.history(); draft.write('C');
   assert.equal(draft.redoStack.length,0);
-  for(let i=0;i<80;i++){draft.select(0);draft.write('A');}
-  assert.equal(draft.undoStack.length,50);
+  for(let i=0;i<80;i++){draft.select(0);draft.write(i%2?'A':'B');}
+  assert.equal(draft.undoStack.length,25);
 });
 
 test('vocabulary comes from the backend, without JavaScript case expansion', () => {

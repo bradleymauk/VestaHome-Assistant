@@ -1,8 +1,10 @@
 {
   "schemaVersion": 1,
   "repository": "https://github.com/bradleymauk/VestaHome.git",
-  "revision": "b3186e7f14c957db800ca6a8808763ac2e543c2d",
+  "revision": "16718752a263b2350880132ae1b265f7d342502f",
   "files": {
+    "spec/playground-editing.md": "cf6726dd84c44c077358750b9f05c0c34245510cfefac895340feacf0052e415",
+    "spec/test-vectors/playground-editing-v1.json": "09fcefdf7249ec3692b591ce27db0ff47a478f726bca32dca00ac34a25d81ab3",
     "spec/color-pattern.md": "18744c1d8d77c9cafe8cee49ad4b7c2be07b67d9ce7f41b4ea8307ed7d0a2f04",
     "spec/test-vectors/color-pattern-v1.json": "18bdaf957012db5353fb2f5fc449e3d3fa51ae32c54dbe931286b9895de9c22a",
     "spec/library-catalog-categories.md": "e59fadef5d76e1a0b031a991e1d7c9bb0d0800d84467afe0270be5d7cc1e6114",
@@ -30,6 +32,6 @@
     "spec/test-vectors/library-recovery-v1.json": "3261cfbc9c48eb70d26a4c7a5384444209ff5ab5ae53d0be811265334ee3bf9b",
     "spec/test-vectors/library-categories-v1.json": "b8069d320996f4de52bc48dced8163c3ad15bc6178299ff4e64550bb1455c682",
     "src/VestaHome.Wpf/Resources/Text/AppText.cs": "3be277c6b2e6f20f4e85bd23f08db79002c801a165e1e0b40786a60ca9012816",
-    "src/VestaHome.Wpf/Resources/Text/AppText.Playground.cs": "67d1456772c0acbbc8d12c89efca55ec4437eee2d9e66e7e41b5198650f696aa"
+    "src/VestaHome.Wpf/Resources/Text/AppText.Playground.cs": "c137db173653c536bbd24be48f2140808975385c44ddf26db4f7403fa496cdeb"
   }
 }

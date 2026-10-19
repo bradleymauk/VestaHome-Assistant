@@ -20,6 +20,8 @@ class CatalogProbeTests(unittest.TestCase):
         self.assertEqual(
             (result["combined_items"], result["user_items"], result["originals"]), (100, 70, 30)
         )
+        for key in ("user_first_page", "user_counts", "user_walk"):
+            self.assertIn(key, result)
         output = io.StringIO()
         with redirect_stdout(output):
             report(result)

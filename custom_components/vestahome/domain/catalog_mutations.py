@@ -117,6 +117,12 @@ class CatalogMutations(LibraryMutations):
 
     def rename(self, identity, revision, name):
         item = self._expected(identity, revision, trashed=False)
+        return self.edit(identity, revision, name, item.category_id)
+
+    def edit(self, identity, revision, name, category_id):
+        """Edit one saved copy, including rename-away/link effects, atomically."""
+        item = self._expected(identity, revision, trashed=False)
+        self._category(category_id)
         normalized = normalize_name(name)
         original, state = self._original(normalized), self.catalog.linked(identity)
         if original is not None and (state is None or state.original_id != original.identity):
@@ -125,7 +131,7 @@ class CatalogMutations(LibraryMutations):
         if state is not None and normalized != item.name and original is None:
             self._restore_category(state.category_id)
             self.catalog.update(state, hidden=False, purged=False, replacement_id=None)
-        result = super().rename(identity, revision, normalized)
+        result = super().edit(identity, revision, normalized, category_id)
         if state is not None and result != item and original is not None:
             self.catalog.update(state)
         return result
@@ -138,12 +144,8 @@ class CatalogMutations(LibraryMutations):
         return result
 
     def move(self, identity, revision, category_id):
-        state = self.catalog.linked(identity)
         previous = self._expected(identity, revision, trashed=False)
-        result = super().move(identity, revision, category_id)
-        if state is not None and previous != result:
-            self.catalog.update(state)
-        return result
+        return self.edit(identity, revision, previous.name, category_id)
 
     def restore(self, identity, revision):
         item = self._expected(identity, revision, trashed=True)

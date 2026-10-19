@@ -114,6 +114,18 @@ an implicit overwrite. Moving categories and renaming retain item identity.
 Retry after a known rollback revalidates current state. An acknowledgement lost
 after commit is reconciled by operation ID; it is not an automatic new save.
 
+Saved-row double-click or the explicit Edit action opens an inline name/category
+draft, following Windows' combined edit. Its private `edit` operation validates
+both fields against the same captured item revision and commits them together;
+it is never a Rename request followed by a Move request. One changed edit has
+one new item revision and collection generation, retaining content/capture/order.
+Duplicate or reserved names reject the edit without overwrite or partial move.
+Catalog replacement rename-away reveals/detaches the original atomically; a
+case-only spelling change keeps its own reserved-name link. Cancel, selection/
+page/tab changes and close discard only the inline draft, not durable content.
+Uncertain replies require original-token reconciliation. After a known commit,
+a display-refresh failure must say so and must not invite a second edit.
+
 ## 4. Categories, ordering and catalog originals
 
 Categories have stable IDs independent of their mutable names. Saved is protected,
@@ -168,6 +180,17 @@ their own native undo and the underlying editor history is not invoked. Closing
 Library clears only this stack. A purged or concurrently changed item cannot be
 resurrected from an old undo entry. Bulk mutations are atomic and restore only the
 explicit selection; bulk permanent deletion states its scope and requires consent.
+
+Saved batch archival uses private `delete_selected` with 1–64 distinct active
+user IDs and the exact reviewed generation, on both admitted storage owners.
+Full selection validation precedes writes; a bundled original or non-active user
+rejects the whole operation. One existing transaction archives all records and
+linked overlay revision changes, advances generation once and stores a count-only
+receipt. Replay returns that receipt before rechecking now-stale state. Archived
+contents remain in Deleted with collision-safe recovery; this is not permanent
+deletion or an enlargement of the five Graphics undo slots. The UI review lists
+the exact current-page names and defaults focus to Cancel. Selection is discarded
+on page/category/tab/connection/close changes, not silently expanded across pages.
 
 The private HA adapter's implemented recovery batch is limited to 64 explicit
 stable IDs with an exact collection generation, not a stored-item limit. The

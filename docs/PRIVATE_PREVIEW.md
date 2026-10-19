@@ -32,9 +32,11 @@ test runtimes, artifacts directory or local configuration into HA.
 
 ## A. Recommended first: board-free interface review
 
-Newly built packages include twelve static files: index.html, index.js, editor.js,
+Newly built packages include thirteen static files: index.html, index.js, editor.js,
 session.js, styles.js, shared-labels.js, library-client.js, library-names.js,
-library-panel.js, color-pattern.js, library-review.js and schedule-review.js.
+library-panel.js, history-panel.js, color-pattern.js, library-review.js and schedule-review.js.
+The History module is required by the import graph, but installed History is not
+mounted in this disconnected review; copying it does not enable durable History.
 Installed code mounts the permanent Library panel; the disconnected review composition root
 selects its separate memory-only adapter and never calls the permanent backend.
 Library items and schedule drafts are temporary memory only and lost on reload.
@@ -44,7 +46,7 @@ temporary saved boards/categories first; no bundled catalog is installed yet.
 Schedules never execute, register timers or call HA; time-zone transitions and
 quiet hours are not evaluated by the prototype. Installed scheduling remains
 unavailable. Existing approval to replace fewer files does
-not authorize deploying this expanded twelve-file package; obtain separate approval
+not authorize deploying this expanded thirteen-file package; obtain separate approval
 before updating the owner's hosted preview. No hosted update is performed merely
 by building it. The prototype is not an installed HA Library or a durability test.
 

@@ -36,6 +36,7 @@ _ERRORS = frozenset(
         "invalid_order",
         "invalid_recovery_selection",
         "invalid_deleted_selection",
+        "invalid_saved_selection",
         "item_missing",
         "item_gone",
         "category_missing",

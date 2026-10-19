@@ -6,6 +6,7 @@ from .domain._library_names import SAVED_CATEGORY_ID
 from .domain.library import LibraryError, _identity
 from .domain.library_names import comparison_key, normalize_name
 from .library_database import LibraryStorageError
+from .library_records import _timestamp
 
 PAGE_SIZE = 64
 # Reject oversized corrupt metadata before returning it to Python. At most 65
@@ -38,6 +39,8 @@ class LibrarySummary:
     category_id: str | None = None
     active_count: int | None = None
     deleted_count: int | None = None
+    captured_utc: str | None = None
+    category_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -69,7 +72,10 @@ def page(
     limit=32,
     cursor=None,
     include_counts=False,
+    include_details=False,
 ):
+    if type(include_details) is not bool or (include_details and (categories or trashed)):
+        raise LibraryError("invalid_page")
     if type(include_counts) is not bool or (include_counts and not categories):
         raise LibraryError("invalid_page")
     if type(limit) is not int or not 1 <= limit <= PAGE_SIZE or type(trashed) is not bool:
@@ -109,7 +115,16 @@ def page(
             parameters.extend((cursor.position, cursor.position, cursor.position, cursor.identity))
         sql += " ORDER BY position,id LIMIT ?"
     else:
-        sql = f"SELECT {METADATA_COLUMNS}CASE WHEN length(category_id)=36 THEN category_id END,rank,{NAME_KEY_COLUMN} FROM items WHERE trashed=?"
+        details = (
+            ", CASE WHEN length(CAST(captured_utc AS BLOB))<=40 THEN captured_utc END,"
+            " (SELECT CASE WHEN length(CAST(name AS BLOB))<=320 THEN name END"
+            " FROM categories WHERE id=items.category_id AND active=1),"
+            " (SELECT CASE WHEN length(name_key)<=640 THEN name_key END"
+            " FROM categories WHERE id=items.category_id AND active=1)"
+            if include_details
+            else ""
+        )
+        sql = f"SELECT {METADATA_COLUMNS}CASE WHEN length(category_id)=36 THEN category_id END,rank,{NAME_KEY_COLUMN}{details} FROM items WHERE trashed=?"
         parameters = [int(trashed)]
         if category_id is not None:
             sql += " AND category_id=?"
@@ -130,6 +145,13 @@ def page(
                 raise ValueError()
             if type(revision) is not int or revision < 1 or position < (0 if categories else 1):
                 raise ValueError()
+            if include_details:
+                _timestamp(row[6])
+                if (
+                    normalize_name(row[7]) != row[7]
+                    or comparison_key(row[7]).encode("utf-8") != row[8]
+                ):
+                    raise ValueError()
             entries.append(
                 LibrarySummary(
                     _identity(identity),
@@ -138,6 +160,8 @@ def page(
                     _identity(category) if category is not None else None,
                     row[6] if include_counts else None,
                     row[7] if include_counts else None,
+                    row[6] if include_details else None,
+                    row[7] if include_details else None,
                 )
             )
     except ValueError, TypeError:

@@ -49,6 +49,14 @@ These primitives never commit or increment generation themselves: the
 repository owner must serialize admission, roll back failures, advance generation
 once for a changed command and acknowledge only after COMMIT.
 
+The private saved-item `edit` command combines name and destination under one
+expected revision. It retains payload/capture/order and advances one revision
+for a changed edit. Name reservation, replacement-link updates and rename-away
+original reveal share that transaction; no-op edits retain the generation.
+Disposable abrupt-exit probes cover post-overlay, post-item-write, pre-COMMIT and
+post-COMMIT boundaries, reopening the old complete state or the original complete
+receipt. This is process-exit evidence, not physical power-loss certification.
+
 `domain/catalog_mutations.py` reuses the user-record mutation owner for original
 review/confirmation, first/repeated replacement, rename-away, linked deletion/
 recovery/purge and explicit restore-original. It is independent of SQL and HA.
@@ -99,6 +107,26 @@ interaction, power-loss or combined-scale behavior.
 
 ## Candidate repository, receipts and reads
 
+Saved detail pages combine `users_only=True` with optional `include_details=True`.
+The latter is an exact Boolean admitted only for active user pages (also on the
+legacy owner). The user-page query adds SQL-bounded UTC/category-name/key columns;
+category names use indexed point subqueries in the same read snapshot. Python
+reuses canonical timestamp and normalized-name/key checks, failing closed on
+corrupt/oversized/missing metadata. Results remain at most 64 entries plus one
+lookahead, contain no payloads and preserve existing cursor scopes/order. Neither
+combined/original pages nor category/Deleted queries admit the detail shape.
+No schema, migration, write or separate category-name cache is introduced.
+
+Saved `delete_selected` reuses the existing user-only archive operation for an
+explicit bounded active-user selection. All IDs/lifecycle/generation are admitted
+before the first write; original registry IDs fail user-record admission. Every
+selected saved record and linked overlay revision update belongs to one existing
+receipted transaction. Original hidden state and replacement links remain intact;
+no bundled original is restored or purged. The receipt returns only the affected
+count. Rollback, lost-reply replay and actual abrupt exits after the first archive,
+linked overlay update, before COMMIT and after COMMIT are covered in disposable
+stores. No new schema, migration, SQL owner or runtime dependency is introduced.
+
 `library_catalog_repository.py` now owns explicit read-only startup admission,
 per-operation same-thread connections and immediate write transactions for the
 candidate only. A failed startup revokes admission. It never initializes, upgrades
@@ -126,6 +154,19 @@ it; original-versus-user identity is explicit. Visible originals and active user
 form the active list; hidden, unpurged originals and Deleted users form Deleted.
 An active replacement hides its original from the active list, not from explicit
 original recovery. Purged originals are excluded from ordinary Deleted.
+
+The optional exact-Boolean `users_only` projection selects user records before
+keyset ordering/LIMIT through `library_pages.page`, then tags bounded summaries
+as non-original. Category pages keep all active category identities/order, with
+only indexed user active/Deleted counts; they do not read original overlays.
+Their distinct catalog-user-items/catalog-user-categories cursor tags preserve
+collection, generation, category/lifecycle, canonical counter and position fences.
+Default combined queries remain unchanged; schema-four wire requests do not
+accept this catalog-only flag. These are read-only projections, not stored views
+or a schema/migration/capacity change. Metadata authorizer tests reject payload
+and overlay reads while traversing user pages/counts. Regular scale probes also
+measure user-projection pages/counts and independently traverse all active users
+under the existing time/allocation guards.
 
 Category pages reuse existing ordered/protected-Saved metadata admission and add
 indexed overlay counts inside the same transaction. Global counts retain archives

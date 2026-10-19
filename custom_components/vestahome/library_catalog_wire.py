@@ -110,6 +110,7 @@ def page(value):
                 "revision": str(entry.revision),
                 "category_id": entry.category_id,
                 "is_original": entry.is_original,
+                **wire.summary_details(entry),
             }
             for entry in value.entries
         ],
@@ -144,6 +145,8 @@ def dispatch(repository, payload):
             "token",
             "include_counts",
             "color",
+            "users_only",
+            "include_details",
         },
     )
     op = request["op"]
@@ -216,12 +219,25 @@ def dispatch(repository, payload):
         wire.fields(
             request,
             {"op"},
-            {"limit", "cursor"}
-            | ({"category_id", "trashed"} if op == "page_items" else {"include_counts"}),
+            {"limit", "cursor", "users_only"}
+            | (
+                {"category_id", "trashed", "include_details"}
+                if op == "page_items"
+                else {"include_counts"}
+            ),
         )
         values = {
             "limit": request.get("limit", 32),
-            "cursor": wire._cursor(request.get("cursor"), ("catalog-items", "catalog-categories")),
+            "cursor": wire._cursor(
+                request.get("cursor"),
+                (
+                    "catalog-items",
+                    "catalog-categories",
+                    "catalog-user-items",
+                    "catalog-user-categories",
+                ),
+            ),
+            "users_only": request.get("users_only", False),
         }
         if op == "page_items":
             result = page(
@@ -229,6 +245,7 @@ def dispatch(repository, payload):
                     **values,
                     category_id=request.get("category_id"),
                     trashed=request.get("trashed", False),
+                    include_details=request.get("include_details", False),
                 )
             )
         else:

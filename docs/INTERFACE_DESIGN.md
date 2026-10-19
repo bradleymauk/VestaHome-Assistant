@@ -11,6 +11,11 @@ Neither approval authorizes a new runtime dependency, installation or live-syste
 
 ## First-release scope: direct board typing
 
+Owner update (2026-10-18): HA Advanced Workbench is explicitly deferred.
+Do not add separate Text/VBML/template-source/template-data/logical-JSON editors
+to achieve literal Windows parity. Existing pure compilers and shared contracts
+remain available; this is a presentation-scope deferral, not their removal.
+
 Owner clarification, 2026-10-17: Playground must be available without a physical
 board/key, as in WPF. It is a real virtual target with durable local Current,
 independent editable Preview and explicit local Publish/Refresh; it must never

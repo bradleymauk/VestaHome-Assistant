@@ -6,7 +6,7 @@ public static partial class AppText
     public const string PlaygroundHeading = ApplicationName + " playground";
     public const string PlaygroundDescription =
         "Create and preview messages locally without configuring a board or signing in. A board is required only when you connect, refresh, or send.";
-    public const string PlaygroundInitialDraft = "VESTABOARD PLAYGROUND";
+    public const string PlaygroundInitialDraft = "VESTAHOME PLAYGROUND";
     public const string PlaygroundDraftLabel = "Draft text";
     public const string PlaygroundInputModeLabel = "Input mode";
     public const string PlaygroundDraftHelp = "Text wraps into six rows of 22 bits. Preview updates only when you choose Apply preview.";

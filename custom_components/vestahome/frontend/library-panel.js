@@ -1,12 +1,16 @@
 // Permanent typed Library. The disconnected demo owns a separate adapter;
 // neither this panel nor its client uses a board command or browser persistence.
-import {LibraryClient,libraryError} from './library-client.js';
+import {LibraryClient,libraryError,capturedTime} from './library-client.js';
 import {LibraryNames} from './library-names.js';
 import {UI_LABELS} from './shared-labels.js';
 import {ColorPatternState,createColorPattern,PATTERN_COLORS} from './color-pattern.js';
 
 const ERRORS={invalid_library_name:'Enter a name containing 1–80 UTF-16 units after trimming.',duplicate_name:'That name already exists for this board type. Refresh the collision preview before choosing Overwrite.',duplicate_category:'That category already exists.',stale_revision:'This item changed. Refresh and select it again.',stale_generation:'The Library changed. Refresh before continuing.',stale_page:'The Library changed. Return to the first page.',category_missing:'That category is no longer available.',item_missing:'That item is no longer available.',item_gone:'That item was permanently deleted.',library_busy:'Another Library operation is finishing. Try again when it completes.',library_action_pending:'An earlier operation is unresolved. Check its outcome first.',operation_expired:'The original receipt expired. Inspect Saved and Deleted before any new action. This action will not be replayed.',invalid_operation_token:'The original receipt is unavailable in this collection. No action was replayed.',library_session_changed:'The connection changed. Check the original outcome before retrying.',unauthorized:'Administrator access is required.'};
 const q=(root,selector)=>root.querySelector(selector);
+export function libraryCapturedLabel(value,locale=undefined) {
+  if(!capturedTime(value))throw libraryError('invalid_library_response');
+  return new Intl.DateTimeFormat(locale,{year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(value));
+}
 const DRAG_TYPE='application/x-vestahome-library';
 export const LIBRARY_RECOVERY_LIMIT=64;
 export function libraryDeletedSelection(entries,current,identity,{toggle=false,range=false,anchor=null}={}) {
@@ -18,6 +22,24 @@ export function libraryDeletedSelection(entries,current,identity,{toggle=false,r
   return {identities:ids.filter(id=>selected.has(id)),anchor};
 }
 export const LIBRARY_THUMBNAILS=4;
+export function libraryKeyboardTarget(entries,identity,key,step=1) {
+  if(!entries.length)return null;
+  if(identity===null)return ['Home','ArrowDown','PageDown'].includes(key)?entries[0].id:['End','ArrowUp','PageUp'].includes(key)?entries.at(-1).id:null;
+  const index=entries.findIndex(entry=>entry.id===identity);if(index<0)return null;
+  const distance=Number.isInteger(step)&&step>0?Math.min(step,64):1;
+  const target=key==='Home'?0:key==='End'?entries.length-1:['ArrowUp','PageUp'].includes(key)?Math.max(0,index-(key==='PageUp'?distance:1)):['ArrowDown','PageDown'].includes(key)?Math.min(entries.length-1,index+(key==='PageDown'?distance:1)):[' ','Spacebar'].includes(key)?index:-1;
+  return target<0?null:entries[target].id;
+}
+export function libraryViewportStep(height,rowHeight) {return Number.isFinite(height)&&Number.isFinite(rowHeight)&&height>0&&rowHeight>0?Math.max(1,Math.min(64,Math.floor(height/rowHeight))):1;}
+export function libraryTypeAhead(entries,current,key,previous,now,fold) {
+  if([...key].length!==1||key===' '||key.codePointAt(0)<0x21||key.codePointAt(0)>=0x7f&&key.codePointAt(0)<=0x9f||key.codePointAt(0)>=0xd800&&key.codePointAt(0)<=0xdfff||!Number.isFinite(now))return null;
+  let foldedKey;try{foldedKey=fold(key);}catch{return null;}
+  const fresh=!previous||now<previous.time||now-previous.time>1000,repeated=!fresh&&fold(previous.prefix)===foldedKey;
+  let prefix=fresh||repeated?key:previous.prefix+key;if(prefix.length>80)prefix=key;
+  const index=entries.findIndex(entry=>entry.id===current),find=(text,advance)=>{const start=index<0?0:index+(advance?1:0);for(let offset=0;offset<entries.length;offset++){const entry=entries[(start+offset)%entries.length];if(fold(entry.name).startsWith(fold(text)))return entry.id;}return null;};
+  let identity=find(prefix,fresh||repeated);if(!identity&&prefix!==key){prefix=key;identity=find(prefix,true);}
+  return identity?{identity,state:{prefix,time:now}}:null;
+}
 export function libraryMenuActions(kind,identity,savedId,view) {
   if(view==='deleted'||!identity||(kind==='category'&&identity===savedId))return [];
   if(kind==='item')return [{action:'delete',label:UI_LABELS.DeleteTitleCase}];
@@ -38,6 +60,7 @@ Object.assign(ERRORS,{protected_category:'Saved must remain last and cannot be r
 Object.assign(ERRORS,{stale_catalog_review:'The bundled graphic or its saved replacement changed. Close this review and try again.',catalog_confirmation_required:'This name belongs to a bundled graphic. Review its existing board before replacing it.',catalog_reconciliation_required:'This bundled name needs reconciliation. Nothing was changed.',original_missing:'That bundled graphic is unavailable.',original_gone:'That bundled graphic was permanently removed from this Library.',invalid_lifecycle:'This graphic changed state. Refresh before continuing.'});
 ERRORS.invalid_recovery_selection='Select 1–64 distinct deleted items from this page. Refresh if an item is no longer deleted. Nothing was restored.';
 ERRORS.invalid_deleted_selection='Select 1–64 distinct deleted items from this page. Refresh if an item is no longer deleted. Nothing was permanently deleted.';
+ERRORS.invalid_saved_selection='Select 1–64 distinct active saved boards from this page. Refresh if an item changed. Nothing was deleted.';
 
 export function libraryTrashed(item) {return item.is_original===true?item.hidden||item.purged:item.trashed;}
 export async function libraryDetail(client,entry) {return client.get(entry.id,entry.is_original===true?'get_original':'get');}
@@ -103,13 +126,19 @@ export class LibraryPanel {
     this.categoryDelete=this.dialog('Remove category',`<p data-category-summary></p><p>Keep items moves active boards to Saved. Delete items archives them in Deleted, where restoring a board can recreate this category. Already-deleted boards are unchanged. This group is not part of the five single-board undos.</p><footer><button data-close>Cancel</button><button data-keep-category>Keep items</button><button data-submit>Delete items</button></footer>`);
     q(this.library,'.library-detail p').textContent=UI_LABELS.LibraryPreviewLabel;
     q(this.library,'[data-load]').textContent=UI_LABELS.UseInPlayground;
+    q(this.save,'[data-submit]').textContent=UI_LABELS.Save;
+    style.textContent+='.durable-library .saved-inline-editor{display:grid;grid-template-columns:minmax(0,1fr) minmax(150px,1fr) auto;gap:8px;padding:10px;border:1px solid var(--divider-color);border-radius:6px}.saved-inline-editor label{min-width:0;margin:0}.saved-inline-editor .saved-edit-actions{display:flex;gap:6px;align-items:end}.saved-inline-editor .paging{grid-column:2}.saved-inline-editor select{max-width:100%}@media(max-width:700px){.durable-library .saved-inline-editor{grid-template-columns:1fr}.saved-inline-editor .paging{grid-column:1}}';
+    style.textContent+='.durable-library .saved-board-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,150px) auto;gap:8px;align-items:center;padding:6px;border:1px solid var(--divider-color);border-radius:6px}.saved-board-row>[data-item]{min-width:0;width:100%;border-color:transparent;background:transparent} .saved-board-name,.saved-board-row time{display:block}.saved-board-row time{font-size:12px;color:var(--secondary-text-color);margin-top:3px}.saved-board-category{min-width:0;overflow-wrap:anywhere;color:var(--secondary-text-color)}.saved-board-row:has([data-saved-editor])>.saved-board-category{display:none}.saved-board-actions{display:flex;gap:6px;align-items:center}.saved-board-actions[hidden]{display:none}.saved-board-actions .saved-icon{display:grid;place-items:center;min-width:36px;min-height:36px;padding:8px}.saved-board-actions svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7}.saved-board-actions [data-saved-action="delete"]{color:var(--error-color,#db4437)}.saved-board-row:has([data-item][aria-pressed="true"]){border-color:var(--primary-color)}.saved-board-row:has([data-saved-editor]){display:block}.saved-board-row:has([data-saved-editor])>.saved-board-actions{display:none}@media(max-width:700px){.durable-library .saved-board-row{grid-template-columns:minmax(0,1fr)}.saved-board-actions{justify-content:end}}';
+    style.textContent+='.durable-library .deleted-board-row{grid-template-columns:minmax(0,1fr) auto}.deleted-board-type{display:block;margin-top:3px;font-size:12px;color:var(--secondary-text-color)}.deleted-board-row [data-deleted-action="purge"]{color:var(--error-color,#db4437)}@media(max-width:700px){.durable-library .deleted-board-row{grid-template-columns:minmax(0,1fr)}}';
     style.textContent+='dialog.library-context{position:fixed;margin:0;padding:4px;width:max-content;min-width:140px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);overflow:auto;border-radius:6px}dialog.library-context::backdrop{background:transparent}.library-context [role="menu"]{display:grid;gap:2px}.library-context button{min-height:36px;text-align:left;border-color:transparent;background:transparent}.library-context button:hover{background:var(--secondary-background-color)}.durable-library .category-inline-editor{display:grid;gap:8px;padding:8px 0}.durable-library .category-inline-editor input{margin:0}.durable-library .category-inline-editor button{justify-self:start;min-height:36px}';
     this.installLibraryContext();
+    this.installLibraryHover();
     this.pageEntries=[];this.galleryOffset=0;this.galleryReady=false;
     const galleryStyle=document.createElement('style');galleryStyle.textContent='.durable-library .saved-list.thumbnail-list{grid-template-columns:repeat(4,minmax(0,1fr));max-height:none;align-items:stretch}.durable-library .thumbnail-list button{min-width:0;padding:8px;display:grid;gap:8px;align-content:start;text-align:center}.durable-library .thumbnail-list .board{box-sizing:border-box;gap:1px;padding:3px;pointer-events:none}.durable-library .thumbnail-list .cell{font-size:clamp(3px,3cqw,10px)}.durable-library .thumbnail-list .item-label{overflow-wrap:anywhere;min-width:0}.durable-library [data-carousel][hidden]{display:none}';workspace.shadowRoot.append(galleryStyle);
     q(this.library,'[data-view="saved"]').insertAdjacentHTML('beforebegin','<button data-view="graphics">Graphics</button>');
     q(this.library,'[data-items]').insertAdjacentHTML('afterend','<div class="paging" data-carousel hidden aria-label="Thumbnail navigation"><button data-carousel-prev>Previous thumbnails</button><span data-carousel-position role="status"></span><button data-carousel-next>Next thumbnails</button></div>');
-    for(const [selector,direction] of [['[data-carousel-prev]',-1],['[data-carousel-next]',1]])q(this.library,selector).onclick=()=>this.run(this.library,async valid=>{const offset=this.galleryOffset+direction*LIBRARY_THUMBNAILS;if(offset<0||offset>=this.pageEntries.length)return;this.galleryOffset=offset;await this.drawItems(valid);this.focusAfter=this.library;});
+    for(const [selector,direction] of [['[data-carousel-prev]',-1],['[data-carousel-next]',1]])q(this.library,selector).onclick=()=>this.navigateLibraryCarousel(direction);
+    q(this.library,'[data-items]').addEventListener('wheel',event=>{if(this.view!=='graphics'||this.working||this.drag||this.client.unresolved||!this.galleryReady)return;const delta=Math.abs(event.deltaX)>Math.abs(event.deltaY)?event.deltaX:event.shiftKey?event.deltaY:0,direction=Math.sign(delta),offset=this.galleryOffset+direction*LIBRARY_THUMBNAILS;if(!direction||offset<0||offset>=this.pageEntries.length)return;event.preventDefault();this.navigateLibraryCarousel(direction);},{passive:false});
     this.library.addEventListener('close',()=>{if(!this.library.open){this.pageEntries=[];this.pageScope=null;this.galleryOffset=0;this.galleryReady=false;this.categoryPage=null;this.railReady=false;q(this.library,'[data-category-rail]').replaceChildren();}});
     q(this.library,'[data-category]').closest('label').insertAdjacentHTML('afterend','<div class="paging" aria-label="Category actions"><button data-category-rename>Rename category</button><button data-category-remove>Remove category</button><button data-category-up>Category up</button><button data-category-down>Category down</button></div>');
     q(this.library,'[data-items]').insertAdjacentHTML('beforebegin','<div class="paging" aria-label="Item ordering"><button data-item-up>Item up</button><button data-item-down>Item down</button><span>Select a category to reorder its saved boards.</span></div>');
@@ -124,6 +153,7 @@ export class LibraryPanel {
     this.openButton.onclick=()=>this.openLibrary();this.saveButton.onclick=()=>this.openSave();
     for(const dialog of [this.save,this.library,this.edit]){for(const [selector,next] of [['[data-category-first]',false],['[data-category-next]',true]])q(dialog,selector).onclick=()=>this.run(dialog,async valid=>{await this.categories(dialog,next?dialog.categoryNext:null,valid);if(dialog===this.library)await this.items(null,valid);});}
     q(this.save,'[data-library-name]').oninput=()=>this.buttons();q(this.save,'[data-submit]').onclick=()=>this.saveDraft();
+    this.save.onkeydown=event=>this.handleSaveKey(event);
     q(this.overwrite,'[data-submit]').onclick=()=>this.run(this.overwrite,async valid=>{this.checkCapture();await this.mutation(this.target.review?'replace_original':'overwrite',this.target.review?{review:this.target.review,message:this.capture.message}:{identity:this.target.id,revision:this.target.revision,message:this.capture.message},valid);this.saved();});
     for(const button of this.library.querySelectorAll('[data-view]'))button.onclick=()=>this.run(this.library,async valid=>{this.view=button.dataset.view;await this.items(null,valid);});
     q(this.library,'[data-category]').onchange=()=>this.run(this.library,valid=>this.items(null,valid));
@@ -131,11 +161,117 @@ export class LibraryPanel {
     q(this.library,'[data-category-name]').oninput=()=>this.buttons();q(this.library,'[data-add-category]').onclick=()=>this.run(this.library,async valid=>{const name=this.names.normalize(q(this.library,'[data-category-name]').value);await this.mutation('add_category',{name},valid);q(this.library,'[data-category-name]').value='';await this.categories(this.library,null,valid);await this.items(null,valid);});
     q(this.library,'[data-delete]').onclick=()=>this.changeItem('delete');q(this.library,'[data-restore]').onclick=()=>this.changeItem('restore');
     q(this.library,'[data-purge]').onclick=()=>this.openItemConfirmation('purge');
-    q(this.purge,'[data-submit]').onclick=()=>this.purgeMode==='restore-selected'?this.restoreBulkSelection():this.purgeMode==='purge-selected'?this.purgeBulkSelection():this.run(this.purge,async valid=>{const action=libraryItemCommand(this.purgeMode,this.purgeTarget,this.confirmGeneration);await this.mutation(action.command,action.args,valid);await this.categories(this.library,null,valid);await this.items(null,valid);this.purge.close();});
+    q(this.purge,'[data-submit]').onclick=()=>this.purgeMode==='delete-selected'?this.deleteBulkSelection():this.purgeMode==='restore-selected'?this.restoreBulkSelection():this.purgeMode==='purge-selected'?this.purgeBulkSelection():this.confirmItemAction();
     for(const mode of ['rename','move'])q(this.library,`[data-${mode}]`).onclick=()=>{this.edit.setAttribute('aria-label','Edit saved board');q(this.edit,'h2').textContent='Edit saved board';q(this.edit,'[data-library-name]').setAttribute('aria-label','Rename saved board');this.openEdit(mode);};
     q(this.edit,'[data-library-name]').oninput=()=>this.buttons();q(this.edit,'[data-submit]').onclick=()=>this.submitEdit();
     q(this.library,'[data-load]').onclick=()=>this.loadSelected();
-    this.library.onkeydown=event=>{if(event.target.matches('input,textarea,select')||this.working)return;if(event.key==='Delete'&&this.selected&&this.view!=='deleted'){event.preventDefault();this.changeItem('delete');}else if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'){event.preventDefault();if(this.undo.length)this.undoDelete();}};
+    this.library.onkeydown=event=>this.handleLibraryKey(event);
+  }
+  handleLibraryKey(event) {
+    if(event.defaultPrevented||event.isComposing||event.keyCode===229||this.working||this.client.unresolved||!this.workspace.isConnected||!this.library.open)return;
+    if(event.target.matches('input,textarea,select')||event.target.closest('[contenteditable]:not([contenteditable="false"])'))return;
+    if([this.save,this.overwrite,this.edit,this.purge,this.categoryEdit,this.categoryDelete,this.contextMenu].some(dialog=>dialog?.open))return;
+    if(event.key==='Escape'&&this.hoverHost&&!this.hoverHost.hidden){event.preventDefault();event.stopPropagation?.();this.cancelLibraryHover();return;}
+    if(this.drag)return;
+    if(['saved','deleted'].includes(this.view))return this.handleListKey(event);
+    if(this.view!=='graphics')return;
+    if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.shiftKey){const row=event.target.closest('[data-item]');if(row&&q(this.library,'[data-items]').contains(row)){const index=this.pageEntries.findIndex(entry=>entry.id===row.dataset.item);if(index<0)return;event.preventDefault();event.stopPropagation?.();const target=event.key==='Home'?0:event.key==='End'?this.pageEntries.length-1:Math.max(0,Math.min(this.pageEntries.length-1,index+(event.key==='ArrowLeft'?-1:1)));if(target!==index)return this.focusCarouselIdentity(this.pageEntries[target].id);return;}}
+    if(event.key==='Delete'&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey&&this.selected&&q(this.library,'[data-items]').contains(event.target)){event.preventDefault();return this.changeItem('delete');}
+    if(Boolean(event.ctrlKey)!==Boolean(event.metaKey)&&!event.shiftKey&&!event.altKey&&event.key.toLowerCase()==='z'&&this.undo.length){event.preventDefault();return this.undoDelete();}
+  }
+  navigateLibraryCarousel(direction) {
+    if(this.working||this.client.unresolved||this.drag||this.view!=='graphics'||!this.galleryReady||![-1,1].includes(direction))return;
+    const offset=this.galleryOffset+direction*LIBRARY_THUMBNAILS;if(offset<0||offset>=this.pageEntries.length)return;
+    const focused=this.workspace.shadowRoot.activeElement;
+    return this.run(this.library,async valid=>{this.galleryOffset=offset;await this.drawItems(valid);const edge=focused===q(this.library,'[data-carousel-prev]')&&offset===0||focused===q(this.library,'[data-carousel-next]')&&offset+LIBRARY_THUMBNAILS>=this.pageEntries.length;this.focusAfterElement=focused?.isConnected&&!edge?focused:this.library.querySelector('[data-item]');});
+  }
+  async focusCarouselIdentity(identity) {
+    if(this.working||this.client.unresolved||this.drag||this.view!=='graphics'||!this.galleryReady)return;
+    const index=this.pageEntries.findIndex(entry=>entry.id===identity);if(index<0)return;
+    const scope=this.pageScope,epoch=this.epoch,session=this.librarySession,offset=Math.floor(index/LIBRARY_THUMBNAILS)*LIBRARY_THUMBNAILS;
+    if(offset!==this.galleryOffset)await this.run(this.library,async valid=>{this.galleryOffset=offset;await this.drawItems(valid);});
+    if(this.working||this.client.unresolved||!this.galleryReady||this.view!=='graphics'||this.pageScope!==scope||this.epoch!==epoch||this.librarySession!==session||!this.library.open||!this.workspace.isConnected)return;
+    const row=[...this.library.querySelectorAll('[data-item]')].find(value=>value.dataset.item===identity);if(!row?.isConnected||row.disabled)return;
+    this.focusAfterElement=row;return this.selectLibraryItem(this.pageEntries[index],row,{});
+  }
+  handleListKey(event) {
+    if(this.inlineSaved||this.inlineCategory||event.altKey||(event.ctrlKey&&event.metaKey))return;
+    const source=event.target.closest('[data-item]'),list=q(this.library,'[data-items]');
+    if(source?(source.disabled||source.hidden||!source.isConnected||!list.contains(source)):event.target!==list)return;
+    const current=source?.dataset.item??null,container=source?.closest('[data-saved-row],[data-deleted-row]')||source,step=libraryViewportStep(list.clientHeight,container?.getBoundingClientRect?.().height);
+    let identity=libraryKeyboardTarget(this.pageEntries,current,event.key,step),typed=false;
+    if(!identity&&!event.ctrlKey&&!event.metaKey&&[...event.key].length===1&&event.key!==' '){const match=libraryTypeAhead(this.pageEntries,current,event.key,this.listTypeAhead,event.timeStamp??performance.now(),text=>this.names.key(text));if(match){identity=match.identity;this.listTypeAhead=match.state;typed=true;}else this.listTypeAhead=null;}
+    if(!identity)return;if(!typed)this.listTypeAhead=null;
+    const row=[...this.library.querySelectorAll('[data-item]')].find(value=>value.dataset.item===identity);if(!row||row.disabled||row.hidden||!row.isConnected)return;
+    event.preventDefault();event.stopPropagation?.();
+    const control=event.ctrlKey||event.metaKey,space=[' ','Spacebar'].includes(event.key);
+    // Control+navigation moves the keyboard caret only; it neither selects nor
+    // requests a board. Space explicitly toggles that caret's item instead.
+    if(control&&!event.shiftKey&&!space){row.focus();row.scrollIntoView?.({block:'nearest'});return;}
+    const anchor=this.view==='saved'?this.savedAnchor:this.deletedAnchor,modifiers={ctrlKey:control,shiftKey:typed?false:event.shiftKey,selectionAnchor:anchor||source?.dataset.item||identity};
+    const entry=this.pageEntries.find(value=>value.id===identity);
+    return this.view==='saved'?this.selectLibraryItem(entry,row,modifiers):this.selectDeletedItem(entry,modifiers);
+  }
+  handleSaveKey(event) {
+    // Native buttons/select pickers keep their own Enter behavior. Never turn an
+    // IME commit or the Cancel-focused overwrite review into a save/overwrite.
+    if(event.key!=='Enter'||event.defaultPrevented||event.isComposing||event.keyCode===229||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||this.working||this.client.unresolved||!this.workspace.isConnected||!this.save.open||this.overwrite.open)return;
+    if(event.target!==q(this.save,'[data-library-name]')||q(this.save,'[data-submit]').disabled)return;
+    event.preventDefault();return this.saveDraft();
+  }
+  closeInlineSaved(restore=true) {
+    const editing=this.inlineSaved;this.inlineSaved=null;if(!editing)return;
+    editing.row.hidden=false;editing.element.remove();
+    if(restore&&editing.row.isConnected&&!editing.row.disabled&&this.workspace.isConnected&&this.library.open)editing.row.focus();
+  }
+  assertInlineSaved(editing) {
+    if(!editing||this.inlineSaved!==editing||!this.workspace.isConnected||!this.library.open||this.view!=='saved'||editing.epoch!==this.epoch||editing.session!==this.librarySession||!editing.row.isConnected)throw libraryError('library_session_changed');
+    if(editing.stale)throw libraryError('stale_generation');
+  }
+  async inlineSavedCategories(editing,cursor,valid) {
+    this.assertInlineSaved(editing);await this.categories(editing.element,cursor,valid);
+    const probe=await this.client.page('page_categories',{limit:1});valid();this.assertInlineSaved(editing);
+    if(probe.generation!==editing.generation){editing.stale=true;throw libraryError('stale_generation');}
+  }
+  createSavedEditor(item,row) {
+    const element=document.createElement('div');element.className='saved-inline-editor';element.setAttribute('role','group');element.setAttribute('aria-label','Edit saved board');element.dataset.savedEditor='';
+    element.innerHTML=`<label>Name<input data-library-name maxlength="80" aria-label="Saved board name"></label><label>${UI_LABELS.CategoryName}<select data-category aria-label="${UI_LABELS.CategoryName}"></select></label><div class="saved-edit-actions"><button data-inline-cancel>Cancel</button><button data-inline-save class="primary">${UI_LABELS.Save}</button></div><div class="paging"><button data-category-first>First categories</button><button data-category-next>More categories</button></div>`;
+    const input=q(element,'[data-library-name]'),select=q(element,'[data-category]'),save=q(element,'[data-inline-save]');input.value=item.name;
+    return {element,input,select,save,row,identity:item.id,revision:item.revision,generation:this.pageScope.generation,epoch:this.epoch,session:this.librarySession};
+  }
+  beginSavedEdit(row) {
+    if(this.working||this.client.unresolved||this.view!=='saved'||(this.savedSelection?.size||0)>1||!this.library.contains(row))return;
+    const entry=this.pageEntries.find(item=>item.id===row.dataset.item);if(!entry||entry.is_original)return;
+    const target={...entry,kind:'item',row,generation:this.pageScope.generation,scope:this.pageScope.category_id,users_only:this.pageScope.users_only===true,epoch:this.epoch,session:this.librarySession,view:this.view};
+    return this.run(this.library,async valid=>{
+      const item=await this.readLibraryContext(target,valid),category=await this.client.get(item.category_id,'get_category');valid();this.assertLibraryContext(target);
+      this.closeInlineCategory(false);this.closeInlineSaved(false);
+      const editing=this.createSavedEditor(item,row);this.inlineSaved=editing;editing.select.replaceChildren(new Option(category.name,category.id));
+      try{await this.inlineSavedCategories(editing,null,valid);}catch(error){this.closeInlineSaved(false);throw error;}
+      editing.input.oninput=()=>this.buttons();q(editing.element,'[data-inline-cancel]').onclick=()=>{if(!this.working){this.closeInlineSaved();this.buttons();}};
+      editing.element.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();if(!this.working){this.closeInlineSaved();this.buttons();}}};
+      for(const [selector,next] of [['[data-category-first]',false],['[data-category-next]',true]])q(editing.element,selector).onclick=()=>this.run(this.library,async current=>{this.focusAfterElement=editing.select;await this.inlineSavedCategories(editing,next?editing.element.categoryNext:null,current);});
+      editing.save.onclick=()=>this.saveInlineSaved();row.parentElement.insertBefore(editing.element,row.nextSibling);row.hidden=true;this.focusAfterElement=editing.input;
+    });
+  }
+  saveInlineSaved() {
+    if(this.working||this.client.unresolved||!this.inlineSaved)return;
+    const editing=this.inlineSaved;
+    return this.run(this.library,async valid=>{
+      this.assertInlineSaved(editing);this.focusAfterElement=editing.input;
+      const args={identity:editing.identity,revision:editing.revision,name:this.names.normalize(editing.input.value),category_id:editing.select.value};
+      const result=await this.mutation('edit',args,valid);this.closeInlineSaved(false);this.focusAfterElement=null;await this.finishSavedEdit(result,valid);
+    });
+  }
+  async finishSavedEdit(result,valid) {
+    q(this.library,'[data-status]').textContent='Changes saved. Nothing was published.';
+    try{await this.categories(this.library,null,valid);await this.items(null,valid);const list=q(this.library,'[data-items]');list.tabIndex=-1;this.focusAfterElement=[...this.library.querySelectorAll('[data-item]')].find(row=>row.dataset.item===result.references[0]?.id)||list;}
+    catch{valid();q(this.library,'[data-error]').textContent='Changes committed, but the display refresh could not finish. Refresh Library; do not repeat the edit.';}
+  }
+  doubleClickSaved(row) {
+    if(this.view!=='saved'||!this.pageEntries.some(item=>item.id===row.dataset.item&&!item.is_original))return;
+    if(this.working){if(this.itemSelection?.row===row)this.itemSelection.pendingEdit=true;return;}
+    return this.beginSavedEdit(row);
   }
   installLibraryContext() {
     const dialog=document.createElement('dialog'),choices=document.createElement('div');
@@ -154,7 +290,7 @@ export class LibraryPanel {
     this.library.addEventListener('contextmenu',event=>{const row=event.target.closest('[data-item],[data-category-id]');if(!row)return;event.preventDefault();this.openLibraryContext(row,event);});
     this.library.addEventListener('keydown',event=>{if(event.key!=='ContextMenu'&&!(event.shiftKey&&event.key==='F10'))return;const row=event.target.closest('[data-item],[data-category-id]');if(!row)return;event.preventDefault();this.openLibraryContext(row);});
     this.library.addEventListener('scroll',()=>this.closeLibraryContext(false),true);
-    this.library.addEventListener('close',()=>{this.closeLibraryContext(false);this.closeInlineCategory(false);});
+    this.library.addEventListener('close',()=>{this.itemSelection=null;this.closeLibraryContext(false);this.closeInlineCategory(false);this.closeInlineSaved(false);});
   }
   closeLibraryContext(restore=true) {
     const target=this.contextTarget;this.contextTarget=null;
@@ -165,19 +301,21 @@ export class LibraryPanel {
   assertLibraryContext(target) {
     if(!this.workspace.isConnected||!this.library.open||target.epoch!==this.epoch||target.session!==this.librarySession||target.view!==this.view||!target.row.isConnected||this.client.unresolved)throw libraryError('library_session_changed');
     if(target.generation!==this.pageScope?.generation||target.generation!==this.categoryPage?.generation)throw libraryError('stale_generation');
+    if(Boolean(target.users_only)!==Boolean(this.pageScope.users_only))throw libraryError('stale_generation');
   }
   async readLibraryContext(target,valid) {
     this.assertLibraryContext(target);
     const detail=target.kind==='category'?await this.client.get(target.id,'get_category'):await libraryDetail(this.client,target);valid();this.assertLibraryContext(target);
-    if(detail.id!==target.id||(target.revision!==null&&detail.revision!==target.revision)||(target.kind==='item'&&(libraryTrashed(detail)||Boolean(detail.is_original)!==Boolean(target.is_original)||detail.category_id!==target.category_id)))throw libraryError('stale_revision');
-    const page=await this.client.page(target.kind==='category'?'page_categories':'page_items',target.kind==='category'?{limit:1}:{category_id:target.scope,trashed:false,limit:1});valid();this.assertLibraryContext(target);if(page.generation!==target.generation)throw libraryError('stale_generation');return detail;
+    if(detail.id!==target.id||(target.revision!==null&&detail.revision!==target.revision)||(target.kind==='item'&&(Boolean(libraryTrashed(detail))!==Boolean(target.trashed)||(target.trashed&&detail.is_original&&detail.purged)||Boolean(detail.is_original)!==Boolean(target.is_original)||detail.category_id!==target.category_id)))throw libraryError('stale_revision');
+    const options=target.kind==='category'?{limit:1}:{category_id:target.scope,trashed:target.trashed===true,limit:1};if(target.users_only)options.users_only=true;
+    const page=await this.client.page(target.kind==='category'?'page_categories':'page_items',options);valid();this.assertLibraryContext(target);if(page.generation!==target.generation)throw libraryError('stale_generation');return detail;
   }
   openLibraryContext(row,event,directAction=null) {
     if(this.working||this.client.unresolved||!this.railReady||row.disabled||!this.library.contains(row))return;
     const kind=row.hasAttribute('data-item')?'item':'category',identity=kind==='item'?row.dataset.item:row.dataset.categoryId;
     const actions=libraryMenuActions(kind,identity,this.savedId,this.view);if(!actions.length)return;
     const entry=kind==='item'?this.pageEntries.find(item=>item.id===identity):this.categoryPage.entries.find(category=>category.id===identity)||{id:identity,revision:null};if(!entry)return;
-    const target={id:entry.id,revision:entry.revision,is_original:entry.is_original,category_id:entry.category_id,kind,row,generation:this.pageScope.generation,scope:this.pageScope.category_id,epoch:this.epoch,session:this.librarySession,view:this.view};
+    const target={id:entry.id,revision:entry.revision,is_original:entry.is_original,category_id:entry.category_id,kind,row,generation:this.pageScope.generation,scope:this.pageScope.category_id,users_only:this.pageScope.users_only===true,epoch:this.epoch,session:this.librarySession,view:this.view};
     if(directAction==='edit'&&kind==='category')return this.beginInlineCategory(target);
     return this.run(this.library,async valid=>{
       if(kind==='item')this.clearSelection();
@@ -231,6 +369,7 @@ export class LibraryPanel {
   installLibraryDrag() {
     const button=document.createElement('button');button.type='button';button.dataset.itemNewCategory='';button.textContent='Move to new category…';button.title='Select a saved board or drag it here to create a category and move it together.';q(this.library,'.category-sidebar').append(button);button.onclick=()=>{if(this.selected)this.openNewCategory(this.selected);else q(this.library,'[data-status]').textContent='Select a saved board, or drag one onto Move to new category.';};
     this.library.addEventListener('dragstart',event=>{
+      this.cancelLibraryHover();this.listTypeAhead=null;
       const row=event.target.closest('[data-item],[data-category-id]');if(!row||this.working||this.client.unresolved||this.view==='deleted'||!event.dataTransfer){event.preventDefault();return;}
       const kind=row.hasAttribute('data-item')?'item':'category',id=kind==='item'?row.dataset.item:row.dataset.categoryId;
       const entry=(kind==='item'?this.pageEntries:this.categoryPage?.entries||[]).find(item=>item.id===id);
@@ -293,7 +432,7 @@ export class LibraryPanel {
   }
   connect(hass) {if(this.client.hass?.connection!==hass.connection){this.reset();}this.client.connect(hass);this.openButton.disabled=this.saveButton.disabled=false;this.openButton.title='Open permanent Library';this.saveButton.title='Save the complete Preview to the permanent Library';}
   disconnect() {this.reset();this.client.disconnect();this.openButton.disabled=this.saveButton.disabled=true;}
-  reset() {this.patternState=this.patternPreview=null;this.categorySelection=null;this.closeLibraryContext(false);this.closeInlineCategory(false);this.focusAfterElement=null;this.clearDrag();this.epoch++;this.resetting=true;for(const dialog of [this.categoryEdit,this.categoryDelete,this.purge,this.overwrite,this.edit,this.save,this.library]){if(dialog.open){dialog.suppressClose=true;dialog.close();}}this.resetting=false;this.capture=this.target=this.selected=this.categoryTarget=null;this.categoryPage=null;this.railReady=false;this.railFocus=undefined;q(this.library,'[data-category-rail]').replaceChildren();this.undo=[];}
+  reset() {this.listTypeAhead=null;this.cancelLibraryHover();this.patternState=this.patternPreview=null;this.categorySelection=this.itemSelection=null;this.closeLibraryContext(false);this.closeInlineCategory(false);this.closeInlineSaved(false);this.focusAfterElement=null;this.clearDrag();this.epoch++;this.resetting=true;for(const dialog of [this.categoryEdit,this.categoryDelete,this.purge,this.overwrite,this.edit,this.save,this.library]){if(dialog.open){dialog.suppressClose=true;dialog.close();}}this.resetting=false;this.capture=this.target=this.selected=this.categoryTarget=null;this.categoryPage=null;this.railReady=false;this.railFocus=undefined;q(this.library,'[data-category-rail]').replaceChildren();this.undo=[];}
   dialog(title,body,attribute) {
     const dialog=document.createElement('dialog');dialog.className='durable-library';dialog.setAttribute('aria-label',title);if(attribute)dialog.setAttribute(attribute,'');dialog.innerHTML='<h2></h2>'+body+'<p data-error class="error" role="alert"></p><p data-status role="status"></p><div class="outcome"><button data-retry-library>Retry Library</button><button data-reconcile>Check original outcome</button><button data-retry-original>Retry original action</button></div>';q(dialog,'h2').textContent=title;
     q(dialog,'[data-close]').onclick=()=>dialog.close();dialog.oncancel=event=>{if(this.working)event.preventDefault();};
@@ -303,11 +442,11 @@ export class LibraryPanel {
     q(dialog,'[data-retry-original]').onclick=()=>this.run(dialog,async valid=>{const result=await this.client.retryOriginal();valid();await this.confirmRecovered(dialog,result,valid);});
     this.workspace.shadowRoot.append(dialog);return dialog;
   }
-  show(dialog) {this.closeLibraryContext(false);this.closeInlineCategory(false);this.epoch++;q(dialog,'[data-error]').textContent=q(dialog,'[data-status]').textContent='';dialog.showModal();this.focusAfter=dialog;this.buttons();}
+  show(dialog) {this.listTypeAhead=null;this.cancelLibraryHover();this.closeLibraryContext(false);this.closeInlineCategory(false);this.closeInlineSaved(false);this.epoch++;q(dialog,'[data-error]').textContent=q(dialog,'[data-status]').textContent='';dialog.showModal();this.focusAfter=dialog;this.buttons();}
   async run(dialog,operation) {
-    if(this.working)return;this.closeLibraryContext(false);this.clearDrag();this.working=true;const epoch=this.epoch;const valid=()=>{if(!this.workspace.isConnected||!dialog.open||epoch!==this.epoch)throw libraryError('library_session_changed');};this.buttons();q(dialog,'[data-error]').textContent='';
-    try{await operation(valid);}catch(error){if(dialog.open&&epoch===this.epoch)q(dialog,'[data-error]').textContent=ERRORS[error.code]||'Library operation not confirmed. Retry Library if storage is unavailable, then check the original outcome before saving again.';}
-    finally{this.working=false;this.buttons();const focus=this.focusAfter;this.focusAfter=null;const element=this.focusAfterElement;this.focusAfterElement=null;const railFocus=this.railFocus;this.railFocus=undefined;if(element?.isConnected&&!element.disabled&&this.workspace.isConnected){element.focus();if(element===this.inlineCategory?.input)element.select();}else if(focus?.open&&this.workspace.isConnected){const railButton=focus===this.library&&railFocus!==undefined?[...focus.querySelectorAll('[data-category-id]')].find(button=>button.dataset.categoryId===railFocus&&!button.disabled):null;(railButton||q(focus,[this.save,this.categoryEdit].includes(focus)||(focus===this.edit&&this.editMode==='new-category')?'[data-library-name]':focus===this.library?`[data-view="${this.view}"]`:'[data-close]')).focus();}}
+    if(this.working)return;this.cancelLibraryHover();this.closeLibraryContext(false);this.clearDrag();this.working=true;const epoch=this.epoch;const valid=()=>{if(!this.workspace.isConnected||!dialog.open||epoch!==this.epoch)throw libraryError('library_session_changed');};this.buttons();q(dialog,'[data-error]').textContent='';
+    try{if(this.hoverTask){await this.hoverTask;valid();}await operation(valid);}catch(error){if(dialog.open&&epoch===this.epoch)q(dialog,'[data-error]').textContent=error.code==='duplicate_name'&&this.inlineSaved?'That name already exists for this board type. Choose a different name; no edit was saved.':ERRORS[error.code]||'Library operation not confirmed. Retry Library if storage is unavailable, then check the original outcome before saving again.';}
+    finally{this.working=false;this.buttons();const focus=this.focusAfter;this.focusAfter=null;const element=this.focusAfterElement;this.focusAfterElement=null;const railFocus=this.railFocus;this.railFocus=undefined;if(element?.isConnected&&!element.disabled&&this.workspace.isConnected){element.focus();if(element===this.inlineCategory?.input||element===this.inlineSaved?.input)element.select();}else if(focus?.open&&this.workspace.isConnected){const railButton=focus===this.library&&railFocus!==undefined?[...focus.querySelectorAll('[data-category-id]')].find(button=>button.dataset.categoryId===railFocus&&!button.disabled):null;(railButton||q(focus,[this.save,this.categoryEdit].includes(focus)||(focus===this.edit&&this.editMode==='new-category')?'[data-library-name]':focus===this.library?`[data-view="${this.view}"]`:'[data-close]')).focus();}}
   }
   validName(value) {try{this.names.normalize(value);return true;}catch{return false;}}
   buttons() {
@@ -326,23 +465,31 @@ export class LibraryPanel {
     q(this.library,'[data-next]').disabled=this.working||!this.itemNext;
     for(const button of this.library.querySelectorAll('[data-category-id]')){button.disabled=(this.working||!this.railReady)&&this.categorySelection?.row!==button;button.draggable=!this.working&&!button.disabled&&!unresolved&&this.view!=='deleted'&&Boolean(button.dataset.categoryId)&&button.dataset.categoryId!==this.savedId&&this.inlineCategory?.identity!==button.dataset.categoryId&&this.categoryPage.entries.some(entry=>entry.id===button.dataset.categoryId);}
     if(this.inlineCategory)this.inlineCategory.save.disabled=this.working||unresolved||!this.validName(this.inlineCategory.input.value);
+    if(this.inlineSaved){const editing=this.inlineSaved;editing.input.readOnly=this.working||unresolved;editing.select.disabled=this.working||unresolved||editing.stale;editing.save.disabled=this.working||unresolved||editing.stale||!this.validName(editing.input.value)||!editing.select.value;q(editing.element,'[data-inline-cancel]').disabled=this.working;q(editing.element,'[data-category-first]').disabled=this.working||unresolved||editing.stale||!editing.element.categoryCursor;q(editing.element,'[data-category-next]').disabled=this.working||unresolved||editing.stale||!editing.element.categoryNext;}
+    this.syncSavedRowActions();
+    this.syncDeletedRowActions();
     q(this.library,'[data-item-new-category]').disabled=this.working||unresolved||!this.railReady||!this.pageEntries.length||this.view==='deleted';
     const graphics=this.view==='graphics';q(this.library,'[data-carousel]').hidden=!graphics;
     q(this.library,'[data-carousel-prev]').disabled=this.working||!graphics||this.galleryOffset===0;
     q(this.library,'[data-carousel-next]').disabled=this.working||!graphics||this.galleryOffset+LIBRARY_THUMBNAILS>=this.pageEntries.length;
-    for(const row of this.library.querySelectorAll('[data-item]')){row.disabled=this.working||(graphics&&!this.galleryReady);row.draggable=!row.disabled&&!unresolved&&this.railReady&&this.view!=='deleted';}
-    for(const action of ['load','delete','restore','purge','rename','move']){const button=q(this.library,`[data-${action}]`),deleted=this.view==='deleted';button.hidden=(['restore','purge'].includes(action)?!deleted:deleted)||(action==='rename'&&this.selected?.is_original===true);button.disabled=this.working||!this.selected||(action!=='load'&&unresolved);}
+    for(const row of this.library.querySelectorAll('[data-item]')){row.disabled=(this.working&&this.itemSelection?.row!==row)||(graphics&&!this.galleryReady);row.draggable=!this.working&&!row.disabled&&!unresolved&&this.railReady&&this.view!=='deleted';}
+    for(const action of ['load','delete','restore','purge','rename','move']){const button=q(this.library,`[data-${action}]`);button.hidden=this.view!=='graphics'||['restore','purge'].includes(action)||(action==='rename'&&this.selected?.is_original===true);button.disabled=this.working||!this.selected||(action!=='load'&&unresolved);}
+    if(this.inlineSaved)for(const action of ['load','delete','rename','move'])q(this.library,`[data-${action}]`).disabled=true;
     if(this.recoveryInstalled){const deleted=this.view==='deleted',count=this.deletedSelection?.size||0,multiple=deleted&&count>1;
+      const saved=this.view==='saved',savedCount=this.savedSelection?.size||0,savedMultiple=saved&&savedCount>1,deleteSaved=q(this.library,'[data-delete-selected]');
+      deleteSaved.hidden=!savedMultiple;deleteSaved.disabled=this.working||unresolved||Boolean(this.inlineSaved);
+      if(savedMultiple){for(const action of ['load','delete','rename','move'])q(this.library,`[data-${action}]`).hidden=true;for(const row of this.library.querySelectorAll('[data-item]'))row.draggable=false;}
       for(const action of ['restore','purge','load'])if(multiple)q(this.library,`[data-${action}]`).hidden=true;
       const selected=q(this.library,'[data-restore-selected]'),purge=q(this.library,'[data-purge-selected]'),bundled=q(this.library,'[data-restore-bundled]'),status=q(this.library,'[data-recovery-selection]');selected.hidden=purge.hidden=!multiple;bundled.hidden=!deleted||!this.client.catalog;selected.disabled=purge.disabled=bundled.disabled=this.working||unresolved;
-      status.hidden=!deleted;status.textContent=`${count} selected on this page. Ctrl-click toggles; Shift-click selects a range. Changing page, category or tab clears the selection.`;
-      if(['restore-selected','purge-selected'].includes(this.purgeMode))q(this.purge,'[data-submit]').disabled=this.working||unresolved||!this.bulkCapture;
+      status.hidden=!deleted&&!saved;status.textContent=`${saved?savedCount:count} selected on this page. Ctrl-click toggles; Shift-click selects a range. Arrows/Home/End/Page Up/Down navigate; type a name to jump on this page; Shift extends; Ctrl moves focus only; Ctrl+Space toggles. Changing page, category or tab clears the selection.`;
+      if(['restore-selected','purge-selected','delete-selected'].includes(this.purgeMode))q(this.purge,'[data-submit]').disabled=this.working||unresolved||!this.bulkCapture;
     }
     this.syncGraphicPatternControls();
   }
   async admitted(valid) {const status=await this.client.status();valid();if(status.state!=='ready')throw libraryError(status.error);q(this.library,'[data-library-kind]').textContent=this.client.catalog?'Bundled graphics and saved boards. Changes are stored in the permanent Library; nothing is published.':'User-saved boards only. This existing Library has no bundled catalog.';}
   async categories(dialog,cursor,valid) {
-    const page=await this.client.page('page_categories',{limit:32,cursor,...(dialog===this.library?{include_counts:true}:{})});valid();dialog.categoryNext=page.next_cursor;dialog.categoryCursor=cursor;if(dialog===this.library)this.categoryPage=page;
+    const usersOnly=dialog===this.library&&this.client.catalog&&this.view==='saved';
+    const page=await this.client.page('page_categories',{limit:32,cursor,...(dialog===this.library?{include_counts:true}:{}),...(usersOnly?{users_only:true}:{})});valid();dialog.categoryNext=page.next_cursor;dialog.categoryCursor=cursor;if(dialog===this.library){this.categoryPage=page;this.categoryUsersOnly=Boolean(usersOnly);}
     const select=q(dialog,'[data-category]'),previous=select.value,previousName=select.selectedOptions[0]?.textContent;const categories=[...(dialog===this.library?[{id:'',name:'All categories'}]:[]),...page.entries.filter(category=>category.id!==this.savedId)];if(previous&&previous!==this.savedId&&previousName&&!categories.some(category=>category.id===previous))categories.push({id:previous,name:previousName});categories.push({id:this.savedId,name:'Saved'});select.replaceChildren(...categories.map(category=>new Option(category.name,category.id)));select.value=categories.some(category=>category.id===previous)?previous:dialog===this.library?'':this.savedId;if(dialog===this.library)this.drawCategoryRail();
   }
   openSave() {if(this.working)return;this.workspace.stopPreview();this.capture={revision:this.workspace.draft.revision,message:structuredClone(this.workspace.draft.message()),load:this.workspace.loadGeneration};q(this.save,'[data-library-name]').value='';q(this.save,'[data-category]').replaceChildren(new Option('Saved',this.savedId));this.show(this.save);q(this.save,'[data-library-name]').focus();this.run(this.save,async valid=>{await this.admitted(valid);await this.categories(this.save,null,valid);});}
@@ -350,28 +497,117 @@ export class LibraryPanel {
   saveDraft() {this.run(this.save,async valid=>{this.checkCapture();const name=this.names.normalize(q(this.save,'[data-library-name]').value);const review=this.client.catalog?await this.client.originalReview(name,true):null;valid();this.checkCapture();if(review){this.target={review};q(this.overwrite,'[data-existing-name]').textContent=name+' · bundled graphic / current replacement';q(this.overwrite,'p').textContent=review.target_id?'The previous saved replacement will remain recoverable in Deleted. Its category and position are retained.':'A saved replacement will take the bundled original’s place. The original remains recoverable in Deleted.';this.board(q(this.overwrite,'[data-existing]'),review.message);this.show(this.overwrite);q(this.overwrite,'[data-close]').focus();return;}const existing=await this.client.find(name);valid();this.checkCapture();if(existing){const category=await this.client.get(existing.category_id,'get_category');valid();this.target=existing;q(this.overwrite,'[data-existing-name]').textContent=existing.name+' · '+category.name;q(this.overwrite,'p').textContent='The previous version will remain recoverable in Deleted. The existing name, category and position are retained.';this.board(q(this.overwrite,'[data-existing]'),existing.message);this.show(this.overwrite);q(this.overwrite,'[data-close]').focus();}else{await this.mutation('create',{name,category_id:q(this.save,'[data-category]').value,message:this.capture.message},valid);this.saved();}});}
   saved() {q(this.workspace.shadowRoot,'[data-notice]').textContent='Saved to the permanent Library. Nothing was published.';this.overwrite.close();this.save.close();}
   board(element,message) {this.renderer(element,message.bits.flat(),this.metadata.display,-1,[],'Saved board preview');element.setAttribute('role','img');}
-  openLibrary() {if(this.working)return;this.librarySession=(this.librarySession||0)+1;this.view='saved';this.selected=null;this.undo=[];q(this.library,'[data-empty]').textContent='';this.itemNext=null;this.loaded=false;q(this.library,'[data-category-name]').value='';q(this.library,'[data-category]').replaceChildren(new Option('All categories',''),new Option('Saved',this.savedId));this.show(this.library);q(this.library,'[data-view="saved"]').focus();this.run(this.library,async valid=>{await this.admitted(valid);await this.categories(this.library,null,valid);await this.items(null,valid);});}
+  openLibrary() {if(this.working)return;this.librarySession=(this.librarySession||0)+1;this.view='graphics';this.selected=null;this.undo=[];q(this.library,'[data-empty]').textContent='';this.itemNext=null;this.loaded=false;q(this.library,'[data-category-name]').value='';q(this.library,'[data-category]').replaceChildren(new Option('All categories',''),new Option('Saved',this.savedId));this.show(this.library);q(this.library,'[data-view="graphics"]').focus();this.run(this.library,async valid=>{await this.admitted(valid);await this.categories(this.library,null,valid);await this.items(null,valid);});}
   async items(cursor,valid,preferredOffset=0) {
+    this.listTypeAhead=null;this.cancelLibraryHover();
     this.focusAfter=this.library;
     // Invalidate old targets before awaiting a new page, including failed reads.
     this.pageEntries=[];this.pageScope=null;this.itemNext=null;this.galleryOffset=0;this.galleryReady=false;this.drawCategoryRail();this.clearSelection();q(this.library,'[data-items]').replaceChildren();q(this.library,'[data-empty]').textContent=q(this.library,'[data-carousel-position]').textContent='';
-    const select=q(this.library,'[data-category]'),scope={trashed:this.view==='deleted',category_id:select.value||null};const page=await this.client.page('page_items',{limit:32,cursor,...scope});valid();if(this.categoryPage?.generation!==page.generation)await this.categories(this.library,null,valid);if(this.categoryPage.generation!==page.generation)throw libraryError('stale_page');this.itemNext=page.next_cursor;this.pageEntries=page.entries;this.pageScope={...scope,generation:page.generation};
+    const select=q(this.library,'[data-category]'),usersOnly=this.client.catalog===true&&this.view==='saved',scope={trashed:this.view==='deleted',category_id:select.value||null,...(usersOnly?{users_only:true}:{})};
+    const page=await this.client.page('page_items',{limit:32,cursor,...scope,...(this.view==='saved'?{include_details:true}:{})});valid();if(this.categoryPage?.generation!==page.generation||Boolean(this.categoryUsersOnly)!==usersOnly)await this.categories(this.library,null,valid);if(this.categoryPage.generation!==page.generation||Boolean(this.categoryUsersOnly)!==usersOnly)throw libraryError('stale_page');this.itemNext=page.next_cursor;this.pageEntries=page.entries;this.pageScope={...scope,generation:page.generation};
     this.galleryOffset=Math.min(preferredOffset,Math.max(0,Math.floor((page.entries.length-1)/LIBRARY_THUMBNAILS)*LIBRARY_THUMBNAILS));
     for(const tab of this.library.querySelectorAll('[data-view]'))tab.setAttribute('aria-pressed',String(tab.dataset.view===this.view));
     await this.drawItems(valid);this.drawCategoryRail(true);q(this.library,'[data-empty]').textContent=page.entries.length?'':this.view==='deleted'?'No deleted items in this view.':'No saved boards in this view.';this.focusAfter=this.library;
   }
-  clearSelection() {this.deletedSelection=new Set();this.deletedAnchor=null;this.selected=null;this.drawGraphicColors();for(const row of this.library.querySelectorAll('[data-item]'))row.setAttribute('aria-pressed','false');q(this.library,'[data-detail]').replaceChildren();}
+  clearSelection() {this.closeInlineSaved(false);this.savedSelection=new Set();this.savedAnchor=null;this.deletedSelection=new Set();this.deletedAnchor=null;this.selected=null;this.drawGraphicColors();for(const row of this.library.querySelectorAll('[data-item]'))row.setAttribute('aria-pressed','false');q(this.library,'[data-detail]').replaceChildren();}
   itemButton(item) {
     const button=document.createElement('button');button.textContent=item.name;button.setAttribute('aria-label',item.name);button.setAttribute('aria-pressed','false');button.dataset.item=item.id;
-    button.onclick=event=>this.view==='deleted'?this.selectDeletedItem(item,event):this.run(this.library,async valid=>{this.clearSelection();const detail=await libraryDetail(this.client,item);valid();if(detail.id!==item.id||detail.revision!==item.revision||libraryTrashed(detail)!==(this.view==='deleted')||Boolean(detail.is_original)!==Boolean(item.is_original))throw libraryError('stale_revision');this.selected=detail;for(const row of this.library.querySelectorAll('[data-item]'))row.setAttribute('aria-pressed',String(row.dataset.item===item.id));this.board(q(this.library,'[data-detail]'),detail.message);this.drawGraphicColors();});return button;
+    if(['saved','deleted'].includes(this.view))button.setAttribute('aria-keyshortcuts','ArrowUp ArrowDown Home End PageUp PageDown Space Control+Space Shift+ArrowUp Shift+ArrowDown Shift+Home Shift+End');
+    button.onclick=event=>{this.listTypeAhead=null;return this.view==='deleted'?this.selectDeletedItem(item,event):this.selectLibraryItem(item,button,event);};button.ondblclick=()=>this.doubleClickSaved(button);
+    if(['saved','deleted'].includes(this.view)){button.onpointerenter=event=>{if(event.pointerType!=='touch')this.scheduleLibraryHover(button);};button.onpointerleave=()=>this.cancelLibraryHover();button.onblur=()=>this.cancelLibraryHover();}
+    return button;
   }
-  loadSelected() {
-    if(this.working||!this.selected)return;
-    const selected=this.selected,scope=this.pageScope,pattern=this.patternPreview?.owner===selected?this.patternPreview.snapshot:null,variant=!pattern&&selected.is_original===true&&selected.colors?.includes(selected.color);
+  installLibraryHover() {
+    const host=document.createElement('div');host.dataset.libraryHover='';host.className='library-hover';host.hidden=true;host.setAttribute('role','tooltip');const title=document.createElement('div'),board=document.createElement('div');board.className='board';host.append(title,board);this.library.append(host);this.hoverHost=host;this.hoverTitle=title;this.hoverBoard=board;
+    const style=document.createElement('style');style.textContent='.library-hover{position:fixed;z-index:10;pointer-events:none;width:330px;max-width:calc(100vw - 32px);padding:8px;background:var(--card-background-color);border:1px solid var(--primary-color);border-radius:6px;box-shadow:0 4px 12px #0006}.library-hover[hidden]{display:none}.library-hover .board{width:100%;margin-top:6px}.library-hover .cell{font-size:8px}';this.workspace.shadowRoot.append(style);
+    this.library.addEventListener('scroll',()=>this.cancelLibraryHover(),true);this.library.addEventListener('close',()=>{this.listTypeAhead=null;this.cancelLibraryHover();});this.library.addEventListener('pointerdown',()=>{this.listTypeAhead=null;this.cancelLibraryHover();},true);
+  }
+  scheduleLibraryHover(row) {this.cancelLibraryHover();const schedule={};this.hoverSchedule=schedule;schedule.timer=setTimeout(()=>{if(this.hoverSchedule!==schedule)return;this.hoverSchedule=null;this.requestLibraryHover(row);},400);}
+  cancelLibraryHover() {if(this.hoverSchedule){clearTimeout(this.hoverSchedule.timer);this.hoverSchedule=null;}this.hoverViewport?.removeEventListener?.('resize',this.hoverResize);this.hoverViewport=null;this.hoverResize=null;this.hoverOwner=null;if(this.hoverHost){this.hoverHost.hidden=true;this.hoverBoard.replaceChildren();}}
+  requestLibraryHover(row) {
+    if(this.working||this.client.unresolved||this.client.busy||this.hoverTask||this.drag||this.inlineSaved||this.inlineCategory||!this.library.open||!this.workspace.isConnected||!['saved','deleted'].includes(this.view)||!row.isConnected||row.disabled||!this.library.contains(row))return;
+    if([this.save,this.overwrite,this.edit,this.purge,this.categoryEdit,this.categoryDelete,this.contextMenu].some(dialog=>dialog?.open))return;
+    const entry=this.pageEntries.find(item=>item.id===row.dataset.item);if(!entry)return;
+    this.cancelLibraryHover();const owner={row,epoch:this.epoch,session:this.librarySession,view:this.view,scope:this.pageScope,entry};this.hoverOwner=owner;
+    const valid=()=>this.hoverOwner===owner&&this.workspace.isConnected&&this.library.open&&row.isConnected&&!this.working&&!this.client.unresolved&&!this.drag&&owner.epoch===this.epoch&&owner.session===this.librarySession&&owner.view===this.view&&owner.scope===this.pageScope;
+    const task=(async()=>{try{const item=await libraryDetail(this.client,entry);if(!valid())return;
+      if(item.id!==entry.id||item.revision!==entry.revision||Boolean(item.is_original)!==Boolean(entry.is_original)||Boolean(libraryTrashed(item))!==Boolean(owner.scope.trashed)||item.category_id!==entry.category_id||(item.is_original&&item.purged))return;
+      const page=await this.client.page('page_items',{category_id:owner.scope.category_id,trashed:owner.scope.trashed,limit:1,...(owner.scope.users_only?{users_only:true}:{})});if(!valid()||page.generation!==owner.scope.generation)return;
+      this.hoverTitle.textContent=UI_LABELS.LibraryPreviewLabel+' — '+item.name;this.board(this.hoverBoard,item.message);this.hoverHost.hidden=false;const box=row.getBoundingClientRect(),viewport=this.workspace.ownerDocument.defaultView,position=libraryMenuPosition({x:box.right+8,y:box.top},this.hoverHost.getBoundingClientRect(),{width:viewport.innerWidth,height:viewport.innerHeight});this.hoverHost.style.left=position.left+'px';this.hoverHost.style.top=position.top+'px';this.hoverViewport=viewport;this.hoverResize=()=>this.cancelLibraryHover();viewport.addEventListener?.('resize',this.hoverResize);
+    }catch{/* A preview read never changes selection or operation outcome. */}finally{if(this.hoverTask===task)this.hoverTask=null;}})();this.hoverTask=task;return task;
+  }
+  savedRowTarget(row) {
+    if(this.working||this.client.unresolved||this.inlineSaved||this.view!=='saved'||(this.savedSelection?.size||0)>1||!this.library.contains(row)||!row.isConnected)return null;
+    const entry=this.pageEntries.find(item=>item.id===row.dataset.item);if(!entry||entry.is_original===true)return null;
+    return Object.freeze({...entry,kind:'item',row,generation:this.pageScope.generation,scope:this.pageScope.category_id,users_only:this.pageScope.users_only===true,epoch:this.epoch,session:this.librarySession,view:this.view});
+  }
+  activateSavedRow(row,action) {
+    const target=this.savedRowTarget(row);if(!target)return;
+    if(action==='edit')return this.beginSavedEdit(row);
+    if(action==='delete')return this.changeItem('delete',target);
+    if(action==='load')return this.loadSelected(target);
+  }
+  savedBoardRow(item,button) {
+    const row=document.createElement('div');row.className='saved-board-row';row.dataset.savedRow=item.id;
+    const name=document.createElement('span'),time=document.createElement('time'),category=document.createElement('span');name.className='saved-board-name';name.textContent=item.name;time.dataset.savedCaptured='';time.id='library-saved-time-'+item.id;time.dateTime=item.captured_utc;time.textContent=libraryCapturedLabel(item.captured_utc);time.title=item.captured_utc;category.className='saved-board-category';category.dataset.savedCategory='';category.id='library-saved-category-'+item.id;category.textContent=item.category_name;
+    button.replaceChildren(name,time);button.setAttribute('aria-describedby',time.id+' '+category.id);
+    const actions=document.createElement('div');actions.className='saved-board-actions';actions.dataset.savedActions='';actions.setAttribute('role','group');actions.setAttribute('aria-label',item.name+' actions');
+    for(const [action,label,path] of [['edit',UI_LABELS.LibraryCategoryEdit,'M4 16l-1 5 5-1L21 7l-5-5zM14 4l6 6'],['delete',UI_LABELS.DeleteTitleCase,'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7'],['load',UI_LABELS.UseInPlayground,null]]){
+      const control=document.createElement('button');control.type='button';control.dataset.savedAction=action;control.title=label;control.setAttribute('aria-label',label+' — '+item.name);
+      if(path){control.className='saved-icon';control.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg>';}else control.textContent=label;
+      control.onclick=event=>{event.stopPropagation();return this.activateSavedRow(button,action);};control.ondblclick=event=>event.stopPropagation();actions.append(control);
+    }
+    row.append(button,category,actions);return row;
+  }
+  syncSavedRowActions() {
+    const multiple=(this.savedSelection?.size||0)>1;
+    for(const group of this.library.querySelectorAll('[data-saved-actions]')){group.hidden=this.view!=='saved'||multiple||Boolean(this.inlineSaved);for(const control of group.querySelectorAll('button'))control.disabled=this.working||this.client.unresolved||multiple||Boolean(this.inlineSaved);}
+  }
+  deletedRowTarget(row) {
+    if(this.working||this.client.unresolved||this.view!=='deleted'||(this.deletedSelection?.size||0)>1||!row.isConnected||!this.library.contains(row))return null;
+    const entry=this.pageEntries.find(value=>value.id===row.dataset.item);if(!entry)return null;
+    return Object.freeze({...entry,kind:'item',row,trashed:true,generation:this.pageScope.generation,scope:this.pageScope.category_id,users_only:false,epoch:this.epoch,session:this.librarySession,view:this.view});
+  }
+  activateDeletedRow(row,command) {
+    const target=this.deletedRowTarget(row);if(!target||!['restore','purge'].includes(command))return;
+    return this.run(this.library,async valid=>{
+      const item=await this.readLibraryContext(target,valid);
+      if(command==='purge'||item.is_original===true){this.showItemConfirmation(command,item,target.generation);return;}
+      this.deletedActionCapture=Object.freeze({id:item.id,name:item.name,is_original:false,command:'restore'});
+      const result=await this.mutation('restore',{identity:item.id,revision:item.revision},valid);
+      await this.finishDeletedAction(this.deletedActionCapture,result,valid);this.deletedActionCapture=null;
+    });
+  }
+  deletedBoardRow(item,button) {
+    const row=document.createElement('div');row.className='saved-board-row deleted-board-row';row.dataset.deletedRow=item.id;
+    const name=document.createElement('span'),type=document.createElement('span');name.className='saved-board-name';name.textContent=item.name;type.className='deleted-board-type';type.dataset.deletedType='';type.id='library-deleted-type-'+item.id;type.textContent=UI_LABELS.DeletedAssetTypeLabel+' '+(item.is_original===true?UI_LABELS.LibraryGraphicsTab:UI_LABELS.SavedMessagesHeading);button.replaceChildren(name,type);button.setAttribute('aria-describedby',type.id);
+    const actions=document.createElement('div');actions.className='saved-board-actions';actions.dataset.deletedActions='';actions.setAttribute('role','group');actions.setAttribute('aria-label',item.name+' recovery actions');
+    for(const [command,label] of [['purge',UI_LABELS.PermanentlyDeleteItem],['restore',UI_LABELS.RestoreMessage]]){const control=document.createElement('button');control.type='button';control.dataset.deletedAction=command;control.title=label;control.setAttribute('aria-label',label+' — '+item.name);if(command==='purge'){control.className='saved-icon';control.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg>';}else control.textContent=label;control.onclick=event=>{event.stopPropagation();return this.activateDeletedRow(button,command);};control.ondblclick=event=>event.stopPropagation();actions.append(control);}
+    row.append(button,actions);return row;
+  }
+  syncDeletedRowActions() {
+    const multiple=(this.deletedSelection?.size||0)>1;
+    for(const group of this.library.querySelectorAll('[data-deleted-actions]')){group.hidden=this.view!=='deleted'||multiple;for(const control of group.querySelectorAll('button'))control.disabled=this.working||this.client.unresolved||multiple;}
+  }
+  async selectLibraryItem(item,row,event) {
+    if(this.working||event?.detail>1)return;
+    const saved=this.view==='saved',batch=saved?libraryDeletedSelection(this.pageEntries,this.savedSelection||[],item.id,{toggle:event?.ctrlKey||event?.metaKey,range:event?.shiftKey,anchor:event?.selectionAnchor??this.savedAnchor}):null;
+    const selection={row,epoch:this.epoch,session:this.librarySession,view:this.view,generation:this.pageScope?.generation,pendingEdit:false};this.itemSelection=selection;let ready=false;
+    await this.run(this.library,async valid=>{this.clearSelection();const detail=await libraryDetail(this.client,item);valid();if(detail.id!==item.id||detail.revision!==item.revision||libraryTrashed(detail)||Boolean(detail.is_original)!==Boolean(item.is_original)||(saved&&detail.is_original===true))throw libraryError('stale_revision');
+      if(saved){const page=await this.client.page('page_items',{category_id:this.pageScope.category_id,trashed:false,...(this.client.catalog?{users_only:true}:{}),limit:1});valid();if(page.generation!==selection.generation)throw libraryError('stale_generation');this.savedSelection=new Set(batch.identities);this.savedAnchor=batch.anchor;}
+      this.selected=!saved||batch.identities.length===1&&batch.identities.includes(detail.id)?detail:null;
+      if(saved&&batch.identities.length===1&&!this.selected){const remaining=this.pageEntries.find(entry=>entry.id===batch.identities[0]),point=await libraryDetail(this.client,remaining);valid();if(point.revision!==remaining.revision||point.is_original===true||libraryTrashed(point))throw libraryError('stale_revision');this.selected=point;}
+      for(const button of this.library.querySelectorAll('[data-item]'))button.setAttribute('aria-pressed',String(saved?this.savedSelection.has(button.dataset.item):button.dataset.item===item.id));if(this.selected)this.board(q(this.library,'[data-detail]'),this.selected.message);if(saved)this.focusAfterElement=row;this.drawGraphicColors();ready=true;});
+    if(this.itemSelection!==selection)return;this.itemSelection=null;this.buttons();
+    if(ready&&selection.pendingEdit&&this.workspace.isConnected&&this.library.open&&row.isConnected&&selection.epoch===this.epoch&&selection.session===this.librarySession&&selection.view===this.view&&selection.generation===this.pageScope?.generation)return this.beginSavedEdit(row);
+  }
+  loadSelected(expected=null) {
+    if(this.working||(!expected&&!this.selected))return;
+    const selected=expected||this.selected,scope=this.pageScope,pattern=this.patternPreview?.owner===selected?this.patternPreview.snapshot:null,variant=!pattern&&selected.is_original===true&&selected.colors?.includes(selected.color);
     return this.run(this.library,async valid=>{
       // Revalidate the selected frozen variant, not the original default board.
-      const item=variant?await this.client.variant(selected.id,selected.color):await libraryDetail(this.client,selected);valid();
-      if(this.selected!==selected||item.id!==selected.id||libraryTrashed(item)||item.revision!==selected.revision||item.category_id!==selected.category_id||Boolean(item.is_original)!==Boolean(selected.is_original)||(selected.is_original&&(item.replacement_id!==selected.replacement_id||(variant&&item.color!==selected.color))))throw libraryError('stale_revision');
+      const item=expected?await this.readLibraryContext(expected,valid):variant?await this.client.variant(selected.id,selected.color):await libraryDetail(this.client,selected);valid();
+      if((!expected&&this.selected!==selected)||item.id!==selected.id||libraryTrashed(item)||item.revision!==selected.revision||item.category_id!==selected.category_id||Boolean(item.is_original)!==Boolean(selected.is_original)||(selected.is_original&&(item.replacement_id!==selected.replacement_id||(variant&&item.color!==selected.color))))throw libraryError('stale_revision');
       if(pattern&&(item.color_pattern!==true||JSON.stringify(item.colors)!==JSON.stringify(PATTERN_COLORS)))throw libraryError('stale_revision');
       if(selected.is_original){const page=await this.client.page('page_items',{category_id:scope.category_id,trashed:false,limit:1});valid();if(page.generation!==scope.generation)throw libraryError('stale_generation');if(this.selected!==selected)throw libraryError('stale_revision');}
       const message=pattern?createColorPattern(pattern):item.message;
@@ -380,27 +616,52 @@ export class LibraryPanel {
   }
   installBulkRecovery() {
     this.recoveryInstalled=true;
-    q(this.library,'footer').insertAdjacentHTML('afterbegin','<button data-restore-bundled hidden></button><button data-purge-selected hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg></button><button data-restore-selected hidden></button>');
+    q(this.library,'footer').insertAdjacentHTML('afterbegin','<button data-delete-selected hidden></button><button data-restore-bundled hidden></button><button data-purge-selected hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg></button><button data-restore-selected hidden></button>');
+    q(this.library,'[data-delete-selected]').textContent=UI_LABELS.DeleteTitleCase;q(this.library,'[data-delete-selected]').onclick=()=>this.openSavedDeletion();
     q(this.library,'[data-restore-bundled]').textContent=UI_LABELS.RestoreAllBundled;q(this.library,'[data-restore-selected]').textContent=UI_LABELS.RestoreSelectedDeletedItems;
     q(this.library,'[data-restore-bundled]').onclick=()=>this.openBulkRecovery(true);q(this.library,'[data-restore-selected]').onclick=()=>this.openBulkRecovery(false);
     const purge=q(this.library,'[data-purge-selected]');purge.title=UI_LABELS.DeleteTitleCase+' selected items permanently';purge.setAttribute('aria-label',purge.title);purge.onclick=()=>this.openBulkPurge();
     q(this.library,'[data-items]').insertAdjacentHTML('beforebegin','<p data-recovery-selection hidden role="status"></p>');
     q(this.purge,'p').insertAdjacentHTML('afterend','<ul data-recovery-items></ul>');
-    this.library.addEventListener('close',()=>{if(!this.library.open){this.deletedSelection=new Set();this.deletedAnchor=null;}});
+    this.library.addEventListener('close',()=>{if(!this.library.open){this.savedSelection=new Set();this.savedAnchor=null;this.deletedSelection=new Set();this.deletedAnchor=null;}});
     this.purge.addEventListener('close',()=>{if(!this.purge.open){this.bulkCapture=null;q(this.purge,'[data-recovery-items]').replaceChildren();}});
   }
   selectDeletedItem(entry,event={}) {
     if(this.working||this.client.unresolved||this.view!=='deleted')return;
-    const selection=libraryDeletedSelection(this.pageEntries,this.deletedSelection||[],entry.id,{toggle:event.ctrlKey||event.metaKey,range:event.shiftKey,anchor:this.deletedAnchor});
+    const selection=libraryDeletedSelection(this.pageEntries,this.deletedSelection||[],entry.id,{toggle:event.ctrlKey||event.metaKey,range:event.shiftKey,anchor:event.selectionAnchor??this.deletedAnchor});
     return this.run(this.library,async valid=>{
       const detail=await libraryDetail(this.client,entry);valid();if(detail.id!==entry.id||detail.revision!==entry.revision||!libraryTrashed(detail)||Boolean(detail.is_original)!==Boolean(entry.is_original))throw libraryError('stale_revision');
       const page=await this.client.page('page_items',{category_id:this.pageScope.category_id,trashed:true,limit:1});valid();if(page.generation!==this.pageScope.generation)throw libraryError('stale_generation');
       this.deletedSelection=new Set(selection.identities);this.deletedAnchor=selection.anchor;this.selected=this.deletedSelection.has(detail.id)?detail:null;
       for(const row of this.library.querySelectorAll('[data-item]'))row.setAttribute('aria-pressed',String(this.deletedSelection.has(row.dataset.item)));
       if(this.selected)this.board(q(this.library,'[data-detail]'),detail.message);else q(this.library,'[data-detail]').replaceChildren();
+      this.focusAfterElement=[...this.library.querySelectorAll('[data-item]')].find(row=>row.dataset.item===entry.id);
     });
   }
   openBulkRecovery(bundled=false) {return this.openBulkDeleted(bundled,false);}
+  openSavedDeletion() {
+    if(this.working||this.client.unresolved||this.view!=='saved'||this.inlineSaved)return;
+    return this.run(this.library,async valid=>{
+      const entries=this.pageEntries.filter(entry=>this.savedSelection?.has(entry.id)),generation=this.pageScope?.generation;
+      if(!entries.length||entries.length!==this.savedSelection.size||entries.length>LIBRARY_RECOVERY_LIMIT||entries.some(entry=>entry.is_original===true)||new Set(entries.map(entry=>entry.id)).size!==entries.length)throw libraryError('invalid_saved_selection');
+      const page=await this.client.page('page_items',{category_id:this.pageScope.category_id,trashed:false,...(this.client.catalog?{users_only:true}:{}),limit:1});valid();if(page.generation!==generation)throw libraryError('stale_generation');
+      this.bulkCapture=Object.freeze({command:'delete_selected',generation,entries:Object.freeze(entries.map(entry=>Object.freeze({id:entry.id,name:entry.name,is_original:false})))});
+      this.purgeMode='delete-selected';this.purge.setAttribute('aria-label','Delete saved boards?');q(this.purge,'h2').textContent='Delete saved boards?';q(this.purge,'[data-submit]').textContent=UI_LABELS.DeleteTitleCase;
+      q(this.purge,'p').textContent=`Move exactly these ${entries.length} saved boards to Deleted in one action. Recover them from Deleted, with unused names if necessary. Bundled originals and all unselected items are unchanged. This batch is not added to the five Graphics undo actions. Nothing is published.`;
+      q(this.purge,'[data-recovery-items]').replaceChildren(...entries.map(entry=>{const row=document.createElement('li');row.textContent=entry.name;return row;}));this.show(this.purge);q(this.purge,'[data-close]').focus();
+    });
+  }
+  deleteBulkSelection() {
+    if(this.bulkCapture?.command!=='delete_selected'||this.client.unresolved)return;
+    const capture=this.bulkCapture;
+    return this.run(this.purge,async valid=>{const result=await this.mutation('delete_selected',{identities:capture.entries.map(entry=>entry.id),generation:capture.generation},valid);this.bulkCapture=null;await this.finishBulkDeletion(result,valid);this.purge.close();});
+  }
+  async finishBulkDeletion(result,valid) {
+    q(this.library,'[data-status]').textContent=`Moved ${result.affected} saved boards to Deleted. Recover them there; nothing was published.`;
+    this.clearSelection();
+    try{await this.categories(this.library,null,valid);await this.items(null,valid);const list=q(this.library,'[data-items]');list.tabIndex=-1;this.focusAfterElement=list;}
+    catch{valid();q(this.library,'[data-error]').textContent='Deletion committed, but the display refresh could not finish. Refresh Library; do not repeat the deletion.';}
+  }
   openBulkPurge() {return this.openBulkDeleted(false,true);}
   openBulkDeleted(bundled,permanent) {
     if(this.working||this.client.unresolved||this.view!=='deleted')return;
@@ -492,7 +753,7 @@ export class LibraryPanel {
   async drawItems(valid) {
     this.clearSelection();this.galleryReady=false;const graphics=this.view==='graphics',list=q(this.library,'[data-items]');list.classList.toggle('thumbnail-list',graphics);
     const entries=graphics?this.pageEntries.slice(this.galleryOffset,this.galleryOffset+LIBRARY_THUMBNAILS):this.pageEntries;
-    const buttons=entries.map(item=>this.itemButton(item));list.replaceChildren(...buttons);q(this.library,'[data-carousel-position]').textContent=entries.length?`Page thumbnails ${this.galleryOffset+1}–${this.galleryOffset+entries.length} of ${this.pageEntries.length}`:'No thumbnails';
+    const buttons=entries.map(item=>this.itemButton(item));list.replaceChildren(...buttons.map((button,index)=>this.view==='saved'?this.savedBoardRow(entries[index],button):this.view==='deleted'?this.deletedBoardRow(entries[index],button):button));q(this.library,'[data-carousel-position]').textContent=entries.length?`Page thumbnails ${this.galleryOffset+1}–${this.galleryOffset+entries.length} of ${this.pageEntries.length}`:'No thumbnails';
     if(graphics){for(const button of buttons){button.disabled=true;button.textContent+=' — thumbnail unavailable until verified';}const items=await libraryThumbnails(this.client,entries,this.pageScope,valid);valid();
       items.forEach((item,index)=>{const thumbnail=document.createElement('span');thumbnail.className='board';thumbnail.dataset.thumbnail='';this.board(thumbnail,item.message);thumbnail.setAttribute('aria-hidden','true');const label=document.createElement('span');label.className='item-label';label.textContent=item.name;buttons[index].replaceChildren(thumbnail,label);});}
     this.galleryReady=true;
@@ -508,11 +769,29 @@ export class LibraryPanel {
     const page=item.is_original?await this.client.page('page_items',{trashed:true,limit:1}):null;valid();
     const action=libraryItemCommand('restore',item,page?.generation);await this.mutation(action.command,action.args,valid);this.undo.pop();
     const restored=await libraryDetail(this.client,item);valid();q(this.library,'[data-status]').textContent='Restored: '+restored.name;await this.categories(this.library,null,valid);await this.items(null,valid);
+    const gallery=q(this.library,'[data-items]');gallery.tabIndex=-1;this.focusAfterElement=[...this.library.querySelectorAll('[data-item]')].find(row=>row.dataset.item===restored.id)||gallery;
   });}
   openItemConfirmation(command) {
-    if(this.working||!this.selected)return;this.bulkCapture=null;q(this.purge,'[data-recovery-items]')?.replaceChildren();this.purgeMode=command;this.purgeTarget=this.selected;this.confirmGeneration=this.pageScope.generation;
-    const restore=command==='restore',title=restore?'Restore bundled original?':'Delete permanently?';this.purge.setAttribute('aria-label',title);q(this.purge,'h2').textContent=title;q(this.purge,'[data-submit]').textContent=restore?'Restore original':'Delete permanently';q(this.purge,'p').textContent=restore?'Restore the installed original. Any active saved replacement will be moved to Deleted, where it remains recoverable. Nothing is published.':this.selected.is_original?'Remove this original from Deleted. Its bundled name remains reserved; installed package content is not erased.':'The selected item cannot be recovered after this deletion.';
+    if(this.working||!this.selected)return;this.showItemConfirmation(command,this.selected,this.pageScope.generation);
+  }
+  showItemConfirmation(command,item,generation) {
+    this.bulkCapture=null;this.purgeMode=command;this.purgeTarget=item;this.confirmGeneration=generation;
+    const restore=command==='restore',title=restore?'Restore bundled original?':'Delete permanently?';this.purge.setAttribute('aria-label',title);q(this.purge,'h2').textContent=title;q(this.purge,'[data-submit]').textContent=restore?'Restore original':'Delete permanently';q(this.purge,'p').textContent=restore?'Restore the installed original. Any active saved replacement will be moved to Deleted, where it remains recoverable. Nothing is published.':item.is_original?'Remove this original from Deleted. Its bundled name remains reserved; installed package content and active replacements are not erased. Nothing is published.':'The saved board contents cannot be recovered after this deletion. All other items are unchanged. Nothing is published.';
+    const row=document.createElement('li');row.textContent=item.name+' · '+(item.is_original?UI_LABELS.LibraryGraphicsTab:UI_LABELS.SavedMessagesHeading);q(this.purge,'[data-recovery-items]').replaceChildren(row);
     this.show(this.purge);q(this.purge,'[data-close]').focus();
+  }
+  confirmItemAction() {
+    if(this.working||this.client.unresolved||!this.purgeTarget||!['restore','purge'].includes(this.purgeMode))return;
+    const item=this.purgeTarget,action=libraryItemCommand(this.purgeMode,item,this.confirmGeneration),capture=Object.freeze({id:item.id,name:item.name,is_original:item.is_original===true,command:action.command});
+    return this.run(this.purge,async valid=>{this.deletedActionCapture=capture;const result=await this.mutation(action.command,action.args,valid);await this.finishDeletedAction(capture,result,valid);this.deletedActionCapture=null;this.purge.close();});
+  }
+  async finishDeletedAction(capture,result,valid) {
+    const restore=['restore','restore_original'].includes(capture.command);
+    if(!restore)this.undo=(this.undo||[]).filter(entry=>entry.id!==capture.id);
+    q(this.library,'[data-status]').textContent=(restore?'Restored: ':'Permanently deleted: ')+capture.name+'. Nothing was published.';this.clearSelection();
+    try{if(restore&&!capture.is_original){const item=await this.client.get(result.references[0].id);valid();q(this.library,'[data-status]').textContent='Restored: '+item.name;}
+      await this.categories(this.library,null,valid);await this.items(null,valid);const list=q(this.library,'[data-items]');list.tabIndex=-1;this.focusAfterElement=list;
+    }catch{valid();q(this.library,'[data-error]').textContent=(restore?'Restore':'Deletion')+' committed, but the display refresh could not finish. Refresh Library; do not repeat the action.';}
   }
   async changeItem(command,expected=null) {if(command==='restore'&&this.selected?.is_original){this.openItemConfirmation('restore');return;}return this.run(this.library,async valid=>{const selected=expected?await this.readLibraryContext(expected,valid):this.selected,action=libraryItemCommand(command,selected,this.pageScope.generation),rows=[...this.library.querySelectorAll('[data-item]')],index=Math.max(0,rows.findIndex(row=>row.dataset.item===selected.id)),offset=this.galleryOffset;await this.mutation(action.command,action.args,valid);if(command==='restore'){const restored=await libraryDetail(this.client,selected);valid();q(this.library,'[data-status]').textContent='Restored: '+restored.name;}await this.categories(this.library,null,valid);await this.items(null,valid,offset);if(command==='delete'){const remaining=[...this.library.querySelectorAll('[data-item]')],gallery=q(this.library,'[data-items]');gallery.tabIndex=-1;this.focusAfterElement=remaining[Math.min(index,remaining.length-1)]||gallery;}});}
   openEdit(mode) {if(this.working||!this.selected||(mode==='rename'&&this.selected.is_original))return;this.editMode=mode;this.editTarget=this.selected;this.editGeneration=this.pageScope.generation;q(this.edit,'[data-library-name]').value=this.selected.name;q(this.edit,'[data-rename-field]').hidden=mode!=='rename';q(this.edit,'[data-move-field]').hidden=mode!=='move';q(this.edit,'[data-category]').replaceChildren(new Option('Saved',this.savedId));this.show(this.edit);q(this.edit,mode==='rename'?'[data-library-name]':'[data-category]').focus();if(mode==='move')this.run(this.edit,async valid=>{await this.categories(this.edit,null,valid);const category=await this.client.get(this.editTarget.category_id,'get_category');valid();const select=q(this.edit,'[data-category]');if(![...select.options].some(option=>option.value===category.id))select.insertBefore(new Option(category.name,category.id),[...select.options].find(option=>option.value===this.savedId));select.value=category.id;});}
@@ -524,7 +803,7 @@ export class LibraryPanel {
     if(expected&&page.generation!==expected.generation)throw libraryError('stale_generation');
     const target={identity,revision:category.revision,generation:page.generation};
     if(page.entries.length===0){await this.mutation('delete_category',{...target,disposition:'empty'},valid);await this.refreshCategory(valid);return;}
-    this.categoryTarget=target;q(this.categoryDelete,'[data-category-summary]').textContent='Remove “'+category.name+'” and choose what happens to its active boards:';this.show(this.categoryDelete);q(this.categoryDelete,'[data-close]').focus();
+    this.categoryTarget=target;q(this.categoryDelete,'[data-category-summary]').textContent='Remove “'+category.name+'” and choose what happens to its active boards:'+(this.client.catalog?' This category action includes bundled graphics and saved boards, not just items shown in this tab.':'');this.show(this.categoryDelete);q(this.categoryDelete,'[data-close]').focus();
   });}
   async refreshCategory(valid) {q(this.library,'[data-category]').value='';await this.categories(this.library,null,valid);await this.items(null,valid);}
   reorder(kind,direction) {this.run(this.library,async valid=>{
@@ -537,5 +816,10 @@ export class LibraryPanel {
     await this.mutation(kind==='category'?'reorder_categories':'reorder_items',{...(kind==='item'?{category_id:category}:{}),identities,generation:snapshot.generation},valid);
     if(kind==='category')await this.categories(this.library,null,valid);await this.items(null,valid);q(this.library,'[data-status]').textContent='Order saved. Nothing was published.';
   });}
-  async confirmRecovered(dialog,result,valid) {const command=this.client.pending.descriptor.command;this.recordResult(command,result);q(dialog,'[data-status]').textContent='Original operation committed.';if(['create','overwrite','replace_original'].includes(command)&&this.save.open){this.saved();return;}if(this.library.open){if(command==='purge_selected'){const capture=this.bulkCapture?.command==='purge_selected'?this.bulkCapture:{entries:this.client.pending.descriptor.arguments.identities.map(id=>({id}))};this.bulkCapture=null;await this.finishBulkPurge(result,valid,capture);if(this.purge.open)this.purge.close();return;}if(command==='restore_selected'){const capture=this.bulkCapture;this.bulkCapture=null;await this.finishBulkRecovery(result,valid,capture);if(this.purge.open)this.purge.close();return;}if(command==='restore'&&result.references[0]){const restored=await this.client.get(result.references[0].id);valid();q(dialog,'[data-status]').textContent='Restored: '+restored.name;}if(['rename_category','delete_category'].includes(command))await this.refreshCategory(valid);else{if(['add_category','reorder_categories','move_to_new_category','move_graphic_to_new_category','restore_original'].includes(command))await this.categories(this.library,null,valid);await this.items(null,valid);}if([this.edit,this.purge,this.categoryEdit,this.categoryDelete].includes(dialog))dialog.close();}}
+  async confirmRecovered(dialog,result,valid) {
+    const deleted=this.deletedActionCapture,descriptor=this.client.pending.descriptor;
+    if(deleted&&deleted.command===descriptor.command&&deleted.id===descriptor.arguments?.identity&&this.library.open){this.recordResult(descriptor.command,result);await this.finishDeletedAction(deleted,result,valid);this.deletedActionCapture=null;if(this.purge.open)this.purge.close();return;}
+    if(this.client.pending.descriptor.command==='delete_selected'&&this.library.open){this.recordResult('delete_selected',result);this.bulkCapture=null;await this.finishBulkDeletion(result,valid);if(this.purge.open)this.purge.close();return;}
+    if(this.client.pending.descriptor.command==='edit'&&this.library.open){this.recordResult('edit',result);this.closeInlineSaved(false);await this.finishSavedEdit(result,valid);return;}
+    const command=this.client.pending.descriptor.command;this.recordResult(command,result);q(dialog,'[data-status]').textContent='Original operation committed.';if(['create','overwrite','replace_original'].includes(command)&&this.save.open){this.saved();return;}if(this.library.open){if(command==='purge_selected'){const capture=this.bulkCapture?.command==='purge_selected'?this.bulkCapture:{entries:this.client.pending.descriptor.arguments.identities.map(id=>({id}))};this.bulkCapture=null;await this.finishBulkPurge(result,valid,capture);if(this.purge.open)this.purge.close();return;}if(command==='restore_selected'){const capture=this.bulkCapture;this.bulkCapture=null;await this.finishBulkRecovery(result,valid,capture);if(this.purge.open)this.purge.close();return;}if(command==='restore'&&result.references[0]){const restored=await this.client.get(result.references[0].id);valid();q(dialog,'[data-status]').textContent='Restored: '+restored.name;}if(['rename_category','delete_category'].includes(command))await this.refreshCategory(valid);else{if(['add_category','reorder_categories','move_to_new_category','move_graphic_to_new_category','restore_original'].includes(command))await this.categories(this.library,null,valid);await this.items(null,valid);}if([this.edit,this.purge,this.categoryEdit,this.categoryDelete].includes(dialog))dialog.close();}}
 }

@@ -8,13 +8,17 @@ const COUNTER=/^(0|[1-9][0-9]{0,18})$/;
 const CATALOG_COLORS=['Red','Orange','Yellow','Green','Blue','Violet','White','Black'];
 const ROLLED_BACK=new Set(['invalid_library_request','invalid_operation','operation_too_large','invalid_identity','invalid_message','invalid_library_name','duplicate_name','duplicate_category','stale_revision','stale_generation','protected_category','category_not_empty','invalid_disposition','invalid_order','item_missing','item_gone','category_missing']);
 const CODES=new Set([...ROLLED_BACK,'operation_mismatch','invalid_operation_token','library_busy','library_not_ready','library_closed','library_unavailable','invalid_library_store','unsupported_library_schema','operation_expired','stale_page','invalid_page_cursor','unauthorized','library_session_changed','library_action_pending','invalid_library_response','library_prepare_unconfirmed']);
-for(const code of ['catalog_confirmation_required','catalog_reconciliation_required','stale_catalog_review','invalid_catalog_review','original_missing','original_gone','invalid_lifecycle','invalid_recovery_selection','invalid_deleted_selection']){ROLLED_BACK.add(code);CODES.add(code);}
+for(const code of ['catalog_confirmation_required','catalog_reconciliation_required','stale_catalog_review','invalid_catalog_review','original_missing','original_gone','invalid_lifecycle','invalid_recovery_selection','invalid_deleted_selection','invalid_saved_selection']){ROLLED_BACK.add(code);CODES.add(code);}
 export function libraryError(code) {const error=new Error(CODES.has(code)?code:'library_unavailable');error.code=error.message;return error;}
 function require(value) {if(!value)throw libraryError('invalid_library_response');}
 function object(value) {return value!==null&&typeof value==='object'&&!Array.isArray(value);}
 function id(value) {return typeof value==='string'&&UUID.test(value)&&value!=='00000000-0000-0000-0000-000000000000';}
 function count(value,positive=false) {return typeof value==='string'&&COUNTER.test(value)&&BigInt(value)<=9223372036854775807n&&(!positive||value!=='0');}
 function name(value) {return typeof value==='string'&&value.length>0&&value.length<=80;}
+export function capturedTime(value) {
+  if(typeof value!=='string'||! /^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(?!000000)\d{6})?Z$/.test(value))return false;
+  const date=new Date(value);return Number.isFinite(date.valueOf())&&date.toISOString().slice(0,19)===value.slice(0,19);
+}
 function identity(value) {require(object(value)&&id(value.id)&&count(value.revision,true));}
 function token(value) {require(object(value)&&id(value.collection_id)&&count(value.sequence,true)&&id(value.nonce));return Object.freeze({...value});}
 function result(value) {require(object(value)&&['committed','pending'].includes(value.status));if(value.status==='committed'){require(count(value.generation)&&Array.isArray(value.references)&&value.references.length<=2&&(value.affected===null||count(value.affected)));value.references.forEach(identity);}return value;}
@@ -42,12 +46,17 @@ export class LibraryClient {
   status(retry=false) {return this.transport(retry?'retry':'status');}
   async page(op,options={}) {
     if(!['page_items','page_categories'].includes(op))throw libraryError('invalid_library_request');
+    if(options.users_only!==undefined&&(!this.catalog||typeof options.users_only!=='boolean'))throw libraryError('invalid_library_request');
+    const usersOnly=options.users_only===true;
+    if(options.include_details!==undefined&&(typeof options.include_details!=='boolean'||op!=='page_items'||options.include_details&&(options.trashed===true||this.catalog&&!usersOnly)))throw libraryError('invalid_library_request');
     const page=await this.transport('request',{op,...options});
     require(object(page)&&count(page.generation)&&Array.isArray(page.entries)&&page.entries.length<=64);
     page.entries.forEach(entry=>{identity(entry);require(name(entry.name)&&(entry.category_id===null||id(entry.category_id)));});
     if(op==='page_items')page.entries.forEach(entry=>require(this.catalog?typeof entry.is_original==='boolean':entry.is_original===undefined));
+    if(op==='page_items'&&usersOnly)page.entries.forEach(entry=>require(entry.is_original===false));
+    if(options.include_details)page.entries.forEach(entry=>require(capturedTime(entry.captured_utc)&&name(entry.category_name)&&!Object.hasOwn(entry,'message')));
     if(op==='page_categories'&&options.include_counts){require(object(page.counts)&&['active','deleted','saved_active','saved_deleted'].every(key=>count(page.counts[key])));page.entries.forEach(entry=>require(count(entry.active_count)&&count(entry.deleted_count)));}
-    if(page.next_cursor!==null){const cursor=page.next_cursor;const scope=(this.catalog?'catalog-':'')+(op==='page_items'?'items':'categories');require(object(cursor)&&id(cursor.collection_id)&&count(cursor.generation)&&cursor.generation===page.generation&&count(cursor.position,op==='page_items')&&id(cursor.identity)&&Array.isArray(cursor.scope)&&cursor.scope.length===3&&cursor.scope[0]===scope&&cursor.scope[1]===(op==='page_items'?(options.category_id??null):null)&&cursor.scope[2]===(op==='page_items'?(options.trashed??false):false));}
+    if(page.next_cursor!==null){const cursor=page.next_cursor;const scope=(this.catalog?(usersOnly?'catalog-user-':'catalog-'):'')+(op==='page_items'?'items':'categories');require(object(cursor)&&id(cursor.collection_id)&&count(cursor.generation)&&cursor.generation===page.generation&&count(cursor.position,op==='page_items')&&id(cursor.identity)&&Array.isArray(cursor.scope)&&cursor.scope.length===3&&cursor.scope[0]===scope&&cursor.scope[1]===(op==='page_items'?(options.category_id??null):null)&&cursor.scope[2]===(op==='page_items'?(options.trashed??false):false));}
     return page;
   }
   async get(identity,op='get') {
@@ -123,5 +132,5 @@ export class LibraryClient {
   // The caller must explicitly reconcile first. A pending receipt permits only
   // another explicit execution of this exact original descriptor and token.
   retryOriginal() {return this.executeOriginal();}
-  validateOutcome(reply,pending) {if(pending.descriptor.command==='restore_selected')require(reply.affected===String(pending.descriptor.arguments.identities.length)&&reply.references.length===0);}
+  validateOutcome(reply,pending) {if(['restore_selected','delete_selected'].includes(pending.descriptor.command))require(reply.affected===String(pending.descriptor.arguments.identities.length)&&reply.references.length===0);}
 }

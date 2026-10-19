@@ -52,6 +52,32 @@ async def install_current_clock(workspace):
     }""")
 
 
+async def test_history_preview_transfer_and_undo_never_republish(virtual_workspace):
+    workspace, _ = virtual_workspace
+    capture = workspace.locator("[data-input]")
+    await capture.focus()
+    await capture.press("A")
+    await workspace.locator("[data-send]").click()
+    await expect(workspace.locator("[data-notice]")).to_contain_text("Published locally")
+    await workspace.locator("[data-clear]").click()
+    await workspace.locator("[data-history]").click()
+    history = workspace.locator("[data-publish-history]")
+    await expect(history).to_be_visible()
+    rows = history.get_by_role("option")
+    await expect(rows).to_have_count(1)
+    await rows.first.click()
+    await expect(history.locator("[data-detail]")).to_be_visible()
+    assert await workspace.evaluate("element=>element.draft.cells[0]") == "Blank"
+    await history.locator("[data-load]").click()
+    await expect(history).not_to_be_visible()
+    assert await workspace.evaluate("element=>element.draft.cells[0]") == "A"
+    await expect(capture).to_be_focused()
+    await capture.press("Control+z")
+    assert await workspace.evaluate("element=>element.draft.cells[0]") == "Blank"
+    await workspace.locator("[data-history]").click()
+    await expect(history.get_by_role("option")).to_have_count(1)
+
+
 async def test_virtual_current_acceptance_supersession_and_reduced_motion(
     virtual_workspace, browser_page
 ):
@@ -243,7 +269,7 @@ async def test_command_layout_matches_wpf_action_placement(installation, browser
         )
     await expect(workspace.locator("[data-library]")).to_be_enabled()
     await expect(workspace.locator("[data-save-board]")).to_be_enabled()
-    await expect(workspace.locator("[data-history]")).to_be_disabled()
+    await expect(workspace.locator("[data-history]")).to_be_enabled()
     await expect(workspace.locator(".action-rail svg")).to_have_count(3)
     increase = workspace.get_by_role("button", name="Increase Step size", exact=True)
     await expect(increase).to_be_disabled()

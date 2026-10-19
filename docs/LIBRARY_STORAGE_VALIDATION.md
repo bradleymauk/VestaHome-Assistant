@@ -32,6 +32,22 @@ historical one-time evidence, not requirements or additional recurring jobs.
 
 ## Workload and bounds
 
+Active legacy first/continuation/deep pages and streaming traversal now request
+Saved capture-time/category details; catalog user-first-page and user traversal
+do likewise. Existing point/traversal memory/time guards and all twelve 1k/2.5k/5k
+workloads remain unchanged. Focused tests additionally deny SQL payload/overlay
+reads, check optional wire shape and category rename/move/overwrite freshness,
+and reject wrong flags/scopes or corrupt/oversized detail fields without repair.
+
+Focused Saved batch-deletion fixtures additionally cover both legacy/catalog
+wire admission, one generation/count receipt, duplicate/stale/trashed/original
+rejection, exact 64-ID admission and 65-ID pre-reservation rejection, second-item
+rollback, linked-overlay rollback, lost replies and collision-safe recovery.
+Catalog abrupt-process fixtures stop after the first item archive, overlay update,
+before COMMIT and after COMMIT; reopen sees the complete old batch or committed
+batch/count receipt. These are logical crash/recovery checks in disposable files,
+not physical power-loss, installed-browser or HA Green evidence.
+
 The same required command now additionally runs the private catalog candidate's
 regular and concentrated mixed original/user probes at every current size.
 See [catalog candidate workload/ownership](LIBRARY_CATALOG_STORAGE.md) for fixture
@@ -39,6 +55,12 @@ and evidence boundaries. Existing user-only probes below remain required and all
 original guards are unchanged. Combined sizes include thirty immutable originals,
 not an extra thirty beyond the 5k baseline. Actual replacement/archive commands
 may add their retained recovery records; this is a test scale, not a content cap.
+
+Regular catalog probes additionally measure saved-user-only first pages and
+category counts, and stream every active user identity independently from the
+combined traversal. The same 2-MiB/5-second point guards and 60-second traversal
+guard apply. Reports add content-free user_first_page/user_counts/user_walk
+metrics; the twelve-workload command and selected maximum remain unchanged.
 
 - 32 categories; 80% active / 20% Deleted; stable UUIDs, strict UTC metadata, long
   well-formed Unicode names. Each 132-cell board uses the longest canonical logical
