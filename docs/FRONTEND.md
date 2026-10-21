@@ -5,18 +5,31 @@
 ### Settings and deferred Templates
 
 The workspace Settings button opens the product Settings surface with Application,
-Boards and Scheduling pages. Application validates Black/White appearance and an
-integer 25–400% local animation speed; 100% retains the existing 9.6-fold timing
-multiplier. Save applies only those presentation scalars, stops old local motion,
-and records them under a versioned browser-profile preference. Invalid input
+Boards and Scheduling pages. Application offers the persistent WPF flap-animation
+toggle and integer speed stepper (1–5, default 4). Speed and its arrows disable
+when flaps are off without clearing the chosen speed. Turning flaps off keeps
+transition preview available, directly showing each group's target tiles rather
+than cycling intermediate flaps. The five visual flap intervals match WPF's
+PhysicalFlapTiming curve at the authenticated 1671875 checkpoint; transition group
+delays retain the separate 1.25 multiplier and are not scaled by flap speed.
+Save applies these local preferences, stops obsolete preview/Current motion,
+and records them under the version-two browser-profile key. Invalid input
 leaves current preferences unchanged; cancel/Escape discards unsaved fields.
 Storage denial is explicitly session-only, never a false persisted success.
 Editing the form clears obsolete success/error feedback, and rejected saves
 cannot retain an earlier Saved message. Application failures show a fixed safe
 message, never raw exception text, and do not persist unapplied preferences.
 No board content, credentials, identifiers or endpoint enter that preference.
-Speed affects local preview/virtual Current timing only, never publication
-options, ordering, scheduled messages or physical-board timing. Automatic Live
+The legacy version-one percentage is converted on read to the nearest 1–5 flap
+interval, bounded to that supported range; conversion itself never writes.
+Explicit Save creates the version-two value, leaving the original untouched.
+Malformed/future values safely use defaults; a bad version-two value does not
+resurrect an older version-one preference. Storage failures remain explicit.
+The old global finish value is retained solely as a rendering fallback, not an
+editable Application field. Per-board appearance/default selection requires its
+separate board-settings authority; no browser-only substitute claims shared state.
+Speed affects local preview/virtual Current flap timing only, never publication
+options, group ordering/delay, scheduled messages or physical-board timing. Automatic Live
 board motion respects reduced motion; an explicitly requested Preview remains
 available. WPF and HA do not synchronize these preferences.
 
@@ -28,8 +41,8 @@ Refresh/post-publication verification. Playground never polls. A custom interval
 is not added as an integration option: HA's current official guidance says the
 integration chooses that interval, rather than exposing it in an options flow
 ([options guidance](https://contributors.home-assistant.io/core/integrations/options-flow/),
-checked 2026-10-20). Any deliberate WPF-style custom-interval exception requires
-an explicit product decision; TODO.md owns that remaining question.
+checked 2026-10-20). The owner selected this native control and fixed interval;
+there is no outstanding custom-interval choice.
 Scheduling is an explicit later-review notice, not a second quiet-hours editor.
 These limits are visible in the UI; Settings is not full WPF settings parity.
 The same shipped component serves installed HA and local synthetic review.

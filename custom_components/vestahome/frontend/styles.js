@@ -170,6 +170,7 @@ export const styles = `
   @media(max-width:480px) { .schedule-review .schedule-fields { grid-template-columns:minmax(0,1fr); } }
   @media(max-width:700px) { .durable-library .library-browser { grid-template-columns:minmax(0,1fr); } .durable-library .category-sidebar { border-right:0;padding-right:0;max-height:none;overflow-y:visible; } }
   .settings-panel{width:min(900px,calc(100vw - 48px));max-width:900px;max-height:90vh;overflow:auto}
+  .settings-body .settings-animation{display:flex;align-items:center;gap:8px}.settings-body .settings-animation input{width:18px;min-height:18px;height:18px}.settings-speed{width:140px;max-width:100%}
   .settings-layout{display:grid;grid-template-columns:170px minmax(0,1fr);gap:20px;min-height:340px}
   .settings-layout nav,.settings-body{border:1px solid var(--divider-color);border-radius:12px;padding:12px;min-width:0}
   .settings-layout nav{display:flex;flex-direction:column;gap:4px;align-items:stretch}

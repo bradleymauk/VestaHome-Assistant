@@ -1,4 +1,4 @@
-import { Draft, EDIT_TEXT, ROWS, COLUMNS, CELL_COUNT, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionLimit, transitionOptions, previewTimeline, previewPlayback, PreviewPlayer, CurrentVisual, PREVIEW_GROUP_MS } from './editor.js';
+import { Draft, EDIT_TEXT, ROWS, COLUMNS, CELL_COUNT, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionLimit, transitionOptions, applicationPreviewTimeline, PreviewPlayer, CurrentVisual } from './editor.js';
 import {dialogChrome} from './dialog-chrome.js';
 import { BoardSession } from './session.js';
 import { styles } from './styles.js';
@@ -108,7 +108,7 @@ class VestaHomeView extends HTMLElement {
     if (!this.current || !this.capabilities) return;
     const state = this.session.state;
     const virtual=state?.virtual===true;
-    if(this.isConnected)this.currentVisual.accept(state?state.current.bits.flat():Array(CELL_COUNT).fill('Blank'),{context:`${this.session.generation}:${this.session.stream}:${this.entryId}:${this.getAttribute('finish')}`,animate:virtual&&this.session.ready&&state.read_success&&!state.stale&&!this.motionQuery?.matches,order:this.capabilities.preview_order,finish:this.getAttribute('finish'),options:state?.playground_transition,speed:this.animationSpeed||100});
+    if(this.isConnected)this.currentVisual.accept(state?state.current.bits.flat():Array(CELL_COUNT).fill('Blank'),{context:`${this.session.generation}:${this.session.stream}:${this.entryId}:${this.getAttribute('finish')}`,animate:virtual&&this.session.ready&&state.read_success&&!state.stale&&!this.motionQuery?.matches,order:this.capabilities.preview_order,finish:this.getAttribute('finish'),options:state?.playground_transition,speed:this.animationSpeed??4,useFlaps:this.animationEnabled!==false});
     setText(this.health,!this.session.ready ? 'Unavailable · last known content may be stale' : state.stale ? 'Last read failed · stale' : virtual ? `Virtual Playground · ${state.last_observed_at ? 'Last local publication: '+new Date(state.last_observed_at).toLocaleString() : 'No local publication yet'}` : `Last read: ${state.last_observed_at ? new Date(state.last_observed_at).toLocaleString() : 'unknown'}`);
     const outcome = state && (virtual ? ({sending:'Publishing to Playground…',acknowledged:'Published locally to Playground · no hardware contacted',failed:'Playground publication failed · refresh before retrying'}[state.publish_status]||'') : (READBACK[state.readback_status] || STATUS[state.publish_status]));
     const historyWarning=historyCaptureWarning(state?.history_status);
@@ -265,8 +265,8 @@ class VestaHomeWorkspace extends VestaHomeView {
       if(this.player.active){this.stopPreview();this.update();return;}
       try {
         const options=this.readTransition(),source=this.session.state?this.session.state.current.bits.flat():Array(CELL_COUNT).fill('Blank');
-        const frames=previewTimeline(source,[...this.draft.cells],this.capabilities.preview_order,this.getAttribute('finish'),options.strategy||'',options.step_size||1,options.step_interval_ms||(options.strategy?PREVIEW_GROUP_MS:0));
-        this.error.textContent='';this.player.play(source,previewPlayback(frames,this.animationSpeed||100));
+        const frames=applicationPreviewTimeline(source,[...this.draft.cells],this.capabilities.preview_order,this.getAttribute('finish'),options,this.animationSpeed??4,this.animationEnabled!==false);
+        this.error.textContent='';this.player.play(source,frames);
       } catch(error){this.error.textContent=error.message;}
     };
     this.updateTransitionControls();

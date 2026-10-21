@@ -30,6 +30,19 @@ license/dependency review and recorded hashes under BACK-001.
 
 ## Ownership
 
+Application presentation preferences are browser-profile-local scalars owned by
+frontend/presentation-settings.js and SettingsPanel's explicit draft/Save/Cancel
+surface. Version-two admission adds the boolean flap toggle and WPF's 1–5 speed;
+bounded version-one conversion is read-only until Save. No board identities,
+content, keys, endpoint or sync record enters this store. The retained legacy
+finish is only a compatibility fallback, not a shared board preference. The
+frontend's pure application preview wrapper applies the WPF visual cadence and
+flap toggle for both explicit preview and virtual Current; portable planner
+defaults/test-vector semantics and physical send options remain unchanged.
+Settings application cancels old visual owners and restores committed preferences
+if rendering fails, never reporting/persisting an unapplied value. FRONTEND.md
+owns migration, UI and evidence limits; TODO.md owns remaining Settings gaps.
+
 The desktop manage-panel.js is a presentation-only modal host for the existing
 HistoryPanel and SchedulePanel. Their native child dialogs retain command,
 receipt, generation/session and confirmation owners, and are closed on tab

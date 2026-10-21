@@ -5,6 +5,14 @@ Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
 
 ## Owner scope and priority
 
+- Owner Settings decisions (2026-10-20, recorded here 2026-10-21): connected-board
+  appearance and preferred/default board are shared with WPF through the gated
+  board/sync authority. Animation enabled and WPF 1–5 speed remain local. HA uses
+  explicit Save/Cancel and native polling at the fixed 30-minute interval, not
+  synced. Applicable navigation follows WPF's order and includes Categories,
+  Diagnostics and About. Quiet-hours/scheduling review and AI remain deferred.
+  Parent SETTINGS_SYNC_INVENTORY.md owns the shared/local decision contract.
+
 - Owner reprioritization (2026-10-20): hide catalog Templates and defer their
   functionality; retain stores/compilers and four-store backup integrity. HA
   Settings is authorized now. Computer/native desktop, HA Green and physical
@@ -90,6 +98,27 @@ the earlier carousel checkpoint is not completion of this expansion.
 
 ## Current checkpoint
 
+HA-003 / SPEC-006 Application settings follow-through (2026-10-21): committed the
+existing HA checkpoint as 6c66979; the parent WPF checkpoint is 377554a. No push.
+The continuing Application slice adds persistent local flap enablement, a WPF
+1–5 stepper/default 4 with matching visual cadence, and explicit draft Save/Cancel.
+Flaps-off retains transition preview without intermediate tiles; speed changes
+do not retime transition groups or alter physical send options. Version-two
+storage converts old percentages to nearest supported flap cadence on read,
+preserves the legacy finish fallback, and writes only on Save. Application no
+longer edits global board appearance. Apply failures restore the last committed
+preferences; denied browser storage is explicitly session-only. Two additional
+WPF labels are generated from already authenticated bytes without advancing the
+source pin. Validation passes all 634 network-denied foundation tests and all 378
+frontend tests with no failures/skips; pinned runtime, lint/format, text and
+authenticated-contract gates pass. Updated installed-browser Save/Cancel/Escape,
+disabled-speed and reload cases are authored, not run. Visual testing uses the
+disposable product review at http://127.0.0.1:8772/ (root/new module HTTP 200), not
+installed/native/Green/physical acceptance. No .NET build, push, live HA, real
+credentials, dependency installation or deployment. Next: per-board appearance
+and preferred-board authority/migration, then Categories/Diagnostics/About and
+applicable navigation/wording; authenticated cross-app delivery remains gated.
+
 ENG-005 / ENG-009 offline hardening (2026-10-20): added ten deterministic Python
 cases and one frontend warning regression. BACK-070 reproduced cancellation at
 observed-History metadata/write barriers leaving pending feedback; it now marks
@@ -129,16 +158,14 @@ foundation gate passes all 624 tests without failures or required skips; lint,
 formatting, text and authenticated-contract checks pass. Installed Application-tab/feedback cases are authored,
 not run. No native/browser, HA/Green/board/key, install, CI, commit or push.
 
-Remaining HA-003 Settings scope, in priority order: (1) product decisions on
-per-board appearance versus the current identifier-free browser profile, local
-motion enable/disable and 1–5 versus percentage speed conventions; (2) default
-target/profile metadata and intended navigation/category/diagnostics/about
-coverage using native HA owners; (3) later scheduling/quiet-hours review.
-BRAD: custom polling interval/global monitoring remains undecided; current
-HA-native Enable polling and fixed interval are unchanged. Windows startup/tray/
-toast/file-log controls do not transfer literally. Explicit browser save and
-session-only storage feedback remain documented current design differences,
-not claims that the platform makes other designs impossible.
+Those Settings choices were resolved by the later owner decision above. Current
+remaining implementation is per-board appearance/default-target persistence using
+HA-owned authority, Categories/Diagnostics/About and applicable navigation parity,
+then the separately deferred scheduling/quiet-hours review. Local motion and the
+1–5 control are implemented in the 2026-10-21 follow-through. Native polling at
+the fixed 30-minute interval is selected; no custom-interval choice remains.
+Windows startup/tray/toast/file-log controls do not transfer literally. Explicit
+Save/Cancel and session-only failure feedback remain required.
 
 HA-003 / ENG-009 review follow-through (2026-10-20): BACK-064/065 P1 fixes are
 implemented. Scheduled manual publication carries the live lease/admin/owner/
@@ -169,8 +196,8 @@ Settings now explains HA-native Enable polling, the fixed listener-owned
 30-minute interval, independent manual/readback paths and Playground's no-poll
 behavior. Board appearance is newly consumed through the authenticated WPF
 allowlist at the unchanged source revision; Schedule edit save uses the same
-pinned command label. BRAD: determine whether a WPF-style custom interval is
-still required despite HA guidance against an integration interval option.
+pinned command label. The later owner decision retains native polling at the
+fixed 30-minute interval without a custom integration interval option.
 No custom option, monitoring behavior change, new pin or commit is implied.
 Scheduling UX and Copy Live/new text-file inventory remain for their existing
 later-review/source-checkpoint gates, not silently resumed features.
@@ -804,9 +831,12 @@ board are unavailable. Earlier checkpoint recommendations do not override this.
    Do not erase historical evidence or remove retained stores/compilers/backups.
 5. **HA-003 / HA-002 / SPEC-006 — Remaining software functionality:** after the
    review findings, the initial
-   Settings surface is implemented, not full WPF Settings parity. Add explicit
-   monitoring/polling controls and remaining board options with validated HA-owned
-   persistence; extend shared wording through reviewed source/hash imports.
+   Settings surface is implemented, not full WPF Settings parity. Application's
+   persistent local toggle/1–5 speed and Save/Cancel are implemented. Next add
+   per-board appearance/preferred-board options with validated HA-owned
+   persistence, then Categories/Diagnostics/About and WPF-applicable navigation;
+   extend shared wording through reviewed source/hash imports. Retain native
+   polling control and fixed 30-minute interval; do not add a custom interval.
    Scheduling/quiet-hours presentation is for the owner's later review.
    Standalone scheduling exists; paired scheduling/sync remains separate.
 6. **BACK-055 / BACK-054 / BACK-056 / RMAP-006 — Gated cross-product work:** only

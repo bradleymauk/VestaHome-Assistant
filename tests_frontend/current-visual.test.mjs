@@ -17,7 +17,7 @@ test('Current first snapshot snaps, accepted changes animate and status repeats 
   const f=fixture();f.accept(cells('Blank'));assert.equal(f.timers.size,0);
   const target=cells('A');f.accept(target,{options:{strategy:'column',step_size:2,step_interval_ms:100}});assert.equal(f.timers.size,1);assert.equal(f.renders.at(-1).active,true);
   const generation=f.visual.player.generation;f.accept(target,{options:{strategy:'row'}});assert.equal(f.visual.player.generation,generation);
-  target[0]='Z';assert.equal(f.visual.target[0],'A');f.advance(5000);assert.equal(f.timers.size,1);f.advance(20000);assert.equal(f.timers.size,0);assert.equal(f.renders.at(-1).active,false);assert.deepEqual(f.renders.at(-1).bits,cells('A'));
+  target[0]='Z';assert.equal(f.visual.target[0],'A');f.advance(100);assert.equal(f.timers.size,1);f.advance(20000);assert.equal(f.timers.size,0);assert.equal(f.renders.at(-1).active,false);assert.deepEqual(f.renders.at(-1).bits,cells('A'));
 });
 
 test('A newer virtual Current begins at the rendered frame and stale callbacks cannot paint',()=>{

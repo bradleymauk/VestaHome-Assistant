@@ -1,5 +1,6 @@
 // Logical cells only. The authenticated backend supplies the character vocabulary.
 import {UI_LABELS} from './shared-labels.js';
+import {flapIntervalMilliseconds} from './presentation-settings.js';
 export const ROWS = 6;
 export const COLUMNS = 22;
 export const CELL_COUNT = ROWS * COLUMNS;
@@ -32,9 +33,6 @@ function selectionDocument(text) {
 }
 export const PREVIEW_FLAP_MS = 18;
 export const PREVIEW_GROUP_MS = 75;
-export const PREVIEW_SLOWDOWN = 9.6;
-// Presentation-only pace; never change publication options or logical ordering.
-export function previewPlayback(events,speed=100) {if(!Number.isInteger(speed)||speed<25||speed>400)throw new Error('Invalid animation speed.');return events.map(event=>({...event,at:event.at*PREVIEW_SLOWDOWN*100/speed}));}
 export const COLOR_VALUES = Object.freeze(['Red','Orange','Yellow','Green','Blue','Violet','White','Black','Blank']);
 export const TRANSITIONS = Object.freeze([
   {value:'',name:'Classic',description:'Use the board default. No transition overrides.'},
@@ -112,7 +110,7 @@ export function transitionGroups(strategy,size=1,random=Math.random) {
 
 // Preview-only forward flap simulation. The order comes from the canonical
 // Python planner metadata; 18 ms is visual simulation, never motor measurement.
-export function previewTimeline(source,target,order,finish,strategy,size,delay,random=Math.random) {
+export function previewTimeline(source,target,order,finish,strategy,size,delay,random=Math.random,{useFlaps=true,flapInterval=PREVIEW_FLAP_MS,groupScale=1}={}) {
   transitionOptions(strategy,size,delay);
   if(!Array.isArray(source)||!Array.isArray(target)||!Array.isArray(order)||source.length!==CELL_COUNT||target.length!==CELL_COUNT||order.length!==64||new Set(order).size!==64||!['Black','White'].includes(finish)) throw new Error('Invalid preview metadata.');
   const aliases={Blank:finish,Filled:finish==='Black'?'White':'Black',Heart:'Degree'};
@@ -122,16 +120,25 @@ export function previewTimeline(source,target,order,finish,strategy,size,delay,r
   transitionGroups(strategy,size,random).forEach((group,groupIndex)=>{
     for(const index of group) {
       if(source[index]===target[index]) continue;
+      if(!useFlaps){const at=groupIndex*delay*groupScale;if(!events.has(at))events.set(at,[]);events.get(at).push([index,target[index]]);continue;}
       const start=position(source[index]),end=position(target[index]);
       const count=(end-start+order.length)%order.length||1;
       for(let step=1;step<=count;step++) {
-        const at=groupIndex*delay+step*PREVIEW_FLAP_MS;
+        const at=groupIndex*delay*groupScale+step*flapInterval;
         if(!events.has(at)) events.set(at,[]);
         events.get(at).push([index,step===count?target[index]:order[(start+step)%order.length]]);
       }
     }
   });
   return [...events].sort((a,b)=>a[0]-b[0]).map(([at,changes])=>({at,changes}));
+}
+
+// Application preferences affect visual flap cadence only. Group ordering and
+// authored transition parameters remain independent from physical publication.
+export function applicationPreviewTimeline(source,target,order,finish,options={},speed=4,useFlaps=true){
+  if(typeof useFlaps!=='boolean')throw new Error('Invalid animation setting.');
+  const strategy=options.strategy||'';
+  return previewTimeline(source,target,order,finish,strategy,options.step_size??1,options.step_interval_ms||(strategy?PREVIEW_GROUP_MS:0),Math.random,{useFlaps,flapInterval:flapIntervalMilliseconds(speed),groupScale:1.25});
 }
 
 export class PreviewPlayer {
@@ -163,7 +170,7 @@ export class CurrentVisual {
   }
   reset() {this.player.stop();this.context=undefined;this.target=null;this.cells=null;}
   settle() {this.player.stop();if(this.target){this.cells=[...this.target];this.render([...this.cells],false);}}
-  accept(target,{context,animate,order,finish,options=null,speed=100}) {
+  accept(target,{context,animate,order,finish,options=null,speed=4,useFlaps=true}) {
     if(!Array.isArray(target)||target.length!==CELL_COUNT||target.some(value=>typeof value!=='string'))throw new Error('Invalid current board.');
     const replacement=!this.target||this.context!==context;
     const same=!replacement&&target.every((value,index)=>value===this.target[index]);
@@ -172,9 +179,9 @@ export class CurrentVisual {
     // Validate the complete replacement before superseding the old plan. A valid
     // published board outside the UI's simulation budget still displays in full.
     let events;
-    try {const strategy=options?.strategy||'';events=previewTimeline(this.cells,target,order,finish,strategy,options?.step_size??1,options?.step_interval_ms||(strategy?PREVIEW_GROUP_MS:0));}
+    try {events=applicationPreviewTimeline(this.cells,target,order,finish,options||{},speed,useFlaps);}
     catch {this.player.stop();this.target=[...target];this.cells=[...target];this.render([...target],false);return;}
-    const source=[...this.cells];this.target=[...target];this.player.play(source,previewPlayback(events,speed));
+    const source=[...this.cells];this.target=[...target];this.player.play(source,events);
   }
 }
 

@@ -29,6 +29,7 @@ MODULES = (
     "dialog-chrome.js",
     "manage-panel.js",
     "settings-panel.js",
+    "presentation-settings.js",
     "template-client.js",
     "template-panel.js",
     "history-panel.js",

@@ -1,17 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { Draft, validateMessage, boardText, boardClipboard, writeCopy, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionOptions, transitionLimit, transitionGroups, previewTimeline, previewPlayback, PreviewPlayer } from '../custom_components/vestahome/frontend/editor.js';
+import { Draft, validateMessage, boardText, boardClipboard, writeCopy, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionOptions, transitionLimit, transitionGroups, previewTimeline, applicationPreviewTimeline, PreviewPlayer } from '../custom_components/vestahome/frontend/editor.js';
 
 const glyphs = Object.fromEntries([... ' ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'].map(c=>[c,c===' '?'Blank':c.toUpperCase()]));
 const values = new Set(['Blank', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ']);
 const animationVectors=JSON.parse(readFileSync(new URL('../contracts/spec/test-vectors/animation-v1.json',import.meta.url),'utf8'));
 const flapOrder=['A',...animationVectors.bits.find(item=>item.source==='Violet'&&item.target==='Blue').expected.slice(1),'Violet'];
 
-test('Transition presentation is 25 percent faster than the 12-fold pace without changing the logical plan',()=>{
-  const events=[{at:18,changes:[[0,'White']]},{at:75,changes:[[0,'A']]}],before=structuredClone(events);
-  for(const [index,at] of [216,900].entries())assert(Math.abs(previewPlayback(events)[index].at-at/1.25)<1e-6);assert.deepEqual(events,before);
-  assert.deepEqual(previewPlayback(events).map(event=>event.changes),events.map(event=>event.changes));assert.deepEqual(previewPlayback([]),[]);
+test('Application flap speed changes cadence without mutating the logical source or target',()=>{
+  const source=Array(132).fill('Blank'),target=Array(132).fill('A'),before=[...source];
+  const slow=applicationPreviewTimeline(source,target,flapOrder,'Black',{},1),fast=applicationPreviewTimeline(source,target,flapOrder,'Black',{},5);
+  assert.deepEqual(slow.map(frame=>frame.changes),fast.map(frame=>frame.changes));assert.ok(slow.at(-1).at>fast.at(-1).at);
+  assert.deepEqual(source,before);assert.deepEqual(target,Array(132).fill('A'));assert.deepEqual(applicationPreviewTimeline(source,source,flapOrder,'Black'),[]);
 });
 
 test('Full-board clipboard serialization round-trips colors and blank geometry',()=>{

@@ -66,6 +66,8 @@ LABEL_NAMES = {
         "ClearPlayground",
         "History",
         "Settings",
+        "UseFlapAnimationLabel",
+        "FlapAnimationSpeedLabel",
         "Boards",
         "BoardAppearanceLabel",
         "WorkspaceBoardLabel",

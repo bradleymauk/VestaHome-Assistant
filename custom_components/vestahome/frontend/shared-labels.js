@@ -11,6 +11,8 @@ export const UI_LABELS = Object.freeze({
   "ClearPlayground": "Clear",
   "History": "History",
   "Settings": "Settings",
+  "UseFlapAnimationLabel": "Use physical flap animation for previews",
+  "FlapAnimationSpeedLabel": "Flap animation speed (1\u20135)",
   "Boards": "Boards",
   "BoardAppearanceLabel": "Board appearance",
   "WorkspaceBoardLabel": "Board",
