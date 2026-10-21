@@ -1,5 +1,6 @@
 """Real reviewed browsers + installed HA frontend; synthetic auth and board I/O only."""
 
+import asyncio
 import json
 import re
 import time
@@ -207,16 +208,32 @@ async def test_real_workspace_typing_undo_send_keeps_observed_current(
         assert await current.inner_text() == observed
 
 
+@pytest.fixture
+async def product_review_store():
+    """Disposable production owners, never a second Library model or live HA."""
+    from tools.review_library import ReviewLibrary
+
+    owner = ReviewLibrary()
+    await asyncio.to_thread(owner.__enter__)
+    try:
+        yield owner
+    finally:
+        await asyncio.to_thread(owner.__exit__, None, None, None)
+
+
 async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
-    installation, browser_page
+    installation, browser_page, product_review_store
 ):
     page, origin = browser_page
     prefix = "/synthetic-library-review/"
-    metadata = review_metadata()
     template = (ROOT / "tests_frontend/review.html").read_text(encoding="utf-8")
-    html = template.replace(
-        "__TYPING_METADATA__", json.dumps(metadata).replace("<", "\\u003c")
-    ).replace("__PREVIEW_VERSION__", "synthetic-library-test")
+    html = (
+        template.replace(
+            "__TYPING_METADATA__", json.dumps(review_metadata()).replace("<", "\\u003c")
+        )
+        .replace("__PREVIEW_VERSION__", "product-review-test")
+        .replace("__REVIEW_LIBRARY_TOKEN__", product_review_store.token)
+    )
     assets = {"index.html": html}
     for name in MODULES:
         assets[name] = (ROOT / "custom_components/vestahome/frontend" / name).read_text(
@@ -225,154 +242,124 @@ async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
 
     async def synthetic_asset(route):
         name = urlsplit(route.request.url).path.removeprefix(prefix)
-        if name not in assets:
-            await route.fulfill(status=404, body="Not found")
-            return
         await route.fulfill(
-            status=200,
+            status=200 if name in assets else 404,
             content_type="text/html" if name == "index.html" else "text/javascript",
-            body=assets[name],
+            body=assets.get(name, "Not found"),
         )
 
-    # Same isolated origin and unchanged external-route guard. Fulfilled assets
-    # contain only committed code/synthetic metadata, not a real HA Library API.
+    async def production_transport(route):
+        request = route.request
+        assert request.method == "POST"
+        assert product_review_store.authorizes(request.headers.get("x-vestahome-review"))
+        result = await asyncio.to_thread(
+            product_review_store.request, json.loads(request.post_data)
+        )
+        await route.fulfill(status=200, content_type="application/json", body=json.dumps(result))
+
     await page.route(origin + prefix + "**", synthetic_asset)
+    await page.route(origin + "/__review/library", production_transport)
     await page.set_viewport_size({"width": 1280, "height": 1100})
     await page.goto(origin + prefix + "index.html")
     workspace = page.locator("vestahome-workspace")
-    open_library = workspace.get_by_role("button", name="Library", exact=True)
-    await expect(open_library).to_be_visible()
     capture = workspace.locator("[data-input]")
     current = await workspace.locator("[data-current]").inner_text()
     await capture.focus()
     await page.keyboard.insert_text("HELLO")
-    await workspace.get_by_role("button", name="save", exact=True).click()
-    save = workspace.get_by_role("dialog", name="Save board", exact=True)
-    await expect(save.get_by_role("button", name="Save", exact=True)).to_be_disabled()
-    name = save.get_by_role("textbox", name="Saved board name", exact=True)
-    await expect(name).to_be_focused()
-    await name.fill(" Candle ")
-    await save.get_by_role("button", name="Save", exact=True).click()
+    await workspace.locator("[data-save-board]").click()
+    save = workspace.locator("[data-permanent-save]")
+    name = save.locator("[data-library-name]")
+    await expect(save.get_by_role("button", name="save", exact=True)).to_be_disabled()
+    await name.fill("Candle")
+    await save.get_by_role("button", name="save", exact=True).click()
     await expect(save).not_to_be_visible()
-    await open_library.click()
-    library = workspace.get_by_role("dialog", name="Library", exact=True)
-    await expect(library).to_contain_text("lost on page reload")
-    await library.get_by_role("button", name="Candle", exact=True).click()
-    await expect(library.locator("[data-detail] .cell").first).to_have_text("H")
-    await library.get_by_role("textbox", name="New category name", exact=True).fill("Holiday")
-    await library.get_by_role("button", name="Add category", exact=True).click()
-    await library.get_by_role("button", name="Close", exact=True).click()
+    await page.reload()
+    await workspace.locator("[data-library]").click()
+    library = workspace.locator("[data-permanent-library]")
+    await library.locator('[data-view="saved"]').click()
+    item = library.locator("[data-item]").filter(has_text="Candle")
+    await item.click()
+    preview = library.locator("[data-inline-board-preview]")
+    await expect(preview.locator(".cell").first).to_have_text("H")
+    saved_width = (await preview.bounding_box())["width"]
+    assert saved_width <= 640
+    await (
+        library.locator("[data-saved-row]")
+        .filter(has_text="Candle")
+        .locator('[data-saved-action="load"]')
+        .click()
+    )
+    await expect(capture).to_be_focused()
     await capture.press("Home")
     await page.keyboard.insert_text("WORLD")
-    await open_library.click()
-    await library.get_by_role("button", name="Candle", exact=True).click()
-    await library.get_by_role("button", name="use in playground", exact=True).click()
-    await expect(capture).to_be_focused()
+    await workspace.locator("[data-library]").click()
+    await library.locator('[data-view="saved"]').click()
+    await item.click()
+    await (
+        library.locator("[data-saved-row]")
+        .filter(has_text="Candle")
+        .locator('[data-saved-action="load"]')
+        .click()
+    )
     await expect(workspace.locator("[data-draft] .cell").first).to_have_text("H")
     await capture.press("Control+z")
     await expect(workspace.locator("[data-draft] .cell").first).to_have_text("W")
-    await workspace.get_by_role("button", name="save", exact=True).click()
+    await workspace.locator("[data-save-board]").click()
     await name.fill("CANDLE")
-    await save.get_by_role("combobox", name="Save category", exact=True).select_option(index=0)
-    await save.get_by_role("button", name="Save", exact=True).click()
+    await save.get_by_role("button", name="save", exact=True).click()
     overwrite = workspace.get_by_role("dialog", name="Overwrite existing board", exact=True)
-    await expect(overwrite).to_contain_text("Candle · Saved")
-    await expect(overwrite.locator("[data-existing] .cell").first).to_have_text("H")
-    await expect(overwrite.get_by_role("button", name="Cancel", exact=True)).to_be_focused()
+    await expect(overwrite.get_by_role("button", name="cancel", exact=True)).to_be_focused()
     await page.keyboard.press("Escape")
     await expect(name).to_have_value("CANDLE")
-    await save.get_by_role("button", name="Save", exact=True).click()
+    await save.get_by_role("button", name="save", exact=True).click()
     await overwrite.get_by_role("button", name="Overwrite", exact=True).click()
     await expect(save).not_to_be_visible()
-    await open_library.click()
-    await library.get_by_role("button", name="Deleted", exact=True).click()
-    await library.get_by_role("button", name="Candle", exact=True).click()
-    await expect(library.locator("[data-detail] .cell").first).to_have_text("H")
-    await library.get_by_role("button", name="Restore", exact=True).click()
-    await library.get_by_role("button", name="Saved", exact=True).click()
+    await workspace.locator("[data-library]").click()
+    await library.locator('[data-view="deleted"]').click()
+    await library.locator("[data-item]").filter(has_text="Candle").click()
+    await expect(library.locator("[data-inline-board-preview] .cell").first).to_have_text("H")
+    await library.locator('[data-deleted-action="restore"]').click()
+    await library.locator('[data-view="saved"]').click()
     await expect(
-        library.get_by_role("button", name="Candle (restored 1)", exact=True)
+        library.locator("[data-item]").filter(has_text="Candle (restored 1)")
     ).to_be_visible()
-    await library.get_by_role("button", name="Candle", exact=True).click()
-    await expect(library.locator("[data-detail] .cell").first).to_have_text("W")
-    await page.keyboard.press("Delete")
-    await expect(library.get_by_role("button", name="Candle", exact=True)).to_have_count(0)
-    await page.keyboard.press("Control+z")
-    await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
-    await page.set_viewport_size({"width": 900, "height": 900})
-    bounds = await library.bounding_box()
-    assert bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= 900
     await library.get_by_role("button", name="Close", exact=True).click()
-    assert await workspace.evaluate("element=>element.reviewLibrary.undo.length") == 0
-    assert await workspace.locator("[data-current]").inner_text() == current
-    await expect(page.locator("#count")).to_contain_text("0 simulated sends")
-    await verify_schedule_review(page, workspace, current)
+    await verify_schedule_review(page, workspace, current, saved_width)
 
 
-async def verify_schedule_review(page, workspace, current):
-    """Review-only scheduling never sends, changes Current or registers a timer."""
-    await page.set_viewport_size({"width": 1280, "height": 1100})
-    geometry = await workspace.evaluate("""element=>{
-      const root=element.shadowRoot,bar=root.querySelector('.command-bar');
-      return {labels:[...bar.querySelectorAll('.command-group>h3')].map(node=>node.getBoundingClientRect().top),
-        controls:[root.querySelector('.transition-picker summary'),root.querySelector('[data-step-size]'),root.querySelector('[data-step-delay]')].map(node=>node.getBoundingClientRect().top),
-        actions:[root.querySelector('[data-play]'),root.querySelector('[data-send]')].map(node=>node.getBoundingClientRect().bottom),
-        grid:getComputedStyle(bar).display,overflow:bar.scrollWidth>bar.clientWidth};
-    }""")
-    assert geometry["grid"] == "grid" and not geometry["overflow"]
-    for key in ("labels", "controls", "actions"):
-        assert max(geometry[key]) - min(geometry[key]) < 2
-    trigger = workspace.locator("[data-schedule]")
-    await expect(trigger).to_be_enabled()
-    await trigger.click()
-    dialog = workspace.get_by_role("dialog", name="Schedule preview", exact=True)
-    when = await dialog.locator("[data-when]").bounding_box()
-    repeat = await dialog.locator("[data-repeat]").bounding_box()
-    assert when is not None and repeat is not None
-    assert abs(when["y"] - repeat["y"]) < 2
-    assert when["x"] + when["width"] < repeat["x"]
-    assert when["width"] > repeat["width"]
-    await expect(dialog).to_contain_text("Nothing will run or be sent")
-    await expect(dialog.locator("[data-captured] .cell")).to_have_count(132)
-    await expect(dialog.locator("[data-captured] .cell").first).to_have_text("W")
-    await expect(dialog.locator("[data-when]")).to_be_focused()
-    await dialog.locator("[data-when]").fill("2020-01-01T12:00")
-    await expect(dialog.locator("[data-keep]")).to_be_disabled()
-    await expect(dialog.locator("[data-error]")).to_contain_text("future date")
+async def verify_schedule_review(page, workspace, current, saved_width):
+    """Use actual SchedulePanel/SQL; no publish command, timer or alternative rows."""
+    await workspace.locator("[data-history]").click()
+    manage = workspace.locator(".manage-panel")
+    await manage.get_by_role("tab", name="Schedule", exact=True).click()
+    scheduling = workspace.locator(".schedule-panel")
+    await scheduling.locator("[data-initialize]").click()
+    confirm = workspace.locator(".schedule-confirm")
+    await confirm.locator("[data-confirm]").click()
+    await expect(scheduling.locator("[data-initialize]")).not_to_be_visible()
     await page.keyboard.press("Escape")
-    await expect(trigger).to_be_focused()
-    await trigger.click()
-    await dialog.locator("[data-repeat]").select_option("Weekly")
-    await dialog.locator("[data-target]").select_option("demo-studio")
-    await dialog.locator("[data-keep]").click()
-    manage = workspace.locator("[data-manage-schedules]")
-    await expect(manage).to_have_attribute("aria-label", "Demo schedules (1)")
-    await manage.click()
-    listing = workspace.get_by_role("dialog", name="Demo schedules", exact=True)
-    await expect(listing).to_contain_text("DEMO Studio")
-    await expect(listing).to_contain_text("Weekly")
-    await expect(listing).to_contain_text("Draft only · will not run")
-    await listing.get_by_role("button", name="Edit draft").click()
-    await expect(dialog.locator("[data-target]")).to_have_value("demo-studio")
-    await expect(dialog.locator("[data-repeat]")).to_have_value("Weekly")
-    await dialog.locator("[data-cancel]").click()
-    await listing.get_by_role("button", name="Delete draft", exact=True).click()
-    confirm = workspace.get_by_role("dialog", name="Delete demo schedule?", exact=True)
-    await expect(confirm.get_by_role("button", name="Cancel")).to_be_focused()
+    await expect(manage).not_to_be_visible()
+    await workspace.locator("[data-schedule]").click()
+    edit = workspace.locator(".schedule-editor")
+    await expect(edit).to_be_visible()
+    await expect(edit.locator(".cell")).to_have_count(132)
+    for width in (1280, 900):
+        await page.set_viewport_size({"width": width, "height": 1100})
+        board = edit.locator(".board")
+        bounds = await board.bounding_box()
+        assert bounds["width"] <= 640
+        if width == 1280:
+            assert abs(bounds["width"] - saved_width) < 2
+        assert abs(bounds["width"] / bounds["height"] - 22 / 6) < 0.25
+    await edit.locator("[data-local]").fill("2099-01-01T12:00")
+    await edit.locator("[data-repeat]").select_option("weekly")
+    await edit.locator("[data-submit]").click()
+    await expect(edit).not_to_be_visible()
+    await expect(scheduling.locator(".schedule-row")).to_have_count(1)
     await page.keyboard.press("Escape")
-    await expect(listing).to_contain_text("DEMO Studio")
-    await listing.get_by_role("button", name="Delete draft", exact=True).click()
-    await confirm.locator("[data-delete]").click()
-    await expect(listing).to_contain_text("No temporary schedule drafts")
-    await listing.get_by_role("button", name="Close", exact=True).click()
-    for width in (900, 700):
-        await page.set_viewport_size({"width": width, "height": 1000})
-        assert await workspace.locator(".command-bar").evaluate(
-            "node=>node.scrollWidth<=node.clientWidth"
-        )
+    await expect(manage).not_to_be_visible()
     assert await workspace.locator("[data-current]").inner_text() == current
     await expect(page.locator("#count")).to_contain_text("0 simulated sends")
-    await expect(workspace.locator("[data-now]")).to_have_attribute("aria-pressed", "true")
 
 
 async def configure_dashboard(installation):
@@ -447,6 +434,44 @@ async def open_workspace(installation, browser_page, width=1280):
     return workspace
 
 
+async def test_local_settings_save_cancel_reload_and_deferred_templates(installation, browser_page):
+    workspace = await open_workspace(installation, browser_page)
+    page, _ = browser_page
+    settings_button = workspace.get_by_role("button", name="Settings", exact=True)
+    await settings_button.click()
+    settings = workspace.get_by_role("dialog", name="Settings", exact=True)
+    await expect(settings.get_by_role("tab", name="Application", exact=True)).to_have_attribute(
+        "aria-selected", "true"
+    )
+    await expect(settings.get_by_role("tab", name="Boards", exact=True)).to_be_visible()
+    speed = settings.get_by_role("spinbutton", name="Animation speed (%)", exact=True)
+    await settings.get_by_role("combobox", name="Board appearance", exact=True).select_option(
+        "White"
+    )
+    await speed.fill("125")
+    await settings.get_by_role("button", name="save", exact=True).click()
+    await expect(settings).to_contain_text("Saved in this browser profile")
+    await expect(workspace).to_have_attribute("finish", "White")
+    await speed.fill("150")
+    await expect(settings.locator("[data-status]")).to_have_text("")
+    await speed.press("Escape")
+    await expect(settings).not_to_be_visible()
+    await expect(settings_button).to_be_focused()
+    await settings_button.click()
+    await expect(speed).to_have_value("125")
+    await settings.get_by_role("tab", name="Scheduling", exact=True).click()
+    await expect(settings).to_contain_text("will be revisited")
+    await expect(settings.get_by_role("button", name="Close", exact=True)).to_be_visible()
+    await expect(settings.get_by_role("tabpanel")).to_have_accessible_name("Scheduling")
+    await settings.get_by_role("button", name="Close", exact=True).click()
+    await expect(settings_button).to_be_focused()
+    await page.reload()
+    await expect(workspace).to_have_attribute("finish", "White")
+    await workspace.get_by_role("button", name="Library", exact=True).click()
+    library = workspace.get_by_role("dialog", name="VestaHome Assistant library", exact=True)
+    await expect(library.get_by_role("button", name="Templates", exact=True)).to_have_count(0)
+
+
 async def select_last_cell(workspace):
     """Use the editor's public keyboard navigation, not removed selectors."""
     await workspace.locator("[data-input]").press("End")
@@ -456,7 +481,7 @@ async def select_last_cell(workspace):
 @pytest.mark.parametrize("width", [1280, 390])
 async def test_accessible_status_and_focus_recovery(installation, browser_page, width):
     workspace = await open_workspace(installation, browser_page, width)
-    await expect(workspace.get_by_role("region", name="Current board", exact=True)).to_have_count(1)
+    await expect(workspace.get_by_role("region", name="Live board", exact=True)).to_have_count(1)
     current = workspace.get_by_role("img")
     await expect(current).to_have_accessible_name(re.compile(r"Last observed board\."))
     await expect(current).to_have_attribute("aria-describedby", "read-health")
@@ -767,13 +792,11 @@ async def test_desktop_copy_fallback_snapshot_focus_and_round_trip(installation,
         await expect(workspace.get_by_role("alert")).to_be_empty()
         await expect(cells.nth(0)).to_have_text("H")
         await expect(cells.nth(4)).to_have_text("O")
-        await workspace.get_by_role("button", name="Copy Current", exact=True).click()
-        current_dialog = workspace.get_by_role("dialog", name="Copy Current text", exact=True)
-        await expect(current_dialog).to_be_visible()
-        assert not (
-            await current_dialog.get_by_role("textbox", name="Board text").input_value()
-        ).startswith("HELLO")
-        await current_dialog.get_by_role("button", name="Close", exact=True).click()
+        await workspace.get_by_role("button", name="Copy Live", exact=True).click()
+        await expect(capture).to_be_focused()
+        assert await workspace.locator("[data-draft]").inner_text() == observed
+        await capture.press("Control+z")
+        await expect(cells.nth(0)).to_have_text("H")
         assert await workspace.locator("[data-current]").inner_text() == observed
         publish.assert_not_awaited()
 
@@ -1083,7 +1106,15 @@ async def test_inherited_theme_tokens_and_physical_finish_are_independent(
     await expect(workspace.locator(".edit")).to_have_css("outline-style", "solid")
     await expect(workspace.locator(".edit")).to_have_css("outline-width", "2px")
     page, _ = browser_page
-    for name in ("Clear", "Library", "Align top", "Align middle", "Align bottom"):
+    for name in (
+        "Playground guide",
+        "Clear",
+        "Copy Live",
+        "Library",
+        "Align top",
+        "Align middle",
+        "Align bottom",
+    ):
         await page.keyboard.press("Tab")
         control = workspace.get_by_role("button", name=name, exact=True)
         await expect(control).to_be_focused()
@@ -1092,7 +1123,9 @@ async def test_inherited_theme_tokens_and_physical_finish_are_independent(
         await expect(control).to_have_css("outline-width", "2px")
     board = workspace.locator("[data-draft]")
     await expect(board).to_have_css("background-color", "rgb(19, 21, 22)")
-    await workspace.locator("[data-finish]").select_option("White")
+    # The owner removed the finish selector; exercise the renderer's public
+    # appearance attribute rather than inventing a replacement settings UI.
+    await workspace.evaluate("element=>element.setAttribute('finish','White')")
     await expect(board).to_have_css("background-color", "rgb(212, 211, 203)")
     await expect(workspace.locator(".panel").first).to_have_css("background-color", background)
     assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")

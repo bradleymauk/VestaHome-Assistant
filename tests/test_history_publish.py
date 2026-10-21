@@ -193,3 +193,42 @@ class HistoryPublishTests(unittest.IsolatedAsyncioTestCase):
         page = await self.request({"op": "list"})
         self.assertEqual(page["entries"][0]["target_name"], "Configured board")
         self.assertEqual(publisher.status, "saved")
+
+    async def test_cancelled_observation_retains_admitted_sql_and_never_replays_capture(self):
+        await self.initialize()
+        publisher = self.publisher()
+        await publisher.observed(LogicalMessage.blank())
+        entered, release = threading.Event(), threading.Event()
+
+        def hold(_connection):
+            entered.set()
+            if not release.wait(3):
+                raise RuntimeError("Synthetic worker release timeout")
+
+        with patch.object(self.history._store, "_before_commit", side_effect=hold):
+            caller = asyncio.create_task(publisher.observed(self.message))
+            try:
+                async with asyncio.timeout(2):
+                    while not entered.is_set():
+                        await asyncio.sleep(0.001)
+                retained = self.service._worker
+                caller.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await caller
+                self.assertEqual(publisher.status, "failed")
+                self.assertFalse(retained.cancelled())
+                with self.assertRaisesRegex(LibraryStorageError, "library_busy"):
+                    await self.service.async_history_metadata()
+            finally:
+                release.set()
+                await asyncio.gather(caller, return_exceptions=True)
+                async with asyncio.timeout(2):
+                    while self.service._worker is not None:
+                        await asyncio.sleep(0.001)
+        page = await self.request({"op": "list"})
+        self.assertEqual(page["revision"], "1")
+        self.assertEqual(page["entries"][0]["source"], "observed")
+        self.assertEqual(len(page["entries"]), 1)
+        await publisher.observed(self.message)
+        self.assertEqual((await self.request({"op": "list"}))["revision"], "1")
+        self.assertEqual(publisher.status, "failed")

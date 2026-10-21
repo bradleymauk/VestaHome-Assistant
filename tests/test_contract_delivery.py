@@ -37,6 +37,24 @@ class ContractDeliveryTests(unittest.TestCase):
     def test_checked_in_baseline_and_generated_values_match(self):
         import_contracts.import_or_check()
 
+    def test_each_admitted_label_rejects_nonliteral_or_ambiguous_source(self):
+        contents = {
+            path: (import_contracts.ROOT / "contracts" / path).read_bytes()
+            for path in import_contracts.PATHS
+        }
+        for filename, names in import_contracts.LABEL_NAMES.items():
+            path = "src/VestaHome.Wpf/Resources/Text/" + filename
+            for name in names:
+                declaration = f"public const string {name} =".encode()
+                for replacement in (
+                    b"private const string Ignored =",
+                    declaration + b' "prefix" +',
+                ):
+                    changed = contents[path].replace(declaration, replacement, 1)
+                    with self.subTest(name=name, replacement=replacement):
+                        with self.assertRaises(ValueError):
+                            import_contracts.generated_ui_labels(contents | {path: changed})
+
     def test_changed_and_missing_contract_bytes_fail_closed(self):
         lock = import_contracts.load_lock()
         contents = {
@@ -82,3 +100,27 @@ class ContractDeliveryTests(unittest.TestCase):
         self.assertEqual(generated, import_contracts.generated_values(contents))
         self.assertNotIn(b"nativeCode", generated)
         self.assertEqual(generated, import_contracts.VALUES.read_bytes())
+
+    def test_settings_source_is_authenticated_but_only_reviewed_literal_names_are_generated(self):
+        lock = import_contracts.load_lock()
+        self.assertEqual(lock["revision"], "16718752a263b2350880132ae1b265f7d342502f")
+        contents = {
+            path: (import_contracts.ROOT / "contracts" / path).read_bytes()
+            for path in import_contracts.PATHS
+        }
+        path = "src/VestaHome.Wpf/Resources/Text/AppText.Settings.cs"
+        import_contracts.authenticate(contents, lock)
+        with self.assertRaises(ValueError):
+            import_contracts.authenticate(contents | {path: contents[path] + b" "}, lock)
+        labels = json.loads(
+            import_contracts.generated_ui_labels(contents)
+            .decode()
+            .split("Object.freeze(", 1)[1]
+            .removesuffix(");\n")
+        )
+        self.assertEqual(labels["SettingsApplication"], "Application")
+        self.assertEqual(
+            labels["SettingsDescription"], "Manage your boards and application preferences."
+        )
+        for name in ("SettingsSaveAutomatically", "ApplicationSettingsDescription", "AiApiKeyHelp"):
+            self.assertNotIn(name, labels)

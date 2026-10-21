@@ -1,0 +1,99 @@
+"""Execute production adapter bodies without importing HA or opening sockets.
+
+The installed lane separately verifies HA decorators/registration. These tests
+exercise the actual lease/user/owner guard, not a reimplemented predicate.
+"""
+
+import ast
+import asyncio
+import json
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.domain.scheduling import ScheduleError
+from custom_components.vestahome.errors import LocalApiError
+from custom_components.vestahome.library_database import LibraryStorageError
+from tests.test_animation_player import SocketFreeTestLoop
+
+
+def production_body(path, name, namespace):
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    node = next(item for item in tree.body if getattr(item, "name", None) == name)
+    if isinstance(node, ast.AsyncFunctionDef):
+        node.decorator_list = []
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"), namespace)
+    return namespace[name]
+
+
+class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
+    loop_factory = SocketFreeTestLoop
+
+    async def test_authority_changes_while_awaiting_claim_never_dispatch(self):
+        root = Path(__file__).parents[1] / "custom_components/vestahome"
+        lease = production_body(root / "library_websocket.py", "_RequestLease", {})
+        namespace = dict(
+            asyncio=asyncio,
+            ScheduleError=ScheduleError,
+            LibraryError=LibraryError,
+            LibraryStorageError=LibraryStorageError,
+            LocalApiError=LocalApiError,
+            DATA_KEY="owner",
+            LEASE="lease",
+            _RequestLease=lease,
+            parse=json.loads,
+        )
+        adapter = production_body(root / "schedule_websocket.py", "websocket_schedules", namespace)
+        for mode in ("disconnect", "revoke", "user", "owner", "runtime", "shutdown"):
+            with self.subTest(mode=mode):
+                entered, release = asyncio.Event(), asyncio.Event()
+                sends, replies = [], []
+
+                async def manual(
+                    _payload, *, admission, entered=entered, release=release, sends=sends
+                ):
+                    entered.set()
+                    await release.wait()
+                    admission()
+                    sends.append("dispatch")
+                    return "{}"
+
+                scheduler = SimpleNamespace(manual=manual, closed=False)
+                owner = SimpleNamespace(scheduler=scheduler)
+                user = SimpleNamespace(is_admin=True)
+                client = SimpleNamespace(
+                    user=user,
+                    subscriptions={},
+                    send_result=lambda *args, replies=replies: replies.append(args),
+                    send_error=lambda *args, replies=replies: replies.append(args),
+                )
+                hass = SimpleNamespace(data={"owner": owner})
+                task = asyncio.create_task(
+                    adapter(
+                        hass,
+                        client,
+                        {"id": 1, "type": "vestahome/schedules", "payload": '{"op":"publish_now"}'},
+                    )
+                )
+                try:
+                    async with asyncio.timeout(2):
+                        await entered.wait()
+                    if mode == "disconnect":
+                        client.subscriptions["lease"]()
+                    elif mode == "revoke":
+                        user.is_admin = False
+                    elif mode == "user":
+                        client.user = SimpleNamespace(is_admin=True)
+                    elif mode == "owner":
+                        hass.data["owner"] = object()
+                    elif mode == "runtime":
+                        owner.scheduler = SimpleNamespace(closed=False)
+                    else:
+                        scheduler.closed = True
+                finally:
+                    release.set()
+                await task
+                self.assertEqual(sends, [])
+                self.assertEqual(len(replies), 0 if mode == "disconnect" else 1)
+                self.assertEqual(client.subscriptions, {})

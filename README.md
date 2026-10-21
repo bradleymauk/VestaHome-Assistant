@@ -3,11 +3,18 @@
 Independent Python/Home Assistant implementation for Vestaboard Flagship,
 governed by VestaHome's shared logical contracts. It does not load .NET code.
 
+Templates functionality is deferred and its Library tab is hidden in both
+products. The retained [template owners](docs/TEMPLATE_PRESETS.md), compilers,
+mixed-recovery transactions and four-store backups preserve existing data; they
+do not expose an active Templates or mixed-template Deleted interface. Source/data
+editors and AI remain deferred; no live installation or full desktop parity is implied.
+
 This is a development foundation, **not a HACS release or ready for live use**.
 For a private board-free interface review, see
 [private preview installation and removal](docs/PRIVATE_PREVIEW.md). The clearly
-labeled demo reuses the real editor with synthetic state; it requires no board
-or key and does not bypass physical-board verification.
+labeled local review uses the product workspace/Library components and production
+wire/storage over disposable synthetic data. There is no parallel demo interface;
+it requires no board or key and does not bypass physical-board verification.
 Setup offers a no-key virtual Playground or a physical board. Playground Publish
 updates a persistent local Current board; it never sends to hardware. Its editor
 and virtual status remain distinct from observed physical state. Permanent
@@ -17,8 +24,14 @@ stores remain unchanged and usable, without automatic migration. The client/pane
 uses the admitted owner's explicit capability. Isolated installed checks remain
 required before a live pilot. Publish History now has runtime capture and an admin
 browse/preview/undoable Playground transfer UI, with explicit first-use initialization;
-actual isolated HA/browser acceptance is still pending. Schedules remain separate
-work. Physical boards retain the existing-key setup flow and
+confirmed single/bulk History deletion and Ctrl/Shift selection are also implemented.
+Existing History stores require a separate explicit upgrade to enable deletion;
+startup never migrates or resets them. Current and Saved remain independent.
+Actual isolated HA/browser acceptance is still pending. Standalone durable
+scheduling now includes recurrence, management, quiet hours and restart-safe
+claims; see [scheduling boundaries](docs/SCHEDULING.md). History also captures
+changed actively viewed physical boards, with an explicit upgrade for older
+stores. Physical boards retain the existing-key setup flow and
 read-only connection verification. Listener-driven periodic/manual refresh and
 shutdown coordination are implemented for physical targets.
 Read-verified reauthentication and connection editing are implemented. A diagnostic
@@ -36,6 +49,9 @@ HA's authenticated command channel; disposable installation validation remains
 required. See [frontend setup and validation](docs/FRONTEND.md). Observed
 current content remains distinct from acknowledgement and preview.
 No live HA, physical device or real credentials are needed for tests.
+TODO.md is the current status/priority and acceptance entry point; superseded
+delivery narratives are preserved under [docs/archive](docs/archive/README.md).
+Archived approvals and next steps are evidence only, not standing authorization.
 Frontend changes also require the exact Node `.node-version` and
 `python -B -W error tools/validate_frontend.py`; see FRONTEND.md. No npm install.
 Proposed desktop/mobile dashboard and workspace layouts are documented in
@@ -48,11 +64,22 @@ approvals; FRONTEND.md separates current implementation from remaining evidence.
 Pure logical text formatting now consumes all pinned shared text vectors,
 including typed errors, replacement warnings and UTF-16 offsets. Local VBML and
 safe-template compilers now consume the remaining composition vectors. Pure
-animation planning and an in-memory cancellable player now have shared-vector
-and lifecycle tests; no HA entity/service is attached yet. Both implementations consume 41 shared
-VBML/template rejection cases with typed errors and declared source paths.
+animation planning and cancellable playback have shared-vector and lifecycle
+tests, with frontend preview/virtual Current consumers. Both implementations
+consume the shared VBML/template rejection cases with typed errors and declared
+source paths. TODO.md owns SPEC-006 completion and the separate installed
+HA/browser, hardware and release gates; shared tests do not establish those gates.
 
 ## Offline development
+
+The internal [content backup/restore boundary](docs/CONTENT_BACKUP.md) covers
+Library, Templates, History and Schedules coherently. Restore stages a new offline
+directory, requires exact-bundle activation and keeps schedule execution held for
+separate review. This is not a live HA backup command or installation approval.
+The package-owned offline `content_admin` module exposes the maintenance workflow
+with explicit stopped-host/client declarations and metadata-only output. A
+disposable copied-product rehearsal and its report are documented there; they do
+not bypass the committed-source installation-package gate.
 
 The domain/tests use the Python standard library. The required development
 runtime is exact CPython 3.14.8, with hash-locked Ruff and YAML validation tools. Home Assistant
@@ -91,7 +118,7 @@ direct unittest discovery alone does not establish the full gate.
 
 Library/storage changes additionally require the network-free synthetic scale gate:
 `python -B -W error tools/validate_library_storage.py`. It uses owned temporary
-1k/2.5k/5k stores, not HA or board access, and runs in both foundation CI lanes.
+1k/2k/2.5k stores, not HA or board access, and runs in both foundation CI lanes.
 See [storage validation](docs/LIBRARY_STORAGE_VALIDATION.md) for measurements,
 abrupt-process recovery evidence, limits and remaining admission work.
 Domain setup owns one private Library service independently of board entries;

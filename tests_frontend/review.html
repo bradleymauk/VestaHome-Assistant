@@ -1,30 +1,32 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>VestaHome synthetic frontend review</title>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'"><title>VestaHome product UI · synthetic Library</title>
 <style>body{margin:0;background:#101820;color:#edf4f8;font:14px system-ui;--primary-text-color:#edf4f8;--secondary-text-color:#adbecb;--card-background-color:#1c2731;--divider-color:#34434f;--primary-color:#70d3f6;--text-primary-color:#101820}aside{padding:12px;background:#163a4a;display:flex;gap:10px;align-items:center;flex-wrap:wrap}aside button{min-height:44px;padding:8px 12px}#card{max-width:480px;margin:20px auto}ha-card{display:block;border:1px solid var(--divider-color);border-radius:12px;background:var(--card-background-color)}</style></head>
-<body><aside><span>DEMO ONLY · all boards/statuses are simulated · no HA API, key or board access · __PREVIEW_VERSION__</span><button id="offline">Toggle demo connection</button><button id="card-view">Dashboard card</button><button id="workspace-view">Workspace</button><span id="count">0 simulated sends · nothing delivered</span></aside>
+<body><aside><span>PRODUCT UI · SYNTHETIC DATA ONLY · disposable local Library; retained on reload, erased when review server stops · no HA API, key or board access · __PREVIEW_VERSION__</span><button id="offline">Toggle synthetic connection</button><button id="card-view">Dashboard card</button><button id="workspace-view">Workspace</button><span id="count">0 simulated sends · nothing delivered</span><span id="backend-status" role="status"></span></aside>
 <vestahome-workspace id="workspace"></vestahome-workspace><vestahome-board-card id="card" hidden></vestahome-board-card>
 <script type="module">
 import './index.js';
-import { renderBoard } from './index.js';
-import { mountReviewLibrary } from './library-review.js';
-import { ReviewSchedulePanel } from './schedule-review.js';
+import { reviewLibraryTransport } from './library-review.js';
 const metadata=__TYPING_METADATA__;
 const callbacks=new Set(), listeners=new Map();
 const blank=()=>({version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))});
 const current=blank(); [...'WELCOME HOME'].forEach((c,i)=>current.bits[2][5+i]=metadata.glyphs[c]);
 const state={current,read_success:true,stale:false,last_observed_at:new Date().toISOString(),publish_status:'idle',readback_status:'idle'};
-const connection={connected:true,addEventListener:(n,cb)=>{if(!listeners.has(n))listeners.set(n,new Set());listeners.get(n).add(cb);},removeEventListener:(n,cb)=>listeners.get(n)?.delete(cb),subscribeMessage:async cb=>{callbacks.add(cb);cb({sequence:1,state:structuredClone(state)});return()=>callbacks.delete(cb);}};
+const connection={connected:true,addEventListener:(n,cb)=>{if(!listeners.has(n))listeners.set(n,new Set());listeners.get(n).add(cb);},removeEventListener:(n,cb)=>listeners.get(n)?.delete(cb),subscribeMessage:async cb=>{Object.assign(state,await libraryRequest({type:'vestahome/current',entry_id:'demo-living'}));callbacks.add(cb);cb({sequence:++sequence,state:structuredClone(state)});return()=>callbacks.delete(cb);}};
 let sends=0;
+const libraryRequest=reviewLibraryTransport({origin:location.origin,token:'__REVIEW_LIBRARY_TOKEN__'});
 const hass={connection,callWS:async command=>{
-  if(command.type==='vestahome/capabilities')return {...metadata,boards:[{entry_id:'demo-living',name:'DEMO Living room'},{entry_id:'demo-studio',name:'DEMO Studio'}]};
-  if(command.type==='vestahome/refresh')return structuredClone(state);
-  if(command.type==='vestahome/send'){sends++;document.getElementById('count').textContent=`${sends} simulated sends · nothing delivered`;return{publish_status:'acknowledged'};}
+  if(['vestahome/library','vestahome/templates','vestahome/history','vestahome/schedules'].includes(command.type)){const reply=await libraryRequest(command);if(command.type==='vestahome/schedules'){const next=await libraryRequest({type:'vestahome/current',entry_id:'demo-living'});Object.assign(state,next);document.getElementById('count').textContent=`${next.simulated_sends} simulated sends · nothing delivered`;for(const callback of callbacks)callback({sequence:++sequence,state:structuredClone(state)});}return reply;}
+  if(command.type==='vestahome/capabilities')return {...metadata,boards:[{entry_id:'demo-living',name:'Synthetic Playground',virtual:true}]};
+  if(['vestahome/current','vestahome/refresh','vestahome/send'].includes(command.type)){
+    const reply=await libraryRequest(command);const next=command.type==='vestahome/send'?await libraryRequest({type:'vestahome/current',entry_id:command.entry_id}):reply;Object.assign(state,next);sends=next.simulated_sends;document.getElementById('count').textContent=`${sends} simulated sends · nothing delivered`;for(const callback of callbacks)callback({sequence:++sequence,state:structuredClone(state)});return reply;
+  }
   throw new Error('Unknown synthetic command');
 }};
 const workspace=document.getElementById('workspace'), card=document.getElementById('card');
-workspace.libraryMode='review';workspace.hass=hass;card.setConfig({entry_id:'demo-living'});card.hass=hass;
-mountReviewLibrary(workspace,metadata,renderBoard).then(panel=>{if(panel&&workspace.isConnected)workspace.reviewSchedules=new ReviewSchedulePanel(workspace,renderBoard);});
+let sequence=1;hass.config={time_zone:'UTC'};
+workspace.hass=hass;card.setConfig({entry_id:'demo-living'});card.hass=hass;
+if(location.hostname!=='127.0.0.1'||'__REVIEW_LIBRARY_TOKEN__'.startsWith('__'))document.getElementById('backend-status').textContent='Library needs the loopback review server. Static hosting does not provide a backend. No HA request will be made.';
 // Keep Compose inside the disconnected review, never the installed HA workspace.
 card.addEventListener('click',event=>{if(event.composedPath().some(node=>node?.hasAttribute?.('data-compose'))){event.preventDefault();workspace.hidden=false;card.hidden=true;}},true);
 document.getElementById('offline').onclick=()=>{connection.connected=!connection.connected;for(const cb of listeners.get(connection.connected?'ready':'disconnected')||[])cb();};

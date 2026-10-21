@@ -1,0 +1,141 @@
+"""Socket-free fixture driver: production services, fake target boundary only."""
+
+import asyncio
+import json
+import selectors
+import time
+
+from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.domain.publication import PublishStatus
+from custom_components.vestahome.history_capture import PublishHistory
+from custom_components.vestahome.library_service import LibraryService
+from custom_components.vestahome.schedule_runtime import ScheduleRuntime
+from custom_components.vestahome.schedule_wire import parse
+from custom_components.vestahome.transition_options import validate_transition
+
+
+class _Selector(selectors.SelectSelector):
+    def register(self, *_args, **_kwargs):
+        raise RuntimeError("Review driver cannot register external I/O.")
+
+    def select(self, timeout=None):
+        if timeout is None or timeout > 1:
+            raise RuntimeError("Review driver requires bounded worker polling.")
+        if timeout:
+            time.sleep(timeout)
+        return []
+
+
+class _Loop(asyncio.SelectorEventLoop):
+    def __init__(self):
+        super().__init__(selector=_Selector())
+
+    def _make_self_pipe(self):
+        pass
+
+    def _close_self_pipe(self):
+        pass
+
+    def _write_to_self(self):
+        raise RuntimeError("Review driver is synchronously owned by one request.")
+
+
+class ReviewRuntime:
+    """Only requests drive fixture time; no unattended synthetic publications.
+
+    The installed runtime owns its normal timer. Both use the same executor,
+    wire/storage, claim policy and publication owners, never alternate UI logic.
+    """
+
+    def __init__(self, repository, history, templates, schedules, worker):
+        self.loop, self.worker = _Loop(), worker
+        self.service = LibraryService(
+            repository, self.execute, history=history, templates=templates, schedules=schedules
+        )
+        self.target = self
+        self.virtual, self.closed, self.sends = True, False, 0
+        self.visual_transition = None
+        self.capture = PublishHistory(
+            self.service, "demo-living", lambda: "Synthetic Playground", "playground"
+        )
+        self.scheduler = ScheduleRuntime(
+            self.service, lambda key: self if key == "demo-living" else None, lambda: "UTC"
+        )
+        self.loop.run_until_complete(self.service.async_start())
+
+    async def execute(self, call):
+        future = self.worker.submit(call)
+        while not future.done():
+            await asyncio.sleep(0.001)
+        return future.result()
+
+    async def async_publish(self, message, *, admission=None, **options):
+        validate_transition(**options)
+        if admission:
+            admission()
+        current = await self.service.async_get_playground()
+        if admission:
+            admission()
+        await self.capture.async_virtual(self.capture.prepare(message), current.revision)
+        self.visual_transition = dict(options)
+        self.sends += 1
+
+    async def current(self):
+        value = await self.service.async_get_playground()
+        return {
+            "current": json.loads(value.message.to_json()),
+            "read_success": True,
+            "stale": False,
+            "last_observed_at": value.published_utc,
+            "publish_status": str(
+                PublishStatus.ACKNOWLEDGED if value.published_utc else PublishStatus.IDLE
+            ),
+            "readback_status": "idle",
+            "history_status": self.capture.status,
+            "virtual": True,
+            "playground_transition": (
+                dict(self.visual_transition) if self.visual_transition is not None else None
+            ),
+            "simulated_sends": self.sends,
+        }
+
+    def request(self, command):
+        return self.loop.run_until_complete(self._request(command))
+
+    async def _request(self, command):
+        # The clock/wake seam is synthetic; all scheduling decisions are product code.
+        await self.scheduler.tick()
+        kind = command.get("type")
+        if kind == "vestahome/library":
+            if command.get("action") in ("status", "retry"):
+                return {"state": self.service.state, "error": None, "catalog": True}
+            return {"payload": await self.service.async_request(command["payload"])}
+        if kind == "vestahome/templates":
+            return {"payload": await self.service.async_templates_request(command["payload"])}
+        if kind == "vestahome/history":
+            return {"payload": await self.service.async_history_request(command["payload"])}
+        if kind == "vestahome/schedules":
+            request = parse(command["payload"])
+            if request["op"] == "publish_now":
+                result = await self.scheduler.manual(command["payload"])
+            else:
+                result = await self.service.async_schedule_request(command["payload"], "UTC")
+                if request["op"] == "quiet":
+                    self.scheduler.invalidate()
+            return {"payload": result}
+        if kind == "vestahome/send":
+            options = {
+                key: command[key]
+                for key in ("strategy", "step_size", "step_interval_ms")
+                if key in command
+            }
+            await self.async_publish(LogicalMessage.from_json(command.get("message")), **options)
+            return {"publish_status": "acknowledged", "virtual": True}
+        return await self.current()
+
+    def close(self):
+        self.loop.run_until_complete(self.scheduler.close())
+        self.loop.run_until_complete(self.capture.async_close())
+        self.loop.run_until_complete(self.service.async_close())
+        self.closed = True
+        self.loop.close()

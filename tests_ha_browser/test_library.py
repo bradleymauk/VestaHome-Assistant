@@ -63,6 +63,34 @@ async def seed(hass, name):
     return await service.async_execute(reserved, *args)
 
 
+@pytest.mark.parametrize("view", ["saved", "deleted"])
+async def test_selected_board_expands_inline_and_multi_selection_removes_it(
+    installation, browser_page, hass, view
+):
+    workspace = await open_workspace(installation, browser_page)
+    for name in ("Inline first", "Inline second"):
+        result = await seed(hass, name)
+        if view == "deleted":
+            identity, revision = result.references[0]
+            await change(hass, "delete", identity, revision)
+    library = await library_dialog(workspace, view)
+    rows = library.locator("[data-item]")
+    preview = library.locator("[data-inline-board-preview]")
+    await rows.first.click()
+    await expect(preview).to_have_count(1)
+    await expect(preview).to_be_visible()
+    await expect(preview.locator(".cell")).to_have_count(132)
+    bounds = await rows.first.bounding_box()
+    expanded = await preview.bounding_box()
+    assert bounds is not None and expanded is not None
+    assert expanded["y"] >= bounds["y"] + bounds["height"]
+    await rows.nth(1).click(modifiers=["Control"])
+    await expect(preview).to_have_count(0)
+    await rows.nth(1).click(modifiers=["Control"])
+    await expect(preview).to_have_count(1)
+    await expect(preview).to_be_visible()
+
+
 async def change(hass, *args, **kwargs):
     service = hass.data[DATA_KEY].service
     reserved = await service.async_prepare(*args, **kwargs)
@@ -70,9 +98,44 @@ async def change(hass, *args, **kwargs):
 
 
 async def select_category(library, name):
+    utilities = library.locator("details.library-utilities")
+    if not await library.locator("[data-category]").is_visible():
+        await utilities.locator("summary").click()
     await expect(library.locator("[data-category]")).to_be_enabled()
     await library.locator("[data-category]").select_option(label=name)
     await expect(library.locator('[data-view="saved"]')).to_be_enabled()
+
+
+async def category_action(workspace, library, action):
+    """Organization lives on Graphics category context menus, not hidden tool buttons."""
+    identity = await library.locator("[data-category]").input_value()
+    await library.locator('[data-view="graphics"]').click()
+    await library.locator(f'[data-category-id="{identity}"]').press("Shift+F10")
+    await (
+        workspace.locator("[data-library-context]")
+        .get_by_role("menuitem", name=action, exact=True)
+        .click()
+    )
+
+
+async def create_category(workspace, library, name):
+    previous = await library.locator("[data-category]").input_value()
+    graphics = (
+        await library.locator('[data-view="graphics"]').get_attribute("aria-pressed") == "true"
+    )
+    if not graphics:
+        await library.locator('[data-view="graphics"]').click()
+    await library.locator("[data-add-category]").click()
+    dialog = workspace.locator("[data-add-library-category]")
+    await expect(dialog.locator("[data-category-name]")).to_be_focused()
+    await dialog.locator("[data-category-name]").fill(name)
+    await dialog.locator("[data-submit]").click()
+    await expect(dialog).not_to_be_visible()
+    if not graphics:
+        await library.locator('[data-view="saved"]').click()
+        if not await library.locator("[data-category]").is_visible():
+            await library.locator("details.library-utilities summary").click()
+        await library.locator("[data-category]").select_option(previous)
 
 
 async def test_drag_reorder_cross_category_and_confirmed_new_category(
@@ -106,12 +169,12 @@ async def test_drag_reorder_cross_category_and_confirmed_new_category(
     await expect(destination).to_have_accessible_name("Birthday (1)")
     await destination.click()
     await expect(first).to_be_enabled()
-    await first.drag_to(library.locator("[data-item-new-category]"))
-    edit = workspace.get_by_role("dialog", name="Move to new category", exact=True)
+    await first.drag_to(library.locator("[data-add-category]"))
+    edit = workspace.get_by_role("dialog", name="Add Library category", exact=True)
     await expect(edit.locator("[data-library-name]")).to_be_focused()
     await edit.locator("[data-close]").click()
     await expect(destination).to_have_accessible_name("Birthday (1)")
-    await first.drag_to(library.locator("[data-item-new-category]"))
+    await first.drag_to(library.locator("[data-add-category]"))
     await edit.locator("[data-library-name]").fill("Events")
     await edit.locator("[data-submit]").click()
     await expect(edit).not_to_be_visible()
@@ -129,7 +192,7 @@ async def test_category_drag_saved_protection_and_external_drop_rejection(
     await seed(hass, "Candle")
     for name in ("Birthday", "Events"):
         await change(hass, "add_category", name)
-    library = await library_dialog(workspace)
+    library = await library_dialog(workspace, "graphics")
     rail = library.locator("[data-category-rail]")
     birthday = rail.get_by_role("button", name="Birthday (0)", exact=True)
     events = rail.get_by_role("button", name="Events (0)", exact=True)
@@ -172,23 +235,28 @@ async def test_category_rail_counts_selection_deletion_refresh_and_bounds(
     with patch.object(repository, "get", wraps=repository.get) as reads:
         rail = library.locator("[data-category-rail]")
         await expect(
-            rail.get_by_role("button", name="All categories (2)", exact=True)
+            rail.get_by_role("button", name="All categories (2)", exact=True, include_hidden=True)
         ).to_be_enabled()
-        await expect(rail.get_by_role("button", name="Birthday (1)", exact=True)).to_be_visible()
+        await expect(
+            rail.get_by_role("button", name="Birthday (1)", exact=True, include_hidden=True)
+        ).to_have_count(1)
         await expect(rail.locator("button").last).to_have_attribute(
             "data-category-id", SAVED_CATEGORY_ID
         )
-        birthday = rail.get_by_role("button", name="Birthday (1)", exact=True)
-        await birthday.click()
-        await expect(birthday).to_be_focused()
+        birthday = rail.get_by_role("button", name="Birthday (1)", exact=True, include_hidden=True)
+        await select_category(library, "Birthday")
         await expect(birthday).to_have_attribute("aria-pressed", "true")
         await expect(library.locator("[data-items] [data-item]")).to_have_count(1)
         assert reads.call_count == 0
         await library.get_by_role("button", name="Candle", exact=True).click()
         await item_action(library, "delete").click()
-        await expect(rail.get_by_role("button", name="Birthday (0)", exact=True)).to_be_enabled()
+        await expect(
+            rail.get_by_role("button", name="Birthday (0)", exact=True, include_hidden=True)
+        ).to_be_enabled()
         await library.locator('[data-view="deleted"]').click()
-        await expect(rail.get_by_role("button", name="Birthday (1)", exact=True)).to_be_enabled()
+        await expect(
+            rail.get_by_role("button", name="Birthday (1)", exact=True, include_hidden=True)
+        ).to_be_enabled()
         await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
         assert await workspace.evaluate("element=>element.draft.snapshot()") == original
         for width in (1280, 800):
@@ -480,10 +548,17 @@ async def test_category_rename_protection_empty_removal_and_keep_items(
     for action in ("rename", "remove", "up", "down"):
         await expect(library.locator(f"[data-category-{action}]")).to_be_disabled()
     await select_category(library, "Birthday")
-    await library.locator("[data-category-rename]").click()
+    category_row = library.locator(f'[data-category-id="{category.references[0][0]}"]')
+    original_bounds = await category_row.bounding_box()
+    await category_action(workspace, library, "Edit")
     rename = library.locator("[data-category-editor]")
     name = rename.get_by_role("textbox", name="Category name", exact=True)
     await expect(name).to_be_focused()
+    await expect(category_row).to_be_hidden()
+    editing_bounds = await rename.bounding_box()
+    assert original_bounds is not None and editing_bounds is not None
+    assert abs(original_bounds["y"] - editing_bounds["y"]) < 1
+    assert abs(original_bounds["height"] - editing_bounds["height"]) < 1
     await name.fill("   ")
     await expect(rename.locator("[data-category-inline-save]")).to_be_disabled()
     await name.fill(" saved ")
@@ -493,21 +568,20 @@ async def test_category_rename_protection_empty_removal_and_keep_items(
     await rename.locator("[data-category-inline-save]").click()
     await expect(rename).not_to_be_visible()
     await select_category(library, "Celebrations")
-    await library.locator("[data-category-remove]").click()
+    await category_action(workspace, library, "Delete")
     remove = workspace.get_by_role("dialog", name="Remove category", exact=True)
     await expect(remove.locator("[data-close]")).to_be_focused()
     await remove.press("Escape")
     await expect(remove).not_to_be_visible()
     await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
-    await library.locator("[data-category-remove]").click()
+    await category_action(workspace, library, "Delete")
     await remove.locator("[data-keep-category]").click()
     await expect(remove).not_to_be_visible()
     await select_category(library, "Saved")
     await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
-    await library.locator("[data-category-name]").fill("Empty")
-    await library.locator("[data-add-category]").click()
+    await create_category(workspace, library, "Empty")
     await select_category(library, "Empty")
-    await library.locator("[data-category-remove]").click()
+    await category_action(workspace, library, "Delete")
     await expect(library.locator("[data-category] option", has_text="Empty")).to_have_count(0)
     await expect(remove).not_to_be_visible()
 
@@ -521,14 +595,14 @@ async def test_category_stale_confirmation_archive_and_identity_safe_restore(
     await change(hass, "move", item.references[0][0], 1, category.references[0][0])
     library = await library_dialog(workspace)
     await select_category(library, "Birthday")
-    await library.locator("[data-category-remove]").click()
+    await category_action(workspace, library, "Delete")
     remove = workspace.get_by_role("dialog", name="Remove category", exact=True)
     await expect(remove.locator("[data-submit]")).to_be_enabled()
     await seed(hass, "Concurrent")
     await remove.locator("[data-submit]").click()
     await expect(remove.locator("[data-error]")).to_contain_text("The Library changed")
     await remove.locator("[data-close]").click()
-    await library.locator("[data-category-remove]").click()
+    await category_action(workspace, library, "Delete")
     await remove.locator("[data-submit]").click()
     await expect(remove).not_to_be_visible()
     await change(hass, "add_category", "Birthday")
@@ -556,7 +630,7 @@ async def test_complete_item_order_crosses_pages_and_category_order_survives_rel
         await seed(hass, f"Item {index:02}")
     library = await library_dialog(workspace)
     await select_category(library, "Second")
-    await library.locator("[data-category-up]").click()
+    await category_action(workspace, library, "Category up")
     await expect(library.locator("[data-status]")).to_contain_text("Order saved")
     assert await library.locator("[data-category] option").all_text_contents() == [
         "All categories",
@@ -565,9 +639,14 @@ async def test_complete_item_order_crosses_pages_and_category_order_survives_rel
         "Saved",
     ]
     await select_category(library, "Saved")
+    await library.locator('[data-view="saved"]').click()
     await library.get_by_role("button", name="Item 34", exact=True).click()
-    await expect(library.locator("[data-item-down]")).to_be_enabled()
-    await library.locator("[data-item-down]").click()
+    await library.get_by_role("button", name="Item 34", exact=True).press("Shift+F10")
+    await (
+        workspace.locator("[data-library-context]")
+        .get_by_role("menuitem", name="Item down", exact=True)
+        .click()
+    )
     await expect(library.locator("[data-status]")).to_contain_text("Order saved")
     await expect(library.locator("[data-items] [data-item]").last).to_have_text("Item 33")
     await library.locator("[data-next]").click()
@@ -589,7 +668,7 @@ async def test_category_unknown_commit_reconciles_original_without_second_remova
     await change(hass, "move", item.references[0][0], 1, category.references[0][0])
     library = await library_dialog(workspace)
     await select_category(library, "Birthday")
-    await library.locator("[data-category-remove]").click()
+    await category_action(workspace, library, "Delete")
     remove = workspace.get_by_role("dialog", name="Remove category", exact=True)
     repository = await hass.async_add_executor_job(
         lambda: hass.data[DATA_KEY].service._repository.repository
@@ -630,9 +709,8 @@ async def test_permanent_save_collision_move_overwrite_reload_and_undoable_load(
         await save.locator("[data-submit]").click()
         await expect(save).not_to_be_visible()
         library = await library_dialog(workspace)
-        await library.locator("[data-category-name]").fill("Birthday")
-        await library.locator("[data-add-category]").click()
-        await expect(library.locator("[data-add-category]")).to_be_disabled()
+        await create_category(workspace, library, "Birthday")
+        await expect(library.locator("[data-add-category]")).to_be_enabled()
         await library.get_by_role("button", name="Candle", exact=True).click()
         await expect(item_action(library, "edit")).to_be_enabled()
         await item_action(library, "edit").click()

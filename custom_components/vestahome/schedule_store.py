@@ -1,0 +1,507 @@
+"""Explicit standalone schedule ledger. One worker, private paths, no device I/O."""
+
+import hashlib
+import json
+import os
+import sqlite3
+import stat
+from contextlib import closing
+from pathlib import Path
+from uuid import uuid4
+
+from .domain.history import identity
+from .domain.scheduling import (
+    LIMIT,
+    ScheduleError,
+    default_quiet,
+    definition,
+    instant,
+    local_time,
+    missed_locals,
+    next_local,
+    quiet_policy,
+    zone,
+)
+from .history_repository import _off_loop
+
+APPLICATION_ID = 0x56485343
+RESTORE_HOLD = ".schedules-restore-hold"
+SCHEMA = "CREATE TABLE state (singleton INTEGER PRIMARY KEY CHECK(singleton=1), payload TEXT NOT NULL CHECK(length(CAST(payload AS BLOB))<=2097152), digest TEXT NOT NULL CHECK(length(digest)=64)) STRICT"
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+
+
+def pairs(values):
+    result = {}
+    for key, value in values:
+        if key in result:
+            raise ScheduleError("invalid_schedule_request")
+        result[key] = value
+    return result
+
+
+class ScheduleStore:
+    """Missing data stays uninitialized; corrupt data never becomes an empty list."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.marker = self.path.with_suffix(".registered")
+        self.store_id = None
+        if not self.path.is_absolute() or str(self.path).startswith("\\\\"):
+            raise ScheduleError("invalid_schedule_path")
+
+    def _connect(self, *, readonly=False, fresh=False):
+        if not stat.S_ISREG(self.path.lstat().st_mode):
+            raise ScheduleError("schedules_unavailable")
+        if not fresh and not readonly:
+            with self.path.open("rb") as source:
+                header = source.read(100)
+            if (
+                len(header) != 100
+                or header[:16] != b"SQLite format 3\0"
+                or int.from_bytes(header[68:72], "big") != APPLICATION_ID
+                or int.from_bytes(header[60:64], "big") != 1
+            ):
+                raise ScheduleError("invalid_schedule_store")
+        connection = sqlite3.connect(
+            self.path.as_uri() + ("?mode=ro" if readonly else "?mode=rw"),
+            uri=True,
+            autocommit=True,
+            timeout=0.25,
+        )
+        try:
+            connection.execute("PRAGMA trusted_schema=OFF")
+            if connection.execute("PRAGMA journal_mode").fetchone() != ("delete",):
+                raise ScheduleError("unsafe_schedule_journal")
+            connection.execute("PRAGMA synchronous=EXTRA")
+            return connection
+        except BaseException:
+            connection.close()
+            raise
+
+    def initialize(self):
+        _off_loop()
+        if self.store_id is not None and not self.path.exists():
+            raise ScheduleError("schedule_store_changed")
+        if self.path.exists():
+            return self.snapshot()
+        try:
+            store_id = str(uuid4())
+            # Reserve the binding before the database. Any partial first use is
+            # retained for recovery rather than mistaken for a fresh empty store.
+            with self.marker.open("xb") as marker:
+                marker.write((store_id + "\n").encode("ascii"))
+                marker.flush()
+                os.fsync(marker.fileno())
+            descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            os.close(descriptor)
+            value = {
+                "store_id": store_id,
+                "generation": 0,
+                "entries": [],
+                "quiet": default_quiet(),
+                "receipts": [],
+            }
+            with closing(self._connect(fresh=True)) as connection:
+                connection.execute("BEGIN IMMEDIATE")
+                connection.execute(SCHEMA)
+                connection.execute(f"PRAGMA application_id={APPLICATION_ID}")
+                connection.execute("PRAGMA user_version=1")
+                self._save(connection, value, insert=True)
+                connection.execute("COMMIT")
+            return self.snapshot()
+        except sqlite3.Error, OSError:
+            raise ScheduleError("schedules_unavailable") from None
+
+    def _read(self, connection):
+        if connection.execute("PRAGMA application_id").fetchone() != (
+            APPLICATION_ID,
+        ) or connection.execute("PRAGMA user_version").fetchone() != (1,):
+            raise ScheduleError("invalid_schedule_store")
+        if connection.execute(
+            "SELECT name,sql FROM sqlite_master WHERE sql IS NOT NULL"
+        ).fetchall() != [("state", SCHEMA)]:
+            raise ScheduleError("invalid_schedule_store")
+        if connection.execute("PRAGMA quick_check(1)").fetchall() != [("ok",)]:
+            raise ScheduleError("invalid_schedule_store")
+        rows = connection.execute(
+            "SELECT singleton,CASE WHEN length(CAST(payload AS BLOB))<=2097152 THEN payload END,digest FROM state LIMIT 2"
+        ).fetchall()
+        if (
+            len(rows) != 1
+            or type(rows[0][0]) is not int
+            or rows[0][0] != 1
+            or type(rows[0][1]) is not str
+            or hashlib.sha256(rows[0][1].encode()).hexdigest() != rows[0][2]
+        ):
+            raise ScheduleError("invalid_schedule_store")
+        value = json.loads(rows[0][1], object_pairs_hook=pairs)
+        self._validate(value)
+        if (
+            not stat.S_ISREG(self.marker.lstat().st_mode)
+            or self.marker.stat().st_size != 37
+            or self._registration() != (value["store_id"] + "\n").encode("ascii")
+        ):
+            raise ScheduleError("schedule_store_changed")
+        if self.store_id is not None and self.store_id != value["store_id"]:
+            raise ScheduleError("schedule_store_changed")
+        self.store_id = value["store_id"]
+        return value
+
+    def _registration(self):
+        with self.marker.open("rb") as source:
+            return source.read(38)
+
+    @staticmethod
+    def _validate(value):
+        if type(value) is not dict or set(value) != {
+            "store_id",
+            "generation",
+            "entries",
+            "quiet",
+            "receipts",
+        }:
+            raise ScheduleError("invalid_schedule_store")
+        identity(value["store_id"])
+        if type(value["generation"]) is not int or not 0 <= value["generation"] < 2**63:
+            raise ScheduleError("invalid_schedule_store")
+        quiet_policy(value["quiet"])
+        entries = value["entries"]
+        if (
+            type(entries) is not list
+            or len(entries) > LIMIT * 2
+            or len({entry["id"] for entry in entries}) != len(entries)
+        ):
+            raise ScheduleError("invalid_schedule_store")
+        for entry in entries:
+            if type(entry) is not dict or set(entry) != {
+                "id",
+                "revision",
+                "series_id",
+                "target_id",
+                "local",
+                "repeat",
+                "message",
+                "options",
+                "zone",
+                "state",
+                "reason",
+                "claim",
+            }:
+                raise ScheduleError("invalid_schedule_store")
+            identity(entry["id"])
+            identity(entry["series_id"])
+            definition(
+                {key: entry[key] for key in ("target_id", "local", "repeat", "message", "options")}
+            )
+            zone(entry["zone"])
+            if (
+                type(entry["revision"]) is not int
+                or not 1 <= entry["revision"] < 2**63
+                or entry["state"] not in ("active", "claimed", "missed", "uncertain")
+                or entry["reason"]
+                not in (
+                    "",
+                    "startup_overdue",
+                    "late",
+                    "quiet_hours",
+                    "invalid_local_time",
+                    "target_unavailable",
+                    "failed",
+                    "interrupted",
+                    "delivery_uncertain",
+                )
+            ):
+                raise ScheduleError("invalid_schedule_store")
+            if entry["state"] == "claimed":
+                identity(entry["claim"])
+            elif entry["claim"] is not None:
+                raise ScheduleError("invalid_schedule_store")
+        if sum(entry["state"] in ("active", "claimed") for entry in entries) > LIMIT:
+            raise ScheduleError("invalid_schedule_store")
+        if sum(entry["state"] in ("missed", "uncertain") for entry in entries) > LIMIT:
+            raise ScheduleError("invalid_schedule_store")
+        receipts = value["receipts"]
+        if type(receipts) is not list or len(receipts) > 256:
+            raise ScheduleError("invalid_schedule_store")
+        if len({receipt["id"] for receipt in receipts}) != len(receipts):
+            raise ScheduleError("invalid_schedule_store")
+        for receipt in receipts:
+            if type(receipt) is not dict or set(receipt) != {"id", "fingerprint", "outcome"}:
+                raise ScheduleError("invalid_schedule_store")
+            if receipt["outcome"] not in (
+                "committed",
+                "pending",
+                "published",
+                "blocked",
+                "busy",
+                "startup_overdue",
+                "late",
+                "quiet_hours",
+                "invalid_local_time",
+                "target_unavailable",
+                "failed",
+                "interrupted",
+                "delivery_uncertain",
+            ):
+                raise ScheduleError("invalid_schedule_store")
+            identity(receipt["id"])
+            if type(receipt["fingerprint"]) is not str or len(receipt["fingerprint"]) != 64:
+                raise ScheduleError("invalid_schedule_store")
+
+    def _run(self, operation, *, write=False, recovery=False):
+        _off_loop()
+        try:
+            with closing(self._connect(readonly=not write and not recovery)) as connection:
+                connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                value = self._read(connection)
+                result = operation(value)
+                if write:
+                    self._validate(value)
+                    self._save(connection, value)
+                    self._before_commit(connection)
+                connection.execute("COMMIT")
+                if write:
+                    self._after_commit()
+                return result
+        except ScheduleError:
+            raise
+        except sqlite3.Error as error:
+            if (
+                not write
+                and not recovery
+                and getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_READONLY_ROLLBACK
+            ):
+                return self._run(operation, recovery=True)
+            raise ScheduleError("schedules_unavailable") from None
+        except OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError:
+            raise ScheduleError("schedules_unavailable") from None
+
+    @staticmethod
+    def _save(connection, value, *, insert=False):
+        payload = encode(value)
+        digest = hashlib.sha256(payload.encode()).hexdigest()
+        if insert:
+            cursor = connection.execute("INSERT INTO state VALUES(1,?,?)", (payload, digest))
+        else:
+            cursor = connection.execute(
+                "UPDATE state SET payload=?,digest=? WHERE singleton=1", (payload, digest)
+            )
+        # A claim cannot authorize provider I/O unless its one ledger row was
+        # actually written. Preserve/roll back malformed stores, never repair.
+        if cursor.rowcount != 1:
+            raise ScheduleError("invalid_schedule_store")
+
+    def snapshot(self):
+        _off_loop()
+        if not self.path.exists():
+            if self.store_id is not None or self.marker.exists() or self.path.is_symlink():
+                raise ScheduleError("schedule_store_changed")
+            return {"state": "uninitialized"}
+        return self._run(lambda value: {"state": "ready", **value})
+
+    def _before_commit(self, _connection):
+        """Synthetic abrupt-exit seam; never used to interrupt real stores."""
+
+    def _after_commit(self):
+        """Synthetic lost-reply seam after the complete ledger commit."""
+
+    def mutate(self, request, now, timezone):
+        """Generation fence and original operation ID cover every browser mutation."""
+        identity(request["request_id"])
+        fingerprint = hashlib.sha256(encode(request).encode()).hexdigest()
+
+        def change(value):
+            for receipt in value["receipts"]:
+                if receipt["id"] == request["request_id"]:
+                    if receipt["fingerprint"] != fingerprint:
+                        raise ScheduleError("schedule_operation_reused")
+                    return {"state": "ready", **value}
+            if request["store_id"] != value["store_id"] or request["generation"] != str(
+                value["generation"]
+            ):
+                raise ScheduleError("stale_schedules")
+            if request["op"] == "quiet":
+                if any(entry["state"] == "claimed" for entry in value["entries"]):
+                    raise ScheduleError("schedule_running")
+                value["quiet"] = quiet_policy(request["quiet"])
+            else:
+                entry = next(
+                    (entry for entry in value["entries"] if entry["id"] == request["id"]), None
+                )
+                if entry is not None and entry["state"] == "claimed":
+                    raise ScheduleError("schedule_running")
+                if request["op"] in ("edit", "delete") and entry is None:
+                    raise ScheduleError("schedule_missing")
+                if request["op"] == "create" and entry is not None:
+                    raise ScheduleError("schedule_identity_reused")
+                if request["op"] == "delete":
+                    value["entries"].remove(entry)
+                else:
+                    fields = definition(request["definition"])
+                    if entry is not None and (
+                        fields["message"] != entry["message"]
+                        or fields["options"] != entry["options"]
+                    ):
+                        raise ScheduleError("invalid_schedule_edit")
+                    when = instant(fields["local"], timezone)
+                    if when is None or when <= now:
+                        raise ScheduleError("schedule_future_required")
+                    if any(
+                        other["id"] != request["id"]
+                        and other["state"] in ("active", "claimed")
+                        and other["target_id"] == fields["target_id"]
+                        and instant(other["local"], other["zone"]) == when
+                        for other in value["entries"]
+                    ):
+                        raise ScheduleError("schedule_conflict")
+                    if entry is None or entry["state"] != "active":
+                        if (
+                            sum(
+                                other["state"] in ("active", "claimed")
+                                for other in value["entries"]
+                            )
+                            >= LIMIT
+                        ):
+                            raise ScheduleError("schedule_limit")
+                    if entry is None:
+                        identity(request["id"])
+                        entry = {"id": request["id"], "series_id": request["id"], "revision": 0}
+                        value["entries"].append(entry)
+                    entry.update(
+                        fields,
+                        zone=timezone,
+                        state="active",
+                        reason="",
+                        claim=None,
+                        revision=entry["revision"] + 1,
+                    )
+            value["generation"] += 1
+            value["receipts"] = [
+                *value["receipts"],
+                {"id": request["request_id"], "fingerprint": fingerprint, "outcome": "committed"},
+            ][-256:]
+            return {"state": "ready", **value}
+
+        return self._run(change, write=True)
+
+    def claim(self, identity_value, revision, *, manual=False, request=None):
+        _off_loop()
+        hold = self.path.parent / RESTORE_HOLD
+        if hold.exists() or hold.is_symlink():
+            raise ScheduleError("schedules_restore_review_required")
+
+        def change(value):
+            if request is not None:
+                fingerprint = hashlib.sha256(encode(request).encode()).hexdigest()
+                receipt = next(
+                    (r for r in value["receipts"] if r["id"] == request["request_id"]), None
+                )
+                if receipt is not None:
+                    if receipt["fingerprint"] != fingerprint:
+                        raise ScheduleError("schedule_operation_reused")
+                    return None, value["quiet"]
+                if request["store_id"] != value["store_id"] or request["generation"] != str(
+                    value["generation"]
+                ):
+                    raise ScheduleError("stale_schedules")
+            entry = next(
+                (entry for entry in value["entries"] if entry["id"] == identity_value), None
+            )
+            if entry is None or entry["revision"] != revision or entry["state"] == "claimed":
+                raise ScheduleError("stale_schedules")
+            if not manual and entry["state"] != "active":
+                raise ScheduleError("stale_schedules")
+            previous_state, previous_reason = entry["state"], entry["reason"]
+            entry.update(
+                state="claimed",
+                claim=request["request_id"] if request is not None else str(uuid4()),
+                revision=revision + 1,
+            )
+            if request is not None:
+                value["receipts"] = [
+                    *value["receipts"],
+                    {"id": request["request_id"], "fingerprint": fingerprint, "outcome": "pending"},
+                ][-256:]
+            value["generation"] += 1
+            return {
+                **json.loads(encode(entry)),
+                "previous_state": previous_state,
+                "previous_reason": previous_reason,
+            }, value["quiet"]
+
+        return self._run(change, write=True)
+
+    def finish(self, captured, outcome, now):
+        def change(value):
+            entry = next(
+                (entry for entry in value["entries"] if entry["id"] == captured["id"]), None
+            )
+            if (
+                entry is None
+                or entry["claim"] != captured["claim"]
+                or entry["revision"] != captured["revision"]
+            ):
+                raise ScheduleError("stale_schedules")
+            receipt = next(
+                (receipt for receipt in value["receipts"] if receipt["id"] == entry["claim"]), None
+            )
+            if receipt is not None:
+                receipt["outcome"] = outcome
+            if outcome == "blocked":
+                entry.update(
+                    state=captured.get("previous_state", "active"),
+                    reason=captured.get("previous_reason", ""),
+                    claim=None,
+                )
+            elif outcome == "busy":
+                entry.update(state="active", claim=None)
+            else:
+                future = next_local(entry, now)
+                if future is not None:
+                    if outcome != "published":
+                        for local in missed_locals(entry, now):
+                            reason = outcome if local == entry["local"] else "startup_overdue"
+                            value["entries"].append(
+                                {
+                                    **entry,
+                                    "id": str(uuid4()),
+                                    "local": local,
+                                    "state": "uncertain"
+                                    if reason in ("delivery_uncertain", "interrupted")
+                                    else "missed",
+                                    "reason": reason,
+                                    "repeat": "once",
+                                    "claim": None,
+                                    "revision": 1,
+                                }
+                            )
+                    entry.update(
+                        local=future,
+                        state="active",
+                        reason="",
+                        claim=None,
+                        revision=entry["revision"] + 1,
+                    )
+                elif outcome == "published":
+                    value["entries"].remove(entry)
+                else:
+                    entry.update(
+                        state="uncertain"
+                        if outcome in ("delivery_uncertain", "interrupted")
+                        else "missed",
+                        reason=outcome,
+                        repeat="once",
+                        claim=None,
+                    )
+                missed = sorted(
+                    (row for row in value["entries"] if row["state"] in ("missed", "uncertain")),
+                    key=lambda row: (local_time(row["local"]), row["id"]),
+                )
+                for old in missed[:-LIMIT]:
+                    value["entries"].remove(old)
+            value["generation"] += 1
+
+        return self._run(change, write=True)

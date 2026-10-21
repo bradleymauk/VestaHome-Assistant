@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {BoardHover} from '../custom_components/vestahome/frontend/board-hover.js';
+import {ScheduleClient,schedulePage} from '../custom_components/vestahome/frontend/schedule-panel.js';
+import {UI_LABELS} from '../custom_components/vestahome/frontend/shared-labels.js';
+
+const id='00000000-0000-4000-8000-000000000001',operation='00000000-0000-4000-8000-000000000002';
+const message={version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))};
+const quiet={enabled:false,periods:Array.from({length:7},()=>({enabled:true,start:'20:30',end:'07:00'}))};
+const page=()=>({state:'ready',store_id:id,generation:'1',quiet,entries:[{id,series_id:id,revision:1,target_id:'synthetic',local:'2026-10-19T13:00',repeat:'once',zone:'UTC',state:'active',reason:''}]});
+const deferred=()=>{let resolve;return {promise:new Promise(yes=>resolve=yes),resolve};};
+
+test('HA-003 help comes from the authenticated WPF inventory including escaped multi-paragraph guide text',()=>{
+  assert.equal(UI_LABELS.ClearPlaygroundTooltip,'Clear the playground board.');assert.equal(UI_LABELS.OpenLibraryTooltip,'Open the board library.');assert.match(UI_LABELS.TransitionStepSizeTooltip,/Number of rows, columns/);assert.match(UI_LABELS.PlaygroundGuideClipboardBody,/\n\nCtrl\+V/);assert.match(UI_LABELS.UseTemplateTooltip,/playground/);
+});
+test('Schedules reject malformed metadata and never accept board payloads in row lists',()=>{
+  assert.equal(schedulePage(page()).entries.length,1);assert.equal(schedulePage({state:'uninitialized'}).state,'uninitialized');
+  for(const change of [value=>value.entries.push(value.entries[0]),value=>value.generation='01',value=>value.entries[0].state='published',value=>value.entries[0].message=message,value=>value.quiet.periods[0].start='26:00']){const value=structuredClone(page());change(value);assert.throws(()=>schedulePage(value));}
+});
+test('Schedule lost reply retains the exact original operation and blocks unrelated writes until explicitly checked',async()=>{
+  let lose=true;const calls=[],hass={connection:{},callWS:async command=>{calls.push(JSON.parse(command.payload));if(lose)throw new Error('synthetic lost reply');return {payload:JSON.stringify({...page(),operation_id:operation})};}};
+  const client=new ScheduleClient(()=>hass,new Set(['Blank'])),payload=Object.freeze({op:'delete',request_id:operation,id,store_id:id,generation:'1',confirm:true});
+  await assert.rejects(client.change(payload));assert.ok(client.pending);await assert.rejects(client.change({...payload,request_id:id}));lose=false;await client.change(client.pending);assert.deepEqual(calls,[payload,payload]);assert.equal(client.pending,null);
+});
+test('Schedule detail reads and replies are fenced to their displayed store and connection',async()=>{
+  let hass={connection:{},callWS:async()=>({payload:JSON.stringify({state:'ready',store_id:id,generation:'2',entry:{id,message}})})};
+  const client=new ScheduleClient(()=>hass,new Set(['Blank']));await assert.rejects(client.request({op:'get',store_id:id,generation:'1',id}));
+  const wait=deferred();hass.callWS=()=>wait.promise;const operation=client.list();hass={connection:{}};wait.resolve({payload:JSON.stringify(page())});await assert.rejects(operation);
+});
+
+function node(){return {children:[],listeners:new Map(),hidden:false,open:true,isConnected:true,style:{},append(...nodes){this.children.push(...nodes);},replaceChildren(...nodes){this.children=nodes;},setAttribute(){},addEventListener(name,callback){this.listeners.set(name,callback);},getBoundingClientRect(){return {right:100,top:20,width:330,height:120};}};}
+async function documentFixture(action){const before=globalThis.document;globalThis.document={createElement:()=>node()};try{await action();}finally{if(before===undefined)delete globalThis.document;else globalThis.document=before;}}
+test('Shared board hover admits only a current read, never changes selection, and clears on close/scroll/Escape',()=>documentFixture(async()=>{
+  const dialog=node(),row=node(),view={innerWidth:1000,innerHeight:600,addEventListener(){},removeEventListener(){}};row.ownerDocument={defaultView:view};const paints=[],hover=new BoardHover(dialog,(_,board)=>paints.push(board));
+  await hover.show(row,async()=>({name:'Template',message}),()=>true);assert.equal(hover.host.hidden,false);assert.deepEqual(paints,[message]);dialog.listeners.get('scroll')();assert.equal(hover.host.hidden,true);
+  const wait=deferred(),task=hover.show(row,()=>wait.promise,()=>true);hover.cancel();wait.resolve({name:'Stale',message});await task;assert.equal(paints.length,1);
+  await hover.show(row,async()=>({name:'History',message}),()=>false);assert.equal(paints.length,1);
+  await hover.show(row,async()=>({name:'History',message}),()=>true);let stopped=0;dialog.listeners.get('keydown')({key:'Escape',preventDefault(){stopped++;},stopPropagation(){stopped++;}});assert.equal(stopped,2);assert.equal(hover.host.hidden,true);
+}));
+
+test('Managed History hover cancels without consuming the same Escape needed by its owning window',()=>documentFixture(async()=>{
+  const dialog=node(),row=node();row.ownerDocument={defaultView:{innerWidth:1000,innerHeight:600,addEventListener(){},removeEventListener(){}}};
+  const hover=new BoardHover(dialog,()=>{},{escapeThrough:()=>true});await hover.show(row,async()=>({name:'History',message}),()=>true);
+  dialog.listeners.get('keydown')({key:'Escape',preventDefault(){assert.fail('Window must receive Escape');},stopPropagation(){assert.fail('Window must receive Escape');}});
+  assert.equal(hover.host.hidden,true);
+}));

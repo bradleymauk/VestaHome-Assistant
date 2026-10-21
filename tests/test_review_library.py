@@ -1,0 +1,313 @@
+"""Product Library wire/storage in a disposable review; no sockets or HA."""
+
+import io
+import json
+import unittest
+from email.message import Message
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.domain.library_mutations import LibraryMutations
+from custom_components.vestahome.domain.message import LogicalMessage
+from tools.frontend_review import ReviewHandler
+from tools.review_library import ReviewLibrary
+
+
+class ReviewLibraryTests(unittest.TestCase):
+    def setUp(self):
+        self.review = self.enterContext(ReviewLibrary())
+
+    def test_publish_retains_selected_transition_without_mutating_current_on_invalid_options(self):
+        command = {
+            "type": "vestahome/send",
+            "entry_id": "demo-living",
+            "message": LogicalMessage.blank().to_json(),
+            "strategy": "reverse-column",
+            "step_size": 2,
+            "step_interval_ms": 150,
+        }
+        self.review.request(command)
+        current = {"type": "vestahome/current", "entry_id": "demo-living"}
+        state = self.review.request(current)
+        expected = {key: command[key] for key in ("strategy", "step_size", "step_interval_ms")}
+        self.assertEqual(state["playground_transition"], expected)
+        state["playground_transition"]["step_size"] = 999
+        self.assertEqual(self.review.request(current)["playground_transition"], expected)
+        from custom_components.vestahome.errors import InvalidTransition
+
+        with self.assertRaises(InvalidTransition):
+            self.review.request({**command, "strategy": "unknown"})
+        self.assertEqual(self.review.request(current)["simulated_sends"], 1)
+        self.review.request({key: value for key, value in command.items() if key not in expected})
+        self.assertEqual(self.review.request(current)["playground_transition"], {})
+
+    def test_mixed_recovery_review_uses_same_production_atomic_command(self):
+        def templates(**values):
+            return json.loads(
+                self.review.request({"type": "vestahome/templates", "payload": json.dumps(values)})[
+                    "payload"
+                ]
+            )
+
+        item = self.create("Synthetic mixed review")
+        self.mutate("delete", identity=item["id"], revision=item["revision"])
+        state = templates(op="initialize")
+        templates(
+            op="hide",
+            store_id=state["store_id"],
+            generation="0",
+            request_id="00000000-0000-4000-8000-000000000456",
+            identities=["warm-welcome"],
+        )
+        arguments = dict(
+            command="restore",
+            board_ids=[item["id"]],
+            generation=self.call("page_items", trashed=True)["generation"],
+            store_id=state["store_id"],
+            template_generation="1",
+            template_ids=["warm-welcome"],
+            confirm=False,
+        )
+        token = templates(op="mixed_prepare", arguments=arguments)
+        result = templates(op="mixed_execute", token=token, arguments=arguments)
+        self.assertEqual(result["affected"], "2")
+        self.assertEqual(templates(op="mixed_reconcile", token=token, arguments=arguments), result)
+        self.assertFalse(self.call("get", identity=item["id"])["trashed"])
+        self.assertFalse(templates(op="status")["entries"][0]["hidden"])
+
+    def test_global_bundled_registry_restore_leaves_user_saved_deletions_untouched(self):
+        def templates(**values):
+            return json.loads(
+                self.review.request({"type": "vestahome/templates", "payload": json.dumps(values)})[
+                    "payload"
+                ]
+            )
+
+        item = self.create("User save stays Deleted")
+        self.mutate("delete", identity=item["id"], revision=item["revision"])
+        original = self.call("find_original", name="Color field")
+        self.mutate(
+            "hide_original",
+            identity=original["original_id"],
+            revision=original["overlay_revision"],
+            generation=original["generation"],
+        )
+        state = templates(op="initialize")
+        templates(
+            op="hide",
+            store_id=state["store_id"],
+            generation="0",
+            request_id="00000000-0000-4000-8000-000000000789",
+            identities=["warm-welcome"],
+        )
+        snapshot = self.call("deleted_originals")
+        self.assertEqual([row["id"] for row in snapshot["entries"]], [original["original_id"]])
+        arguments = dict(
+            command="restore",
+            board_ids=[row["id"] for row in snapshot["entries"]],
+            generation=snapshot["generation"],
+            store_id=state["store_id"],
+            template_generation="1",
+            template_ids=["warm-welcome"],
+            confirm=False,
+        )
+        token = templates(op="mixed_prepare", arguments=arguments)
+        result = templates(op="mixed_execute", arguments=arguments, token=token)
+        self.assertEqual(result["affected"], "2")
+        self.assertEqual(templates(op="mixed_reconcile", arguments=arguments, token=token), result)
+        self.assertEqual(self.call("deleted_originals")["entries"], [])
+        self.assertTrue(self.call("get", identity=item["id"])["trashed"])
+        self.assertFalse(templates(op="status")["entries"][0]["hidden"])
+
+    def test_templates_review_uses_production_wire_store_without_changing_boards(self):
+        before = self.call("page_items", users_only=True)
+
+        def request(**values):
+            return json.loads(
+                self.review.request({"type": "vestahome/templates", "payload": json.dumps(values)})[
+                    "payload"
+                ]
+            )
+
+        self.assertEqual(request(op="status")["state"], "uninitialized")
+        state = request(op="initialize")
+        request(
+            op="hide",
+            request_id="00000000-0000-4000-8000-000000000123",
+            store_id=state["store_id"],
+            generation=state["generation"],
+            identities=["warm-welcome"],
+        )
+        self.assertTrue(request(op="status")["entries"][0]["hidden"])
+        self.assertEqual(self.call("page_items", users_only=True), before)
+
+    def call(self, op, **values):
+        envelope = self.review.request(
+            {
+                "type": "vestahome/library",
+                "action": "request",
+                "payload": json.dumps({"op": op, **values}),
+            }
+        )
+        return json.loads(envelope["payload"])
+
+    def mutate(self, command, **values):
+        token = self.call("prepare", command=command, arguments=values)
+        result = self.call("execute", token=token, command=command, arguments=values)
+        self.assertEqual(self.call("reconcile", token=token), result)
+        self.assertEqual(
+            self.call("execute", token=token, command=command, arguments=values), result
+        )
+        return result
+
+    def create(self, name):
+        result = self.mutate(
+            "create",
+            name=name,
+            category_id=SAVED_CATEGORY_ID,
+            message=json.loads(LogicalMessage.blank().to_json()),
+        )
+        return self.call("get", identity=result["references"][0]["id"])
+
+    def test_shipped_catalog_and_user_projection_use_the_product_repository(self):
+        self.assertEqual(
+            self.review.request({"type": "vestahome/library", "action": "status"}),
+            {"state": "ready", "error": None, "catalog": True},
+        )
+        categories = self.call("page_categories", include_counts=True)
+        self.assertGreater(int(categories["counts"]["active"]), 0)
+        self.assertIn("Birthday", [entry["name"] for entry in categories["entries"]])
+        self.assertEqual(
+            self.call("page_items", users_only=True, include_details=True)["entries"], []
+        )
+        with self.assertRaisesRegex(LibraryError, "invalid_library_request"):
+            self.review.request({"type": "vestahome/send", "action": "status"})
+
+    def test_saved_rows_edit_metadata_delete_and_restore_keep_identity_and_payload(self):
+        item = self.create("Synthetic first")
+        category = self.mutate("add_category", name="Synthetic category")["references"][0]["id"]
+        timestamp = "2026-10-19T14:00:00Z"
+        with patch.object(LibraryMutations, "_timestamp", return_value=timestamp):
+            self.mutate(
+                "edit",
+                identity=item["id"],
+                revision=item["revision"],
+                name="Edited first",
+                category_id=category,
+            )
+        saved = self.call("page_items", users_only=True, include_details=True)["entries"][0]
+        self.assertEqual(
+            (saved["id"], saved["name"], saved["category_name"]),
+            (item["id"], "Edited first", "Synthetic category"),
+        )
+        self.assertEqual(saved["captured_utc"], timestamp)
+        self.assertNotIn("message", saved)
+        self.mutate("delete", identity=saved["id"], revision=saved["revision"])
+        deleted = self.call("get", identity=item["id"])
+        self.assertTrue(deleted["trashed"])
+        self.mutate("restore", identity=deleted["id"], revision=deleted["revision"])
+        restored = self.call("get", identity=item["id"])
+        self.assertFalse(restored["trashed"])
+        self.assertEqual(restored["captured_utc"], timestamp)
+        self.assertEqual(restored["message"], item["message"])
+
+    def test_bulk_selection_uses_actual_atomic_receipts_and_collision_rules(self):
+        first, second = self.create("Synthetic one"), self.create("Synthetic two")
+        page = self.call("page_items", users_only=True)
+        identities = [first["id"], second["id"]]
+        result = self.mutate(
+            "delete_selected", identities=identities, generation=page["generation"]
+        )
+        self.assertEqual(result["affected"], "2")
+        self.create("Synthetic one")
+        deleted = self.call("page_items", trashed=True)
+        self.mutate("restore_selected", identities=identities, generation=deleted["generation"])
+        self.assertEqual(
+            self.call("get", identity=first["id"])["name"], "Synthetic one (restored 1)"
+        )
+        self.assertEqual(self.call("get", identity=second["id"])["name"], "Synthetic two")
+
+    def test_store_is_retained_between_requests_and_removed_on_server_close(self):
+        with ReviewLibrary() as other:
+            directory = Path(other._directory.name)
+            self.assertTrue(directory.exists())
+            self.assertTrue(other.authorizes(other.token))
+            self.assertFalse(other.authorizes("wrong"))
+            self.assertFalse(other.authorizes(None))
+            self.assertNotEqual(self.review.token, other.token)
+        self.assertFalse(directory.exists())
+        with self.assertRaisesRegex(LibraryError, "library_closed"):
+            other.request({"type": "vestahome/library", "action": "status"})
+
+    def test_busy_worker_rejects_instead_of_queuing_and_reentry_cannot_replace_the_store(self):
+        with self.assertRaisesRegex(LibraryError, "library_busy"):
+            self.review.__enter__()
+        self.review._slots.acquire()
+        try:
+            with self.assertRaisesRegex(LibraryError, "library_busy"):
+                self.review.request(
+                    {
+                        "type": "vestahome/library",
+                        "action": "request",
+                        "payload": '{"op":"page_categories"}',
+                    }
+                )
+        finally:
+            self.review._slots.release()
+        self.assertGreater(len(self.call("page_categories")["entries"]), 0)
+
+
+class ReviewHttpAdmissionTests(unittest.TestCase):
+    def handler(self, headers=None):
+        handler = object.__new__(ReviewHandler)
+        handler.path = "/__review/library"
+        handler.headers = Message()
+        for key, value in (
+            headers
+            or {
+                "Host": "127.0.0.1:8765",
+                "Origin": "http://127.0.0.1:8765",
+                "X-VestaHome-Review": "test",
+                "Content-Type": "application/json",
+                "Content-Length": "2",
+            }
+        ).items():
+            handler.headers[key] = value
+        handler.server = SimpleNamespace(
+            server_address=("127.0.0.1", 8765),
+            review_library=SimpleNamespace(authorizes=lambda value: value == "test"),
+        )
+        handler.rfile = io.BytesIO(b"{}")
+        handler.wfile = io.BytesIO()
+        handler.send_error = lambda code: setattr(handler, "failure", code)
+        return handler
+
+    def test_foreign_origin_host_missing_capability_and_duplicate_host_fail_before_read(self):
+        for field, value in (
+            ("Origin", "https://evil.example"),
+            ("Host", "homeassistant.local:8123"),
+            ("X-VestaHome-Review", "wrong"),
+        ):
+            handler = self.handler()
+            handler.headers.replace_header(field, value)
+            handler.do_POST()
+            self.assertEqual(handler.failure, 403)
+            self.assertEqual(handler.rfile.tell(), 0)
+        handler = self.handler()
+        handler.headers["Host"] = "127.0.0.1:8765"
+        self.assertFalse(handler.allowed_origin())
+
+    def test_unbounded_ambiguous_and_chunked_bodies_are_refused(self):
+        for length in ("-1", "0", "999999999", "bad"):
+            handler = self.handler()
+            handler.headers.replace_header("Content-Length", length)
+            handler.do_POST()
+            self.assertIn(handler.failure, (400, 413))
+            self.assertEqual(handler.rfile.tell(), 0)
+        handler = self.handler()
+        handler.headers["Transfer-Encoding"] = "chunked"
+        handler.do_POST()
+        self.assertEqual(handler.failure, 403)

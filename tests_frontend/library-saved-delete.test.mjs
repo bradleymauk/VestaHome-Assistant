@@ -37,6 +37,13 @@ test('Saved selection validates projected generation, supports toggling, and dis
   value.client.page=async()=>({generation:'9'});await assert.rejects(value.selectLibraryItem(entries[2],rows[2],{detail:1}),{code:'stale_generation'});assert.equal(value.savedSelection.size,0);assert.equal(value.selected,null);
 });
 
+test('Deleted Ctrl-toggle back to one board revalidates the remaining board for inline preview',async()=>{
+  const {value,entries}=fixture();value.view='deleted';for(const entry of entries)entry.trashed=true;value.deletedSelection=new Set(['one','two']);value.deletedAnchor='one';
+  await value.selectDeletedItem(entries[1],{ctrlKey:true});assert.deepEqual([...value.deletedSelection],['one']);assert.equal(value.selected.id,'one');
+  value.deletedSelection=new Set(['one','two']);value.client.get=async id=>({...entries.find(entry=>entry.id===id),revision:id==='one'?'changed':'1'});
+  await assert.rejects(value.selectDeletedItem(entries[1],{ctrlKey:true}),{code:'stale_revision'});assert.equal(value.selected,null);
+});
+
 test('Named Cancel-first review captures immutable exact IDs without mutation or payload reads',()=>documentRows(async()=>{
   const {value,nodes,events,entries}=fixture();value.client.get=()=>assert.fail('Review is metadata-only');
   await value.openSavedDeletion();assert.deepEqual(value.bulkCapture.entries.map(entry=>entry.id),['one','two']);assert.equal(value.bulkCapture.command,'delete_selected');assert.equal(value.purgeMode,'delete-selected');

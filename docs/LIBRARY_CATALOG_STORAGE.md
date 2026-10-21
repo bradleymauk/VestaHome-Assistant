@@ -214,7 +214,7 @@ This is backup coverage, not WAL crash certification or a change from DELETE.
 ## Combined workload gate
 
 `tools/validate_library_storage.py` now requires both user-only and combined
-catalog/user regular/concentrated workloads at the existing 1k/2.5k/5k sizes.
+catalog/user regular/concentrated workloads at the current 1k/2k/2.5k sizes.
 There is no optional catalog branch or larger recurring workload. Combined sizes
 include the fixed thirty originals; the remainder are synthetic user records.
 Bulk fixture SQL is not a public ingestion or save-throughput benchmark.

@@ -1,11 +1,12 @@
 // Logical cells only. The authenticated backend supplies the character vocabulary.
+import {UI_LABELS} from './shared-labels.js';
 export const ROWS = 6;
 export const COLUMNS = 22;
 export const CELL_COUNT = ROWS * COLUMNS;
 export const EDIT_HISTORY_CAPACITY = 25;
 export const EDIT_TEXT = Object.freeze({
-  invalidClipboard:'The clipboard does not contain a recognized logical bit value.',
-  pasteOverflow:'The copied selection does not fit from the selected position.',
+  invalidClipboard:UI_LABELS.InvalidClipboardBitValue,
+  pasteOverflow:UI_LABELS.SelectionPasteOverflow,
   clipboardUnavailable:'The clipboard is currently unavailable.',
   undo:'Undid the last board edit.', redo:'Restored the last undone board edit.',
   copied:value=>`Copied ${value} from the selected bit.`,
@@ -31,9 +32,9 @@ function selectionDocument(text) {
 }
 export const PREVIEW_FLAP_MS = 18;
 export const PREVIEW_GROUP_MS = 75;
-export const PREVIEW_SLOWDOWN = 3;
+export const PREVIEW_SLOWDOWN = 9.6;
 // Presentation-only pace; never change publication options or logical ordering.
-export function previewPlayback(events) {return events.map(event=>({...event,at:event.at*PREVIEW_SLOWDOWN}));}
+export function previewPlayback(events,speed=100) {if(!Number.isInteger(speed)||speed<25||speed>400)throw new Error('Invalid animation speed.');return events.map(event=>({...event,at:event.at*PREVIEW_SLOWDOWN*100/speed}));}
 export const COLOR_VALUES = Object.freeze(['Red','Orange','Yellow','Green','Blue','Violet','White','Black','Blank']);
 export const TRANSITIONS = Object.freeze([
   {value:'',name:'Classic',description:'Use the board default. No transition overrides.'},
@@ -64,6 +65,11 @@ export function transitionIntensity(strategy,row,column) {
 export function boardText(cells, display) {
   if (!Array.isArray(cells) || cells.length !== CELL_COUNT || cells.some(value=>typeof value!=='string')) throw new Error('Invalid board to copy.');
   return Array.from({length:ROWS},(_,row)=>cells.slice(row*COLUMNS,(row+1)*COLUMNS).map(value=>Object.hasOwn(display,value)?display[value]:' ').join('')).join('\n');
+}
+
+export function boardClipboard(cells) {
+  if(!Array.isArray(cells)||cells.length!==CELL_COUNT||cells.some(value=>typeof value!=='string'))throw new Error('Invalid board to copy.');
+  return JSON.stringify({version:1,rows:ROWS,columns:COLUMNS,bits:Array.from({length:ROWS},(_,row)=>cells.slice(row*COLUMNS,(row+1)*COLUMNS))});
 }
 
 export async function writeCopy(text, clipboard, secure) {
@@ -157,7 +163,7 @@ export class CurrentVisual {
   }
   reset() {this.player.stop();this.context=undefined;this.target=null;this.cells=null;}
   settle() {this.player.stop();if(this.target){this.cells=[...this.target];this.render([...this.cells],false);}}
-  accept(target,{context,animate,order,finish,options=null}) {
+  accept(target,{context,animate,order,finish,options=null,speed=100}) {
     if(!Array.isArray(target)||target.length!==CELL_COUNT||target.some(value=>typeof value!=='string'))throw new Error('Invalid current board.');
     const replacement=!this.target||this.context!==context;
     const same=!replacement&&target.every((value,index)=>value===this.target[index]);
@@ -168,7 +174,7 @@ export class CurrentVisual {
     let events;
     try {const strategy=options?.strategy||'';events=previewTimeline(this.cells,target,order,finish,strategy,options?.step_size??1,options?.step_interval_ms||(strategy?PREVIEW_GROUP_MS:0));}
     catch {this.player.stop();this.target=[...target];this.cells=[...target];this.render([...target],false);return;}
-    const source=[...this.cells];this.target=[...target];this.player.play(source,events);
+    const source=[...this.cells];this.target=[...target];this.player.play(source,previewPlayback(events,speed));
   }
 }
 

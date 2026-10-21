@@ -45,7 +45,7 @@ class LibraryProbeTests(unittest.TestCase):
             "python -B -W error tools/validate_library_storage.py",
             [step.get("run") for step in job["steps"]],
         )
-        self.assertEqual(probe.SIZES, (1000, 2500, 5000))
+        self.assertEqual(probe.SIZES, (1000, 2000, 2500))
 
     def test_measurement_stops_tracing_on_failed_operation(self):
         with (

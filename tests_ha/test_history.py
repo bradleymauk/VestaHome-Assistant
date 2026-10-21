@@ -4,11 +4,14 @@ import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 
 from custom_components.vestahome import async_setup
+from custom_components.vestahome.domain.history import HistoryRecord, HistorySummary
 from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.domain.publication import PublishStatus
 from custom_components.vestahome.history_websocket import COMMAND, LEASE
 from custom_components.vestahome.library_host import DATA_KEY
 from custom_components.vestahome.websocket import SEND_COMMAND
@@ -35,6 +38,30 @@ async def test_admin_first_use_and_bounded_history_reads_without_board(hass):
     refused = await request(hass, {"op": "append", "message": "private"})
     assert refused["error"]["code"] == "invalid_history_request"
     assert "private" not in str(refused)
+
+
+async def test_deletion_and_upgrade_require_admin_and_exact_confirmation(hass):
+    assert await async_setup(hass, {})
+    result = await request(hass, {"op": "initialize", "confirm": True})
+    page = json.loads(result["result"]["payload"])
+    assert page["schema_version"] == 3
+    base = {"store_id": page["store_id"], "revision": "0", "confirm": True}
+    operations = [
+        base | {"op": "upgrade"},
+        base
+        | {
+            "op": "delete",
+            "operation_id": "00000000-0000-0000-0000-000000000997",
+            "identities": ["00000000-0000-0000-0000-000000000998"],
+        },
+    ]
+    for operation in operations:
+        denied = await request(hass, operation, admin=False)
+        assert denied["error"]["code"] == "unauthorized"
+        malformed = await request(hass, operation | {"confirm": 1})
+        assert malformed["error"]["code"] == "invalid_history_request"
+    unchanged = json.loads((await request(hass, {"op": "list"}))["result"]["payload"])
+    assert unchanged == page
 
 
 async def test_physical_ack_records_once_without_replacing_observed_current(hass, loaded):
@@ -120,3 +147,99 @@ async def test_pending_history_reply_is_fenced_by_connection_admin_and_owner(has
         )
     assert "synthetic history content" not in str(responses)
     hass.data[DATA_KEY] = owner
+
+
+@pytest.mark.parametrize("mode", ["disconnect", "revoke", "replace"])
+async def test_committed_deletion_lost_reply_reconciles_only_original_request(hass, mode):
+    assert await async_setup(hass, {})
+    assert (await request(hass, {"op": "initialize", "confirm": True}))["success"]
+    owner = hass.data[DATA_KEY]
+    record = HistoryRecord(
+        HistorySummary(
+            str(uuid4()), "synthetic", "Synthetic target", "physical", "2026-10-18T12:00:00Z"
+        ),
+        LogicalMessage.blank(),
+    )
+    state = await owner.service.async_record_history(record, PublishStatus.ACKNOWLEDGED, 0)
+    payload = {
+        "op": "delete",
+        "store_id": state.store_id,
+        "revision": "1",
+        "operation_id": str(uuid4()),
+        "identities": [record.summary.identity],
+        "confirm": True,
+    }
+    entered, release = asyncio.Event(), asyncio.Event()
+    original_request = owner.service.async_history_request
+
+    async def committed_then_held(value):
+        result = await original_request(value)
+        entered.set()
+        await release.wait()
+        return result
+
+    client, responses = connection(hass)
+    original_user = client.user
+    try:
+        with patch.object(owner.service, "async_history_request", side_effect=committed_then_held):
+            client.async_handle({"id": 1, "type": COMMAND, "payload": json.dumps(payload)})
+            await asyncio.wait_for(entered.wait(), 2)
+            if mode == "disconnect":
+                client.subscriptions[LEASE]()
+            elif mode == "revoke":
+                client.user = SimpleNamespace(is_admin=False)
+            else:
+                hass.data[DATA_KEY] = object()
+            release.set()
+            await hass.async_block_till_done()
+        if mode == "disconnect":
+            assert responses == []
+        else:
+            assert responses[0]["error"]["code"] == (
+                "unauthorized" if mode == "revoke" else "library_closed"
+            )
+    finally:
+        release.set()
+        hass.data[DATA_KEY] = owner
+        client.user = original_user
+    replay = await request(hass, payload)
+    assert replay["success"]
+    page = json.loads(replay["result"]["payload"])
+    assert page["revision"] == "2" and page["entries"] == []
+    assert page["deletion"] == {
+        "operation_id": payload["operation_id"],
+        "revision": "2",
+        "deleted_count": 1,
+    }
+    assert (await owner.service.async_get_playground()).revision == 0
+
+
+async def test_active_observations_capture_once_but_passive_reads_and_first_view_stay_quiet(
+    hass, loaded
+):
+    initialized = await request(hass, {"op": "initialize", "confirm": True})
+    assert initialized["success"]
+    coordinator = loaded.runtime_data
+    blank = LogicalMessage.blank()
+    changed = LogicalMessage(tuple(("A",) * 22 for _ in range(6)))
+    remove = coordinator.async_add_presentation_listener(lambda: None, lambda: None)
+    try:
+        with (
+            patch(
+                "custom_components.vestahome.coordinator.async_verify_connection",
+                side_effect=[blank, changed, changed],
+            ),
+            patch("custom_components.vestahome.coordinator.async_publish_message") as send,
+        ):
+            await coordinator.async_refresh()
+            await coordinator.async_refresh()
+            await coordinator.async_refresh()
+            send.assert_not_awaited()
+    finally:
+        remove()
+    with patch(
+        "custom_components.vestahome.coordinator.async_verify_connection", return_value=blank
+    ):
+        await coordinator.async_refresh()
+    page = json.loads((await request(hass, {"op": "list"}))["result"]["payload"])
+    assert len(page["entries"]) == 1 and page["entries"][0]["source"] == "observed"

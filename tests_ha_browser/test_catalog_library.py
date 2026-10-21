@@ -7,6 +7,7 @@ from playwright.async_api import expect
 from custom_components.vestahome.library_host import DATA_KEY
 from tests_ha_browser.test_library import (
     change,
+    create_category,
     item_action,
     library_dialog,
     save_dialog,
@@ -23,6 +24,93 @@ async def color_field(library):
     await library.locator('[data-view="graphics"]').click()
     await library.get_by_role("button", name="Color field", exact=True).click()
     await expect(library.locator("[data-pattern-density]")).to_be_enabled()
+
+
+async def assert_carousel_centerline(library):
+    cards = await library.locator("[data-items] [data-item]").all()
+    assert cards
+    bounds = await cards[0].bounding_box()
+    assert bounds is not None
+    center = bounds["y"] + bounds["height"] / 2
+    for control in [
+        *cards,
+        library.locator("[data-carousel-prev]"),
+        library.locator("[data-carousel-next]"),
+    ]:
+        bounds = await control.bounding_box()
+        assert bounds is not None
+        assert abs(bounds["y"] + bounds["height"] / 2 - center) < 1
+
+
+async def test_single_graphic_card_and_both_carousel_arrows_share_the_centerline(
+    installation, browser_page
+):
+    workspace = await open_workspace(installation, browser_page)
+    library = await library_dialog(workspace, "graphics")
+    await color_field(library)
+    await expect(library.locator("[data-items] [data-item]")).to_have_count(1)
+    await assert_carousel_centerline(library)
+
+
+async def test_library_stable_tabs_empty_graphics_divider_and_modal_category_creation(
+    installation, browser_page
+):
+    workspace = await open_workspace(installation, browser_page)
+    library = await library_dialog(workspace, "graphics")
+    initial = await library.bounding_box()
+    assert initial is not None
+    await expect(library.locator(".outcome")).to_be_hidden()
+    await expect(library.locator("[data-rename]")).to_be_hidden()
+    await expect(library.locator("[data-move]")).to_be_hidden()
+    thumbnails = await library.locator("[data-thumbnail]").all()
+    widths = []
+    for thumbnail in thumbnails:
+        bounds = await thumbnail.bounding_box()
+        assert bounds is not None and bounds["width"] > 50
+        widths.append(bounds["width"])
+    assert len(widths) == 4 and max(widths) - min(widths) < 1
+    await assert_carousel_centerline(library)
+    paging = await library.locator("[data-library-paging]").bounding_box()
+    assert paging is not None and paging["height"] >= 44
+    await expect(library.locator("[data-detail] .cell")).to_have_count(132)
+    await expect(library.locator("[data-load]")).to_be_disabled()
+    separator = library.get_by_role("separator", name="Resize category sidebar", exact=True)
+    await separator.press("End")
+    await expect(separator).to_have_attribute("aria-valuenow", "360")
+    await separator.press("Home")
+    await expect(separator).to_have_attribute("aria-valuenow", "130")
+    await separator.press("ArrowRight")
+    await expect(separator).to_have_attribute("aria-valuenow", "140")
+    for view in ("saved", "deleted", "graphics"):
+        await library.locator(f'[data-view="{view}"]').click()
+        await expect(library.locator("[data-refresh-library]")).to_be_enabled()
+        bounds = await library.bounding_box()
+        assert bounds is not None and abs(bounds["height"] - initial["height"]) < 1
+        assert abs(bounds["width"] - initial["width"]) < 1
+        if view != "graphics":
+            await expect(library.locator("[data-library-sidebar]")).not_to_be_visible()
+            await expect(separator).not_to_be_visible()
+    await library.locator("[data-add-category]").click()
+    category = workspace.locator("[data-add-library-category]")
+    await expect(category.locator("[data-category-name]")).to_be_focused()
+    bounds = await category.bounding_box()
+    assert bounds is not None and bounds["width"] <= 421 and bounds["height"] < initial["height"]
+    await category.locator("[data-category-name]").fill(" Review category ")
+    await category.locator("[data-category-name]").press("Enter")
+    await expect(category).not_to_be_visible()
+    await expect(library.locator("[data-category] option:checked")).to_have_text("Review category")
+    await expect(library.locator("[data-detail] .cell")).to_have_count(132)
+    await expect(library.locator("[data-load]")).to_be_disabled()
+    await library.locator("[data-add-category]").click()
+    await category.locator("[data-category-name]").fill(" REVIEW CATEGORY ")
+    await category.locator("[data-submit]").click()
+    await expect(category.locator("[data-error]")).to_contain_text("already exists")
+    await expect(category.locator("[data-category-name]")).to_be_focused()
+    await category.locator("[data-close]").click()
+    await expect(library.locator("[data-add-category]")).to_be_focused()
+    await library.locator("[data-add-category]").click()
+    await expect(category.locator("[data-category-name]")).to_have_value("")
+    await category.locator("[data-close]").click()
 
 
 async def test_saved_extended_selection_review_cancel_archive_recover_and_reload(
@@ -372,8 +460,11 @@ async def test_fresh_saved_counts_exclude_originals_and_category_removal_reviews
     library = await library_dialog(workspace)
     rail = library.locator("[data-category-rail]")
     await expect(library.locator("[data-items] [data-item]")).to_have_count(0)
-    await expect(rail.get_by_role("button", name="All categories (0)", exact=True)).to_be_visible()
-    birthday = rail.get_by_role("button", name="Birthday (0)", exact=True)
+    await expect(
+        rail.get_by_role("button", name="All categories (0)", exact=True, include_hidden=True)
+    ).to_have_count(1)
+    await library.locator('[data-view="graphics"]').click()
+    birthday = rail.get_by_role("button", name="Birthday (3)", exact=True)
     generation = await workspace.evaluate("element=>element.libraryPanel.pageScope.generation")
     await birthday.click(button="right")
     menu = workspace.locator("[data-library-context]")
@@ -406,8 +497,8 @@ async def test_saved_user_pages_counts_tab_switching_and_reload_do_not_include_o
         rail = library.locator("[data-category-rail]")
         await expect(library.locator("[data-items] [data-item]")).to_have_count(32)
         await expect(
-            rail.get_by_role("button", name="All categories (35)", exact=True)
-        ).to_be_visible()
+            rail.get_by_role("button", name="All categories (35)", exact=True, include_hidden=True)
+        ).to_have_count(1)
         await expect(library.locator("[data-thumbnail]")).to_have_count(0)
         await library.locator("[data-next]").click()
         await expect(library.locator("[data-items] [data-item]")).to_have_count(3)
@@ -418,7 +509,9 @@ async def test_saved_user_pages_counts_tab_switching_and_reload_do_not_include_o
         await expect(rail.get_by_role("button", name="Birthday (3)", exact=True)).to_be_visible()
         await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
         await library.locator('[data-view="saved"]').click()
-        await expect(rail.get_by_role("button", name="Birthday (0)", exact=True)).to_be_visible()
+        await expect(
+            rail.get_by_role("button", name="Birthday (0)", exact=True, include_hidden=True)
+        ).to_have_count(1)
         await expect(library.locator("[data-items] [data-item]")).to_have_count(0)
         assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
         await library.locator("[data-close]").click()
@@ -437,8 +530,8 @@ async def test_wpf_category_context_inline_edit_double_click_and_protected_saved
 ):
     workspace = await open_workspace(installation, browser_page)
     library = await library_dialog(workspace)
-    await library.locator("[data-category-name]").fill("Custom category")
-    await library.locator("[data-add-category]").click()
+    await create_category(workspace, library, "Custom category")
+    await library.locator('[data-view="graphics"]').click()
     rail = library.locator("[data-category-rail]")
     category = rail.get_by_role("button", name="Custom category (0)", exact=True)
     await expect(category).to_be_enabled()
@@ -454,7 +547,9 @@ async def test_wpf_category_context_inline_edit_double_click_and_protected_saved
     await category.click(button="right")
     menu = workspace.locator("[data-library-context]")
     try:
-        await expect(menu.get_by_role("menuitem")).to_have_text(["Edit", "Delete"])
+        await expect(menu.get_by_role("menuitem")).to_have_text(
+            ["Edit", "Delete", "Category up", "Category down"]
+        )
     finally:
         print(
             "Synthetic category menu trace:",
@@ -693,14 +788,14 @@ async def test_mixed_catalog_carousel_drag_order_move_and_new_category_survive_r
           const panel=element.libraryPanel,dialog=panel.library;
           element.testDragTrace=[];
           for(const name of ['dragstart','dragover','drop','dragend'])dialog.addEventListener(name,event=>{
-            const target=event.target.closest('[data-item],[data-item-new-category],[data-category-id]');
-            const record={name,target:target?.hasAttribute('data-item-new-category')?'new':target?.hasAttribute('data-item')?'item':'other',working:panel.working,drag:!!panel.drag};
+            const target=event.target.closest('[data-item],[data-add-category],[data-category-id]');
+            const record={name,target:target?.hasAttribute('data-add-category')?'new':target?.hasAttribute('data-item')?'item':'other',working:panel.working,drag:!!panel.drag};
             if(name!=='dragover'||element.testDragTrace.at(-1)?.target!==record.target){
               if(element.testDragTrace.length<24)element.testDragTrace.push(record);
             }
           });
         }""")
-        move_target = library.locator("[data-item-new-category]")
+        move_target = library.locator("[data-add-category]")
         await move_target.scroll_into_view_if_needed()
         await expect(move_target).to_be_in_viewport()
         await expect(candle).to_be_in_viewport()
@@ -714,11 +809,11 @@ async def test_mixed_catalog_carousel_drag_order_move_and_new_category_survive_r
             "Synthetic catalog drag trace:",
             await workspace.evaluate("element=>element.testDragTrace"),
         )
-        edit = workspace.get_by_role("dialog", name="Move to new category", exact=True)
+        edit = workspace.get_by_role("dialog", name="Add Library category", exact=True)
         await expect(edit.locator("[data-library-name]")).to_be_focused()
         await edit.locator("[data-close]").click()
         await expect(destination).to_have_accessible_name("Color (2)")
-        await candle.drag_to(library.locator("[data-item-new-category]"))
+        await candle.drag_to(library.locator("[data-add-category]"))
         await edit.locator("[data-library-name]").fill("Catalog moves")
         await edit.locator("[data-submit]").click()
         await expect(edit).not_to_be_visible()
@@ -938,7 +1033,9 @@ async def test_wpf_carousel_context_delete_keyboard_cancel_and_session_undo(
         await candle.click(button="right")
         menu = workspace.locator("[data-library-context]")
         await expect(menu).to_be_visible()
-        await expect(menu.get_by_role("menuitem")).to_have_text(["Delete"])
+        await expect(menu.get_by_role("menuitem")).to_have_text(
+            ["Delete", "Move to new category…", "Item up", "Item down"]
+        )
         await expect(candle).to_have_attribute("aria-pressed", "true")
         box = await menu.bounding_box()
         viewport = page.viewport_size

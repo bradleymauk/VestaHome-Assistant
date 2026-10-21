@@ -54,6 +54,35 @@ def _backup_history(repository, history, destination, timeout):
     return backup_history(history, repository, destination, timeout=timeout)
 
 
+def _start_repository(repository):
+    # A partial or not-yet-approved offline restore must never become first use.
+    from .content_backup import PENDING
+
+    marker = repository.database._path.parent / PENDING
+    if marker.exists() or marker.is_symlink():
+        raise LibraryStorageError("content_restore_pending")
+    return repository.validate_startup()
+
+
+def _backup_content(repository, history, templates, schedules, destination, timeout):
+    from .content_backup import BackupError, backup
+    from .schedule_store import ScheduleStore
+    from .template_store import TemplateStore
+
+    directory = repository.database._path.parent
+    if (
+        type(history) is not HistoryInstallation
+        or type(templates) is not TemplateStore
+        or type(schedules) is not ScheduleStore
+        or repository.database._path != directory / "library.sqlite3"
+        or history._store._path != directory / "history.sqlite3"
+        or templates.path != directory / "templates.sqlite3"
+        or schedules.path != directory / "schedules.sqlite3"
+    ):
+        raise BackupError("invalid_content_backup_owners")
+    return backup(directory, destination, timeout=timeout)
+
+
 def _history_request(history, payload):
     from .history_wire import dispatch
 
@@ -115,12 +144,15 @@ class LibraryService:
     this owner before ending the event loop/executor. No forced connection close.
     """
 
-    def __init__(self, repository, executor, *, history=None):
+    def __init__(self, repository, executor, *, history=None, templates=None, schedules=None):
         self._repository, self._executor = repository, executor
         self._history = history
+        self._templates = templates
+        self._schedules = schedules
         self._loop = None
         self._worker = None
         self._state = "new"
+        self._shutdown_tasks = None
 
     @property
     def history_configured(self):
@@ -137,7 +169,19 @@ class LibraryService:
     @property
     def state(self):
         """Payload-free admission state; not an operation's committed outcome."""
+        if self._shutdown_tasks is not None and self._state != "closed":
+            return "closing"
         return self._state
+
+    def begin_shutdown(self, tasks=()):
+        """Reject external work, retaining only captured scheduler receipt owners."""
+        self._on_loop()
+        if self._shutdown_tasks is None:
+            self._shutdown_tasks = frozenset(tasks)
+
+    def _check_shutdown(self):
+        if self._shutdown_tasks is not None and asyncio.current_task() not in self._shutdown_tasks:
+            raise LibraryStorageError("library_closed")
 
     def _on_loop(self):
         loop = asyncio.get_running_loop()
@@ -198,6 +242,7 @@ class LibraryService:
     async def async_start(self):
         """Validate an existing store off-loop; failed admission can be retried."""
         self._on_loop()
+        self._check_shutdown()
         if self._state in ("closing", "closed"):
             raise LibraryStorageError("library_closed")
         if self._worker is not None:
@@ -205,7 +250,7 @@ class LibraryService:
         if self._state == "ready":
             return
         self._state = "starting"
-        await self._wait(self._launch(self._repository.validate_startup))
+        await self._wait(self._launch(partial(_start_repository, self._repository)))
 
     async def _call(self, method, *args, **kwargs):
         self._admit()
@@ -218,6 +263,7 @@ class LibraryService:
     def _admit(self):
         """One shared gate for typed callers and bounded serialized UI requests."""
         self._on_loop()
+        self._check_shutdown()
         if self._state in ("closing", "closed"):
             raise LibraryStorageError("library_closed")
         if self._worker is not None:
@@ -298,9 +344,33 @@ class LibraryService:
         """Read one captured logical message at the displayed History revision."""
         return await self._call(self._history_owner().get, identity, revision)
 
+    async def async_templates_request(self, payload):
+        """Read/render or explicitly mutate starter metadata on the shared worker."""
+        from .domain.template_presets import PresetError
+        from .template_wire import dispatch
+
+        self._admit()
+        if self._templates is None or type(payload) is not str or not 1 <= len(payload) <= 8192:
+            raise PresetError("templates_unavailable")
+        return await self._wait(
+            self._launch(partial(dispatch, self._templates, payload, library=self._repository))
+        )
+
     async def async_record_history(self, record, status, revision):
         """Internal acknowledged-capture admission; never sends or retries a board."""
         return await self._call(self._history_owner().append, record, status, revision)
+
+    async def async_schedule_request(self, payload, timezone):
+        """Strict scheduling codecs and SQL stay on the existing retained worker."""
+        from .schedule_wire import dispatch
+
+        if self._schedules is None or type(payload) is not str or len(payload) > 16384:
+            raise LibraryError("schedules_unavailable")
+        return await self._call(partial(dispatch, self._schedules, payload, timezone))
+
+    async def async_observe_history(self, record, revision):
+        """Only the successful-read owner calls this; not a browser append command."""
+        return await self._call(self._history_owner().observe, record, revision)
 
     async def async_publish_with_history(self, record, current_revision, history_revision):
         """Retain one atomic virtual Current/History commit through cancellation."""
@@ -318,6 +388,16 @@ class LibraryService:
             partial(_backup_history, self._repository, self._history_owner()), destination, timeout
         )
 
+    async def async_backup_content(self, destination, *, timeout=30):
+        """Coherent four-store backup on the retained worker, never live restore."""
+        return await self._call(
+            partial(
+                _backup_content, self._repository, self._history, self._templates, self._schedules
+            ),
+            destination,
+            timeout,
+        )
+
     async def async_close(self, *, timeout=5):
         """Close admission and drain; timeout/caller cancellation never stops SQL."""
         self._on_loop()
@@ -326,6 +406,7 @@ class LibraryService:
         if self._state == "closed":
             return
         self._state = "closing"
+        self._shutdown_tasks = frozenset()
         worker = self._worker
         if worker is None:
             self._state = "closed"

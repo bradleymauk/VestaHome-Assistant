@@ -58,6 +58,6 @@ class CatalogProbeTests(unittest.TestCase):
         audit.assert_called_once_with(gate.deny_network)
         for operation in (user, user_order, catalog, catalog_order):
             self.assertEqual(
-                [call.args[1] for call in operation.call_args_list], [1000, 2500, 5000]
+                [call.args[1] for call in operation.call_args_list], [1000, 2000, 2500]
             )
         self.assertEqual(report_result.call_count, 12)

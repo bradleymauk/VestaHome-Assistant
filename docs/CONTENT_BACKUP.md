@@ -1,0 +1,160 @@
+# Coherent content backup and offline restore (HA-003)
+
+`content_backup.py` owns the four-store bundle, staged restore and offline
+activation. This supersedes the two-store History backup as the operational
+content boundary. TODO.md owns status and installation/release evidence.
+
+## Consistency and bundle
+
+Participants are library.sqlite3 (legacy schema four or catalog schema five),
+history.sqlite3 (versions one/two/three), templates.sqlite3 and schedules.sqlite3.
+History and scheduling registration files travel with their databases; Library
+and Templates have no separate marker. Optional never-initialized stores remain
+absent and are explicitly recorded as uninitialized. A missing registered file,
+partial initialization, foreign/future schema or invalid payload fails the whole
+operation. Catalog admission requires the compatible packaged catalog. No reset
+or migration occurs.
+
+`LibraryService.async_backup_content` checks all four injected owner paths and
+uses the existing retained worker with no waiting queue. Cancelled callers do
+not cancel SQL or release the gate; shutdown drains that original worker. No
+browser command accepts paths. Backup failure does not disable healthy Library.
+
+Existing guarded native journal recovery runs before locking. All present
+databases then retain simultaneous DELETE-mode read snapshots through native
+SQLite copies, full production admission and sealing. Library/History publication
+and Library/Templates recovery cannot commit between copies. Source identities,
+modification stamps, registrations and absent/present participation are rechecked.
+WAL/other journal modes are refused, not retuned. A retained schedule claim is a
+valid snapshot: provider acknowledgement and schedule finalization are separate
+operations. Backup never invents delivery evidence.
+
+The destination must be a new absolute local directory with existing parents.
+Existing destinations, symlink/reparse ancestors and nonregular files are refused.
+Reparse child files are also refused, including Windows reparse points whose
+mode still appears regular. This applies to databases, registrations, seals,
+restore markers and the schedule hold. Each affected child is rejected before
+its contents are opened or hashed; unsafe store paths fail participation checks
+before SQLite admission or destination creation.
+These metadata checks are not an atomic no-follow open or protection against a
+privileged concurrent path replacement; the stopped-host/local-path boundary
+still applies. Synthetic metadata regressions do not prove native OS behavior.
+Files are reserved privately/exclusively. Canonical content-backup.json is written
+last with a UUID, participation, sizes and SHA-256 hashes. Validation requires the
+exact file set, rejects extra sidecars and checks the seal before/after semantic
+admission. Duplicate/noncanonical manifest JSON fails exact canonical comparison.
+Incomplete output is preserved, never accepted as complete.
+
+The integer 1–60 second budget (default 30) is cooperative across native-copy
+progress, streaming hashes and boundaries; filesystem calls and existing owner
+validators are not forcibly interrupted. Files are flushed; POSIX directories
+are fsynced. Windows has no directory-flush equivalent in this implementation.
+This is not power-loss proof, a network-filesystem contract, encryption, or
+protection against an administrator rewriting data and its seal. Official SQLite
+references rechecked 2026-10-19: [backup](https://www.sqlite.org/backup.html) and
+[locking/recovery](https://www.sqlite.org/lockingv3.html).
+
+## Offline restore and rollback procedure
+
+These functions and their offline operator entry point are not live HA restore
+commands. No automatic directory
+swap, in-place overwrite, journal repair, Samba copy or restart is performed.
+
+1. `validate_backup(bundle)` admits the complete source before producing output.
+2. Stop HA and close old clients. `restore_backup(bundle, new_directory)` reserves
+   `.content-restore-pending` before copying. It verifies the restored files
+   against the original seal, fully admits the stores and rechecks the source.
+   Failure preserves the original directory and an unusable pending target.
+3. Review target/package compatibility and returned bundle UUID. Separate
+   `activate_restore(directory, bundle_uuid, confirm=True)` revalidates the whole
+   target, then atomically renames pending to `.content-restore-activated`.
+   Product startup refuses pending targets, including after interruption.
+   Exact activation retry is idempotent until ordinary content edits begin.
+4. Only a separately authorized stopped-host installation may select this entire
+   directory. Never merge individual files. Preserve the former directory and
+   compatible package as the rollback generation; switching back also requires
+   shutdown and closed clients. Do not reuse old pending requests, cursors,
+   observations or sessions. Restored identities/receipts remain unchanged and
+   must be admitted by the new host. Data rollback does not undo physical sends.
+5. Restored scheduling acquires a durable `.schedules-restore-hold`. Automatic
+   and manual schedule claims refuse execution, including future jobs. Other
+   content use and schedule review/edit/delete remain available. Startup can
+   reconcile orphan claims as interrupted/uncertain without publishing.
+6. Review delivery uncertainty, jobs, overdue work, target identities, zone and
+   quiet policy. Stop HA again. Explicit
+   `resume_restored_schedules(directory, store_id, generation, confirm=True)`
+   requires the exact current schedule fence and no retained claim. Generation
+   commits before hold removal; a failure retains the hold and requires fresh
+   review. Entries/receipts are preserved and no send occurs. The next runtime
+   starts normally: overdue work is missed, not replayed. Manual publication
+   remains an independent explicit action. Never delete hold/registration files
+   manually. Backing up a held installation preserves that hold.
+
+## Privacy and acceptance
+
+These databases contain private boards, History and captured schedule messages.
+Protect bundles like original data. They exclude keys, HA configuration/.storage,
+endpoints, browser preferences and unsaved drafts. They do not replace an approved
+full HA backup for code/configuration rollback. Review package and config-entry
+identity separately; never silently rebind restored schedules to another board.
+
+Synthetic tests use production owners in private temporary roots, both Library
+formats, optional first-use combinations, original receipts, Current, claims,
+real locks, cancellation/drain and abrupt child-process exits. Installed Linux/HA
+filesystem/permissions, operator acceptance, stopped-directory selection, backup
+inclusion and rollback acceptance remain required separately. No live installation
+or restore is authorized by these code-only tests.
+
+## Offline operator entry point
+
+The reviewed product includes `custom_components.vestahome.content_admin`, not a
+separate maintenance model or browser API. From the compatible package root:
+
+```text
+python -B -W error -m custom_components.vestahome.content_admin --help
+```
+
+Commands are `backup`, `validate`, `restore`, `activate`, `review-schedules` and
+`resume-schedules`. All paths must be supplied explicitly; there is no HA config,
+key, home-directory or default data-path discovery. Inspect each command's help
+for required arguments. Every operation against an installation/staged directory
+requires both `--host-stopped` and `--clients-closed`. These are the operator's
+declarations, NOT process detection, a stop command, or permission to stop HA.
+`validate --bundle` reads only an explicit sealed bundle and needs no such flags.
+
+Activation additionally needs `--bundle-id` from the staging result and
+`--confirm`. Schedule review returns only store identity, canonical generation,
+execution-hold status and state counts, never targets, dates or message content.
+Use the product UI to review the actual jobs/targets/uncertainties before stopping
+again. Resumption requires `--store-id`, the exact `--generation` from the current
+review and `--confirm`. It does not publish. A stale generation or retained claim
+is refused. An operation error is not proof of rollback: preserve the exact
+descriptor and inspect the resulting markers/state before taking another action.
+
+Each command emits one small JSON result and exits 0 on success or 2 on refusal.
+Invalid arguments and unexpected OS/owner failures use constant error codes,
+without printing input values, paths, payloads or tracebacks. Help remains normal
+CLI usage text. No new dependencies, installation, restart or directory-selection
+mechanism is introduced.
+
+## Disposable product-file rehearsal
+
+Run the repository-pinned Python on `tools/rehearse_content_backup.py --output`
+with a new absolute JSON-report path in an existing ignored artifacts directory.
+The script copies only runtime Python/JavaScript/JSON into a unique temporary
+root, hashes its exact inputs, and launches isolated, site-disabled, socket-denied
+children against that copy. Business/storage imports resolve to those copied
+product files, not a substitute UI or test persistence model.
+
+It initializes synthetic production stores, captures/publishes/saves one board,
+backs up all four stores, advances all four originals, restores the earlier
+point, refuses unconfirmed activation, activates with schedule execution held,
+rejects stale schedule review, explicitly releases the reviewed hold and reopens
+both restored and later original data. The immutable input bundle is verified
+again. The temporary root is removed on exit; the report retains only hashes,
+safe identities/counters and check outcomes, not board text or machine paths.
+
+This is a **working-tree rehearsal, not an installable package or installed HA
+acceptance**. The committed-source preview builder remains unchanged: reviewed
+source must be committed before producing a current identified installation ZIP.
+Do not label the dirty working tree with HEAD's commit ID or bypass that guard.

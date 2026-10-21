@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {HistoryClient,HistoryPanel} from '../custom_components/vestahome/frontend/history-panel.js';
+import {HistoryClient,HistoryPanel,historySelection,historyDeletion,historyCaptureWarning} from '../custom_components/vestahome/frontend/history-panel.js';
 import {Draft} from '../custom_components/vestahome/frontend/editor.js';
 
 const values=new Set(['Blank','A']),store='00000000-0000-0000-0000-000000000001',identity='00000000-0000-0000-0000-000000000002';
+
+test('Unconfirmed History capture never claims rollback or asks for another publication',()=>{
+  const warning=historyCaptureWarning('failed');assert.match(warning,/save was not confirmed/);assert.match(warning,/do not republish solely to repair History/);assert.doesNotMatch(warning,/was not saved|rolled back/);
+  for(const status of [undefined,'idle','pending','saved'])assert.equal(historyCaptureWarning(status),'');
+});
 const entry={id:identity,target_id:'synthetic',target_name:'Synthetic board',source:'playground',published_utc:'2026-10-18T12:00:00Z'};
 const message={version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('A'))};
-function client(reply) {const result=new HistoryClient(values);result.connect({connection:{connected:true},callWS:async request=>({payload:JSON.stringify(typeof reply==='function'?reply(JSON.parse(request.payload)):reply)})});return result;}
+function client(reply) {const result=new HistoryClient(values);result.connect({connection:{connected:true},callWS:async request=>({payload:JSON.stringify({schema_version:2,...(typeof reply==='function'?reply(JSON.parse(request.payload)):reply)})})});return result;}
 test('History lists are bounded metadata only and point reads require exact displayed store/revision/source identity',async()=>{
   const c=client(request=>request.op==='get'?{store_id:store,revision:'1',record:{...entry,message}}:{store_id:store,revision:'1',entries:[entry]});
   const page=await c.list();assert.equal(page.entries.length,1);assert.equal(Object.hasOwn(page.entries[0],'message'),false);
@@ -16,7 +21,7 @@ test('History lists are bounded metadata only and point reads require exact disp
   }
 });
 test('History rejects duplicate/oversized lists, payloads in metadata, invalid revisions and labels',async()=>{
-  for(const change of [{entries:[entry,entry]},{entries:Array(31).fill(entry)},{entries:[{...entry,message}]},{revision:'01'},{revision:'9223372036854775808'},{entries:[{...entry,target_name:'bad\nname'}]},{entries:[{...entry,source:'observed'}]}]){
+  for(const change of [{entries:[entry,entry]},{entries:Array(31).fill(entry)},{entries:[{...entry,message}]},{revision:'01'},{revision:'9223372036854775808'},{entries:[{...entry,target_name:'bad\nname'}]},{entries:[{...entry,source:'preview'}]}]){
     await assert.rejects(client({store_id:store,revision:'1',entries:[entry],...change}).list());
   }
 });
@@ -35,12 +40,20 @@ test('History selection only previews; explicit use is one undoable draft load, 
   const {value,events,draft}=panel();await value.select(entry);assert.deepEqual(events,['preview']);assert.equal(draft.revision,0);assert.equal(draft.cells[0],'Blank');
   await value.load();assert.deepEqual(events,['preview','stop','edit','close','focus']);assert.equal(draft.cells[0],'A');draft.history();assert.equal(draft.cells[0],'Blank');
 });
+
+test('History extends only the single selected row; multi-selection clears preview without reading another payload',async()=>{
+  const {value}=panel(),first={...entry,id:identity},other={...entry,id:second},rows=[first,other].map(item=>({dataset:{identity:item.id},children:[],append(child){this.children.push(child);}})),reads=[];
+  value.scope={...scope,entries:[first,other]};value.q('[data-entries]').children=rows;value.client.get=async(_scope,item)=>{reads.push(item.id);return {...item,message};};
+  await value.select(first);assert.equal(rows[0].children[0],value.q('[data-detail]'));assert.equal(value.q('[data-detail]').hidden,false);
+  await value.select(other,{ctrlKey:true});assert.equal(value.selection.size,2);assert.equal(value.preview,null);assert.equal(value.q('[data-detail]').hidden,true);assert.deepEqual(reads,[identity]);
+  await value.select(first,{ctrlKey:true});assert.equal(value.selection.size,1);assert.equal(value.selected.id,second);assert.equal(rows[1].children[0],value.q('[data-detail]'));assert.deepEqual(reads,[identity,second]);
+});
 test('History transfer rejects a newer draft, target session, stale point or closed dialog',async()=>{
   for(const mode of ['draft','session','point','closed']){
     const {value,events,draft}=panel();await value.select(entry);events.length=0;
     if(mode==='draft')draft.revision++;if(mode==='session')value.workspace.session.generation++;if(mode==='closed')value.dialog.open=false;
     if(mode==='point')value.client.get=async()=>{throw Object.assign(new Error('synthetic'),{code:'stale_history'});};
-    await value.load();assert.equal(events.includes('edit'),false,mode);assert.equal(draft.cells[0],'Blank');
+    await value.load();assert.equal(events.includes('edit'),false,mode);assert.equal(draft.cells[0],'Blank');if(mode!=='closed'){assert.equal(value.scope,null);assert.equal(value.selection.size,0);}
   }
 });
 test('Detached History preview reply is discarded without rendering or changing the draft',async()=>{
@@ -54,3 +67,132 @@ test('An old History operation cannot release the busy state of a newer dialog o
   finishFirst();await first;assert.equal(value.working,true);
   finishSecond();await second;assert.equal(value.working,false);
 });
+
+const second='00000000-0000-0000-0000-000000000003',third='00000000-0000-0000-0000-000000000004',operation='00000000-0000-0000-0000-000000000005';
+const entries=[entry,{...entry,id:second},{...entry,id:third}],scope={schema_version:2,store_id:store,revision:'3',entries};
+test('History plain, Ctrl toggle and Shift ranges preserve WPF extended selection semantics',()=>{
+  let state=historySelection(entries,[],identity);assert.deepEqual(state,{identities:[identity],anchor:identity});
+  state=historySelection(entries,state.identities,third,{ctrlKey:true,anchor:state.anchor});assert.deepEqual(state.identities,[identity,third]);
+  state=historySelection(entries,state.identities,second,{shiftKey:true,anchor:state.anchor});assert.deepEqual(state.identities,[second,third]);assert.equal(state.anchor,third);
+  state=historySelection(entries,state.identities,identity,{ctrlKey:true,shiftKey:true,anchor:state.anchor});assert.deepEqual(state.identities,[identity,second,third]);
+  state=historySelection(entries,state.identities,second,{ctrlKey:true,anchor:state.anchor});assert.deepEqual(state.identities,[identity,third]);
+  assert.throws(()=>historySelection(entries,[],operation));
+});
+test('History deletion freezes only the reviewed exact IDs and displayed generation',()=>{
+  const ids=[identity,third],payload=historyDeletion(scope,ids,operation);ids.push(second);
+  assert.deepEqual(payload.identities,[identity,third]);assert.equal(payload.revision,'3');assert.equal(payload.confirm,true);assert(Object.isFrozen(payload));assert(Object.isFrozen(payload.identities));
+  for(const bad of [[],[identity,identity],[operation]])assert.throws(()=>historyDeletion(scope,bad,operation));
+  assert.throws(()=>historyDeletion({...scope,schema_version:1},[identity],operation));
+});
+test('History deletion receipts bind original operation, count and revision, even after later publishes',async()=>{
+  const payload=historyDeletion(scope,[identity],operation),base={store_id:store,revision:'5',entries:[entries[1]],deletion:{operation_id:operation,revision:'4',deleted_count:1}};
+  const c=client(base);assert.equal((await c.delete(payload)).revision,'5');assert.equal(c.pending,null);
+  for(const change of [{store_id:second},{schema_version:1},{entries:[entry]},{deletion:{...base.deletion,operation_id:second}},{deletion:{...base.deletion,revision:'5'}},{deletion:{...base.deletion,deleted_count:2}},{revision:'2'}]){
+    const bad=client({...base,...change});await assert.rejects(bad.delete(payload));assert.equal(bad.pending,payload);
+  }
+});
+test('An uncertain History deletion survives reconnect and only checks the exact original request',async()=>{
+  const payload=historyDeletion(scope,[identity],operation),requests=[],c=client({});let fail=true;
+  const hass={connection:{connected:true},callWS:async request=>{requests.push(JSON.parse(request.payload));if(fail)throw new Error('lost reply');return {payload:JSON.stringify({schema_version:2,store_id:store,revision:'4',entries:[],deletion:{operation_id:operation,revision:'4',deleted_count:1}})};}};
+  c.connect(hass);await assert.rejects(c.delete(payload));assert.equal(c.pending,payload);
+  await assert.rejects(c.delete(historyDeletion(scope,[second],second)),{code:'history_action_pending'});
+  c.disconnect();c.connect(hass);fail=false;await c.delete(c.pending);assert.deepEqual(requests,[payload,payload]);assert.equal(c.pending,null);
+});
+test('An expired original History request is refused, not retried at a new generation',async()=>{
+  const payload=historyDeletion(scope,[identity],operation),c=client({});let count=0;
+  c.connect({connection:{connected:true},callWS:async()=>{count++;throw Object.assign(new Error('safe'),{code:'stale_history'});}});
+  await assert.rejects(c.delete(payload),{code:'stale_history'});assert.equal(count,1);assert.equal(c.pending,null);
+});
+
+test('Post-commit authorization loss retains the original deletion for later authorized checking',async()=>{
+  const payload=historyDeletion(scope,[identity],operation),requests=[],c=client({});let revoked=true;
+  c.connect({connection:{connected:true},callWS:async request=>{
+    requests.push(JSON.parse(request.payload));
+    if(revoked)throw Object.assign(new Error('revoked after commit'),{code:'unauthorized'});
+    return {payload:JSON.stringify({schema_version:2,store_id:store,revision:'4',entries:[],deletion:{operation_id:operation,revision:'4',deleted_count:1}})};
+  }});
+  await assert.rejects(c.delete(payload),{code:'unauthorized'});assert.equal(c.pending,payload);
+  assert.throws(()=>c.upgrade(scope),{code:'history_action_pending'});
+  await assert.rejects(c.delete(historyDeletion(scope,[second],second)),{code:'history_action_pending'});
+  revoked=false;await c.delete(c.pending);assert.deepEqual(requests,[payload,payload]);assert.equal(c.pending,null);
+});
+
+test('A confirmed deletion reply after modal closure never updates detached UI or draft',async()=>historyDocument(async()=>{
+  const {value,events}=panel(),c=client({}),payload=historyDeletion(scope,[identity],operation);let release;
+  c.connect({connection:{connected:true},callWS:()=>new Promise(resolve=>{release=resolve;})});value.client=c;value.scope=scope;
+  const pending=value.remove(payload);value.epoch++;value.dialog.open=false;
+  release({payload:JSON.stringify({schema_version:2,store_id:store,revision:'4',entries:[],deletion:{operation_id:operation,revision:'4',deleted_count:1}})});
+  await pending;assert.equal(value.scope,scope);assert.equal(events.includes('edit'),false);assert.equal(c.pending,null);
+}));
+
+test('Disconnected deletion replies retain the original request for explicit recovery',async()=>{
+  const payload=historyDeletion(scope,[identity],operation),c=client({});let release;
+  c.connect({connection:{connected:true},callWS:()=>new Promise(resolve=>{release=resolve;})});const pending=c.delete(payload);c.disconnect();
+  release({payload:JSON.stringify({schema_version:2,store_id:store,revision:'4',entries:[],deletion:{operation_id:operation,revision:'4',deleted_count:1}})});
+  await assert.rejects(pending,{code:'history_session_changed'});assert.equal(c.pending,payload);assert.equal(c.busy,false);
+});
+test('History keyboard range navigation and Delete request confirmation rather than deletion',()=>{
+  const {value}=panel(),calls=[],choices=entries.map(()=>({tabIndex:-1,focus(){calls.push('focus');}})),rows=choices.map(choice=>({querySelector:()=>choice}));value.scope=scope;value.selection=new Set([identity]);value.q('[data-entries]').children=rows;
+  value.select=(item,event)=>calls.push([item.id,event]);value.ask=(...args)=>calls.push(args);
+  const target={},event={target,currentTarget:target,key:'ArrowDown',shiftKey:true,ctrlKey:false,preventDefault:()=>calls.push('prevent')};
+  value.key(event,entry,0);assert.deepEqual(calls.at(-1),[second,{ctrlKey:false,shiftKey:true}]);assert.equal(choices[1].tabIndex,0);
+  calls.length=0;value.key({...event,key:'Delete'},entry,0);assert.equal(calls.at(-1)[0],'delete');assert.equal(calls.includes('edit'),false);
+  calls.length=0;value.key({...event,key:'Delete',target:{}},entry,0);assert.deepEqual(calls,[]);
+});
+test('Multi-selected History may preview a lead but cannot transfer a subset accidentally',async()=>{
+  const {value,events}=panel();value.scope=scope;await value.select(entry);await value.select(entries[2],{shiftKey:true});assert.equal(value.selection.size,3);events.length=0;await value.load();assert.deepEqual(events,[]);
+});
+
+// DOM routing doubles only: these do not establish rendered layout/native focus.
+function historyNode(tag='div') {
+  return {tag,children:[],dataset:{},attributes:{},isConnected:true,open:false,classList:{add(){},remove(){}},
+    append(...children){this.children.push(...children);},replaceChildren(...children){this.children=[...children];},
+    setAttribute(key,value){this.attributes[key]=value;},removeAttribute(key){delete this.attributes[key];},focus(){this.focused=true;},showModal(){this.open=true;},close(){this.open=false;},
+    querySelectorAll(selector){return this.children.flatMap(child=>[child,...child.querySelectorAll(selector)]).filter(child=>selector==='[data-row-action]'?'rowAction' in child.dataset:selector==='[data-history-select]'?'historySelect' in child.dataset:false);},
+    querySelector(selector){return this.querySelectorAll(selector)[0]??null;}};
+}
+async function historyDocument(action) {
+  const previous=globalThis.document;globalThis.document={createElement:tag=>historyNode(tag)};
+  try{await action();}finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+}
+test('History rows use metadata-only bit initials and sibling actions, hidden for multiple selection',()=>historyDocument(async()=>{
+  const {value,events}=panel();value.q('[data-entries]').replaceChildren=function(...children){this.children=children;};value.client.pending=null;
+  value.adopt({...scope,entries:[{...entry,target_name:'<Synthetic>'},entries[1]]});
+  const rows=value.q('[data-entries]').children,choice=rows[0].querySelector('[data-history-select]'),actions=rows[0].children[1];
+  assert.equal(choice.tag,'button');assert.equal(choice.attributes.role,'option');assert.equal(choice.children[0].attributes['aria-hidden'],'true');assert.equal(choice.children[1].children[0].textContent,'Published to <Synthetic>');assert.equal(choice.children[1].children[1].dateTime,entry.published_utc);
+  assert.equal(choice.children.some(child=>child.tag==='button'),false);assert.equal(actions.attributes.role,'group');assert.deepEqual(actions.children.map(button=>button.dataset.rowAction),['delete','load']);assert.equal(events.length,2); // One logical bit badge per metadata row, never a board payload read.
+  value.dialog.querySelectorAll=()=>[];value.controls=HistoryPanel.prototype.controls;value.selection=new Set([identity,second]);value.controls();assert(actions.children.every(button=>button.hidden));assert.equal(value.q('[data-load]').disabled,true);assert.equal(value.q('[data-count]').textContent,'2 selected');
+  value.selection=new Set([identity]);value.controls();assert(actions.children.every(button=>!button.hidden));assert.equal(choice.attributes['aria-selected'],'true');
+  value.client.pending={};value.controls();assert(actions.children.every(button=>button.disabled));assert.equal(value.q('[data-check]').hidden,false);
+}));
+test('History confirmation defaults to Cancel and freezes the exact selection without sending',()=>historyDocument(async()=>{
+  const {value}=panel(),nodes=new Map();value.scope=scope;value.selection=new Set([identity,third]);value.client.pending=null;
+  value.confirm=historyNode('dialog');value.confirm.querySelector=key=>{if(!nodes.has(key))nodes.set(key,historyNode());return nodes.get(key);};
+  value.ask('delete');assert.equal(value.confirm.open,true);assert.equal(nodes.get('[data-cancel]').focused,true);assert.deepEqual(value.confirmAction.payload.identities,[identity,third]);assert.match(nodes.get('[data-confirm-description]').textContent,/permanently/);
+  value.selection.add(second);assert.deepEqual(value.confirmAction.payload.identities,[identity,third]);assert.equal(value.working,false);
+  value.confirm.close();assert.equal(value.confirm.open,false);assert.equal(value.client.pending,null);
+}));
+
+test('Legacy upgrade confirmation is Cancel-first and rejects changed scope, epoch, connection or a closed panel',()=>{
+  for(const mode of ['confirm','cancel','scope','epoch','connection','closed']){
+    const {value}=panel(),nodes=new Map(),calls=[];value.scope={...scope,schema_version:1};value.client.generation=1;value.client.pending=null;
+    value.confirm=historyNode('dialog');value.confirm.querySelector=key=>{if(!nodes.has(key))nodes.set(key,historyNode());return nodes.get(key);};value.upgrade=target=>calls.push(target);
+    value.ask('upgrade');assert.equal(nodes.get('[data-cancel]').focused,true);assert.match(nodes.get('[data-confirm-description]').textContent,/preserved/);assert.deepEqual(calls,[]);
+    if(mode==='cancel')value.confirmAction=null;if(mode==='scope')value.scope={...value.scope};if(mode==='epoch')value.epoch++;if(mode==='connection')value.client.generation++;if(mode==='closed')value.dialog.open=false;
+    value.confirmChoice();assert.equal(calls.length,mode==='confirm'?1:0,mode);assert.equal(value.confirm.open,false);assert.equal(value.confirmAction,null);
+  }
+});
+
+test('Upgrade client accepts only the same store upgraded beyond the original revision',async()=>{
+  const legacy={...scope,schema_version:1},reply={store_id:store,revision:'4',schema_version:3,entries};
+  assert.equal((await client(reply).upgrade(legacy)).schema_version,3);
+  for(const change of [{store_id:second},{revision:'3'},{schema_version:1}])await assert.rejects(client({...reply,...change}).upgrade(legacy));
+});
+test('Confirmed deletion clears the old preview and focuses the adjacent survivor or Refresh',()=>historyDocument(async()=>{
+  for(const survivors of [[entries[1]],[]]){
+    const {value}=panel();value.scope=scope;value.selection=new Set([identity]);value.q('[data-entries]').replaceChildren=function(...children){this.children=children;};value.q('[data-refresh]').focus=function(){this.focused=true;};
+    value.client.delete=async payload=>({schema_version:2,store_id:store,revision:'4',entries:survivors,deletion:{operation_id:payload.operation_id,revision:'4',deleted_count:1}});
+    await value.remove(historyDeletion(scope,[identity],operation));assert.equal(value.preview,null);assert.equal(value.selection.size,0);assert.equal(value.workspace.draft.revision,0);
+    if(survivors.length)assert.equal(value.q('[data-entries]').children[0].querySelector('[data-history-select]').focused,true);else assert.equal(value.q('[data-refresh]').focused,true);
+  }
+}));

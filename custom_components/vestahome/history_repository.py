@@ -1,6 +1,8 @@
 """Explicit-path operational History candidate; no HA registration or Library migration."""
 
 import asyncio
+import hashlib
+import json
 import os
 import sqlite3
 import stat
@@ -14,8 +16,8 @@ from .domain.message import LogicalMessage
 from .domain.publication import PublishStatus
 
 APPLICATION_ID = 0x56484853
-SCHEMA_VERSION = 1
-SCHEMA = (
+SCHEMA_VERSION = 3
+SCHEMA_V1 = (
     "CREATE TABLE state (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
     "store_id TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>=0)) STRICT",
     "CREATE TABLE entries (sequence INTEGER PRIMARY KEY CHECK(sequence>0), "
@@ -24,6 +26,22 @@ SCHEMA = (
     "source TEXT NOT NULL CHECK(source IN ('physical','playground')), "
     "published_utc TEXT NOT NULL CHECK(length(published_utc)<=40), "
     "payload TEXT NOT NULL CHECK(length(CAST(payload AS BLOB))<=8192)) STRICT",
+)
+SCHEMA_V2 = (
+    "CREATE TABLE state (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+    "store_id TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>=0), "
+    "content_hash TEXT NOT NULL CHECK(length(content_hash)=64)) STRICT",
+    SCHEMA_V1[1],
+    "CREATE TABLE deletions (operation_id TEXT PRIMARY KEY NOT NULL, "
+    "expected_revision INTEGER NOT NULL CHECK(expected_revision>=0), "
+    "result_revision INTEGER NOT NULL UNIQUE CHECK(result_revision=expected_revision+1), "
+    "fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64), "
+    "deleted_count INTEGER NOT NULL CHECK(deleted_count BETWEEN 1 AND 30)) STRICT",
+)
+SCHEMA = (
+    SCHEMA_V2[0],
+    SCHEMA_V1[1].replace("'physical','playground'", "'physical','playground','observed'"),
+    SCHEMA_V2[2],
 )
 METADATA = "sequence," + ",".join(
     f"CASE WHEN length(CAST({column} AS BLOB))<={limit} THEN {column} END"
@@ -42,6 +60,18 @@ PAYLOAD = "CASE WHEN length(CAST(payload AS BLOB))<=8192 THEN payload END"
 class HistoryState:
     store_id: str
     revision: int
+    schema_version: int = SCHEMA_VERSION
+    content_hash: str | None = None
+
+
+def _digest(value):
+    return hashlib.sha256(
+        json.dumps(value, ensure_ascii=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def _hex(value):
+    return type(value) is str and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 
 
 def _off_loop():
@@ -94,7 +124,9 @@ class HistoryRepository:
                 connection.execute("BEGIN IMMEDIATE")
                 for statement in SCHEMA:
                     connection.execute(statement)
-                connection.execute("INSERT INTO state VALUES(1,?,0)", (str(uuid4()),))
+                connection.execute(
+                    "INSERT INTO state VALUES(1,?,0,?)", (str(uuid4()), _digest([0, [], []]))
+                )
                 connection.execute(f"PRAGMA application_id={APPLICATION_ID}")
                 connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
                 connection.execute("COMMIT")
@@ -106,20 +138,28 @@ class HistoryRepository:
     def _state(connection):
         if connection.execute("PRAGMA application_id").fetchone() != (APPLICATION_ID,):
             raise HistoryError("invalid_history_store")
-        if connection.execute("PRAGMA user_version").fetchone() != (SCHEMA_VERSION,):
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if version not in (1, 2, SCHEMA_VERSION):
             raise HistoryError("unsupported_history_schema")
         actual = dict(
             connection.execute("SELECT name,sql FROM sqlite_master WHERE sql IS NOT NULL")
         )
-        if actual != {"state": SCHEMA[0], "entries": SCHEMA[1]}:
+        schema = {1: SCHEMA_V1, 2: SCHEMA_V2, 3: SCHEMA}[version]
+        expected_schema = dict(zip(("state", "entries", "deletions"), schema, strict=False))
+        if actual != expected_schema:
             raise HistoryError("invalid_history_store")
         rows = connection.execute(
-            "SELECT CASE WHEN length(store_id)=36 THEN store_id END,revision FROM state LIMIT 2"
+            "SELECT CASE WHEN length(store_id)=36 THEN store_id END,revision"
+            + (",CASE WHEN length(content_hash)=64 THEN content_hash END" if version >= 2 else "")
+            + " FROM state LIMIT 2"
         ).fetchall()
         if len(rows) != 1 or type(rows[0][1]) is not int or not 0 <= rows[0][1] < 2**63:
             raise HistoryError("invalid_history_store")
         try:
-            return HistoryState(identity(rows[0][0]), rows[0][1])
+            content_hash = rows[0][2] if version >= 2 else None
+            if version >= 2 and not _hex(content_hash):
+                raise HistoryError("invalid_history_store")
+            return HistoryState(identity(rows[0][0]), rows[0][1], version, content_hash)
         except HistoryError:
             raise HistoryError("invalid_history_store") from None
 
@@ -128,13 +168,64 @@ class HistoryRepository:
         rows = connection.execute(
             f"SELECT {METADATA} FROM entries ORDER BY sequence DESC LIMIT {HISTORY_LIMIT + 1}"
         ).fetchall()
-        expected = list(range(state.revision, max(0, state.revision - HISTORY_LIMIT), -1))
-        if [row[0] for row in rows] != expected:
-            raise HistoryError("invalid_history_store")
         try:
+            if state.schema_version == 1:
+                expected = list(range(state.revision, max(0, state.revision - HISTORY_LIMIT), -1))
+                if [row[0] for row in rows] != expected:
+                    raise HistoryError("invalid_history_store")
+            else:
+                receipts = HistoryRepository._receipts(connection, state.revision)
+                if (
+                    len(rows) > HISTORY_LIMIT
+                    or any(
+                        type(row[0]) is not int or not 0 < row[0] <= state.revision for row in rows
+                    )
+                    or _digest([state.revision, rows, receipts]) != state.content_hash
+                ):
+                    raise HistoryError("invalid_history_store")
+            if state.schema_version < 3 and any(row[4] == "observed" for row in rows):
+                raise HistoryError("invalid_history_store")
             return tuple(HistorySummary(*row[1:]) for row in rows)
         except HistoryError, TypeError:
             raise HistoryError("invalid_history_store") from None
+
+    @staticmethod
+    def _receipts(connection, revision):
+        rows = connection.execute(
+            "SELECT CASE WHEN length(operation_id)=36 THEN operation_id END,"
+            "expected_revision,result_revision,"
+            "CASE WHEN length(fingerprint)=64 THEN fingerprint END,deleted_count "
+            "FROM deletions ORDER BY result_revision DESC LIMIT 31"
+        ).fetchall()
+        if len(rows) > HISTORY_LIMIT:
+            raise HistoryError("invalid_history_store")
+        for operation, expected, result, fingerprint, count in rows:
+            identity(operation)
+            if (
+                type(expected) is not int
+                or type(result) is not int
+                or not 0 <= expected < result <= revision
+                or result != expected + 1
+                or not _hex(fingerprint)
+                or type(count) is not int
+                or not 1 <= count <= HISTORY_LIMIT
+            ):
+                raise HistoryError("invalid_history_store")
+        return rows
+
+    @staticmethod
+    def _advance(connection, state, revision):
+        if state.schema_version == 1:
+            connection.execute("UPDATE state SET revision=? WHERE singleton=1", (revision,))
+            return HistoryState(state.store_id, revision, 1)
+        rows = connection.execute(
+            f"SELECT {METADATA} FROM entries ORDER BY sequence DESC LIMIT 31"
+        ).fetchall()
+        content_hash = _digest([revision, rows, HistoryRepository._receipts(connection, revision)])
+        connection.execute(
+            "UPDATE state SET revision=?,content_hash=? WHERE singleton=1", (revision, content_hash)
+        )
+        return HistoryState(state.store_id, revision, state.schema_version, content_hash)
 
     @staticmethod
     def _record(connection, record_id):
@@ -177,7 +268,7 @@ class HistoryRepository:
             or int.from_bytes(header[68:72], "big") != APPLICATION_ID
         ):
             raise HistoryError("invalid_history_store")
-        if int.from_bytes(header[60:64], "big") != SCHEMA_VERSION:
+        if int.from_bytes(header[60:64], "big") not in (1, 2, SCHEMA_VERSION):
             raise HistoryError("unsupported_history_schema")
 
     def validate_startup(self):
@@ -245,6 +336,7 @@ class HistoryRepository:
         """
         if (
             type(record) is not HistoryRecord
+            or record.summary.source == "observed"
             or type(status) is not PublishStatus
             or status != PublishStatus.ACKNOWLEDGED
             or type(expected_revision) is not int
@@ -259,8 +351,23 @@ class HistoryRepository:
             write=True,
         )
 
+    def observe(self, record, expected_revision):
+        """Internal successful-read capture, separate from acknowledged publication."""
+        if type(record) is not HistoryRecord or record.summary.source != "observed":
+            raise HistoryError("invalid_history_observation")
+        if type(expected_revision) is not int or expected_revision < 0:
+            raise HistoryError("invalid_history_observation")
+        return self._run(
+            lambda connection, state: self._append_record(
+                connection, state, record, expected_revision
+            ),
+            write=True,
+        )
+
     def _append_record(self, connection, state, record, expected_revision):
         """Transaction-local write shared with the atomic virtual publisher."""
+        if record.summary.source == "observed" and state.schema_version < 3:
+            raise HistoryError("history_upgrade_required")
         record_id = record.summary.identity
         existing = connection.execute(
             "SELECT sequence FROM entries WHERE id=?", (record_id,)
@@ -290,9 +397,102 @@ class HistoryRepository:
                 record.message.to_json(),
             ),
         )
-        connection.execute("DELETE FROM entries WHERE sequence<=?", (revision - HISTORY_LIMIT,))
-        connection.execute("UPDATE state SET revision=? WHERE singleton=1", (revision,))
-        return HistoryState(state.store_id, revision)
+        connection.execute(
+            "DELETE FROM entries WHERE sequence NOT IN "
+            "(SELECT sequence FROM entries ORDER BY sequence DESC LIMIT 30)"
+        )
+        return self._advance(connection, state, revision)
+
+    def upgrade(self, store_id, expected_revision):
+        """Explicit atomic upgrade; preserve identities, content and deletion receipts."""
+        identity(store_id)
+
+        def change(connection, state):
+            if store_id != state.store_id:
+                raise HistoryError("history_store_changed")
+            if state.schema_version == SCHEMA_VERSION:
+                return state
+            if type(expected_revision) is not int or expected_revision != state.revision:
+                raise HistoryError("stale_history")
+            if state.revision == 2**63 - 1:
+                raise HistoryError("history_exhausted")
+            for summary in self._summaries(connection, state):
+                self._record(connection, summary.identity)
+            connection.execute("ALTER TABLE entries RENAME TO old_entries")
+            connection.execute(SCHEMA[1])
+            connection.execute("INSERT INTO entries SELECT * FROM old_entries")
+            connection.execute("DROP TABLE old_entries")
+            connection.execute("DROP TABLE state")
+            connection.execute(SCHEMA[0])
+            if state.schema_version == 1:
+                connection.execute(SCHEMA[2])
+            connection.execute(
+                "INSERT INTO state VALUES(1,?,?,?)", (state.store_id, state.revision, "0" * 64)
+            )
+            connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            return self._advance(
+                connection, HistoryState(state.store_id, state.revision), state.revision + 1
+            )
+
+        return self._run(change, write=True)
+
+    def delete(self, store_id, expected_revision, operation_id, identities):
+        """Delete an exact reviewed set, retaining thirty content-free retry receipts.
+
+        A lost reply may reconcile only the same frozen request. A receipt never
+        authorizes repeating a new deletion against a later generation.
+        """
+        try:
+            identity(store_id)
+            identity(operation_id)
+            if (
+                type(expected_revision) is not int
+                or not 0 <= expected_revision < 2**63
+                or type(identities) is not tuple
+                or not 1 <= len(identities) <= HISTORY_LIMIT
+                or len(set(identities)) != len(identities)
+            ):
+                raise ValueError()
+            for value in identities:
+                identity(value)
+        except ValueError, TypeError:
+            raise HistoryError("invalid_history_request") from None
+        fingerprint = _digest([store_id, expected_revision, sorted(identities)])
+
+        def change(connection, state):
+            if store_id != state.store_id:
+                raise HistoryError("history_store_changed")
+            if state.schema_version < 2:
+                raise HistoryError("history_upgrade_required")
+            previous = connection.execute(
+                "SELECT fingerprint,result_revision,deleted_count FROM deletions WHERE operation_id=?",
+                (operation_id,),
+            ).fetchone()
+            if previous is not None:
+                if previous[0] != fingerprint:
+                    raise HistoryError("history_operation_reused")
+                return state, previous[1], previous[2]
+            if expected_revision != state.revision:
+                raise HistoryError("stale_history")
+            if state.revision == 2**63 - 1:
+                raise HistoryError("history_exhausted")
+            available = {summary.identity for summary in self._summaries(connection, state)}
+            if not set(identities) <= available:
+                raise HistoryError("history_missing")
+            connection.executemany(
+                "DELETE FROM entries WHERE id=?", ((value,) for value in identities)
+            )
+            connection.execute(
+                "INSERT INTO deletions VALUES(?,?,?,?,?)",
+                (operation_id, expected_revision, state.revision + 1, fingerprint, len(identities)),
+            )
+            connection.execute(
+                "DELETE FROM deletions WHERE result_revision NOT IN (SELECT result_revision FROM deletions ORDER BY result_revision DESC LIMIT 30)"
+            )
+            updated = self._advance(connection, state, state.revision + 1)
+            return updated, updated.revision, len(identities)
+
+        return self._run(change, write=True)
 
     def _before_commit(self, _connection):
         """Private test seam; no runtime callback or side effect."""

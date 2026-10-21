@@ -79,6 +79,7 @@ export class BoardSession {
     }
   }
   disconnect({preserveState = false} = {}) {
+    this.quietBlocked=false;
     this.generation++;
     dispose(this.unsubscribe);
     this.unsubscribe = null;
@@ -121,11 +122,12 @@ export class BoardSession {
     this.busy = true; this.notice = this.state?.virtual ? 'Publishing to Playground…' : 'Sending…'; this.changed();
     try {
       await this.hass.callWS({ type: 'vestahome/send', entry_id: this.entryId,
-        message: JSON.stringify(message), ...options });
+        message: JSON.stringify(message), ...options,...(tuning.quiet_override===true?{quiet_override:true}:{}) });
+      this.quietBlocked=false;
       if (generation !== this.generation) return;
       this.notice = this.state?.virtual ? (draft.revision === revision ? 'Published locally to Playground. No hardware contacted.' : 'Previous draft published locally to Playground. Newer edits remain unsent.') : draft.revision === revision ? 'Acknowledged. Waiting for observed readback.' : 'Previous draft acknowledged. Newer edits remain unsent.';
-    } catch {
-      if (generation === this.generation) this.notice = this.state?.virtual ? 'Playground publication not confirmed. Refresh local Current before retrying.' : 'Delivery not confirmed. Do not retry automatically; refresh before deciding.';
+    } catch(error) {
+      if (generation === this.generation){this.quietBlocked=error?.code==='quiet_hours';this.notice = this.quietBlocked?'Quiet hours blocked publication. Choose Publish again to review a one-publication override.':this.state?.virtual ? 'Playground publication not confirmed. Refresh local Current before retrying.' : 'Delivery not confirmed. Do not retry automatically; refresh before deciding.';}
     } finally {
       if (generation === this.generation) { this.busy = false; this.changed(); }
     }

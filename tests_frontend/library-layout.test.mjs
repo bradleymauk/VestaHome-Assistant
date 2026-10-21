@@ -1,0 +1,257 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {LIBRARY_RAIL,libraryRailWidth,libraryRailPreference,blankLibraryMessage,installLibraryLayout,libraryOrganizationActions} from '../custom_components/vestahome/frontend/library-layout.js';
+import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
+
+function node() {
+  const classes=new Set(),capture=new Set();
+  return {children:[],dataset:{},attributes:{},listeners:new Map(),open:false,isConnected:true,
+    classList:{add:value=>classes.add(value),remove:value=>classes.delete(value),toggle(value,on){if(on)classes.add(value);else classes.delete(value);},contains:value=>classes.has(value)},
+    style:{setProperty(key,value){this[key]=value;}},
+    append(...children){this.children.push(...children);},insertBefore(child,before){this.children.splice(this.children.indexOf(before),0,child);},
+    replaceChildren(...children){this.children=children;},showModal(){this.open=true;},close(){this.open=false;this.onclose?.();},
+    setAttribute(key,value){this.attributes[key]=value;},getBoundingClientRect(){return {width:960};},
+    setPointerCapture:id=>capture.add(id),hasPointerCapture:id=>capture.has(id),releasePointerCapture:id=>capture.delete(id),
+    addEventListener(type,listener){this.listeners.set(type,listener);},focus(){this.focused=true;},querySelector(){return null;}};
+}
+async function shell(action) {
+  const previous=globalThis.document;globalThis.document={createElement:()=>node()};
+  try {
+    const root=node(),layout=node(),sidebar=node(),content=node(),detail=node(),utilities=node();layout.append(sidebar,content);
+    root.querySelector=()=>detail;sidebar.querySelector=()=>utilities;
+    await action({root,layout,sidebar,content,detail,utilities});
+  } finally {if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+}
+
+test('Category divider uses WPF bounds and protects the available board width',()=>{
+  assert.deepEqual(LIBRARY_RAIL,{minimum:130,maximum:360,initial:170});
+  assert.equal(libraryRailWidth(NaN),170);assert.equal(libraryRailWidth(-500),130);assert.equal(libraryRailWidth(10000),360);
+  assert.equal(libraryRailWidth(360,500),160);assert.equal(libraryRailWidth(360,300),130);
+});
+
+test('Category scrolling reserves an external item gutter for native and overlay scrollbars',()=>shell(async value=>{
+  installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
+  assert.match(css,/data-category-rail\]\{box-sizing:border-box;padding-inline-end:16px;scrollbar-gutter:stable;overflow-x:hidden\}/);
+  assert.match(css,/grid-template-columns:calc\(var\(--library-rail,170px\) \+ 16px\) 14px/);
+}));
+
+test('Busy-control rule outranks the carousel disabled opacity without brightening all disabled buttons',()=>shell(async({root,layout,sidebar,content})=>{
+  installLibraryLayout(root,layout,sidebar,content,{preference:{read:()=>170,write(){}}});
+  const css=root.children.find(child=>child.textContent?.includes('data-library-busy'))?.textContent;
+  assert.match(css,/\.desktop-library\[data-library-view\] button\[data-library-busy\]:disabled\{opacity:1;cursor:progress\}/);
+  assert.doesNotMatch(css,/data-library-loading="true"\] button:disabled/);
+}));
+test('Organization menu retains protected categories and omits ordering without an explicit item scope',()=>{
+  assert.deepEqual(libraryOrganizationActions('category','saved','saved','graphics'),[]);assert.deepEqual(libraryOrganizationActions('item','one','saved','deleted'),[]);
+  assert.deepEqual(libraryOrganizationActions('category','birthday','saved','graphics').map(choice=>choice.action),['order-up','order-down']);
+  assert.deepEqual(libraryOrganizationActions('item','one','saved','graphics',false).map(choice=>choice.action),['move-new']);
+  assert.deepEqual(libraryOrganizationActions('item','one','saved','graphics',true).map(choice=>choice.action),['move-new','order-up','order-down']);
+});
+test('Empty Graphics preview is a complete independent 132-bit logical board',()=>{
+  const first=blankLibraryMessage(),second=blankLibraryMessage();assert.equal(first.rows,6);assert.equal(first.columns,22);assert.equal(first.bits.flat().length,132);assert(first.bits.flat().every(value=>value==='Blank'));
+  first.bits[0][0]='A';assert.equal(first.bits[1][0],'Blank');assert.equal(second.bits[0][0],'Blank');
+});
+
+test('Main desktop shell alone is resizable and thumbnails stretch independently of label length',()=>shell(async value=>{
+  installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
+  assert.match(css,/\.desktop-library\{[^}]*min-width:min\(600px,[^}]*max-width:calc\(100% - 40px\)[^}]*resize:both/);
+  assert.match(css,/thumbnail-list button\{grid-template-columns:minmax\(0,1fr\);justify-content:stretch\}/);
+  assert.match(css,/\[data-thumbnail\]\{width:100%;min-width:0\}/);
+  assert.match(css,/\[data-library-paging\]\{[^}]*min-height:44px/);
+}));
+
+test('Recovery chrome is absent when healthy but returns for errors or unresolved receipts',()=>{
+  const value=Object.create(LibraryPanel.prototype),nodes=new Map();value.client={unresolved:false};
+  const dialog={querySelector:key=>{if(!nodes.has(key))nodes.set(key,{textContent:''});return nodes.get(key);}};
+  value.syncRecoveryControls(dialog);assert.equal(nodes.get('.outcome').hidden,true);assert.equal(nodes.get('[data-retry-library]').hidden,true);
+  dialog.querySelector('[data-error]').textContent='Storage not available';value.syncRecoveryControls(dialog);assert.equal(nodes.get('.outcome').hidden,false);
+  dialog.querySelector('[data-error]').textContent='';value.client.unresolved=true;value.syncRecoveryControls(dialog);assert.equal(nodes.get('.outcome').hidden,false);
+  value.client.unresolved=false;value.syncRecoveryControls(dialog);assert.equal(nodes.get('.outcome').hidden,true);
+});
+
+test('Small category pickers omit pagination while larger or later pages retain safe controls',()=>{
+  const value=Object.create(LibraryPanel.prototype),host={},first={parentElement:host},next={};value.client={unresolved:false};
+  const dialog={querySelector:key=>key==='[data-category-first]'?first:next};
+  value.syncCategoryPaging(dialog);assert.equal(host.hidden,true);assert.equal(first.disabled,true);assert.equal(next.disabled,true);
+  dialog.categoryNext={anchor:'next'};value.syncCategoryPaging(dialog);assert.equal(host.hidden,false);assert.equal(first.disabled,true);assert.equal(next.disabled,false);
+  dialog.categoryCursor={anchor:'current'};dialog.categoryNext=null;value.syncCategoryPaging(dialog);assert.equal(first.disabled,false);assert.equal(next.disabled,true);
+  for(const mode of ['working','unresolved']){value.working=mode==='working';value.client.unresolved=mode==='unresolved';value.syncCategoryPaging(dialog);assert.equal(first.disabled,true);assert.equal(next.disabled,true);}
+});
+test('Divider exposes keyboard bounds, Home/End and coarse/fine arrow changes',()=>shell(async value=>{
+  const shell=installLibraryLayout(value.root,value.layout,value.sidebar,value.content),split=shell.splitter;
+  let prevented=0;const key=(key,shiftKey=false)=>split.onkeydown({key,shiftKey,preventDefault(){prevented++;},stopPropagation(){}});
+  assert.equal(split.attributes.role,'separator');assert.equal(split.attributes['aria-orientation'],'vertical');key('End');assert.equal(shell.width(),360);key('Home');assert.equal(shell.width(),130);key('ArrowRight');assert.equal(shell.width(),140);key('ArrowRight',true);assert.equal(shell.width(),160);key('x');assert.equal(prevented,4);
+  value.layout.getBoundingClientRect=()=>({width:500});key('End');assert.equal(shell.width(),160);assert.equal(split.attributes['aria-valuemax'],'160');
+}));
+test('Divider pointer capture is single-owner and releases on cancellation or dialog close',()=>shell(async value=>{
+  const shell=installLibraryLayout(value.root,value.layout,value.sidebar,value.content),split=shell.splitter;
+  const down={button:0,pointerId:1,clientX:100,preventDefault(){}};split.onpointerdown(down);split.onpointerdown({...down,pointerId:2});assert.equal(split.hasPointerCapture(2),false);
+  split.onpointermove({pointerId:1,clientX:130});assert.equal(shell.width(),200);split.onpointercancel();assert.equal(split.hasPointerCapture(1),false);split.onpointermove({pointerId:1,clientX:500});assert.equal(shell.width(),170);
+  split.onpointerdown(down);value.root.listeners.get('close')();assert.equal(split.hasPointerCapture(1),false);
+}));
+
+test('Width preference reads only its versioned scalar and rejects malformed or out-of-range storage',()=>{
+  const key='vestahome.library.category-width.v1';
+  for(const value of [null,'',' ','129','361','NaN','Infinity','230px','230.5','0230','{"width":230}','9'.repeat(1000)]){
+    const preference=libraryRailPreference(()=>({getItem:requested=>{assert.equal(requested,key);return value;}}));assert.equal(preference.read(),170);
+  }
+  for(const value of ['130','230','360'])assert.equal(libraryRailPreference(()=>({getItem:()=>value})).read(),Number(value));
+  const writes=[];libraryRailPreference(()=>({setItem:(...args)=>writes.push(args)})).write(999);
+  assert.deepEqual(writes,[[key,'360']]);
+  for(const source of [()=>undefined,()=>{throw new Error('denied');},()=>({getItem(){throw new Error('denied');},setItem(){throw new Error('quota');}})]){
+    const preference=libraryRailPreference(source);assert.equal(preference.read(),170);assert.doesNotThrow(()=>preference.write(230));
+  }
+});
+
+test('Completed pointer and keyboard adjustments survive controller recreation; cancelled drags never write',()=>shell(async value=>{
+  let stored='230';const writes=[],preference=libraryRailPreference(()=>({getItem:()=>stored,setItem:(_key,next)=>{stored=next;writes.push(next);}}));
+  const controller=installLibraryLayout(value.root,value.layout,value.sidebar,value.content,{preference}),split=controller.splitter;
+  assert.equal(controller.width(),230);const down={button:0,pointerId:1,clientX:100,preventDefault(){}};
+  split.onpointerdown(down);split.onpointermove({pointerId:1,clientX:130});assert.deepEqual(writes,[]);
+  split.onpointerup({pointerId:2});assert.deepEqual(writes,[]);split.onpointerup({pointerId:1});assert.deepEqual(writes,['260']);
+  for(const cancel of [()=>split.onpointercancel(),()=>split.onlostpointercapture(),()=>value.root.listeners.get('close')()]){
+    split.onpointerdown(down);split.onpointermove({pointerId:1,clientX:180});cancel();assert.equal(controller.width(),260);assert.deepEqual(writes,['260']);
+  }
+  split.onkeydown({key:'ArrowRight',preventDefault(){},stopPropagation(){}});assert.equal(stored,'270');
+  const reopened=installLibraryLayout(value.root,value.layout,value.sidebar,value.content,{preference});assert.equal(reopened.width(),270);
+}));
+
+test('Resize clamps rendered width without saving it, restores preferred width, and releases observer ownership',()=>shell(async value=>{
+  const previous=globalThis.ResizeObserver,events=[];let callback;globalThis.ResizeObserver=class {constructor(action){callback=action;}observe(target){assert.equal(target,value.layout);events.push('observe');}disconnect(){events.push('disconnect');}};
+  try{
+    const preference={read:()=>300,write:()=>assert.fail('Viewport changes never replace the saved width')},controller=installLibraryLayout(value.root,value.layout,value.sidebar,value.content,{preference});
+    controller.view('graphics');assert.equal(controller.width(),300);value.layout.getBoundingClientRect=()=>({width:500});callback();assert.equal(controller.width(),160);assert.equal(controller.splitter.attributes['aria-valuemax'],'160');
+    controller.view('saved');assert.equal(events.at(-1),'disconnect');value.layout.getBoundingClientRect=()=>({width:960});controller.view('graphics');assert.equal(controller.width(),300);
+    value.root.listeners.get('close')();assert.equal(events.at(-1),'disconnect');controller.view('graphics');assert.equal(events.at(-1),'observe');
+  }finally{if(previous===undefined)delete globalThis.ResizeObserver;else globalThis.ResizeObserver=previous;}
+}));
+test('Dragging exposes new-category utilities and restores their state on drop/close',()=>shell(async value=>{
+  installLibraryLayout(value.root,value.layout,value.sidebar,value.content);value.utilities.open=false;
+  value.root.listeners.get('dragstart')({target:{closest:()=>node()}});assert.equal(value.utilities.open,true);assert(value.root.classList.contains('library-dragging'));
+  value.root.listeners.get('drop')();assert.equal(value.utilities.open,false);
+  value.root.listeners.get('dragstart')({target:{closest:()=>node()}});value.root.listeners.get('close')();assert.equal(value.utilities.open,false);
+}));
+test('Shared shell keeps fixed geometry, scopes it to the main Library, and keeps secondary category dialogs compact',()=>shell(async value=>{
+  const controller=installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
+  assert.match(css,/height:min\(800px,calc\(100dvh - 48px\)\)/);assert.match(css,/height:fit-content/);assert.match(css,/data-library-detail/);
+  assert.match(css,/data-category-id\]\{[^}]*justify-content:space-between[^}]*text-align:left/);assert.match(css,/category-count\{[^}]*flex:none[^}]*margin-left:auto[^}]*text-align:right[^}]*tabular-nums/);assert.match(css,/span:first-child\{min-width:0;overflow-wrap:anywhere/);
+  controller.view('saved');assert(value.layout.classList.contains('flat'));controller.view('graphics');assert.equal(value.layout.classList.contains('flat'),false);
+  assert.equal(value.detail.dataset.libraryDetail,'');
+  assert.match(css,/saved-board-row>\[data-item\]\{display:block;text-align:left/);
+  assert.match(css,/not\(\[data-library-view="graphics"\]\) \.graphic-colors\{display:none/);
+}));
+test('Graphics divider retains a visible grip and full three-column layout below 700px',()=>shell(async value=>{
+  const controller=installLibraryLayout(value.root,value.layout,value.sidebar,value.content),css=value.root.children.at(-1).textContent;
+  assert.match(css,/grid-template-columns:calc\(var\(--library-rail,170px\) \+ 16px\) 14px minmax\(0,1fr\)/);
+  assert.match(css,/data-library-splitter\]\{display:flex/);assert.match(css,/data-library-splitter\]::after\{[^}]*width:4px;height:40px/);
+  assert.doesNotMatch(css,/@media\(max-width:700px\)/);assert.match(controller.splitter.title,/Drag to resize/);
+  value.layout.getBoundingClientRect=()=>({width:570});controller.apply(190);assert.equal(controller.width(),190);
+}));
+test('Empty Graphics message overlays the fixed gallery slot instead of moving the preview',()=>shell(async value=>{
+  installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
+  assert.match(css,/grid-template-rows:clamp\(60px,25%,190px\) auto auto minmax\(0,1fr\)/);
+  assert.match(css,/graphic-colors\{[^}]*min-height:156px;[^}]*overflow:visible/);
+  assert.match(css,/input\[type="range"\]\{[^}]*width:calc\(100% - 40px\);max-width:100%;min-width:0;margin:0 20px;padding:0/);
+  assert.match(css,/footer\{display:grid;grid-template-columns:minmax\(0,1fr\) auto;align-items:center/);
+  assert.match(css,/data-library-view="graphics"\] \[data-items\]\{grid-row:1;grid-column:1;box-sizing:border-box;height:100%;min-height:0/);
+  assert.match(css,/data-library-view="graphics"\] \[data-empty\]\{position:absolute;inset:0 0 auto;[^}]*height:clamp\(60px,25%,190px\);margin:0/);
+  assert.match(css,/data-library-content\]\{position:relative/);
+  assert.match(css,/data-library-sidebar\]\{[^}]*padding:0 8px 0 0/);
+  assert.match(css,/data-library-content\]\{[^}]*padding-inline-start:var\(--library-content-inset,8px\)/);
+}));
+
+test('Graphics configuration uses WPF-referenced insets and wider group/swatch spacing',()=>shell(async value=>{
+  installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
+  assert.match(css,/graphic-color-options\{[^}]*gap:12px 18px;margin-inline:20px;padding:8px 12px/);
+  assert.match(css,/graphic-swatches\{[^}]*gap:8px/);
+  assert.match(css,/graphic-density-label\{margin-top:20px/);
+  assert.match(css,/category-inline-editor\{[^}]*grid-template-columns:minmax\(0,1fr\) auto/);
+  assert.match(css,/data-category-id\]\[hidden\]\{display:none/);
+}));
+
+test('Product carousel flanks the same thumbnail track with WPF-sized arrows, reserving separate conditional metadata paging',()=>shell(async value=>{
+  installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
+  assert.match(css,/data-carousel\]\{grid-row:1;grid-column:1;display:grid;grid-template-columns:32px minmax\(0,1fr\) 32px/);
+  assert.match(css,/data-items\]\{grid-row:1;grid-column:1;[^}]*padding-inline:38px/);
+  assert.match(css,/data-carousel\] button\{width:32px;min-width:32px;height:72px;[^}]*pointer-events:auto/);
+  assert.match(css,/data-items\]\{[^}]*align-content:center/);
+  assert.match(css,/data-carousel-prev\]\{grid-column:1\}/);assert.match(css,/data-carousel-next\]\{grid-column:3\}/);
+  assert.match(css,/data-carousel-position\]\{position:absolute;[^}]*clip-path:inset\(50%\)/);
+  assert.match(css,/data-library-paging\]\[hidden\]\{display:none\}/);
+}));
+
+test('Divider inset mirrors actual category-button space including native scrollbar width',()=>shell(async value=>{
+  value.sidebar.getBoundingClientRect=()=>({right:300});value.utilities.getBoundingClientRect=()=>({right:277});
+  const controller=installLibraryLayout(value.root,value.layout,value.sidebar,value.content);assert.equal(value.layout.style['--library-content-inset'],'23px');
+  value.utilities.getBoundingClientRect=()=>({right:292});controller.syncInsets();assert.equal(value.layout.style['--library-content-inset'],'8px');
+  value.sidebar.getBoundingClientRect=value.utilities.getBoundingClientRect=()=>({right:0});controller.syncInsets();assert.equal(value.layout.style['--library-content-inset'],'8px');
+}));
+
+test('Metadata paging reserves geometry for one page and loading, with no hidden focus targets',()=>{
+  const nodes=new Map(),panel=Object.create(LibraryPanel.prototype);panel.library={querySelector:selector=>{if(!nodes.has(selector))nodes.set(selector,{style:{}});return nodes.get(selector);}};panel.client={unresolved:false};
+  const state=()=>{panel.syncLibraryPaging();return ['[data-library-paging]','[data-first]','[data-next]'].map(key=>nodes.get(key));};
+  let [host,first,next]=state();assert.equal(host.hidden,false);assert.equal(host.style.visibility,'hidden');assert.equal(first.disabled,true);assert.equal(next.disabled,true);
+  panel.itemNext={opaque:'next'};[host,first,next]=state();assert.equal(host.hidden,false);assert.equal(host.style.visibility,'visible');assert.equal(first.disabled,true);assert.equal(next.disabled,false);
+  panel.itemCursor={opaque:'current'};panel.itemNext=null;[host,first,next]=state();assert.equal(host.hidden,false);assert.equal(first.disabled,false);assert.equal(next.disabled,true);
+  panel.itemNext={opaque:'next'};for(const mode of ['working','unresolved']){panel.working=mode==='working';panel.client.unresolved=mode==='unresolved';[,first,next]=state();assert.equal(first.disabled,true);assert.equal(next.disabled,true);}
+  panel.itemCursor=panel.itemNext=null;[host,first,next]=state();assert.equal(host.hidden,false);assert.equal(host.style.visibility,'hidden');
+});
+test('Only the existing add-category button opens new-category move review on a board drop',()=>{
+  for(const permanent of [true]){
+    const value=Object.create(LibraryPanel.prototype),library=node(),nodes=new Map(),opened=[];
+    library.open=true;library.querySelectorAll=()=>[];library.contains=()=>true;library.querySelector=key=>{if(!nodes.has(key))nodes.set(key,node());return nodes.get(key);};
+    Object.assign(value,{library,view:'graphics',epoch:1,librarySession:2,workspace:{isConnected:true},client:{unresolved:false},working:false,railReady:true,savedId:'saved',pageScope:{category_id:'saved',generation:3},categoryPage:{generation:3,entries:[]},pageEntries:[{id:'item',revision:1,category_id:'saved'}],cancelLibraryHover(){},openNewCategory:source=>opened.push(source),model:{generation:3,savedId:'saved',records:new Map([['item',{revision:1}]]),create(){assert.fail('Drop must not create a category');}},newCategory:{querySelector:()=>node()}});
+    const source=node(),add=node(),dataTransfer={types:[],clearData(){this.types=[];},setData(type){this.types.push(type);}};
+    source.dataset.item='item';source.hasAttribute=key=>key==='data-item';source.closest=()=>source;add.hasAttribute=key=>key==='data-add-category';add.closest=()=>add;add.getBoundingClientRect=()=>({x:0,y:0,width:100,height:40});
+    value.installLibraryDrag();
+    library.listeners.get('dragstart')({target:source,dataTransfer,preventDefault(){assert.fail('Valid board drag');}});
+    let accepted=false;library.listeners.get('drop')({target:add,dataTransfer,clientX:20,clientY:20,preventDefault(){accepted=true;},stopPropagation(){}});
+    assert(accepted);assert.equal(opened.length,1);assert.equal(opened[0].id,'item');assert.equal(opened[0].revision,1);
+    assert.equal([...nodes.keys()].some(key=>key.includes('move-new')||key.includes('item-new-category')),false);
+  }
+});
+
+function categoryDropFixture(original=true,usersOnly=false) {
+  const value=Object.create(LibraryPanel.prototype),library=node(),nodes=new Map(),source=node(),add=node(),reads=[],writes=[];
+  const item={id:'graphic',revision:'1',category_id:'category',is_original:original,trashed:false,hidden:false};
+  library.open=true;library.querySelectorAll=()=>[];library.contains=()=>true;library.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,node());return nodes.get(selector);};
+  source.dataset.item=item.id;source.hasAttribute=key=>key==='data-item';source.closest=()=>source;add.closest=()=>add;add.hasAttribute=key=>key==='data-add-category';add.getBoundingClientRect=()=>({x:0,y:0,width:100,height:44});
+  const edit=node();edit.querySelector=library.querySelector;
+  Object.assign(value,{library,edit,view:'graphics',epoch:1,librarySession:2,workspace:{isConnected:true},working:false,railReady:true,savedId:'saved',pageScope:{category_id:'category',generation:'3',users_only:usersOnly},categoryPage:{generation:'3',entries:[]},pageEntries:[item],cancelLibraryHover(){},show:dialog=>{dialog.open=true;},mutation:(...args)=>writes.push(args)});
+  value.client={unresolved:false,get:async(id,op)=>{reads.push({id,op});return {...item};},page:async(op,args)=>{reads.push({op,args});return {generation:'3'};}};
+  let pending;value.run=(_dialog,operation)=>(pending=operation(()=>{}));value.installLibraryDrag();
+  const dataTransfer={types:[],clearData(){this.types=[];},setData(type){this.types.push(type);}};
+  const start=()=>library.listeners.get('dragstart')({target:source,dataTransfer,preventDefault(){assert.fail('Valid board drag');}});
+  const drop=()=>{library.listeners.get('drop')({target:add,dataTransfer,clientX:20,clientY:20,preventDefault(){},stopPropagation(){}});return pending;};
+  return {value,item,source,nodes,reads,writes,start,drop};
+}
+
+test('Actual original and saved-board drops admit the new-category editor without mutation',async()=>{
+  for(const original of [true,false]){
+    const f=categoryDropFixture(original,!original);f.start();await f.drop();
+    assert.equal(f.value.edit.open,true);assert.equal(f.value.editMode,'new-category');assert.equal(f.value.editTarget.id,f.item.id);assert.equal(f.value.editGeneration,'3');assert.equal(f.nodes.get('[data-library-name]').focused,true);assert.deepEqual(f.writes,[]);
+    assert.equal(f.reads[0].op,original?'get_original':'get');assert.equal(f.reads[1].args.users_only,!original?true:undefined);
+  }
+});
+
+test('Detached, revised, reclassified and generation-changed dragged items cannot open category review',async()=>{
+  for(const mode of ['detached','revision','category','generation']){
+    const f=categoryDropFixture();f.start();
+    if(mode==='detached')f.source.isConnected=false;
+    f.value.client.get=async()=>{if(mode==='generation')f.value.pageScope={...f.value.pageScope,generation:'4'};return {...f.item,...(mode==='revision'?{revision:'2'}:mode==='category'?{category_id:'other'}:{})};};
+    await assert.rejects(f.drop(),{code:mode==='detached'?'library_session_changed':mode==='generation'?'stale_generation':'stale_revision'});assert.equal(f.value.edit.open,false);assert.deepEqual(f.writes,[]);
+  }
+});
+test('Permanent Graphics clearing renders a blank preview without changing the editor or invoking storage',()=>{
+  const value=Object.create(LibraryPanel.prototype),nodes=new Map(),boards=[];
+  value.library={querySelector:key=>{if(!nodes.has(key))nodes.set(key,{replaceChildren(){}});return nodes.get(key);},querySelectorAll:()=>[]};value.closeInlineSaved=value.drawGraphicColors=()=>{};value.view='graphics';value.selected={id:'previous'};value.board=(_element,message)=>boards.push(message);
+  value.clearSelection();assert.equal(value.selected,null);assert.equal(boards.length,1);assert.equal(boards[0].bits.flat().length,132);
+});
+test('New permanent category uses the receipted mutation and selects its exact returned identity',async()=>{
+  const value=Object.create(LibraryPanel.prototype),events=[],input={value:'  New category  '},select={options:[],value:'',add(option){this.options.push(option);}};
+  value.working=false;value.client={unresolved:false,get:async(id,op)=>{events.push([id,op]);return {id,name:'New category'};}};value.names={normalize:name=>name.trim()};
+  value.categoryCreate={open:true,querySelector:()=>input,close(){this.open=false;events.push('close');}};value.library={querySelector:()=>select};value.run=async(_dialog,action)=>action(()=>{});
+  value.mutation=async(command,args)=>{events.push([command,args]);return {references:[{id:'returned-category'}]};};value.categories=async()=>events.push('categories');value.items=async()=>events.push('items');
+  const previous=globalThis.Option;globalThis.Option=class {constructor(text,value){this.text=text;this.value=value;}};
+  try{await value.createCategory();assert.deepEqual(events,[['add_category',{name:'New category'}],['returned-category','get_category'],'categories','items','close']);assert.equal(select.value,'returned-category');assert.equal(value.railFocus,'returned-category');assert.equal(value.focusAfterElement,null);}finally{if(previous===undefined)delete globalThis.Option;else globalThis.Option=previous;}
+});

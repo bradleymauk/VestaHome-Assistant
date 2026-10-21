@@ -16,7 +16,7 @@ Use the pinned CPython/locked tools from README, from the repository root:
 
 On Linux use the pinned `python`. Foundation includes abrupt-process tests and
 small probe-policy/correctness cases. The separate required scale gate runs all
-1k/2.5k/5k sizes in both Windows/Linux foundation CI lanes, using existing pinned
+1k/2k/2.5k sizes in both Windows/Linux foundation CI lanes, using existing pinned
 tools. It repeats toolchain/lint checks and forbids socket/DNS activity. No size
 is optional. The harness creates/cleans only owned TemporaryDirectory stores;
 there is no CLI production-path input. Crash children inherit only Windows runtime
@@ -25,16 +25,23 @@ install the socket ban and accept only the disposable probe directory namespace.
 Reports contain counts/timing/allocation/size metrics, never paths, names, tokens
 or board payloads. No HA configuration or credentials are selected.
 
-On 2026-10-17 the owner set the recurring test ceiling to 5000 items, approximately
-twice the anticipated maximum of 2500. This changes test workload policy only;
-it does not impose a Library capacity limit. Prior 10k/50k results below are
-historical one-time evidence, not requirements or additional recurring jobs.
+On 2026-10-20 the owner clarified a recurring testing maximum of about 2500 rows,
+superseding the earlier 5000-row workload policy. Current sizes are 1k/2k/2.5k;
+this does not impose an application limit or change protocol batch bounds.
+Prior larger results below are historical evidence, not current requirements.
 
 ## Workload and bounds
 
+Regular legacy and catalog probes now also measure `tail_page` and `reverse_page`
+at every required size, under the unchanged two-MiB point-allocation and five-second
+point-operation guards. Tail identities are compared with the independent forward
+traversal's final page. These reads use existing indexes and bounded summaries,
+not OFFSET, whole-collection retention or board payload decoding. All twelve
+required workload shapes remain; current sizes follow the owner policy above.
+
 Active legacy first/continuation/deep pages and streaming traversal now request
 Saved capture-time/category details; catalog user-first-page and user traversal
-do likewise. Existing point/traversal memory/time guards and all twelve 1k/2.5k/5k
+do likewise. Existing point/traversal memory/time guards and all twelve 1k/2k/2.5k
 workloads remain unchanged. Focused tests additionally deny SQL payload/overlay
 reads, check optional wire shape and category rename/move/overwrite freshness,
 and reject wrong flags/scopes or corrupt/oversized detail fields without repair.
@@ -53,7 +60,7 @@ regular and concentrated mixed original/user probes at every current size.
 See [catalog candidate workload/ownership](LIBRARY_CATALOG_STORAGE.md) for fixture
 and evidence boundaries. Existing user-only probes below remain required and all
 original guards are unchanged. Combined sizes include thirty immutable originals,
-not an extra thirty beyond the 5k baseline. Actual replacement/archive commands
+not an extra thirty beyond the current test ceiling. Actual replacement/archive commands
 may add their retained recovery records; this is a test scale, not a content cap.
 
 Regular catalog probes additionally measure saved-user-only first pages and
@@ -149,7 +156,8 @@ budgets are rejected before destination creation. At that correction all three
 original sizes stayed required. The owner subsequently reduced the recurring
 ceiling to 5k; memory, integrity, deadline and no-skip gates are unchanged. The
 table preserves the earlier successful local sample; fresh CI output measures
-the current 1k/2.5k/5k policy on each platform.
+the then-current 1k/2.5k/5k policy on each platform; the 2026-10-20 policy above
+supersedes those recurring sizes, not the historical measurements.
 
 The corrected larger historical source 0332163 also passed all five jobs in
 [run 39062814030](https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/39062814030)

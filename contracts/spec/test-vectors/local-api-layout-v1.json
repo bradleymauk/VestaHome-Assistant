@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "description": "Synthetic matrix recipes for adapter-side layout validation; not captured device responses or a public message format.",
+  "cases": [
+    { "id": "flagship-blank", "rows": 6, "columns": 22, "firstCell": "blank", "expectedErrorCode": "" },
+    { "id": "note-mismatch", "rows": 3, "columns": 15, "firstCell": "blank", "expectedErrorCode": "local_api_board_type_mismatch" },
+    { "id": "unknown-layout", "rows": 4, "columns": 22, "firstCell": "blank", "expectedErrorCode": "local_api_invalid_message" },
+    { "id": "short-note-row", "rows": 3, "columns": 14, "firstCell": "blank", "expectedErrorCode": "local_api_invalid_message" },
+    { "id": "note-null-cell", "rows": 3, "columns": 15, "firstCell": "null", "expectedErrorCode": "local_api_invalid_character_code" },
+    { "id": "flagship-boolean-cell", "rows": 6, "columns": 22, "firstCell": "boolean", "expectedErrorCode": "local_api_invalid_character_code" }
+  ]
+}

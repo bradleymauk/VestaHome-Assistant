@@ -112,7 +112,14 @@ class SqliteLibrary:
         return self._transaction(read, write=False)
 
     def page_items(
-        self, *, category_id=None, trashed=False, limit=32, cursor=None, include_details=False
+        self,
+        *,
+        category_id=None,
+        trashed=False,
+        limit=32,
+        cursor=None,
+        include_details=False,
+        backwards=False,
     ):
         """Read a stable bounded metadata page, rejecting changed generations."""
         return self._transaction(
@@ -123,6 +130,7 @@ class SqliteLibrary:
                 limit=limit,
                 cursor=cursor,
                 include_details=include_details,
+                backwards=backwards,
             ),
             write=False,
         )

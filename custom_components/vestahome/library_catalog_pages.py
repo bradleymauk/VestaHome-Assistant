@@ -25,6 +25,7 @@ class CatalogPage:
     generation: int
     entries: tuple[CatalogSummary, ...]
     next_cursor: library_pages.PageCursor | None
+    previous_cursor: library_pages.PageCursor | None = None
 
 
 def items(
@@ -36,6 +37,7 @@ def items(
     cursor=None,
     users_only=False,
     include_details=False,
+    backwards=False,
 ):
     catalog.guard()
     records, connection = catalog.records, catalog.connection
@@ -45,6 +47,7 @@ def items(
         or type(trashed) is not bool
         or type(users_only) is not bool
         or type(include_details) is not bool
+        or type(backwards) is not bool
         or (include_details and (not users_only or trashed))
     ):
         raise LibraryError("invalid_page")
@@ -64,6 +67,7 @@ def items(
             limit=limit,
             cursor=cursor,
             include_details=include_details,
+            backwards=backwards,
         )
         return CatalogPage(
             page.generation,
@@ -80,6 +84,7 @@ def items(
                 for entry in page.entries
             ),
             replace(page.next_cursor, scope=scope) if page.next_cursor else None,
+            replace(page.previous_cursor, scope=scope) if page.previous_cursor else None,
         )
     scope = ("catalog-items", category_id, trashed)
     collection = connection.execute(
@@ -113,14 +118,21 @@ def items(
         sql += " AND category_id=?"
         parameters.append(category_id)
     if cursor is not None:
-        sql += " AND rank<=? AND (rank<? OR (rank=? AND id>?))"
+        sql += (
+            " AND rank>=? AND (rank>? OR (rank=? AND id<?))"
+            if backwards
+            else " AND rank<=? AND (rank<? OR (rank=? AND id>?))"
+        )
         parameters.extend((cursor.position, cursor.position, cursor.position, cursor.identity))
-    sql += " ORDER BY rank DESC,id LIMIT ?"
+    sql += " ORDER BY rank ASC,id DESC LIMIT ?" if backwards else " ORDER BY rank DESC,id LIMIT ?"
     parameters.append(limit + 1)
     rows = connection.execute(sql, parameters).fetchall()
+    selected = rows[:limit]
+    if backwards:
+        selected.reverse()
     entries = []
     try:
-        for identity, name, revision, category, rank, key, original in rows[:limit]:
+        for identity, name, revision, category, rank, key, original in selected:
             if (
                 normalize_name(name) != name
                 or key != comparison_key(name).encode("utf-8")
@@ -139,12 +151,18 @@ def items(
     except ValueError, TypeError:
         raise LibraryStorageError("invalid_library_store") from None
     continuation = None
-    if len(rows) > limit:
-        last = rows[limit - 1]
+    previous = None
+    if selected and (cursor is not None if backwards else len(rows) > limit):
+        last = selected[-1]
         continuation = library_pages.PageCursor(
             collection, records.generation, scope, last[4], last[0]
         )
-    return CatalogPage(records.generation, tuple(entries), continuation)
+    if selected and (len(rows) > limit if backwards else cursor is not None):
+        first = selected[0]
+        previous = library_pages.PageCursor(
+            collection, records.generation, scope, first[4], first[0]
+        )
+    return CatalogPage(records.generation, tuple(entries), continuation, previous)
 
 
 def categories(catalog, *, limit=32, cursor=None, include_counts=False, users_only=False):

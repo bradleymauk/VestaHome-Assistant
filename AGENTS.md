@@ -18,6 +18,10 @@ explicitly authorized. Preserve user changes.
   For separately authorized live work, use only a key the owner explicitly
   supplies for that task; permission for live testing does not waive this rule.
 - Use apply_patch for edits; LF, UTF-8 without BOM, four-space Python indentation.
+- Preview tooling must use the product's actual UI components. Synthetic seams
+  belong only at transport/data boundaries; do not create parallel Library rows,
+  dialogs, business models or preview-only feature availability. Local review
+  data must remain isolated from HA, physical boards and production data paths.
 - Run the README's offline checks after changes. Do not imply those checks prove
   HA runtime integration, packaging, deployment or device parity.
 - Use exact .python-version and requirements-dev.lock through the documented

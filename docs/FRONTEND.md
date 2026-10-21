@@ -1,5 +1,259 @@
 # HA-003 frontend implementation and validation boundary
 
+## Production UI in local review
+
+### Settings and deferred Templates
+
+The workspace Settings button opens the product Settings surface with Application,
+Boards and Scheduling pages. Application validates Black/White appearance and an
+integer 25–400% local animation speed; 100% retains the existing 9.6-fold timing
+multiplier. Save applies only those presentation scalars, stops old local motion,
+and records them under a versioned browser-profile preference. Invalid input
+leaves current preferences unchanged; cancel/Escape discards unsaved fields.
+Storage denial is explicitly session-only, never a false persisted success.
+Editing the form clears obsolete success/error feedback, and rejected saves
+cannot retain an earlier Saved message. Application failures show a fixed safe
+message, never raw exception text, and do not persist unapplied preferences.
+No board content, credentials, identifiers or endpoint enter that preference.
+Speed affects local preview/virtual Current timing only, never publication
+options, ordering, scheduled messages or physical-board timing. Automatic Live
+board motion respects reduced motion; an explicitly requested Preview remains
+available. WPF and HA do not synchronize these preferences.
+
+Boards lists configured names using text-only DOM content and links to HA's
+existing integration configuration for setup/reconfigure/reauthentication. This
+page does not duplicate or display credentials. It explains HA's existing Enable
+polling system option, listener-owned 30-minute interval, and independent manual
+Refresh/post-publication verification. Playground never polls. A custom interval
+is not added as an integration option: HA's current official guidance says the
+integration chooses that interval, rather than exposing it in an options flow
+([options guidance](https://contributors.home-assistant.io/core/integrations/options-flow/),
+checked 2026-10-20). Any deliberate WPF-style custom-interval exception requires
+an explicit product decision; TODO.md owns that remaining question.
+Scheduling is an explicit later-review notice, not a second quiet-hours editor.
+These limits are visible in the UI; Settings is not full WPF settings parity.
+The same shipped component serves installed HA and local synthetic review.
+The Settings/wording inventory and platform-versus-product-gap distinctions are
+recorded in [the source audit](reviews/2026-10-20-settings-wording-audit.md).
+
+Catalog Templates are owner-deferred: Library does not construct TemplatePanel
+or expose its tab/deleted-template UI. Stored template data, four-store backups,
+authenticated backend operations and compilers remain intact; no migration,
+purge or data loss occurs. Library navigation rejects the deferred tab name.
+
+Desktop review refinements use the product components in both hosts. Graphics
+has no Browse categories disclosure: its category rail, conditional paging and
+add-category button remain directly available. Colors can wrap within a
+minimum-height area without an internal vertical scrollbar; Density includes
+native range margins inside its available width. Color mode groups use WPF's
+18px separation and 20px configuration insets, with 8px swatch gaps and a 20px
+gap before Density. Narrow panes wrap controls instead of scrolling horizontally.
+Category rename replaces the original category button in its existing row with
+the name input and Save alongside it, restoring the button on cancel/completion.
+Single-selected Saved/Deleted board rows lazily expand a centered read-only board
+beneath their metadata/actions. Only that row creates a board; multiple/empty
+selection and inline editing remove it. Returning from multiple selection to one
+revalidates the remaining board before showing it. Graphics retains its separate
+preview; expansion never publishes, saves or restores content.
+Saved/Deleted and History inline boards share a centered 640px width cap and
+the same proportional renderer; narrower viewports shrink them without stretching.
+The captured schedule-board preview uses the same cap in its wider editor.
+Common Cancel/Close, Schedule, Save-board and category-dialog labels are imported
+from the unchanged authenticated WPF source pin. HA window branding remains
+VestaHome Assistant, with WPF's lowercase library/manage suffixes. HA-specific
+storage/permission/delivery help remains local.
+Shared field/action wording additionally pins Category, Name, Recurrence, all six
+alignment names, Edit, Deleted, add category and its create/drop help, duplicate
+category feedback, Overwrite and recoverable-overwrite help, the ready Schedule
+empty state, and logical clipboard validation. Runtime consumers use UI_LABELS,
+including dynamically opened move/category dialogs and inline Save editors.
+This extends the literal allowlist at the existing source revision; generated
+labels are never hand-maintained. Filtered Saved/Deleted empty states remain local
+because WPF's collection-wide messages would imply a different scope. History
+also includes observed boards, so its empty state must not imply publishes only.
+Copy Live needs a later authorized committed-source checkpoint before pinning;
+quiet-hours/recurrence choices in other WPF text files need a reviewed source/hash
+expansion. Do not replace HA receipts, pending/uncertain operations, authentication,
+browser clipboard availability or scheduler-host guidance with Windows-specific
+wording merely to share text.
+The manage host explicitly routes
+Escape from embedded non-modal panels to the existing close owner, after any
+inner editor/confirmation consumes it. Non-interactive managed History hover
+previews cancel without consuming that same Escape, so they do not require an
+extra press to close the window. No action is submitted by cancellation.
+Carousel arrows retain their
+32 by 72 geometry with visible neutral button silhouettes and hover/focus states.
+Cards and both arrows share the gallery's vertical centerline, for a single card
+and a full page, while the reserved gallery/preview geometry remains unchanged.
+Dragging a card to the existing add-category button retains the source row,
+user-only projection and lifecycle state for the same fenced detail/generation
+admission as a context-menu move. Opening or cancelling the name dialog does not
+mutate storage; Apply still uses one atomic new-category/move operation.
+The content column mirrors the actual category-button-to-sidebar inset, including
+native scrollbar space, in addition to each side's grid gap. Only the inner
+category rail scrolls; Flat Saved/Deleted layouts omit that inset. Insets are
+remeasured after category rendering and divider resizing so visible gaps match.
+The category scroller reserves a stable native scrollbar gutter plus 16px of
+inner end spacing, keeping overlay thumbs outside category borders and counts.
+That extra 16px is added outside the preferred category width rather than
+squeezing its labels. The mirrored divider/content inset includes the space.
+Switching tabs resets the hidden category filter to All categories; Saved must
+not silently inherit a Graphics-only category. During navigation the previous
+verified pixels remain visible but disabled while item identities, selection and
+generation targets are invalidated. New thumbnails are prepared off-screen and
+admitted as a complete batch. Failed/stale reads clear old rows instead of
+presenting them as current; no stale-content actions or payload cache is added.
+Layout/tab visibility commits after the replacement read, avoiding empty-list
+flashes and the global disabled-opacity pulse during ordinary navigation.
+The busy presentation snapshots only previously enabled controls, including
+within-page carousel arrows; they remain disabled during verified reads without
+dimming/rebrightening the whole Library. Already unavailable controls stay dim.
+Guide keymap bit cells retain native table-cell layout; an inner flex wrapper
+aligns multiple glyphs while shared 45px rows keep horizontal rules continuous.
+Guide navigation matches WPF's left-aligned rounded category-rail selection,
+36px minimum rows and four-pixel row spacing, not centered underline tabs. Body
+headings align left in the accent color; descriptive text has WPF's 20px inset.
+Library status/recovery information and commands share a two-column footer row.
+Templates retain their list nodes when selection changes and use fixed editor
+tracks so descriptions and preview/status updates do not move neighboring fields.
+
+Delete actions in Graphics, Saved, Deleted, Templates, History, category actions
+and Schedules share the WPF DeleteGeometry outline (Shared.Wpf.Presentation,
+Themes/Theme.Buttons.xaml), rendered as an inline SVG on a red button. Row/bulk
+icons retain contextual accessible names and tooltips; destructive confirmations
+retain both the icon and explicit action wording. Reused Restore/Initialize
+confirmations clear destructive styling/names. Non-primary footer/row commands
+have visible boundaries; History row transfer is a filled primary button. These
+are presentation changes, not changes to confirmation or recovery semantics.
+
+Library category creation and move-to-new-category share the compact 420px
+"Add Library category" surface, matching WPF's title, unlabelled name field
+(with an accessible Category name), and cancel/add category actions. The move
+continues to use its existing atomic operation; opening/cancelling does not
+create an empty category. The Library browser has a rounded inset surface and
+bundled originals carry a lower-left V marker on their thumbnail. User saves
+do not receive the marker.
+
+dialog-chrome.js owns a common upper-right X. Read-only Close controls move
+there; edit/confirmation dialogs retain an explicit Cancel and the X delegates
+to that same owner rather than submitting or bypassing disablement. Native
+Escape, async receipt handling and focus restoration remain owned by each
+existing panel. Nested dialogs use their own controls, not a descendant panel's
+Close. No footer Close button is added by the combined manager.
+
+manage-panel.js hosts the existing HistoryPanel and SchedulePanel as non-modal
+native child dialogs inside one modal "Scheduled / History" window. It adds no
+storage/business model or alternate review UI. Tab changes close the previous
+owner (invalidating its session), and same-tab selection is inert. Explicit
+Refresh still reads current metadata. The window is 980 by 660px, bounded by the
+viewport. History expands the single selected row with its full board preview;
+multiple selection clears/hides the preview and per-row actions without another
+payload read. Only row actions transfer to Playground; the redundant footer
+transfer is hidden. Tab, Escape, nested confirmation and X ownership remain
+explicit. The former top-level Schedules button is removed; the Scheduled tab and
+explicit command-row scheduling action remain available.
+
+The desktop workspace keeps its complete command-row width while both boards
+reserve matching 54px left/right tracks and 16px gaps, centering each rendered
+board within its rounded panel. The right action track remains unchanged.
+An invisible CSS sizing spacer retains the previous six-row footprint so the
+smaller proportional board does not shift the command bar or action rows.
+Refresh and
+Reconnect occupy the upper rail; the Playground Guide icon occupies the lower
+board rail, aligned with the command History/Save/Settings rail. The upper board
+header contains only its target dropdown, not a duplicate Current board heading,
+status label or target-name span. Read health remains separate and accessible.
+There is no workspace Board finish selector; the renderer still honors its
+Black/White appearance attribute independently from HA theme tokens.
+
+Copy Live appears between Clear and Library. It clones the complete accepted
+Live snapshot (including a retained stale observation) into Playground as one
+changed-board undo step, selects the first bit and focuses the editor. It never
+uses the clipboard, publishes or schedules. It is disabled before any accepted
+observation and during a running preview; stop/reset or Escape re-enables it.
+The old Copy Current control and clipboard-export handler are removed.
+
+Save offers the same add category command and Add Library category popup used
+by Library. Cancel/Escape discards only the category-name draft and returns to
+Save; the board capture, save name and prior category remain intact. Explicit
+add commits the category through existing mutation/receipt fences and selects
+it without saving a board or publishing. Cancelling Save afterward does not undo
+an explicitly created category. Errors keep the popup open; unresolved receipts
+still block new mutations. This matches the WPF Save flow.
+
+Local transition playback uses a 9.6-fold presentation multiplier, 25% faster
+than the previous 12-fold rate, for both Preview and virtual Current. A future
+Settings control is local-only and must not be synced. Escape cancels a running
+Preview without editing content, moving selection or adding undo history, even
+with the Preview button focused. An inner dialog/picker retains Escape priority.
+Logical event
+ordering, supplied step settings and physical-board commands/timing are unchanged.
+The synthetic provider now validates and retains the selected transition options
+after a successful publication, just as the installed virtual provider does;
+the shared product Current renderer consumes that hint. It is not a separate
+animation implementation or proof of installed HA/browser behavior.
+
+The approved bounded Templates tab is also the product's template-panel.js and
+template-client.js, served by production template_wire.py/template_store.py in
+the disposable review directory. TEMPLATE_PRESETS.md owns starter provenance,
+parameters, first use and lifecycle/receipt fences. MIXED_LIBRARY_RECOVERY.md
+owns shared Deleted selection, exact Cancel-first review and original-token
+reconciliation across board/template stores. Source/data editors and AI are not
+enabled. Static hosting cannot
+provide these command backends; no parallel Templates interface is permitted.
+
+The owner prohibits parallel demo interfaces. tests_frontend/review.html mounts
+the normal workspace from index.js, including the same LibraryPanel and
+LibraryClient used by the installed product. There is no review-mode UI bypass,
+ReviewLibrary model or alternate Saved/Deleted renderer. The loopback-only
+library-review.js transport talks to tools/frontend_review.py's disposable
+production catalog repository/wire. The packaged catalog is real product data;
+user-created examples and this database are explicitly temporary synthetic data.
+Refresh retains them; stopping the server removes the owned temporary store.
+
+The same production Saved/Deleted row actions, metadata, inline edit, selection,
+hover, confirmation and receipt handling now drive local visual review. Fixes
+belong in product components. Historical scheduling prototype code is under
+tests_frontend/archive for test/design evidence only, not product or preview
+imports. Product scheduling, History and publication/storage owners now back this
+review as well; only its host/provider/clock wake are synthetic. Actual HA auth
+and installed lifecycle are not established by this loopback fixture.
+Static HTML hosting cannot supply the fixture's storage endpoint: it reports
+that limitation and does not call HA or choose another Library UI.
+
+## Desktop help, recovery presentation and scheduling
+
+The Playground guide entry reuses the authenticated WPF shortcut/selection/copy
+text, with Keyboard Map, Selection, Copy/Paste and History tabs. The Keyboard Map
+uses WPF's left sidebar tab rail and three columns: letter/digit ranges and color shortcuts, then two canonical
+punctuation columns. Alias characters are not duplicate map entries; Heart is
+shown only on a supporting target, not merely because it exists in the logical
+vocabulary. Tab arrows/Home/End use a roving focus; Escape/X restores guide-button
+focus. The guide retains 25-state undo/redo and Enter behavior.
+HA-only clipboard limitations and unavailable-action explanations remain explicit.
+Shared control titles also have accessible descriptions, refreshed as controls
+change; the guide exposes a keyboard-reachable inventory of currently disabled
+workspace controls. Browser-native tooltip chrome is not a claimed WPF match.
+
+Templates and History use the shared bounded read-only board-hover owner, including
+keyboard focus and Escape dismissal. Close/scroll/resize/session/generation changes
+fence late results; no hover changes selection, content, Current or publication.
+Deleted Templates now share the same typed row list and action grouping as boards,
+not a separate named block. Existing exact mixed selection and recovery semantics
+are unchanged. History's metadata badge uses the product logical bit renderer.
+
+The workspace schedule command and Schedules management entry mount SchedulePanel,
+not the retired prototype. Date/time and Repeat share one row; target, recurrence,
+editing and confirmation use the authenticated scheduling owner. Unknown mutation
+replies retain the original frozen request for explicit checking and block new
+writes. Closing clears drafts without cancelling a possibly committed operation.
+SCHEDULING.md owns actual execution/quiet-hours/restart semantics and limits.
+Nested scheduling modals temporarily set their owner's native closed-by state
+to None, restoring it after the child closes. This prevents grouped native close
+watchers from dismissing both levels on one Escape; an oncancel handler alone
+does not establish that behavior. The [HTML dialog close-watcher contract](https://html.spec.whatwg.org/multipage/interactive-elements.html#the-dialog-element)
+was reviewed on 2026-10-19. Installed Firefox/Chromium acceptance remains separate.
+
 ## Desktop editing contract
 
 Owner-approved parity follows VestaHome spec/playground-editing.md: 25 changed-board
@@ -34,7 +288,7 @@ browser storage, telemetry, source-text/VBML editors or implicit publishing.
 
 The installed workspace's right action-rail History button opens the permanent
 History modal. It shows at most thirty newest-first source/name/local-date rows,
-with point-read preview only after selection. Explicit use in playground rechecks
+with point-read previews on selection or generation-fenced row hover. Explicit use in playground rechecks
 the displayed store/revision/item and current draft/target session, loads through
 the existing undo stack, closes and restores editor focus. Browsing/preview never
 edits, changes Current or publishes. Shared labels/case use the pinned WPF module.
@@ -49,8 +303,8 @@ history_status produces a separate warning, never an automatic resend.
 
 Data uses the administrator-only vestahome/history command, bounded worker parsing,
 connection leases and administrator/owner post-await checks. Static assets contain
-no messages. The disconnected demo retains its separate memory-only workflow and
-does not call this command; its package now includes the new imported module.
+no messages. Local review mounts this component with disposable production
+History storage; it cannot establish installed HA acceptance.
 
 Offline client/routing tests cover wire validation, stale/disconnected suppression,
 read-only preview and undoable transfer. Actual HA auth/coordinator/browser cases
@@ -136,13 +390,10 @@ both inputs and their steppers. Alignment width includes its divider and
 all three 44-pixel controls. Narrow desktop layouts move Publish below explicitly,
 without horizontal overflow or overlapping the right rail.
 
-Clear changes only the draft as one undoable edit. Installed Library/save now open
-the permanent Library panel. Schedules/history remain visibly disabled with an
-explanation; they are not fake successful actions. Settings links
-to HA's VestaHome integration configuration. The synthetic review reuses those
-same Library/save slots and the right-hand schedules icon for its existing
-memory-only dialogs, not extra heading/Publish-footer buttons. Its Settings link
-is disabled because the disconnected demo has no HA configuration owner.
+Clear changes only the draft as one undoable edit. Installed and review
+Library/save, Schedule/History and Settings use the same production components.
+The local review injects only a transport over disposable production stores;
+it has no memory-only alternate dialogs or disabled Settings substitute.
 Browser geometry checks compare visible summary/control edges, equal tuning
 widths, stepper target dimensions, action bottoms and
 rail rectangles at 1280/1024/800 desktop widths, not just wrapper coordinates.
@@ -246,7 +497,7 @@ new-token replay. Expired/foreign receipts remain explicit unresolved outcomes.
 
 Library offers a user-only Graphics thumbnail carousel, Saved/Deleted lists,
 a category rail/filter with lifecycle counts and one detailed rendered Preview. Item/category pages are 32
-summaries; First/Next controls visit larger collections without list-all or append
+summaries; First/Next controls (plus Previous in Saved/Deleted) visit larger collections without list-all or append
 caches. Graphics displays a four-item window within that page, with explicit
 Previous/Next thumbnails controls and a page-relative position label. It is
 another view of the same user identities, not a shipped bundled catalog.
@@ -404,6 +655,100 @@ Green, actual clipboard/screen-reader or filesystem-power-loss evidence.
 
 ### WPF desktop Library interaction alignment
 
+The current shared library-layout.js shell uses a stable viewport-bounded main
+dialog (960 x 800 maximum), not content-dependent height. Its Graphics preview
+always renders a full 132-cell board, including Blank when nothing is selected;
+transfer remains disabled. Preview labels use the pinned WPF lowercase wording.
+The category divider starts at 170px and accepts pointer dragging, Home/End and
+10px arrows (Shift: 20px), bounded to 130–360px and available content width.
+Pointer capture is released on cancellation/close. A visible 14px grip remains
+available in narrow desktop preview panes; it is not removed below 700px.
+Width is remembered under the browser-local key
+`vestahome.library.category-width.v1` as one integer scalar. Only completed pointer
+drags and width-changing keyboard commands write it. Pointer cancellation, capture
+loss and closing mid-drag restore the prior preference without saving the draft.
+Missing/malformed/out-of-range values fall back to 170px. Blocked storage never
+blocks Library use; the current component retains session sizing. The preference
+is per origin/browser profile (not per HA user or synchronized), contains no board
+data, and changes no HA configuration/database. Resize observation clamps the
+rendered width to available space without overwriting the saved width; growing
+the pane restores it. Observation stops on close/non-Graphics navigation and
+resumes when Graphics reopens. The Graphics gallery
+reserves a viewport-bounded gallery slot (60–190px). Its empty-category message overlays that slot rather
+than occupying another flow row, so the preview board does not move when category
+contents change. Previous/Next flank that same gallery track with 32 x 72px
+buttons, matching WPF's placement and size; thumbnail padding reserves their
+space. The position status remains available to assistive technology without a
+separate visible navigation row. Metadata First/Next controls are separate from
+carousel windows and appear only when the admitted page has a continuation or
+was reached through a cursor. First is disabled on the first page, Next on the
+last; both are disabled while busy or an outcome is unresolved. Empty/failed
+refresh clears their old cursors. Color controls retain their own fixed track; the
+preview board fits the remaining content track without scrolling out of view.
+Empty status paragraphs do not reserve dialog spacing. Saved/Deleted list flow
+is unaffected.
+
+Saved and Deleted additionally expose Previous items between First and Next.
+It uses the current page's previous anchor and the same bounded reverse read,
+retaining category, lifecycle and Saved user-only projection. Previous and Next
+require the admitted generation; changed scope/view/session or failed reads do
+not leave old row targets available. Selection and range anchors clear before
+every page request, including failures; there is no hidden off-page batch
+selection. Paging is blocked while busy, unresolved, dragging or a nested modal
+is open. A still-usable paging button retains focus; at an edge focus returns to
+the new first row or empty list, without selecting it. Previous is disabled on
+the first page with explanatory help and is hidden in Graphics, whose carousel
+already provides backward navigation. No new read operation or schema is added.
+
+Carousel Previous/Next now cross metadata-page boundaries automatically: forward
+opens the next page's first four-thumbnail window; backward opens the preceding
+page's last window. Previous/Next disable only at collection edges or while
+unavailable, not solely at page edges. Left/Right on the first/last item of a page
+crosses and selects the pointed boundary item after successful admission. Home/End
+selects the first/last Graphics item in the current category across the collection.
+It uses at most one first/tail metadata query, never walks intervening pages; when
+the endpoint is already on the current page, it reuses that page. The selected
+endpoint still receives pointed read/generation validation. End opens the tail's
+last thumbnail window, Home the first window. Failure/late replies cannot select
+an endpoint. Saved/Deleted plain Home/End now uses the same bounded first/tail
+query pattern with its own lifecycle/projection and pointed-selection checks.
+Modified-key ranges/focus remain page-bounded. Separate metadata First/Next controls remain an
+explicit paging alternative. Navigation retains no page stack or whole-collection
+cache: a bounded reverse keyset query supplies the previous page anchor. Both
+directions reject changed generation/scope/session before accepting a window;
+late boundary selection also checks the exact admitted page object. No board is
+published, and payload reads remain at most four per thumbnail window plus a
+pointed keyboard selection read. Native browser focus acceptance remains pending.
+
+Add category is a compact 420px, content-height modal with name focus, Enter,
+Cancel and validation/error retention. Cancel/close clears the transient name;
+successful permanent creation selects the exact returned category and preserves
+existing receipts/reconciliation. Unknown outcomes do not allocate a new action.
+Category names align left and separate counts align right with tabular digits;
+long names wrap without displacing counts. Supplementary move/order controls
+are now item/category context-menu actions, not a More actions disclosure.
+Right-click or Shift+F10/ContextMenu opens them; arrows/Home/End navigate,
+Escape/outside click dismiss, and dismissal returns focus to the originating row.
+The permanent adapter retains its exact identity/revision/generation/session
+checks and existing receipted mutation path. Demo commands also fence closed,
+disconnected, changed-generation and obsolete-row targets. Protected Saved cannot
+be reordered. Dropping an item on add category opens the existing explicit
+new-category move confirmation; it does not create anything on hover or drop alone.
+No separate Move to new category button/drop zone is created in either adapter.
+
+Saved/Deleted now use the full-width flat shell without a category sidebar or
+divider. Permanent category filtering/paging remains available under Browse
+categories in the content area; it returns to the Graphics rail on tab change.
+That optional navigation is an explicit HA addition, not exact WPF parity.
+Local review now uses these product rows directly; there is no simpler memory
+adapter. The Saved name/date selection button uses stacked text, and the
+Playground transfer has the primary action style. Color controls are owned by
+the Graphics content pane, not a root sibling consuming Saved/Deleted list space.
+
+The full non-AI source/screenshot comparison, implementation scope and remaining
+differences are recorded in reviews/2026-10-18-library-tab-parity.md. A local
+in-app-browser demo check is not the deferred isolated HA/browser acceptance.
+
 Use the current WPF UX as the close layout/gesture/wording reference, not merely
 functional inspiration. Retain HA-native configuration and browser-required
 differences explicitly rather than silently inventing a different workflow.
@@ -483,7 +828,7 @@ Playground/local persistence from physical observation, delivery and readback.
 Existing color, alignment, clipboard, undo and simulated transition-preview
 controls remain available. Current now visually interpolates accepted virtual
 publications using the same logical timeline and cancellable player as Preview.
-Stored Current and Copy Current always use the complete accepted snapshot, never
+Stored Current and Copy Live always use the complete accepted snapshot, never
 an intermediate frame or unsent draft. One separate visual owner/timer keeps
 status updates and editing from restarting the plan; a newer target begins at
 the last rendered frame. Initial load/reconnect, target/finish replacement and
@@ -498,11 +843,18 @@ paired with accepted Current, not emitted for a pending/failed commit, not store
 or synced, and cleared by startup/explicit Refresh. Missing hints use Classic.
 Existing API options beyond the UI simulation budget still show the entire
 accepted target without playback; they are not clipped or rejected as board data.
-Timing remains simulated, not firmware/motor evidence. Scheduling and
-History remain deferred. The static hosted demo is still memory-only: none of
-these changes installs a private store/integration on the owner's Green.
+Timing remains simulated, not firmware/motor evidence. Product scheduling and
+History use their server owners; see SCHEDULING.md and HISTORY_DESIGN.md. The old
+static Green preview is not updated by local code work and cannot provide these
+stores. None of these changes installs an integration on the owner's Green.
 
-## Synthetic Library and scheduling review
+## Historical frontend prototype notes (superseded)
+
+The following initial prototype notes are retained as historical context, not
+current behavior, status or deployment permission. The actual product components
+and storage described above supersede the parallel demo, its 50-state undo,
+earlier Enter/paste rules and unavailable scheduling. Playground editing follows
+the imported shared contract and 25-state history. TODO.md owns remaining work.
 
 The synthetic review alone imports schedule-review.js for a temporary scheduling
 UX: Now/Schedule, captured board/transition preview, explicit target, future local
@@ -556,18 +908,15 @@ it is not implicitly copied from private observed content.
   Page reload/navigation may discard drafts; durable/multi-target draft storage
   is not introduced by this slice.
 
-The Preview copy shortcut exports the selected rectangle; Copy Current exports an immutable snapshot of the
-last observed content, including retained stale content, never a send result.
-Current copy is disabled when no observation exists. Plain text preserves all
-six 22-character rows; non-text/color tiles become spaces and cannot round-trip
-as graphics. Explicit button clicks attempt clipboard write only in a supported
-secure context. Denied/unavailable access (including ordinary HTTP) opens a native
-modal with selected read-only text for Ctrl+C/Command+C, not a false success.
-Close/Escape clears the temporary text and restores the initiating control's
-focus when possible; detach clears it and fences late clipboard replies. No
-clipboard read, network action, source logging, selection/cut mode or automatic
-copy occurs. Full-width rows followed by newlines paste without skipping a row;
-overflow/unsupported input still rejects atomically. Mobile control is deferred.
+The Playground copy shortcut exports the selected rectangle. Copy Live is a
+direct accepted-board-to-draft transfer, not a clipboard action. Selection/block
+placement and atomic overflow rejection remain unchanged. A native copy event
+without a writable data channel opens a selected read-only logical-data fallback
+for Ctrl+C/Command+C, not false success. X/Escape clears temporary text and
+restores editor focus; detach clears it. No programmatic clipboard read, network
+action, source logging or automatic copy occurs. Full-width rows followed by
+newlines paste without skipping a row; overflow/unsupported input rejects
+atomically. Mobile control remains deferred.
 
 Browser API reference: https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText
 
@@ -577,8 +926,8 @@ logical name fills the entire selected rectangle without collapsing it, in one
 undo step; a no-op fill adds no history. Multiple bits export a canonical logical
 JSON rectangle, preserving colors and blanks. Ctrl+V also retains external text
 paste support, without programmatic clipboard reads or cut.
-Copy Current retains its HTTP fallback; Preview uses the
-same fallback if a native copy event lacks a writable data channel. Closing that
+Playground selection copy uses a fallback if a native copy event lacks a writable
+data channel. Closing that
 fallback returns focus to the board. Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z retain history
 without visible Undo/Redo buttons.
 
@@ -726,7 +1075,7 @@ still come only from the authenticated importer, not a manually edited module.
 | --- | --- | --- |
 | Open Library | Library command selects Graphics | Opens Graphics and starts a new session; Saved is explicit navigation. |
 | Gallery keyboard | Unmodified Delete while gallery owns focus; Ctrl+Z on Graphics outside text entry | Same scope, with composition/modal/pending-operation guards; Meta is a browser-platform alternative, not a Windows shortcut. |
-| Saved/Deleted keyboard | Native extended-list navigation and selection | Page-bounded arrows/Home/End/PageUp/PageDown, timed name type-ahead, Shift ranges, Ctrl focus-only navigation and Ctrl+Space toggles. Existing pointed reads/fences precede selection; full native/screen-reader proof remains pending. |
+| Saved/Deleted keyboard | Native extended-list navigation and selection | Plain Up/Down/PageUp/PageDown crosses one adjacent metadata page; plain Home/End reaches collection endpoints. Modified-key ranges/focus and timed name type-ahead remain page-bounded. Ctrl+Space toggles the caret. Pointed reads/fences precede selection; full native/screen-reader proof remains pending. |
 | Save | Name initially focused; enabled Save is default; overwrite focuses Cancel | Enter in the name field uses the existing validated save path; category pickers/buttons keep native Enter. Overwrite has no new default shortcut. Save action uses shared wording/case. |
 | Gallery organization | Right-click selects its target; category Edit is inline; drag reorder/move/new category | Captured identity/revision/generation admission remains required; browser paging and explicit ordering alternatives remain. |
 | Deleted | Name/type rows; permanent-delete icon before lowercase restore; extended selection and reviewed bulk actions | Same row action order/type details from bounded metadata; pointed unselected-row targeting, distinct recovery warnings and exact named Cancel-first reviews. Current-page batch selection only; native layout/focus evidence pending. |
@@ -740,6 +1089,43 @@ No change here implements Templates, AI, scheduling execution, History, mobile o
 whole-collection selection. TODO.md owns remaining parity priorities and evidence.
 
 ## Verification and remaining gates
+
+### Desktop Library presentation and Saved dates
+
+Only the main Library dialog is user-resizable, within the viewport and a
+600px desktop minimum where space permits. Its chosen size remains stable across
+Graphics/Saved/Deleted and empty/populated categories; compact secondary dialogs
+do not inherit resizing. Thumbnail boards fill their tracks independently of name
+length. Graphics retains Delete/use in playground in its footer, plus the browser
+Close action; name/category editing belongs to Saved and organization remains
+available through the existing menus/drag controls.
+
+The metadata paging strip always reserves at least 44px, including while old
+cursors are invalidated for a read. Single-page/loading controls use visibility
+rather than removing the strip; they cannot acquire keyboard focus while hidden.
+Category pickers hide their paging controls when their complete category result
+fits one page, without removing access to larger/later category pages. Recovery
+chrome is absent when healthy, but errors and unresolved receipts reveal the
+existing Retry/original-outcome actions. No recovery admission rule changes.
+
+Saved/Deleted show a compact selected count. Their list's accessible description
+retains the full keyboard/range/page-boundary guidance without announcing the
+entire paragraph on every selection change. Edit icons use a filled secondary
+surface and Delete/permanent-delete icons a filled destructive surface.
+
+Owner-approved Saved `edit` commands now refresh the displayed UTC capture field
+on an explicit successful Save, including unchanged names/categories when time
+has advanced, matching WPF's Saved editor. Identity, payload and order remain
+unchanged. Existing records are not rewritten on startup/read. The timestamp and
+metadata commit in one revision/receipt transaction; replay returns the original
+outcome without sampling the clock again. Invalid clocks and failed transactions
+retain the previous record. Standalone organization `rename`/`move` operations
+retain the imported lifecycle contract's original capture time; these are distinct
+from the Saved editor's combined `edit` command. No schema or migration is added.
+
+Rendered synthetic checks do not establish installed HA/auth, Firefox/IME,
+screen-reader certification or native HTML drag parity. TODO.md owns current
+evidence and remaining decisions.
 
 Run both local gates from the repository root:
 
@@ -815,9 +1201,20 @@ prove the custom element executes successfully.
 
 ## Permanent Saved selection and bulk deletion
 
-Saved/Deleted name buttons admit current-page ArrowUp/ArrowDown, Home/End and
-PageUp/PageDown. Page jumps use the rendered viewport/current row height with
-bounded fallback/clamping, never another metadata page. Short typed prefixes use
+Saved/Deleted name buttons admit ArrowUp/ArrowDown, Home/End and PageUp/PageDown.
+Plain Up/Down crosses an available page edge. Plain PageUp/PageDown carries the
+viewport-sized distance into one adjacent metadata page when needed; the new
+index is clamped to that page, so even a large viewport never walks multiple
+metadata pages in one key action. Page jumps use rendered viewport/current row
+height with bounded fallback. Plain Home/End selects the first/last item of the
+current category and view across the collection via one bounded first/tail query,
+or reuses current metadata when the endpoint is already on the page. Saved keeps
+its user-only projection; Deleted keeps its deleted lifecycle scope. Modified
+keys remain current-page operations. Crossing clears old selection/anchors before reading and selects only
+the pointed new-page item after read/generation validation. Page/session/scope
+identity must still match after the page operation finishes; stale or failed
+handoffs cannot select or advance row focus. No queued held keys or hidden
+cross-page bulk targets are introduced. Short typed prefixes use
 the shared ordinal name comparator, expire after one second, cap at 80 UTF-16
 units and wrap at most once through the current page. Repeated letters cycle
 matches; uppercase Shift typing selects one match rather than creating a range.
@@ -830,8 +1227,8 @@ without a point read, preview change or selection change. Ctrl+Space toggles the
 focused row; Ctrl+Shift range keys union their range with the existing selection.
 Plain Space selects one row and prevents a second native-button activation.
 Enter and Tab retain native button behavior. Meta is the existing browser-platform
-control alternative; Alt and simultaneous Ctrl+Meta are not captured. No key
-crosses a metadata page or fetches the next page. A focused item surface after
+control alternative; Alt and simultaneous Ctrl+Meta are not captured. Modified
+keys never cross a metadata page or fetch the next page. A focused item surface after
 deletion can resume with arrows/Home/End; off-page or detached rows cannot.
 
 Navigation invokes the existing pointed Saved/Deleted selection readers, including
@@ -943,7 +1340,13 @@ selection; there is no hidden cross-page selection. More than one selection hide
 single-item Restore/Purge/Load and shows WPF's shared `restore all selected` label.
 The catalog-only `restore all bundled` action takes a separate fixed-original
 metadata snapshot across all categories, not just the visible filter/page. It does
-not traverse or load the user's whole Deleted collection. An empty snapshot makes
+not appear unless that snapshot contains a recoverable bundled original at the
+current item-page generation. User deletions alone never expose it. Refreshing
+invalidates the previous snapshot before reads; failed, stale or detached reads
+cannot retain its availability. Legacy user-only stores do not issue this query.
+Opening the action obtains a fresh exact snapshot for confirmation; availability
+is not mutation authority. It does not traverse or load the user's whole Deleted
+collection. An empty snapshot makes
 no mutation. Single-item restoration remains available through its existing path.
 
 Both restoration actions open an exact named-item list with Cancel focused. Original
@@ -1020,6 +1423,25 @@ Private page cursors retain their server ordering semantics: category positions
 start at zero, while item ranks start at one. Both still require canonical bounded
 decimal strings and matching collection/generation/scope. The same validation
 applies to legacy and catalog pages, including context-menu generation probes.
+
+## History management acceptance (HA-003)
+
+The authenticated History dialog now has metadata-only initial-bit rows with
+sibling Delete/use in playground actions, extended Ctrl/Shift selection, a count,
+Cancel-first single/bulk deletion confirmation and post-deletion adjacent focus.
+Only one selected entry may transfer to the draft. Schema-one stores offer a
+separate explicit upgrade; startup never upgrades them. Uncertain deletion keeps
+the frozen original request across modal close/reconnect and offers Check original
+deletion, not automatic retry or a new token. HISTORY_DESIGN.md owns the storage
+and receipt bounds. This surface is not mounted by the disconnected static demo.
+
+Offline tests cover routing, exact-set freezing, response validation, selection,
+confirmation and focus targets. The authored isolated HA/browser scenario covers
+Shift selection, hidden row actions, Cancel focus, confirmed exact bulk deletion,
+surviving-row focus, reopen and unchanged Current/draft. It remains unexecuted on
+this Windows host with CI deferred. Native rendering, spoken output and actual
+installed database acceptance are still required; do not call routing doubles
+browser proof or deploy an old prepared package as if it included this change.
 
 ## Remaining native input and spoken-output checks (HA-003)
 

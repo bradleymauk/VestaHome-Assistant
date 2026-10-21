@@ -237,7 +237,7 @@ class HistoryTests(unittest.TestCase):
             {"target_name": "\ud800"},
             {"target_name": "private\nvalue"},
             {"published_utc": "2026-10-18T10:00:00"},
-            {"source": "observed"},
+            {"source": "preview"},
         ):
             with self.subTest(changes=changes):
                 with self.assertRaisesRegex(HistoryError, "invalid_history_record"):

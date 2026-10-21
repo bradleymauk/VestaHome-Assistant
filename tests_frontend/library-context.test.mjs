@@ -8,10 +8,10 @@ import {ColorPatternState,createColorPattern,PATTERN_COLORS} from '../custom_com
 // Deliberately small DOM double: tests assert ownership/routing, not rendering
 // or native browser focus. Installed-interface cases remain a separate gate.
 function node(tag='div') {
-  const value={tag,children:[],dataset:{},style:{},attributes:{},listeners:new Map(),isConnected:true,disabled:false,open:false,value:'',focused:0,
-    setAttribute(key,value){this.attributes[key]=value;},hasAttribute(key){return key==='data-item'?this.dataset.item!==undefined:this.attributes[key]!==undefined;},
+  const value={tag,children:[],dataset:{},style:{},attributes:{},classList:{add(){},remove(){}},listeners:new Map(),isConnected:true,disabled:false,open:false,value:'',focused:0,
+    setAttribute(key,value){this.attributes[key]=value;},removeAttribute(key){delete this.attributes[key];},getAttribute(key){return this.attributes[key]??null;},hasAttribute(key){return key==='data-item'?this.dataset.item!==undefined:this.attributes[key]!==undefined;},
     append(...children){for(const child of children){child.parentElement=this;this.children.push(child);}},replaceChildren(...children){this.children=[];this.append(...children);},
-    querySelectorAll(selector){const all=this.children.flatMap(child=>[child,...child.querySelectorAll('*')]);return selector==='button'?all.filter(child=>child.tag==='button'):selector==='[data-category-id]'?all.filter(child=>child.dataset.categoryId!==undefined):all;},querySelector(selector){return this.querySelectorAll(selector)[0];},
+    querySelectorAll(selector){const all=this.children.flatMap(child=>[child,...child.querySelectorAll('*')]);return selector.startsWith('[data-delete],')?all.filter(child=>child.dataset.contextAction==='delete'):selector==='button'?all.filter(child=>child.tag==='button'):selector==='[data-category-id]'?all.filter(child=>child.dataset.categoryId!==undefined):all;},querySelector(selector){return this.querySelectorAll(selector)[0];},
     insertBefore(child,before){if(child.parentElement)child.parentElement.children=child.parentElement.children.filter(value=>value!==child);const index=before?this.children.indexOf(before):this.children.length;this.children.splice(index,0,child);child.parentElement=this;},
     addEventListener(key,listener){this.listeners.set(key,listener);},removeEventListener(key,listener){if(this.listeners.get(key)===listener)this.listeners.delete(key);},
     focus(){this.focused++;if(this.shadow)this.shadow.activeElement=this;},select(){this.selectedText=true;},remove(){this.isConnected=false;if(this.parentElement)this.parentElement.children=this.parentElement.children.filter(child=>child!==this);},
@@ -162,7 +162,7 @@ test('Category menu generation probe accepts an actual zero-position cursor thro
     }});client.catalog=catalog;
     value.client.page=(...args)=>client.page(...args);
     await value.openLibraryContext(row);
-    assert.equal(value.contextMenu.open,true);assert.deepEqual(value.contextChoices.children.map(button=>button.textContent),['Edit','Delete']);assert.equal(calls.length,1);assert.deepEqual(value.events,[]);
+    assert.equal(value.contextMenu.open,true);assert.deepEqual(value.contextChoices.children.map(button=>button.textContent),['Edit','Delete','Category up','Category down']);assert.equal(calls.length,1);assert.deepEqual(value.events,[]);
   }
 }));
 
@@ -170,6 +170,20 @@ test('Context dismissal clears private targets/listeners and restores only a sti
   const {value,row,viewport}=fixture();await value.openLibraryContext(row);assert.equal(viewport.listeners.has('resize'),true);value.closeLibraryContext();
   assert.equal(value.contextTarget,null);assert.equal(value.contextChoices.children.length,0);assert.equal(viewport.listeners.has('resize'),false);assert.equal(row.focused,1);
   await value.openLibraryContext(row);row.isConnected=false;value.closeLibraryContext();assert.equal(row.focused,1);
+}));
+
+test('Context category ordering uses the captured identity rather than the selected category',()=>withDocument(async()=>{
+  const {value,row,category}=fixture('category');
+  value.client.page=async()=>({generation:'9',entries:[{id:'other',revision:'1'},category,{id:'saved',revision:'1'}],next_cursor:null});
+  await value.openLibraryContext(row);await value.chooseLibraryContext('order-up');
+  assert.deepEqual(value.events,[{command:'reorder_categories',args:{identities:['category','other','saved'],generation:'9'}}]);assert.equal(value.railFocus,'category');
+}));
+
+test('Context organization refuses an obsolete session before ordering or opening a move dialog',()=>withDocument(async()=>{
+  for(const action of ['order-up','move-new']){
+    const {value,row}=fixture();await value.openLibraryContext(row);value.librarySession++;
+    await assert.rejects(value.chooseLibraryContext(action),{code:'library_session_changed'});assert.deepEqual(value.events,['preview']);
+  }
 }));
 
 test('Changed identity, revision, lifecycle, type, category, generation or session never admits a menu action',()=>withDocument(async()=>{
@@ -191,14 +205,15 @@ test('Saved and unresolved menus do no reads; failed opening clears an old selec
 test('Category Edit stays inline, captures its identity/revision, and saves without changing the filter',()=>withDocument(async()=>{
   const {value,row,category}=fixture('category'),parent=node();parent.append(row);await value.openLibraryContext(row);assert.equal(value.selected.id,'old');
   await value.chooseLibraryContext('edit');const editing=value.inlineCategory;assert.equal(editing.input.value,category.name);assert.equal(editing.input.attributes['aria-label'],'Category name');assert.equal(editing.save.textContent,'save');assert.equal(row.draggable,false);assert.equal(value.focusAfterElement,editing.input);
-  editing.input.value=' Renamed ';await value.saveInlineCategory();assert.deepEqual(value.events,[{command:'rename_category',args:{identity:'category',revision:'2',name:'Renamed'}}]);assert.equal(value.inlineCategory,null);assert.equal(value.railFocus,'category');
+  assert.equal(row.hidden,true);assert.equal(editing.element.parentElement,parent);assert.deepEqual(editing.element.children,[editing.input,editing.save]);
+  editing.input.value=' Renamed ';await value.saveInlineCategory();assert.deepEqual(value.events,[{command:'rename_category',args:{identity:'category',revision:'2',name:'Renamed'}}]);assert.equal(value.inlineCategory,null);assert.equal(value.railFocus,'category');assert.equal(row.hidden,false);
 }));
 
 test('Inline invalid/duplicate names keep the editor; Escape changes nothing and cannot cancel an admitted save',()=>withDocument(async()=>{
   const {value,row}=fixture('category'),parent=node();parent.append(row);await value.openLibraryContext(row);await value.chooseLibraryContext('edit');let editing=value.inlineCategory;
   editing.input.value=' ';await assert.rejects(value.saveInlineCategory(),{code:'invalid_library_name'});assert.equal(value.inlineCategory,editing);assert.deepEqual(value.events,[]);
   editing.input.value='Duplicate';value.mutation=async()=>{throw {code:'duplicate_category'};};await assert.rejects(value.saveInlineCategory(),{code:'duplicate_category'});assert.equal(value.inlineCategory,editing);
-  const event={key:'Escape',preventDefault(){},stopPropagation(){}};value.working=true;editing.input.onkeydown(event);assert.equal(value.inlineCategory,editing);value.working=false;editing.input.onkeydown(event);assert.equal(value.inlineCategory,null);assert.equal(row.focused,1);
+  const event={key:'Escape',preventDefault(){},stopPropagation(){}};value.working=true;editing.input.onkeydown(event);assert.equal(value.inlineCategory,editing);assert.equal(row.hidden,true);value.working=false;editing.input.onkeydown(event);assert.equal(value.inlineCategory,null);assert.equal(row.hidden,false);assert.equal(row.focused,1);
 }));
 
 test('Category Delete targets the menu category, not a previously selected filter, and stale review is rejected',()=>withDocument(async()=>{

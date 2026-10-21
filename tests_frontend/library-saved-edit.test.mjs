@@ -7,7 +7,7 @@ function node() {
   return {children:[],dataset:{},isConnected:true,disabled:false,open:true,focused:0,
     append(child){this.children.push(child);child.parentElement=this;},
     insertBefore(child){this.append(child);},replaceChildren(...children){this.children=children;},
-    remove(){this.removed=true;},focus(){this.focused++;},setAttribute(){},
+    remove(){this.removed=true;},focus(){this.focused++;},setAttribute(){},removeAttribute(){},
     contains(child){return this===child||this.children.includes(child);}};
 }
 function fixture() {

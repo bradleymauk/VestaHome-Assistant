@@ -111,7 +111,8 @@ async def test_ha_theme_selection_and_reset_preserve_draft_focus_and_finish(
         "element => getComputedStyle(element).backgroundColor"
     )
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
-        await workspace.locator("[data-finish]").select_option(index=1)
+        # Finish remains a renderer concern, not a workspace control.
+        await workspace.evaluate("element=>element.setAttribute('finish','White')")
         await workspace.locator("[data-input]").focus()
         await page.keyboard.type("draft")
         draft = await cells.all_text_contents()

@@ -49,6 +49,19 @@ def main():
         return connection
 
     history._connect = connect
+    if phase in ("delete-before", "delete-after", "upgrade-before", "upgrade-after"):
+        setattr(history, "_before_commit" if phase.endswith("before") else "_after_commit", crash)
+        state, summaries = history.list_metadata()
+        if phase.startswith("delete"):
+            history.delete(
+                state.store_id,
+                state.revision,
+                "00000000-0000-0000-0000-000000000998",
+                (summaries[0].identity,),
+            )
+        else:
+            history.upgrade(state.store_id, state.revision)
+        raise AssertionError("Crash phase not reached")
     original_publish = library_playground.publish
 
     def publish(records, *args):

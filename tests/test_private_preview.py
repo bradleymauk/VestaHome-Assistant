@@ -29,17 +29,40 @@ def synthetic_sources():
 
 
 class PrivatePreviewTests(unittest.TestCase):
-    def test_real_demo_stays_relative_labeled_and_without_api_connections(self):
+    def test_content_maintenance_and_all_four_store_owners_are_package_owned(self):
+        names = (
+            "content_admin.py",
+            "content_backup.py",
+            "library_installation.py",
+            "history_installation.py",
+            "template_store.py",
+            "schedule_store.py",
+        )
+        sources = synthetic_sources() | {
+            "custom_components/vestahome/" + name: b"# Synthetic maintenance source.\n"
+            for name in names
+        }
+        with zipfile.ZipFile(io.BytesIO(builder.package_bytes(sources, "a" * 40, {}))) as archive:
+            evidence = json.loads(archive.read("PRIVATE_PREVIEW.json"))
+            for name in names:
+                path = "custom_components/vestahome/" + name
+                self.assertEqual(archive.read(path), sources[path])
+                self.assertEqual(evidence["files"][path], hashlib.sha256(sources[path]).hexdigest())
+
+    def test_review_uses_product_ui_and_admits_only_a_loopback_synthetic_library(self):
         template = (builder.ROOT / "tests_frontend/review.html").read_text(encoding="utf-8")
         for required in (
-            "DEMO ONLY",
-            "connect-src 'none'",
+            "SYNTHETIC DATA ONLY",
+            "connect-src 'self'",
             "import './index.js'",
             "simulated sends · nothing delivered",
             "event.preventDefault()",
         ):
             self.assertIn(required, template)
         self.assertNotIn("import '/index.js'", template)
+        self.assertNotIn("ReviewSchedulePanel", template)
+        self.assertNotIn("mountReviewLibrary", template)
+        self.assertNotIn("libraryMode", template)
 
     def test_deterministic_identity_hashes_and_only_explicit_package_content(self):
         sources = synthetic_sources()
@@ -51,6 +74,8 @@ class PrivatePreviewTests(unittest.TestCase):
             manifest = json.loads(archive.read("PRIVATE_PREVIEW.json"))
             self.assertEqual(manifest["sourceCommit"], "a" * 40)
             self.assertFalse(manifest["demoUsesRealHA"])
+            self.assertTrue(manifest["reviewUsesProductUI"])
+            self.assertFalse(manifest["staticLibraryBackend"])
             self.assertEqual(
                 set(manifest["files"]), set(archive.namelist()) - {"PRIVATE_PREVIEW.json"}
             )
@@ -81,7 +106,7 @@ class PrivatePreviewTests(unittest.TestCase):
         )
         product = b"import { Draft } from './editor.js';\nimport './styles.js';\nimport './shared-labels.js';\n"
         sources["custom_components/vestahome/frontend/index.js"] = product
-        sources["custom_components/vestahome/frontend/schedule-review.js"] = (
+        sources["custom_components/vestahome/frontend/library-review.js"] = (
             b'import "./editor.js";\n'
         )
         revision = "b" * 40
@@ -91,7 +116,7 @@ class PrivatePreviewTests(unittest.TestCase):
                 ("./index.js?v=" + revision).encode(),
                 archive.read("www/vestahome-preview/index.html"),
             )
-            for name in ("index.js", "schedule-review.js"):
+            for name in ("index.js", "library-review.js"):
                 self.assertIn(
                     ("./editor.js?v=" + revision).encode(),
                     archive.read("www/vestahome-preview/" + name),

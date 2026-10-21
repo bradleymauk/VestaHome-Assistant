@@ -29,7 +29,7 @@ export class LibraryClient {
   constructor(values) {this.values=values;this.hass=null;this.generation=0;this.busy=false;this.pending=null;this.catalog=false;}
   connect(hass) {if(this.hass?.connection!==hass?.connection){this.generation++;this.catalog=false;}this.hass=hass;}
   disconnect() {this.generation++;this.hass=null;this.catalog=false;}
-  get unresolved() {return this.pending!==null&&this.pending.phase!=='committed';}
+  get unresolved() {return this.pending!==null&&this.pending.phase!=='committed'||this.externalPending?.()===true;}
   async transport(action,payload) {
     if(!this.hass?.callWS||this.hass.connection?.connected===false||this.busy)throw libraryError(this.busy?'library_busy':'library_unavailable');
     const generation=this.generation,hass=this.hass;this.busy=true;
@@ -46,6 +46,7 @@ export class LibraryClient {
   status(retry=false) {return this.transport(retry?'retry':'status');}
   async page(op,options={}) {
     if(!['page_items','page_categories'].includes(op))throw libraryError('invalid_library_request');
+    if(options.backwards!==undefined&&(op!=='page_items'||typeof options.backwards!=='boolean'))throw libraryError('invalid_library_request');
     if(options.users_only!==undefined&&(!this.catalog||typeof options.users_only!=='boolean'))throw libraryError('invalid_library_request');
     const usersOnly=options.users_only===true;
     if(options.include_details!==undefined&&(typeof options.include_details!=='boolean'||op!=='page_items'||options.include_details&&(options.trashed===true||this.catalog&&!usersOnly)))throw libraryError('invalid_library_request');
@@ -56,7 +57,7 @@ export class LibraryClient {
     if(op==='page_items'&&usersOnly)page.entries.forEach(entry=>require(entry.is_original===false));
     if(options.include_details)page.entries.forEach(entry=>require(capturedTime(entry.captured_utc)&&name(entry.category_name)&&!Object.hasOwn(entry,'message')));
     if(op==='page_categories'&&options.include_counts){require(object(page.counts)&&['active','deleted','saved_active','saved_deleted'].every(key=>count(page.counts[key])));page.entries.forEach(entry=>require(count(entry.active_count)&&count(entry.deleted_count)));}
-    if(page.next_cursor!==null){const cursor=page.next_cursor;const scope=(this.catalog?(usersOnly?'catalog-user-':'catalog-'):'')+(op==='page_items'?'items':'categories');require(object(cursor)&&id(cursor.collection_id)&&count(cursor.generation)&&cursor.generation===page.generation&&count(cursor.position,op==='page_items')&&id(cursor.identity)&&Array.isArray(cursor.scope)&&cursor.scope.length===3&&cursor.scope[0]===scope&&cursor.scope[1]===(op==='page_items'?(options.category_id??null):null)&&cursor.scope[2]===(op==='page_items'?(options.trashed??false):false));}
+    for(const cursor of [page.next_cursor,page.previous_cursor??null])if(cursor!==null){const scope=(this.catalog?(usersOnly?'catalog-user-':'catalog-'):'')+(op==='page_items'?'items':'categories');require(object(cursor)&&id(cursor.collection_id)&&count(cursor.generation)&&cursor.generation===page.generation&&count(cursor.position,op==='page_items')&&id(cursor.identity)&&Array.isArray(cursor.scope)&&cursor.scope.length===3&&cursor.scope[0]===scope&&cursor.scope[1]===(op==='page_items'?(options.category_id??null):null)&&cursor.scope[2]===(op==='page_items'?(options.trashed??false):false));}
     return page;
   }
   async get(identity,op='get') {

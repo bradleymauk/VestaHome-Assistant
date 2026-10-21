@@ -1,6 +1,7 @@
 """Shared Library/History workers in disposable stores, without HA or sockets."""
 
 import asyncio
+import json
 import sqlite3
 import threading
 import unittest
@@ -95,6 +96,41 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.service.state, "closed")
         reopened = HistoryRepository(self.history._path)
         self.assertEqual((await self.run_worker(reopened.validate_startup)).revision, 1)
+
+    async def test_cancelled_deletion_retains_shared_worker_and_exact_receipt(self):
+        await self.host.async_start()
+        record = capture()
+        state = await self.service.async_record_history(record, PublishStatus.ACKNOWLEDGED, 0)
+        request = json.dumps(
+            {
+                "op": "delete",
+                "store_id": state.store_id,
+                "revision": "1",
+                "operation_id": "00000000-0000-0000-0000-000000000997",
+                "identities": [record.summary.identity],
+                "confirm": True,
+            }
+        )
+        entered, release, block = self.held()
+        with block:
+            task = asyncio.create_task(self.service.async_history_request(request))
+            try:
+                await self.wait_thread(entered)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                with self.assertRaisesRegex(LibraryStorageError, "library_busy"):
+                    await self.service.async_get_playground()
+                self.assertFalse(self.service._worker.cancelled())
+            finally:
+                release.set()
+                await self.idle()
+        result = json.loads(await self.service.async_history_request(request))
+        self.assertEqual(
+            (result["revision"], result["entries"], result["deletion"]["deleted_count"]),
+            ("2", [], 1),
+        )
+        self.assertEqual((await self.service.async_get_playground()).revision, 0)
 
     async def test_missing_history_is_not_created_and_library_stays_usable(self):
         self.history._path.unlink()

@@ -1,13 +1,19 @@
-import { Draft, EDIT_TEXT, ROWS, COLUMNS, CELL_COUNT, boardText, writeCopy, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionLimit, transitionOptions, previewTimeline, previewPlayback, PreviewPlayer, CurrentVisual, PREVIEW_GROUP_MS } from './editor.js';
+import { Draft, EDIT_TEXT, ROWS, COLUMNS, CELL_COUNT, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionLimit, transitionOptions, previewTimeline, previewPlayback, PreviewPlayer, CurrentVisual, PREVIEW_GROUP_MS } from './editor.js';
+import {dialogChrome} from './dialog-chrome.js';
 import { BoardSession } from './session.js';
 import { styles } from './styles.js';
 import { UI_LABELS } from './shared-labels.js';
 import { LibraryPanel } from './library-panel.js';
-import { HistoryPanel } from './history-panel.js';
+import { HistoryPanel,historyCaptureWarning } from './history-panel.js';
+import { PlaygroundGuide,help } from './playground-guide.js';
+import { SchedulePanel } from './schedule-panel.js';
+import {ManagePanel} from './manage-panel.js';
+import {SettingsPanel} from './settings-panel.js';
 
 const COLORS = new Set(COLOR_VALUES.filter(value=>value!=='Blank'));
 const STATUS = { idle:'', sending:'Sending…', acknowledged:'Acknowledged · not proof of delivery', delivery_uncertain:'Delivery uncertain · refresh before deciding to send again', failed:'Send failed', cancelled_before_dispatch:'Cancelled before dispatch' };
 const READBACK = { pending:'Checking observed board…', matched:'Observed board matches', different:'Observed board differs from sent snapshot', failed:'Readback failed · last observed content retained', superseded:'Previous readback superseded', idle:'' };
+const COPY_LIVE_HELP='Copy the accepted Live board to Playground without publishing. Available after a board is read or published locally; stop any running preview first.';
 
 function setText(element,text) {
   if (element.textContent !== text) element.textContent=text;
@@ -82,19 +88,16 @@ class VestaHomeView extends HTMLElement {
     this.notice = this.shadowRoot.querySelector('[data-notice]');
     this.refresh = this.shadowRoot.querySelector('[data-refresh]');
     this.refresh.onclick = () => this.session.refresh();
-    this.copyCurrent = document.createElement('button');
-    this.copyCurrent.textContent='Copy Current';
-    this.refresh.before(this.copyCurrent);
-    this.copyCurrent.onclick = () => {
-      if (this.session.state) this.copyBoard(this.session.state.current.bits.flat(),'Current',this.copyCurrent);
-    };
+    this.copyLiveButton = this.shadowRoot.querySelector('[data-copy-live]');
+    if(this.copyLiveButton){help(this.copyLiveButton,COPY_LIVE_HELP);this.copyLiveButton.onclick=()=>this.copyLive();}
     this.copyDialog = document.createElement('dialog');
     this.copyDialog.setAttribute('aria-labelledby','copy-title');
-    this.copyDialog.innerHTML = `<h2 id="copy-title">Copy board text</h2><p id="copy-help">Automatic clipboard access is unavailable. Press Ctrl+C / Command+C to copy the selected text. Non-text tiles become spaces.</p><label>Board text<textarea readonly data-copy-text aria-describedby="copy-help" rows="6" wrap="off"></textarea></label><button data-copy-close>Close</button>`;
+    this.copyDialog.innerHTML = `<h2 id="copy-title">Copy board text</h2><p id="copy-help">Automatic clipboard access is unavailable. Press Ctrl+C / Command+C to copy the selected text. Non-text tiles become spaces.</p><label>Board text<textarea readonly data-copy-text aria-describedby="copy-help" rows="6" wrap="off"></textarea></label><button data-copy-close>${UI_LABELS.Close}</button>`;
     this.shadowRoot.append(this.copyDialog);
     this.copyText = this.copyDialog.querySelector('[data-copy-text]');
     this.copyDialog.querySelector('[data-copy-close]').onclick = () => this.copyDialog.close();
     this.copyDialog.onclose = () => { this.copyText.value=''; if(this.isConnected && this.copyOrigin?.isConnected && !this.copyOrigin.disabled) this.copyOrigin.focus(); };
+    dialogChrome(this.copyDialog,'[data-copy-close]');
     this.copyNotice = document.createElement('p');
     this.copyNotice.className='muted'; this.copyNotice.setAttribute('role','status'); this.copyNotice.setAttribute('aria-atomic','true');
     this.shadowRoot.append(this.copyNotice);
@@ -105,15 +108,13 @@ class VestaHomeView extends HTMLElement {
     if (!this.current || !this.capabilities) return;
     const state = this.session.state;
     const virtual=state?.virtual===true;
-    if(this.isConnected)this.currentVisual.accept(state?state.current.bits.flat():Array(CELL_COUNT).fill('Blank'),{context:`${this.session.generation}:${this.session.stream}:${this.entryId}:${this.getAttribute('finish')}`,animate:virtual&&this.session.ready&&state.read_success&&!state.stale&&!this.motionQuery?.matches,order:this.capabilities.preview_order,finish:this.getAttribute('finish'),options:state?.playground_transition});
-    const heading=this.shadowRoot.querySelector('#current-heading');
-    if(heading){setText(heading,virtual?'Playground board':'Current board');setText(heading.nextElementSibling,virtual?'Virtual · last locally published · read-only':'Last observed · read-only');}
+    if(this.isConnected)this.currentVisual.accept(state?state.current.bits.flat():Array(CELL_COUNT).fill('Blank'),{context:`${this.session.generation}:${this.session.stream}:${this.entryId}:${this.getAttribute('finish')}`,animate:virtual&&this.session.ready&&state.read_success&&!state.stale&&!this.motionQuery?.matches,order:this.capabilities.preview_order,finish:this.getAttribute('finish'),options:state?.playground_transition,speed:this.animationSpeed||100});
     setText(this.health,!this.session.ready ? 'Unavailable · last known content may be stale' : state.stale ? 'Last read failed · stale' : virtual ? `Virtual Playground · ${state.last_observed_at ? 'Last local publication: '+new Date(state.last_observed_at).toLocaleString() : 'No local publication yet'}` : `Last read: ${state.last_observed_at ? new Date(state.last_observed_at).toLocaleString() : 'unknown'}`);
     const outcome = state && (virtual ? ({sending:'Publishing to Playground…',acknowledged:'Published locally to Playground · no hardware contacted',failed:'Playground publication failed · refresh before retrying'}[state.publish_status]||'') : (READBACK[state.readback_status] || STATUS[state.publish_status]));
-    const historyWarning=state?.history_status==='failed'?' History was not saved. Open History to review storage; do not republish solely to repair History.':'';
+    const historyWarning=historyCaptureWarning(state?.history_status);
     setText(this.notice,((!this.session.ready ? this.session.notice : outcome || this.session.notice) || '')+historyWarning);
     this.setDisabled(this.refresh,this.session.busy || !this.session.hass);
-    this.setDisabled(this.copyCurrent,!state);
+    if(this.copyLiveButton)this.setDisabled(this.copyLiveButton,!this.canCopyLive);
     if (this.compose) this.compose.href = `/vestahome?entry_id=${encodeURIComponent(this.entryId || '')}`;
   }
   setDisabled(control,disabled,recovery='[data-reconnect]') {
@@ -123,23 +124,9 @@ class VestaHomeView extends HTMLElement {
     control.disabled = disabled;
     if (disabled && wasFocused) this.shadowRoot.querySelector(recovery)?.focus();
   }
+  get canCopyLive() {const state=this.session.state;return Boolean(state&&(state.read_success||state.last_observed_at)&&!this.player?.active);}
   startCurrentMotion() {if(!this.current||this.motionQuery)return;this.motionQuery=window.matchMedia('(prefers-reduced-motion: reduce)');this.motionChanged=()=>this.update();this.motionQuery.addEventListener('change',this.motionChanged);}
   stopCurrentMotion() {this.currentVisual?.settle();this.currentVisual?.reset();if(this.motionQuery)this.motionQuery.removeEventListener('change',this.motionChanged);this.motionQuery=null;this.motionChanged=null;if(this.current){this.current.dataset.animating='false';this.current.setAttribute('aria-busy','false');}}
-  async copyBoard(cells,label,origin) {
-    const text=boardText(cells,this.capabilities.display);
-    const generation=this.session.generation, load=this.loadGeneration;
-    const request=this.copyGeneration=(this.copyGeneration||0)+1;
-    this.copyNotice.textContent='';
-    const copied=await writeCopy(text,navigator.clipboard,window.isSecureContext);
-    if(!this.isConnected || generation!==this.session.generation || load!==this.loadGeneration || request!==this.copyGeneration) return;
-    if(copied) { this.copyNotice.textContent=`${label} copied as plain text. Non-text tiles become spaces.`; return; }
-    this.copyOrigin=origin;
-    this.copyDialog.querySelector('#copy-title').textContent=`Copy ${label} text`;
-    this.copyDialog.querySelector('#copy-help').textContent='Automatic clipboard access is unavailable. Press Ctrl+C / Command+C to copy the selected text. Non-text tiles become spaces.';
-    this.copyText.value=text;
-    if(!this.copyDialog.open) this.copyDialog.showModal();
-    this.copyText.focus(); this.copyText.select();
-  }
 }
 
 class VestaHomeWorkspace extends VestaHomeView {
@@ -152,31 +139,33 @@ class VestaHomeWorkspace extends VestaHomeView {
     if (this.input) this.input.value='';
     this.colorDialog?.close();
     if(this.transitionPicker) this.transitionPicker.open=false;
+    this.guide?.close();
+    this.settingsPanel?.close();
+    this.schedulePanel?.disconnect();
     super.disconnectedCallback();
   }
   build() {
-    if (this.current) { this.updatePicker();this.libraryPanel?.connect(this._hass);this.historyPanel?.connect(this._hass);return; }
+    if (this.current) { this.updatePicker();this.libraryPanel?.connect(this._hass);this.historyPanel?.connect(this._hass);this.schedulePanel?.connect(this._hass);this.guide?.connect();return; }
     this.setAttribute('workspace','');
     this.shadowRoot.innerHTML = `<style>${styles}</style>
       <header><button aria-label="Open Home Assistant sidebar" data-menu><ha-icon icon="mdi:menu"></ha-icon></button><h1>VestaHome Assistant</h1></header>
-      <main><div class="target"><label>Board<select data-picker aria-label="Board"></select></label><label>Board finish<select data-finish aria-label="Board finish"><option>Black</option><option>White</option></select></label><span data-name></span><button data-reconnect>Reconnect</button></div>
-      <section class="panel" aria-labelledby="current-heading"><div class="heading"><h2 id="current-heading">Current board</h2><span class="muted">Last observed · read-only</span></div><div class="board" data-current role="img" aria-describedby="read-health"></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span><button data-refresh>Refresh</button></div></section>
+      <main><span data-name hidden></span>
+      <section class="panel" aria-label="${UI_LABELS.LiveBoardHeading}"><div class="heading live-heading"><select data-picker aria-label="${UI_LABELS.WorkspaceBoardLabel}"></select></div><div class="workspace-board"><div class="board" data-current role="img" aria-describedby="read-health"></div><nav class="board-action-rail" aria-label="Live board actions"><button data-refresh title="Refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M20 10a8 8 0 1 0 0 5"/></svg></button><button data-reconnect title="Reconnect" aria-label="Reconnect"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v5M16 3v5M5 8h14v3a7 7 0 0 1-14 0V8M12 18v4"/></svg></button></nav></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span></div></section>
       <section class="panel"><div class="heading"><h2>${UI_LABELS.Playground}</h2><span class="accent">Editable · not sent</span></div>
-      <div class="edit"><div class="board" data-draft aria-hidden="true"></div><textarea class="capture" data-input aria-label="Editable preview board. Tap a cell and type. Arrow keys move; Backspace and Delete erase." aria-describedby="position" spellcheck="false" autocapitalize="characters" autocomplete="off"></textarea></div>
+      <div class="workspace-board"><div class="edit"><div class="board" data-draft aria-hidden="true"></div><textarea class="capture" data-input aria-label="Editable preview board. Tap a cell and type. Arrow keys move; Backspace and Delete erase." aria-describedby="position" spellcheck="false" autocapitalize="characters" autocomplete="off"></textarea></div><nav class="board-action-rail" data-guide-host aria-label="Playground help"></nav></div>
       <div id="position" class="sr-only" aria-live="polite"></div><div data-error class="error" role="alert"></div>
       <div class="actions command-bar" aria-label="Board commands">
-        <div class="library-actions" aria-label="Draft and Library actions"><button data-clear>${UI_LABELS.ClearPlayground}</button><button data-library disabled title="Permanent Library UI is not connected yet.">${UI_LABELS.GraphicButton}</button></div>
+        <div class="library-actions" aria-label="Draft and Library actions"><button data-clear>${UI_LABELS.ClearPlayground}</button><button data-copy-live title="Copy the accepted Live board to Playground without publishing.">Copy Live</button><button data-library disabled title="${UI_LABELS.OpenLibraryTooltip}">${UI_LABELS.GraphicButton}</button></div>
         <section class="command-group" data-alignment-group aria-labelledby="alignment-heading"><h3 id="alignment-heading">${UI_LABELS.AlignmentLabel}</h3><div data-alignment-host></div><div></div></section>
         <section class="command-group transition-group" aria-labelledby="transition-heading"><h3 id="transition-heading">${UI_LABELS.TransitionsHeading}</h3><div class="transition-body"><div data-transition-host></div><div data-tuning-host></div></div><div data-transition-footer></div></section>
         <section class="command-group publish-group" aria-labelledby="publish-heading"><h3 id="publish-heading">${UI_LABELS.PublishHeading}</h3><div><div class="publish-mode" aria-label="Publish mode"><button data-now aria-pressed="true">${UI_LABELS.PublishNowOption}</button><button data-schedule disabled title="Scheduling is not available in the installed integration yet.">${UI_LABELS.PublishScheduledOption}</button></div><small class="muted" data-schedule-help>Scheduling is not available yet.</small></div><div class="publish-actions"><button data-send class="primary">${UI_LABELS.PublishNow}</button></div></section>
-        <nav class="action-rail" aria-label="Workspace actions"><button data-history disabled aria-label="${UI_LABELS.OpenManage}" title="Schedules and history are not implemented in the installed integration yet."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M4 9a8 8 0 1 1 0 6M12 7v5l3 2"/></svg></button><button data-save-board disabled aria-label="${UI_LABELS.Save}" title="Permanent Library saving is not connected yet."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h13l4 4v14H3V3h1M7 3v6h9V3M7 21v-8h10v8"/></svg></button><a data-settings href="/config/integrations/integration/vestahome" aria-label="${UI_LABELS.Settings}" title="${UI_LABELS.Settings}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1z"/><circle cx="12" cy="12" r="3"/></svg></a></nav>
+        <nav class="action-rail" aria-label="Workspace actions"><button data-history disabled aria-label="${UI_LABELS.OpenManage}" title="${UI_LABELS.OpenManage}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M4 9a8 8 0 1 1 0 6M12 7v5l3 2"/></svg></button><button data-save-board disabled aria-label="${UI_LABELS.Save}" title="${UI_LABELS.SaveBoardHeading}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h13l4 4v14H3V3h1M7 3v6h9V3M7 21v-8h10v8"/></svg></button><button data-settings type="button" aria-label="${UI_LABELS.Settings}" title="${UI_LABELS.Settings}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1z"/><circle cx="12" cy="12" r="3"/></svg></button></nav>
       </div></section>
       <div class="notice muted" data-notice role="status" aria-atomic="true"></div></main>`;
     this.wireCommon();
     this.buildTransitionPicker();
     this.buildTransitionControls();
     this.buildAlignmentControls();
-    this.shadowRoot.querySelector('[data-finish]').onchange = event => {this.stopPreview();this.setAttribute('finish',event.target.value);this.update();};
     this.picker = this.shadowRoot.querySelector('[data-picker]');
     this.updatePicker();
     this.picker.onchange = async () => {
@@ -227,9 +216,17 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.send.onclick = () => {
       if (!this.session.canSend) return;
       if (this.session.state.publish_status==='delivery_uncertain' && !window.confirm('Previous delivery is uncertain. Send this draft as a new attempt?')) return;
-      try {const options=this.readTransition();this.stopPreview();this.error.textContent='';this.session.send(this.draft,options.strategy,options);} catch(error) {this.error.textContent=error.message;}
+      try {const options=this.readTransition();if(this.session.quietBlocked){if(!window.confirm('Publish this draft once during quiet hours? Approval applies only to this publication.'))return;options.quiet_override=true;}this.stopPreview();this.error.textContent='';this.session.send(this.draft,options.strategy,options);} catch(error) {this.error.textContent=error.message;}
     };
-    if(this.libraryMode!=='review'){this.libraryPanel=new LibraryPanel(this,this.capabilities,renderBoard);this.libraryPanel.connect(this._hass);this.historyPanel=new HistoryPanel(this,this.capabilities,renderBoard);this.historyPanel.connect(this._hass);}
+    this.libraryPanel=new LibraryPanel(this,this.capabilities,renderBoard);this.libraryPanel.connect(this._hass);this.historyPanel=new HistoryPanel(this,this.capabilities,renderBoard);this.historyPanel.connect(this._hass);
+    help(this.shadowRoot.querySelector('[data-clear]'),UI_LABELS.ClearPlaygroundTooltip);
+    help(this.playButton,UI_LABELS.PreviewTransitionTooltip);
+    help(this.stepSize,UI_LABELS.TransitionStepSizeTooltip);
+    help(this.stepDelay,UI_LABELS.TransitionIntervalTooltip+' 0 means device default. Preview timing is simulated.');
+    this.guide=new PlaygroundGuide(this);
+    this.schedulePanel=new SchedulePanel(this,renderBoard);
+    this.managePanel=new ManagePanel(this,this.historyPanel,this.schedulePanel);
+    this.settingsPanel=new SettingsPanel(this);
     this.update();
   }
   updatePicker() {
@@ -269,10 +266,15 @@ class VestaHomeWorkspace extends VestaHomeView {
       try {
         const options=this.readTransition(),source=this.session.state?this.session.state.current.bits.flat():Array(CELL_COUNT).fill('Blank');
         const frames=previewTimeline(source,[...this.draft.cells],this.capabilities.preview_order,this.getAttribute('finish'),options.strategy||'',options.step_size||1,options.step_interval_ms||(options.strategy?PREVIEW_GROUP_MS:0));
-        this.error.textContent='';this.player.play(source,previewPlayback(frames));
+        this.error.textContent='';this.player.play(source,previewPlayback(frames,this.animationSpeed||100));
       } catch(error){this.error.textContent=error.message;}
     };
     this.updateTransitionControls();
+    this.shadowRoot.addEventListener('keydown',event=>this.cancelPreviewKey(event));
+  }
+  cancelPreviewKey(event) {
+    if(event.key!=='Escape'||event.defaultPrevented||event.isComposing||this.shadowRoot.querySelector('dialog[open]')||!this.player?.active)return false;
+    event.preventDefault();event.stopPropagation();this.stopPreview();this.update();return true;
   }
   readTransition() {return transitionOptions(this.strategy.value,Number(this.stepSize.value||NaN),Number(this.stepDelay.value||NaN));}
   stopPreview() {this.player?.stop();this.previewCells=null;}
@@ -295,7 +297,7 @@ class VestaHomeWorkspace extends VestaHomeView {
       ['right','horizontal','end','M4 5H20 M10 10H20 M4 15H20 M10 20H20'],
     ];
     for(const [name,axis,alignment,path] of choices) {
-      const button=document.createElement('button');button.type='button';button.setAttribute('aria-label',`Align ${name}`);button.title=`Align ${name}`;
+      const button=document.createElement('button');button.type='button';const label=UI_LABELS['Align'+name[0].toUpperCase()+name.slice(1)];button.setAttribute('aria-label',label);button.title=label;
       const graphic=document.createElementNS('http://www.w3.org/2000/svg','svg');graphic.setAttribute('viewBox','0 0 24 24');graphic.setAttribute('aria-hidden','true');
       const shape=document.createElementNS('http://www.w3.org/2000/svg','path');shape.setAttribute('d',path);graphic.append(shape);button.append(graphic);
       button.onclick=()=>this.edit(()=>this.draft.align(axis,alignment));buttons.append(button);
@@ -384,6 +386,13 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.copyNotice.textContent=EDIT_TEXT.cleared;
     this.input.focus();
   }
+  copyLive() {
+    const message=this.session.state?.current;
+    if(!message||!this.canCopyLive)return;
+    this.edit(()=>this.draft.load(structuredClone(message),this.values));
+    this.copyNotice.textContent='Live board copied to Playground. Nothing published.';
+    this.input.focus();
+  }
   copyClipboardEvent(event,cut=false) {
     event.preventDefault();this.copyNotice.textContent='';
     if(!event.clipboardData){
@@ -405,6 +414,7 @@ class VestaHomeWorkspace extends VestaHomeView {
   }
   key(event) {
     if (event.isComposing || this.composing) return;
+    if(this.cancelPreviewKey(event))return;
     if(['Backspace','Delete'].includes(event.key)&&(event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)){event.preventDefault();return;}
     if(event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&/^[roygbvwk]$/i.test(event.key)) {event.preventDefault();this.edit(()=>this.draft.type(event.key,{shift:true}));return;}
     if(event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')) { event.preventDefault(); this.openColors(); return; }
@@ -426,6 +436,7 @@ class VestaHomeWorkspace extends VestaHomeView {
   }
   renderPreview() {
     if (!this.preview || !this.draft) return;
+    if(this.copyLiveButton)this.setDisabled(this.copyLiveButton,!this.canCopyLive);
     renderBoard(this.preview,this.previewCells||this.draft.cells,this.capabilities.display,this.player?.active?-1:this.draft.caret,this.player?.active?[]:this.draft.indices());
     if(this.playButton)this.playButton.textContent=this.player?.active?UI_LABELS.StopTransitionPreview:UI_LABELS.PreviewTransition;
     const caret=Math.min(CELL_COUNT-1,this.draft.caret);

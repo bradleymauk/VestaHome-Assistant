@@ -22,26 +22,50 @@ and the authenticated UI are implemented but not deployed or actually HA/browser
 validated in this continuation. Offline routing tests are not rendered focus or
 installed evidence.
 
+The owner expanded HA-003 on 2026-10-19 to include WPF-style observed-board
+History, in addition to the confirmed-publication boundary below. Successful
+changed reads for actively presented physical targets record the exact observed
+logical board with source `observed`. First-view, unchanged and passive reads
+stay quiet. Acknowledgement seeds the observation baseline so matching readback
+does not duplicate a publication. Failed/cancelled/obsolete network reads before
+successful capture admission never become observed entries. Cancellation during
+the subsequent local capture propagates and changes only the latest capture's
+feedback from pending to failed (not confirmed); it cannot overwrite a newer
+capture's status. An already-admitted retained SQL write may still commit after
+its caller is cancelled. The worker remains owned/busy until completion; neither
+cancellation nor failed feedback proves rollback. The same observation is not
+automatically recaptured, and no device send is used to repair local History.
+Captures remain separate from Current and the editor; a local
+History failure never retries a send or turns a good read into a network failure.
+
 Capture the exact submitted logical message only after the owning publication
 reports acknowledged. Physical acknowledgement is not observed-state/readback
 proof. Playground acknowledgement represents a committed virtual publication,
 not hardware delivery. Failed, uncertain, cancelled, merely observed or previewed
-content must not become a successful Publish History record. Refresh/readback
-must not duplicate an accepted send. WPF's source-labelled observed-history
-behavior is separate from this requested confirmed-publication slice; do not
-infer it from passive HA monitoring or change that behavior here.
+content must not become a successful Publish History record. Observations have
+their own typed source, not a synthetic acknowledgement. Refresh/readback must
+not duplicate an accepted send. Passive monitoring still does not write History.
+
+Fresh initialization now creates schema three. Existing schemas one/two are
+admitted unchanged and can still publish/read; observed capture requires the
+explicit Cancel-first Upgrade History action. One transaction rebuilds only the
+History entries constraint and, where necessary, the v1 state/deletion tables,
+preserving UUID, content and v2 deletion receipts. It advances revision once.
+The guarded recovery header admits all three known versions. Startup never
+migrates. Old versions cannot open schema three; approved rollback requires a
+coherent prior backup, not editing its version number.
 
 ## Explicit-path storage candidate
 
 domain/history.py defines immutable, repr-redacted record/summary types and
 content-free failures, independently of HA and persistence. Records contain a
-canonical UUID, bounded stable target ID/display label, physical/playground
+canonical UUID, bounded stable target ID/display label, physical/playground/observed
 source, canonical UTC publication instant and a complete immutable logical board.
 They contain no endpoint, key or protocol character codes. History remains
 private message content and must be included in future backup/privacy handling.
 
 history_repository.py is a synchronous worker-only fresh-file SQLite owner with
-its own application identity and schema one, separate from Library schemas four
+its own application identity and schemas one/two/three, separate from Library schemas four
 and five. It is not a second copy of Saved content. Explicit creation reserves a
 missing file privately; semantic startup admission never initializes,
 resets, extends or migrates an existing file. Unknown headers/versions, extra
@@ -69,6 +93,76 @@ captures fail rather than being reinserted after retention. A lost reply is not
 permission to send to a physical board again. This is a local retained-record
 reconciliation rule, not an indefinite durable operation receipt or remote API.
 
+## Confirmed History management (HA-003)
+
+Schema two introduced the deletion contract retained by schema three.
+Existing schema-one stores stay
+readable and publishable without any startup write or migration. The admin dialog
+offers a separate Cancel-first Upgrade History confirmation. Its worker-owned
+transaction preserves the UUID, registration marker, entries and payloads, changes
+only History's schema and advances its revision once. It validates every retained
+payload first. Older integration versions cannot open the upgraded schema; restoring the
+previous version requires a separately approved coherent backup/rollback, not
+downgrading this file. Upgrade retries against the already upgraded same UUID
+are no-ops. No live upgrade is performed by development tests.
+
+Schema one retains its strict contiguous-publication admission. Schema two admits
+bounded sequence gaps created by deletion and uses a canonical SHA-256 digest of
+revision, metadata rows and deletion receipts to detect missing/tampered rows or
+inconsistent state. This detects corruption, not an attacker able to rewrite the
+whole database and its digest. Metadata listing still never reads board payloads;
+startup validates all retained payloads separately. Retention counts the thirty
+newest remaining records, not sequence distance, after deletion creates gaps.
+
+Deletion removes exactly 1–30 distinct displayed identities under the captured
+store UUID/revision, with all-or-nothing membership validation. It advances the
+revision once; it never modifies Current, Saved, Deleted, the draft, or a board.
+There is no clear-all alias, implicit selection expansion, restore or History undo.
+The modal confirmation is Cancel-first and explicitly states permanent removal.
+Both single-row and multi-selection actions use the same exact-set boundary.
+
+One canonical operation UUID and content-free request fingerprint accompany a
+deletion. The same transaction retains its original result revision/count in the
+newest thirty receipts. Exact replay returns that receipt plus current metadata,
+without another delete or revision advance; altered reuse is refused. A missing/
+expired receipt at a stale revision fails closed. Deleted/evicted publication
+captures with their old revisions cannot resurrect entries. Receipts and their
+integrity digest are included by native backup, with no new backup path.
+
+The component retains a frozen unresolved deletion across modal close and
+connection changes, but not page reload. It blocks new deletion/upgrade while
+uncertain. Only the explicit Check original deletion action resubmits the exact
+original request; there is no automatic retry or new token. Authorization can be
+revoked by the server AFTER a commit, so an unauthorized reply retains the same
+unresolved request until an authorized check; it is not proof of rollback.
+Upgrade confirmation also captures the connection generation and refuses to
+submit after that connection changes. An authoritative
+stale/refused result requires refreshing and reviewing before any new action;
+it is not reported as successful deletion. A reload loses that client descriptor,
+so review the refreshed History before taking a new destructive action. No
+indefinite receipt or cross-reload client persistence is claimed.
+
+Rows show a metadata-only initial-bit badge, target, source and date. Ctrl toggles,
+Shift extends a bounded range and Ctrl+A selects the retained page; keyboard
+arrows/Home/End move focus (Shift extends, Ctrl moves focus only). Delete opens
+confirmation, never deletes immediately. Single-row Delete/use in playground
+actions hide for multi-selection, which uses the footer count/Delete. The lead
+selection may preview, but transfer requires exactly one selected entry and a
+fresh point read under the original draft/target/session fences. Successful
+deletion clears the old preview/selection and focuses an adjacent surviving row,
+or Refresh when empty. Payloads are fetched only for explicit preview/transfer or
+the bounded, generation-fenced row hover described below.
+
+Rows now render the initial using the same logical bit renderer, and attach a
+330px generation-fenced board hover for pointer or keyboard focus. Hover is
+read-only, uncached and dismissed on Escape/close/scroll/resize/context changes.
+It neither selects, transfers nor publishes. The local product review attaches
+the real History owner to disposable production storage, including synthetic
+scheduled/explicit publications; it is not an alternate History interface.
+
+Offline storage/worker/interaction tests are separate from actual HA auth/browser
+acceptance, which remains pending. No passive observed-history capture is added.
+
 ## Required before installed acceptance
 
 1. Run installed setup/explicit-first-use/stop/reopen tests for the private path.
@@ -93,7 +187,7 @@ directory. History is the main database; Library is attached using mode=rw, neve
 created. Both must be regular files. Library receives full semantic startup
 admission, followed by an in-transaction schema/collection/generation recheck.
 History still pins its admitted store identity. Its exact main schema admits only
-state/entries, so the reused Current owner's playground SQL resolves exclusively
+state/entries and schema-two deletion receipts, so the Current owner's SQL resolves exclusively
 to the attached Library. No Library schema or saved-item generation changes.
 
 Before BEGIN IMMEDIATE, both databases must report DELETE journal mode and both
@@ -195,6 +289,11 @@ SQLite's commit algorithm, filesystem fault injection or power-loss evidence.
 
 ## Verified Library/History backup candidate
 
+This earlier pair-only API remains for compatibility. Operational content backup
+and offline restore now use [CONTENT_BACKUP.md](CONTENT_BACKUP.md) across Library,
+Templates, History and Schedules, including registration and schedule holds.
+Do not use the pair candidate as an installation rollback bundle.
+
 history_backup.py creates an explicit private bundle using the same serialized
 worker; there is no browser command, default backup path, automatic schedule or
 restore/install operation. It requires a registered History owner and one admitted
@@ -262,7 +361,7 @@ are captured before awaits; invalid/oversized labels use a generic fallback.
 
 Cached Current/subscriptions expose history_status: idle, pending, saved or failed.
 It does not change physical ACK or observed/readback state. The workspace separately
-warns when History was not saved and advises against republishing to repair it.
+warns when History save was not confirmed and advises against republishing to repair it.
 The Windows-style right action rail opens History; schedules remain unimplemented.
 
 Admin-only vestahome/history accepts a bounded JSON payload parsed/serialized on the

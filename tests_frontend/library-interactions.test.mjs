@@ -57,6 +57,7 @@ test('Stale type/revision/lifecycle/generation or busy/modal hover admission nev
 
 test('Foreground work cancels visual hover and drains its one retained read before using the client',async()=>{
   const {value,rows,entries,events,host}=fixture();let release;value.client.get=()=>new Promise(resolve=>{release=resolve;});const hover=value.requestLibraryHover(rows[0]);value.run=LibraryPanel.prototype.run;
+  for(const row of rows)row.removeAttribute=()=>{};
   const action=value.run(value.library,async()=>events.push('foreground'));assert.equal(events.includes('foreground'),false);assert.equal(host.hidden,true);release(entries[0]);await hover;await action;assert.equal(events.at(-1),'foreground');assert.equal(value.working,false);assert.equal(value.hoverTask,null);
 });
 

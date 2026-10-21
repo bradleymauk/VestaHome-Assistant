@@ -20,6 +20,39 @@ def matrix(code=0, rows=6, columns=22):
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_pinned_shared_layout_recipes_match_admission_and_ha_error_boundary(self):
+        document = json.loads(
+            (
+                import_contracts.ROOT / "contracts/spec/test-vectors/local-api-layout-v1.json"
+            ).read_bytes()
+        )
+        self.assertEqual(document["version"], 1)
+        cases = document["cases"]
+        self.assertEqual(len(cases), 6)
+        self.assertEqual(len({case["id"] for case in cases}), len(cases))
+        # HA's config/reauth boundary intentionally groups malformed shape/code
+        # errors. This is admission conformance, not identical public error text.
+        errors = {
+            "local_api_board_type_mismatch": (BoardTypeMismatch, "board_type_mismatch"),
+            "local_api_invalid_message": (LocalApiError, "invalid_response"),
+            "local_api_invalid_character_code": (LocalApiError, "invalid_response"),
+        }
+        first_cells = {"blank": 0, "null": None, "boolean": True}
+        for case in cases:
+            with self.subTest(recipe=case["id"]):
+                payload = matrix(rows=case["rows"], columns=case["columns"])
+                payload[0][0] = first_cells[case["firstCell"]]
+                encoded = json.dumps(payload).encode("ascii")
+                if not case["expectedErrorCode"]:
+                    self.assertEqual(decode_message(encoded), LogicalMessage.blank())
+                    continue
+                error_type, code = errors[case["expectedErrorCode"]]
+                with self.assertRaises(error_type) as caught:
+                    decode_message(encoded)
+                self.assertIs(type(caught.exception), error_type)
+                self.assertEqual(caught.exception.code, code)
+                self.assertEqual(str(caught.exception), code)
+
     def test_all_supported_logical_values_encode_against_authenticated_contract(self):
         contract = json.loads(
             (import_contracts.ROOT / "contracts/spec/bit-values.json").read_bytes()

@@ -150,6 +150,22 @@ class BulkRecoveryTests(CatalogMutationFixture, unittest.TestCase):
             json.loads(dispatch(self.store, '{"op":"deleted_originals"}'))["entries"], []
         )
 
+    def test_bundled_availability_tracks_hidden_originals_not_deleted_user_saves(self):
+        self.create_deleted("Deleted user board")
+        self.assertEqual(self.store.deleted_originals()[1], ())
+        replacement = self.execute(
+            "replace_original", self.store.review_original(CANDLE), board("Red")
+        )
+        generation, originals = self.store.deleted_originals()
+        self.assertEqual(generation, replacement.generation)
+        self.assertEqual([entry[0] for entry in originals], [CANDLE])
+        restored = self.execute("restore_selected", [CANDLE], generation)
+        self.store = self.reopen()
+        generation, originals = self.store.deleted_originals()
+        self.assertEqual(generation, restored.generation)
+        self.assertEqual(originals, ())
+        self.assertTrue(self.store.get(replacement.references[0][0]).trashed)
+
     def test_sixty_four_is_an_atomic_request_bound_not_a_library_capacity_limit(self):
         identities = [self.create_deleted(f"Board {index}") for index in range(64)]
         generation = self.store.page_items().generation

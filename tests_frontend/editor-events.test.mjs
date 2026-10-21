@@ -13,10 +13,35 @@ let Workspace;
 try {await import('../custom_components/vestahome/frontend/index.js');Workspace=registry.get('vestahome-workspace');}
 finally {for(const [name,descriptor] of saved){if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}}
 function workspace(){
-  const w=Object.create(Workspace.prototype);w.draft=new Draft({A:'A',R:'R',' ':'Blank'});w.capabilities={display:{}};
+  const w=Object.create(Workspace.prototype);w.draft=new Draft({A:'A',R:'R',' ':'Blank'});w.capabilities={display:{}};w.shadowRoot={querySelector:()=>null};
   w.error={textContent:''};w.copyNotice={textContent:''};w.edit=fn=>{try{fn();w.error.textContent='';}catch(error){w.error.textContent=error.message;}};return w;
 }
 function key(w,value,modifiers={}){let prevented=false;w.key({key:value,...modifiers,preventDefault(){prevented=true;}});return prevented;}
+
+test('Copy Live uses the accepted snapshot, not a visual animation frame or clipboard, with one undo',()=>{
+  const w=workspace();w.values=new Set(['Blank','A','Red']);let focused=0;w.input={focus(){focused++;}};
+  w.session={state:{read_success:true,current:{version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Red'))}}};
+  w.copyLive();assert.equal(w.draft.cells[0],'Red');assert.equal(w.draft.undoStack.length,1);assert.equal(focused,1);
+  w.session.state.current.bits[0][0]='A';assert.equal(w.draft.cells[0],'Red');w.draft.history(false);assert.equal(w.draft.cells[0],'Blank');
+  w.session.state.read_success=false;w.copyLive();assert.equal(w.draft.cells[0],'Blank');
+  w.session.state.last_observed_at='2026-10-20T14:00:00Z';w.copyLive();assert.equal(w.draft.cells[0],'A');
+  w.player={active:true};assert.equal(w.canCopyLive,false);
+});
+
+test('Escape cancels running preview without changing the draft or selection, including button focus',()=>{
+  const w=workspace();w.draft.select(3);w.draft.select(25,true);const before=w.draft.snapshot();let updated=0,prevented=0,stopped=0;
+  w.player={active:true};w.stopPreview=()=>{w.player.active=false;stopped++;};w.update=()=>updated++;w.edit=()=>assert.fail('Preview cancellation is not an edit');
+  const event={key:'Escape',preventDefault(){prevented++;},stopPropagation(){stopped++;}};
+  assert.equal(w.cancelPreviewKey(event),true);assert.equal(updated,1);assert.equal(prevented,1);assert.equal(stopped,2);assert.deepEqual(w.draft.snapshot(),before);
+  w.player.active=true;w.key(event);assert.equal(updated,2);assert.deepEqual(w.draft.snapshot(),before);
+});
+
+test('An inner dialog or handled/composing Escape keeps keyboard ownership ahead of preview cancellation',()=>{
+  for(const mode of ['dialog','handled','composing','idle','other']){
+    const w=workspace();w.player={active:mode!=='idle'};w.shadowRoot.querySelector=()=>mode==='dialog'?{}:null;w.stopPreview=()=>assert.fail('Inner interaction owns Escape');
+    assert.equal(w.cancelPreviewKey({key:mode==='other'?'Enter':'Escape',defaultPrevented:mode==='handled',isComposing:mode==='composing',preventDefault(){assert.fail('Do not consume');}}),false);
+  }
+});
 
 test('Actual key routing handles Shift colors, quiet Enter, modified deletion and both redo shortcuts',()=>{
   const w=workspace();assert.equal(key(w,'R',{shiftKey:true}),true);assert.equal(w.draft.cells[0],'Red');

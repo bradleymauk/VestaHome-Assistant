@@ -72,7 +72,7 @@ def publish_playground(history, library, record, current_revision, history_revis
             != (metadata.collection_id, metadata.generation)
         ):
             raise HistoryError("history_library_changed")
-        # History admission permits only main.state/main.entries. Consequently
+        # History admits only state/entries and v2 deletion receipts. Consequently
         # the existing Current owner's unqualified playground SQL resolves only
         # to the admitted attachment; no parallel Current format is introduced.
         records = LibraryRecords(connection, metadata.generation)

@@ -1,18 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
+import {navigationRoot} from './library-test-dom.mjs';
 
 // Metadata/control routing only; not a browser or installed HA verification.
 function fixture(catalog=true) {
   const calls=[],nodes=new Map(),tabs=['saved','graphics','deleted'].map(view=>({dataset:{view},setAttribute(){}}));
   const select={value:'',options:[],replaceChildren(...values){this.options=values;},get selectedOptions(){return this.options.filter(option=>option.value===this.value);}};
-  const library={open:true,querySelector:key=>{if(key==='[data-category]')return select;if(!nodes.has(key))nodes.set(key,{replaceChildren(){}});return nodes.get(key);},querySelectorAll:()=>tabs};
+  const library={open:true,querySelector:key=>{if(key==='[data-category]')return select;if(!nodes.has(key))nodes.set(key,{style:{},replaceChildren(){}});return nodes.get(key);},querySelectorAll:()=>tabs};
   const category=()=>({id:'category',name:'Birthday',revision:'1',category_id:null});
   const item={id:'user',name:'Saved board',revision:'1',category_id:'category',...(catalog?{is_original:false}:{})};
   const value=Object.assign(Object.create(LibraryPanel.prototype),{library,view:'saved',savedId:'saved',categoryUsersOnly:false,categoryPage:{generation:'9'},client:{catalog,
+    async deletedOriginals(){calls.push({op:'deleted_originals',options:{}});return {generation:'9',entries:[]};},
     async page(op,options){calls.push({op,options});const users=options.users_only===true,active=users?'1':'31';return op==='page_items'?{generation:'9',entries:options.trashed?[]:[...(catalog&&!users?[{...item,id:'original',is_original:true}]:[]),item],next_cursor:null}:{generation:'9',entries:[{...category(),active_count:active,deleted_count:'0'}],next_cursor:null,counts:{active,deleted:'0',saved_active:'0',saved_deleted:'0'}};}}});
   value.drawCategoryRail=()=>{};value.clearSelection=()=>{value.selected=null;};value.drawItems=async()=>{};value.mutation=()=>assert.fail('Read-only projection');
-  return {value,calls,library};
+  navigationRoot(library);return {value,calls,library};
 }
 async function options(operation) {
   const previous=globalThis.Option;globalThis.Option=class {constructor(text,value){this.textContent=text;this.value=value;}};
@@ -26,8 +28,26 @@ test('Tab switching reloads counts for the requested projection even when genera
   assert.equal(calls[0].options.include_details,true);assert.equal(calls[1].options.include_details,undefined);
   calls.length=0;value.view='graphics';await value.items(null,()=>{});assert.deepEqual(value.pageEntries.map(entry=>entry.id),['original','user']);assert.equal(value.categoryPage.counts.active,'31');assert.equal(value.categoryUsersOnly,false);assert.equal(calls.length,2);assert.equal(calls.every(call=>call.options.users_only===undefined),true);
   assert.equal(calls.every(call=>call.options.include_details===undefined),true);
-  value.view='saved';await value.items(null,()=>{});calls.length=0;value.view='deleted';await value.items(null,()=>{});assert.equal(value.pageScope.trashed,true);assert.equal(calls.every(call=>call.options.users_only===undefined),true);assert.equal(calls.length,2);
+  value.view='saved';await value.items(null,()=>{});calls.length=0;value.view='deleted';await value.items(null,()=>{});assert.equal(value.pageScope.trashed,true);assert.equal(calls.every(call=>call.options.users_only===undefined),true);assert.equal(calls.length,3);assert.equal(calls.at(-1).op,'deleted_originals');
 }));
+
+test('Changing Library tabs removes an invisible category filter before the read, so Saved is not blank',async()=>{
+  const {value,library}=fixture();value.view='graphics';library.querySelector('[data-category]').value='color-only';let read=0;
+  value.run=async(_root,operation)=>operation(()=>{});value.items=async()=>{read++;assert.equal(value.view,'saved');assert.equal(library.querySelector('[data-category]').value,'');};
+  await value.switchLibraryView('saved');assert.equal(read,1);await value.switchLibraryView('saved');assert.equal(read,1);
+});
+
+test('Navigation retains previous pixels but invalidates targets while loading; failure removes stale rows',async()=>{
+  for(const mode of ['success','failed']){
+    const {value,library}=fixture();let release;const gate=new Promise(resolve=>release=resolve),items=library.querySelector('[data-items]'),old={id:'previous-row'},layout=[];
+    items.children=[old];items.replaceChildren=function(...children){this.children=children;};value.pageEntries=[old];value.pageScope={generation:'8'};value.galleryReady=true;
+    value.libraryLayout={view:view=>layout.push(view)};value.client.page=async()=>{await gate;if(mode==='failed')throw Object.assign(new Error('synthetic'),{code:'library_unavailable'});return {generation:'9',entries:[],next_cursor:null};};
+    value.categoryPage={generation:'9'};value.categoryUsersOnly=true;value.drawItems=async()=>items.replaceChildren({id:'new-row'});
+    const loading=value.items(null,()=>{});assert.deepEqual(items.children,[old]);assert.equal(value.pageScope,null);assert.equal(value.pageEntries.length,0);assert.equal(value.galleryReady,false);assert.equal(library.dataset.libraryLoading,'true');assert.deepEqual(layout,[]);
+    release();if(mode==='failed'){await assert.rejects(loading,{code:'library_unavailable'});assert.deepEqual(items.children,[]);assert.equal(value.pageScope,null);}else{await loading;assert.deepEqual(items.children,[{id:'new-row'}]);assert.deepEqual(layout,['saved']);}
+    assert.equal(library.dataset.libraryLoading,'false');assert.equal(library.attributes['aria-busy'],undefined);
+  }
+});
 
 test('Legacy Saved does not send catalog-only flags, while a stale count projection cannot be adopted',()=>options(async()=>{
   const legacy=fixture(false);await legacy.value.items(null,()=>{});assert.equal(legacy.calls.every(call=>call.options.users_only===undefined),true);

@@ -100,7 +100,6 @@ def original(value, color=None):
 
 
 def page(value):
-    continuation = value.next_cursor
     return {
         "generation": str(value.generation),
         "entries": [
@@ -114,15 +113,8 @@ def page(value):
             }
             for entry in value.entries
         ],
-        "next_cursor": None
-        if continuation is None
-        else {
-            "collection_id": continuation.collection_id,
-            "generation": str(continuation.generation),
-            "scope": list(continuation.scope),
-            "position": str(continuation.position),
-            "identity": continuation.identity,
-        },
+        "next_cursor": wire.page_cursor(value.next_cursor),
+        "previous_cursor": wire.page_cursor(value.previous_cursor),
     }
 
 
@@ -147,6 +139,7 @@ def dispatch(repository, payload):
             "color",
             "users_only",
             "include_details",
+            "backwards",
         },
     )
     op = request["op"]
@@ -221,7 +214,7 @@ def dispatch(repository, payload):
             {"op"},
             {"limit", "cursor", "users_only"}
             | (
-                {"category_id", "trashed", "include_details"}
+                {"category_id", "trashed", "include_details", "backwards"}
                 if op == "page_items"
                 else {"include_counts"}
             ),
@@ -246,6 +239,7 @@ def dispatch(repository, payload):
                     category_id=request.get("category_id"),
                     trashed=request.get("trashed", False),
                     include_details=request.get("include_details", False),
+                    backwards=request.get("backwards", False),
                 )
             )
         else:

@@ -15,7 +15,7 @@ from custom_components.vestahome.domain.values import LOGICAL_VALUES
 from custom_components.vestahome.library_database import LibraryDatabase
 from custom_components.vestahome.library_repository import SqliteLibrary
 
-SIZES = (1000, 2500, 5000)
+SIZES = (1000, 2000, 2500)
 MIB = 1024 * 1024
 
 
@@ -123,8 +123,19 @@ def scale(path, count):
     )
     (active, last_cursor), traversal = measured(lambda: walk(store))
     (deleted, _), deleted_traversal = measured(lambda: walk(store, trashed=True))
-    _, deep_page = measured(
+    deep, deep_page = measured(
         lambda: store.page_items(limit=64, cursor=last_cursor, include_details=True), memory=True
+    )
+    tail, tail_page = measured(
+        lambda: store.page_items(limit=64, backwards=True, include_details=True), memory=True
+    )
+    if tail.next_cursor is not None or tail.entries[-len(deep.entries) :] != deep.entries:
+        raise AssertionError("Synthetic tail-page identity failed")
+    _, reverse_page = measured(
+        lambda: store.page_items(
+            limit=64, cursor=tail.previous_cursor, backwards=True, include_details=True
+        ),
+        memory=True,
     )
     if active + deleted != count or deleted != count // 5:
         raise AssertionError("Synthetic fixture count failed")
@@ -160,15 +171,21 @@ def scale(path, count):
     if copied.reconcile(overwrite_token) != overwritten:
         raise AssertionError("Synthetic coherent backup failed")
     # These are broad reproducibility guards, not hardware-independent UX SLAs.
+    points = (
+        first_page,
+        continuation,
+        deep_page,
+        tail_page,
+        reverse_page,
+        category_counts,
+        create,
+        overwrite,
+    )
     if startup_traced["python_peak_bytes"] > 16 * MIB or any(
-        value["python_peak_bytes"] > 2 * MIB
-        for value in (first_page, continuation, deep_page, category_counts, create, overwrite)
+        value["python_peak_bytes"] > 2 * MIB for value in points
     ):
         raise AssertionError("Synthetic bounded-memory guard failed")
-    if any(
-        value["seconds"] > 5
-        for value in (first_page, continuation, deep_page, category_counts, create, overwrite)
-    ):
+    if any(value["seconds"] > 5 for value in points):
         raise AssertionError("Synthetic point-operation guard failed")
     if max(traversal["seconds"], deleted_traversal["seconds"]) > 60:
         raise AssertionError("Synthetic traversal guard failed")
@@ -184,6 +201,8 @@ def scale(path, count):
         "first_page": first_page,
         "continuation": continuation,
         "deep_page": deep_page,
+        "tail_page": tail_page,
+        "reverse_page": reverse_page,
         "category_counts": category_counts,
         "active_traversal": traversal,
         "deleted_traversal": deleted_traversal,

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { schedulerClock,validateScheduleFields,ScheduleReviewStore,scheduleTransitionDetails } from '../custom_components/vestahome/frontend/schedule-review.js';
+import { schedulerClock,validateScheduleFields,ScheduleReviewStore,scheduleTransitionDetails } from './archive/schedule-prototype.js';
 import { TRANSITIONS } from '../custom_components/vestahome/frontend/editor.js';
 
 const now=new Date('2026-10-16T12:00:00Z'),zone='America/New_York';

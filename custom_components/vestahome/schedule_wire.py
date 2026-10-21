@@ -1,0 +1,134 @@
+"""Strict administrator scheduling requests on the retained Library worker."""
+
+import json
+from datetime import UTC, datetime
+
+from .domain.history import identity
+from .domain.scheduling import ScheduleError
+from .schedule_store import encode, pairs
+
+MUTATIONS = ("create", "edit", "delete", "quiet", "publish_now")
+
+
+def parse(payload):
+    try:
+        if (
+            type(payload) is not str
+            or not 1 <= len(payload) <= 16384
+            or len(payload.encode()) > 16384
+        ):
+            raise ValueError()
+        request = json.loads(payload, object_pairs_hook=pairs)
+        if type(request) is not dict:
+            raise ValueError()
+        op = request.get("op")
+        if op in ("list", "initialize"):
+            expected = {"op"} | ({"confirm"} if op == "initialize" else set())
+        elif op == "get":
+            expected = {"op", "store_id", "generation", "id"}
+        elif op in MUTATIONS:
+            expected = {"op", "store_id", "generation", "request_id"} | (
+                {"quiet"} if op == "quiet" else {"id"}
+            )
+            expected |= (
+                {"definition"}
+                if op in ("create", "edit")
+                else {"revision", "override_quiet", "confirm"}
+                if op == "publish_now"
+                else {"confirm"}
+                if op == "delete"
+                else set()
+            )
+            identity(request["request_id"])
+        else:
+            raise ValueError()
+        if set(request) != expected:
+            raise ValueError()
+        if "confirm" in request and request["confirm"] is not True:
+            raise ValueError()
+        if "store_id" in request:
+            identity(request["store_id"])
+            value = request["generation"]
+            if (
+                type(value) is not str
+                or not value.isascii()
+                or not value.isdecimal()
+                or len(value) > 19
+                or str(int(value)) != value
+                or int(value) >= 2**63
+            ):
+                raise ValueError()
+        if "id" in request:
+            identity(request["id"])
+        if op == "publish_now" and (
+            type(request["revision"]) is not int
+            or not 1 <= request["revision"] < 2**63
+            or type(request["override_quiet"]) is not bool
+        ):
+            raise ValueError()
+        return request
+    except ValueError, KeyError, TypeError, UnicodeError, RecursionError:
+        raise ScheduleError("invalid_schedule_request") from None
+
+
+def public(value):
+    if value["state"] != "ready":
+        return value
+    return {
+        "state": "ready",
+        "store_id": value["store_id"],
+        "generation": str(value["generation"]),
+        "quiet": value["quiet"],
+        "entries": [
+            {
+                key: entry[key]
+                for key in (
+                    "id",
+                    "revision",
+                    "series_id",
+                    "target_id",
+                    "local",
+                    "repeat",
+                    "zone",
+                    "state",
+                    "reason",
+                )
+            }
+            for entry in value["entries"]
+        ],
+    }
+
+
+def dispatch(store, payload, timezone, *, now=None):
+    request = parse(payload)
+    op = request["op"]
+    if op == "initialize":
+        value = store.initialize()
+    elif op == "list":
+        value = store.snapshot()
+    elif op == "get":
+        value = store.snapshot()
+        if (
+            value.get("store_id") != request["store_id"]
+            or str(value.get("generation")) != request["generation"]
+        ):
+            raise ScheduleError("stale_schedules")
+        entry = next((e for e in value["entries"] if e["id"] == request["id"]), None)
+        if entry is None:
+            raise ScheduleError("schedule_missing")
+        return encode(
+            {
+                "state": "ready",
+                "store_id": value["store_id"],
+                "generation": str(value["generation"]),
+                "entry": entry,
+            }
+        )
+    elif op in MUTATIONS and op != "publish_now":
+        value = store.mutate(request, now or datetime.now(UTC), timezone)
+    else:
+        raise ScheduleError("invalid_schedule_request")
+    result = public(value)
+    if op in MUTATIONS:
+        result["operation_id"] = request["request_id"]
+    return encode(result)

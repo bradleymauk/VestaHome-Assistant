@@ -45,9 +45,29 @@ def dispatch(owner, payload):
                 raise ValueError()
         elif op == "list" and set(request) == {"op"}:
             pass
-        elif op == "get" and set(request) == {"op", "store_id", "revision", "identity"}:
+        elif op in ("get", "delete", "upgrade"):
+            expected = {"op", "store_id", "revision"} | {
+                "get": {"identity"},
+                "delete": {"operation_id", "identities", "confirm"},
+                "upgrade": {"confirm"},
+            }[op]
+            if set(request) != expected:
+                raise ValueError()
             identity(request["store_id"])
-            identity(request["identity"])
+            if op == "get":
+                identity(request["identity"])
+            else:
+                if type(request["confirm"]) is not bool or not request["confirm"]:
+                    raise ValueError()
+                if op == "delete":
+                    identity(request["operation_id"])
+                    items = request["identities"]
+                    if type(items) is not list or not 1 <= len(items) <= 30:
+                        raise ValueError()
+                    for item in items:
+                        identity(item)
+                    if len(set(items)) != len(items):
+                        raise ValueError()
             revision = request["revision"]
             if (
                 type(revision) is not str
@@ -64,8 +84,29 @@ def dispatch(owner, payload):
         raise HistoryError("invalid_history_request") from None
     if op == "initialize":
         owner.initialize()
+    receipt = None
+    if op == "upgrade":
+        owner.upgrade(request["store_id"], int(request["revision"]))
+    elif op == "delete":
+        _, committed, count = owner.delete(
+            request["store_id"],
+            int(request["revision"]),
+            request["operation_id"],
+            tuple(request["identities"]),
+        )
+        receipt = {
+            "operation_id": request["operation_id"],
+            "revision": str(committed),
+            "deleted_count": count,
+        }
     state, summaries = owner.list_metadata()
-    result = {"store_id": state.store_id, "revision": str(state.revision)}
+    result = {
+        "store_id": state.store_id,
+        "revision": str(state.revision),
+        "schema_version": state.schema_version,
+    }
+    if receipt is not None:
+        result["deletion"] = receipt
     if op == "get":
         if request["store_id"] != state.store_id or int(request["revision"]) != state.revision:
             raise HistoryError("stale_history")

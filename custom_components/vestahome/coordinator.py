@@ -91,6 +91,8 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
     def _attach_presentation(self):
         # Keep HA's normal polling ownership without emitting its intermediate
         # read callbacks before health/timestamp restoration has completed.
+        if self._history and not self._presentation_listeners:
+            self._history.reset_observation()
         return self.async_add_listener(lambda: None, context="websocket")
 
     @callback
@@ -112,6 +114,9 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
             try:
                 result = await self._read_task
                 self._require_current_read(generation)
+                if self._history:
+                    await self._history.observed(result, capture=bool(self._presentation_listeners))
+                    self._require_current_read(generation)
                 self.last_observed_at = utcnow()
                 return result
             except LocalApiError as error:
@@ -166,7 +171,7 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
         self._invalidate_readback()
         await super().async_refresh()
 
-    async def async_publish(self, message: LogicalMessage, **options):
+    async def async_publish(self, message: LogicalMessage, *, admission=None, **options):
         """Admit one explicit send, cancel obsolete reads and queue one readback."""
         # Preflight cannot disturb good in-flight work or last-known outcomes.
         encode_message(message, **options)
@@ -189,6 +194,8 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
             async with self._read_lock:
                 if self._closing or generation != self._generation:
                     raise asyncio.CancelledError()
+                if admission is not None:
+                    admission()
                 dispatched = True
                 self._send_task = asyncio.create_task(
                     async_publish_message(self.hass, self._draft, message, **options),

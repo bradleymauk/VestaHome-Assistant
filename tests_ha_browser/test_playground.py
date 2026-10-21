@@ -1,5 +1,8 @@
 """Existing isolated browsers: virtual publication and WPF-style command geometry."""
 
+import sqlite3
+from contextlib import closing
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -9,6 +12,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.vestahome.const import CONF_PLAYGROUND, PLAYGROUND_UNIQUE_ID
 from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.history_repository import SCHEMA_V1, HistoryRepository
 
 # Reuse the existing browser lifecycle owner and both required engine fixtures.
 from tests_ha_browser.test_workspace import browser_engine as browser_engine
@@ -52,6 +56,64 @@ async def install_current_clock(workspace):
     }""")
 
 
+async def test_copy_live_layout_and_tabbed_guide(virtual_workspace):
+    workspace, _ = virtual_workspace
+    capture = workspace.locator("[data-input]")
+    await expect(workspace.locator("[data-finish]")).to_have_count(0)
+    await expect(workspace.locator("#current-heading")).to_have_count(0)
+    await expect(workspace.locator("[data-schedules]")).to_have_count(0)
+    await expect(workspace.get_by_role("combobox", name="Board", exact=True)).to_be_visible()
+    await capture.focus()
+    await capture.press("A")
+    await workspace.locator("[data-send]").click()
+    await expect(workspace.locator("[data-send]")).to_be_enabled()
+    await workspace.locator("[data-clear]").click()
+    await workspace.locator("[data-copy-live]").click()
+    await expect(capture).to_be_focused()
+    assert await workspace.evaluate("element=>element.draft.cells[0]") == "A"
+    await capture.press("Control+z")
+    assert await workspace.evaluate("element=>element.draft.cells[0]") == "Blank"
+    bounds = await workspace.evaluate("""element=>{
+      const root=element.shadowRoot,current=root.querySelector('[data-current]').getBoundingClientRect(),
+        draft=root.querySelector('[data-draft]').getBoundingClientRect(),
+        rails=[root.querySelector('[data-refresh]'),root.querySelector('[data-guide]'),root.querySelector('[data-history]')],
+        gaps=['[data-current]','[data-draft]'].map(selector=>{
+          const node=root.querySelector(selector),board=node.getBoundingClientRect(),
+            panel=node.closest('section').getBoundingClientRect();
+          return [board.left-panel.left,panel.right-board.right];
+        });
+      return {current:current.width,draft:draft.width,gaps,rails:rails.map(node=>node.getBoundingClientRect().left)};
+    }""")
+    assert abs(bounds["current"] - bounds["draft"]) < 1
+    assert max(bounds["rails"]) - min(bounds["rails"]) < 1
+    for left, right in bounds["gaps"]:
+        assert abs(left - right) < 1
+    await workspace.locator("[data-guide]").click()
+    guide = workspace.locator(".playground-guide")
+    await expect(guide.get_by_role("tab")).to_have_text(
+        ["Keyboard Map", "Selection", "Copy/Paste", "History"]
+    )
+    await expect(guide.locator(".guide-keymap table")).to_have_count(3)
+    rows = await guide.locator(".guide-keymap table").evaluate_all("""tables=>tables.map(table=>
+      [...table.rows].map(row=>[...row.cells].map(cell=>{
+        const bounds=cell.getBoundingClientRect();return {top:bounds.top,bottom:bounds.bottom};
+      })))""")
+    for table in rows:
+        for index, (bit, shortcut) in enumerate(table):
+            assert abs(bit["top"] - shortcut["top"]) < 1
+            assert abs(bit["bottom"] - shortcut["bottom"]) < 1
+            assert abs(bit["bottom"] - bit["top"] - 45) < 1
+            if index < len(rows[0]):
+                assert abs(bit["bottom"] - rows[0][index][0]["bottom"]) < 1
+    await guide.get_by_role("tab", name="History", exact=True).click()
+    await expect(guide.locator("#guide-page-0")).not_to_be_visible()
+    await guide.get_by_role("tab", name="History", exact=True).press("Home")
+    await expect(guide.get_by_role("tab", name="Keyboard Map", exact=True)).to_be_focused()
+    await guide.get_by_role("tab", name="Keyboard Map", exact=True).press("Escape")
+    await expect(guide).not_to_be_visible()
+    await expect(workspace.locator("[data-guide]")).to_be_focused()
+
+
 async def test_history_preview_transfer_and_undo_never_republish(virtual_workspace):
     workspace, _ = virtual_workspace
     capture = workspace.locator("[data-input]")
@@ -68,7 +130,8 @@ async def test_history_preview_transfer_and_undo_never_republish(virtual_workspa
     await rows.first.click()
     await expect(history.locator("[data-detail]")).to_be_visible()
     assert await workspace.evaluate("element=>element.draft.cells[0]") == "Blank"
-    await history.locator("[data-load]").click()
+    await expect(history.locator("[data-load]")).to_be_hidden()
+    await history.locator('[data-row-action="load"]').click()
     await expect(history).not_to_be_visible()
     assert await workspace.evaluate("element=>element.draft.cells[0]") == "A"
     await expect(capture).to_be_focused()
@@ -76,6 +139,162 @@ async def test_history_preview_transfer_and_undo_never_republish(virtual_workspa
     assert await workspace.evaluate("element=>element.draft.cells[0]") == "Blank"
     await workspace.locator("[data-history]").click()
     await expect(history.get_by_role("option")).to_have_count(1)
+    manager = workspace.locator(".manage-panel")
+    await expect(manager.get_by_role("tab")).to_have_text(["Schedule", "History"])
+    await history.get_by_role("option").first.click()
+    preview = await history.locator("[data-preview]").bounding_box()
+    assert preview is not None and preview["width"] <= 641
+    await history.get_by_role("option").first.press("Escape")
+    await expect(manager).not_to_be_visible()
+    await expect(workspace.locator("[data-history]")).to_be_focused()
+
+
+async def test_history_extended_selection_cancel_delete_and_adjacent_focus(virtual_workspace):
+    workspace, _ = virtual_workspace
+    capture = workspace.locator("[data-input]")
+    for character in ("A", "B", "C"):
+        await capture.focus()
+        await capture.press(character)
+        await workspace.locator("[data-send]").click()
+        await expect(workspace.locator("[data-notice]")).to_contain_text("Published locally")
+        await expect(workspace.locator("[data-send]")).to_be_enabled()
+    original = await workspace.evaluate(
+        "element=>({current:element.session.state.current,draft:[...element.draft.cells],revision:element.draft.revision})"
+    )
+    await workspace.locator("[data-history]").click()
+    history = workspace.locator("[data-publish-history]")
+    rows = history.get_by_role("option")
+    await expect(rows).to_have_count(3)
+    await rows.nth(0).click()
+    await expect(history.locator("[data-refresh]")).to_be_enabled()
+    await rows.nth(1).click(modifiers=["Shift"])
+    await expect(history.locator("[data-refresh]")).to_be_enabled()
+    await expect(history.locator("[data-count]")).to_have_text("2 selected")
+    await expect(history.locator("[data-detail]")).not_to_be_visible()
+    await expect(history.locator("[data-row-action]:visible")).to_have_count(0)
+    await expect(history.locator("[data-load]")).to_be_disabled()
+    await rows.nth(1).press("Delete")
+    confirmation = workspace.locator('dialog[aria-labelledby="history-initialize-title"]')
+    await expect(confirmation.locator("[data-cancel]")).to_be_focused()
+    await expect(confirmation.locator("[data-cancel]")).to_have_text("cancel")
+    await confirmation.locator("[data-cancel]").press("Escape")
+    await expect(confirmation).not_to_be_visible()
+    await expect(workspace.locator(".manage-panel")).to_be_visible()
+    await expect(rows).to_have_count(3)
+    await history.locator("[data-delete-selected]").click()
+    await confirmation.locator("[data-confirm]").click()
+    await expect(rows).to_have_count(1)
+    await expect(rows.first).to_be_focused()
+    await expect(history.locator("[data-detail]")).not_to_be_visible()
+    assert (
+        await workspace.evaluate(
+            "element=>({current:element.session.state.current,draft:[...element.draft.cells],revision:element.draft.revision})"
+        )
+        == original
+    )
+    await workspace.locator(".manage-panel > .dialog-titlebar [data-dialog-dismiss]").click()
+    await workspace.locator("[data-history]").click()
+    await expect(history.get_by_role("option")).to_have_count(1)
+
+
+@pytest.mark.parametrize("reconnect", [False, True])
+async def test_history_lost_committed_reply_checks_exact_original_without_redelete(
+    virtual_workspace, reconnect
+):
+    workspace, _ = virtual_workspace
+    capture = workspace.locator("[data-input]")
+    await capture.focus()
+    await capture.press("A")
+    await workspace.locator("[data-send]").click()
+    await expect(workspace.locator("[data-send]")).to_be_enabled()
+    await expect(workspace.locator("[data-notice]")).to_contain_text("Published locally")
+    await workspace.locator("[data-history]").click()
+    history = workspace.locator("[data-publish-history]")
+    await history.get_by_role("option").first.click()
+    await expect(history.locator("[data-delete-selected]")).to_be_enabled()
+    original = await workspace.evaluate(
+        "element=>({current:element.session.state.current,draft:[...element.draft.cells],revision:element.draft.revision})"
+    )
+    await workspace.evaluate("""element=>{
+      const panel=element.historyPanel,original=panel.client.hass,requests=element.reviewHistoryDeletes=[];
+      const wrapper=Object.create(original);wrapper.callWS=async request=>{
+        const payload=request.type==='vestahome/history'?JSON.parse(request.payload):null;
+        if(payload?.op==='delete')requests.push(payload);
+        const result=await original.callWS(request);
+        if(payload?.op==='delete'&&requests.length===1)throw new Error('Synthetic reply lost after committed deletion');
+        return result;
+      };element.reviewHistoryHass=wrapper;panel.connect(wrapper);
+    }""")
+    await history.locator("[data-delete-selected]").click()
+    confirmation = workspace.locator('dialog[aria-labelledby="history-initialize-title"]')
+    await confirmation.locator("[data-confirm]").click()
+    await expect(history.locator("[data-notice]")).to_contain_text("outcome is not confirmed")
+    await expect(history.locator("[data-delete-selected]")).to_be_disabled()
+    if reconnect:
+        await workspace.evaluate(
+            "element=>{element.historyPanel.disconnect();element.historyPanel.connect(element.reviewHistoryHass);}"
+        )
+        await workspace.locator("[data-history]").click()
+    await expect(history.locator("[data-check]")).to_be_visible()
+    await history.locator("[data-check]").click()
+    await expect(history.locator("[data-notice]")).to_contain_text("Deleted 1 History entry")
+    await expect(history.get_by_role("option")).to_have_count(0)
+    await expect(history.locator("[data-refresh]")).to_be_focused()
+    assert await workspace.evaluate(
+        "element=>element.reviewHistoryDeletes.length===2&&JSON.stringify(element.reviewHistoryDeletes[0])===JSON.stringify(element.reviewHistoryDeletes[1])"
+    )
+    assert (
+        await workspace.evaluate(
+            "element=>({current:element.session.state.current,draft:[...element.draft.cells],revision:element.draft.revision})"
+        )
+        == original
+    )
+
+
+def legacy_history_fixture(path):
+    """Explicit disposable-HA fixture only; never a runtime downgrade/repair path."""
+    repository = HistoryRepository(path)
+    state = repository.validate_startup()
+    assert state.revision == 0 and repository.list_metadata()[1] == ()
+    with closing(sqlite3.connect(path, autocommit=True)) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute("DROP TABLE state")
+        connection.execute("DROP TABLE deletions")
+        connection.execute(SCHEMA_V1[0])
+        connection.execute("INSERT INTO state VALUES(1,?,0)", (state.store_id,))
+        connection.execute("PRAGMA user_version=1")
+        connection.execute("COMMIT")
+    assert HistoryRepository(path).validate_startup().schema_version == 1
+    return path.read_bytes()
+
+
+async def test_legacy_history_upgrade_is_explicit_cancel_first_and_preserves_identity(
+    virtual_workspace, hass
+):
+    workspace, _ = virtual_workspace
+    # hass.config is the existing isolated temporary installation fixture, not
+    # a path discovered on the owner's machine or a running production store.
+    path = Path(hass.config.path("vestahome", "history.sqlite3"))
+    before = await hass.async_add_executor_job(legacy_history_fixture, path)
+    await workspace.locator("[data-history]").click()
+    history = workspace.locator("[data-publish-history]")
+    await expect(history.locator("[data-upgrade]")).to_be_visible()
+    identity = await workspace.evaluate("element=>element.historyPanel.scope.store_id")
+    await history.locator("[data-upgrade]").click()
+    confirmation = workspace.locator('dialog[aria-labelledby="history-initialize-title"]')
+    await expect(confirmation.locator("[data-cancel]")).to_be_focused()
+    await confirmation.locator("[data-cancel]").click()
+    assert await hass.async_add_executor_job(path.read_bytes) == before
+    await history.locator("[data-upgrade]").click()
+    await confirmation.locator("[data-confirm]").click()
+    await expect(history.locator("[data-notice]")).to_contain_text("History upgraded")
+    await expect(history.locator("[data-upgrade]")).not_to_be_visible()
+    assert await workspace.evaluate(
+        "element=>({id:element.historyPanel.scope.store_id,revision:element.historyPanel.scope.revision,schema:element.historyPanel.scope.schema_version})"
+    ) == {"id": identity, "revision": "1", "schema": 2}
+    await workspace.locator(".manage-panel > .dialog-titlebar [data-dialog-dismiss]").click()
+    await workspace.locator("[data-history]").click()
+    await expect(history.locator("[data-upgrade]")).not_to_be_visible()
 
 
 async def test_virtual_current_acceptance_supersession_and_reduced_motion(

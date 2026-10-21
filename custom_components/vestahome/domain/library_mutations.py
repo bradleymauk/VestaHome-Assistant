@@ -121,14 +121,24 @@ class LibraryMutations:
         return self._write(replace(item, category_id=category.id, revision=item.revision + 1))
 
     def edit(self, identity, revision, name, category_id):
-        """Commit a captured name/category edit as one item revision, or neither."""
+        """Commit a Saved edit and its WPF-compatible date as one revision."""
+        return self._edit(identity, revision, name, category_id, recapture=True)
+
+    def _edit(self, identity, revision, name, category_id, *, recapture):
         item = self._expected(identity, revision, trashed=False)
         category = self._category(category_id)
         normalized = self._free_name(name, excluding=identity)
-        if (normalized, category.id) == (item.name, item.category_id):
+        timestamp = self._timestamp() if recapture else item.captured_utc
+        if (normalized, category.id, timestamp) == (item.name, item.category_id, item.captured_utc):
             return item
         return self._write(
-            replace(item, name=normalized, category_id=category.id, revision=item.revision + 1)
+            replace(
+                item,
+                name=normalized,
+                category_id=category.id,
+                captured_utc=timestamp,
+                revision=item.revision + 1,
+            )
         )
 
     def delete(self, identity, revision):

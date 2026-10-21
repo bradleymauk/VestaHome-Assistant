@@ -29,6 +29,7 @@ class PublishHistory:
         self._latest = None
         self._tasks = set()
         self._closed = False
+        self._observed = None
 
     def _time(self):
         return self.clock().astimezone(UTC).isoformat().replace("+00:00", "Z")
@@ -72,6 +73,7 @@ class PublishHistory:
 
     def acknowledged(self, record):
         """Start one retained local capture only after an actual physical ACK."""
+        self._observed = record.message
         try:
             record = replace(record, summary=replace(record.summary, published_utc=self._time()))
         except Exception:
@@ -85,6 +87,33 @@ class PublishHistory:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return task
+
+    def reset_observation(self):
+        """A newly viewed target starts with a quiet read, like WPF selection."""
+        self._observed = None
+
+    async def observed(self, message, *, capture=True):
+        """First/unchanged reads stay quiet; an ACK seeds readback deduplication."""
+        if self._closed:
+            return
+        previous, self._observed = self._observed, message
+        if not capture or previous is None or previous == message:
+            return
+        record = self.prepare(message)
+        record = replace(record, summary=replace(record.summary, source="observed"))
+        self._status(record, "pending")
+        try:
+            state, _ = await self.service.async_history_metadata()
+            await self.service.async_observe_history(record, state.revision)
+        except asyncio.CancelledError:
+            # The retained SQL worker may still commit. Report unconfirmed local
+            # capture, preserve cancellation, and never repair it with a send.
+            self._status(record, "failed")
+            raise
+        except Exception:
+            self._status(record, "failed")
+            return
+        self._status(record, "saved")
 
     async def _record(self, record):
         try:

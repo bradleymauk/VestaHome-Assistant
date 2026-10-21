@@ -1,0 +1,230 @@
+"""One standalone executor; reserve before sending and never replay an uncertain run."""
+
+import asyncio
+import json
+from datetime import UTC, datetime
+from functools import partial
+
+from .domain.message import LogicalMessage
+from .domain.scheduling import ScheduleError, instant, is_quiet
+from .errors import DeliveryUncertain, LocalApiError, OperationBusy
+from .schedule_wire import encode, parse, public
+
+
+class ScheduleRuntime:
+    """Injected clock/target seams let tests run without HA, sockets or real time."""
+
+    def __init__(self, service, resolve, timezone, *, clock=lambda: datetime.now(UTC)):
+        self.service, self.resolve, self.timezone, self.clock = service, resolve, timezone, clock
+        self.epoch = 0
+        self.closed = False
+        self.running = False
+        self.task = None
+        self.startup = True
+        self.wake = asyncio.Event()
+        self.manual_task = None
+
+    async def call(self, method, *args, **kwargs):
+        return await self.service._call(partial(method, *args, **kwargs))
+
+    @property
+    def store(self):
+        return self.service._schedules
+
+    def invalidate(self):
+        self.epoch += 1
+
+    def start(self, create_task=asyncio.create_task):
+        if self.task is None and not self.closed:
+            self.task = create_task(self._loop(), name="vestahome-scheduler")
+
+    async def publication_guard(self, identity, *, override=False):
+        """Manual Publish uses the same policy and one-request override as schedules."""
+        target, epoch, timezone = self.resolve(identity), self.epoch, self.timezone()
+        value = await self.call(self.store.snapshot)
+        policy = value.get("quiet")
+
+        def admit():
+            if self.closed or self.resolve(identity) is not target or epoch != self.epoch:
+                raise ScheduleError("target_unavailable")
+            if (
+                policy is not None
+                and not override
+                and not getattr(target, "virtual", False)
+                and is_quiet(policy, self.clock(), timezone)
+            ):
+                raise ScheduleError("quiet_hours")
+
+        admit()
+        return admit
+
+    async def _loop(self):
+        while not self.closed:
+            try:
+                await self.tick()
+            except Exception:
+                # Missing/corrupt/busy stores remain unavailable, never reset.
+                pass
+            try:
+                await asyncio.wait_for(self.wake.wait(), timeout=15)
+            except TimeoutError:
+                pass
+
+    async def tick(self):
+        if self.closed or self.running:
+            return
+        self.running = True
+        self.manual_task = asyncio.current_task()
+        try:
+            value = await self.call(self.store.snapshot)
+            if value["state"] != "ready":
+                self.startup = False
+                return
+            startup = self.startup
+            for entry in value["entries"]:
+                if self.closed:
+                    return
+                if entry["state"] == "claimed":
+                    await self.call(self.store.finish, entry, "interrupted", self.clock())
+                    continue
+                if entry["state"] != "active":
+                    continue
+                due = instant(entry["local"], entry["zone"])
+                # Invalid DST clocks become missed only once their local date/time is due.
+                if due is None:
+                    from .domain.scheduling import local_time, zone
+
+                    if local_time(entry["local"]) > self.clock().astimezone(
+                        zone(entry["zone"])
+                    ).replace(tzinfo=None):
+                        continue
+                elif due > self.clock():
+                    continue
+                await self.execute(entry, startup=startup)
+            self.startup = False
+        finally:
+            self.running = False
+            self.manual_task = None
+
+    async def execute(self, entry, *, startup=False, request=None, authority=None):
+        epoch = self.epoch
+        captured, quiet = await self.call(
+            self.store.claim,
+            entry["id"],
+            entry["revision"],
+            manual=request is not None,
+            request=request,
+        )
+        if captured is None:
+            return
+        target = self.resolve(captured["target_id"])
+        manual = request is not None
+
+        def admission():
+            if authority is not None:
+                authority()
+            if (
+                self.closed
+                or epoch != self.epoch
+                or self.resolve(captured["target_id"]) is not target
+            ):
+                raise ScheduleError("target_unavailable")
+            due, now = instant(captured["local"], captured["zone"]), self.clock()
+            if due is None and not manual:
+                raise ScheduleError("invalid_local_time")
+            if not manual and (startup or (now - due).total_seconds() > 60):
+                raise ScheduleError("startup_overdue" if startup else "late")
+            if (
+                not getattr(target, "virtual", False)
+                and (
+                    is_quiet(quiet, now, captured["zone"])
+                    or not manual
+                    and is_quiet(quiet, due, captured["zone"])
+                )
+                and not (manual and request["override_quiet"])
+            ):
+                raise ScheduleError("quiet_hours")
+
+        outcome = "delivery_uncertain"
+        try:
+            if target is None or target.closed:
+                raise ScheduleError("target_unavailable")
+            admission()
+            await target.async_publish(
+                LogicalMessage.from_json(json.dumps(captured["message"])),
+                admission=admission,
+                **captured["options"],
+            )
+            outcome = "published"
+        except ScheduleError as error:
+            outcome = (
+                error.code
+                if error.code
+                in (
+                    "target_unavailable",
+                    "invalid_local_time",
+                    "startup_overdue",
+                    "late",
+                    "quiet_hours",
+                    "blocked",
+                )
+                else "failed"
+            )
+            if manual and error.code == "quiet_hours":
+                outcome = "blocked"
+        except OperationBusy:
+            outcome = "busy" if not manual else "blocked"
+        except DeliveryUncertain:
+            outcome = "delivery_uncertain"
+        except LocalApiError:
+            outcome = "failed"
+        except asyncio.CancelledError:
+            # A persisted claim survives until shutdown drain/restart marks it uncertain.
+            raise
+        except Exception:
+            outcome = "delivery_uncertain"
+        await self.call(self.store.finish, captured, outcome, self.clock())
+
+    async def manual(self, payload, *, admission=None):
+        request = parse(payload)
+        if request["op"] != "publish_now" or self.closed or self.running:
+            raise ScheduleError("schedule_running")
+        self.running = True
+        self.manual_task = asyncio.current_task()
+        try:
+            await self.execute(
+                {"id": request["id"], "revision": request["revision"]},
+                request=request,
+                authority=admission,
+            )
+            state = await self.call(self.store.snapshot)
+            receipt = next(
+                receipt for receipt in state["receipts"] if receipt["id"] == request["request_id"]
+            )
+            return encode(
+                {
+                    **public(state),
+                    "operation_id": request["request_id"],
+                    "publication_outcome": receipt["outcome"],
+                }
+            )
+        finally:
+            self.running = False
+            self.manual_task = None
+
+    def begin_close(self):
+        """Fence dispatch synchronously and capture only already-admitted owners."""
+        self.closed = True
+        self.invalidate()
+        self.wake.set()
+        return frozenset(task for task in (self.task, self.manual_task) if task is not None)
+
+    async def wait_closed(self, tasks):
+        """Drain captured owners without cancelling claims or final receipt writes."""
+        if tasks:
+            await asyncio.shield(asyncio.gather(*tasks, return_exceptions=True))
+
+    async def close(self):
+        tasks = self.begin_close()
+        async with asyncio.timeout(60):
+            await self.wait_closed(tasks)

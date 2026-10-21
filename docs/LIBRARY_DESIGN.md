@@ -315,10 +315,10 @@ not a public wire protocol, sync schema or Saved/Deleted capacity limit:
   The window is count-based, not time-based. Lost prepare replies can consume slots
   but cannot mutate content. No automatic retry, clock expiry or background trim.
   Receipt results have a 2048-byte database guard. Requests are limited to 256 KiB;
-  exact reorder inputs to 5000 canonical UUIDs. This admits a complete category at
-  the owner-selected recurring test ceiling, not a Library capacity limit. Larger
+  exact reorder inputs to 5000 canonical UUIDs. This exceeds the current recurring
+  test ceiling; it is not a Library capacity limit. Larger
   commands fail explicitly; never truncate or silently chunk. No new partial-order
-  or sync protocol is chosen. Admission/commit are measured at 1k/2.5k/5k with broad
+  or sync protocol is chosen. Admission/commit are measured at 1k/2k/2.5k with broad
   16 MiB traced-Python and 15-second regression guards, not UX SLAs.
 - Item pages use rank descending/UUID ascending keysets; category pages use stored
   position/UUID ascending with Saved last. Default 32, maximum 64 summaries, one
@@ -363,7 +363,7 @@ flow or a client command. No store has been installed on the owner's HA Green:
   board snapshot or identity set. A cooperative 30-second worker validation budget
   uses SQLite progress interruption plus checks between Python records. Timeout
   means incomplete admission, not an empty Library. This provisional budget must
-  be measured against owner-selected 1k/2.5k/5k workloads; it is not a content-count cap.
+  be measured against owner-selected 1k/2k/2.5k workloads; it is not a content-count cap.
 - The async service is loop-affine and requires a host-supplied executor adapter
   whose awaitable completes only when the callable has finished. All filesystem,
   SQLite, request hashing/serialization and semantic scan work stays in the worker.

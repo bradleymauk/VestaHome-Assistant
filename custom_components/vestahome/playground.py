@@ -89,8 +89,10 @@ class PlaygroundCoordinator(PresentationSource):
         finally:
             self._notify_presentation()
 
-    async def _commit(self, message, options, capture):
+    async def _commit(self, message, options, capture, admission=None):
         try:
+            if admission is not None:
+                admission()
             if self._history:
                 snapshot = await self._history.async_virtual(capture, self._snapshot.revision)
             else:
@@ -106,7 +108,7 @@ class PlaygroundCoordinator(PresentationSource):
         finally:
             self._notify_presentation()
 
-    async def async_publish(self, message, **options):
+    async def async_publish(self, message, *, admission=None, **options):
         if not isinstance(message, LogicalMessage):
             raise InvalidPublishMessage()
         validate_transition(**options)
@@ -123,6 +125,7 @@ class PlaygroundCoordinator(PresentationSource):
                 message,
                 {key: value for key, value in options.items() if value is not None},
                 self._history.prepare(message) if self._history else None,
+                admission,
             ),
             name="vestahome-playground",
         )

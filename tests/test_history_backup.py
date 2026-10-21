@@ -77,6 +77,21 @@ class BackupCases:
         self.assertEqual(sentinel.read_bytes(), b"synthetic preserved")
         self.assertEqual(len(list(self.destination.iterdir())), 1)
 
+    def test_history_deletion_and_backup_preserve_current_and_saved(self):
+        state, entries = self.history.list_metadata()
+        operation = "00000000-0000-0000-0000-000000000991"
+        self.history.delete(state.store_id, state.revision, operation, (entries[0].identity,))
+        self.assertEqual(self.library.get_playground(), self.current)
+        self.assertEqual(self.library.get(self.saved_id).message, self.record.message)
+        receipt = self.backup()
+        self.assertEqual((receipt.history.revision, receipt.current.revision), (2, 1))
+        reopened = HistoryInstallation(self.destination / "history.sqlite3")
+        reopened.validate_startup()
+        self.assertEqual(reopened.list_metadata()[1], ())
+        self.assertEqual(
+            reopened.delete(state.store_id, 1, operation, (entries[0].identity,))[1:], (2, 1)
+        )
+
     def test_interrupted_copy_keeps_partial_output_without_complete_record(self):
         with patch.object(history_backup, "_copied", side_effect=OSError("private path")):
             with self.assertRaises(HistoryError):

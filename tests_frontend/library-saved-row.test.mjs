@@ -10,12 +10,28 @@ function node(tag='div') {
     setAttribute(key,value){this.attributes[key]=value;},replaceChildren(...children){this.children=[];this.append(...children);},
     contains(child){return this===child||this.children.some(value=>value.contains(child));},
     querySelectorAll(selector){const all=this.children.flatMap(child=>[child,...child.querySelectorAll(selector)]);return all.filter(child=>selector==='button'?child.tag==='button':selector==='[data-saved-actions]'?'savedActions' in child.dataset:selector==='[data-item]'?'item' in child.dataset:false);},
+    closest(selector){if(selector==='[data-saved-row],[data-deleted-row]')return this.parentElement;return null;},
+    remove(){const host=this.parentElement;if(host)host.children=host.children.filter(child=>child!==this);this.isConnected=false;},
     close(){this.open=false;}};
 }
 async function withDocument(action) {
   const prior=globalThis.document;globalThis.document={createElement:tag=>node(tag)};
   try{await action();}finally{if(prior===undefined)delete globalThis.document;else globalThis.document=prior;}
 }
+test('Saved and Deleted expand exactly one verified board in its row, lazily reusing it until selection changes',()=>withDocument(async()=>{
+  for(const view of ['saved','deleted']){
+    const {value,row,item,library}=fixture(),host=node();host.append(row);library.replaceChildren(host);value.view=view;
+    value.selected=item;value.savedSelection=new Set([item.id]);value.deletedSelection=new Set([item.id]);let renders=0;value.board=(element,message)=>{renders++;assert.equal(message,item.message);element.setAttribute('role','img');};
+    value.syncInlineLibraryPreview();const preview=value.inlineBoardPreview.element;
+    assert.equal(preview.parentElement,host);assert.equal(preview.attributes.role,'img');assert.equal(host.children.at(-1),preview);
+    value.syncInlineLibraryPreview();assert.equal(renders,1);assert.equal(value.inlineBoardPreview.element,preview);
+    (view==='saved'?value.savedSelection:value.deletedSelection).add('another');value.syncInlineLibraryPreview();assert.equal(value.inlineBoardPreview,null);assert.equal(host.children.includes(preview),false);
+    (view==='saved'?value.savedSelection:value.deletedSelection).delete('another');value.syncInlineLibraryPreview();assert.equal(renders,2);
+    value.inlineSaved={};value.syncInlineLibraryPreview();assert.equal(value.inlineBoardPreview,null);
+    value.inlineSaved=null;value.view='graphics';value.syncInlineLibraryPreview();assert.equal(value.inlineBoardPreview,null);
+  }
+}));
+
 function fixture() {
   const value=Object.create(LibraryPanel.prototype),library=node(),nodes=new Map(),events=[];
   library.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,{textContent:'',tabIndex:0});return nodes.get(selector);};
@@ -29,7 +45,8 @@ function fixture() {
 test('Saved rows contain sibling selection and Edit/Delete/Playground actions, never nested buttons or name HTML',()=>withDocument(async()=>{
   const {value,row,item}=fixture(),wrapper=value.savedBoardRow(item,row),actions=wrapper.children[2];
   assert.equal(wrapper.dataset.savedRow,item.id);assert.equal(wrapper.children[0],row);assert.equal(row.children.filter(child=>child.tag==='button').length,0);assert.equal(actions.attributes.role,'group');assert.equal(actions.attributes['aria-label'],item.name+' actions');
-  assert.deepEqual(actions.children.map(button=>button.dataset.savedAction),['edit','delete','load']);assert.deepEqual(actions.children.map(button=>button.title),[UI_LABELS.LibraryCategoryEdit,UI_LABELS.DeleteTitleCase,UI_LABELS.UseInPlayground]);
+  assert.deepEqual(actions.children.map(button=>button.dataset.savedAction),['edit','delete','load']);assert.deepEqual(actions.children.map(button=>button.title),[UI_LABELS.LibraryCategoryEdit,UI_LABELS.DeleteSavedMessages,UI_LABELS.LoadSavedMessageTooltip]);
+  assert.equal(actions.children[2].className,'primary');
   assert.ok(actions.children.every(button=>button.attributes['aria-label'].endsWith(' — '+item.name)));assert.ok(actions.children.every(button=>!button.innerHTML?.includes(item.name)));
   const calls=[];value.activateSavedRow=(source,action)=>calls.push([source,action]);let stopped=0;for(const button of actions.children){await button.onclick({stopPropagation(){stopped++;}});button.ondblclick({stopPropagation(){stopped++;}});}
   assert.deepEqual(calls,[[row,'edit'],[row,'delete'],[row,'load']]);assert.equal(stopped,6);

@@ -129,7 +129,13 @@ def scale(path, count):
         str(UUID(int=1000 + index)) for index in range(users, 0, -1) if index % 5 == 0
     )
     (deleted, _), deleted_walk = measured(lambda: walk(store, expected_deleted, trashed=True))
-    _, deep_page = measured(lambda: store.page_items(limit=64, cursor=last), memory=True)
+    deep, deep_page = measured(lambda: store.page_items(limit=64, cursor=last), memory=True)
+    tail, tail_page = measured(lambda: store.page_items(limit=64, backwards=True), memory=True)
+    if tail.next_cursor is not None or tail.entries[-len(deep.entries) :] != deep.entries:
+        raise AssertionError("Synthetic catalog tail-page identity failed")
+    _, reverse_page = measured(
+        lambda: store.page_items(limit=64, cursor=tail.previous_cursor, backwards=True), memory=True
+    )
     page, counts = measured(
         lambda: store.page_categories(limit=64, include_counts=True), memory=True
     )
@@ -184,6 +190,8 @@ def scale(path, count):
         first_page,
         continuation,
         deep_page,
+        tail_page,
+        reverse_page,
         counts,
         user_first_page,
         user_counts,
@@ -208,6 +216,8 @@ def scale(path, count):
         "first_page": first_page,
         "continuation": continuation,
         "deep_page": deep_page,
+        "tail_page": tail_page,
+        "reverse_page": reverse_page,
         "category_counts": counts,
         "active_walk": active_walk,
         "deleted_walk": deleted_walk,

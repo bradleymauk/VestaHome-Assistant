@@ -18,16 +18,117 @@ uses this domain. Sources checked 2026-10-15:
 - https://github.com/natekspencer/ha-vestaboard
 
 HACS requires one integration under custom_components with all runtime files
-inside its directory. The proposed layout follows that boundary, but does not
-claim readiness: initial manifest, config flow and read-only setup hooks now exist;
-listener-driven refresh, reauthentication and connection editing exist. Connection
-and Refresh entity platforms are implemented; composition/send UI and brand assets
-are still separate work.
+inside its directory. The package follows that boundary without claiming release
+readiness. Manifest/config flow, connection editing/reauthentication, coordinated
+read/publish, Connection/Refresh entities and the desktop workspace are implemented.
+FRONTEND.md owns presentation behavior; TODO.md owns remaining acceptance/release
+gates. The sections below describe their named boundaries, not competing delivery
+checkpoints or permission to execute an older recorded next step.
 The community integration was inspected as a structural reference only. No code
 was copied, imported or executed; executable reuse still requires pinned source,
 license/dependency review and recorded hashes under BACK-001.
 
 ## Ownership
+
+The desktop manage-panel.js is a presentation-only modal host for the existing
+HistoryPanel and SchedulePanel. Their native child dialogs retain command,
+receipt, generation/session and confirmation owners, and are closed on tab
+switch/host dismissal. dialog-chrome.js shares only the title/X presentation and
+delegates cancellation to the original panel control. Neither module replaces
+store/wire/runtime owners, introduces synchronization, or grants publication.
+Installed and synthetic review hosts use the identical components; FRONTEND.md
+owns the observable interaction details.
+
+At shutdown, LibraryHost synchronously fences external service admission and
+schedule dispatch before its first wait. Only the captured scheduler tasks may
+settle their already-admitted claims/receipts. A single retained drain waits for
+those owners before the SQL service closes. The public stop call has one shared
+60-second deadline; timeout or caller cancellation never cancels SQL or discards
+the owner. Late completion still closes the service. Separate requests cannot
+reuse the internal task-scoped drain permission.
+
+[CONTENT_BACKUP.md](CONTENT_BACKUP.md) owns coherent four-store snapshots and
+offline restore. LibraryService retains all DELETE-mode snapshots through native
+copies/admission/sealing. Restore stages a new directory and blocks startup until
+whole-bundle activation; a separate schedule execution hold survives activation.
+No schema migration, live file replacement, credential export or browser path
+API is introduced. The older pair-backup description below is historical scope,
+not the current operational backup/restore boundary.
+
+The deferred bounded starter Templates implementation uses domain/template_presets.py and
+the existing formatter, with no source editor or external retrieval. The explicit
+metadata-only templates.sqlite3 owner is separate from existing Library/History
+schemas and runs on their retained Library worker. template_websocket.py uses
+the same administrator/lease/lifecycle boundary; template-client.js and
+template-panel.js are retained but not constructed by the active Library UI.
+The Templates tab and mixed-template Deleted selection are hidden. See TEMPLATE_PRESETS.md
+for first use, receipts, recovery and parameter transfer fences. No store is
+created merely by browsing.
+
+The explicit-path `library_template_recovery.py` owner stages exact mixed
+board/template recovery in one attached DELETE-journal transaction, using the
+existing Library receipt and mutation owners. The existing admin Templates
+command routes strict mixed prepare/execute/reconcile descriptors through the
+retained worker; review injects the identical dispatcher. Production Deleted
+retains exact board/template recovery owners and a Cancel-first review for the
+deferred feature; the active Deleted UI selects boards only. Uncertain
+outcomes block new mutations until original-token reconciliation. See
+MIXED_LIBRARY_RECOVERY.md for admission, backup limits and remaining gates.
+
+The local review uses the product workspace, LibraryPanel and LibraryClient
+unchanged, not a separate Library interface/model. frontend/library-layout.js
+owns viewport-bounded stable geometry,
+130–360px category width with keyboard/pointer-capture cleanup, and
+Graphics preview placement, not content storage or HA commands. A versioned
+browser-local scalar width preference survives component/page recreation on the
+same origin/profile, not across browsers or HA users/devices. No content or keys
+enter browser storage. Reads/writes fail safely to session-only sizing; automatic
+viewport clamps do not replace the preference. ResizeObserver ownership ends on
+dialog close or non-Graphics navigation and resumes on Graphics admission.
+Add category uses the
+product's validated operation through its compact modal and retains worker
+receipts and original-request reconciliation. No database schema
+or HA configuration preference is added. FRONTEND.md owns interaction detail, TODO.md
+owns remaining parity and installed acceptance.
+
+Library item metadata paging now supports a read-only `backwards` boolean with
+an existing scoped keyset cursor, and adds `previous_cursor` alongside
+`next_cursor`. Reverse queries read at most limit+1 bounded metadata rows in the
+inverse rank/identity order, then return display order. Both anchors retain the
+collection/query/generation fence, including catalog user-only projection. No
+cursor with `backwards=true` means one bounded tail page, not a cursor scan.
+Graphics Home/End uses a first/tail query only when its endpoint is outside the
+current page, and rejects a generation change before admitting the result.
+No
+schema, migration, write, OFFSET scan, browser page history or payload cache is
+introduced. Graphics crosses one 32-summary page per boundary action and still
+loads at most four thumbnail payloads with its final generation probe. The same
+production wire/repositories serve installed HA and isolated local review; no
+preview-only navigation path exists.
+
+tools/frontend_review.py explicitly creates one disposable temporary Library on
+one serialized worker via tools/review_library.py. The production installation
+selector admits the shipped catalog; production library_catalog_wire dispatches
+all requests to that admitted repository. No substitute domain model, SQL schema
+or alternate row/dialog implementation exists in the review. A strict loopback
+Host/Origin check, random per-server page capability, JSON/body bounds and no
+request logging isolate the fixture HTTP transport. It admits explicit product
+Library/Templates/History/scheduling commands and one synthetic virtual target,
+has no waiting SQL queue, imports no HA host and never discovers keys,
+configuration or production paths. A browser refresh retains this test store;
+server shutdown drains it and removes its owned temporary directory.
+
+frontend/library-review.js is now only the loopback transport bridge. It refuses
+remote/HA origins and missing fixture capabilities before fetch; the normal
+product LibraryClient still owns codec/receipt/session validation. Current,
+targets and Publish remain explicit synthetic host fixtures; installed HA auth,
+WebSocket lifecycle, physical I/O and restart durability are not proved. The
+History backend and standalone scheduler are attached through their production
+service/wire owners over disposable storage. Requests drive the fixture clock;
+only its provider/host/wake are synthetic. The installed scheduler owns its
+normal HA timer. Static hosting has no synthetic storage endpoint and must not
+silently fall back to a fake UI. SCHEDULING.md owns ledger, clock and execution
+boundaries; no schedule sync or second provider path is introduced.
 
 The explicit-path operational Publish History candidate is documented in
 [HISTORY_DESIGN.md](HISTORY_DESIGN.md). Its pure immutable domain types and
@@ -47,6 +148,14 @@ and the workspace History preview/undoable transfer are implemented with connect
 owner, store/revision, draft and target-session fences. Actual HA/auth/browser tests
 are authored but remain unexecuted in this Windows continuation; offline evidence
 is not installed or user-ready acceptance.
+
+History management now has exact-set confirmed deletion and extended selection.
+Fresh History uses schema two with bounded durable deletion receipts and a
+revision/metadata/receipt integrity digest. Existing schema one remains unchanged
+at startup and supports reads/publication; enabling deletion requires a separate
+explicit, transactional admin upgrade preserving its identity and registration.
+No Library schema or Current behavior changes. HISTORY_DESIGN.md owns the format,
+uncertain-reply rules and installed acceptance limits.
 
 For matching command-bar labels, WPF AppText owns the shared English wording and
 case. The existing authenticated offline importer admits two pinned source-text
@@ -278,10 +387,9 @@ prepare/execute/reconcile receipt fences and original-token retry apply.
 `domain/library_names.py` consumes generated frozen ordinal/trim/UTF-16 rules
 from the authenticated shared subset; `domain/library.py` owns immutable records
 and atomic synchronous in-memory command semantics for tests/prototypes. Neither
-imports HA, persistence or provider APIs. `frontend/library-review.js` contains a
-replaceable synthetic UI adapter and review dialogs, imported only by the demo
-composition root, never index.js/the installed HA workspace. Its fake results
-are not proof of backend, durability, receipts, catalog or sync correctness.
+imports HA, persistence or provider APIs. The old browser-only Library reference
+and alternate review dialogs were removed; preview composition now uses the
+production UI and disposable production storage path described above.
 
 The user-only category/lifecycle reference in the pinned library-lifecycle.md now
 owns protected Saved, revision-checked rename, generation-fenced category removal
@@ -291,8 +399,7 @@ together. Removed-category identity/name/position metadata is distinct from mini
 purged-item markers. The memory model is synchronous with no concurrent admission,
 HA event-loop I/O, durable transaction or receipt guarantee. Its complete tuple
 views and collection scans are reference-test conveniences, not production paging
-or performance evidence. The browser demo remains a separate smaller fake adapter;
-the permanent panel now exposes category rename/removal and complete-ID keyboard
+or performance evidence. The product panel exposes category rename/removal and complete-ID keyboard
 ordering through the existing authenticated receipt boundary. It gathers bounded
 metadata pages, not board payloads, for exact permutations. This is not a live
 installation or hosted synthetic-demo update; FRONTEND.md owns the UI details.
@@ -537,6 +644,17 @@ Sources rechecked 2026-10-15 without compose/API calls:
 - Pinned spec/vbml.md and spec/templates.md and the existing Windows compiler.
 
 ## HA-002 setup-input preparation
+
+The pinned local-api-layout-v1.json recipes now have an independent adapter
+consumer in test_protocol.py. The same committed VestaHome baseline is retained;
+the authenticated importer admits the added fixture without editing generated
+mappings or previously imported bytes. All six synthetic recipes exercise the
+real private decode_message path: complete Flagship admission, recognized valid
+Note mismatch and malformed shape/cell rejection. HA deliberately maps both
+local_api_invalid_message and local_api_invalid_character_code to its existing
+payload-free invalid_response UI error; local_api_board_type_mismatch maps to
+board_type_mismatch. This is explicit admission conformance, not identical public
+error text, hardware identity/finish evidence or Note execution support.
 
 `domain/configuration.py` validates only an in-memory existing-key draft. It
 accepts an explicit HTTP hostname/IPv4 origin, normalizes case/root slash and
@@ -893,7 +1011,8 @@ succeeded. It is not a continuous ping, physical identity check or delivery rece
 It stays available with state off during read/auth/protocol failures; last-good
 logical board content remains in coordinator memory, never in state attributes.
 No message, origin, key or native codes are exposed to HA Recorder by these entities.
-Board visualization and preview are separate future presentation consumers.
+The workspace visualization and preview are separate presentation consumers,
+documented in FRONTEND.md; they do not put message content into entity attributes.
 
 The diagnostic Refresh button remains available during connection failures, uses
 the shared debounced read path and reports a translated, payload-free error if

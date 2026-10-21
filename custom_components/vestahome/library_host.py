@@ -1,5 +1,6 @@
 """One private Library owner per HA process, independent of board config entries."""
 
+import asyncio
 import logging
 
 from .const import DOMAIN
@@ -8,6 +9,8 @@ from .history_installation import HistoryInstallation
 from .library_database import LibraryStorageError
 from .library_installation import InstallationRepository
 from .library_service import LibraryService
+from .schedule_store import ScheduleStore
+from .template_store import TemplateStore
 
 DATA_KEY = "vestahome_library"
 SHUTDOWN_SECONDS = 60
@@ -17,10 +20,14 @@ _LOGGER = logging.getLogger(__name__)
 class LibraryHost:
     """Retain the service through failures, board removal and shutdown drain."""
 
-    def __init__(self, repository, executor, *, history=None):
-        self.service = LibraryService(repository, executor, history=history)
+    def __init__(self, repository, executor, *, history=None, templates=None, schedules=None):
+        self.service = LibraryService(
+            repository, executor, history=history, templates=templates, schedules=schedules
+        )
+        self.scheduler = None
         self.error = None
         self.history_error = None
+        self._stop_task = None
 
     async def async_start(self):
         """A Library admission failure must not disable unrelated board features."""
@@ -41,12 +48,36 @@ class LibraryHost:
 
     async def async_stop(self, _event):
         """Stop admission and wait within HA's pinned integration-stop budget."""
+        if self._stop_task is None:
+            tasks = self.scheduler.begin_close() if self.scheduler is not None else ()
+            self.service.begin_shutdown(tasks)
+            self._stop_task = asyncio.create_task(self._drain(tasks), name="vestahome-stop")
         try:
-            await self.service.async_close(timeout=SHUTDOWN_SECONDS)
-        except LibraryStorageError:
-            self.error = "library_shutdown_incomplete"
-            # Do not remove the owner, cancel SQL or log paths/exception inputs.
-            _LOGGER.error("Library shutdown is incomplete; pending ownership retained.")
+            async with asyncio.timeout(SHUTDOWN_SECONDS):
+                await asyncio.shield(self._stop_task)
+        except TimeoutError:
+            self._shutdown_incomplete()
+
+    def _shutdown_incomplete(self):
+        self.error = "library_shutdown_incomplete"
+        # Do not remove the owner, cancel SQL or log paths/exception inputs.
+        _LOGGER.error("Library shutdown is incomplete; pending ownership retained.")
+
+    async def _drain(self, tasks):
+        # One retained drain survives the public deadline/caller cancellation.
+        # Scheduler owners must settle claims before Library closes its SQL gate.
+        try:
+            if self.scheduler is not None:
+                await self.scheduler.wait_closed(tasks)
+        except Exception:
+            # Detached drain failures must never become unobserved exceptions.
+            # Admission remains fenced even if scheduler teardown itself fails.
+            self._shutdown_incomplete()
+        finally:
+            try:
+                await self.service.async_close(timeout=SHUTDOWN_SECONDS)
+            except LibraryStorageError:
+                self._shutdown_incomplete()
 
 
 async def async_setup_library(hass):
@@ -60,6 +91,8 @@ async def async_setup_library(hass):
         repository,
         hass.async_add_executor_job,
         history=HistoryInstallation(hass.config.path(DOMAIN, "history.sqlite3")),
+        templates=TemplateStore(hass.config.path(DOMAIN, "templates.sqlite3")),
+        schedules=ScheduleStore(hass.config.path(DOMAIN, "schedules.sqlite3")),
     )
     hass.data[DATA_KEY] = owner
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, owner.async_stop)

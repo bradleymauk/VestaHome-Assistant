@@ -182,6 +182,7 @@ class CatalogRepository:
         cursor=None,
         users_only=False,
         include_details=False,
+        backwards=False,
     ):
         return self._transaction(
             lambda catalog: library_catalog_pages.items(
@@ -192,6 +193,7 @@ class CatalogRepository:
                 cursor=cursor,
                 users_only=users_only,
                 include_details=include_details,
+                backwards=backwards,
             )
         )
 

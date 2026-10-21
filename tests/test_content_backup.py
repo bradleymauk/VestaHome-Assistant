@@ -1,0 +1,420 @@
+"""Four production stores, coherent snapshots and offline restore in private temp roots."""
+
+import asyncio
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import unittest
+from contextlib import closing
+from datetime import timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from test_history_repository import capture
+from test_scheduling import NOW, definition, request
+
+from custom_components.vestahome import content_backup as backup
+from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+from custom_components.vestahome.domain.scheduling import ScheduleError
+from custom_components.vestahome.history_installation import HistoryInstallation
+from custom_components.vestahome.history_publication import publish_playground
+from custom_components.vestahome.library_installation import InstallationRepository
+from custom_components.vestahome.library_repository import SqliteLibrary
+from custom_components.vestahome.schedule_store import RESTORE_HOLD, ScheduleStore
+from custom_components.vestahome.template_store import TemplateStore
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ContentCases:
+    def setUp(self):
+        temporary = TemporaryDirectory(prefix="vestahome-content-backup-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.data = self.root / "source"
+        self.data.mkdir()
+        path = self.data / "library.sqlite3"
+        if self.catalog:
+            selector = InstallationRepository(path)
+            selector._create_catalog()
+            selector.validate_startup()
+            self.library = selector.repository
+        else:
+            self.library = SqliteLibrary(path)
+            self.library.database.create()
+        self.history = HistoryInstallation(self.data / "history.sqlite3")
+        self.templates = TemplateStore(self.data / "templates.sqlite3")
+        self.schedules = ScheduleStore(self.data / "schedules.sqlite3")
+        self.destination = self.root / "backup"
+        self.restored = self.root / "restored"
+
+    def populate(self):
+        self.history.initialize()
+        self.record = capture(1, source="playground")
+        self.current = publish_playground(self.history.repository, self.library, self.record, 0, 0)
+        args = ("create", "Synthetic saved item", SAVED_CATEGORY_ID, self.record.message)
+        self.token = self.library.prepare(*args)
+        self.result = self.library.execute(self.token, *args)
+        template = self.templates.initialize()
+        self.template_request = "00000000-0000-0000-0000-000000000321"
+        self.templates.mutate(
+            "hide", self.template_request, template["store_id"], 0, ["warm-welcome"]
+        )
+        state = self.schedules.initialize()
+        self.schedule_request = request(
+            state, id="00000000-0000-0000-0000-000000000322", definition=definition(repeat="daily")
+        )
+        self.schedules.mutate(self.schedule_request, NOW, "UTC")
+
+    def seal(self):
+        return backup.backup(self.data, self.destination)
+
+    def test_all_four_stores_roundtrip_preserves_payloads_current_receipts_and_hold(self):
+        self.populate()
+        expected = self.seal()
+        self.assertEqual(backup.validate_backup(self.destination), expected)
+        identity = backup.restore_backup(self.destination, self.restored)
+        self.assertTrue((self.restored / backup.PENDING).is_file())
+        with self.assertRaisesRegex(backup.BackupError, "confirmation_required"):
+            backup.activate_restore(self.restored, identity)
+        with self.assertRaisesRegex(backup.BackupError, "restore_changed"):
+            backup.activate_restore(self.restored, "wrong", confirm=True)
+        backup.activate_restore(self.restored, identity, confirm=True)
+        backup.activate_restore(self.restored, identity, confirm=True)
+        restored = InstallationRepository(self.restored / "library.sqlite3")
+        restored.validate_startup()
+        self.assertEqual(restored.catalog_supported, self.catalog)
+        self.assertEqual(restored.get_playground(), self.current)
+        self.assertEqual(restored.reconcile(self.token), self.library.reconcile(self.token))
+        self.assertEqual(restored.get(self.result.references[0][0]).message, self.record.message)
+        history = HistoryInstallation(self.restored / "history.sqlite3")
+        history.validate_startup()
+        self.assertEqual(history.get(self.record.summary.identity, 1), self.record)
+        templates = TemplateStore(self.restored / "templates.sqlite3")
+        self.assertEqual(templates.snapshot(), self.templates.snapshot())
+        schedules = ScheduleStore(self.restored / "schedules.sqlite3")
+        self.assertEqual(schedules.snapshot(), self.schedules.snapshot())
+        for manual in (False, True):
+            with self.assertRaisesRegex(ScheduleError, "restore_review_required"):
+                schedules.claim(self.schedule_request["id"], 1, manual=manual)
+        state = schedules.snapshot()
+        with self.assertRaisesRegex(backup.BackupError, "restore_changed"):
+            backup.resume_restored_schedules(
+                self.restored, state["store_id"], state["generation"] - 1, confirm=True
+            )
+        resumed = backup.resume_restored_schedules(
+            self.restored, state["store_id"], state["generation"], confirm=True
+        )
+        self.assertEqual(resumed["generation"], state["generation"] + 1)
+        self.assertEqual(resumed["entries"], state["entries"])
+        self.assertEqual(resumed["receipts"], state["receipts"])
+        self.assertFalse((self.restored / RESTORE_HOLD).exists())
+        self.assertEqual(backup.validate_backup(self.destination), expected)
+
+    def test_optional_uninitialized_stores_stay_absent_through_restore(self):
+        self.seal()
+        identity = backup.restore_backup(self.destination, self.restored)
+        backup.activate_restore(self.restored, identity, confirm=True)
+        self.assertEqual(
+            TemplateStore(self.restored / "templates.sqlite3").snapshot(),
+            {"state": "uninitialized"},
+        )
+        self.assertEqual(
+            ScheduleStore(self.restored / "schedules.sqlite3").snapshot(),
+            {"state": "uninitialized"},
+        )
+        self.assertFalse((self.restored / "history.sqlite3").exists())
+        self.assertFalse((self.restored / RESTORE_HOLD).exists())
+
+    def test_each_optional_store_combination_is_explicit_and_not_initialized_by_backup(self):
+        for mask in range(1, 8):
+            data = self.root / f"optional-{mask}"
+            data.mkdir()
+            library = SqliteLibrary(data / "library.sqlite3")
+            library.database.create()
+            owners = (
+                HistoryInstallation(data / "history.sqlite3"),
+                TemplateStore(data / "templates.sqlite3"),
+                ScheduleStore(data / "schedules.sqlite3"),
+            )
+            for index, owner in enumerate(owners):
+                if mask & (1 << index):
+                    owner.initialize()
+            destination = self.root / f"optional-backup-{mask}"
+            snapshot = backup.backup(data, destination)
+            self.assertEqual(backup.validate_backup(destination), snapshot)
+            manifest = json.loads((destination / backup.COMPLETE).read_bytes())
+            for index, name in enumerate(backup.DATABASES[1:]):
+                self.assertEqual(
+                    manifest["stores"][name], "ready" if mask & (1 << index) else "uninitialized"
+                )
+
+    def test_claims_and_original_manual_outcome_survive_restore_without_resume(self):
+        self.populate()
+        before = self.schedules.snapshot()
+        manual = request(
+            before,
+            "publish_now",
+            id=self.schedule_request["id"],
+            revision=1,
+            override_quiet=False,
+            confirm=True,
+        )
+        self.schedules.claim(self.schedule_request["id"], 1, manual=True, request=manual)
+        self.seal()
+        identity = backup.restore_backup(self.destination, self.restored)
+        backup.activate_restore(self.restored, identity, confirm=True)
+        store = ScheduleStore(self.restored / "schedules.sqlite3")
+        state = store.snapshot()
+        self.assertEqual(state["entries"][0]["state"], "claimed")
+        self.assertEqual(state["receipts"][-1]["outcome"], "pending")
+        with self.assertRaisesRegex(backup.BackupError, "restore_changed"):
+            backup.resume_restored_schedules(
+                self.restored, state["store_id"], state["generation"], confirm=True
+            )
+        store.finish(state["entries"][0], "interrupted", NOW + timedelta(minutes=2))
+        reviewed = store.snapshot()
+        self.assertTrue(any(entry["state"] == "uncertain" for entry in reviewed["entries"]))
+        self.assertEqual(reviewed["receipts"][-1]["outcome"], "interrupted")
+        self.assertTrue((self.restored / RESTORE_HOLD).exists())
+
+    def test_registration_replacement_between_copies_invalidates_whole_backup(self):
+        self.populate()
+
+        def replace(_directory, name):
+            if name == "library.sqlite3":
+                self.schedules.marker.write_bytes(b"00000000-0000-0000-0000-000000000123\n")
+
+        with patch.object(backup, "_phase", side_effect=replace):
+            with self.assertRaises(backup.BackupError):
+                self.seal()
+        self.assertFalse((self.destination / backup.COMPLETE).exists())
+
+    def test_mixed_recovery_and_publication_cannot_commit_between_copies(self):
+        self.populate()
+        attempts = []
+
+        def attempt(_directory, name):
+            if name != "library.sqlite3":
+                return
+            for path in (self.data / n for n in backup.DATABASES):
+                with closing(sqlite3.connect(path, autocommit=True, timeout=0.01)) as connection:
+                    connection.execute("BEGIN IMMEDIATE")
+                    with self.assertRaises(sqlite3.OperationalError):
+                        # Even an empty write transaction cannot commit while
+                        # all source read snapshots are simultaneously pinned.
+                        connection.execute("CREATE TABLE interference(value)")
+                        connection.execute("COMMIT")
+                    connection.execute("ROLLBACK")
+            attempts.append(name)
+
+        with patch.object(backup, "_phase", side_effect=attempt):
+            expected = self.seal()
+        self.assertEqual(attempts, ["library.sqlite3"])
+        self.assertEqual(backup.validate_backup(self.destination), expected)
+
+    def test_existing_destinations_never_overwritten_and_failed_source_leaves_no_output(self):
+        self.populate()
+        self.destination.mkdir()
+        sentinel = self.destination / "preserved"
+        sentinel.write_bytes(b"synthetic")
+        with self.assertRaisesRegex(backup.BackupError, "backup_exists"):
+            self.seal()
+        self.assertEqual(sentinel.read_bytes(), b"synthetic")
+        self.destination = self.root / "new-backup"
+        self.schedules.marker.unlink()
+        with self.assertRaises(backup.BackupError):
+            self.seal()
+        self.assertFalse(self.destination.exists())
+
+    def test_missing_marker_partial_store_and_unsafe_journal_refuse_whole_bundle(self):
+        self.populate()
+        for name in backup.DATABASES:
+            path = self.data / name
+            with closing(sqlite3.connect(path, autocommit=True)) as connection:
+                connection.execute("PRAGMA journal_mode=WAL")
+                with self.assertRaises(backup.BackupError):
+                    self.seal()
+                self.assertEqual(connection.execute("PRAGMA journal_mode").fetchone(), ("wal",))
+                connection.execute("PRAGMA journal_mode=DELETE")
+            self.assertFalse(self.destination.exists())
+        (self.data / "templates.sqlite3").write_bytes(b"interrupted first use")
+        with self.assertRaises(backup.BackupError):
+            self.seal()
+        self.assertFalse(self.destination.exists())
+
+    def test_seal_tampering_extra_file_duplicate_json_and_incomplete_restore_fail_closed(self):
+        self.populate()
+        self.seal()
+        seal = self.destination / backup.COMPLETE
+        original = seal.read_bytes()
+        for content in (b"", original[:-1] + b',"version":1}', b"x" * 4097):
+            seal.write_bytes(content)
+            with self.assertRaises(backup.BackupError):
+                backup.restore_backup(self.destination, self.restored)
+            self.assertFalse(self.restored.exists())
+        seal.write_bytes(original)
+        extra = self.destination / "library.sqlite3-wal"
+        extra.write_bytes(b"foreign")
+        with self.assertRaises(backup.BackupError):
+            backup.validate_backup(self.destination)
+        extra.unlink()
+        with patch.object(backup, "_phase", side_effect=OSError("private path")):
+            with self.assertRaises(backup.BackupError) as caught:
+                backup.restore_backup(self.destination, self.restored)
+        self.assertNotIn("private path", str(caught.exception))
+        self.assertTrue((self.restored / backup.PENDING).is_file())
+        with self.assertRaises(backup.BackupError):
+            backup.activate_restore(self.restored, json.loads(original)["id"], confirm=True)
+        with self.assertRaisesRegex(backup.BackupError, "restore_exists"):
+            backup.restore_backup(self.destination, self.restored)
+
+    def test_post_commit_resume_failure_keeps_hold_and_requires_new_review(self):
+        self.populate()
+        self.seal()
+        identity = backup.restore_backup(self.destination, self.restored)
+        backup.activate_restore(self.restored, identity, confirm=True)
+        state = ScheduleStore(self.restored / "schedules.sqlite3").snapshot()
+        with patch.object(backup, "_phase", side_effect=OSError("private")):
+            with self.assertRaises(backup.BackupError):
+                backup.resume_restored_schedules(
+                    self.restored, state["store_id"], state["generation"], confirm=True
+                )
+        self.assertTrue((self.restored / RESTORE_HOLD).exists())
+        with self.assertRaisesRegex(backup.BackupError, "restore_changed"):
+            backup.resume_restored_schedules(
+                self.restored, state["store_id"], state["generation"], confirm=True
+            )
+
+    def test_staged_target_tampering_refuses_activation_and_keeps_pending(self):
+        self.populate()
+        self.seal()
+        identity = backup.restore_backup(self.destination, self.restored)
+        (self.restored / "templates.sqlite3").write_bytes(b"changed staged target")
+        with self.assertRaises(backup.BackupError):
+            backup.activate_restore(self.restored, identity, confirm=True)
+        self.assertTrue((self.restored / backup.PENDING).exists())
+        self.assertFalse((self.restored / backup.ACTIVATED).exists())
+        backup.validate_backup(self.destination)
+
+    def test_expired_budget_and_existing_restore_leave_originals_untouched(self):
+        self.populate()
+        with patch.object(backup.time, "monotonic", side_effect=[0] + [61] * 100):
+            with self.assertRaisesRegex(backup.BackupError, "content_backup_timeout"):
+                self.seal()
+        self.assertFalse(self.destination.exists())
+        self.seal()
+        self.restored.mkdir()
+        sentinel = self.restored / "preserved"
+        sentinel.write_bytes(b"synthetic")
+        with self.assertRaisesRegex(backup.BackupError, "content_restore_exists"):
+            backup.restore_backup(self.destination, self.restored)
+        self.assertEqual(sentinel.read_bytes(), b"synthetic")
+
+    def test_originals_unchanged_after_hash_mutation_and_invalid_bounds(self):
+        self.populate()
+        expected = self.seal()
+        for timeout in (True, 0, 61, 1.0):
+            with self.assertRaises(backup.BackupError):
+                backup.validate_backup(self.destination, timeout=timeout)
+        with self.assertRaises(backup.BackupError):
+            backup.backup(Path("relative"), self.restored)
+        with patch.object(asyncio, "get_running_loop", return_value=object()):
+            with self.assertRaisesRegex(Exception, "blocking_library_call"):
+                self.seal()
+        (self.destination / "templates.sqlite3").write_bytes(b"damaged")
+        with self.assertRaises(backup.BackupError):
+            backup.restore_backup(self.destination, self.restored)
+        self.assertEqual(backup.backup(self.data, self.root / "another"), expected)
+
+    def test_abrupt_process_exits_preserve_originals_and_block_partial_restore(self):
+        self.populate()
+        expected = self.seal()
+        phases = (*backup.DATABASES, "complete", "activated")
+        environment = {
+            key: os.environ[key] for key in ("SystemRoot", "WINDIR") if key in os.environ
+        }
+        environment.update(TEMP=str(self.root), TMP=str(self.root))
+        for index, phase in enumerate(phases):
+            target = self.root / f"crash-{index}"
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-S",
+                    "-B",
+                    "-W",
+                    "error",
+                    str(ROOT / "tools/content_restore_child.py"),
+                    str(self.destination),
+                    str(target),
+                    phase,
+                ],
+                capture_output=True,
+                timeout=20,
+                env=environment,
+                cwd=ROOT,
+            )
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (73, b"", b""))
+            self.assertEqual(backup.validate_backup(self.destination), expected)
+            self.assertTrue(
+                (target / RESTORE_HOLD).exists()
+                if phase in ("complete", "activated")
+                else (target / backup.PENDING).exists()
+            )
+            if phase == "activated":
+                self.assertTrue((target / backup.ACTIVATED).exists())
+            elif phase != "complete":
+                with self.assertRaises(backup.BackupError):
+                    backup.activate_restore(
+                        target,
+                        json.loads((self.destination / backup.COMPLETE).read_bytes())["id"],
+                        confirm=True,
+                    )
+
+    def test_backup_child_exits_never_accept_partial_four_store_bundle(self):
+        self.populate()
+        environment = {
+            key: os.environ[key] for key in ("SystemRoot", "WINDIR") if key in os.environ
+        }
+        environment.update(TEMP=str(self.root), TMP=str(self.root))
+        for index, phase in enumerate((*backup.DATABASES, "complete")):
+            target = self.root / f"crash-{index}"
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-S",
+                    "-B",
+                    "-W",
+                    "error",
+                    str(ROOT / "tools/content_restore_child.py"),
+                    str(self.data),
+                    str(target),
+                    phase,
+                    "backup",
+                ],
+                capture_output=True,
+                timeout=20,
+                env=environment,
+                cwd=ROOT,
+            )
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (73, b"", b""))
+            if phase == "complete":
+                backup.validate_backup(target)
+            else:
+                with self.assertRaises(backup.BackupError):
+                    backup.validate_backup(target)
+            self.assertEqual(self.library.get_playground(), self.current)
+            self.assertEqual(self.schedules.snapshot()["entries"][0]["state"], "active")
+
+
+class UserContentBackupTests(ContentCases, unittest.TestCase):
+    catalog = False
+
+
+class CatalogContentBackupTests(ContentCases, unittest.TestCase):
+    catalog = True

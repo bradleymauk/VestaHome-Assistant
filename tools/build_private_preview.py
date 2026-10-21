@@ -24,10 +24,19 @@ MODULES = (
     "library-client.js",
     "library-names.js",
     "library-panel.js",
+    "library-layout.js",
+    "library-icons.js",
+    "dialog-chrome.js",
+    "manage-panel.js",
+    "settings-panel.js",
+    "template-client.js",
+    "template-panel.js",
     "history-panel.js",
+    "board-hover.js",
+    "playground-guide.js",
+    "schedule-panel.js",
     "color-pattern.js",
     "library-review.js",
-    "schedule-review.js",
 )
 
 
@@ -79,6 +88,8 @@ def package_bytes(sources, revision, metadata):
         "integrationVersion": integration_version,
         "purpose": "private-preview-not-a-release",
         "demoUsesRealHA": False,
+        "reviewUsesProductUI": True,
+        "staticLibraryBackend": False,
         "files": {name: hashlib.sha256(data).hexdigest() for name, data in sorted(files.items())},
     }
     files["PRIVATE_PREVIEW.json"] = (json.dumps(evidence, indent=2) + "\n").encode()

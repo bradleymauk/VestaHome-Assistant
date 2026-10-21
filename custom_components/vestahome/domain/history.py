@@ -54,7 +54,7 @@ class HistorySummary:
             or self.target_name != self.target_name.strip()
             or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in self.target_name)
             or type(self.source) is not str
-            or self.source not in ("physical", "playground")
+            or self.source not in ("physical", "playground", "observed")
         ):
             raise HistoryError("invalid_history_record")
         try:

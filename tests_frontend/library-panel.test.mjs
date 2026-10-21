@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {LibraryPanel,libraryOrder,moveLibraryIdentity,insertLibraryIdentity,libraryThumbnails,LIBRARY_THUMBNAILS,libraryCategoryRows,libraryItemCommand,libraryTrashed,libraryDeletedSelection,LIBRARY_RECOVERY_LIMIT} from '../custom_components/vestahome/frontend/library-panel.js';
+import {navigationRoot} from './library-test-dom.mjs';
 
 test('Deleted selection follows Ctrl toggle and Shift ranges in visible order, never off-page identities',()=>{
   const entries=['a','b','c','d'].map(id=>({id}));assert.equal(LIBRARY_RECOVERY_LIMIT,64);
@@ -56,14 +57,14 @@ function panel() {
 test('Item refresh never admits rail counts or destructive targets from a different generation',async()=>{
   for(const mode of ['same','refresh','stale','detached']){
     const value=Object.create(LibraryPanel.prototype),events=[],nodes=new Map(),itemPage={generation:'4',entries:[{id:'item'}],next_cursor:null};
-    value.library={querySelector(selector){if(!nodes.has(selector))nodes.set(selector,{value:'category',replaceChildren(){},textContent:''});return nodes.get(selector);},querySelectorAll(){return [];}};
+    value.library=navigationRoot({querySelector(selector){if(!nodes.has(selector))nodes.set(selector,{style:{},value:'category',replaceChildren(){},textContent:''});return nodes.get(selector);},querySelectorAll(){return [];}});
     value.view='saved';value.categoryPage={generation:mode==='same'?'4':'3'};value.selected={id:'old'};
     value.drawCategoryRail=ready=>events.push(['rail',Boolean(ready)]);value.clearSelection=()=>{value.selected=null;};value.drawItems=async()=>events.push(['draw']);
     value.client={page:async()=>itemPage};value.categories=async()=>{events.push(['categories']);value.categoryPage={generation:mode==='stale'?'5':'4'};};
     const valid=()=>{if(mode==='detached')throw new Error('detached');};
     if(mode==='stale'||mode==='detached'){
       await assert.rejects(value.items(null,valid),mode==='stale'?{code:'stale_page'}:/detached/);
-      assert.deepEqual(value.pageEntries,[]);assert.equal(value.selected,null);assert.equal(value.pageScope,null);assert.deepEqual(events.at(-1),mode==='stale'?['categories']:['rail',false]);
+      assert.deepEqual(value.pageEntries,[]);assert.equal(value.selected,null);assert.equal(value.pageScope,null);assert.deepEqual(events,mode==='stale'?[['categories']]:[]);
     }else{await value.items(null,valid);assert.equal(value.pageScope.generation,'4');assert.deepEqual(events.at(-1),['rail',true]);assert.equal(events.some(event=>event[0]==='categories'),mode==='refresh');}
   }
 });
@@ -136,7 +137,7 @@ test('Reconciled category mutations refresh categories and close nested confirma
 test('Category rename retains name-field focus after async admission; removal stays Cancel-first',async()=>{
   for(const rename of [true,false]){
     const value=panel(),focused=[],dialog={open:true,querySelector:selector=>({textContent:'',focus:()=>focused.push(selector)})};
-    value.workspace={isConnected:true};value.buttons=()=>{};value.epoch=1;value.working=false;value.library.querySelector=()=>({textContent:''});
+    value.workspace={isConnected:true};value.buttons=()=>{};value.epoch=1;value.working=false;value.library.querySelector=()=>({textContent:''});value.library.querySelectorAll=()=>[];
     if(rename)value.categoryEdit=dialog;else value.categoryDelete=dialog;
     await value.run(value.library,async()=>{value.focusAfter=dialog;});
     assert.deepEqual(focused,[rename?'[data-library-name]':'[data-close]']);

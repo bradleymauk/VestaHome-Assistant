@@ -61,6 +61,7 @@ class LibraryPage:
     entries: tuple[LibrarySummary, ...]
     next_cursor: PageCursor | None
     counts: LibraryCounts | None = None
+    previous_cursor: PageCursor | None = None
 
 
 def page(
@@ -73,7 +74,10 @@ def page(
     cursor=None,
     include_counts=False,
     include_details=False,
+    backwards=False,
 ):
+    if type(backwards) is not bool or (backwards and categories):
+        raise LibraryError("invalid_page")
     if type(include_details) is not bool or (include_details and (categories or trashed)):
         raise LibraryError("invalid_page")
     if type(include_counts) is not bool or (include_counts and not categories):
@@ -130,14 +134,23 @@ def page(
             sql += " AND category_id=?"
             parameters.append(category_id)
         if cursor is not None:
-            sql += " AND rank<=? AND (rank<? OR (rank=? AND id>?))"
+            sql += (
+                " AND rank>=? AND (rank>? OR (rank=? AND id<?))"
+                if backwards
+                else " AND rank<=? AND (rank<? OR (rank=? AND id>?))"
+            )
             parameters.extend((cursor.position, cursor.position, cursor.position, cursor.identity))
-        sql += " ORDER BY rank DESC,id LIMIT ?"
+        sql += (
+            " ORDER BY rank ASC,id DESC LIMIT ?" if backwards else " ORDER BY rank DESC,id LIMIT ?"
+        )
     parameters.append(limit + 1)
     rows = records.connection.execute(sql, parameters).fetchall()
+    selected = rows[:limit]
+    if backwards:
+        selected.reverse()
     entries = []
     try:
-        for row in rows[:limit]:
+        for row in selected:
             identity, name, revision, category, position, key = row[:6]
             if not categories and category is None:
                 raise ValueError()
@@ -167,9 +180,13 @@ def page(
     except ValueError, TypeError:
         raise LibraryStorageError("invalid_library_store") from None
     continuation = None
-    if len(rows) > limit:
-        last = rows[limit - 1]
+    previous = None
+    if selected and (cursor is not None if backwards else len(rows) > limit):
+        last = selected[-1]
         continuation = PageCursor(collection, records.generation, scope, last[4], last[0])
+    if not categories and selected and (len(rows) > limit if backwards else cursor is not None):
+        first = selected[0]
+        previous = PageCursor(collection, records.generation, scope, first[4], first[0])
     counts = None
     if include_counts:
         # Covering lifecycle/category indexes; never read or decode payloads.
@@ -181,4 +198,4 @@ def page(
             (SAVED_CATEGORY_ID, SAVED_CATEGORY_ID),
         ).fetchone()
         counts = LibraryCounts(*totals)
-    return LibraryPage(records.generation, tuple(entries), continuation, counts)
+    return LibraryPage(records.generation, tuple(entries), continuation, counts, previous)

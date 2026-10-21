@@ -7,6 +7,19 @@ an open deployment gate; browser/device/hardware evidence is incomplete.
 
 ## Version and package identity
 
+Do not confuse these three review surfaces:
+
+| Surface | What it can establish | What it cannot establish |
+| --- | --- | --- |
+| Previously hosted static demo | Historical editor/Library/scheduling review for its recorded source | Current production Library/database UI or installed acceptance |
+| Previously prepared committed ZIP and its separate addendum | Offline package/source/hash consistency and the features actually included by that commit | Later worktree features, current installed acceptance or deployment permission |
+| Current local product-UI review | Product Library client/UI and production wire/storage over disposable synthetic data | HA auth/runtime/restart acceptance, live deployment, keys or physical delivery |
+
+TODO.md owns exact identities and evidence. Its archive preserves older checkpoints
+without making them current installation instructions. Do not test an old package
+expecting later History deletion/upgrade, and do not describe the static Library
+as database-backed. A new package needs explicit commit/review and its own identity.
+
 The ZIP's PRIVATE_PREVIEW.json records the exact source Git commit, integration
 manifest version and SHA-256 of each packaged file. The current integration
 manifest version is 0.0.1; that version alone does not identify a preview. Keep
@@ -30,71 +43,70 @@ No HA runtime, browser, new dependency, credential or network access is needed.
 It does not upload/install anything. Do not copy the repository, dependency locks,
 test runtimes, artifacts directory or local configuration into HA.
 
-## A. Recommended first: board-free interface review
+Offline preparation must separately verify the ZIP directory/CRC, complete runtime
+inventory against its committed source, every manifest hash and relative module
+dependency, and the versioned static files listed below. Syntax/import-file checks do
+not execute HA and are not installed acceptance. Keep any later instruction erratum
+beside the unchanged ZIP with its own digest and the original archive identity;
+never edit/relabel an already identified package to make updated notes appear
+committed. TODO.md owns prepared artifact identities and outstanding gates.
 
-Newly built packages include thirteen static files: index.html, index.js, editor.js,
-session.js, styles.js, shared-labels.js, library-client.js, library-names.js,
-library-panel.js, history-panel.js, color-pattern.js, library-review.js and schedule-review.js.
-The History module is required by the import graph, but installed History is not
-mounted in this disconnected review; copying it does not enable durable History.
-Installed code mounts the permanent Library panel; the disconnected review composition root
-selects its separate memory-only adapter and never calls the permanent backend.
-Library items and schedule drafts are temporary memory only and lost on reload.
-The Graphics demo supports user-item/category drag sorting, category moves and
-confirmed drag-to-new-category, with keyboard movement alternatives. Create a few
-temporary saved boards/categories first; no bundled catalog is installed yet.
-Schedules never execute, register timers or call HA; time-zone transitions and
-quiet hours are not evaluated by the prototype. Installed scheduling remains
-unavailable. Existing approval to replace fewer files does
-not authorize deploying this expanded thirteen-file package; obtain separate approval
-before updating the owner's hosted preview. No hosted update is performed merely
-by building it. The prototype is not an installed HA Library or a durability test.
+## A. Recommended first: local production-UI review
 
-This uses the real shipped editor/card modules with an explicitly fake in-memory
-HA adapter, not the installed integration. It needs no HA API token, board key,
-physical board, config entry, custom integration or dashboard resource.
+The owner no longer permits a parallel demo interface. The local page now mounts
+the normal product workspace, LibraryPanel and LibraryClient. Its loopback
+transport reaches the production catalog wire/repository in a disposable,
+explicitly created temporary store. All 30 shipped graphics load from package
+data. Saved/Deleted metadata rows, inline edits, confirmations, selection and
+Playground transfer are the product components, not copies.
 
-After separately approving a target HA installation and file-copy method:
+Run with the pinned Python, in this repository:
 
-1. Extract the ZIP locally and inspect PRIVATE_PREVIEW.json.
-2. Copy **only** its www/vestahome-preview folder into the HA configuration
-   directory's www folder, retaining the vestahome-preview subfolder. Do not
-   replace the whole www folder or any unrelated files. Back up an existing
-   vestahome-preview folder before replacement.
-3. If www was created for the first time, HA's documentation requires a restart;
-   arrange that separately. Otherwise this static review does not require loading
-   or restarting the VestaHome integration. Do not change HTTP settings/ports.
-4. Open the existing HA base URL followed by
-   `/local/vestahome-preview/index.html` in a Windows desktop browser (Firefox
-   or Chromium). Mobile/iPhone control is deferred. Do not assume port 8123;
-   retain the owner's actual URL.
-5. Confirm the DEMO ONLY banner and source commit. Current/status/targets are
-   simulated, including the demo connection toggle. Send only increments the
-   simulated-send counter; it never calls HA or a board and does not update
-   Current to imply delivery. Compose stays within the demo.
-6. Try direct typing, selection, undo/redo, copy/paste, desktop command alignment
-   and dashboard/workspace switching. Drafts are transient;
-   reload/navigation can discard them. Do not enter sensitive/personal content.
+```powershell
+.\artifacts\tooling\python-3.14.8\python.exe -B -W error tools/frontend_review.py
+```
 
-**Privacy limit:** HA's www files are served without HA authentication to anyone
-who can reach the URL. This bundle contains only static code and synthetic data;
-never place keys, HA configuration or private messages there. The demo's content
-security policy denies API/network connections, but static module loading still
-uses the host serving the page. This is not an HA login/security boundary.
+The default is [the local review](http://127.0.0.1:8765/). A different loopback
+port may be selected with --port. No LAN binding or firewall change is supported.
+The banner says PRODUCT UI / SYNTHETIC DATA ONLY. The server imports no HA host,
+never reads configuration/keys/production databases and contacts no board.
+Current/targets/Publish remain synthetic host fixtures; publishing only changes
+the simulated-send counter. Real History storage is not connected here.
+Scheduling uses the product's unavailable state, not the retired prototype UI.
 
-The demo is a standalone page: it does not prove actual HA sidebar navigation,
-Companion embedding, profile-theme inheritance, real connection health, publishing
-or readback. Those need installed-interface checks. Do not add a fake key/address
-to production setup to make the demo work.
+The server owns one temporary synthetic Library for its lifetime. Browser reload,
+tab close/reopen and reconnect retain its test saves. Stopping the server drains
+the serialized worker and removes that owned temporary directory. This does not
+establish HA restart/persistence, authentication, websocket or device acceptance.
+Use fictional sample content only. No prior browser-memory demo items are
+silently imported. The retired schedule design prototype is test/archive-only.
 
-Removal: delete only the preview-specific www/vestahome-preview folder you copied.
-Do not delete www itself. Close/reload the preview tab. No integration config
-entry, entities, dashboard resource or credential was created by this path.
+The fixture HTTP endpoint requires its random per-server page capability and
+exact loopback Host/Origin. It accepts only bounded Library JSON requests and
+forwards production prepare/execute/reconcile operations. It does not log request
+bodies or capabilities, accept board commands, store browser credentials or
+provide an alternate business model. Do not expose this developer fixture publicly.
 
-For a local computer-only review without copying anything to HA, the existing
-tools/frontend_review.py serves the same demo at http://127.0.0.1:8765/. Stop it
-when finished. A physical phone cannot reach that loopback address; this document
-does not authorize binding it to the LAN or opening firewall/router ports.
+### Older hosted static files and package copies
+
+The earlier hosted Green demo, prepared ZIP/addendum and backups are unchanged.
+Their behavior belongs to their recorded source identity, not this implementation.
+Their original package instructions remain inside the unchanged artifact.
+
+The current static graph is fifteen files: index.html plus the fourteen modules
+declared by tools/build_private_preview.py. library-review.js is only a loopback
+transport; schedule-review.js is no longer a product/static module. Static hosting
+on HA cannot provide the local synthetic storage endpoint or page capability.
+The page warns about that limitation and refuses HA/remote-origin storage calls;
+there is no fallback to a parallel Library. Static editor-only viewing is not
+Library/database acceptance.
+
+Do not deploy this changed static bootstrap using an earlier file-count approval.
+A future hosted review needs an explicit supported backend/install plan and
+target/version/backup approval. Building the ZIP neither installs it nor creates
+a server. HA www is not authenticated storage: never put credentials, private
+messages, database files or configuration there. Use the separately approved
+installed integration route below for actual HA storage testing.
 
 ## B. Optional later: installed integration review
 
@@ -129,6 +141,12 @@ does not require HACS or a GitHub token; public distribution remains deferred.
    verified physical board later through the same setup menu. Sidebar registration
    depends on integration setup; copying files alone does not provide a configured,
    functioning workspace. Neither path grants permission to install or restart.
+   Before the first Playground Publish, open History and explicitly initialize
+   its empty store through the Cancel-first confirmation, only for known fresh
+   History. Startup, reads and Publish do not create History. Existing, missing,
+   damaged or mismatched registration/data require preservation and recovery
+   review, not repeated initialization or deleting files. In this revision,
+   unavailable History blocks virtual Publish without changing Current.
 3. With an actual board later available and separately authorized, enter the board
    connection through HA's UI. Board keys and an HA administration API token are
    different credentials. The static demo requires neither. Never retrieve a
@@ -180,11 +198,25 @@ Record each result against the package identity:
    restore from Deleted after a name has been reused. Both boards must survive
    under distinct names. Review/cancel permanent deletion before confirming it
    only for disposable selected items; unselected items must remain.
-6. Explicitly Publish a distinct Playground board. Current must persist separately
-   from the editable draft and saved items; it must never contact hardware.
-7. Reload the browser, then perform a separately approved HA restart. Reopen the
+6. Open History before publishing. On known first use, inspect Initialize History,
+   cancel first and confirm nothing was created through that cancellation; then
+   explicitly initialize. Confirm an empty list. If History existed previously or
+   registration/data is missing/damaged, stop for recovery review instead. The
+   initializer is not repair, migration, restore or permission to reset data.
+7. Explicitly Publish a distinct Playground board. Current and a corresponding
+   Playground-labelled History entry must persist atomically, separately from
+   the editable draft and saved items; neither operation contacts hardware. Select
+   History entries to preview without changing Current/draft. Choose use in
+   playground explicitly and verify one undoable transfer with editor focus, no
+   implicit Publish and no extra History entry. Repeat with another message to
+   check newest-first local date/source labels; do not flood the thirty-entry
+   retained History merely to test saving. Saved items have separate retention.
+8. Reload the browser, then perform a separately approved HA restart. Reopen the
    installed workspace and verify saved content, categories/order, Deleted state
-   and virtual Current. Unsaved editor drafts are not durable Library records.
+   and virtual Current/History. History must admit the same existing registration
+   without asking to initialize again. Unsaved editor drafts and in-memory board
+   undo are not durable Library records; editor Undo retains 25 changed boards,
+   independently from five Library-session deletion undos.
 
 On missing/changed content, storage admission errors, uncertain mutation replies
 or shutdown failure, stop repeated writes and preserve the backup. Use the UI's
@@ -195,9 +227,46 @@ Samba. Restoring code alone does not undo Library changes: any data rollback use
 the approved HA backup/restore procedure with its own downtime authorization.
 Do not delete the integration-private data folder as part of ordinary removal.
 
-Scheduling execution, History, AI, mobile, physical publication and public/HACS
-distribution are outside this board-free pilot. Passing it does not establish
-full browser accessibility, hardware timing or resolution of upstream defects.
+The content-specific staged restore/activation procedure is owned by
+[CONTENT_BACKUP.md](CONTENT_BACKUP.md). It includes all four stores, their
+registrations and a separate restored-schedule execution hold. It does not
+replace a full HA/configuration backup or authorize live path selection. Before
+installation testing, rehearse that procedure on disposable storage with the
+selected package; never restore only Library/History or merge individual files.
+The `content_admin` operator module is included with runtime files. Its stop/
+closed-client flags are declarations, not HA stop detection or authorization.
+The repository's copied-product rehearsal produces only a non-installable source
+snapshot report; a current installation ZIP still requires reviewed committed
+sources through the existing builder. No dirty-tree build exception is implied.
+
+Before any rollback, stop further mutations and retain the package identity,
+observed error code and the approved pre-install HA backup. Do not assume older
+code can open newer data or that restoring code rolls back data. Any full HA/data
+restore needs its own approval and downtime window through the owner's approved
+HA backup procedure. This checklist does not authorize copying live databases,
+manual journal edits, deleting registration, hand-editing .storage, testing on
+private messages or weakening the existing deployment/quality gates.
+
+History-management follow-up code (after the prepared 46698dd archive) adds
+confirmed deletion and an explicit schema-one upgrade. That archive and its
+digest-bound addendum do not include this implementation. A future separately
+approved package/pilot must record its own identity and test Cancel-first
+single/bulk deletion, Ctrl/Shift selection, adjacent focus, reopen, unchanged
+Current/Saved and exact original-request reconciliation after a simulated lost
+reply. An older History store must remain unchanged until Upgrade History is
+explicitly confirmed; verify preserved entries/UUID/registration and the approved
+coherent backup/rollback before that upgrade. Do not use production/private
+publishes merely to test destructive operations. These are future acceptance
+steps, not approval to deploy, mutate an existing store or reopen the CI gate.
+
+For the previously prepared committed package and its addendum, History deletion/
+upgrade is excluded; the follow-up source above needs its own reviewed package and
+explicit acceptance scope. History restore, physical-ACK capture/publication and
+scheduling execution remain outside this board-free pilot. HA AI/Advanced Workbench
+stay deferred and mobile is optional lowest priority, not a prerequisite. The
+limited initialization/capture/browse/transfer checks do not establish full
+History-management parity. Passing a pilot does not establish full browser
+accessibility, hardware timing or resolution of upstream defects.
 
 Official hosting behavior checked 2026-10-16:
 https://www.home-assistant.io/integrations/http/#hosting-files

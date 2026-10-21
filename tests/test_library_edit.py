@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 from test_catalog_mutations import CatalogMutationFixture, board
@@ -18,6 +19,52 @@ from custom_components.vestahome.library_wire import dispatch as legacy_dispatch
 
 
 class LibraryEditTests(CatalogMutationFixture, unittest.TestCase):
+    def test_saved_edit_updates_date_once_without_recapturing_organization_commands(self):
+        for store, path, _ in self.stores():
+            category = self.execute(store, "add_category", "Destination").references[0][0]
+            identity, revision = self.execute(
+                store, "create", "Before", SAVED_CATEGORY_ID, board("Blue")
+            ).references[0]
+            before = store.get(identity)
+            timestamp = "2026-10-19T13:45:00Z"
+            args = (identity, revision, "After", category)
+            token = store.prepare("edit", *args)
+            with patch.object(LibraryMutations, "_timestamp", return_value=timestamp):
+                result = store.execute(token, "edit", *args)
+            after = store.get(identity)
+            self.assertEqual(after.captured_utc, timestamp)
+            self.assertNotEqual(after.captured_utc, before.captured_utc)
+            self.assertEqual((after.message, after.order), (before.message, before.order))
+            committed = path.read_bytes()
+            with patch.object(LibraryMutations, "_timestamp", side_effect=AssertionError):
+                self.assertEqual(store.execute(token, "edit", *args), result)
+                self.assertEqual(path.read_bytes(), committed)
+                self.execute(store, "rename", identity, 2, "Renamed")
+                self.execute(store, "move", identity, 3, SAVED_CATEGORY_ID)
+            self.assertEqual(store.get(identity).captured_utc, timestamp)
+            later = "2026-10-19T14:00:00Z"
+            with patch.object(LibraryMutations, "_timestamp", return_value=later):
+                self.execute(store, "edit", identity, 4, "Renamed", SAVED_CATEGORY_ID)
+            store.validate_startup()
+            self.assertEqual(store.get(identity).captured_utc, later)
+
+    def test_edit_date_clock_failure_rolls_back_name_category_and_catalog_link(self):
+        for store, path, _ in self.stores():
+            identity, revision = self.execute(
+                store, "create", "Before", SAVED_CATEGORY_ID, board("Blue")
+            ).references[0]
+            args = (identity, revision, "After", SAVED_CATEGORY_ID)
+            token = store.prepare("edit", *args)
+            before = path.read_bytes()
+            with patch.object(store, "now", return_value=datetime(2026, 1, 1)):
+                with self.assertRaisesRegex(LibraryError, "invalid_clock"):
+                    store.execute(token, "edit", *args)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertIsNone(store.reconcile(token))
+            with patch.object(store, "now", return_value=datetime(2026, 10, 19, tzinfo=UTC)):
+                store.execute(token, "edit", *args)
+            self.assertEqual(store.get(identity).captured_utc, "2026-10-19T00:00:00Z")
+
     def stores(self):
         legacy = self.root / "legacy.sqlite3"
         LibraryDatabase(legacy).create()

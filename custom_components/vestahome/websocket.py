@@ -9,6 +9,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import callback
 
 from .const import CONF_PLAYGROUND, DOMAIN
+from .domain.library import LibraryError
 from .domain.message import LogicalMessage, MessageFormatError
 from .domain.presentation import workspace_metadata
 from .errors import LocalApiError
@@ -20,7 +21,7 @@ CAPABILITIES_COMMAND = f"{DOMAIN}/capabilities"
 REFRESH_COMMAND = f"{DOMAIN}/refresh"
 MAX_CONNECTION_SUBSCRIPTIONS = 16
 _OPTIONS = ("strategy", "step_interval_ms", "step_size")
-_FIELDS = {"id", "type", "entry_id", "message", *_OPTIONS}
+_FIELDS = {"id", "type", "entry_id", "message", "quiet_override", *_OPTIONS}
 
 
 def _loaded_board(hass, entry_id):
@@ -230,6 +231,9 @@ def websocket_subscribe(hass, connection, msg):
 async def websocket_send(hass, connection, msg):
     """Send one immutable logical snapshot to one loaded entry, never retry."""
     entry_id = msg.get("entry_id")
+    if "quiet_override" in msg and type(msg["quiet_override"]) is not bool:
+        connection.send_error(msg["id"], "invalid_request", "Invalid board send request.")
+        return
     if set(msg) - _FIELDS or type(entry_id) is not str or not 1 <= len(entry_id) <= 128:
         connection.send_error(msg["id"], "invalid_request", "Invalid board send request.")
         return
@@ -243,8 +247,40 @@ async def websocket_send(hass, connection, msg):
         return
     entry, coordinator = board
     options = {key: msg[key] for key in _OPTIONS if key in msg}
+    admitted_user = connection.user
     try:
+        from .library_host import DATA_KEY
+
+        owner = hass.data.get(DATA_KEY)
+        if (
+            owner is not None
+            and owner.scheduler is not None
+            and not getattr(coordinator, "virtual", False)
+        ):
+            options["admission"] = await owner.scheduler.publication_guard(
+                entry_id, override=msg.get("quiet_override", False)
+            )
+        policy_guard = options.get("admission")
+
+        def admission():
+            if (
+                connection.user is not admitted_user
+                or admitted_user is None
+                or not admitted_user.is_admin
+            ):
+                raise LibraryError("unauthorized")
+            if policy_guard is not None:
+                policy_guard()
+
+        options["admission"] = admission
         await coordinator.async_publish(message, **options)
+    except LibraryError as error:
+        connection.send_error(
+            msg["id"],
+            error.code,
+            "Publication was blocked by scheduling policy. Review before continuing.",
+        )
+        return
     except LocalApiError as error:
         connection.send_error(
             msg["id"], error.code, "Board send was not confirmed. Do not retry automatically."
@@ -265,6 +301,9 @@ async def websocket_send(hass, connection, msg):
         connection.send_error(
             msg["id"], "send_failed", "Board send failed. Delivery may be uncertain."
         )
+        return
+    if connection.user is not admitted_user or admitted_user is None or not admitted_user.is_admin:
+        connection.send_error(msg["id"], "unauthorized", "Administrator access is required.")
         return
     if (
         hass.config_entries.async_get_entry(entry_id) is not entry

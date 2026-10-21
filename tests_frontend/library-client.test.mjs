@@ -17,6 +17,26 @@ test('Saved batch deletion freezes exact identities and rejects mismatched or co
 function harness(handler){const calls=[],client=new LibraryClient(new Set(['Blank']));const hass={connection:{},async callWS(message){assert.equal(message.type,'vestahome/library');calls.push(structuredClone(message));const result=await handler(message.payload?JSON.parse(message.payload):message.action);return message.action==='request'?{payload:JSON.stringify(result)}:result;}};client.connect(hass);return {client,hass,calls};}
 function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}
 
+test('Reverse page requests and returned previous cursors retain strict generation scope and shape admission',async()=>{
+  for(const catalog of [false,true]){
+    const cursor={collection_id:id,generation:'9',scope:[catalog?'catalog-items':'items',null,false],position:'10',identity:id};
+    let reply={generation:'9',entries:[],next_cursor:null,previous_cursor:cursor};const {client,calls}=harness(()=>reply);client.catalog=catalog;
+    const page=await client.page('page_items',{cursor,backwards:true});assert.deepEqual(page.previous_cursor,cursor);assert.equal(JSON.parse(calls[0].payload).backwards,true);
+    for(const change of [{generation:'8'},{position:'0'},{identity:'invalid'},{scope:[cursor.scope[0],id,false]},{scope:[cursor.scope[0],null,true]}]){
+      reply={...reply,previous_cursor:{...cursor,...change}};await assert.rejects(client.page('page_items'),{code:'invalid_library_response'});
+    }
+  }
+  const {client,calls}=harness(()=>assert.fail('Invalid reverse request reached transport'));
+  for(const options of [{backwards:1},{backwards:'true',cursor:{}}])await assert.rejects(client.page('page_items',options),{code:'invalid_library_request'});
+  await assert.rejects(client.page('page_categories',{backwards:false}),{code:'invalid_library_request'});assert.deepEqual(calls,[]);
+});
+
+test('Collection tail uses one reverse page request without inventing a cursor',async()=>{
+  const {client,calls}=harness(()=>({generation:'9',entries:[],next_cursor:null,previous_cursor:null}));
+  await client.page('page_items',{backwards:true,limit:32,category_id:id});
+  assert.deepEqual(JSON.parse(calls[0].payload),{op:'page_items',backwards:true,limit:32,category_id:id});
+});
+
 test('Saved details require canonical UTC and bounded category metadata without payloads',async()=>{
   const entry={id,name:'Board',revision:'1',category_id:id,captured_utc:'2026-01-01T00:00:00.123456Z',category_name:'Saved'};let reply={generation:'1',entries:[entry],next_cursor:null};const {client,calls}=harness(()=>reply);
   await client.page('page_items',{include_details:true});assert.equal(JSON.parse(calls[0].payload).include_details,true);

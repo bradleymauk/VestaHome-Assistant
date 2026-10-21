@@ -15,7 +15,7 @@ from test_history_repository import capture
 from custom_components.vestahome.domain.history import HistoryError
 from custom_components.vestahome.domain.publication import PublishStatus
 from custom_components.vestahome.history_installation import HistoryInstallation
-from custom_components.vestahome.history_repository import HistoryRepository
+from custom_components.vestahome.history_repository import SCHEMA_V1, HistoryRepository
 from custom_components.vestahome.library_installation import InstallationRepository
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -155,6 +155,62 @@ class HistoryInstallationTests(unittest.TestCase):
                         self.assertTrue(owner._marker.exists())
                     finally:
                         self.root = previous
+
+    def test_delete_and_explicit_upgrade_abrupt_exits_recover_complete_generations(self):
+        for phase in ("delete-before", "delete-after", "upgrade-before", "upgrade-after"):
+            with (
+                self.subTest(phase=phase),
+                tempfile.TemporaryDirectory(prefix="vestahome-history-crash-") as name,
+            ):
+                previous, self.root = self.root, Path(name)
+                try:
+                    from custom_components.vestahome.library_database import LibraryDatabase
+
+                    library_path = self.root / "library.sqlite3"
+                    LibraryDatabase(library_path).create()
+                    path = self.root / "history.sqlite3"
+                    owner = HistoryInstallation(path)
+                    state = owner.initialize()
+                    record = capture()
+                    owner.append(record, PublishStatus.ACKNOWLEDGED, 0)
+                    if phase.startswith("upgrade"):
+                        with closing(sqlite3.connect(path, autocommit=True)) as connection:
+                            connection.execute("DROP TABLE state")
+                            connection.execute("DROP TABLE deletions")
+                            connection.execute("ALTER TABLE entries RENAME TO new_entries")
+                            connection.execute(SCHEMA_V1[1])
+                            connection.execute("INSERT INTO entries SELECT * FROM new_entries")
+                            connection.execute("DROP TABLE new_entries")
+                            connection.execute(SCHEMA_V1[0])
+                            connection.execute("INSERT INTO state VALUES(1,?,1)", (state.store_id,))
+                            connection.execute("PRAGMA user_version=1")
+                    original = owner._marker.read_bytes()
+                    self.child(phase)
+                    reopened = HistoryInstallation(path)
+                    admitted = reopened.validate_startup()
+                    committed = phase.endswith("after")
+                    self.assertEqual(admitted.revision, 2 if committed else 1)
+                    self.assertEqual(admitted.store_id, state.store_id)
+                    self.assertEqual(reopened._marker.read_bytes(), original)
+                    if phase.startswith("upgrade"):
+                        self.assertEqual(admitted.schema_version, 3 if committed else 1)
+                        self.assertEqual(
+                            reopened.get(record.summary.identity, admitted.revision), record
+                        )
+                    else:
+                        self.assertEqual(len(reopened.list_metadata()[1]), 0 if committed else 1)
+                        replay = reopened.delete(
+                            state.store_id,
+                            1,
+                            "00000000-0000-0000-0000-000000000998",
+                            (record.summary.identity,),
+                        )
+                        self.assertEqual(replay[1:], (2, 1))
+                    library = InstallationRepository(library_path)
+                    library.validate_startup()
+                    self.assertEqual(library.get_playground().revision, 0)
+                finally:
+                    self.root = previous
 
     def test_atomic_abrupt_exits_recover_both_files_in_either_admission_order(self):
         for catalog in (False, True):

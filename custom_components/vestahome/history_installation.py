@@ -92,6 +92,15 @@ class HistoryInstallation:
     def append(self, record, status, revision):
         return self.repository.append(record, status, revision)
 
+    def observe(self, record, revision):
+        return self.repository.observe(record, revision)
+
+    def upgrade(self, store_id, revision):
+        return self.repository.upgrade(store_id, revision)
+
+    def delete(self, store_id, revision, operation_id, identities):
+        return self.repository.delete(store_id, revision, operation_id, identities)
+
     def _before_initialize(self):
         """Private abrupt-exit seam after marker reservation."""
 
