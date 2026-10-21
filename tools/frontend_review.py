@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from custom_components.vestahome.domain.board_settings import BoardSettingsError  # noqa: E402
 from custom_components.vestahome.domain.library import LibraryError  # noqa: E402
 from custom_components.vestahome.domain.library_names import LibraryNameError  # noqa: E402
 from custom_components.vestahome.domain.presentation import review_metadata  # noqa: E402
@@ -88,7 +89,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 raise LibraryError("invalid_library_request")
             reply = self.server.review_library.request(parse(raw.decode("utf-8")))
             status = 200
-        except (LibraryError, LibraryStorageError, LibraryNameError) as error:
+        except (LibraryError, LibraryStorageError, LibraryNameError, BoardSettingsError) as error:
             reply = {"error": str(error)}
             status = 400
         except OSError, UnicodeError, ValueError:

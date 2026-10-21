@@ -1,6 +1,7 @@
 """Verified pair backups with real locks/process exits, never HA or owner data."""
 
 import asyncio
+import hashlib
 import os
 import sqlite3
 import subprocess
@@ -21,8 +22,18 @@ from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.history_publication import publish_playground
 from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_repository import SqliteLibrary
+from tools.history_backup_child import PHASE_DESTINATIONS
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def fingerprints(directory, names):
+    """Compare only owned synthetic artifacts, never print their private bytes."""
+    result = {}
+    for name in names:
+        with (directory / name).open("rb") as source:
+            result[name] = hashlib.file_digest(source, "sha256").hexdigest()
+    return result
 
 
 class BackupCases:
@@ -180,7 +191,15 @@ class BackupCases:
             key: os.environ[key] for key in ("SystemRoot", "WINDIR") if key in os.environ
         }
         environment.update(TEMP=str(self.root), TMP=str(self.root))
-        for index, phase in enumerate(("library.sqlite3", "history.sqlite3", "complete")):
+        sources = fingerprints(self.root, history_backup.FILES)
+        preserved = {}
+        phases = ("library.sqlite3", "history.sqlite3", "complete")
+        self.assertEqual(set(PHASE_DESTINATIONS), set(phases))
+        self.assertEqual(len(set(PHASE_DESTINATIONS.values())), len(phases))
+        for phase in phases:
+            destination = self.root / PHASE_DESTINATIONS[phase]
+            self.assertEqual(destination.parent, self.root)
+            self.assertFalse(destination.exists())
             result = subprocess.run(
                 [
                     sys.executable,
@@ -201,14 +220,27 @@ class BackupCases:
             self.assertEqual(result.returncode, 73, result.stderr.decode("utf-8"))
             self.assertEqual((result.stdout, result.stderr), (b"", b""))
             if phase == "complete":
-                receipt = history_backup.validate_backup(self.destination)
+                receipt = history_backup.validate_backup(destination)
                 self.assertEqual(receipt.current, self.current)
+                self.assertEqual(receipt.history.revision, 1)
+                expected = {*history_backup.FILES, history_backup.COMPLETE}
             else:
                 with self.assertRaisesRegex(HistoryError, "history_backup_incomplete"):
-                    history_backup.validate_backup(self.destination)
-            # Preserve interrupted artifacts rather than deleting them. Both
-            # paths are validated children of this owned temporary fixture.
-            self.destination.rename(self.root / f"preserved{index}")
+                    history_backup.validate_backup(destination)
+                expected = {"library.sqlite3"}
+                if phase == "history.sqlite3":
+                    expected.add("history.sqlite3")
+            self.assertEqual({path.name for path in destination.iterdir()}, expected)
+            # Every phase retains its original destination: no rename, deletion,
+            # reuse or transient-lock retry is needed to preserve crash evidence.
+            preserved[destination] = fingerprints(destination, expected)
+            for previous, hashes in preserved.items():
+                self.assertEqual({path.name for path in previous.iterdir()}, set(hashes))
+                self.assertEqual(fingerprints(previous, hashes), hashes)
+            self.assertEqual(fingerprints(self.root, history_backup.FILES), sources)
+            self.assertEqual(self.library.get_playground(), self.current)
+            self.assertEqual(self.library.get(self.saved_id).message, self.record.message)
+            self.assertEqual(self.history.get(self.record.summary.identity, 1), self.record)
 
 
 class UserBackupTests(BackupCases, unittest.TestCase):

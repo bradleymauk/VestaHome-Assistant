@@ -1,5 +1,10 @@
 # HA-003 / SPEC-006 Settings and wording audit
 
+This is the pre-decision 2026-10-20 inventory. The later approved Settings choices
+and 2026-10-21 Application/Board follow-through supersede its open product questions;
+current implementation boundaries are in ../FRONTEND.md and ../BOARD_SETTINGS.md,
+with status/priorities only in TODO.md.
+
 Source review: 2026-10-20. Parent and HA TODO.md own current priority/status;
 this document records the inspected boundaries, wording choices and evidence
 limits. No desktop/browser interaction, installed HA, Green, board, credentials,

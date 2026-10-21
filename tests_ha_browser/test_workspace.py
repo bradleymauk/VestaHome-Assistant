@@ -440,9 +440,10 @@ async def test_local_settings_save_cancel_reload_and_deferred_templates(installa
     settings_button = workspace.get_by_role("button", name="Settings", exact=True)
     await settings_button.click()
     settings = workspace.get_by_role("dialog", name="Settings", exact=True)
-    await expect(settings.get_by_role("tab", name="Application", exact=True)).to_have_attribute(
+    await expect(settings.get_by_role("tab", name="Boards", exact=True)).to_have_attribute(
         "aria-selected", "true"
     )
+    await settings.get_by_role("tab", name="Application", exact=True).click()
     await expect(settings.get_by_role("tab", name="Boards", exact=True)).to_be_visible()
     speed = settings.get_by_role("spinbutton", name="Flap animation speed (1–5)", exact=True)
     enabled = settings.get_by_role(
@@ -463,6 +464,7 @@ async def test_local_settings_save_cancel_reload_and_deferred_templates(installa
     await expect(settings).not_to_be_visible()
     await expect(settings_button).to_be_focused()
     await settings_button.click()
+    await settings.get_by_role("tab", name="Application", exact=True).click()
     await expect(speed).to_have_value("2")
     await expect(enabled).not_to_be_checked()
     await expect(speed).to_be_disabled()
@@ -470,6 +472,7 @@ async def test_local_settings_save_cancel_reload_and_deferred_templates(installa
     await speed.fill("3")
     await settings.get_by_role("button", name="cancel", exact=True).click()
     await settings_button.click()
+    await settings.get_by_role("tab", name="Application", exact=True).click()
     await expect(speed).to_have_value("2")
     await expect(enabled).not_to_be_checked()
     await settings.get_by_role("tab", name="Scheduling", exact=True).click()
@@ -480,6 +483,7 @@ async def test_local_settings_save_cancel_reload_and_deferred_templates(installa
     await expect(settings_button).to_be_focused()
     await page.reload()
     await settings_button.click()
+    await settings.get_by_role("tab", name="Application", exact=True).click()
     await expect(speed).to_have_value("2")
     await expect(enabled).not_to_be_checked()
     await expect(
@@ -489,6 +493,92 @@ async def test_local_settings_save_cancel_reload_and_deferred_templates(installa
     await workspace.get_by_role("button", name="Library", exact=True).click()
     library = workspace.get_by_role("dialog", name="VestaHome Assistant library", exact=True)
     await expect(library.get_by_role("button", name="Templates", exact=True)).to_have_count(0)
+
+
+async def test_board_preferences_save_cancel_escape_and_reload_without_publication(
+    installation, browser_page
+):
+    workspace = await open_workspace(installation, browser_page)
+    page, _ = browser_page
+    _, _, _, entry_id = installation
+    before = await workspace.locator("[data-draft]").inner_html()
+    settings_button = workspace.get_by_role("button", name="Settings", exact=True)
+    await settings_button.click()
+    settings = workspace.get_by_role("dialog", name="Settings", exact=True)
+    appearance = settings.locator("[data-board-rows] select").first
+    preferred = settings.get_by_role("combobox", name="Startup default", exact=True)
+    await expect(appearance).to_be_enabled()
+    await appearance.select_option("White")
+    await preferred.select_option(entry_id)
+    await settings.get_by_role("button", name="save", exact=True).click()
+    await expect(settings.locator("[data-board-status]")).to_contain_text("Saved in Home Assistant")
+    await expect(workspace).to_have_attribute("finish", "White")
+    assert await workspace.locator("[data-draft]").inner_html() == before
+    await appearance.select_option("Black")
+    await preferred.select_option("")
+    await settings.get_by_role("button", name="cancel", exact=True).click()
+    await settings_button.click()
+    await expect(appearance).to_have_value("White")
+    await expect(preferred).to_have_value(entry_id)
+    await appearance.select_option("Black")
+    await appearance.press("Escape")
+    await expect(settings).not_to_be_visible()
+    await page.reload()
+    await expect(workspace.locator("[data-send]")).to_be_enabled()
+    await expect(workspace).to_have_attribute("finish", "White")
+    await settings_button.click()
+    await expect(appearance).to_have_value("White")
+    await expect(preferred).to_have_value(entry_id)
+
+
+async def test_settings_categories_diagnostics_about_share_library_and_preserve_draft(
+    installation, browser_page
+):
+    workspace = await open_workspace(installation, browser_page)
+    page, _ = browser_page
+    before = await workspace.locator("[data-draft]").inner_html()
+    settings_button = workspace.get_by_role("button", name="Settings", exact=True)
+    await settings_button.click()
+    settings = workspace.get_by_role("dialog", name="Settings", exact=True)
+    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        await settings.get_by_role("tab", name="Categories", exact=True).click()
+        await settings.locator("[data-category-add]").click()
+        create = workspace.locator("dialog[data-compact-category]:has([data-create-cancel])")
+        await create.get_by_role("textbox").fill("Settings category")
+        await create.get_by_role("button", name="add category", exact=True).click()
+        row = settings.get_by_role("group", name="Settings category", exact=True)
+        await expect(row).to_be_visible()
+        await row.get_by_role("button", name="Edit", exact=True).click()
+        await row.get_by_role("textbox").fill("Unsaved category")
+        await row.get_by_role("textbox").press("Escape")
+        await expect(settings).to_be_visible()
+        await expect(row.get_by_role("textbox")).to_have_count(0)
+        await row.get_by_role("button", name="Edit", exact=True).click()
+        await row.get_by_role("textbox").fill("Settings renamed")
+        await row.get_by_role("button", name="save", exact=True).click()
+        await expect(
+            settings.get_by_role("group", name="Settings renamed", exact=True)
+        ).to_be_visible()
+        saved = settings.get_by_role("group", name="Saved", exact=True)
+        await expect(saved.get_by_role("button", name="Edit", exact=True)).to_be_disabled()
+        await settings.get_by_role("tab", name="Diagnostics", exact=True).click()
+        await expect(settings.locator("[data-diagnostics-rows]")).to_contain_text("Library")
+        await expect(settings.locator("[data-diagnostics-status]")).to_contain_text("refreshed")
+        await settings.get_by_role("tab", name="About", exact=True).click()
+        await expect(
+            settings.get_by_role("link", name="Official Vestaboard website")
+        ).to_have_attribute("href", "https://www.vestaboard.com/")
+        await expect(settings.locator("[data-about-info]")).to_contain_text("frontend package")
+        await expect(workspace.locator("[data-draft]")).to_have_js_property("innerHTML", before)
+        publish.assert_not_awaited()
+    await page.keyboard.press("Escape")
+    await expect(settings).not_to_be_visible()
+    await expect(settings_button).to_be_focused()
+    await page.reload()
+    await expect(workspace.locator("[data-send]")).to_be_enabled()
+    await settings_button.click()
+    await settings.get_by_role("tab", name="Categories", exact=True).click()
+    await expect(settings.get_by_role("group", name="Settings renamed", exact=True)).to_be_visible()
 
 
 async def select_last_cell(workspace):

@@ -42,13 +42,13 @@ class VestaHomeView extends HTMLElement {
   }
   set hass(value) {
     const changed = this._hass?.connection !== value.connection;
-    if (changed) { this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.stopPreview?.();this.loadGeneration++; this.loading=false; this.session.disconnect(); this.capabilities=null; }
+    if (changed) { this.settingsPanel?.disconnect();this.boardSettings=null;this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.stopPreview?.();this.loadGeneration++; this.loading=false; this.session.disconnect(); this.capabilities=null; }
     this._hass = value;
     if (this.isConnected && (changed || !this.capabilities)) this.load();
   }
   get hass() { return this._hass; }
   connectedCallback() { this.startCurrentMotion();if (this._hass) this.load(); }
-  disconnectedCallback() { this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.loadGeneration++; this.copyGeneration=(this.copyGeneration||0)+1; this.copyDialog?.close(); if(this.copyText) this.copyText.value=''; this.loading = false; this.session.disconnect(); }
+  disconnectedCallback() { this.settingsPanel?.disconnect();this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.loadGeneration++; this.copyGeneration=(this.copyGeneration||0)+1; this.copyDialog?.close(); if(this.copyText) this.copyText.value=''; this.loading = false; this.session.disconnect(); }
   async load() {
     if (!this._hass || !this.isConnected || this.loading) return;
     this.loading = true;
@@ -57,14 +57,16 @@ class VestaHomeView extends HTMLElement {
       const capabilities = await this._hass.callWS({type:'vestahome/capabilities'});
       if (!this.isConnected || generation !== this.loadGeneration) return;
       this.capabilities = capabilities;
+      this.boardSettings=null;
       this.values = new Set(capabilities.logical_values);
       this.draft ||= new Draft(capabilities.glyphs);
       this.build();
       this.startCurrentMotion();
-      const requested = this.config?.entry_id || this.entryId || new URLSearchParams(location.search).get('entry_id');
+      const requested = this.config?.entry_id || this.entryId || new URLSearchParams(location.search).get('entry_id') || capabilities.preferred_entry_id;
       const entry = capabilities.boards.find(b=>b.entry_id === requested) || (!requested ? capabilities.boards[0] : null);
       if (entry) {
         this.entryId = entry.entry_id;
+        this.applyBoardAppearance();
         if (this.picker) this.picker.value = this.entryId;
         this.name.textContent = entry.name;
         await this.session.connect(this._hass,this.entryId,this.values);
@@ -102,7 +104,13 @@ class VestaHomeView extends HTMLElement {
     this.copyNotice.className='muted'; this.copyNotice.setAttribute('role','status'); this.copyNotice.setAttribute('aria-atomic','true');
     this.shadowRoot.append(this.copyNotice);
     this.shadowRoot.querySelector('[data-reconnect]').onclick = () => this.load();
-    this.setAttribute('finish',this.config?.finish || 'Black');
+    this.legacyFinish=this.config?.finish || 'Black';this.applyBoardAppearance();
+  }
+  applyBoardAppearance(){
+    const profile=this.boardSettings?.boards.find(board=>board.entry_id===this.entryId)?.appearance??this.capabilities?.boards.find(board=>board.entry_id===this.entryId)?.appearance;
+    const appearance=['Black','White'].includes(profile)?profile:this.legacyFinish||this.config?.finish||'Black';
+    if(this.getAttribute('finish')===appearance)return;
+    this.stopPreview?.();this.stopCurrentMotion();this.setAttribute('finish',appearance);this.startCurrentMotion();
   }
   update() {
     if (!this.current || !this.capabilities) return;
@@ -172,6 +180,7 @@ class VestaHomeWorkspace extends VestaHomeView {
       this.stopPreview();
       this.stopCurrentMotion();this.startCurrentMotion();
       this.entryId = this.picker.value;
+      this.applyBoardAppearance();
       this.name.textContent = this.capabilities.boards.find(b=>b.entry_id===this.entryId)?.name || '';
       this.session.notice = 'Target changed. Draft retained and not sent.';
       await this.session.connect(this._hass,this.entryId,this.values);
@@ -448,7 +457,8 @@ class VestaHomeCard extends VestaHomeView {
   setConfig(config) {
     if (!config || typeof config.entry_id!=='string' || !config.entry_id || !['Black','White'].includes(config.finish||'Black')) throw new Error('Set entry_id and optional Black/White finish.');
     this.config={entry_id:config.entry_id,finish:config.finish||'Black'};
-    this.setAttribute('finish',this.config.finish);
+    this.legacyFinish=this.config.finish;
+    this.applyBoardAppearance();
     this.stopCurrentMotion();this.startCurrentMotion();
     this.loadGeneration++; this.loading=false;
     this.session.disconnect();

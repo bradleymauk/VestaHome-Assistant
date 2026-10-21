@@ -49,6 +49,12 @@ HA's authenticated command channel; disposable installation validation remains
 required. See [frontend setup and validation](docs/FRONTEND.md). Observed
 current content remains distinct from acknowledgement and preview.
 No live HA, physical device or real credentials are needed for tests.
+Board Settings now offers per-board appearance and a startup default with explicit
+Save/Cancel and HA-owned atomic metadata persistence. It does not publish or sync
+with WPF yet; see [board-settings boundaries](docs/BOARD_SETTINGS.md).
+Settings also includes Categories over the existing Library, read-only session
+Diagnostics and package-aware About with pinned WPF labels/links. See
+[Settings ownership and acceptance boundaries](docs/SETTINGS.md).
 TODO.md is the current status/priority and acceptance entry point; superseded
 delivery narratives are preserved under [docs/archive](docs/archive/README.md).
 Archived approvals and next steps are evidence only, not standing authorization.

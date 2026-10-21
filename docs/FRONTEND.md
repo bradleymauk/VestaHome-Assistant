@@ -4,8 +4,10 @@
 
 ### Settings and deferred Templates
 
-The workspace Settings button opens the product Settings surface with Application,
-Boards and Scheduling pages. Application offers the persistent WPF flap-animation
+The workspace Settings button opens Boards, Categories, Application, Diagnostics
+and About in WPF-applicable order, plus the retained deferred Scheduling notice.
+[Settings sections](SETTINGS.md) owns category actions, status/privacy and About
+resource provenance. Application offers the persistent WPF flap-animation
 toggle and integer speed stepper (1–5, default 4). Speed and its arrows disable
 when flaps are off without clearing the chosen speed. Turning flaps off keeps
 transition preview available, directly showing each group's target tiles rather
@@ -26,16 +28,26 @@ Explicit Save creates the version-two value, leaving the original untouched.
 Malformed/future values safely use defaults; a bad version-two value does not
 resurrect an older version-one preference. Storage failures remain explicit.
 The old global finish value is retained solely as a rendering fallback, not an
-editable Application field. Per-board appearance/default selection requires its
-separate board-settings authority; no browser-only substitute claims shared state.
+editable Application field. Committed per-board appearance/default selection now
+belongs to the separate HA-owned board-settings authority, never browser storage.
 Speed affects local preview/virtual Current flap timing only, never publication
 options, group ordering/delay, scheduled messages or physical-board timing. Automatic Live
 board motion respects reduced motion; an explicitly requested Preview remains
 available. WPF and HA do not synchronize these preferences.
 
-Boards lists configured names using text-only DOM content and links to HA's
-existing integration configuration for setup/reconfigure/reauthentication. This
-page does not duplicate or display credentials. It explains HA's existing Enable
+Boards opens first and precedes Application in applicable Settings navigation.
+It lists configured names using text-only DOM content, individual Black/White
+selectors and WPF's Startup default wording. One explicit Save atomically commits
+the complete board draft in HA; Cancel/Escape closes without committing unsaved
+fields. An unavailable default stays explicit and is never silently reassigned.
+Save applies appearance to the active workspace/previews without switching its
+target or editing/publishing its board. The default applies only at initial load
+without an explicit/active target. Other views refresh on Reconnect/reload.
+Unknown saves preserve drafts and block another Save until explicit Refresh;
+late closed/account-changed replies cannot adopt state. WPF synchronization is
+explicitly not connected. [Board Settings](BOARD_SETTINGS.md) owns details.
+The page links to HA's existing integration configuration for setup/reconfigure/
+reauthentication, without duplicating/displaying credentials. It explains Enable
 polling system option, listener-owned 30-minute interval, and independent manual
 Refresh/post-publication verification. Playground never polls. A custom interval
 is not added as an integration option: HA's current official guidance says the

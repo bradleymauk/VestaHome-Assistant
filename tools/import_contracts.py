@@ -45,6 +45,9 @@ PATHS = frozenset(
         "src/VestaHome.Wpf/Resources/Text/AppText.cs",
         "src/VestaHome.Wpf/Resources/Text/AppText.Playground.cs",
         "src/VestaHome.Wpf/Resources/Text/AppText.Settings.cs",
+        "src/VestaHome.Wpf/Resources/Text/AppText.About.cs",
+        "src/VestaHome.Wpf/Resources/Text/AppText.Diagnostics.cs",
+        "src/VestaHome.Wpf/Resources/Text/AppLinks.cs",
         "src/VestaHome.Wpf/Services/Messages/PlaygroundAssetCatalog.cs",
     }
 )
@@ -52,6 +55,7 @@ VALUES = ROOT / "custom_components/vestahome/domain/values.py"
 NATIVE_VALUES = ROOT / "custom_components/vestahome/_native_values.py"
 LIBRARY_NAMES = ROOT / "custom_components/vestahome/domain/_library_names.py"
 UI_LABELS = ROOT / "custom_components/vestahome/frontend/shared-labels.js"
+UI_RESOURCES = ROOT / "custom_components/vestahome/frontend/settings-resources.js"
 GRAPHIC_CATALOG = ROOT / "custom_components/vestahome/graphic-catalog-v1.json"
 LABEL_NAMES = {
     "AppText.cs": (
@@ -69,6 +73,8 @@ LABEL_NAMES = {
         "UseFlapAnimationLabel",
         "FlapAnimationSpeedLabel",
         "Boards",
+        "About",
+        "Diagnostics",
         "BoardAppearanceLabel",
         "WorkspaceBoardLabel",
         "Save",
@@ -115,6 +121,9 @@ LABEL_NAMES = {
         "DeletedHeading",
         "ScheduleEmpty",
         "LibraryCategoryEdit",
+        "LibraryCategoriesHeading",
+        "LibraryCategoryReorder",
+        "LibraryCategoryDragHelp",
         "LibraryPreviewLabel",
         "GraphicColorMode",
         "GraphicDensity",
@@ -158,8 +167,68 @@ LABEL_NAMES = {
     "AppText.Settings.cs": (
         "SettingsApplication",
         "SettingsDescription",
+        "StartupBoardSelected",
+    ),
+    "AppText.Diagnostics.cs": ("DiagnosticsHeading", "DiagnosticsRefresh", "DiagnosticsRefreshed"),
+    "AppText.About.cs": (
+        "AboutDistributionLabel",
+        "AboutDistributionDevelopment",
+        "AboutVersionLabel",
+        "AboutUpdateSourceLabel",
+        "AboutUpdateStatusLabel",
+        "AboutUpdateStatusPending",
+        "AboutPrivacyLabel",
+        "AboutLinkNotPublished",
+        "AboutSupportLabel",
+        "AboutSupportLink",
+        "AboutSupportHelp",
+        "AboutReadmeLabel",
+        "AboutReadmeLink",
+        "AboutReleaseNotesLabel",
+        "AboutOfficialWebsiteLink",
+        "AboutVestaboardDisclaimer",
     ),
 }
+
+
+def generated_settings_resources(contents):
+    """Admit only reviewed WPF links and package-owned public metadata."""
+    text = contents["src/VestaHome.Wpf/Resources/Text/AppLinks.cs"].decode("utf-8")
+    links = {}
+    for name in (
+        "VestaboardWebsiteUri",
+        "VestaboardVbmlUri",
+        "VestaboardCharacterCodesUri",
+        "VestaboardMessageEndpointsUri",
+    ):
+        matches = re.findall(rf'public static Uri {name} => new\("(https://[^"\s<>]+)"\);', text)
+        if len(matches) != 1 or not matches[0].startswith(
+            ("https://www.vestaboard.com/", "https://docs.vestaboard.com/")
+        ):
+            raise ValueError("Shared link must have one reviewed HTTPS literal.")
+        links[name] = matches[0]
+    emails = re.findall(r'public const string SupportEmail = "([^"\s<>]+)";', text)
+    if len(emails) != 1 or re.fullmatch(r"[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+", emails[0]) is None:
+        raise ValueError("Shared support address must be one plain email literal.")
+    links["SupportEmail"] = emails[0]
+    manifest = json.loads(
+        (ROOT / "custom_components/vestahome/manifest.json").read_text(encoding="utf-8")
+    )
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[a-z0-9.+-]*)", manifest["version"]):
+        raise ValueError("Invalid package version.")
+    expected = "https://github.com/bradleymauk/VestaHome-Assistant"
+    if manifest["documentation"] != expected or manifest["issue_tracker"] != expected + "/issues":
+        raise ValueError("Package links require explicit review before changing.")
+    package = {key: manifest[key] for key in ("version", "documentation", "issue_tracker")}
+    return (
+        "// Generated from authenticated WPF links and package metadata; do not edit manually.\n"
+        + "export const SHARED_LINKS = Object.freeze("
+        + json.dumps(links, indent=2)
+        + ");\n"
+        + "export const PACKAGE_INFO = Object.freeze("
+        + json.dumps(package, indent=2)
+        + ");\n"
+    ).encode("utf-8")
 
 
 def generated_ui_labels(contents):
@@ -250,6 +319,7 @@ def import_or_check(source=None):
     native_values = generated_native_values(contents)
     library_names = generated_library_names(contents)
     ui_labels = generated_ui_labels(contents)
+    ui_resources = generated_settings_resources(contents)
     catalog = contents["spec/graphic-catalog-v1.json"]
     # Import only authenticated complete logical data, never executable generators.
     from custom_components.vestahome.domain.graphic_catalog import parse_catalog
@@ -261,6 +331,7 @@ def import_or_check(source=None):
             or NATIVE_VALUES.read_bytes() != native_values
             or LIBRARY_NAMES.read_bytes() != library_names
             or UI_LABELS.read_bytes() != ui_labels
+            or UI_RESOURCES.read_bytes() != ui_resources
             or GRAPHIC_CATALOG.read_bytes() != catalog
         ):
             raise ValueError("Generated logical vocabulary drifted.")
@@ -276,6 +347,7 @@ def import_or_check(source=None):
         NATIVE_VALUES.write_bytes(native_values)
         LIBRARY_NAMES.write_bytes(library_names)
         UI_LABELS.write_bytes(ui_labels)
+        UI_RESOURCES.write_bytes(ui_resources)
         GRAPHIC_CATALOG.write_bytes(catalog)
 
 

@@ -98,6 +98,75 @@ the earlier carousel checkpoint is not completion of this expansion.
 
 ## Current checkpoint
 
+ENG-005 / ENG-009 crash-fixture isolation (2026-10-21): owner approved replacing
+the incidental artifact rename with fixed distinct destinations for the Library
+copy, History copy and complete phases. The child remains restricted to its owned
+synthetic root. All crash points, exit/output/timeout and incomplete/complete
+assertions remain; added exact member sets, preserved earlier-phase hashes and
+source-byte/Current/Saved/History invariants. No product backup, retry, timeout,
+permission or gate change. All 22 focused user/catalog backup tests, ten fresh
+crash-fixture instances and the complete 659-test network-denied foundation gate
+pass without failures or required skips. Lint/format/text/contract gates pass.
+The original lock holder remains unknown;
+removing this test-only rename is not a product backup fix. [Design and evidence](docs/reviews/2026-10-21-backup-rename-investigation.md).
+
+ENG-005 / ENG-009 backup-fixture investigation (2026-10-21): isolated the recorded
+WinError 5 to the post-assertion preservation rename after the History-copy crash,
+not a backup validation failure. Twenty unchanged focused instances passed;
+ten additional instrumented instances passed with all 115 parent SQLite
+connections explicitly closed. Controlled holds on either copied SQLite file
+reproduced the exact code in both user/catalog families; receipts remained valid
+and rename succeeded after the known handle closed. Directory holds instead
+returned WinError 32. The original lock holder remains unconfirmed; do not blame
+antivirus or mark the intermittent fault fixed. [Evidence and limits](docs/reviews/2026-10-21-backup-rename-investigation.md).
+That diagnostic pass changed no production/test code, retries, timeouts, assertions
+or gates and claimed no full-gate rerun. The later owner-approved fixture
+follow-through above supersedes its proposed per-phase destination next step.
+
+HA-003 / SPEC-006 Categories, Diagnostics and About (2026-10-21): Settings now
+follows Boards/Categories/Application/Diagnostics/About, retaining Scheduling's
+separate deferred-review notice. Categories shares the production Library client,
+metadata/counts, naming, busy admission and receipts: Add popup, inline Save/Cancel
+rename, reviewed Keep/Delete removal and coherent full-order Up/Down/drag with
+protected Saved last. No new store/client/schema/publish path. Diagnostics exposes
+fixed session/Library statuses only; no message/key/address/log export or physical
+refresh. About shows actual frontend-package metadata, safe explicit links and
+unpublished policy/release placeholders. Compatible labels and official/support
+links are generated from three additional reviewed/hashed WPF source blobs at
+the unchanged pin. SETTINGS.md owns behavior/provenance. All 659 network-denied
+foundation tests and all 404 frontend tests pass without failures or required
+skips; lint, formatting, text and authenticated-contract checks pass. Final row
+alignment and the authored browser selector also pass follow-up frontend/source
+checks. Installed browser/focus/computed-layout acceptance is authored, not run.
+Visual review: http://127.0.0.1:8774/ (root and new modules verified HTTP 200;
+not visual acceptance).
+Next: targeted Settings acceptance; the approved fixture isolation is verified
+above. Synchronization remains separately gated. No
+.NET build, live HA/Green/board/key, installation, CI, commit or push.
+
+HA-003 / SPEC-006 Board settings (2026-10-21): implemented a strict HA-owned
+per-board appearance/startup-default document and administrator-only command.
+Explicit Save commits the full revision-checked draft atomically; caller
+cancellation retains pending writes, shutdown fences admission under one shared
+deadline, and unconfirmed saves require read reconciliation rather than replay.
+Corrupt/future/missing-existing data is preserved, not reset. Removed defaults
+remain visibly unavailable rather than silently changing target. Boards now
+precedes Application; board appearance overrides the legacy browser fallback in
+workspace/previews, and startup default never overrides an explicit/current target
+or publishes. WPF's Startup default caption is generated from the unchanged pin.
+The production store/host/UI also run in the disposable loopback review; no
+browser-only board model or preference storage is introduced. Offline validation
+passes all 657 foundation tests and all 391 frontend tests, with zero required
+skips; lint, formatting, text and contract gates pass. The first foundation run
+had one Windows WinError 5 while the existing Catalog backup crash test renamed
+its owned temporary directory; the unchanged complete rerun passed. Retain this
+intermittent fixture failure for offline quality investigation, without weakening
+the gate or adding blind retries. Actual HA/auth/browser cases are authored,
+not run. Synthetic visual review: http://127.0.0.1:8773/ (HTTP/module checks only,
+not visual acceptance). No .NET build, real HA/key/board, install, CI, commit or push. Next:
+Categories/Diagnostics/About and remaining navigation/wording; portable identities,
+preferred-board schema/vectors and authenticated WPF sync remain gated separately.
+
 HA-003 / SPEC-006 Application settings follow-through (2026-10-21): committed the
 existing HA checkpoint as 6c66979; the parent WPF checkpoint is 377554a. No push.
 The continuing Application slice adds persistent local flap enablement, a WPF
@@ -115,9 +184,9 @@ authenticated-contract gates pass. Updated installed-browser Save/Cancel/Escape,
 disabled-speed and reload cases are authored, not run. Visual testing uses the
 disposable product review at http://127.0.0.1:8772/ (root/new module HTTP 200), not
 installed/native/Green/physical acceptance. No .NET build, push, live HA, real
-credentials, dependency installation or deployment. Next: per-board appearance
-and preferred-board authority/migration, then Categories/Diagnostics/About and
-applicable navigation/wording; authenticated cross-app delivery remains gated.
+credentials, dependency installation or deployment. Board authority follows in
+the later checkpoint above; Categories/Diagnostics/About and applicable navigation/
+wording remain, with authenticated cross-app delivery separately gated.
 
 ENG-005 / ENG-009 offline hardening (2026-10-20): added ten deterministic Python
 cases and one frontend warning regression. BACK-070 reproduced cancellation at
@@ -832,10 +901,11 @@ board are unavailable. Earlier checkpoint recommendations do not override this.
 5. **HA-003 / HA-002 / SPEC-006 — Remaining software functionality:** after the
    review findings, the initial
    Settings surface is implemented, not full WPF Settings parity. Application's
-   persistent local toggle/1–5 speed and Save/Cancel are implemented. Next add
-   per-board appearance/preferred-board options with validated HA-owned
-   persistence, then Categories/Diagnostics/About and WPF-applicable navigation;
-   extend shared wording through reviewed source/hash imports. Retain native
+   persistent local toggle/1–5 speed and Save/Cancel are implemented, as are
+   per-board appearance/preferred-board options with HA-owned persistence.
+   Categories/Diagnostics/About and applicable navigation/compatible shared
+   wording/link imports are implemented in the current checkpoint. Remaining
+   Settings runtime/accessibility evidence belongs to step 7. Retain native
    polling control and fixed 30-minute interval; do not add a custom interval.
    Scheduling/quiet-hours presentation is for the owner's later review.
    Standalone scheduling exists; paired scheduling/sync remains separate.

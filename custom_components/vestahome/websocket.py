@@ -72,6 +72,11 @@ def _request_board(hass, connection, msg):
 def websocket_capabilities(hass, connection, msg):
     """Supply logical typing/display metadata, never native protocol mappings."""
     entries = hass.config_entries.async_entries(DOMAIN)
+    from .board_settings_host import DATA_KEY as SETTINGS_KEY
+
+    settings = hass.data.get(SETTINGS_KEY)
+    admitted = settings is not None and settings.ready and not settings.closed
+    profiles = dict(settings.state.profiles) if admitted else {}
     if len(entries) > 256:
         connection.send_error(msg["id"], "board_limit", "Too many configured boards.")
         return
@@ -82,11 +87,17 @@ def websocket_capabilities(hass, connection, msg):
                 {
                     "entry_id": entry.entry_id,
                     "name": entry.title if len(entry.title) <= 256 else "Configured board",
+                    **(
+                        {"appearance": profiles[entry.entry_id]}
+                        if entry.entry_id in profiles
+                        else {}
+                    ),
                     **({"virtual": True} if entry.data.get(CONF_PLAYGROUND) is True else {}),
                 }
                 for entry in entries
                 if _loaded_board(hass, entry.entry_id)
             ],
+            **({"preferred_entry_id": settings.state.preferred} if admitted else {}),
             **workspace_metadata(),
         },
     )

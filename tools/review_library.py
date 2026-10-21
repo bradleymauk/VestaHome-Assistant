@@ -38,7 +38,12 @@ class ReviewLibrary:
         try:
             self._worker.submit(self._initialize).result()
             self._runtime = ReviewRuntime(
-                self._repository, self._history, self._templates, self._schedules, self._worker
+                self._repository,
+                self._history,
+                self._templates,
+                self._schedules,
+                self._worker,
+                settings_directory=Path(self._directory.name) / "board-settings",
             )
         except BaseException:
             self.__exit__(None, None, None)
@@ -84,8 +89,18 @@ class ReviewLibrary:
             "vestahome/send",
             "vestahome/current",
             "vestahome/refresh",
+            "vestahome/board_settings",
         ):
-            if value["type"] in ("vestahome/templates", "vestahome/history", "vestahome/schedules"):
+            if value["type"] == "vestahome/board_settings":
+                action = value.get("action")
+                fields(value, {"type", "action"} | ({"settings"} if action == "save" else set()))
+                if action not in ("read", "save"):
+                    raise LibraryError("invalid_library_request")
+            elif value["type"] in (
+                "vestahome/templates",
+                "vestahome/history",
+                "vestahome/schedules",
+            ):
                 fields(value, {"type", "payload"})
             elif value["type"] == "vestahome/library":
                 fields(value, {"type", "action"}, {"payload"})

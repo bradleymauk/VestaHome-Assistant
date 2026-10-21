@@ -16,8 +16,9 @@ const connection={connected:true,addEventListener:(n,cb)=>{if(!listeners.has(n))
 let sends=0;
 const libraryRequest=reviewLibraryTransport({origin:location.origin,token:'__REVIEW_LIBRARY_TOKEN__'});
 const hass={connection,callWS:async command=>{
+  if(command.type==='vestahome/board_settings')return libraryRequest(command);
   if(['vestahome/library','vestahome/templates','vestahome/history','vestahome/schedules'].includes(command.type)){const reply=await libraryRequest(command);if(command.type==='vestahome/schedules'){const next=await libraryRequest({type:'vestahome/current',entry_id:'demo-living'});Object.assign(state,next);document.getElementById('count').textContent=`${next.simulated_sends} simulated sends · nothing delivered`;for(const callback of callbacks)callback({sequence:++sequence,state:structuredClone(state)});}return reply;}
-  if(command.type==='vestahome/capabilities')return {...metadata,boards:[{entry_id:'demo-living',name:'Synthetic Playground',virtual:true}]};
+  if(command.type==='vestahome/capabilities'){const settings=await libraryRequest({type:'vestahome/board_settings',action:'read'});return {...metadata,preferred_entry_id:settings.preferred_entry_id,boards:settings.boards.map(board=>({entry_id:board.entry_id,name:board.name,virtual:board.virtual,...(board.appearance?{appearance:board.appearance}:{})}))};}
   if(['vestahome/current','vestahome/refresh','vestahome/send'].includes(command.type)){
     const reply=await libraryRequest(command);const next=command.type==='vestahome/send'?await libraryRequest({type:'vestahome/current',entry_id:command.entry_id}):reply;Object.assign(state,next);sends=next.simulated_sends;document.getElementById('count').textContent=`${sends} simulated sends · nothing delivered`;for(const callback of callbacks)callback({sequence:++sequence,state:structuredClone(state)});return reply;
   }

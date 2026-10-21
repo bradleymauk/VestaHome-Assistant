@@ -5,6 +5,9 @@ import json
 import selectors
 import time
 
+from custom_components.vestahome.board_settings_host import BoardSettingsHost, settings_snapshot
+from custom_components.vestahome.board_settings_store import BoardSettingsStore
+from custom_components.vestahome.domain.board_settings import parse_request
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.publication import PublishStatus
 from custom_components.vestahome.history_capture import PublishHistory
@@ -47,7 +50,7 @@ class ReviewRuntime:
     wire/storage, claim policy and publication owners, never alternate UI logic.
     """
 
-    def __init__(self, repository, history, templates, schedules, worker):
+    def __init__(self, repository, history, templates, schedules, worker, *, settings_directory):
         self.loop, self.worker = _Loop(), worker
         self.service = LibraryService(
             repository, self.execute, history=history, templates=templates, schedules=schedules
@@ -62,6 +65,10 @@ class ReviewRuntime:
             self.service, lambda key: self if key == "demo-living" else None, lambda: "UTC"
         )
         self.loop.run_until_complete(self.service.async_start())
+        self.board_settings = BoardSettingsHost(
+            BoardSettingsStore(settings_directory), self.execute
+        )
+        self.loop.run_until_complete(self.board_settings.read())
 
     async def execute(self, call):
         future = self.worker.submit(call)
@@ -106,6 +113,24 @@ class ReviewRuntime:
         # The clock/wake seam is synthetic; all scheduling decisions are product code.
         await self.scheduler.tick()
         kind = command.get("type")
+        if kind == "vestahome/board_settings":
+            if command["action"] == "read":
+                state = await self.board_settings.read()
+            else:
+                state = await self.board_settings.save(
+                    parse_request(command["settings"]), {"demo-living"}
+                )
+            return settings_snapshot(
+                state,
+                [
+                    {
+                        "entry_id": "demo-living",
+                        "name": "Synthetic Playground",
+                        "virtual": True,
+                        "available": True,
+                    }
+                ],
+            )
         if kind == "vestahome/library":
             if command.get("action") in ("status", "retry"):
                 return {"state": self.service.state, "error": None, "catalog": True}
@@ -134,6 +159,7 @@ class ReviewRuntime:
         return await self.current()
 
     def close(self):
+        self.loop.run_until_complete(self.board_settings.async_stop())
         self.loop.run_until_complete(self.scheduler.close())
         self.loop.run_until_complete(self.capture.async_close())
         self.loop.run_until_complete(self.service.async_close())

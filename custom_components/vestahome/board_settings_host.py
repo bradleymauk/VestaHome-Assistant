@@ -1,0 +1,133 @@
+"""One loop-owned board-settings authority; retained off-loop atomic writes."""
+
+import asyncio
+
+from .domain.board_settings import BoardSettings, BoardSettingsError
+
+DATA_KEY = "vestahome_board_settings"
+ERRORS = frozenset(
+    {
+        "settings_unavailable",
+        "settings_busy",
+        "settings_closed",
+        "invalid_board_settings",
+        "stale_board_settings",
+        "board_settings_changed",
+        "board_settings_limit",
+        "unauthorized",
+    }
+)
+
+
+def settings_snapshot(state, boards):
+    """Private UI metadata only, never a synchronization or credential record."""
+    profiles = dict(state.profiles)
+    return {
+        "version": 1,
+        "revision": str(state.revision),
+        "preferred_entry_id": state.preferred,
+        "boards": [{**row, "appearance": profiles.get(row["entry_id"])} for row in boards],
+    }
+
+
+class BoardSettingsHost:
+    """Caller cancellation does not release admission or abandon an admitted write."""
+
+    def __init__(self, store, execute):
+        self.store, self.execute = store, execute
+        self.state = BoardSettings()
+        self.ready = False
+        self.closed = False
+        self._pending = None
+        self._loop = None
+        self._stop_deadline = None
+
+    @property
+    def busy(self):
+        return self._pending is not None and not self._pending.done()
+
+    def _admit(self):
+        self._check_loop()
+        if self.closed:
+            raise BoardSettingsError("settings_closed")
+        if self.busy:
+            raise BoardSettingsError("settings_busy")
+
+    def _check_loop(self):
+        current = asyncio.get_running_loop()
+        if self._loop is None:
+            self._loop = current
+        elif self._loop is not current:
+            raise BoardSettingsError()
+
+    async def _run(self, call, admission):
+        self._admit()
+
+        async def retained():
+            try:
+                admission()
+                self.state = await self.execute(call)
+                self.ready = True
+                return None
+            except BoardSettingsError as error:
+                self.ready = False
+                return error.code if error.code in ERRORS else "settings_unavailable"
+            except Exception, asyncio.CancelledError:
+                self.ready = False
+                return "settings_unavailable"
+
+        self._pending = asyncio.create_task(retained(), name="vestahome-board-settings")
+        code = await asyncio.shield(self._pending)
+        if code:
+            raise BoardSettingsError(code)
+        return self.state
+
+    async def read(self, admission=lambda: None):
+        self._admit()
+        admission()
+        if not self.ready:
+            await self._run(self.store.load, admission)
+        return self.state
+
+    async def save(self, request, configured, admission=lambda: None):
+        self._admit()
+        if not self.ready:
+            raise BoardSettingsError()
+        proposed = self.state.edit(request, configured)
+        expected = self.state
+        return await self._run(lambda: self.store.save(expected, proposed), admission)
+
+    async def async_stop(self, _event=None):
+        self._check_loop()
+        self.closed = True
+        if self._stop_deadline is None:
+            self._stop_deadline = self._loop.time() + 60
+        if self.busy:
+            try:
+                async with asyncio.timeout_at(self._stop_deadline):
+                    await asyncio.shield(self._pending)
+            except TimeoutError:
+                # The same retained owner remains closed/busy until its write settles.
+                self.ready = False
+
+
+async def async_setup_board_settings(hass):
+    """No credentials, discovery, board I/O, repair or implicit save."""
+    from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+
+    from .board_settings_store import BoardSettingsStore
+
+    if DATA_KEY in hass.data:
+        return hass.data[DATA_KEY]
+    owner = BoardSettingsHost(
+        BoardSettingsStore(hass.config.path("vestahome-board-settings")),
+        hass.async_add_executor_job,
+    )
+    hass.data[DATA_KEY] = owner
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, owner.async_stop)
+    try:
+        await owner.read()
+    except BoardSettingsError:
+        # Board observations still work; Settings remains explicitly unavailable.
+        pass
+    return owner

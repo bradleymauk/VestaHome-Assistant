@@ -33,6 +33,9 @@
     "spec/test-vectors/library-recovery-v1.json": "3261cfbc9c48eb70d26a4c7a5384444209ff5ab5ae53d0be811265334ee3bf9b",
     "spec/test-vectors/library-categories-v1.json": "b8069d320996f4de52bc48dced8163c3ad15bc6178299ff4e64550bb1455c682",
     "src/VestaHome.Wpf/Resources/Text/AppText.Settings.cs": "c41d3e3bb0621ade53619456aadd8ff85af210c8776f59b7e17ad84ebce4420b",
+    "src/VestaHome.Wpf/Resources/Text/AppText.About.cs": "1f9337a7af60dc6b48fc07ba735308feb1a3e8d75d526d6f4df61c845a9deb35",
+    "src/VestaHome.Wpf/Resources/Text/AppText.Diagnostics.cs": "1d21cb7ddcb56fffb541310d831590f62d3cb9e1aae46e71f33c7f9e66b4fc15",
+    "src/VestaHome.Wpf/Resources/Text/AppLinks.cs": "0e65aababa800fae4cfc0cb2b1b3a9b4dd7c7ea28c589c929f3b317c1876c0a9",
     "src/VestaHome.Wpf/Resources/Text/AppText.cs": "3be277c6b2e6f20f4e85bd23f08db79002c801a165e1e0b40786a60ca9012816",
     "src/VestaHome.Wpf/Resources/Text/AppText.Playground.cs": "c137db173653c536bbd24be48f2140808975385c44ddf26db4f7403fa496cdeb",
     "src/VestaHome.Wpf/Services/Messages/PlaygroundAssetCatalog.cs": "53e475334e8a2a8a90094cead1924d9504fbca68e295bb27ba3584b815a1d157"

@@ -30,6 +30,22 @@ license/dependency review and recorded hashes under BACK-001.
 
 ## Ownership
 
+Settings Categories uses the existing LibraryPanel's client, naming metadata,
+busy admission and retained receipt owner. Its rows/dialog are presentation, not
+another category model or store. SettingsInformation reads only allowlisted
+session fields and Library status, never private board payloads or files. About
+uses authenticated WPF literals/links and generated HA manifest metadata.
+SETTINGS.md owns these boundaries; no new HA command or sync schema is introduced.
+
+`board_settings_host.py` owns one loop-bound, retained executor operation for
+`board_settings_store.py`'s strict private atomic metadata document, separate
+from Library/content stores and credentials. The pure domain validates complete
+drafts/revisions; the admin WebSocket adapter rechecks connection/user/owner/
+membership at dispatch and before replies. The same product owners back the
+synthetic review. `BOARD_SETTINGS.md` owns file, cancellation, uncertain-save,
+identity and backup boundaries; this is not a content-sync schema or native
+configuration-flow credential editor.
+
 Application presentation preferences are browser-profile-local scalars owned by
 frontend/presentation-settings.js and SettingsPanel's explicit draft/Save/Cancel
 surface. Version-two admission adds the boolean flap toggle and WPF's 1–5 speed;

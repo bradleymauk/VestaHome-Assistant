@@ -18,6 +18,36 @@ function workspace(){
 }
 function key(w,value,modifiers={}){let prevented=false;w.key({key:value,...modifiers,preventDefault(){prevented=true;}});return prevented;}
 
+test('Per-board appearance overrides the legacy fallback without changing the board or active target',()=>{
+  const w=workspace(),before=w.draft.snapshot();let finish='Black';
+  w.entryId='board-a';w.legacyFinish='Black';w.capabilities={boards:[{entry_id:'board-a',appearance:'Black'}]};w.boardSettings={boards:[{entry_id:'board-a',appearance:'White'}]};
+  w.getAttribute=()=>finish;w.setAttribute=(_name,value)=>{finish=value;};w.stopPreview=()=>{};w.stopCurrentMotion=()=>{};w.startCurrentMotion=()=>{};
+  w.applyBoardAppearance();assert.equal(finish,'White');assert.equal(w.entryId,'board-a');assert.deepEqual(w.draft.snapshot(),before);
+  w.legacyFinish='White';w.boardSettings.boards[0].appearance='Black';w.applyBoardAppearance();assert.equal(finish,'Black');
+});
+
+test('Reapplying card configuration cannot override the saved board appearance',()=>{
+  const Card=registry.get('vestahome-board-card'),w=Object.create(Card.prototype);let finish='Black';
+  w.entryId='board-a';w.capabilities={boards:[{entry_id:'board-a',appearance:'White'}]};
+  w.getAttribute=()=>finish;w.setAttribute=(_name,value)=>{finish=value;};w.stopPreview=()=>{};w.stopCurrentMotion=()=>{};w.startCurrentMotion=()=>{};
+  w.session={disconnect(){}};w.loadGeneration=0;
+  w.setConfig({entry_id:'board-a',finish:'Black'});
+  assert.equal(finish,'White');assert.equal(w.legacyFinish,'Black');assert.equal(w.entryId,'board-a');
+});
+
+test('Startup default is used only without an explicit or active target; missing defaults do not select another board',async()=>{
+  const descriptor=Object.getOwnPropertyDescriptor(globalThis,'location');globalThis.location={search:''};
+  try{
+    for(const [explicit,active,preferred,expected] of [[null,null,'board-b','board-b'],['board-a',null,'board-b','board-a'],[null,'board-a','board-b','board-a'],[null,null,'removed',null]]){
+      const w=workspace(),connected=[];let finish='Black';w.entryId=active;w.config=explicit?{entry_id:explicit}:null;w.isConnected=true;w.loadGeneration=0;
+      w._hass={connection:{},callWS:async()=>({logical_values:['Blank','A'],glyphs:{A:'A'},boards:[{entry_id:'board-a',name:'A'},{entry_id:'board-b',name:'B',appearance:'White'}],preferred_entry_id:preferred})};
+      w.session={connect:async(_hass,id)=>connected.push(id),disconnect(){}};w.name={textContent:''};w.build=()=>{};w.startCurrentMotion=()=>{};w.stopCurrentMotion=()=>{};w.stopPreview=()=>{};w.update=()=>{};
+      w.getAttribute=()=>finish;w.setAttribute=(_name,value)=>{finish=value;};await w.load();
+      assert.deepEqual(connected,expected?[expected]:[]);if(expected==='board-b')assert.equal(finish,'White');
+    }
+  }finally{if(descriptor)Object.defineProperty(globalThis,'location',descriptor);else delete globalThis.location;}
+});
+
 test('Copy Live uses the accepted snapshot, not a visual animation frame or clipboard, with one undo',()=>{
   const w=workspace();w.values=new Set(['Blank','A','Red']);let focused=0;w.input={focus(){focused++;}};
   w.session={state:{read_success:true,current:{version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Red'))}}};

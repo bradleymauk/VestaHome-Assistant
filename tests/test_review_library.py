@@ -20,6 +20,61 @@ class ReviewLibraryTests(unittest.TestCase):
     def setUp(self):
         self.review = self.enterContext(ReviewLibrary())
 
+    def test_board_settings_use_product_atomic_store_without_publication(self):
+        read = {"type": "vestahome/board_settings", "action": "read"}
+        before = self.review.request(read)
+        self.assertIsNone(before["boards"][0]["appearance"])
+        saved = self.review.request(
+            {
+                "type": "vestahome/board_settings",
+                "action": "save",
+                "settings": json.dumps(
+                    {
+                        "revision": before["revision"],
+                        "preferred_entry_id": "demo-living",
+                        "appearances": [{"entry_id": "demo-living", "appearance": "White"}],
+                    }
+                ),
+            }
+        )
+        self.assertEqual(saved["boards"][0]["appearance"], "White")
+        self.assertEqual(self.review.request(read), saved)
+        current = self.review.request({"type": "vestahome/current", "entry_id": "demo-living"})
+        self.assertEqual(current["simulated_sends"], 0)
+
+    def test_settings_category_commands_share_library_counts_and_receipts_without_publication(self):
+        reference = self.mutate("add_category", name="Settings synthetic")["references"][0]
+        self.mutate(
+            "rename_category",
+            identity=reference["id"],
+            revision=reference["revision"],
+            name="Settings renamed",
+        )
+        page = self.call("page_categories", include_counts=True, limit=64)
+        self.assertIsNone(page["next_cursor"])
+        category = next(row for row in page["entries"] if row["id"] == reference["id"])
+        self.assertEqual((category["name"], category["active_count"]), ("Settings renamed", "0"))
+        identities = [row["id"] for row in page["entries"]]
+        identities.remove(category["id"])
+        identities.insert(0, category["id"])
+        self.mutate("reorder_categories", identities=identities, generation=page["generation"])
+        reordered = self.call("page_categories", include_counts=True, limit=64)
+        self.assertEqual(reordered["entries"][0]["id"], category["id"])
+        self.assertEqual(reordered["entries"][-1]["id"], SAVED_CATEGORY_ID)
+        current = self.call("get_category", identity=category["id"])
+        self.mutate(
+            "delete_category",
+            identity=current["id"],
+            revision=current["revision"],
+            generation=reordered["generation"],
+            disposition="keep",
+        )
+        self.assertNotIn(
+            category["id"], [row["id"] for row in self.call("page_categories")["entries"]]
+        )
+        observed = self.review.request({"type": "vestahome/current", "entry_id": "demo-living"})
+        self.assertEqual(observed["simulated_sends"], 0)
+
     def test_publish_retains_selected_transition_without_mutating_current_on_invalid_options(self):
         command = {
             "type": "vestahome/send",

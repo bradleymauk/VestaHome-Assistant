@@ -9,6 +9,31 @@ from tools import import_contracts
 
 
 class ContractDeliveryTests(unittest.TestCase):
+    def test_settings_links_and_package_metadata_are_authenticated_bounded_and_exact(self):
+        contents = {
+            path: (import_contracts.ROOT / "contracts" / path).read_bytes()
+            for path in import_contracts.PATHS
+        }
+        generated = import_contracts.generated_settings_resources(contents)
+        self.assertEqual(generated, import_contracts.UI_RESOURCES.read_bytes())
+        self.assertIn(b"https://www.vestaboard.com/", generated)
+        self.assertNotIn(b"OpenAiApiKeysUri", generated)
+        path = "src/VestaHome.Wpf/Resources/Text/AppLinks.cs"
+        for replacement in (
+            b"https://example.invalid/",
+            b'"prefix" + "https://www.vestaboard.com/',
+        ):
+            changed = contents[path].replace(b"https://www.vestaboard.com/", replacement)
+            with self.subTest(replacement=replacement), self.assertRaises(ValueError):
+                import_contracts.generated_settings_resources(contents | {path: changed})
+        manifest = json.loads(
+            (import_contracts.ROOT / "custom_components/vestahome/manifest.json").read_text()
+        )
+        for mutation in ({"version": "<script>"}, {"documentation": "https://example.invalid/"}):
+            with patch.object(Path, "read_text", return_value=json.dumps(manifest | mutation)):
+                with self.assertRaises(ValueError):
+                    import_contracts.generated_settings_resources(contents)
+
     def test_shared_labels_preserve_case_and_reject_missing_duplicate_or_html(self):
         contents = {
             path: (import_contracts.ROOT / "contracts" / path).read_bytes()
