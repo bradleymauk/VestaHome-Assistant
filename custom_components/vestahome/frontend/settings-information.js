@@ -2,6 +2,12 @@ import {UI_LABELS} from './shared-labels.js';
 import {SHARED_LINKS,PACKAGE_INFO} from './settings-resources.js';
 
 const KNOWN={publish_status:['idle','sending','acknowledged','delivery_uncertain','failed','cancelled_before_dispatch'],readback_status:['idle','pending','matched','different','failed','superseded'],history_status:['idle','pending','saved','failed']};
+// WPF's decorative About header is a three-by-fifteen thumbnail, not a device message.
+export function aboutHeaderBits(glyphs){
+  const cells=Array(45).fill('Blank');
+  for(const [index,letter] of [...'ABOUT'].entries())cells[20+index]=glyphs[letter]||'Blank';
+  return cells;
+}
 export function diagnosticRows(workspace,libraryState='Not checked'){
   const state=workspace.session?.state;
   return [
@@ -23,6 +29,8 @@ function external(host,label,url,help=null){const link=document.createElement('a
 export class SettingsInformation {
   constructor(settings){
     this.settings=settings;this.workspace=settings.workspace;this.generation=0;this.busy=false;
+    this.workspace.libraryPanel.renderer(settings.q('[data-about-board]'),aboutHeaderBits(this.workspace.capabilities.glyphs),this.workspace.capabilities.display);
+    settings.q('[data-about-board]').setAttribute('aria-label','ABOUT');
     const about=settings.q('[data-about-info]');
     detailRows(about,[[UI_LABELS.AboutDistributionLabel,UI_LABELS.AboutDistributionDevelopment],[UI_LABELS.AboutVersionLabel,PACKAGE_INFO.version+' (frontend package)'],[UI_LABELS.AboutUpdateSourceLabel,'Home Assistant integration management; HACS release is not available yet.'],[UI_LABELS.AboutUpdateStatusLabel,UI_LABELS.AboutUpdateStatusPending],[UI_LABELS.AboutPrivacyLabel,UI_LABELS.AboutLinkNotPublished],[UI_LABELS.AboutReleaseNotesLabel,UI_LABELS.AboutLinkNotPublished]]);
     const links=settings.q('[data-about-links]');

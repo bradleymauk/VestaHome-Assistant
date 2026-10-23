@@ -1,0 +1,9 @@
+// Display only: never use friendly text as a wire value or scheduling input.
+export function friendlyDateTime(value,locale=undefined,timeZone=undefined){
+  return new Intl.DateTimeFormat(locale,{year:'numeric',month:'long',day:'numeric',hour:'numeric',minute:'2-digit',...(timeZone?{timeZone}:{})}).format(new Date(value));
+}
+
+// A schedule's local fields belong to its declared zone, not this browser's zone.
+export function friendlyScheduleTime(local,locale=undefined){
+  return friendlyDateTime(local+'Z',locale,'UTC');
+}

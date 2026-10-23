@@ -51,14 +51,15 @@ test('Known before-write refusals are redacted and read-only refresh never write
 });
 
 function fixture(){
-  const nodes=new Map();for(const selector of ['[data-board-rows]','[data-preferred]','[data-board-error]','[data-board-status]','[data-board-save]','[data-board-refresh]'])nodes.set(selector,{textContent:'',value:'',replaceChildren(...children){this.children=children;}});
+  const nodes=new Map();for(const selector of ['[data-board-rows]','[data-preferred]','[data-board-error]','[data-board-status]','[data-board-save]','[data-board-refresh]','[data-board-missing-default]'])nodes.set(selector,{textContent:'',value:'',replaceChildren(...children){this.children=children;},querySelector(){return null;}});
   const value=Object.create(BoardSettingsPanel.prototype);value.generation=0;value.busy=false;value.snapshot=null;value.inputs=new Map();value.q=selector=>nodes.get(selector);
-  value.workspace={isConnected:true,hass:{connection:{}},entryId:'board-a',draft:{cells:['A']},update(){},renderPreview(){},applyBoardAppearance(){},stopPreview(){},stopCurrentMotion(){},startCurrentMotion(){}};
+  value.host={querySelectorAll:()=>[]};
+  value.workspace={isConnected:true,hass:{connection:{}},entryId:'board-a',draft:{cells:['A']},capabilities:{display:{}},libraryPanel:{renderer(){}},update(){},renderPreview(){},applyBoardAppearance(){},stopPreview(){},stopCurrentMotion(){},startCurrentMotion(){}};
   value.settings={dialog:{open:true},current:{finish:'White'}};return {value,nodes};
 }
 function dom(callback){
   const saved=new Map(['document','Option'].map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]));
-  const node=()=>({children:[],append(...children){this.children.push(...children);},setAttribute(name,value){this[name]=value;}});
+  const node=()=>({children:[],dataset:{},classList:{add(){}},append(...children){this.children.push(...children);},setAttribute(name,value){this[name]=value;}});
   globalThis.document={createElement:node};globalThis.Option=class{constructor(text,value){this.textContent=text;this.value=value;}};
   const restore=()=>{for(const [name,descriptor] of saved){if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}};
   try{const result=callback();if(result?.then)return result.finally(restore);restore();return result;}catch(error){restore();throw error;}
@@ -68,8 +69,20 @@ test('Boards render names as text, keep each appearance, and retain unavailable 
   const {value,nodes}=fixture(),before=structuredClone(value.workspace.draft);value.client={uncertain:false};
   value.adopt(boardSettingsSnapshot(snapshot({preferred_entry_id:'removed-board',boards:[{...row('board-a',null),name:'<img src=synthetic>'}, {...row('board-b','Black'),available:false}]})));
   assert.equal(value.inputs.get('board-a').value,'White');assert.equal(value.inputs.get('board-b').value,'Black');
-  assert.equal(nodes.get('[data-preferred]').value,'removed-board');assert.equal(nodes.get('[data-board-rows]').children[0].children[0].textContent,'<img src=synthetic>');
+  assert.equal(nodes.get('[data-preferred]').value,'removed-board');assert.equal(nodes.get('[data-board-rows]').children[0].children[0].children[0].textContent,'<img src=synthetic>');
   assert.equal(value.workspace.entryId,'board-a');assert.deepEqual(value.workspace.draft,before);
+}));
+
+test('Playground uses the same card and star draft as a physical board, with cancellable inline appearance edits',()=>dom(()=>{
+  const {value,nodes}=fixture();let saves=0;value.client={uncertain:false,save(){saves++;}};
+  value.adopt(boardSettingsSnapshot(snapshot({boards:[{...row('virtual','Black'),virtual:true},row('physical','White')]})));
+  let rows=nodes.get('[data-board-rows]').children;
+  assert.equal(rows[0].className,rows[1].className);assert.equal(rows[0].children[0].children[1].textContent,'Playground');assert.equal(rows[1].children[0].children[1].textContent,'Flagship');
+  rows[0].children[2].children[1].onclick();assert.equal(nodes.get('[data-preferred]').value,'virtual');assert.equal(saves,0);
+  rows=nodes.get('[data-board-rows]').children;assert.equal(rows[0].children[2].children[1]['aria-pressed'],'true');
+  rows[0].children[2].children[0].onclick();assert.equal(value.editing,'virtual');
+  value.inputs.get('virtual').value='White';value.cancelEditor();assert.equal(value.inputs.get('virtual').value,'Black');assert.equal(value.editing,null);assert.equal(saves,0);
+  rows=nodes.get('[data-board-rows]').children;rows[0].children[2].children[1].onclick();assert.equal(nodes.get('[data-preferred]').value,'');
 }));
 
 test('Cancel/close invalidates pending adoption and never calls Save or changes active selection',()=>{

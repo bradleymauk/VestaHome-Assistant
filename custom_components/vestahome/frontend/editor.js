@@ -48,7 +48,7 @@ export const TRANSITIONS = Object.freeze([
 export function transitionIntensity(strategy,row,column) {
   const fade=(position,length)=>.16+.84*(1-position/Math.max(1,length-1));
   switch(strategy) {
-    case '': return 1;
+    case '': return .9;
     case 'column': return fade(column,11);
     case 'reverse-column': return fade(10-column,11);
     case 'edges-to-center': return fade(Math.min(column,10-column),6);

@@ -1,0 +1,142 @@
+"""HA native metadata authority; no credential, discovery or publish path."""
+
+from contextlib import contextmanager
+
+from .const import CONF_PLAYGROUND, DOMAIN
+from .domain.board_save import NativeBoardSettings, native_boards
+from .domain.board_settings import MAX_BOARDS, BoardSettingsError, identity
+
+
+def register_playground_device(hass, entry):
+    """Give the virtual board an Area-capable native device during entry setup."""
+    from homeassistant.helpers import device_registry
+
+    device_registry.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id)},
+        name=entry.title,
+        manufacturer="VestaHome",
+        model="Playground",
+        entry_type=device_registry.DeviceEntryType.SERVICE,
+    )
+
+
+class NativeBoards:
+    """Loop-owned adapter for config-entry names/polling and device Areas."""
+
+    def __init__(self, hass):
+        from homeassistant.helpers import area_registry, device_registry
+
+        self.hass = hass
+        self._fence = None
+        self.devices, self.area_registry = (
+            device_registry.async_get(hass),
+            area_registry.async_get(hass),
+        )
+
+    def entries(self):
+        entries = self.hass.config_entries.async_entries(DOMAIN)
+        if len(entries) > MAX_BOARDS:
+            raise BoardSettingsError("board_settings_limit")
+        return entries
+
+    def generation(self):
+        return sorted(
+            (
+                entry.entry_id,
+                str(getattr(entry, "created_at", "")),
+                str(getattr(entry, "modified_at", "")),
+            )
+            for entry in self.entries()
+        )
+
+    @contextmanager
+    def fence(self):
+        self._fence = {
+            entry.entry_id: (entry, getattr(entry, "modified_at", None)) for entry in self.entries()
+        }
+        try:
+            yield
+        finally:
+            self._fence = None
+
+    def check_fence(self):
+        if self._fence is not None and (
+            set(self._fence) != {entry.entry_id for entry in self.entries()}
+            or any(
+                self.hass.config_entries.async_get_entry(key) is not entry
+                or getattr(entry, "modified_at", None) != version
+                for key, (entry, version) in self._fence.items()
+            )
+        ):
+            raise BoardSettingsError("board_settings_changed")
+
+    def capture(self):
+        rows = []
+        for entry in self.entries():
+            device = self.devices.async_get_device_by_identifier(
+                (DOMAIN, entry.entry_id), entry.entry_id
+            )
+            rows.append(
+                NativeBoardSettings(
+                    identity(entry.entry_id),
+                    entry.title,
+                    entry.data.get(CONF_PLAYGROUND) is True,
+                    device.id if device else None,
+                    device.area_id if device else None,
+                    not entry.pref_disable_polling,
+                ).document()
+            )
+        return native_boards(rows)
+
+    def areas(self):
+        rows = [
+            {"area_id": area.id, "name": area.name}
+            for area in self.area_registry.async_list_areas()
+        ]
+        if len(rows) > 1024 or any(
+            type(row["name"]) is not str or len(row["name"]) > 256 for row in rows
+        ):
+            raise BoardSettingsError("board_settings_limit")
+        for row in rows:
+            identity(row["area_id"])
+        return sorted(rows, key=lambda row: (row["name"].casefold(), row["area_id"]))
+
+    def available(self, entry_id):
+        from homeassistant.config_entries import ConfigEntryState
+
+        entry = self.hass.config_entries.async_get_entry(entry_id)
+        return bool(entry and entry.domain == DOMAIN and entry.state is ConfigEntryState.LOADED)
+
+    def validate(self, rows):
+        for row in rows:
+            if row.area_id is not None and self.area_registry.async_get_area(row.area_id) is None:
+                raise BoardSettingsError("board_settings_changed")
+
+    def apply(self, old, new):
+        self.check_fence()
+        self.validate((new,))
+        current = {row.entry_id: row for row in self.capture()}.get(old.entry_id)
+        if current is None or not old.accepts_intermediate(current, new):
+            raise BoardSettingsError("board_settings_changed")
+        entry = self.hass.config_entries.async_get_entry(new.entry_id)
+        if entry is None or entry.domain != DOMAIN:
+            raise BoardSettingsError("board_settings_changed")
+        if current.name != new.name or current.polling != new.polling:
+            self.hass.config_entries.async_update_entry(
+                entry, title=new.name, pref_disable_polling=not new.polling
+            )
+            if self._fence is not None:
+                self._fence[entry.entry_id] = (entry, getattr(entry, "modified_at", None))
+        # Native mutations are synchronous on this loop. Recheck before the
+        # second owner too; callbacks must not replace the device or another edit.
+        current = {row.entry_id: row for row in self.capture()}.get(old.entry_id)
+        if current is None or not old.accepts_intermediate(current, new):
+            raise BoardSettingsError("board_settings_changed")
+        if current.area_id != new.area_id:
+            self.devices.async_update_device(new.device_id, area_id=new.area_id)
+
+    async def reload(self, entry_id):
+        self.check_fence()
+        if self.available(entry_id) and not await self.hass.config_entries.async_reload(entry_id):
+            raise BoardSettingsError("board_save_recovery_required")

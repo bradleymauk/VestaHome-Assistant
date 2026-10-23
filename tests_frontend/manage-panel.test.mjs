@@ -1,6 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ManagePanel} from '../custom_components/vestahome/frontend/manage-panel.js';
+import {ManagePanel,installManageCollection} from '../custom_components/vestahome/frontend/manage-panel.js';
+
+test('Both managed panels keep their original footer outside the rounded collection without replacing nodes or handlers',()=>{
+  const previous=globalThis.document;
+  const node=tag=>({tag,children:[],matches(selector){return selector.split(',').includes(this.tag);},append(child){if(child.parent){child.parent.children.splice(child.parent.children.indexOf(child),1);}child.parent=this;this.children.push(child);},insertBefore(child,target){child.parent=this;this.children.splice(this.children.indexOf(target),0,child);}});
+  globalThis.document={createElement:node};
+  try{
+    for(const tag of ['scheduled','history']){
+      const dialog=node(tag),title=node('.dialog-titlebar'),rows=node('rows'),footer=node('footer'),feedback=node('status'),button=node('button');let clicks=0;
+      button.onclick=()=>clicks++;footer.append(feedback);footer.append(button);dialog.append(title);dialog.append(rows);dialog.append(footer);
+      const collection=installManageCollection(dialog,footer);
+      assert.equal(collection.className,'manage-collection');assert.deepEqual(dialog.children,[title,collection,footer]);
+      assert.deepEqual(collection.children,[rows]);assert.deepEqual(footer.children,[feedback,button]);button.onclick();assert.equal(clicks,1);
+    }
+  }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+});
 
 function fixture(){
   const manager=Object.create(ManagePanel.prototype),events=[],tabs=['scheduled','history'].map(name=>({dataset:{manageTab:name},setAttribute(key,value){this[key]=value;}}));

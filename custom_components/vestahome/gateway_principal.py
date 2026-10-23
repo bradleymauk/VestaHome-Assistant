@@ -1,0 +1,152 @@
+"""Version-specific HA 2026.10.1 identity seam; no HA import or token parsing.
+
+Only a server-established ActiveConnection may be passed by a future command
+adapter. No request field can supply a user, token ID, owner or liveness flag.
+"""
+
+import asyncio
+import math
+import time
+
+from .gateway_authorization import GatewayAuthorizationError, _identity
+
+
+class HaPrincipal:
+    """Owned request/session lease over live HA token identity and revocation.
+
+    The future host supplies an installation-owner identity predicate. Bind must
+    run on HA's event loop; callers close the returned lease in finally. This
+    adapter is not installed and does not authenticate/provision tokens itself.
+    """
+
+    @classmethod
+    async def bind(cls, hass, connection, owner, is_current, *, listen, now=time.time):
+        """Observe disconnect/revocation before any asynchronous identity lookup."""
+        principal = cls(hass, connection, owner, is_current, now)
+        try:
+            principal._subscriptions[principal._key] = principal._notification
+            remove = principal._auth.async_register_revoke_token_callback(
+                principal.token_id, principal._invalidate
+            )
+            if not callable(remove):
+                raise GatewayAuthorizationError()
+            principal._remove = remove
+            for event_type in ("user_updated", "user_removed"):
+                unsubscribe = listen(event_type, principal._user_changed)
+                if not callable(unsubscribe):
+                    raise GatewayAuthorizationError()
+                principal._listeners.append(unsubscribe)
+            principal.check()
+            user = await principal._auth.async_get_user(principal.user_id)
+            principal.check()
+            if user is not principal._user:
+                raise GatewayAuthorizationError()
+            return principal
+        except asyncio.CancelledError:
+            # Cancellation still propagates, but never leaves callbacks behind.
+            principal.close()
+            raise
+        except Exception:
+            principal.close()
+            raise GatewayAuthorizationError() from None
+
+    def __init__(self, hass, connection, owner, is_current, now):
+        self._active = True
+        self._remove = None
+        self._listeners = []
+        self._key = object()
+        self._notification = self._invalidate
+        try:
+            self._loop = asyncio.get_running_loop()
+            self._hass, self._auth = hass, hass.auth
+            self._connection, self._user = connection, connection.user
+            self._owner, self._is_current, self._now = owner, is_current, now
+            self._subscriptions = connection.subscriptions
+            if type(self._subscriptions) is not dict or not callable(is_current):
+                raise GatewayAuthorizationError()
+            self.user_id = _identity(self._user.id)
+            self.token_id = _identity(connection.refresh_token_id)
+            self._token = self._auth.async_get_refresh_token(self.token_id)
+        except Exception:
+            raise GatewayAuthorizationError() from None
+
+    def _invalidate(self):
+        # HA iterates subscription dictionaries and revocation callback sets.
+        # Never mutate either collection from inside its notification traversal.
+        self._active = False
+
+    def _user_changed(self, event):
+        if event.data.get("user_id") == self.user_id:
+            self._invalidate()
+
+    def check(self):
+        """No await between this check and a loop-owned protected boundary."""
+        try:
+            task = asyncio.current_task()
+            connection, user, token = self._connection, self._user, self._token
+            if (
+                not self._active
+                or asyncio.get_running_loop() is not self._loop
+                or (task is not None and task.cancelling())
+                or self._is_current(self._owner) is not True
+                or self._hass.auth is not self._auth
+                or connection.hass is not self._hass
+                or connection.user is not user
+                or connection.refresh_token_id != self.token_id
+                or connection.subscriptions is not self._subscriptions
+                or self._subscriptions.get(self._key) is not self._notification
+                or user.id != self.user_id
+                or user.is_active is not True
+                or user.is_admin is not True
+                or token is None
+                or self._auth.async_get_refresh_token(self.token_id) is not token
+                or token.id != self.token_id
+                or token.user is not user
+                or user.refresh_tokens.get(self.token_id) is not token
+                or token.token_type != "long_lived_access_token"
+            ):
+                raise GatewayAuthorizationError()
+            self._check_expiry(token)
+        except Exception:
+            # Trusted API failures are also fail-closed and payload-free.
+            self._active = False
+            raise GatewayAuthorizationError() from None
+
+    def check_owner(self, owner):
+        """Do not reuse a trusted connection from another installation owner."""
+        self.check()
+        if self._owner is not owner:
+            raise GatewayAuthorizationError()
+
+    def _check_expiry(self, token):
+        now = self._now()
+        expiry = token.expire_at
+        issued = token.created_at.timestamp()
+        duration = token.access_token_expiration.total_seconds()
+        if (
+            type(now) not in (int, float)
+            or not math.isfinite(now)
+            or not math.isfinite(issued)
+            or not math.isfinite(duration)
+            or duration <= 0
+            or issued + duration <= now
+            or (
+                expiry is not None
+                and (type(expiry) not in (int, float) or not math.isfinite(expiry) or expiry <= now)
+            )
+        ):
+            raise GatewayAuthorizationError()
+
+    def close(self):
+        """Idempotent release outside HA notification traversal; no raw errors."""
+        self._active = False
+        self._subscriptions.pop(self._key, None)
+        remove, self._remove = self._remove, None
+        listeners, self._listeners = self._listeners, []
+        for cleanup in [*listeners, *([remove] if remove is not None else [])]:
+            try:
+                cleanup()
+            except Exception:
+                # Cleanup is best effort after authority is irreversibly closed.
+                # Nothing may report success or emit a private response here.
+                pass

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
+import {LibraryPanel,libraryCarouselScrollState,libraryCarouselScrollTarget} from '../custom_components/vestahome/frontend/library-panel.js';
 import {navigationRoot} from './library-test-dom.mjs';
 
 test('Paging keeps enabled controls visually steady but blocked, without brightening unavailable controls',async()=>{
@@ -30,6 +30,54 @@ function fixture() {
   value.drawItems=async()=>{value.galleryReady=true;events.push({window:value.galleryOffset,identities:value.pageEntries.slice(value.galleryOffset,value.galleryOffset+4).map(entry=>entry.id)});};
   navigationRoot(library);return {value,events,nodes,q,first,last,after,before};
 }
+
+function narrowFixture() {
+  const f=fixture(),list=f.q('[data-items]');let left=0;
+  list.clientWidth=192;list.scrollWidth=530;
+  Object.defineProperty(list,'scrollLeft',{get:()=>left,set:value=>{left=Math.max(0,Math.min(list.scrollWidth-list.clientWidth,value));}});
+  list.querySelectorAll=()=>Array.from({length:4},(_,index)=>({offsetLeft:100+index*134,focus:()=>f.events.push({focused:index})}));
+  return {...f,list};
+}
+
+test('Narrow card scrolling uses measured card starts and clamps the last card into view',()=>{
+  const {list}=narrowFixture();assert.deepEqual(libraryCarouselScrollState(list),{previous:false,next:true});
+  const forward=[];while(libraryCarouselScrollState(list).next){list.scrollLeft=libraryCarouselScrollTarget(list,1);forward.push(list.scrollLeft);}
+  assert.deepEqual(forward,[134,268,338]);assert.deepEqual(libraryCarouselScrollState(list),{previous:true,next:false});
+  const backward=[];while(libraryCarouselScrollState(list).previous){list.scrollLeft=libraryCarouselScrollTarget(list,-1);backward.push(list.scrollLeft);}
+  assert.deepEqual(backward,[268,134,0]);
+  for(const invalid of [undefined,{}, {clientWidth:0,scrollWidth:530,scrollLeft:0},{clientWidth:192,scrollWidth:NaN,scrollLeft:0}])assert.deepEqual(libraryCarouselScrollState(invalid),{previous:false,next:false});
+  assert.deepEqual(libraryCarouselScrollState({clientWidth:192,scrollWidth:192.5,scrollLeft:0}),{previous:false,next:false});
+});
+
+test('Narrow arrows reveal all admitted cards before requesting the next metadata page',async()=>{
+  const {value,list,events,q,last}=narrowFixture(),selection={id:'28'};value.selected=selection;
+  for(const expected of [134,268,338]){await value.navigateLibraryCarousel(1);assert.equal(list.scrollLeft,expected);assert.deepEqual(events,[]);assert.equal(value.galleryOffset,28);assert.equal(value.selected,selection);assert.equal(q('[data-carousel-prev]').disabled,false);}
+  await value.navigateLibraryCarousel(1);assert.deepEqual(value.pageEntries,last);assert.equal(list.scrollLeft,0);assert.equal(events.filter(event=>event.op).length,1);
+});
+
+test('Narrow previous returns to the prior window right edge before scrolling its cards',async()=>{
+  const {value,list,events}=narrowFixture();value.galleryOffset=4;value.workspace.shadowRoot.activeElement=null;
+  await value.navigateLibraryCarousel(-1);assert.equal(value.galleryOffset,0);assert.equal(list.scrollLeft,338);assert.equal(events.length,1);
+  events.length=0;await value.navigateLibraryCarousel(-1);assert.equal(list.scrollLeft,268);assert.deepEqual(events,[]);
+});
+
+test('True collection-edge arrows remain available while cards are offscreen and give focus back at the edge',async()=>{
+  const {value,list,events,q}=narrowFixture();value.pageEntries=value.pageEntries.slice(0,4);value.galleryOffset=0;value.itemNext=null;
+  value.syncCarouselButtons();assert.equal(q('[data-carousel-prev]').disabled,true);assert.equal(q('[data-carousel-next]').disabled,false);
+  for(let index=0;index<3;index++)await value.navigateLibraryCarousel(1);
+  assert.equal(q('[data-carousel-next]').disabled,true);assert.deepEqual(events,[{focused:3}]);
+  value.workspace.shadowRoot.activeElement=q('[data-carousel-prev]');events.length=0;
+  for(let index=0;index<3;index++)await value.navigateLibraryCarousel(-1);
+  assert.equal(list.scrollLeft,0);assert.equal(q('[data-carousel-prev]').disabled,true);assert.deepEqual(events,[{focused:0}]);
+  list.clientWidth=600;list.scrollWidth=600;value.syncCarouselButtons();assert.equal(q('[data-carousel-next]').disabled,true);
+});
+
+test('Narrow scrolling cannot bypass busy unresolved drag non-Graphics or not-ready admission',async()=>{
+  for(const mode of ['busy','unresolved','drag','saved','not-ready']){
+    const {value,list,events}=narrowFixture();if(mode==='busy')value.working=true;if(mode==='unresolved')value.client.unresolved=true;if(mode==='drag')value.drag={};if(mode==='saved')value.view='saved';if(mode==='not-ready')value.galleryReady=false;
+    await value.navigateLibraryCarousel(1);assert.equal(list.scrollLeft,0);assert.deepEqual(events,[]);
+  }
+});
 
 test('Next crosses one metadata page; Previous returns to its last window without a browser page cache',async()=>{
   const {value,events,q,first,last,after,before}=fixture();await value.navigateLibraryCarousel(1);

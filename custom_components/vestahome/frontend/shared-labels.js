@@ -59,6 +59,7 @@ export const UI_LABELS = Object.freeze({
   "OverwriteRecoveryHelp": "The previous contents will be kept in Deleted. The existing category and position will stay unchanged.",
   "DeletedHeading": "Deleted",
   "ScheduleEmpty": "No messages are scheduled.",
+  "NoHistoryMessages": "No board publishes yet.",
   "LibraryCategoryEdit": "Edit",
   "LibraryCategoriesHeading": "Categories",
   "LibraryCategoryReorder": "Reorder category",

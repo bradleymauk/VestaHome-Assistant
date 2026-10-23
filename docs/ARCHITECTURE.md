@@ -30,6 +30,347 @@ license/dependency review and recorded hashes under BACK-001.
 
 ## Ownership
 
+### Public confirmed-product discovery (BACK-055)
+
+The parent `spec/home-assistant-discovery.md` owns this product-specific contract,
+not HA's generic DNS-SD protocol. `discovery_http.py` schedules one public GET view
+at `/api/vestahome/discovery` only after existing HTTP setup, never starts a server,
+and exposes presence only after completed domain setup and while HA is not stopping.
+Its constant product/version response has no content, identities, credentials,
+coordinator, grants or pairing capability. It is intentionally unauthenticated and
+uncacheable; this is product presence, not attestation, trusted origin or pairing.
+Physical-board health is not a prerequisite. Existing private APIs remain authenticated.
+
+The pure independent `discovery.py` decoder and explicit path/SHA-256 checker
+`tools/check_gateway_discovery.py` consume parent discovery vectors without changing
+the imported contract lock or adding runtime checkout access. WPF keeps generic HA
+advertisements internal and only exposes HTTPS roots that confirm this endpoint.
+An advertised, normally validated HTTPS root is required; HTTP-only roots are not
+upgraded. App versions do not imply protocol/capability compatibility. Unsupported
+discovery versions fail closed; authenticated pairing/sync negotiation and distinct
+incompatibility presentation remain separate gates. Source checked 2026-10-22:
+https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/helpers/http.py
+and the matching zeroconf implementation. Offline decoder/fake tests are not
+installed HA routing, TLS, lifecycle or Windows interoperability acceptance.
+
+### Unregistered gateway authorization foundation (BACK-055)
+
+`gateway_ha.py` adapts the reviewed HA 2026.10.1 callback API to
+`gateway_principal.py`. Bind accepts only a server-owned ActiveConnection and a
+current installation-owner predicate. Identity, transport trust and liveness
+flags never come from an operation request. Current HA refresh-token lookup,
+current-user lookup/object ownership, token membership, active administrator role
+and dedicated long-lived token type must agree. Tokenless/preauthenticated,
+normal browser and system-token connections cannot establish this binding.
+No token secret is read, decoded, minted, persisted, returned or logged.
+
+Disconnect/revocation observations attach before the asynchronous current-user
+lookup, followed by another complete check. User update/removal listeners use HA's
+callback decorator to retain event-loop affinity, not executor dispatch.
+Notifications only invalidate; they never mutate HA's subscription/revocation
+collections during traversal. The caller closes each principal in finally,
+removing all owned callbacks idempotently. Missing/incompatible trusted hooks
+and unexpected upstream failures deny access with constant errors.
+
+Expiry checks use server token expiry and, conservatively, creation time plus
+configured access-token lifetime. ActiveConnection does not retain independently
+inspectable JWT expiry. This seam admits dedicated long-lived tokens only; it is
+not an ordinary renewable OAuth session. Role/user/token/connection/installation
+changes invalidate captured work; restoring a role does not revive a principal
+invalidated by the user-change event.
+
+`gateway_authorization.py` owns immutable, private, session-only registrations:
+one token and client per registration, explicit scopes/board grants and monotonic
+in-owner epochs. Authentication never calls approval. Approval is a trusted-host
+operation, not a remotely callable method. Request client IDs only assert the
+registration selected by trusted token; another token for the same administrator
+inherits nothing. Receipt checks use original client/scope/board metadata from
+the receipt owner, never substitute request values. Publication/scheduling are
+not admitted scopes. Local defensive budgets are 256 registrations and 1024
+board-grant references per registration, unrelated to Saved capacity or the
+owner's 2500-row testing scale; these are not frozen sync wire limits.
+
+Approval/unpair invalidates captured leases. Replacement/restart starts without
+active grants; saved approval intent requires explicit fresh-identity resume.
+Check immediately before a loop-owned
+read/commit and again before private delivery, with no intervening await.
+Executor/SQL precommit fencing still needs a reviewed cross-thread protocol.
+Revocation after commit cannot undo it; the original receipt survives while
+private late delivery is suppressed.
+
+None of these modules is composed by setup or existing UI commands. There is no
+new endpoint, pairing UI, origin/coordinator wire proof,
+credential provisioning, timer, import or send. Parent preflight/specifications
+remain authoritative; design-only vectors are not promoted. Explicit pairing
+protocol/UI, verified origin/coordinator wire binding
+and real host/worker integration must precede deployment. Foundation tests use
+synthetic identity seams; `tests_ha/test_gateway_authorization.py` requires the
+separate Linux HA gate for actual API/callback compatibility evidence.
+
+Sources rechecked 2026-10-21 (documentation/source reads only):
+
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/components/websocket_api/connection.py
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/auth/__init__.py
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/auth/models.py
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/core.py
+
+### Private approval intent storage and restart (BACK-055)
+
+`gateway_approvals.py` owns the private version-one snapshot, independent from
+content-sync envelopes and imported contracts. An immutable snapshot binds one
+exact caller-selected HTTPS root and coordinator ID to a signed-64-bit revision
+and sorted registrations (client/user/token ID, approval epoch, scopes, board
+references). It never contains a token value, key, board payload or content outbox.
+The conservative ASCII HTTPS-root parser is local admission, not endpoint proof,
+discovery verification or a frozen cross-platform URL contract. Changing root or
+coordinator cannot reinterpret the same file as another installation's approvals.
+Duplicate clients/tokens/epochs, unknown/duplicate JSON fields, invalid grants,
+boolean/non-integer revisions, overflow and unsupported versions fail closed.
+Each approval/unpair advances the durable revision; re-pair cannot reuse its old
+approval epoch. Unpair requires the exact reviewed client and epoch.
+
+`gateway_approval_store.py` uses only an explicitly supplied absolute directory,
+with no default production path and no setup composition. Construction/first read
+creates nothing. A successful complete read is required before replacement.
+The first explicit save exclusively creates the directory and private
+`approvals.sqlite3`; a partial/foreign/corrupt/missing previously observed store
+never becomes an empty successful registry. No automatic reset/migration/repair
+is provided. SQLite application ID 0x56484750, schema version one and the exact
+table shape are validated. One row stores the bounded JSON snapshot plus its
+SHA-256 corruption digest. This is private metadata, not encrypted credentials;
+the digest is not an authenticity MAC or protection against a malicious host.
+POSIX first-use permissions request 0700/0600; Windows inherits directory ACLs.
+HA/host backups can expose IDs/grants if they include this directory. Existing
+four-content-store backup/restore does not include or activate these approvals.
+The bounded SQLite header is checked before read-write open/journal recovery;
+foreign/partial headers are rejected without a SQLite connection. Header offsets
+and format were checked against https://www.sqlite.org/fileformat.html on
+2026-10-22. Path checks are not a sandbox against a hostile same-user filesystem
+replacement between checks and the native open.
+
+Each save uses BEGIN IMMEDIATE, validates the entire expected snapshot inside
+that writer transaction, and commits the complete new generation once. Concurrent
+store instances cannot both replace the same expected revision. There is no
+automatic write retry or mutation replay. Failure before commit preserves an
+existing complete generation; a crash during first initialization can leave a
+partial file that remains explicitly unavailable. SQLite owns bounded native
+DELETE-journal recovery; hot-journal process-exit tests exercise ordinary reopen.
+WAL/SHM, extra objects, unsafe/reparse paths, oversized files and invalid metadata
+are rejected. Local guards are a 2-MiB serialized snapshot, 16-MiB database/journal
+and 250-ms SQLite lock wait, separate from all content/transport limits. These are
+bounded operations, not board/item capacity caps. All disk work refuses an active
+event loop. Process-crash evidence is not power-loss/filesystem durability proof.
+
+A failed/uncertain write blocks later saves until complete read revalidation;
+an exception after commit is not rollback evidence. In-process high-water checks
+reject observed revision rollback, including after a read failure. This is not
+cross-restart anti-rollback or protection against an administrator restoring an
+older whole private store. Future full-host backup/restore and origin/coordinator
+handshake admission must review stale approval reconciliation; no backup copy
+automatically grants access in this slice.
+
+`gateway_approval_host.py` owns one loop, one retained worker and synchronous
+admission closure. Read revalidation and writes retire runtime grants before I/O.
+Cancellation of a waiter never cancels/abandons actual worker completion or
+reactivates a late approval. Explicit successful Save may finish after cancellation;
+the resulting intent remains inactive. Exceptions block admission until reload.
+Repeated stop calls share one 60-second deadline while the actual worker remains
+owned. A completed durable state may still be recorded during shutdown without
+opening admission. Caller-side identity is checked before dispatch and before a
+private result; no HA object/check is accessed on the worker thread.
+
+Only explicit resume activates a saved row after current principal/installation,
+client and durable epoch checks; ordinary grant/read/delivery checks remain live.
+This does not solve SQL content-operation precommit authorization: approval intent
+may finish storing after revocation, but the revoked principal cannot activate it.
+One approval host per installation is required; external database edits or another
+process are not live revocation notifications to an already active host. Durable
+approval backend availability does not authorize exposing pairing, enabling sync,
+credential provisioning or scheduling. Installed HA/executor, Linux filesystem,
+backup/restore and independent .NET/Python wire acceptance remain separate gates.
+
+### Candidate pairing binding
+
+The unregistered `gateway_pairing_binding.py` now independently implements the
+parent `spec/home-assistant-pairing-candidate.md` typed binding transitions. A
+confirmed root/coordinator, operation, client, challenge, canonical epoch and
+local callback generation distinguish Pair/Resume/Unpair. Current invalid replies
+consume that exchange; obsolete callbacks do not consume newer work. Cancellation
+invalidates only local result acceptance, never a completed remote commit.
+The output means matching approval metadata, not active grants or synchronization.
+No request field supplies trustworthy TLS/authentication/administrator facts.
+
+`tools/check_gateway_pairing_candidate.py` consumes an explicitly supplied
+candidate file with an exact SHA-256 and bounded strict corpus. It does not copy
+uncommitted files into `contracts/`, update contracts.lock.json, access another
+checkout at runtime or weaken committed-source import rules. Ordinary foundation
+tests exercise the Python owner and checker's rejection behavior using synthetic
+fixtures. The opt-in cross-repository check uses the same parent candidate vectors
+as the independent .NET binding owner, not an implementation-generated oracle.
+This proves only the listed typed transition agreement, not JSON wire admission,
+permission-snapshot equality, coordinator identity source, live HA authorization,
+durable mutation receipts, restore reconciliation or installed interoperability.
+
+The separate `gateway_pairing_json.py` admits candidate request/review/result
+inner JSON as original UTF-8 bytes, not an already parsed HA dictionary. It rejects
+duplicate/unknown fields, noncanonical counters, malformed text/types and unknown
+or unordered/duplicate scopes and board identities under a 160-KiB budget. Its
+immutable decoded metadata and exact review comparison do not make a client
+assertion into a host-approved review. Trusted review capture, current principal,
+protected transport/coordinator source and retained binding/callback consumption
+remain separate requirements. Empty board grants never mean all boards; both
+widened and narrowed result permissions fail comparison. The parent candidate
+owns exact shape/bounds and proposed semantics, not this private storage format.
+
+`tools/check_gateway_pairing_wire.py` consumes the separate parent candidate wire
+fixture by explicit path and SHA-256, with bounded edits before allocation. It
+does not import/copy uncommitted fixtures or provide a runtime cross-checkout
+dependency. Its common cases prove candidate decoder/review agreement, not live
+grant activation, receipt reconciliation or installed interoperability.
+
+The pairing candidate deliberately has no command/endpoint registration, setup
+composition, UI, credential provisioning, content import, publication or timer.
+Review/freeze with real adapters, trusted host review capture, failure/Describe/
+Reconcile schemas and receipts and authenticated coordinator adapter remain
+gates before exposure. Existing
+principal, approval store/host and content worker boundaries are not bypassed.
+
+### Candidate read-only reconciliation receipts (BACK-055)
+
+`gateway_reconciliation.py` independently decodes the parent candidate lookup and
+historical receipt shape under strict original UTF-8/duplicate/unknown-field and
+384-KiB outer admission. Nested review/result snapshots retain the pairing
+candidate's structural bounds and must match exactly. The committed registry
+revision is original base plus one; Pair's epoch is that revision, whereas Unpair
+echoes the removed approval epoch. Resume is not a durable mutation receipt.
+Coordinator history, durable operation ID and fresh lookup challenge are distinct
+from the original review/challenge and HA command ID. Unknown/expired contain no
+private original snapshots and never authorize replay or grant activation.
+
+The optional `tools/check_gateway_reconciliation.py` uses explicit source path/
+SHA-256 and no sockets or imported-contract changes. Its checks prove metadata
+agreement, not an atomic transaction, installed pairing or coordinator provenance.
+Current ApprovalStore version one has no receipts and is not silently migrated.
+The separate offline ledger described below stores approvals and original receipt
+metadata atomically. Current principal checks still precede lookup and private
+delivery; another token inherits nothing.
+
+The parent reconciliation candidate owns the pinned HA storage/discovery source
+investigation, fail-closed identity/history lifecycle and restore constraints.
+Generic generate-on-empty storage, a public discovery UUID, a board entry or a
+runtime coordinator object does not supply that authority. No production identity
+adapter, ledger, mutation/Describe/failure command or setup wiring is added here.
+
+### Offline private approval/receipt ledger (BACK-055)
+
+`gateway_ledger.py` owns a strict version-two private snapshot: pinned protected
+root/coordinator/history, monotonic storage generation, the approval registry and
+one receipt or retired marker for every registry mutation revision. Pair/Unpair
+must match the exact reviewed base; Unpair also requires the original principal,
+epoch, scopes and board grants. Resume is not a mutation. The original review and
+successful result are validated by the existing candidate pairing/receipt rules.
+IDs, permissions and metadata are stored, never token values, keys or content.
+
+`gateway_ledger_store.py` reuses the approval store's guarded paths, strict schema,
+off-loop I/O, complete expected-generation CAS, bounded DELETE journal, digest and
+uncertain-write reload behavior. Its distinct application ID is 0x5648474C,
+schema/document version two and filename `ledger.sqlite3`. Explicit first use
+requires a separate directory. It never opens/migrates an approval-v1 directory
+or fabricates receipts from existing approvals. A single transaction stores both
+the changed registry and complete receipt, not two files or a later receipt insert.
+
+Registry revision advances only for Pair/Unpair; storage generation also advances
+for explicit offline receipt retirement. No timer expires or deletes records.
+Retirement removes both snapshots but permanently retains original operation ID,
+user/token IDs, client and committed revision. All used IDs are rejected for new
+mutations, including identical retries and foreign-principal reuse. The local
+budget is 1,024 total receipts/markers and 2 MiB serialized JSON; reaching either
+denies without pruning or reuse. These are offline safety limits, not a deployed
+product capacity/retention policy. The parent candidate owns the pending BRAD
+production retention/capacity review. Digests do not authenticate a malicious host.
+
+`gateway_ledger_host.py` retains one worker through waiter cancellation and checks
+fresh principal ownership plus a trusted installation/coordinator/history predicate
+before dispatch and before private delivery. It never activates grants or exposes
+Resume. Read-only lookup reloads the complete store and filters by the exact
+original user/token/client, including after Unpair removes its registration.
+Unknown/expired omit original snapshots; a foreign principal cannot discover
+receipt existence. Invalid current authority, changed history or unavailable/
+corrupt state is failure, never unknown. A commit after cancellation/revocation
+can remain durable without a private reply or permission activation. Read is
+required after uncertain failures; no write retry is automatic. Shutdown closes
+admission before awaiting retained work and shares one bounded drain deadline.
+
+This host is not installed and must not run beside an active ApprovalHost. No
+setup/command/UI/sync wiring is added. Installed coordinator/history ownership and
+independent checkpoint advancement, runtime grant retirement, worker-side
+current-authority/precommit fencing, enclosing mutation/Describe/failure schemas,
+production retention and installed Linux/HA acceptance remain gates. Process-exit
+tests do not prove power-loss durability or whole-host rollback detection.
+
+### Offline persistent coordinator/history owner (BACK-055)
+
+`gateway_identity.py` defines integration-owned metadata separately from discovery,
+board/config-entry IDs or client assertions. `gateway_identity_store.py` persists
+it only on explicit first use in a new absolute directory: schema/document version
+one, application ID 0x56484749, `identity.sqlite3`. It reuses guarded off-loop SQLite
+transactions, strict schema/digest checks and bounded recovery from the existing
+approval store; identity JSON is additionally limited to 4 KiB. Reads create
+nothing. Missing first use returns no identity; partial/corrupt/foreign/missing
+observed stores fail closed without regeneration, repair, rebinding or migration.
+Explicit initialization generates independent server coordinator/history IDs;
+exclusive first-use directory reservation prevents concurrent overwrite.
+
+The coordinator is stable. Explicit reviewed history rotation preserves it and
+advances identity revision in a complete expected-generation transaction. Rotation
+does not touch or rebind the old ledger, grants, receipts or content. An old-history
+ledger remains unavailable under the new identity. Store high-water checks reject
+observed revision rollback; restart alone is not anti-rollback evidence.
+
+`ExpectedCheckpoint` is a strict immutable trusted input from an independent owner,
+not a document automatically loaded with the same backup or accepted from request
+JSON. It pins the complete identity (including protected root/revision), exact
+ledger generation and SHA-256 of the canonical ledger snapshot. Exact comparison
+detects both older snapshots and same-generation replacement relative to that
+expectation. Capturing a checkpoint is a trusted review seam, not proof that a
+restored store is current. The digest is neither a signature nor a trusted source.
+
+`gateway_identity_owner.py` owns one event loop and retains dispatched I/O through
+cancellation. In-process installation-token and metadata/ledger path ownership
+is exclusively reserved until actual work drains, including after stop/cancel.
+Construction, discovery,
+management reads, initialization and ordinary restart never admit a coordinator.
+Explicit activation must load/validate both stores and match the independently
+supplied checkpoint. Initial creation requires absence of both stored identity
+and independent expectation; a known installation with deleted local files cannot
+be silently initialized again. Missing/invalid/failing expected-checkpoint input
+is unavailable, not successful empty state. The trusted management read reports
+metadata/absence without activation and suspends admission.
+
+The loop-owned `validated_identity` getter and `is_current` predicate expose only
+currently validated metadata to a future trusted adapter, not an authenticated
+Describe response. A changed/lost checkpoint retires admission; restoring the old
+callback value does not reactivate it. Suspension closes admission synchronously
+before restore/reset/maintenance I/O. Rotation requires the exact reviewed current
+identity and stays inactive until new independent reconciliation. Cancelled or
+obsolete activation never activates on late worker completion. Shutdown closes
+admission before its shared bounded drain and keeps path ownership until actual
+completion.
+
+This owner is unregistered and has no production paths, HA setup/Describe command,
+checkpoint persistence provider, runtime grants, endpoint or sync wiring. The
+read-only ledger predicate seam is tested; **do not compose mutable LedgerHost
+operations with it** until independent checkpoint advancement, lost-commit
+reconciliation and current-authority/precommit fences are implemented together.
+External database edits are not live notifications; maintenance must stop/suspend
+the one host. In-process path ownership is not a multi-process/host lock or a
+sandbox against hostile same-user filesystem replacement. A copied whole host
+including its supposed independent expectation cannot detect its own rollback.
+Installed lifecycle, independent checkpoint ownership, restore orchestration and
+production retention/transport/auth acceptance remain separate gates.
+
+### Existing product owners
+
 Settings Categories uses the existing LibraryPanel's client, naming metadata,
 busy admission and retained receipt owner. Its rows/dialog are presentation, not
 another category model or store. SettingsInformation reads only allowlisted
@@ -221,10 +562,12 @@ projection; Graphics/Deleted retain combined reads. Category-count adoption is
 fenced by both generation and projection, including same-generation tab switches.
 No schema, migration, duplicate payload store or write operation is introduced.
 The optional exact-Boolean `include_details` read shape adds bounded canonical UTC
-capture time and current category name for active user pages only. Both storage
-owners reuse the indexed user-page query and bounded category point subqueries
-in the same read snapshot; there are no board reads or per-row frontend requests.
-Catalog combined/original, Deleted and category reads cannot request details.
+capture time and current category name for active user pages. Deleted pages also
+admit bounded category names: archived user names take precedence over current
+category spelling, including inactive categories; bundled rows resolve their
+category metadata in the same snapshot. Both storage owners use bounded SQL
+projections and point subqueries, with no board payload or per-row frontend reads.
+Active combined/original and category reads still cannot request details.
 Existing collection/generation/category/lifecycle cursor membership is unchanged.
 The private wire emits the fields only when requested; browser admission validates
 the metadata before rendering local time/category text. This is not a new schema,
@@ -1034,6 +1377,15 @@ Release-specific API references rechecked 2026-10-15:
 - https://docs.vestaboard.com/docs/charactercodes/
 
 ## HA-003 connection entity and refresh control
+
+The full Settings Boards editor uses the admin-only board-management command,
+native config-entry/device/Area adapter and existing strict preferences owner
+under one retained admission gate. A separate durable journal coordinates the
+combined Save and explicit recovery; completed receipts detect lost delayed
+native persistence. Native setup/removal remains separate and explicitly
+confirmed. No notification channel is introduced: cards silently consume Current
+and can boundedly reattach cached streams after native reload, never replaying a
+publication. [BOARD_SETTINGS.md](BOARD_SETTINGS.md) owns the detailed boundary.
 
 The binary-sensor Connection diagnostic reports whether the latest admitted read
 succeeded. It is not a continuous ping, physical identity check or delivery receipt.

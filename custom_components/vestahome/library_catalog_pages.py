@@ -48,7 +48,7 @@ def items(
         or type(users_only) is not bool
         or type(include_details) is not bool
         or type(backwards) is not bool
-        or (include_details and (not users_only or trashed))
+        or (include_details and not (users_only or trashed))
     ):
         raise LibraryError("invalid_page")
     if category_id is not None:
@@ -104,15 +104,19 @@ def items(
         if cursor.generation != records.generation:
             raise LibraryError("stale_page")
     sql = (
-        "WITH candidates AS (SELECT id,name,revision,category_id,rank,name_key,0 AS original "
+        "WITH candidates AS (SELECT id,name,revision,category_id,rank,name_key,0 AS original,deleted_category_name AS archived_category "
         "FROM items WHERE trashed=? UNION ALL "
-        "SELECT o.id,a.name,o.revision,o.category_id,o.rank,a.name_key,1 FROM catalog_overlays o "
+        "SELECT o.id,a.name,o.revision,o.category_id,o.rank,a.name_key,1,NULL FROM catalog_overlays o "
         "JOIN catalog_assets a ON a.id=o.id WHERE o.hidden=? AND o.purged=0) "
         "SELECT CASE WHEN length(id)=36 THEN id END, "
         "CASE WHEN length(CAST(name AS BLOB))<=320 THEN name END,revision,"
         "CASE WHEN length(category_id)=36 THEN category_id END,rank,"
-        "CASE WHEN length(name_key)<=640 THEN name_key END,original FROM candidates WHERE 1=1"
+        "CASE WHEN length(name_key)<=640 THEN name_key END,original"
     )
+    if include_details:
+        category_name = "COALESCE(archived_category,(SELECT name FROM categories WHERE id=candidates.category_id))"
+        sql += f",CASE WHEN length(CAST({category_name} AS BLOB))<=320 THEN {category_name} END"
+    sql += " FROM candidates WHERE 1=1"
     parameters = [int(trashed), int(trashed)]
     if category_id is not None:
         sql += " AND category_id=?"
@@ -132,7 +136,8 @@ def items(
         selected.reverse()
     entries = []
     try:
-        for identity, name, revision, category, rank, key, original in selected:
+        for row in selected:
+            identity, name, revision, category, rank, key, original = row[:7]
             if (
                 normalize_name(name) != name
                 or key != comparison_key(name).encode("utf-8")
@@ -143,9 +148,16 @@ def items(
                 or original not in (0, 1)
             ):
                 raise ValueError()
+            if include_details and normalize_name(row[7]) != row[7]:
+                raise ValueError()
             entries.append(
                 CatalogSummary(
-                    _identity(identity), name, revision, _identity(category), bool(original)
+                    _identity(identity),
+                    name,
+                    revision,
+                    _identity(category),
+                    bool(original),
+                    category_name=row[7] if include_details else None,
                 )
             )
     except ValueError, TypeError:

@@ -1,0 +1,54 @@
+import {BOARD_TEXT as T} from './board-management-text.js';
+import {dialogChrome} from './dialog-chrome.js';
+
+const id=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
+const failed=()=>new Error(T.setupFailed);
+export class BoardNativeActions {
+  constructor(panel){this.panel=panel;this.generation=0;this.busy=false;this.flowId=null;}
+  active(generation,connection){return generation===this.generation&&this.panel.settings.dialog.open&&this.panel.workspace.isConnected&&connection===this.panel.workspace.hass?.connection;}
+  close(){this.generation++;this.dialog?.close();this.dialog?.remove();this.dialog=null;this.clearKey();const flow=this.flowId;this.flowId=null;if(flow&&this.hass?.connection===this.panel.workspace.hass?.connection)this.hass.callApi?.('DELETE',`config/config_entries/flow/${flow}`).catch(()=>{});}
+  clearKey(){if(this.key)this.key.value='';this.key=null;}
+  async begin(entry=null){
+    if(this.busy||!this.panel.canNativeAction())return;
+    if(entry&&(!id(entry.entry_id)||entry.virtual||!this.panel.snapshot?.boards.includes(entry)))return;
+    this.close();this.hass=this.panel.workspace.hass;const generation=++this.generation,connection=this.hass?.connection;this.busy=true;this.panel.lock();
+    try{const result=await this.hass.callApi('POST','config/config_entries/flow',{handler:'vestahome',...(entry?{entry_id:entry.entry_id}:{})});if(!this.active(generation,connection)){if(id(result?.flow_id))this.hass.callApi('DELETE',`config/config_entries/flow/${result.flow_id}`).catch(()=>{});return;}this.show(result,entry);}
+    catch{if(this.active(generation,connection)){this.close();this.panel.report(T.setupFailed);}}
+    finally{this.busy=false;this.panel.lock();}
+  }
+  show(result,entry){
+    if(!result||!['menu','form','create_entry','abort'].includes(result.type))throw failed();
+    this.clearKey();this.flowId=id(result.flow_id)?result.flow_id:null;
+    if(result.type==='create_entry'||result.type==='abort'){
+      this.close();if(result.type==='create_entry'||['reconfigure_successful','reauth_successful'].includes(result.reason)){this.panel.open();return;}throw failed();
+    }
+    if(!this.flowId||(result.handler!==undefined&&result.handler!=='vestahome'))throw failed();
+    if(!this.dialog){this.dialog=document.createElement('dialog');this.dialog.className='board-connection-dialog';this.panel.workspace.shadowRoot.append(this.dialog);this.dialog.addEventListener('cancel',event=>{event.preventDefault();if(!this.busy)this.close();});}
+    const dialog=this.dialog;dialog.replaceChildren();const title=document.createElement('h2');title.textContent=T.setup;dialog.append(title);
+    const content=document.createElement('div'),error=document.createElement('p'),footer=document.createElement('footer'),cancel=document.createElement('button');error.className='error';error.setAttribute('role','alert');error.textContent=result.errors&&Object.keys(result.errors).length?T.setupFailed:'';cancel.type='button';cancel.textContent=T.cancel;cancel.dataset.cancel='';cancel.onclick=()=>this.close();footer.append(cancel);dialog.append(content,error,footer);
+    const submit=async input=>{if(this.busy)return;this.busy=true;for(const button of dialog.querySelectorAll('button'))button.disabled=true;const generation=this.generation,connection=this.hass.connection,flow=this.flowId;this.clearKey();try{const reply=await this.hass.callApi('POST',`config/config_entries/flow/${flow}`,input);if(this.active(generation,connection))this.show(reply,entry);}catch{if(this.active(generation,connection)){error.textContent=T.setupFailed;this.panel.client.uncertain=true;this.close();this.panel.report(T.unknown);}}finally{this.busy=false;for(const button of this.dialog?.querySelectorAll('button')||[])button.disabled=false;this.panel.lock();}};
+    if(result.type==='menu'){
+      if(result.step_id!=='user'||!Array.isArray(result.menu_options)||result.menu_options.length>2||result.menu_options.some(value=>!['board','playground'].includes(value)))throw failed();
+      for(const option of result.menu_options){const button=document.createElement('button');button.type='button';button.textContent=option==='board'?T.physical:T.playground;button.onclick=()=>submit({next_step_id:option});content.append(button);}
+    }else{
+      if(!['board','playground','reconfigure','reauth_confirm'].includes(result.step_id))throw failed();
+      const form=document.createElement('form'),values={};
+      if(result.step_id!=='playground'){
+        if(result.step_id!=='reauth_confirm'){const label=document.createElement('label'),origin=document.createElement('input');label.textContent=T.origin;origin.type='url';origin.required=true;origin.maxLength=2048;origin.value=Array.isArray(result.data_schema)?result.data_schema.find(row=>row.name==='origin')?.default||'':'';label.append(origin);form.append(label);values.origin=origin;}
+        const label=document.createElement('label'),key=document.createElement('input'),help=document.createElement('p');label.textContent=T.key;key.type='password';key.autocomplete='new-password';key.maxLength=512;key.required=result.step_id!=='reconfigure';label.append(key);help.textContent=(result.step_id==='reconfigure'?T.optionalKey+' ':'')+T.keyHelp;form.append(label,help);values.api_key=key;this.key=key;
+      }
+      const save=document.createElement('button');save.type='submit';save.textContent=result.step_id==='playground'?T.confirm:T.verify;save.className='primary';form.onsubmit=event=>{event.preventDefault();if(form.reportValidity())submit(Object.fromEntries(Object.entries(values).map(([key,input])=>[key,input.value])));};footer.append(save);save.onclick=event=>{event.preventDefault();form.requestSubmit();};content.append(form);
+    }
+    dialogChrome(dialog,'[data-cancel]');if(!dialog.open)dialog.showModal();cancel.focus();
+  }
+  async remove(entry){
+    if(this.busy||entry.virtual||!id(entry.entry_id)||!this.panel.canNativeAction())return;
+    const generation=this.panel.generation,connection=this.panel.workspace.hass?.connection,snapshot=this.panel.snapshot,hass=this.panel.workspace.hass;
+    if(!await this.panel.confirm(`${T.removeTitle} · ${entry.name}`,T.removeHelp))return;
+    if(!this.panel.active(generation,connection)||snapshot!==this.panel.snapshot||!snapshot.boards.includes(entry)||!this.panel.canNativeAction())return;
+    this.busy=true;this.panel.lock();
+    try{await hass.callApi('DELETE',`config/config_entries/entry/${entry.entry_id}`);if(this.panel.active(generation,connection))await this.panel.open();}
+    catch{if(this.panel.active(generation,connection)){this.panel.client.uncertain=true;this.panel.report(T.unknown);}}
+    finally{this.busy=false;this.panel.lock();}
+  }
+}

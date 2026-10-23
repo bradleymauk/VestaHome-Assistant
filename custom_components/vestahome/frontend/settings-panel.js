@@ -8,47 +8,69 @@ import {presentationSettings,presentationPreference,PREFERENCE_ERROR} from './pr
 export {DEFAULT_PRESENTATION,presentationSettings,presentationPreference} from './presentation-settings.js';
 
 const APPLY_ERROR='Settings could not be applied. Reopen Settings and try again.';
+const VESTAHOME_NAME='VestaHome';
+
+// Rehost existing controls, retaining listeners, live regions and native form ownership.
+export function installSettingsFooter(dialog){
+  const footer=document.createElement('div');footer.className='settings-footer';const pages=[];
+  for(const name of ['boards','categories','scheduling','general','diagnostics','vestahome','about']){
+    const section=dialog.querySelector('#settings-'+name),page=document.createElement('div'),feedback=document.createElement('div'),actions=document.createElement('div');
+    page.dataset.settingsFooterPage=name;page.className='settings-footer-page';page.hidden=true;
+    feedback.className='settings-footer-feedback';actions.className='settings-footer-actions';page.append(feedback,actions);footer.append(page);pages.push(page);
+    const move=(selector,target,root=section)=>{const node=root?.querySelector(selector);if(node)target.append(node);};
+    const fields={boards:['[data-board-error]','[data-board-status]'],categories:['[data-category-error]','[data-category-status]'],general:['[data-error]'],diagnostics:['[data-diagnostics-status]']}[name]||[];
+    for(const selector of fields)move(selector,feedback);
+    if(name==='general')move(':scope > [data-status]',feedback,dialog);
+    const form=section?.querySelector('form'),buttons=section?.querySelector('footer');
+    if(form&&buttons){form.id='settings-'+name+'-form';for(const button of buttons.querySelectorAll('button'))if(button.type==='submit')button.setAttribute('form',form.id);actions.append(buttons);}
+    if(name==='categories')for(const selector of ['[data-category-refresh]','[data-category-outcome]','[data-category-retry]'])move(selector,actions);
+    if(name==='diagnostics')move('[data-diagnostics-refresh]',actions);
+  }
+  dialog.append(footer);
+  return {show(name){for(const page of pages)page.hidden=page.dataset.settingsFooterPage!==name;}};
+}
+
 export class SettingsPanel {
   constructor(workspace){
     this.workspace=workspace;this.preference=presentationPreference();this.current=this.preference.read();
     this.button=workspace.shadowRoot.querySelector('[data-settings]');
     this.dialog=document.createElement('dialog');this.dialog.className='settings-panel';this.dialog.setAttribute('aria-label',UI_LABELS.Settings);
-    this.dialog.innerHTML=`<h2>${UI_LABELS.Settings}</h2><p>${UI_LABELS.SettingsDescription}</p>
+    this.dialog.innerHTML=`<h2>${UI_LABELS.Settings}</h2>
       <div class="settings-layout"><nav role="tablist" aria-label="Settings pages" aria-orientation="vertical">
         <button role="tab" id="settings-tab-boards" data-page="boards" aria-controls="settings-boards">${UI_LABELS.Boards}</button>
         <button role="tab" id="settings-tab-categories" data-page="categories" aria-controls="settings-categories">${UI_LABELS.LibraryCategoriesHeading}</button>
+        <button role="tab" id="settings-tab-scheduling" data-page="scheduling" aria-controls="settings-scheduling">Scheduling</button>
         <button role="tab" id="settings-tab-general" data-page="general" aria-controls="settings-general">${UI_LABELS.SettingsApplication}</button>
         <button role="tab" id="settings-tab-diagnostics" data-page="diagnostics" aria-controls="settings-diagnostics">${UI_LABELS.Diagnostics}</button>
+        <hr class="settings-navigation-divider" role="presentation">
+        <button role="tab" id="settings-tab-vestahome" data-page="vestahome" aria-controls="settings-vestahome" class="settings-vestahome-tab">${VESTAHOME_NAME}</button>
+        <hr class="settings-navigation-divider" role="presentation">
         <button role="tab" id="settings-tab-about" data-page="about" aria-controls="settings-about">${UI_LABELS.About}</button>
-        <button role="tab" id="settings-tab-scheduling" data-page="scheduling" aria-controls="settings-scheduling">Scheduling</button>
       </nav><div class="settings-body">
-        <section id="settings-general" role="tabpanel" aria-labelledby="settings-tab-general"><h3>${UI_LABELS.SettingsApplication}</h3>
-          <p>Local to this browser profile. These preferences are not synchronized with WPF and never change physical-board transition settings.</p>
-          <form><label class="settings-animation"><input data-enabled type="checkbox">${UI_LABELS.UseFlapAnimationLabel}</label>
-            <label for="settings-animation-speed">${UI_LABELS.FlapAnimationSpeedLabel}</label>
+        <section id="settings-general" role="tabpanel" aria-labelledby="settings-tab-general"><div class="settings-section-heading"><h3>${UI_LABELS.SettingsApplication}</h3></div>
+          <form class="settings-application-controls"><label class="settings-animation" title="Local to this browser profile. These preferences are not synchronized with WPF and never change physical-board transition settings."><input data-enabled type="checkbox">${UI_LABELS.UseFlapAnimationLabel}</label>
+            <div class="settings-nested-controls"><label for="settings-animation-speed">${UI_LABELS.FlapAnimationSpeedLabel}</label>
             <span class="integer-stepper settings-speed"><input id="settings-animation-speed" data-speed type="number" inputmode="numeric" min="1" max="5" step="1" required aria-describedby="settings-animation-help">
               <span class="integer-stepper-buttons"><button type="button" data-speed-step="1" aria-label="Increase ${UI_LABELS.FlapAnimationSpeedLabel}">▲</button><button type="button" data-speed-step="-1" aria-label="Decrease ${UI_LABELS.FlapAnimationSpeedLabel}">▼</button></span>
             </span>
-            <p id="settings-animation-help">1 is slowest; 5 is fastest. Turning flap animation off keeps transition preview available without cycling through intermediate tiles. Automatic Live board animations respect reduced-motion preferences. Explicit Preview remains available.</p>
-            <p>Board appearance belongs to each board, not Application settings.</p>
+            <p id="settings-animation-help" class="settings-accessible-help">1 is slowest; 5 is fastest. Turning flap animation off keeps transition preview available without cycling through intermediate tiles. Automatic Live board animations respect reduced-motion preferences. Explicit Preview remains available. Board appearance belongs to each board, not Application settings.</p></div>
             <p data-error class="error" role="alert"></p><footer><button type="button" data-cancel>${UI_LABELS.Cancel}</button><button class="primary" type="submit">${UI_LABELS.Save}</button></footer>
           </form>
         </section>
-        <section id="settings-categories" role="tabpanel" aria-labelledby="settings-tab-categories" hidden><h3>${UI_LABELS.LibraryCategoriesHeading}</h3><div data-category-settings></div></section>
-        <section id="settings-diagnostics" role="tabpanel" aria-labelledby="settings-tab-diagnostics" hidden><h3>${UI_LABELS.DiagnosticsHeading}</h3>
-          <p>Read-only status from this frontend session and the HA-owned Library. No messages, drafts, board names, addresses, keys, raw errors or log files are displayed or exported. Refresh does not read or publish to a physical board.</p>
+        <section id="settings-categories" role="tabpanel" aria-labelledby="settings-tab-categories" hidden><div class="settings-section-heading"><h3>${UI_LABELS.LibraryCategoriesHeading}</h3><div data-category-toolbar></div></div><div data-category-settings></div></section>
+        <section id="settings-diagnostics" role="tabpanel" aria-labelledby="settings-tab-diagnostics" hidden><div class="settings-section-heading"><h3>${UI_LABELS.DiagnosticsHeading}</h3></div>
+          <div class="settings-diagnostics-content"><p class="settings-subtitle">Read-only status from this frontend session and the HA-owned Library. No messages, drafts, board names, addresses, keys, raw errors or log files are displayed or exported. Refresh does not read or publish to a physical board.</p>
           <dl data-diagnostics-rows class="settings-details"></dl><button data-diagnostics-refresh>${UI_LABELS.DiagnosticsRefresh}</button><p data-diagnostics-status role="status"></p>
-          <a href="/config/integrations/integration/vestahome">Manage integration in Home Assistant</a>
+          <a href="/config/integrations/integration/vestahome">Manage integration in Home Assistant</a></div>
         </section>
-        <section id="settings-about" role="tabpanel" aria-labelledby="settings-tab-about" hidden><h3>${UI_LABELS.About}</h3><p>Compose and preview Vestaboard messages in Home Assistant.</p>
-          <dl data-about-info class="settings-details"></dl><div data-about-links class="settings-links"></div><p data-about-disclaimer></p>
+        <section id="settings-about" role="tabpanel" aria-labelledby="settings-tab-about" hidden><div class="settings-about-content"><div class="settings-about-header"><div class="board settings-about-board" data-about-board role="img" aria-label="ABOUT"></div><p>Compose and preview Vestaboard messages in Home Assistant.</p></div><hr class="settings-about-divider">
+          <dl data-about-info class="settings-details"></dl><div data-about-links class="settings-links"></div><p data-about-disclaimer></p></div>
         </section>
-        <section id="settings-boards" role="tabpanel" aria-labelledby="settings-tab-boards" hidden><h3>${UI_LABELS.Boards}</h3><div data-board-settings></div>
-          <p>Home Assistant owns board setup, names, connection verification and credentials. No credentials are displayed or copied here.</p>
-          <a href="/config/integrations/integration/vestahome">Manage boards in Home Assistant</a>
-          <p>Automatic reads use Home Assistant listeners with a 30-minute interval. Use the board entry’s Enable polling system option to turn automatic reads on or off. Manual Refresh and post-publish verification remain available. Playground has no polling. A custom polling interval is not exposed here.</p>
+        <section id="settings-boards" role="tabpanel" aria-labelledby="settings-tab-boards" hidden><div class="settings-section-heading"><h3>${UI_LABELS.Boards}</h3><button type="button" data-board-add>add board</button></div><div data-board-settings></div>
+          <p class="settings-accessible-help">Automatic reads use Home Assistant listeners with a 30-minute interval. Enable or disable them in the board editor. Manual refresh and post-publish verification remain available. Playground has no polling. Dashboard cards update silently; no HA notifications are sent.</p>
         </section>
-        <section id="settings-scheduling" role="tabpanel" aria-labelledby="settings-tab-scheduling" hidden><h3>Scheduling</h3><p>Scheduling and quiet-hours settings will be revisited. Existing schedules are unchanged. Review them in Schedule / History; opening Settings does not publish or schedule anything.</p></section>
+        <section id="settings-scheduling" role="tabpanel" aria-labelledby="settings-tab-scheduling" hidden><div class="settings-section-heading"><h3>Scheduling</h3></div><p>Scheduling and quiet-hours settings will be revisited. Existing schedules are unchanged. Review them in Schedule / History; opening Settings does not publish or schedule anything.</p></section>
+        <section id="settings-vestahome" role="tabpanel" aria-labelledby="settings-tab-vestahome" hidden><div class="settings-section-heading"><h3>${VESTAHOME_NAME}</h3></div><p class="settings-vestahome-placeholder">Setup instructions and synchronized clients will appear here in a future update. Client pairing and synchronization are not available yet.</p></section>
       </div></div><p data-status role="status"></p><button data-close hidden>${UI_LABELS.Close}</button>`;
     workspace.shadowRoot.append(this.dialog);this.boards=new BoardSettingsPanel(this);this.categories=new CategorySettingsPanel(this);this.information=new SettingsInformation(this);this.button.onclick=()=>this.open();
     this.q('[data-close]').onclick=()=>this.dialog.close();this.q('[data-cancel]').onclick=()=>this.dialog.close();
@@ -57,10 +79,17 @@ export class SettingsPanel {
     for(const button of this.dialog.querySelectorAll('[data-speed-step]'))button.onclick=()=>{const input=this.q('[data-speed]');if(input.disabled)return;input.stepUp(Number(button.dataset.speedStep));this.clearFeedback();};
     for(const button of this.dialog.querySelectorAll('[data-page]')){button.onclick=()=>this.page(button.dataset.page);button.onkeydown=event=>this.navigate(event,button);}
     this.dialog.oncancel=event=>{event.preventDefault();this.dialog.close();};this.dialog.onclose=()=>{this.boards.close();this.categories.close();this.information.close();this.clearFeedback();this.q('[data-speed]').value='';this.q('[data-enabled]').checked=this.current.animationEnabled;if(workspace.isConnected)this.button.focus();};
-    dialogChrome(this.dialog);this.apply(this.current);
+    dialogChrome(this.dialog);this.footer=installSettingsFooter(this.dialog);this.q('[data-speed]').title=this.q('#settings-animation-help').textContent;this.apply(this.current);
   }
   q(selector){return this.dialog.querySelector(selector);}
-  page(name){if(this.pageName==='categories'&&name!=='categories')this.categories?.close();if(this.pageName==='diagnostics'&&name!=='diagnostics')this.information?.close();const changed=this.pageName!==name;this.pageName=name;for(const button of this.dialog.querySelectorAll('[data-page]')){const active=button.dataset.page===name;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;this.q('#settings-'+button.dataset.page).hidden=!active;}if(changed&&this.dialog.open){if(name==='categories')this.categories?.open();if(name==='diagnostics')this.information?.open();}}
+  page(name){
+    if(this.pageName==='categories'&&name!=='categories')this.categories?.close();
+    if(this.pageName==='diagnostics'&&name!=='diagnostics')this.information?.close();
+    const changed=this.pageName!==name;this.pageName=name;this.footer?.show(name);
+    for(const button of this.dialog.querySelectorAll('[data-page]')){const active=button.dataset.page===name;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;this.q('#settings-'+button.dataset.page).hidden=!active;}
+    if(changed){const body=this.q('.settings-body');if(body)body.scrollTop=0;}
+    if(changed&&this.dialog.open){if(name==='categories')this.categories?.open();if(name==='diagnostics')this.information?.open();}
+  }
   navigate(event,button){const pages=[...this.dialog.querySelectorAll('[data-page]')].map(tab=>tab.dataset.page),index=pages.indexOf(button.dataset.page);const next=event.key==='Home'?0:event.key==='End'?pages.length-1:event.key==='ArrowDown'||event.key==='ArrowRight'?(index+1)%pages.length:event.key==='ArrowUp'||event.key==='ArrowLeft'?(index+pages.length-1)%pages.length:-1;if(next<0)return;event.preventDefault();this.page(pages[next]);this.q(`[data-page="${pages[next]}"]`).focus();}
   open(){if(this.dialog.open)return;this.clearFeedback();this.q('[data-enabled]').checked=this.current.animationEnabled;this.q('[data-speed]').value=String(this.current.animationSpeed);this.syncEnabled();this.page('boards');this.dialog.showModal();this.q('[data-page="boards"]').focus();this.boards.open();}
   syncEnabled(){const disabled=!this.q('[data-enabled]').checked;this.q('[data-speed]').disabled=disabled;for(const button of this.dialog.querySelectorAll('[data-speed-step]'))button.disabled=disabled;}

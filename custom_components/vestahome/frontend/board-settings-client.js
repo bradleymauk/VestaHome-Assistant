@@ -12,26 +12,40 @@ export function boardSettingsSnapshot(value){
   });
   return Object.freeze({...value,boards:Object.freeze(boards)});
 }
+export function boardManagementSnapshot(value){
+  if(!exact(value,['version','revision','preferred_entry_id','boards','areas','baseline','recovery'])||value.version!==2||!Array.isArray(value.boards)||!Array.isArray(value.areas)||value.areas.length>1024||typeof value.baseline!=='string'||!/^[a-f0-9]{64}$/.test(value.baseline))throw failure('invalid_board_settings');
+  const native=row=>{if(!exact(row,['entry_id','name','virtual','device_id','area_id','polling','available','appearance'])||typeof row.polling!=='boolean'||(row.device_id!==null&&!identity(row.device_id))||(row.area_id!==null&&!identity(row.area_id))||(row.device_id===null&&row.area_id!==null))throw failure('invalid_board_settings');return Object.freeze({...row});};
+  const base=boardSettingsSnapshot({version:1,revision:value.revision,preferred_entry_id:value.preferred_entry_id,boards:value.boards.map(row=>({entry_id:row.entry_id,name:row.name,virtual:row.virtual,available:row.available,appearance:row.appearance}))});
+  const seen=new Set(),areas=value.areas.map(row=>{if(!exact(row,['area_id','name'])||!identity(row.area_id)||seen.has(row.area_id)||typeof row.name!=='string'||[...row.name].length>256)throw failure('invalid_board_settings');seen.add(row.area_id);return Object.freeze({...row});});
+  let recovery=null;
+  if(value.recovery!==null){
+    const review=value.recovery;if(!exact(review,['can_finish','requested'])||typeof review.can_finish!=='boolean'||!exact(review.requested,['preferred_entry_id','boards'])||!Array.isArray(review.requested.boards)||review.requested.boards.length>256||(review.requested.preferred_entry_id!==null&&!identity(review.requested.preferred_entry_id)))throw failure('invalid_board_settings');
+    const ids=new Set(),boards=review.requested.boards.map(row=>{if(!exact(row,['entry_id','name','virtual','device_id','area_id','polling','appearance']))throw failure('invalid_board_settings');const admitted=native({...row,available:false});if(!identity(row.entry_id)||ids.has(row.entry_id)||typeof row.name!=='string'||[...row.name].length>256||typeof row.virtual!=='boolean'||!['Black','White'].includes(row.appearance))throw failure('invalid_board_settings');ids.add(row.entry_id);return admitted;});
+    recovery=Object.freeze({can_finish:review.can_finish,requested:Object.freeze({...review.requested,boards:Object.freeze(boards)})});
+  }
+  return Object.freeze({...base,version:2,boards:Object.freeze(value.boards.map(native)),areas:Object.freeze(areas),baseline:value.baseline,recovery});
+}
 export class BoardSettingsClient {
-  constructor(getHass){this.getHass=getHass;this.generation=0;this.busy=false;this.uncertain=false;}
+  constructor(getHass,{management=false}={}){this.getHass=getHass;this.management=management;this.generation=0;this.busy=false;this.uncertain=false;}
   invalidate(){this.generation++;}
   async request(action,settings){
     if(this.busy||(action==='save'&&this.uncertain))throw failure('settings_busy');
     const hass=this.getHass(),connection=hass?.connection,generation=++this.generation;
     if(!connection)throw failure('settings_unavailable');
-    const command={type:'vestahome/board_settings',action,...(action==='save'?{settings:JSON.stringify(settings)}:{})};
-    this.busy=true;if(action==='save')this.uncertain=true;
+    const command={type:this.management?'vestahome/board_management':'vestahome/board_settings',action,...(action!=='read'?{settings:JSON.stringify(settings)}:{})};
+    this.busy=true;if(action!=='read')this.uncertain=true;
     let replied=false;
     try{
       const reply=await hass.callWS(command);
       replied=true;
       if(generation!==this.generation||connection!==this.getHass()?.connection)throw failure('board_settings_changed');
-      const admitted=boardSettingsSnapshot(reply);this.uncertain=false;return admitted;
+      const admitted=(this.management?boardManagementSnapshot:boardSettingsSnapshot)(reply);this.uncertain=Boolean(admitted.recovery);return admitted;
     }catch(error){
-      if(action==='save'&&!replied&&['invalid_board_settings','stale_board_settings','board_settings_changed','board_settings_limit','unauthorized','settings_closed','settings_busy'].includes(error?.code)&&generation===this.generation&&connection===this.getHass()?.connection)this.uncertain=false;
+      if(!this.management&&action==='save'&&!replied&&['invalid_board_settings','stale_board_settings','board_settings_changed','board_settings_limit','unauthorized','settings_closed','settings_busy'].includes(error?.code)&&generation===this.generation&&connection===this.getHass()?.connection)this.uncertain=false;
       throw failure(typeof error?.code==='string'?error.code:'settings_unavailable');
     }finally{this.busy=false;}
   }
   read(){return this.request('read');}
   save(settings){return this.request('save',settings);}
+  recover(baseline,keepCurrent=false){return this.request(keepCurrent?'keep_current':'finish',{baseline,confirm:true});}
 }

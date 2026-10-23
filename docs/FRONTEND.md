@@ -2,10 +2,57 @@
 
 ## Production UI in local review
 
+Library Saved timestamps and Deleted category/Template metadata use the same
+10px inset as WPF, with no Type label. Deleted requests optional bounded category
+metadata, not full board payloads; archived user category names are preserved.
+Saved row category dropdowns end in a separator and `add`. Its existing modal
+keeps the complete row draft through Cancel or successful category creation;
+only explicit row Save changes the board. A stale row/collection is refused,
+and uncertain category outcomes use the existing receipt recovery owner.
+Only the category modal's submit label changes to `add`; launchers retain
+`add category`. No imported/generated labels or contract locks are rewritten.
+
+Restore all bundled sits in the left footer group, selection commands on the
+right. Library trash actions use 46px width in footers and compact rows; row
+height is independent. The rail Add category retains 10px bottom space, and
+Save Board leaves 20px between its category controls and action row. Other
+previously approved action-row heights/insets and carousel/category treatments
+are unchanged. Local review uses actual product components and disposable stores,
+not live HA/device data or a separate mockup.
+
+`date-display.js` owns friendly full-month display dates for Saved, History,
+Current/Live status and schedule summaries. Stored UTC instants display in the
+browser's local zone; schedule summaries preserve their declared local wall time
+and still show the schedule zone. Locale controls month language/date order.
+Wire timestamps, time-element datetime metadata and native date/time inputs
+remain exact, machine-readable values, not formatted display strings.
+
+The central stylesheet derives window, card, inset collection, neutral-action
+and selected surfaces from HA's active background/text/accent colors. It does
+not copy WPF's fixed gray palette; light and dark themes retain their own hue.
+Physical board finishes/colors and primary, destructive and stop-state semantics
+are excluded from the neutral contrast overrides. The hierarchy applies to the
+workspace controls, Settings, Library, Guide and Manage collections/dialogs.
+
+The Guide centers bit samples within their column, including paired endpoint
+samples. Keyboard-reference rows use 44-pixel tracks and five-pixel vertical cell
+padding to reduce overflow while retaining scrolling when the viewport needs it.
+These are source contracts; actual fit remains an owner visual check.
+
+Managed Schedule and History use the same rounded collection surface. Admitted
+empty lists display their existing empty text centered in the muted treatment;
+Schedule's not-enabled guidance is centered but remains distinct from an empty
+ready store. Initialization stays explicit. Existing live status/uncertain/error
+feedback is moved, not cloned, into reserved footer space with the original
+actions. Background explanatory prose remains accessible without occupying the
+empty collection. No refresh initializes, resets or overwrites a store.
+
 ### Settings and deferred Templates
 
-The workspace Settings button opens Boards, Categories, Application, Diagnostics
-and About in WPF-applicable order, plus the retained deferred Scheduling notice.
+The workspace Settings button opens Boards, Categories, the deferred Scheduling
+notice, Application, Diagnostics, VestaHome and About in WPF-applicable order.
+VestaHome uses WPF orange between two dividers; About is last. The VestaHome page
+is informational only, reserving future setup instructions and synced clients.
 [Settings sections](SETTINGS.md) owns category actions, status/privacy and About
 resource provenance. Application offers the persistent WPF flap-animation
 toggle and integer speed stepper (1–5, default 4). Speed and its arrows disable
@@ -108,6 +155,10 @@ previews cancel without consuming that same Escape, so they do not require an
 extra press to close the window. No action is submitted by cancellation.
 Carousel arrows retain their
 32 by 72 geometry with visible neutral button silhouettes and hover/focus states.
+The Graphics content column reserves a 24-pixel top inset above the carousel,
+giving the rounded collection breathing room like WPF. Track and arrows move
+together; the empty-state overlay shares that inset, while other Library tabs
+and the outer dialog dimensions are unchanged.
 Cards and both arrows share the gallery's vertical centerline, for a single card
 and a full page, while the reserved gallery/preview geometry remains unchanged.
 Dragging a card to the existing add-category button retains the source row,
@@ -159,6 +210,21 @@ create an empty category. The Library browser has a rounded inset surface and
 bundled originals carry a lower-left V marker on their thumbnail. User saves
 do not receive the marker.
 
+Saved and Deleted place their empty feedback in the center of the inset
+collection surface, not beneath it. The exact shared literals from the parent
+`spec/library.md` are `no saved boards` and `no deleted boards`, pinned by each
+product's regression tests. These locally owned presentation constants do not
+rewrite generated imported labels or change the contract lock. Graphics keeps
+its separate empty-category wording. Loading clears previous empty feedback;
+read failures retain explicit failure guidance rather than claiming no boards.
+The Library category rail and idle category buttons are transparent, retaining
+selected/hover feedback and existing keyboard focus without boxed idle shading.
+Random color mode retains the swatch group's layout space with CSS visibility,
+inert/aria-hidden and disabled buttons, without the `hidden` attribute (the
+global important display rule would collapse it). Switching random/solid keeps
+the same flex children and wrapping geometry. The density slider has no datalist/tick marks;
+its continuous 0–100 value, keyboard handling and accessible value stay intact.
+
 dialog-chrome.js owns a common upper-right X. Read-only Close controls move
 there; edit/confirmation dialogs retain an explicit Cancel and the X delegates
 to that same owner rather than submitting or bypassing disablement. Native
@@ -169,8 +235,46 @@ Close. No footer Close button is added by the combined manager.
 manage-panel.js hosts the existing HistoryPanel and SchedulePanel as non-modal
 native child dialogs inside one modal "Scheduled / History" window. It adds no
 storage/business model or alternate review UI. Tab changes close the previous
-owner (invalidating its session), and same-tab selection is inert. Explicit
-Refresh still reads current metadata. The window is 980 by 660px, bounded by the
+owner (invalidating its session), and same-tab selection is inert. Existing
+collection nodes live inside a rounded content surface, with their original
+feedback live region and action footer below/outside that border. All remain
+under the same panel owner, preserving scoped queries, handlers and focus.
+Both tabs reserve one fixed 44-pixel action row with feedback alongside the
+buttons, without the earlier separate message row or 96-pixel gap. Long
+feedback/actions scroll inside it rather than resizing content. History's empty message
+uses the reviewed current WPF label (`no board publishes yet`). Current
+owner-approved board presentation wording/casing is centralized in
+`board-labels.js`, separately from the older authenticated imported label snapshot.
+It covers schedule empty feedback, saved-board deletion, board permanent deletion,
+and Saved/Deleted/History/Graphics/Template empty feedback without changing
+contract provenance. The matching exact literals have regression tests. Templates
+and mixed template/board recovery retain their applicable generic terminology;
+no storage/wire names, protocol messages, user content or deferred features are renamed.
+Board-only bulk deletion in History and Deleted uses `Delete selected boards`
+for action tooltips/accessible names and `Delete selected boards?` for its
+confirmation heading, matching WPF. Descriptions still distinguish permanent
+History removal, user-board purge and bundled-original retention. Mixed
+template/board recovery keeps generic item wording.
+History's footer delete icon starts hidden and appears only for multiple selected
+boards in a deletion-capable store, matching WPF. Empty History and a single
+selection do not show it; a single row keeps its existing delete action. Busy
+or unresolved deletion disables the applicable control without exposing a new
+mutation. The footer's reserved height does not depend on icon visibility.
+Library omits the redundant catalog/permanent-storage description above its tabs;
+status admission still runs before reads. An accepted change between Graphics,
+Saved and Deleted clears the previous operation's transient footer status before
+loading the destination. Same-tab, busy or unresolved-operation navigation does
+not discard feedback or pending receipts. Failures still show fresh error guidance.
+
+The Guide Keyboard Map uses 40-pixel rows, four-pixel vertical cell padding,
+20-by-28-pixel sample tiles and 13-pixel tile text, reducing table height without
+clipping or hiding scrollbars. The body still scrolls at smaller sizes or zoom.
+Its History page describes Playground edit undo/redo, deriving capacity from
+the editor's constant, and distinguishes it from published-board History in
+Manage. It no longer appends a global snapshot of disabled controls. Classic
+intentionally disables step size/delay and their steppers; contextual tooltip
+and accessible-description guidance remains on those controls, not in History.
+Explicit Refresh still reads current metadata. The window is 980 by 660px, bounded by the
 viewport. History expands the single selected row with its full board preview;
 multiple selection clears/hides the preview and per-row actions without another
 payload read. Only row actions transfer to Playground; the redundant footer
@@ -280,6 +384,15 @@ does not establish that behavior. The [HTML dialog close-watcher contract](https
 was reviewed on 2026-10-19. Installed Firefox/Chromium acceptance remains separate.
 
 ## Desktop editing contract
+
+The compact Save board dialog places its existing category label/dropdown and an
+`add` action side by side, with an eight-pixel gap and standard 44-pixel control
+height. The dropdown keeps its label/accessible name and shrinks within the
+available width; the action retains category-specific help and the existing
+modal, busy/pending, cancellation and focus-return owners. Other Add category
+surfaces keep their full labels. `SAVE_CATEGORY_ADD` owns this presentation-only
+label locally; no generated/pinned shared-label snapshot is edited or implicitly
+imported from uncommitted WPF source.
 
 Owner-approved parity follows VestaHome spec/playground-editing.md: 25 changed-board
 undo/redo entries with selection, Ctrl+Z Undo and Ctrl+Y/Ctrl+Shift+Z Redo; current-
@@ -410,8 +523,10 @@ values are right-aligned. The expanded transition menu is at least the closed
 picker width and otherwise 360 pixels, capped by viewport space, so graphic-left
 descriptions need not wrap into a narrow column. Explicit 32-by-26-pixel up/down buttons
 replace tiny browser-native spinners, with Increase/Decrease accessible names,
-keyboard activation and the same min/max/whole-number rules. Classic disables
-both inputs and their steppers. Alignment width includes its divider and
+keyboard activation and the same min/max/whole-number rules.
+Step delay uses 25-ms spinner/arrow increments, matching WPF's Step setting;
+its 0 (Device default) and 10,000-ms bounds are unchanged. Step size remains one.
+Classic disables both inputs and their steppers. Alignment width includes its divider and
 all three 44-pixel controls. Narrow desktop layouts move Publish below explicitly,
 without horizontal overflow or overlapping the right rail.
 
@@ -712,6 +827,17 @@ refresh clears their old cursors. Color controls retain their own fixed track; t
 preview board fits the remaining content track without scrolling out of view.
 Empty status paragraphs do not reserve dialog spacing. Saved/Deleted list flow
 is unaffected.
+
+At narrow widths, the same four admitted cards retain a 128px minimum width
+instead of squeezing their boards and wrapping names into vertical fragments.
+The track scrolls horizontally, with single-line ellipsis and a full-name title
+and accessible label. Previous/Next reveal successive measured card starts
+before advancing to another four-card window or metadata page; backward window
+navigation starts at its right edge. Scrolling does not reread payloads, change
+selection, clear the detailed preview or mutate Library content. Keyboard
+selection reveals its row, and scroll/resize observations update edge-button
+availability. Wide layouts still fit four equal cards. The category splitter,
+outside arrows, fixed gallery slot and bounded four-payload read remain intact.
 
 Saved and Deleted additionally expose Previous items between First and Next.
 It uses the current page's previous anchor and the same bounded reverse read,

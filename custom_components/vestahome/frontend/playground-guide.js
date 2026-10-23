@@ -1,5 +1,8 @@
 import {UI_LABELS} from './shared-labels.js';
 import {dialogChrome} from './dialog-chrome.js';
+import {EDIT_HISTORY_CAPACITY} from './editor.js';
+
+export const GUIDE_HISTORY_TEXT=`Ctrl+Z undoes. Ctrl+Y or Ctrl+Shift+Z redoes. Up to ${EDIT_HISTORY_CAPACITY} undo and ${EDIT_HISTORY_CAPACITY} redo states are retained. Enter moves to the first bit of the next row; Enter on the last row stays put.\n\nThis is Playground edit history, separate from published-board History in Manage. Undo and redo do not publish a board.`;
 
 export function help(control,text) {
   control.title=text;control.setAttribute('aria-description',text);
@@ -25,7 +28,7 @@ export class PlaygroundGuide {
       [UI_LABELS.PlaygroundGuideKeyboardHeading,UI_LABELS.PlaygroundGuideKeyboardHeading,UI_LABELS.PlaygroundGuideKeyboardBody],
       ['Selection',UI_LABELS.PlaygroundGuideSelectionHeading,UI_LABELS.PlaygroundGuideSelectionBody],
       ['Copy/Paste',UI_LABELS.PlaygroundGuideClipboardHeading,UI_LABELS.PlaygroundGuideClipboardBody+'\n\nOn an HTTP connection, automatic clipboard access may be unavailable. Use the manual Copy dialog or the browser’s Ctrl+C/Ctrl+V.'],
-      [UI_LABELS.History,UI_LABELS.PlaygroundGuideHistoryHeading,'Ctrl+Z undoes. Ctrl+Y or Ctrl+Shift+Z redoes. Up to 25 undo and 25 redo states are retained. Enter moves to the first bit of the next row; Enter on the last row stays put.']
+      [UI_LABELS.History,UI_LABELS.PlaygroundGuideHistoryHeading,GUIDE_HISTORY_TEXT]
     ];
     const select=index=>{for(const [i,page]of pages.entries())page.hidden=i!==index;for(const [i,tab]of [...tabs.children].entries()){tab.setAttribute('aria-selected',String(i===index));tab.tabIndex=i===index?0:-1;if(i===index)tab.focus();}};
     for(const [index,[label,heading,text]]of definitions.entries()){
@@ -40,8 +43,7 @@ export class PlaygroundGuide {
       for(const entry of entries){const row=document.createElement('tr'),bit=document.createElement('td'),values=document.createElement('span'),shortcut=document.createElement('td');bit.className='guide-bits';values.className='guide-bit-values';for(const value of entry.values){const visual=document.createElement('span');visual.className='cell';visual.textContent=workspace.capabilities.display[value]||'';visual.dataset.color=value;visual.setAttribute('aria-label',value);visual.title=value;values.append(visual);}bit.append(values);shortcut.textContent=entry.key;row.append(bit,shortcut);table.append(row);}map.append(table);
     }
     const close=document.createElement('button');close.dataset.guideClose='';close.textContent='Close';close.onclick=()=>this.dialog.close();this.dialog.append(close);workspace.shadowRoot.append(this.dialog);
-    const unavailable=document.createElement('section'),heading=document.createElement('h3'),list=document.createElement('ul');heading.textContent='Currently unavailable controls';unavailable.append(heading,list);pages[3].append(unavailable);
-    button.onclick=()=>{list.replaceChildren(...[...workspace.shadowRoot.querySelectorAll('button:disabled,input:disabled,select:disabled')].filter(node=>node.getClientRects().length).map(node=>{const item=document.createElement('li');item.textContent=node.getAttribute('aria-description')||node.title||node.getAttribute('aria-label')||node.textContent;return item;}));this.dialog.showModal();close.focus();};this.dialog.onclose=()=>{if(workspace.isConnected)button.focus();};
+    button.onclick=()=>{this.dialog.showModal();close.focus();};this.dialog.onclose=()=>{if(workspace.isConnected)button.focus();};
     this.root=workspace.shadowRoot;
     dialogChrome(this.dialog,'[data-guide-close]');
     this.describe=node=>{if(!node?.matches?.('button,input,select,a'))return;let text=node.title;if(!text)return;if(node.disabled){const reason=node.matches('[data-step-size],[data-step-delay]')?'Choose a non-Classic transition to set its timing.':node.matches('[data-load]')?'Select an available graphic first.':node.matches('[data-send]')?'Wait for an available target and any current publication to finish.':node.matches('[data-delete],[data-restore],[data-purge]')?'Select an applicable item and resolve any pending operation first.':'';if(reason)text+=' '+reason;}if(node.getAttribute('aria-description')!==text)node.setAttribute('aria-description',text);};

@@ -237,12 +237,11 @@ def page(value):
 
 
 def summary_details(entry):
-    """Optional bounded Saved display metadata, never a board payload."""
-    return (
-        {"captured_utc": entry.captured_utc, "category_name": entry.category_name}
-        if entry.captured_utc is not None
-        else {}
-    )
+    """Optional bounded Saved/Deleted metadata, never a board payload."""
+    return {
+        **({"captured_utc": entry.captured_utc} if entry.captured_utc is not None else {}),
+        **({"category_name": entry.category_name} if entry.category_name is not None else {}),
+    }
 
 
 def dispatch(repository, payload):

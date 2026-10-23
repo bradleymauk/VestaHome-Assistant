@@ -1,0 +1,169 @@
+"""Retained combined-save coordinator over injected native HA metadata owners."""
+
+import asyncio
+import hashlib
+import json
+from dataclasses import replace
+
+from .domain.board_save import BoardSaveIntent
+from .domain.board_settings import BoardSettingsError
+
+
+class CombinedBoardSave:
+    """Explicit recovery only; there is no startup replay or implicit overwrite."""
+
+    def __init__(self, store, journal, execute, native):
+        self.store, self.journal, self.execute, self.native = store, journal, execute, native
+        self._pending = None
+        self._loop = None
+        self._deadline = None
+        self.closed = False
+
+    @property
+    def busy(self):
+        return self._pending is not None and not self._pending.done()
+
+    def _admit(self):
+        loop = asyncio.get_running_loop()
+        if self._loop is None:
+            self._loop = loop
+        if self._loop is not loop or self.closed:
+            raise BoardSettingsError("settings_closed")
+        if self.busy:
+            raise BoardSettingsError("settings_busy")
+
+    async def _run(self, operation, admission):
+        self._admit()
+        admission()
+
+        async def retained():
+            try:
+                return await operation()
+            except BoardSettingsError:
+                raise
+            except Exception, asyncio.CancelledError:
+                raise BoardSettingsError() from None
+
+        self._pending = asyncio.create_task(retained(), name="vestahome-combined-board-save")
+        # Retrieve a late exception even when the requesting connection has disappeared.
+        self._pending.add_done_callback(lambda task: None if task.cancelled() else task.exception())
+        return await asyncio.shield(self._pending)
+
+    async def inspect(self, admission=lambda: None):
+        """Read the two documents without repairing or executing an incomplete save."""
+
+        async def operation():
+            intent = await self.execute(self.journal.load)
+            state = await self.execute(self.store.load)
+            admission()
+            if self.closed:
+                raise BoardSettingsError("settings_closed")
+            return state, intent
+
+        return await self._run(operation, admission)
+
+    async def save(self, intent, admission=lambda: None):
+        """Validate every owner before the durable prepare record and first effect."""
+
+        async def operation():
+            admitted = BoardSaveIntent.from_document(intent.document())
+            if admitted.completed:
+                raise BoardSettingsError("invalid_board_settings")
+            previous = await self.execute(self.journal.load)
+            state = await self.execute(self.store.load)
+            current = self.native.capture()
+            admission()
+            if previous is not None and (
+                not previous.completed
+                or state != previous.after
+                or tuple(current) != previous.native_after
+            ):
+                raise BoardSettingsError("board_save_recovery_required")
+            if state != admitted.before or tuple(current) != admitted.native_before:
+                raise BoardSettingsError("board_settings_changed")
+            await self.execute(lambda: self.journal.replace(previous, admitted))
+            return await self._finish(admitted, admission)
+
+        return await self._run(operation, admission)
+
+    def review_token(self, state, intent):
+        """Bind explicit recovery decisions to the exact reviewed native/store images."""
+        value = {
+            "state": state.document(),
+            "intent": None if intent is None else intent.document(),
+            "native": [row.document() for row in self.native.capture()],
+            "generation": getattr(self.native, "generation", lambda: None)(),
+        }
+        return hashlib.sha256(
+            json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+
+    async def recover(self, admission=lambda: None, *, token=None, keep_current=False):
+        """Only an explicitly confirmed recovery can finish the recorded intent."""
+
+        async def operation():
+            intent = await self.execute(self.journal.load)
+            if intent is None:
+                raise BoardSettingsError("board_settings_changed")
+            state = await self.execute(self.store.load)
+            admission()
+            if self.closed:
+                raise BoardSettingsError("settings_closed")
+            if token is not None and token != self.review_token(state, intent):
+                raise BoardSettingsError("board_settings_changed")
+            if keep_current:
+                if token is None:
+                    raise BoardSettingsError("invalid_board_settings")
+                await self.execute(lambda: self.journal.replace(intent, None))
+                return state
+            return await self._finish(intent, admission)
+
+        return await self._run(operation, admission)
+
+    async def _finish(self, intent, admission):
+        async def check():
+            state = await self.execute(self.store.load)
+            admission()
+            getattr(self.native, "check_fence", lambda: None)()
+            if self.closed or not intent.accepts(state, self.native.capture()):
+                raise BoardSettingsError("board_save_recovery_required")
+            return state
+
+        await check()
+        for old, new in zip(intent.native_before, intent.native_after, strict=True):
+            await check()
+            # The adapter must recheck the same old/new field fence immediately
+            # before each synchronous registry/config-entry mutation.
+            self.native.apply(old, new)
+        state = await check()
+        await self.execute(lambda: self.store.save(state, intent.after))
+        for old, new in zip(intent.native_before, intent.native_after, strict=True):
+            await check()
+            if old.polling != new.polling:
+                await self.native.reload(new.entry_id)
+        state = await check()
+        if state != intent.after or tuple(self.native.capture()) != intent.native_after:
+            raise BoardSettingsError("board_save_recovery_required")
+        admission()
+        # Native HA owners debounce persistence. Retain the complete receipt so
+        # restart can detect/recover a lost native write. An in-memory readback
+        # is not a native filesystem durability fence.
+        await self.execute(lambda: self.journal.replace(intent, replace(intent, completed=True)))
+        return state
+
+    async def async_stop(self, _event=None):
+        if self._loop is not None and self._loop is not asyncio.get_running_loop():
+            raise BoardSettingsError("settings_closed")
+        self.closed = True
+        if self._loop is None:
+            return
+        if self._deadline is None:
+            self._deadline = self._loop.time() + 60
+        if self.busy:
+            try:
+                async with asyncio.timeout_at(self._deadline):
+                    await asyncio.shield(self._pending)
+            except BoardSettingsError, TimeoutError:
+                # Shutdown never repairs storage or releases a still-running
+                # owner. Any prepared/complete receipt remains for explicit recovery.
+                pass

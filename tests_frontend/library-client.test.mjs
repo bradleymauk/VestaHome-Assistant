@@ -46,8 +46,17 @@ test('Saved details require canonical UTC and bounded category metadata without 
 test('Saved detail flags reject malformed or wrong-view requests before transport',async()=>{
   const {client,calls}=harness(()=>assert.fail('No malformed detail request'));
   for(const include_details of [null,0,1,'true',[]])await assert.rejects(client.page('page_items',{include_details}),{code:'invalid_library_request'});
-  await assert.rejects(client.page('page_categories',{include_details:false}),{code:'invalid_library_request'});await assert.rejects(client.page('page_items',{include_details:true,trashed:true}),{code:'invalid_library_request'});
+  await assert.rejects(client.page('page_categories',{include_details:false}),{code:'invalid_library_request'});
   client.catalog=true;await assert.rejects(client.page('page_items',{include_details:true}),{code:'invalid_library_request'});assert.deepEqual(calls,[]);
+});
+
+test('Deleted details admit bounded archived category metadata for originals and saved boards, never message payloads',async()=>{
+  for(const catalog of [false,true]){
+    let entry={id,name:'Deleted board',revision:'1',category_id:id,category_name:'Archived category',...(catalog?{is_original:true}:{})};
+    const {client,calls}=harness(()=>({generation:'9',entries:[entry],next_cursor:null}));client.catalog=catalog;
+    const result=await client.page('page_items',{trashed:true,include_details:true});assert.equal(result.entries[0].category_name,'Archived category');assert.equal(JSON.parse(calls[0].payload).include_details,true);
+    for(const change of [{category_name:null},{category_name:'x'.repeat(81)},{message:{bits:[]}}]){entry={...entry,...change};await assert.rejects(client.page('page_items',{trashed:true,include_details:true}),{code:'invalid_library_response'});}
+  }
 });
 
 test('Saved-only pages use distinct cursor scopes and reject originals in a projected item page',async()=>{

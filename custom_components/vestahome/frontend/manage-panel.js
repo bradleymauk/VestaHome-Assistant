@@ -1,6 +1,15 @@
 import {dialogChrome} from './dialog-chrome.js';
 import {UI_LABELS} from './shared-labels.js';
 
+// Keep all existing nodes under their panel owner so its scoped handlers and
+// live regions continue to work; only the bordered content surface is nested.
+export function installManageCollection(dialog,footer){
+  const collection=document.createElement('div');collection.className='manage-collection';
+  for(const child of [...dialog.children])if(child!==footer&&!child.matches('h2,.dialog-titlebar'))collection.append(child);
+  dialog.insertBefore(collection,footer);
+  return collection;
+}
+
 // Presentation host only. The existing panels retain their clients, mutations,
 // confirmations and close/session fences; no second scheduling/history model.
 export class ManagePanel {
@@ -11,6 +20,10 @@ export class ManagePanel {
     this.dialog.innerHTML=`<h2>${title}</h2><div class="manage-tabs" role="tablist" aria-label="${UI_LABELS.ScheduleHeading} / ${UI_LABELS.History}"><button role="tab" data-manage-tab="scheduled" aria-selected="false">${UI_LABELS.ScheduleHeading}</button><button role="tab" data-manage-tab="history" aria-selected="false">${UI_LABELS.History}</button></div><div data-manage-body></div><button data-close>${UI_LABELS.Close}</button>`;
     const body=this.dialog.querySelector('[data-manage-body]');
     for(const [name,panel] of [['scheduled',scheduled],['history',history]]){
+      const description=panel.dialog.querySelector(':scope > p:not([data-status]):not([data-notice])'),footer=panel.dialog.querySelector('footer'),feedback=panel.dialog.querySelector('[data-status],[data-notice]');
+      if(description){description.classList.add('sr-only');panel.dialog.title=description.textContent;}
+      if(footer&&feedback)footer.prepend(feedback);
+      installManageCollection(panel.dialog,footer);
       panel.manager=this;panel.dialog.dataset.managedPanel=name;body.append(panel.dialog);
       panel.dialog.addEventListener('close',()=>{if(this.dialog.open&&!history.dialog.open&&!scheduled.dialog.open)this.dialog.close();});
     }

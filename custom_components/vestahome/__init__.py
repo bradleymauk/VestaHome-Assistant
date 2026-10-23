@@ -5,8 +5,10 @@ async def async_setup(hass, config):
     """Register commands once; no entry content or credentials are captured."""
     from homeassistant.components import websocket_api
 
+    from .board_management_websocket import websocket_board_management
     from .board_settings_host import async_setup_board_settings
     from .board_settings_websocket import websocket_board_settings
+    from .discovery_http import async_schedule_discovery, async_set_discovery_ready
     from .frontend_setup import async_schedule_frontend
     from .history_websocket import websocket_history
     from .library_host import async_setup_library
@@ -21,8 +23,11 @@ async def async_setup(hass, config):
         websocket_subscribe,
     )
 
+    async_schedule_discovery(hass)
+    async_set_discovery_ready(hass, False)
     websocket_api.async_register_command(hass, websocket_send)
     websocket_api.async_register_command(hass, websocket_board_settings)
+    websocket_api.async_register_command(hass, websocket_board_management)
     websocket_api.async_register_command(hass, websocket_get)
     websocket_api.async_register_command(hass, websocket_subscribe)
     websocket_api.async_register_command(hass, websocket_capabilities)
@@ -34,6 +39,7 @@ async def async_setup(hass, config):
     async_schedule_frontend(hass)
     setup_schedules(hass, await async_setup_library(hass))
     await async_setup_board_settings(hass)
+    async_set_discovery_ready(hass, True)
     return True
 
 
@@ -52,11 +58,13 @@ async def async_setup_entry(hass, entry):
     if entry.data.get(CONF_PLAYGROUND) is True:
         from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 
+        from .board_native import register_playground_device
         from .library_host import async_setup_library
         from .playground import PlaygroundCoordinator
 
         if set(entry.data) != {CONF_PLAYGROUND}:
             raise ConfigEntryError("Playground configuration is invalid.")
+        register_playground_device(hass, entry)
         coordinator = PlaygroundCoordinator(
             await async_setup_library(hass), target_id=entry.entry_id, name=lambda: entry.title
         )

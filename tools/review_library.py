@@ -90,8 +90,23 @@ class ReviewLibrary:
             "vestahome/current",
             "vestahome/refresh",
             "vestahome/board_settings",
+            "vestahome/board_management",
+            "vestahome/review_native_api",
         ):
-            if value["type"] == "vestahome/board_settings":
+            if value["type"] == "vestahome/review_native_api":
+                fields(value, {"type", "method", "path"}, {"data"})
+                if (
+                    value["method"] not in ("POST", "DELETE")
+                    or type(value["path"]) is not str
+                    or len(value["path"]) > 256
+                ):
+                    raise LibraryError("invalid_library_request")
+            elif value["type"] == "vestahome/board_management":
+                action = value.get("action")
+                fields(value, {"type", "action"} | ({"settings"} if action != "read" else set()))
+                if action not in ("read", "save", "finish", "keep_current"):
+                    raise LibraryError("invalid_library_request")
+            elif value["type"] == "vestahome/board_settings":
                 action = value.get("action")
                 fields(value, {"type", "action"} | ({"settings"} if action == "save" else set()))
                 if action not in ("read", "save"):

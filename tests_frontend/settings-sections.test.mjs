@@ -2,13 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {CategorySettingsPanel} from '../custom_components/vestahome/frontend/category-settings-panel.js';
-import {SettingsInformation,diagnosticRows,detailRows} from '../custom_components/vestahome/frontend/settings-information.js';
+import {SettingsInformation,diagnosticRows,detailRows,aboutHeaderBits} from '../custom_components/vestahome/frontend/settings-information.js';
 import {UI_LABELS} from '../custom_components/vestahome/frontend/shared-labels.js';
 import {SHARED_LINKS,PACKAGE_INFO} from '../custom_components/vestahome/frontend/settings-resources.js';
 
 const deferred=()=>{let resolve;const promise=new Promise(done=>resolve=done);return {promise,resolve};};
+
+test('About thumbnail uses WPF three-by-fifteen centered logical ABOUT without content or device reads',()=>{
+  const bits=aboutHeaderBits({A:'A',B:'B',O:'O',U:'U',T:'T'});
+  assert.equal(bits.length,45);assert.deepEqual(bits.slice(20,25),['A','B','O','U','T']);
+  assert.equal(bits.filter(bit=>bit==='Blank').length,40);assert.ok(aboutHeaderBits({}).every(bit=>bit==='Blank'));
+});
 function fixture(){
-  const nodes=new Map();const node=()=>({textContent:'',value:'',children:[],replaceChildren(...children){this.children=children;},append(...children){this.children.push(...children);},querySelectorAll(){return [];}});
+  const nodes=new Map();const node=()=>({textContent:'',value:'',children:[],setAttribute(name,value){this[name]=value;},replaceChildren(...children){this.children=children;},append(...children){this.children.push(...children);},querySelectorAll(){return [];}});
   const value=Object.create(CategorySettingsPanel.prototype);value.generation=0;value.busy=false;value.page={generation:'3',cursor:null,entries:[]};
   value.settings={dialog:{open:true},pageName:'categories'};value.workspace={isConnected:true,hass:{connection:{}},draft:{cells:['A']}};
   value.library={working:false,savedId:'saved',names:{normalize:name=>{if(!name.trim())throw {code:'invalid_library_name'};return name.trim();}},buttons(){},recordResult(){}};
@@ -17,6 +23,48 @@ function fixture(){
   const input=node();value.create={open:false,querySelector:selector=>selector==='input'?input:node(),querySelectorAll:()=>[],close(){this.open=false;}};
   return {value,nodes,input};
 }
+test('Categories automatically read all metadata batches and adopt one list without paging controls',async()=>{
+  const {value}=fixture(),calls=[],drawn=[],entries=Array.from({length:70},(_,id)=>({id:String(id),name:'Category '+id,active_count:0}));
+  value.draw=()=>drawn.push(value.page.entries);
+  value.client.page=async(command,options)=>{calls.push({command,...options});const start=Number(options.cursor||0);return {generation:'3',entries:entries.slice(start,start+32),next_cursor:start+32<entries.length?String(start+32):null};};
+  await value.open();
+  assert.deepEqual(calls.map(call=>call.cursor),[null,'32','64']);
+  assert.ok(calls.every(call=>call.command==='page_categories'&&call.limit===32&&call.include_counts===true));
+  assert.deepEqual(value.page.entries,entries);assert.equal(drawn.length,1);
+  assert.equal(value.q('[data-category-rows]')['aria-busy'],'false');assert.equal(value.q('[data-category-status]').textContent,'Categories loaded.');
+  const source=readFileSync(new URL('../custom_components/vestahome/frontend/category-settings-panel.js',import.meta.url),'utf8');
+  assert.doesNotMatch(source,/data-category-first|data-category-next|First categories|More categories/);
+});
+
+test('Incomplete, mixed-generation, duplicate or looping category reads preserve existing rows without retrying',async()=>{
+  for(const failure of ['network','generation','duplicate','cursor','empty']){
+    const {value}=fixture(),original=value.page;let reads=0;
+    value.draw=()=>assert.fail('Incomplete lists cannot replace existing rows');
+    value.client.page=async()=>{reads++;if(reads===1)return {generation:'3',entries:[{id:'a'}],next_cursor:'next'};
+      if(failure==='network')throw Error('synthetic private data');
+      return {generation:failure==='generation'?'4':'3',entries:failure==='empty'?[]:[{id:failure==='duplicate'?'a':'b'}],next_cursor:failure==='cursor'||failure==='empty'?'next':null};};
+    await value.open();assert.equal(reads,2);assert.equal(value.page,original);
+    assert.ok(value.q('[data-category-error]').textContent);assert.doesNotMatch(value.q('[data-category-error]').textContent,/synthetic private data/);
+    assert.equal(value.q('[data-category-status]').textContent,'');assert.equal(value.busy,false);
+  }
+});
+
+test('Closing during a later category batch prevents adoption and further reads',async()=>{
+  const {value}=fixture(),wait=deferred();let reads=0;
+  value.draw=()=>assert.fail('Closed panel cannot adopt metadata');
+  value.client.page=()=>{reads++;return reads===1?Promise.resolve({generation:'3',entries:[{id:'a'}],next_cursor:'next'}):wait.promise;};
+  const loading=value.open();for(let step=0;step<10&&reads<2;step++)await Promise.resolve();
+  assert.equal(reads,2);value.close();value.settings.dialog.open=false;
+  wait.resolve({generation:'3',entries:[{id:'b'}],next_cursor:'later'});await loading;
+  assert.equal(reads,2);assert.equal(value.page,null);assert.equal(value.busy,false);
+});
+
+test('Category display is not capped by the separate 5000-identity reorder request budget',async()=>{
+  const {value}=fixture();let next=0;
+  value.client.page=async()=>{const entries=Array.from({length:Math.min(32,5001-next)},()=>({id:String(next++)}));return {generation:'3',entries,next_cursor:next<5001?String(next):null};};
+  await value.open();assert.equal(value.page.entries.length,5001);assert.equal(value.q('[data-category-error]').textContent,'');
+});
+
 test('Category rename saves a normalized name through the same Library client, without changing the board',async()=>{
   const {value}=fixture(),calls=[],before=structuredClone(value.workspace.draft);
   value.client.mutate=async(command,args)=>{calls.push({command,args});return {status:'committed',references:[]};};
@@ -76,14 +124,18 @@ test('Category actions share Library busy/unresolved admission rather than creat
 });
 test('Category rows render unsafe names as text, rename in the same row and protect Saved controls',()=>{
   const previous=Object.getOwnPropertyDescriptor(globalThis,'document');
-  const node=()=>({dataset:{},children:[],append(...children){this.children.push(...children);},setAttribute(name,value){this[name]=value;}});
+  const node=()=>({dataset:{},children:[],classList:{add(){}},append(...children){this.children.push(...children);},setAttribute(name,value){this[name]=value;}});
   globalThis.document={createElement:node};
   try{
     const {value}=fixture();value.draw=CategorySettingsPanel.prototype.draw;value.lock=()=>{};
     value.page={generation:'1',entries:[{id:'a',name:'<img src=synthetic>',active_count:'2',deleted_count:'1'},{id:'saved',name:'Saved',active_count:'0',deleted_count:'0'}]};
-    value.draw();let rows=value.q('[data-category-rows]').children;assert.equal(rows.length,2);assert.equal(rows[0].children[0].textContent,'<img src=synthetic>');assert.equal(rows[0].draggable,true);assert.equal(rows[1].draggable,false);
-    for(const button of rows[1].children[2].children)assert.ok(Object.hasOwn(button.dataset,'protected'));
-    value.editing='a';value.draw();rows=value.q('[data-category-rows]').children;assert.equal(rows.length,2);assert.equal(rows[0].children[0].value,'<img src=synthetic>');
+    value.draw();let rows=value.q('[data-category-rows]').children;assert.equal(rows.length,2);assert.equal(rows[0].children[1].textContent,'<img src=synthetic>');assert.equal(rows[0].children[2].textContent,'2');assert.equal(rows[0].draggable,true);assert.equal(rows[1].draggable,false);
+    const [edit,remove]=rows[0].children[3].children;
+    assert.match(edit.innerHTML,/viewBox="0 0 24 24" aria-hidden="true"/);assert.match(remove.innerHTML,/viewBox="0 0 24 24" aria-hidden="true"/);
+    assert.equal(edit['aria-label'],UI_LABELS.LibraryCategoryEdit+' — <img src=synthetic>');assert.equal(remove.title,UI_LABELS.DeleteTitleCase+' — <img src=synthetic>');
+    assert.doesNotMatch(edit.innerHTML+remove.innerHTML,/<img/);
+    for(const button of rows[1].children[3].children)assert.ok(Object.hasOwn(button.dataset,'protected'));
+    value.editing='a';value.draw();rows=value.q('[data-category-rows]').children;assert.equal(rows.length,2);assert.equal(rows[0].children[1].value,'<img src=synthetic>');
   }finally{if(previous)Object.defineProperty(globalThis,'document',previous);else delete globalThis.document;}
 });
 test('Diagnostics admits only fixed status labels and never reads private payloads or echoes arbitrary errors',()=>{
@@ -111,7 +163,9 @@ test('Read-only detail rows use text nodes and About has pinned safe links plus 
 test('Every new Settings label is generated, tabs follow WPF applicable order, and no fake release/log actions are added',()=>{
   for(const file of ['category-settings-panel.js','settings-information.js']){const source=readFileSync(new URL('../custom_components/vestahome/frontend/'+file,import.meta.url),'utf8');for(const [,name]of source.matchAll(/UI_LABELS\.([A-Za-z0-9_]+)/g))assert.equal(typeof UI_LABELS[name],'string',name);}
   const source=readFileSync(new URL('../custom_components/vestahome/frontend/settings-panel.js',import.meta.url),'utf8');
-  assert.deepEqual([...source.matchAll(/data-page="([a-z]+)" aria-controls/g)].map(match=>match[1]),['boards','categories','general','diagnostics','about','scheduling']);
+  assert.deepEqual([...source.matchAll(/data-page="([a-z]+)" aria-controls/g)].map(match=>match[1]),['boards','categories','scheduling','general','diagnostics','vestahome','about']);
+  assert.equal((source.match(/class="settings-navigation-divider" role="presentation"/g)||[]).length,2);
+  assert.match(source,/Client pairing and synchronization are not available yet/);
   for(const page of ['categories','diagnostics','about'])assert.ok(source.includes(`id="settings-${page}" role="tabpanel" aria-labelledby="settings-tab-${page}"`));
   const info=readFileSync(new URL('../custom_components/vestahome/frontend/settings-information.js',import.meta.url),'utf8');assert.match(info,/noopener noreferrer/);assert.doesNotMatch(info,/privacy\.html|clear.*log|download|fetch\(/i);
 });

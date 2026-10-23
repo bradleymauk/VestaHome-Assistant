@@ -10,6 +10,13 @@ do not expose an active Templates or mixed-template Deleted interface. Source/da
 editors and AI remain deferred; no live installation or full desktop parity is implied.
 
 This is a development foundation, **not a HACS release or ready for live use**.
+
+Settings Boards now includes native names/Areas/automatic reads, appearance and
+startup default in one recoverable Save, plus native Add/connection/Delete and
+read-only Test actions. Cards update silently without HA notifications.
+[Boards management](docs/BOARD_SETTINGS.md) documents the journal, explicit
+recovery and credential boundaries. Offline/local UI evidence is not installed
+HA or physical-device acceptance.
 For a private board-free interface review, see
 [private preview installation and removal](docs/PRIVATE_PREVIEW.md). The clearly
 labeled local review uses the product workspace/Library components and production
@@ -77,6 +84,49 @@ source paths. TODO.md owns SPEC-006 completion and the separate installed
 HA/browser, hardware and release gates; shared tests do not establish those gates.
 
 ## Offline development
+
+BACK-055 confirmed discovery now has a credential-free product-presence HTTP view
+and independent strict decoder. It exposes only constant product/version metadata,
+not pairing or sync. The parent owns the contract. Shared cases can be checked with
+the pinned runtime and `tools/check_gateway_discovery.py --vectors <explicit-file>
+--sha256 <exact-lowercase-SHA256>`. No uncommitted contract import is required.
+Actual installed HTTPS/discovery acceptance and the isolated HA view tests remain
+separate from the socket-free foundation gate.
+
+BACK-055's unregistered gateway authorization foundation is described in
+[architecture](docs/ARCHITECTURE.md#unregistered-gateway-authorization-foundation-back-055).
+It now has private durable approval storage and restart-safe, explicit activation,
+but adds no pairing endpoint or synchronization. Its foundation tests run in the
+offline gate below; the authored real-HA identity tests require
+the separate isolated Linux lane, not an owner's installation or credentials.
+
+An unregistered typed Pair/Resume/Unpair binding consumer also has an explicit
+candidate-vector checker. It takes `--vectors` and `--sha256` arguments via
+`python -B -W error tools/check_gateway_pairing_candidate.py`, with no default
+neighboring checkout. Candidate bytes may be uncommitted; they are not admitted
+through the immutable contract importer or installed as a protocol. This check
+and the .NET counterpart prove typed binding transitions only, not full permission
+or live pairing acceptance. The parent pairing candidate owns the remaining gates.
+
+The separate pure candidate inner-JSON decoder and exact reviewed scope/board
+comparison use `tools/check_gateway_pairing_wire.py --vectors <explicit-file>
+--sha256 <exact-lowercase-SHA256>` with the same pinned Python runtime. This
+hash-bound, socket-free check does not import uncommitted contracts. A decoded
+review is not host approval; no endpoint, UI or synchronization is exposed.
+
+Candidate read-only receipt/query decoding has a separate explicit-path/hash
+checker: `tools/check_gateway_reconciliation.py --vectors <explicit-file>
+--sha256 <exact-lowercase-SHA256>`. It compares original reviewed metadata under
+the pinned coordinator/history and fresh lookup. It does not implement an atomic
+receipt ledger or establish current grants; see the parent reconciliation candidate.
+The separate unregistered version-two private ledger now stores approval changes
+and receipts atomically, with permanent retired markers and original-principal
+lookup. It has no production identity source, v1 migration, endpoints or active
+grants; see [its boundary](docs/ARCHITECTURE.md#offline-private-approvalreceipt-ledger-back-055).
+An unregistered persistent coordinator/history owner adds explicit first use and
+independently expected restore-checkpoint comparison. It has no installed identity
+adapter or independent checkpoint persistence provider; mutable ledger/checkpoint
+composition remains gated. See [identity ownership](docs/ARCHITECTURE.md#offline-persistent-coordinatorhistory-owner-back-055).
 
 The internal [content backup/restore boundary](docs/CONTENT_BACKUP.md) covers
 Library, Templates, History and Schedules coherently. Restore stages a new offline

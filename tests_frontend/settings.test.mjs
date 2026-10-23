@@ -63,16 +63,25 @@ test('Settings tabs and panels have complete stable accessible relationships',()
     assert.ok(source.includes(`id="settings-${page}" role="tabpanel" aria-labelledby="settings-tab-${page}"`));
   }
   assert.match(source,/Automatic Live board animations respect reduced-motion/);
-  assert.match(source,/Enable polling system option/);
+  assert.match(source,/Enable or disable them in the board editor/);
   assert.match(source,/oninput=\(\)=>\{this.clearFeedback\(\);this.syncEnabled\(\);\}/);
 });
 
 test('Settings uses pinned WPF navigation and appearance names but not incompatible autosave or speed claims',()=>{
   const source=readFileSync(new URL('../custom_components/vestahome/frontend/settings-panel.js',import.meta.url),'utf8');
   assert.equal(UI_LABELS.SettingsApplication,'Application');assert.equal(UI_LABELS.Boards,'Boards');assert.equal(UI_LABELS.SettingsDescription,'Manage your boards and application preferences.');
-  for(const name of ['SettingsApplication','SettingsDescription','Boards','UseFlapAnimationLabel','FlapAnimationSpeedLabel','Save','Cancel','Close'])assert.ok(source.includes('UI_LABELS.'+name));
+  for(const name of ['SettingsApplication','Boards','UseFlapAnimationLabel','FlapAnimationSpeedLabel','Save','Cancel','Close'])assert.ok(source.includes('UI_LABELS.'+name));
+  assert.doesNotMatch(source,/UI_LABELS.SettingsDescription/);
   assert.equal(UI_LABELS.ColorBlack,'Black');assert.equal(UI_LABELS.ColorWhite,'White');
   assert.doesNotMatch(source,/>General</);assert.doesNotMatch(source,/Changes save automatically|Animation speed \(%\)|data-finish/);
+});
+
+test('Changing Settings tabs resets the shared scroller so every heading starts at the same top position',()=>{
+  const value=Object.create(SettingsPanel.prototype),body={scrollTop:180},sections=new Map(),tabs=['boards','about'].map(page=>({dataset:{page},setAttribute(){}}));
+  for(const tab of tabs)sections.set('#settings-'+tab.dataset.page,{});
+  value.dialog={open:false,querySelectorAll:()=>tabs};value.q=selector=>selector==='.settings-body'?body:sections.get(selector);value.pageName='boards';
+  value.page('about');assert.equal(body.scrollTop,0);assert.equal(sections.get('#settings-about').hidden,false);
+  body.scrollTop=80;value.page('about');assert.equal(body.scrollTop,80);
 });
 
 test('Workspace adjacent Settings actions use pinned names without obsolete not-implemented tooltips',()=>{

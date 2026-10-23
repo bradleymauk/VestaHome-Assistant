@@ -1,9 +1,11 @@
 import {validateMessage} from './editor.js';
 import {capturedTime} from './library-client.js';
 import {UI_LABELS} from './shared-labels.js';
+import {BOARD_LABELS} from './board-labels.js';
 import {BoardHover} from './board-hover.js';
 import {trashButton} from './library-icons.js';
 import {dialogChrome} from './dialog-chrome.js';
+import {friendlyDateTime} from './date-display.js';
 
 export function historyCaptureWarning(status){
   return status==='failed'?' History save was not confirmed. Open History to review storage; do not republish solely to repair History.':'';
@@ -101,10 +103,10 @@ export class HistoryPanel {
     this.workspace=workspace;this.metadata=metadata;this.renderer=renderer;this.client=new HistoryClient(workspace.values);this.epoch=0;this.working=false;
     this.button=workspace.shadowRoot.querySelector('[data-history]');this.button.disabled=false;this.button.title=UI_LABELS.History;this.button.setAttribute('aria-label',UI_LABELS.History);this.button.onclick=()=>this.open();
     this.dialog=document.createElement('dialog');this.dialog.className='history-panel';this.dialog.setAttribute('aria-labelledby','history-title');this.dialog.dataset.publishHistory='';
-    this.dialog.innerHTML=`<h2 id="history-title">${UI_LABELS.History}</h2><p>Published and observed boards · newest first · last 30 across all boards. Select to preview; Ctrl toggles and Shift extends the selection.</p><p data-notice role="status" aria-live="polite"></p><div data-entries role="listbox" aria-label="Board History" aria-multiselectable="true"></div><section data-detail hidden><div class="board" data-preview role="img"></div><p>${UI_LABELS.LibraryPreviewLabel}</p></section><footer><span data-count aria-live="polite"></span><button data-refresh>Refresh</button><button data-initialize>Initialize History</button><button data-upgrade hidden>Upgrade History</button><button data-check hidden>Check original deletion</button><button data-delete-selected disabled>${UI_LABELS.DeleteTitleCase}</button><button data-close>Close</button><button data-load class="primary" disabled>${UI_LABELS.UseInPlayground}</button></footer>`;
+    this.dialog.innerHTML=`<h2 id="history-title">${UI_LABELS.History}</h2><p>Published and observed boards · newest first · last 30 across all boards. Select to preview; Ctrl toggles and Shift extends the selection.</p><p data-notice role="status" aria-live="polite"></p><div data-entries role="listbox" aria-label="Board History" aria-multiselectable="true"></div><section data-detail hidden><div class="board" data-preview role="img"></div><p>${UI_LABELS.LibraryPreviewLabel}</p></section><footer><span data-count aria-live="polite"></span><button data-refresh>refresh</button><button data-initialize>Initialize History</button><button data-upgrade hidden>Upgrade History</button><button data-check hidden>Check original deletion</button><button data-delete-selected hidden disabled>${UI_LABELS.DeleteTitleCase}</button><button data-close>Close</button><button data-load class="primary" disabled>${UI_LABELS.UseInPlayground}</button></footer>`;
     workspace.shadowRoot.append(this.dialog);
     this.detail=this.q('[data-detail]');this.previewElement=this.q('[data-preview]');this.q('[data-load]').hidden=true;
-    trashButton(this.q('[data-delete-selected]'),'Delete selected History entries');
+    trashButton(this.q('[data-delete-selected]'),BOARD_LABELS.DeleteManageItems);
     this.hover=new BoardHover(this.dialog,(board,message)=>renderer(board,message.bits.flat(),metadata.display,-1,[],'History preview'),{escapeThrough:()=>Boolean(this.manager?.dialog.open)});
     this.confirm=document.createElement('dialog');this.confirm.setAttribute('aria-labelledby','history-initialize-title');
     this.confirm.innerHTML='<h2 id="history-initialize-title"></h2><p data-confirm-description></p><button data-cancel autofocus>Cancel</button><button data-confirm></button>';
@@ -128,7 +130,9 @@ export class HistoryPanel {
     const count=this.selection?.size??0,pending=Boolean(this.client.pending);
     for(const button of this.dialog.querySelectorAll('footer button'))button.disabled=button.matches('[data-close]')?false:this.working;
     this.q('[data-load]').disabled=this.working||!this.preview||count!==1;
-    this.q('[data-delete-selected]').disabled=this.working||pending||!count||!([2,3].includes(this.scope?.schema_version));
+    const bulkDelete=count>1&&[2,3].includes(this.scope?.schema_version);
+    this.q('[data-delete-selected]').hidden=!bulkDelete;
+    this.q('[data-delete-selected]').disabled=this.working||pending||!bulkDelete;
     this.q('[data-upgrade]').disabled=this.working||pending;this.q('[data-initialize]').disabled=this.working||pending;
     this.q('[data-check]').hidden=!pending;this.q('[data-count]').textContent=count?`${count} selected`:'';
     for(const row of this.q('[data-entries]').children) {
@@ -143,7 +147,7 @@ export class HistoryPanel {
     if(kind==='delete'&&(!identities.length||!([2,3].includes(this.scope?.schema_version))))return;
     const payload=kind==='delete'?historyDeletion(this.scope,identities,operationId()):null;
     this.confirmAction={kind,payload,scope:this.scope,epoch:this.epoch,generation:this.client.generation};this.returnFocus=focus??this.q(kind==='delete'?'[data-delete-selected]':kind==='upgrade'?'[data-upgrade]':'[data-initialize]');
-    const text=kind==='delete'?[`Delete ${identities.length} History ${identities.length===1?'entry':'entries'}?`,'This permanently removes only the selected entries from History. Current, Saved and the Playground draft are unchanged. This cannot be undone.',UI_LABELS.DeleteTitleCase]:kind==='upgrade'?['Upgrade History?','Enable observed-board capture and deletion by explicitly upgrading this store. Existing entries, deletion receipts and its identity are preserved. Current and Saved are unchanged. Older integration versions cannot open the upgraded History.','Upgrade History']:['Initialize History?','Create a new empty History only if no store or registration exists. Existing or damaged data will never be overwritten. This does not restore missing History.','Initialize History'];
+    const text=kind==='delete'?[BOARD_LABELS.DeleteManageItemsConfirmationTitle,'This permanently removes only the selected boards from History. Current, Saved and the Playground draft are unchanged. This cannot be undone.',UI_LABELS.DeleteTitleCase]:kind==='upgrade'?['Upgrade History?','Enable observed-board capture and deletion by explicitly upgrading this store. Existing entries, deletion receipts and its identity are preserved. Current and Saved are unchanged. Older integration versions cannot open the upgraded History.','Upgrade History']:['Initialize History?','Create a new empty History only if no store or registration exists. Existing or damaged data will never be overwritten. This does not restore missing History.','Initialize History'];
     this.confirm.querySelector('h2').textContent=text[0];this.confirm.querySelector('[data-confirm-description]').textContent=text[1];const submit=this.confirm.querySelector('[data-confirm]');submit.textContent=text[2];submit.classList.remove('delete-button');submit.removeAttribute('aria-label');submit.removeAttribute('title');if(kind==='delete')trashButton(submit,text[2],{iconOnly:false});this.confirm.showModal();this.confirm.querySelector('[data-cancel]').focus();
   }
   confirmChoice() {
@@ -168,13 +172,13 @@ export class HistoryPanel {
   }
   adopt(page) {
     this.scope=page;this.selection=new Set();this.anchor=null;this.clear();
-    this.q('[data-notice]').textContent=this.client.pending?'An original deletion needs its outcome checked.':page.entries.length?'Select a History entry to preview.':'No History entries yet.';
+    this.q('[data-notice]').textContent=this.client.pending?'An original deletion needs its outcome checked.':page.entries.length?'Select a History entry to preview.':'';
     this.q('[data-initialize]').hidden=true;this.q('[data-upgrade]').hidden=page.schema_version===3;
     this.q('[data-entries]').replaceChildren(...page.entries.map((entry,index)=>{
       const row=document.createElement('div');row.className='history-row';row.dataset.identity=entry.id;row.setAttribute('role','presentation');
       const choice=document.createElement('button');choice.type='button';choice.className='history-select';choice.dataset.historySelect='';choice.tabIndex=index===0?0:-1;choice.setAttribute('role','option');choice.setAttribute('aria-selected','false');choice.setAttribute('aria-keyshortcuts','Delete Control+A Control+Space Shift+ArrowUp Shift+ArrowDown Shift+Home Shift+End');
       const badge=document.createElement('span');badge.className='history-initial';const initial=[...entry.target_name][0].toUpperCase();this.renderer(badge,[this.workspace.values.has(initial)?initial:'Blank'],this.metadata.display);badge.setAttribute('aria-hidden','true');
-      const label=document.createElement('span'),name=document.createElement('strong'),detail=document.createElement('time');label.className='history-label';name.textContent=(entry.source==='observed'?'Observed on ':'Published to ')+entry.target_name;detail.dateTime=entry.published_utc;detail.title=entry.published_utc;detail.textContent=`${entry.source==='playground'?'Playground':entry.source==='observed'?'Observed physical board':'Published physical board'} · ${new Date(entry.published_utc).toLocaleString()}`;label.append(name,detail);choice.append(badge,label);
+      const label=document.createElement('span'),name=document.createElement('strong'),detail=document.createElement('time');label.className='history-label';name.textContent=(entry.source==='observed'?'Observed on ':'Published to ')+entry.target_name;detail.dateTime=entry.published_utc;detail.title=entry.published_utc;detail.textContent=`${entry.source==='playground'?'Playground':entry.source==='observed'?'Observed physical board':'Published physical board'} · ${friendlyDateTime(entry.published_utc)}`;label.append(name,detail);choice.append(badge,label);
       const actions=document.createElement('div');actions.className='history-actions';actions.setAttribute('role','group');actions.setAttribute('aria-label',`${entry.target_name} actions`);row.append(choice,actions);
       for(const [action,text] of [['delete',UI_LABELS.DeleteTitleCase],['load',UI_LABELS.UseInPlayground]]) {
         const button=document.createElement('button');button.type='button';button.dataset.rowAction=action;button.textContent=text;button.setAttribute('aria-label',`${text}: ${entry.target_name}`);
@@ -184,6 +188,8 @@ export class HistoryPanel {
       choice.onclick=event=>{for(const child of this.q('[data-entries]').children)child.querySelector('[data-history-select]').tabIndex=child===row?0:-1;return this.select(entry,event);};choice.onkeydown=event=>this.key(event,entry,index);
       const scope=this.scope,epoch=this.epoch;this.hover?.bind(choice,async()=>{const record=await this.client.get(scope,entry);return {name:entry.target_name,message:record.message};},()=>this.scope===scope&&this.epoch===epoch&&!this.working&&!this.client.pending&&!this.confirm.open);return row;
     }));
+    const host=this.q('[data-entries]');host.dataset.listState=page.entries.length?'populated':'empty';
+    if(!page.entries.length)host.textContent=BOARD_LABELS.NoHistoryMessages;
   }
   key(event,entry,index) {
     if(event.target!==event.currentTarget||this.working)return;

@@ -1,0 +1,145 @@
+"""Secret-free combined-save intent, independent of HA and filesystem owners."""
+
+from dataclasses import dataclass
+
+from .board_settings import MAX_BOARDS, BoardSettings, BoardSettingsError, identity
+
+
+@dataclass(frozen=True, repr=False)
+class NativeBoardSettings:
+    """Only editable native metadata; never config-entry data/options or credentials."""
+
+    entry_id: str
+    name: str
+    virtual: bool
+    device_id: str | None
+    area_id: str | None
+    polling: bool
+
+    @classmethod
+    def from_document(cls, value):
+        if type(value) is not dict or set(value) != {
+            "entry_id",
+            "name",
+            "virtual",
+            "device_id",
+            "area_id",
+            "polling",
+        }:
+            raise BoardSettingsError("invalid_board_settings")
+        identity(value["entry_id"])
+        if (
+            type(value["name"]) is not str
+            or not value["name"].strip()
+            or len(value["name"]) > 256
+            or any(ord(character) < 32 for character in value["name"])
+            or type(value["virtual"]) is not bool
+            or type(value["polling"]) is not bool
+            or (value["device_id"] is None and value["area_id"] is not None)
+        ):
+            raise BoardSettingsError("invalid_board_settings")
+        for field in ("device_id", "area_id"):
+            if value[field] is not None:
+                identity(value[field])
+        return cls(**value)
+
+    def document(self):
+        return {
+            "entry_id": self.entry_id,
+            "name": self.name,
+            "virtual": self.virtual,
+            "device_id": self.device_id,
+            "area_id": self.area_id,
+            "polling": self.polling,
+        }
+
+    def accepts_intermediate(self, current, proposed):
+        """Recovery may see either endpoint per field, but not an unrelated edit."""
+        return (
+            current.entry_id == self.entry_id == proposed.entry_id
+            and current.virtual == self.virtual == proposed.virtual
+            and current.device_id == self.device_id == proposed.device_id
+            and current.name in (self.name, proposed.name)
+            and current.area_id in (self.area_id, proposed.area_id)
+            and current.polling in (self.polling, proposed.polling)
+        )
+
+
+def native_boards(value):
+    if type(value) is not list or len(value) > MAX_BOARDS:
+        raise BoardSettingsError("invalid_board_settings")
+    result = tuple(NativeBoardSettings.from_document(row) for row in value)
+    keys = [row.entry_id for row in result]
+    if len(keys) != len(set(keys)):
+        raise BoardSettingsError("invalid_board_settings")
+    return tuple(sorted(result, key=lambda row: row.entry_id))
+
+
+@dataclass(frozen=True, repr=False)
+class BoardSaveIntent:
+    """Complete before/after images; no commands, keys, endpoints or board content."""
+
+    before: BoardSettings
+    after: BoardSettings
+    native_before: tuple[NativeBoardSettings, ...]
+    native_after: tuple[NativeBoardSettings, ...]
+    completed: bool = False
+
+    @classmethod
+    def from_document(cls, value):
+        if type(value) is not dict or set(value) != {
+            "before",
+            "after",
+            "native_before",
+            "native_after",
+            "completed",
+        }:
+            raise BoardSettingsError("invalid_board_settings")
+        if type(value["completed"]) is not bool:
+            raise BoardSettingsError("invalid_board_settings")
+        before = BoardSettings.from_document(value["before"])
+        after = BoardSettings.from_document(value["after"])
+        old, new = native_boards(value["native_before"]), native_boards(value["native_after"])
+        if len(old) != len(new) or any(
+            not previous.accepts_intermediate(previous, proposed)
+            or (previous.virtual and previous.polling != proposed.polling)
+            for previous, proposed in zip(old, new, strict=True)
+        ):
+            raise BoardSettingsError("invalid_board_settings")
+        keys = {row.entry_id for row in old}
+        # Reuse the admitted metadata edit contract, including retained removed references.
+        expected = before.edit(
+            {
+                "revision": str(before.revision),
+                "appearances": [
+                    {"entry_id": key, "appearance": finish}
+                    for key, finish in after.profiles
+                    if key in keys
+                ],
+                "preferred_entry_id": after.preferred,
+            },
+            keys,
+        )
+        if expected != after:
+            raise BoardSettingsError("invalid_board_settings")
+        return cls(before, after, old, new, value["completed"])
+
+    def document(self):
+        return {
+            "before": self.before.document(),
+            "after": self.after.document(),
+            "native_before": [row.document() for row in self.native_before],
+            "native_after": [row.document() for row in self.native_after],
+            "completed": self.completed,
+        }
+
+    def accepts(self, state, current):
+        rows = tuple(sorted(current, key=lambda row: row.entry_id))
+        return (
+            state in (self.before, self.after)
+            and len(rows) == len(self.native_before)
+            and all(
+                old.accepts_intermediate(now, new)
+                for old, now, new in zip(self.native_before, rows, self.native_after, strict=True)
+            )
+        )

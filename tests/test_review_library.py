@@ -20,6 +20,35 @@ class ReviewLibraryTests(unittest.TestCase):
     def setUp(self):
         self.review = self.enterContext(ReviewLibrary())
 
+    def test_full_board_editor_uses_real_journal_and_retains_native_metadata_without_publish(self):
+        read = {"type": "vestahome/board_management", "action": "read"}
+        before = self.review.request(read)
+        row = before["boards"][0]
+        native = {
+            key: row[key]
+            for key in ("entry_id", "name", "virtual", "device_id", "area_id", "polling")
+        }
+        edit = {
+            "revision": before["revision"],
+            "baseline": before["baseline"],
+            "preferred_entry_id": row["entry_id"],
+            "appearances": [{"entry_id": row["entry_id"], "appearance": "White"}],
+            "native_before": [native],
+            "native_after": [{**native, "name": "Synthetic Office", "area_id": "demo-office"}],
+        }
+        saved = self.review.request(
+            {"type": "vestahome/board_management", "action": "save", "settings": json.dumps(edit)}
+        )
+        self.assertIsNone(saved["recovery"])
+        self.assertEqual(saved["boards"][0]["name"], "Synthetic Office")
+        self.assertEqual(saved["boards"][0]["area_id"], "demo-office")
+        self.assertEqual(saved["boards"][0]["appearance"], "White")
+        self.assertEqual(self.review.request(read), saved)
+        legacy = self.review.request({"type": "vestahome/board_settings", "action": "read"})
+        self.assertEqual(legacy["boards"][0]["name"], "Synthetic Office")
+        current = self.review.request({"type": "vestahome/current", "entry_id": "demo-living"})
+        self.assertEqual(current["simulated_sends"], 0)
+
     def test_board_settings_use_product_atomic_store_without_publication(self):
         read = {"type": "vestahome/board_settings", "action": "read"}
         before = self.review.request(read)

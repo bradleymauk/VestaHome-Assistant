@@ -30,6 +30,30 @@ test('ordered events, malformed content and terminal closure gate sending',async
   f.callbacks[0]({closed:true});assert.equal(session.canSend,false);session.disconnect();
 });
 
+test('Native reload silently reattaches only the cached stream; no notifications, reads or sends',async()=>{
+  const original=globalThis.setTimeout,clear=globalThis.clearTimeout,timers=[];
+  globalThis.setTimeout=(callback,delay)=>{timers.push({callback,delay});return timers.length;};globalThis.clearTimeout=()=>{};
+  const f=fake(),session=new BoardSession(()=>{});
+  try{
+    await session.connect(f.hass,'board',values);f.callbacks[0]({sequence:1,state:state()});const previous=session.state;
+    f.callbacks[0]({closed:true,code:'board_unavailable'});assert.equal(session.ready,false);assert.equal(timers[0].delay,1000);timers[0].callback();await Promise.resolve();
+    assert.equal(f.callbacks.length,2);assert.equal(session.state,previous);f.callbacks[1]({sequence:1,state:state()});assert.equal(session.ready,true);assert.equal(session.notice,'');assert.deepEqual(f.commands,[]);
+    f.callbacks[1]({closed:true,code:'unauthorized'});assert.equal(timers.length,1);session.disconnect();
+  }finally{session.disconnect();globalThis.setTimeout=original;globalThis.clearTimeout=clear;}
+});
+
+test('Reload reattachment has a finite retry budget and old targets cannot resume',async()=>{
+  const original=globalThis.setTimeout,clear=globalThis.clearTimeout,timers=[];
+  globalThis.setTimeout=(callback,delay)=>{timers.push({callback,delay});return timers.length;};globalThis.clearTimeout=()=>{};
+  const f=fake(),session=new BoardSession(()=>{});
+  try{
+    await session.connect(f.hass,'board',values);f.hass.connection.subscribeMessage=async()=>{throw new Error('unavailable');};f.callbacks[0]({closed:true,code:'board_unavailable'});
+    for(let index=0;index<5;index++){timers[index].callback();await Promise.resolve();await Promise.resolve();}
+    assert.deepEqual(timers.map(timer=>timer.delay),[1000,2000,4000,8000,15000]);assert.equal(session.ready,false);assert.deepEqual(f.commands,[]);
+    const count=timers.length;session.disconnect();timers[0].callback();await Promise.resolve();assert.equal(timers.length,count);
+  }finally{session.disconnect();globalThis.setTimeout=original;globalThis.clearTimeout=clear;}
+});
+
 test('virtual Playground status is explicit and does not claim physical readback',async()=>{
   const f=fake(),session=new BoardSession(()=>{});await session.connect(f.hass,'playground',values);
   f.callbacks[0]({sequence:1,state:{...state(),virtual:true}});

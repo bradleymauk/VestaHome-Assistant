@@ -92,24 +92,51 @@ class SavedDetailsTests(CatalogMutationFixture, unittest.TestCase):
             overwritten = store.page_items(**options)
             self.assertEqual(overwritten.entries[0].captured_utc, "2026-02-03T04:05:06.123456Z")
 
-    def test_flags_are_exact_active_user_only_and_category_queries_reject_details(self):
+    def test_flags_are_exact_and_category_queries_reject_details(self):
         for store, path, dispatch in self.stores():
             before = path.read_bytes()
             for flag in (None, 0, 1, "true", []):
                 with self.assertRaises(LibraryError):
                     store.page_items(include_details=flag, **self.options(store))
             for request in (
-                {
-                    "op": "page_items",
-                    "trashed": True,
-                    "include_details": True,
-                    **self.options(store),
-                },
                 {"op": "page_categories", "include_details": False},
                 *([{"op": "page_items", "include_details": True}] if self.options(store) else []),
             ):
                 with self.assertRaises(LibraryError):
                     dispatch(store, json.dumps(request))
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_deleted_details_preserve_archived_category_without_reading_board_payloads(self):
+        for store, path, dispatch in self.stores():
+            category = self.execute(store, "add_category", "Original category").references[0][0]
+            identity = self.execute(
+                store, "create", "Archived board", category, board("Blue")
+            ).references[0][0]
+            self.execute(store, "delete", identity, 1)
+            self.execute(store, "rename_category", category, 1, "New category name")
+            connect = LibraryDatabase._connect
+
+            def guarded(database, *, readonly, connect=connect):
+                connection = connect(database, readonly=readonly)
+                connection.set_authorizer(
+                    lambda action, table, column, _database, _source: (
+                        sqlite3.SQLITE_DENY
+                        if action == sqlite3.SQLITE_READ and column == "payload"
+                        else sqlite3.SQLITE_OK
+                    )
+                )
+                return connection
+
+            before = path.read_bytes()
+            with patch.object(LibraryDatabase, "_connect", guarded):
+                value = json.loads(
+                    dispatch(
+                        store,
+                        json.dumps({"op": "page_items", "trashed": True, "include_details": True}),
+                    )
+                )
+            self.assertEqual(value["entries"][0]["category_name"], "Original category")
+            self.assertNotIn("message", value["entries"][0])
             self.assertEqual(path.read_bytes(), before)
 
     def test_oversized_or_malformed_details_fail_closed_without_repair(self):

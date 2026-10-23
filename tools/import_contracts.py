@@ -120,6 +120,7 @@ LABEL_NAMES = {
         "OverwriteRecoveryHelp",
         "DeletedHeading",
         "ScheduleEmpty",
+        "NoHistoryMessages",
         "LibraryCategoryEdit",
         "LibraryCategoriesHeading",
         "LibraryCategoryReorder",

@@ -78,7 +78,7 @@ def page(
 ):
     if type(backwards) is not bool or (backwards and categories):
         raise LibraryError("invalid_page")
-    if type(include_details) is not bool or (include_details and (categories or trashed)):
+    if type(include_details) is not bool or (include_details and categories):
         raise LibraryError("invalid_page")
     if type(include_counts) is not bool or (include_counts and not categories):
         raise LibraryError("invalid_page")
@@ -119,10 +119,14 @@ def page(
             parameters.extend((cursor.position, cursor.position, cursor.position, cursor.identity))
         sql += " ORDER BY position,id LIMIT ?"
     else:
+        category_name = (
+            "COALESCE(deleted_category_name,(SELECT name FROM categories WHERE id=items.category_id))"
+            if trashed
+            else "(SELECT name FROM categories WHERE id=items.category_id AND active=1)"
+        )
         details = (
             ", CASE WHEN length(CAST(captured_utc AS BLOB))<=40 THEN captured_utc END,"
-            " (SELECT CASE WHEN length(CAST(name AS BLOB))<=320 THEN name END"
-            " FROM categories WHERE id=items.category_id AND active=1),"
+            f" CASE WHEN length(CAST({category_name} AS BLOB))<=320 THEN {category_name} END,"
             " (SELECT CASE WHEN length(name_key)<=640 THEN name_key END"
             " FROM categories WHERE id=items.category_id AND active=1)"
             if include_details
@@ -160,9 +164,8 @@ def page(
                 raise ValueError()
             if include_details:
                 _timestamp(row[6])
-                if (
-                    normalize_name(row[7]) != row[7]
-                    or comparison_key(row[7]).encode("utf-8") != row[8]
+                if normalize_name(row[7]) != row[7] or (
+                    not trashed and comparison_key(row[7]).encode("utf-8") != row[8]
                 ):
                     raise ValueError()
             entries.append(

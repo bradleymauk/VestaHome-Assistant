@@ -16,7 +16,7 @@ const connection={connected:true,addEventListener:(n,cb)=>{if(!listeners.has(n))
 let sends=0;
 const libraryRequest=reviewLibraryTransport({origin:location.origin,token:'__REVIEW_LIBRARY_TOKEN__'});
 const hass={connection,callWS:async command=>{
-  if(command.type==='vestahome/board_settings')return libraryRequest(command);
+    if(['vestahome/board_settings','vestahome/board_management'].includes(command.type))return libraryRequest(command);
   if(['vestahome/library','vestahome/templates','vestahome/history','vestahome/schedules'].includes(command.type)){const reply=await libraryRequest(command);if(command.type==='vestahome/schedules'){const next=await libraryRequest({type:'vestahome/current',entry_id:'demo-living'});Object.assign(state,next);document.getElementById('count').textContent=`${next.simulated_sends} simulated sends · nothing delivered`;for(const callback of callbacks)callback({sequence:++sequence,state:structuredClone(state)});}return reply;}
   if(command.type==='vestahome/capabilities'){const settings=await libraryRequest({type:'vestahome/board_settings',action:'read'});return {...metadata,preferred_entry_id:settings.preferred_entry_id,boards:settings.boards.map(board=>({entry_id:board.entry_id,name:board.name,virtual:board.virtual,...(board.appearance?{appearance:board.appearance}:{})}))};}
   if(['vestahome/current','vestahome/refresh','vestahome/send'].includes(command.type)){
@@ -25,7 +25,8 @@ const hass={connection,callWS:async command=>{
   throw new Error('Unknown synthetic command');
 }};
 const workspace=document.getElementById('workspace'), card=document.getElementById('card');
-let sequence=1;hass.config={time_zone:'UTC'};
+  let sequence=1;hass.config={time_zone:'UTC'};
+  hass.callApi=(method,path,data)=>libraryRequest({type:'vestahome/review_native_api',method,path,...(data===undefined?{}:{data})});
 workspace.hass=hass;card.setConfig({entry_id:'demo-living'});card.hass=hass;
 if(location.hostname!=='127.0.0.1'||'__REVIEW_LIBRARY_TOKEN__'.startsWith('__'))document.getElementById('backend-status').textContent='Library needs the loopback review server. Static hosting does not provide a backend. No HA request will be made.';
 // Keep Compose inside the disconnected review, never the installed HA workspace.

@@ -1,23 +1,74 @@
 # HA Settings sections and ownership
 
 HA-003 / SPEC-006 uses WPF as the applicable navigation/wording reference:
-Boards, Categories, Application, Diagnostics, About. The retained Scheduling
-notice is separate deferred-review information, not an implemented Quiet Hours
-settings page. Quiet Hours will occupy its WPF position only after that review.
+Boards, Categories, the retained Scheduling notice, Application, Diagnostics,
+divider, orange VestaHome, divider, About last. Scheduling remains deferred-review
+information in WPF's Quiet Hours position, not an implemented Quiet Hours page.
+VestaHome is an informational placeholder for future setup instructions and
+synchronized clients; it exposes no pairing, client list or synchronization.
 AI, Templates and Workbench are not enabled by Settings navigation.
+
+Boards is a complete HA-owned editor, not a link out to native management.
+Name, native HA Area, Black/White appearance, physical automatic reads and the
+startup star share one explicit Save/Cancel and durable recovery journal. Add,
+physical connection settings/Test/Delete have their own explicit native actions.
+No HA notification channel or subscription-alert preference is created; cards
+update silently. See [Boards ownership and recovery](BOARD_SETTINGS.md) for the
+separate native owners, credential boundary and installed acceptance limits.
+
+Right-hand pages except About use the same 44-pixel heading row and 12-pixel gap
+below it, including Categories with its Add action. About starts directly with
+its rendered board, without a duplicate heading or reserved heading space; its
+navigation tab retains the accessible panel name. Headings have no browser-default
+margins. Diagnostics content uses WPF's 50-pixel horizontal content inset; About
+uses its 24-pixel inset. These values are owned centrally by Settings CSS and do
+not alter the fixed outer dialog or reserved feedback/action footer. Changing
+tabs resets the shared body scroller so another page never inherits its offset.
+The redundant Settings-description paragraph is omitted. The footer reserves
+one 44-pixel WPF action row, not the earlier oversized 132-pixel space; long
+feedback and additional action controls scroll within that reserved geometry.
+
+All dialog command footers now inherit one fixed 44-pixel action row, an
+eight-pixel command gap, and fixed-height buttons without wrapping into another
+row. Library retains its two-column feedback/actions placement with a 16-pixel
+feedback gap and scrolls long feedback inside that height. Settings rehosts the
+same section footer nodes in its fixed action area; it does not clone handlers
+or create another Save owner. Manage keeps its feedback/actions outside the
+rounded collection and does not add a second footer margin. Compact per-row
+icons and intentional carousel dimensions are separate from command footers.
+Overflow remains available at constrained widths rather than silently clipping
+or increasing the action-row height. This source/test contract does not replace
+owner visual confirmation or installed browser/theme checks.
+
+About additionally uses WPF's decorative three-row/fifteen-column ABOUT header,
+rendered by the existing board renderer at a centered width up to 320 pixels.
+Its centered description and divider precede the details and links. This is a
+decorative thumbnail, not a 132-bit device message or a physical-board read.
+
+Refresh action labels and their matching icon tooltips/accessible names use
+lowercase `refresh` throughout the HA frontend. Sentence capitalization in
+feedback and instructions is unchanged.
 
 ## Categories
 
 `category-settings-panel.js` presents the existing Library client, naming rules,
 metadata pages, mutation receipts and permanent store. It does not create another
 client, browser category cache, database, schema or backend command. All catalog
-categories are included, not just the Saved projection. Pages contain at most
-32 category summaries with active/deleted board counts; no board payloads load.
+categories are included, not just the Saved projection. The panel automatically
+reads 32-summary metadata batches into one continuous scrollable list, with no
+First/More controls; no board payloads load. Only one coherent generation is
+adopted after all batches finish, so loading cannot shift focused rows or drag
+targets. Loading is announced and marked busy. Failed, stale or interrupted
+reads preserve the previous list; explicit refresh retries without mutations.
+The reorder request budget does not limit the displayed category count.
 
 Add uses a titled, label-free popup matching the WPF heading and action text.
 Rename replaces the name in its existing row; Save/Enter explicitly commits and
 Cancel/Escape discards only that unsaved edit. Category actions save individually,
 as they do in Library; closing Settings does not undo already committed actions.
+Normal row actions use equally sized compact icon buttons: a neutral pencil for
+Edit and the shared red trash control for Delete. Tooltips and accessible names
+include the action and category; editing retains explicit Save/Cancel wording.
 Removal always presents Keep items/Delete items/Cancel first. Its revision and
 generation are captured from that reviewed row. Keep moves active boards to
 Saved; Delete archives them. Existing deleted boards are unchanged. Category

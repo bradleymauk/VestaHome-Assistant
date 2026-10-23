@@ -1,0 +1,45 @@
+"""Unregistered new-format ledger: approval and receipt share one SQLite CAS."""
+
+from .gateway_approval_store import ApprovalStore
+from .gateway_approvals import ApprovalError
+from .gateway_ledger import LedgerState
+
+
+class LedgerStore(ApprovalStore):
+    """Requires a separate explicit first-use directory; never imports approvals v1."""
+
+    state_type = LedgerState
+    application_id = 0x5648474C
+    schema_version = 2
+    filename = "ledger.sqlite3"
+
+    def __init__(self, directory, origin, coordinator, history):
+        super().__init__(directory, origin, coordinator)
+        self._initial = LedgerState(origin, coordinator, history)
+
+    def _read(self, connection):
+        state = super()._read(connection)
+        if state.history != self._initial.history:
+            raise ApprovalError()
+        return state
+
+    def save(self, expected, proposed):
+        """Accept exactly one reviewed mutation or one explicit retirement."""
+        if type(expected) is not LedgerState or type(proposed) is not LedgerState:
+            raise ApprovalError()
+        added = [
+            item
+            for item in proposed.receipts
+            if item.operation_id not in {old.operation_id for old in expected.receipts}
+        ]
+        if len(added) == 1 and added[0].review is not None:
+            item = added[0]
+            valid = expected.commit(item.operation_id, item.user, item.token, item.review)
+        else:
+            changed = [item for item in proposed.receipts if item not in expected.receipts]
+            if len(changed) != 1:
+                raise ApprovalError()
+            valid = expected.retire(changed[0].operation_id)
+        if proposed != valid:
+            raise ApprovalError()
+        return super().save(expected, proposed)

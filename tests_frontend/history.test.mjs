@@ -33,9 +33,20 @@ function panel() {
   const events=[],draft=new Draft({A:'A'}),nodes=new Map();
   const value=Object.assign(Object.create(HistoryPanel.prototype),{epoch:1,working:false,scope:{store_id:store,revision:'1',entries:[entry]},selected:entry,metadata:{display:{}},workspace:{isConnected:true,draft,values,session:{generation:1},stopPreview:()=>events.push('stop'),edit:fn=>{events.push('edit');fn();},input:{focus:()=>events.push('focus')}},client:{get:async()=>({...entry,message})},renderer:()=>events.push('preview')});
   value.dialog={open:true,close(){this.open=false;events.push('close');}};
-  value.q=key=>{if(!nodes.has(key))nodes.set(key,{replaceChildren(){},hidden:false,disabled:false,textContent:'',children:[{setAttribute(){}}]});return nodes.get(key);};value.controls=()=>{};
+  value.q=key=>{if(!nodes.has(key))nodes.set(key,{dataset:{},replaceChildren(){},hidden:false,disabled:false,textContent:'',children:[{setAttribute(){}}]});return nodes.get(key);};value.controls=()=>{};
   return {value,events,draft};
 }
+
+test('An admitted empty History displays its message in the list, retaining pending-outcome feedback separately',()=>{
+  const {value}=panel();value.client.pending=null;
+  value.adopt({...scope,entries:[]});
+  assert.equal(value.q('[data-entries]').dataset.listState,'empty');
+  assert.equal(value.q('[data-entries]').textContent,'no board publishes yet');
+  assert.equal(value.q('[data-notice]').textContent,'');
+  value.client.pending={};value.adopt({...scope,entries:[]});
+  assert.equal(value.q('[data-entries]').dataset.listState,'empty');
+  assert.match(value.q('[data-notice]').textContent,/original deletion needs its outcome checked/);
+});
 test('History selection only previews; explicit use is one undoable draft load, never a publish',async()=>{
   const {value,events,draft}=panel();await value.select(entry);assert.deepEqual(events,['preview']);assert.equal(draft.revision,0);assert.equal(draft.cells[0],'Blank');
   await value.load();assert.deepEqual(events,['preview','stop','edit','close','focus']);assert.equal(draft.cells[0],'A');draft.history();assert.equal(draft.cells[0],'Blank');
@@ -155,6 +166,26 @@ async function historyDocument(action) {
   const previous=globalThis.document;globalThis.document={createElement:tag=>historyNode(tag)};
   try{await action();}finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
 }
+test('History footer delete appears only for supported multiple selection and remains disabled during pending work',()=>{
+  for(const state of [
+    {count:0,schema:3,visible:false,disabled:true},
+    {count:1,schema:3,visible:false,disabled:true},
+    {count:2,schema:2,visible:true,disabled:false},
+    {count:2,schema:3,visible:true,disabled:false},
+    {count:2,schema:3,working:true,visible:true,disabled:true},
+    {count:2,schema:3,pending:true,visible:true,disabled:true},
+    {count:2,schema:1,visible:false,disabled:true},
+    {count:2,visible:false,disabled:true},
+  ]){
+    const {value}=panel();value.dialog.querySelectorAll=()=>[];value.q('[data-entries]').children=[];
+    value.scope={schema_version:state.schema};value.selection=new Set([identity,second].slice(0,state.count));
+    value.working=Boolean(state.working);value.client.pending=state.pending?{}:null;
+    HistoryPanel.prototype.controls.call(value);
+    assert.equal(value.q('[data-delete-selected]').hidden,!state.visible,JSON.stringify(state));
+    assert.equal(value.q('[data-delete-selected]').disabled,state.disabled,JSON.stringify(state));
+  }
+});
+
 test('History rows use metadata-only bit initials and sibling actions, hidden for multiple selection',()=>historyDocument(async()=>{
   const {value,events}=panel();value.q('[data-entries]').replaceChildren=function(...children){this.children=children;};value.client.pending=null;
   value.adopt({...scope,entries:[{...entry,target_name:'<Synthetic>'},entries[1]]});

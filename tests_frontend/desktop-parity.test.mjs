@@ -1,11 +1,119 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {guideKeyColumns} from '../custom_components/vestahome/frontend/playground-guide.js';
+import {readFileSync} from 'node:fs';
+import {guideKeyColumns,GUIDE_HISTORY_TEXT} from '../custom_components/vestahome/frontend/playground-guide.js';
 import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
 import {styles} from '../custom_components/vestahome/frontend/styles.js';
 import {UI_LABELS} from '../custom_components/vestahome/frontend/shared-labels.js';
-import {EDIT_TEXT} from '../custom_components/vestahome/frontend/editor.js';
+import {BOARD_LABELS} from '../custom_components/vestahome/frontend/board-labels.js';
+import {EDIT_TEXT,EDIT_HISTORY_CAPACITY} from '../custom_components/vestahome/frontend/editor.js';
 import {SchedulePanel} from '../custom_components/vestahome/frontend/schedule-panel.js';
+import {permanentBoardDeletePrompt} from '../custom_components/vestahome/frontend/board-labels.js';
+
+test('Permanent-delete and overwrite reviews use pinned titles and singular board wording',()=>{
+  assert.equal(BOARD_LABELS.DeleteManageItemsConfirmationTitle,'Delete permanently?');
+  assert.equal(BOARD_LABELS.OverwriteExistingBoardHeading,'Overwrite existing board');
+  assert.equal(BOARD_LABELS.Overwrite,'overwrite');
+  assert.equal(permanentBoardDeletePrompt(1),'Delete the 1 selected board? It cannot be recovered.');
+  assert.equal(permanentBoardDeletePrompt(2),'Delete the 2 selected boards? They cannot be recovered.');
+  assert.match(styles,/button.delete-button\[data-icon-only="false"\][^}]*white-space:nowrap/);
+  assert.match(styles,/dialog\[data-confirmation\][^}]*border-color:var\(--error-color/);
+});
+
+test('Overwrite review stages the parent Save collision error without losing its draft',()=>{
+  const error={textContent:''},save={open:true,dataset:{},querySelector:()=>error};
+  const nodes=new Map(),overwrite={dataset:{},querySelector:key=>{if(!nodes.has(key))nodes.set(key,{textContent:''});return nodes.get(key);},showModal(){this.open=true;}};
+  const panel={save,overwrite,epoch:0,cancelLibraryHover(){},closeLibraryContext(){},closeInlineCategory(){},closeInlineSaved(){},buttons(){}};
+  LibraryPanel.prototype.show.call(panel,overwrite);
+  assert.equal(error.textContent,BOARD_LABELS.SaveMessageNameExists);assert.equal(save.open,true);assert.equal(overwrite.open,true);
+  assert.equal(save.dataset.validationError,'duplicate-name');
+  assert.match(styles,/dialog\[data-compact-save\]>\[data-error\]\{min-height:42px/);
+  assert.match(styles,/\.durable-library>\[data-error\]\{font-weight:700/);
+});
+
+test('HA alignment and transition illustrations use WPF geometry and a distinct selected dot',()=>{
+  const source=readFileSync(new URL('../custom_components/vestahome/frontend/index.js',import.meta.url),'utf8');
+  for(const glyph of ['M4 4L20 4 20 20 4 20Z M7 7L17 7','M4 4L20 4 20 20 4 20Z M7 12L17 12','M4 4L20 4 20 20 4 20Z M7 17L17 17','M3 4L19 4 M3 9L15 9 M3 14L19 14 M3 19L12 19'])assert.ok(source.includes(glyph));
+  assert.match(source,/transition-selection-dot/);
+  assert.match(styles,/\[aria-pressed="true"\] \.transition-selection-dot\{visibility:visible/);
+  assert.match(styles,/\.transition-graphic\{width:68px;height:42px;place-content:center/);
+});
+
+test('A cancelled collision is validation, not a storage retry, while unresolved work keeps recovery available',()=>{
+  const retry={hidden:false},outcome={hidden:false},error={textContent:BOARD_LABELS.SaveMessageNameExists};
+  const dialog={dataset:{validationError:'duplicate-name'},querySelector:selector=>selector==='[data-retry-library]'?retry:selector==='.outcome'?outcome:error};
+  const panel={client:{unresolved:false}};
+  LibraryPanel.prototype.syncRecoveryControls.call(panel,dialog);
+  assert.equal(retry.hidden,true);assert.equal(outcome.hidden,true);
+  panel.client.unresolved=true;
+  LibraryPanel.prototype.syncRecoveryControls.call(panel,dialog);
+  assert.equal(retry.hidden,false);assert.equal(outcome.hidden,false);
+});
+
+test('Compact actions share 36 px geometry and Library tabs have their own contrasting surface',()=>{
+  assert.match(styles,/\.saved-board-actions button,\.history-actions button,\.settings-category-actions button\{[^}]*height:36px;min-height:36px;max-height:36px/);
+  const layout=readFileSync(new URL('../custom_components/vestahome/frontend/library-layout.js',import.meta.url),'utf8');
+  assert.match(layout,/library-tabs>\[data-view\]\[aria-pressed="true"\][^}]*border-bottom-color:var\(--primary-color/);
+  assert.match(layout,/data-library-layout\]\{[^}]*background:var\(--vh-surface-card\)/);
+});
+
+test('Transition delay uses WPF-equivalent 25 ms steps while step size remains one',()=>{
+  const source=readFileSync(new URL('../custom_components/vestahome/frontend/index.js',import.meta.url),'utf8');
+  const delay=source.match(/<input id="transition-step-delay"[^>]+>/)?.[0];
+  const size=source.match(/<input id="transition-step-size"[^>]+>/)?.[0];
+  assert.ok(delay);assert.ok(size);
+  assert.match(delay,/min="0" max="10000" step="25" value="0"/);
+  assert.match(size,/min="1" step="1" value="1"/);
+  assert.match(source,/if\(input\.disabled\)return;input\.stepUp\(direction\)/);
+});
+
+test('Random color mode reserves swatch geometry without exposing hidden controls or density tick marks',()=>{
+  const source=readFileSync(new URL('../custom_components/vestahome/frontend/library-panel.js',import.meta.url),'utf8');
+  assert.match(styles,/\[hidden\]\s*\{ display:none!important/);
+  assert.doesNotMatch(source,/swatches\.hidden=|\.graphic-swatches\[hidden\]/);
+  assert.match(source,/swatches\.style\.visibility=controls\.random\.checked\?'hidden':'visible'/);
+  assert.match(source,/swatches\.inert=controls\.random\.checked/);
+  assert.doesNotMatch(source,/library-density-ticks|createElement\('datalist'\)/);
+});
+
+test('Reviewed WPF board labels preserve current owner wording, casing and punctuation',()=>{
+  assert.deepEqual(BOARD_LABELS,{
+    ScheduleEmpty:'No boards are scheduled.',
+    DeleteSavedMessages:'Delete saved boards',
+    DeleteSavedMessagesConfirmationTitle:'Delete saved boards?',
+    DeleteManageItems:'Delete selected boards',
+    DeleteManageItemsConfirmationTitle:'Delete permanently?',
+    OverwriteExistingBoardHeading:'Overwrite existing board',
+    Overwrite:'overwrite',
+    SaveMessageNameExists:'A saved board with this name already exists for this board type. Review it before overwriting.',
+    PermanentlyDeleteItem:'Permanently delete board',
+    NoTemplatesAvailable:'no templates are available',
+    NoGraphicsAvailable:'no graphics are available in this category.',
+    NoHistoryMessages:'no board publishes yet',
+    NoSavedMessages:'no saved boards',
+    NoDeletedItems:'no deleted boards',
+  });
+  assert.ok(Object.isFrozen(BOARD_LABELS));
+});
+
+test('Library omits its redundant catalog/storage description without bypassing admission',()=>{
+  const source=readFileSync(new URL('../custom_components/vestahome/frontend/library-panel.js',import.meta.url),'utf8');
+  assert.doesNotMatch(source,/data-library-kind|Bundled graphics and saved boards\. Changes are stored|Checking bundled catalog availability/);
+  assert.match(source,/async admitted\(valid\) \{const status=await this\.client\.status\(\);valid\(\);if\(status\.state!=='ready'\)throw libraryError\(status\.error\);\}/);
+});
+
+test('Board-only bulk delete actions and confirmations use shared board labels while mixed recovery remains generic',()=>{
+  const root='../custom_components/vestahome/frontend/';
+  const library=readFileSync(new URL(root+'library-panel.js',import.meta.url),'utf8');
+  const history=readFileSync(new URL(root+'history-panel.js',import.meta.url),'utf8');
+  const mixed=readFileSync(new URL(root+'template-panel.js',import.meta.url),'utf8');
+  assert.match(library,/purge\.title=BOARD_LABELS.DeleteManageItems/);
+  assert.match(library,/setAttribute\('aria-label',BOARD_LABELS.DeleteManageItemsConfirmationTitle\)/);
+  assert.match(history,/trashButton\(this\.q\('\[data-delete-selected\]'\),BOARD_LABELS.DeleteManageItems\)/);
+  assert.match(history,/kind==='delete'\?\[BOARD_LABELS.DeleteManageItemsConfirmationTitle/);
+  assert.doesNotMatch(library,/Delete selected items|Permanently delete selected items/);
+  assert.match(mixed,/Permanently delete selected items\?/);
+});
 
 test('Shared fields, alignment and clipboard validation retain WPF wording',()=>{
   assert.equal(UI_LABELS.Category,'Category');assert.equal(UI_LABELS.Recurrence,'Recurrence');
@@ -18,12 +126,14 @@ test('Shared fields, alignment and clipboard validation retain WPF wording',()=>
 
 test('Schedule empty state uses its pinned WPF message, not initialization guidance',()=>{
   const nodes=new Map(),value=Object.create(SchedulePanel.prototype);
-  value.q=selector=>{if(!nodes.has(selector))nodes.set(selector,{replaceChildren(){this.textContent='';}});return nodes.get(selector);};
+  value.q=selector=>{if(!nodes.has(selector))nodes.set(selector,{dataset:{},replaceChildren(){this.textContent='';}});return nodes.get(selector);};
   value.adopt({state:'ready',entries:[],quiet:{enabled:false,periods:[]}});
-  assert.equal(value.q('[data-rows]').textContent,UI_LABELS.ScheduleEmpty);
+  assert.equal(value.q('[data-rows]').textContent,BOARD_LABELS.ScheduleEmpty);
+  assert.equal(value.q('[data-rows]').dataset.listState,'empty');
   value.adopt({state:'uninitialized'});
   assert.match(value.q('[data-rows]').textContent,/Existing or damaged stores will not be overwritten/);
-  assert.notEqual(value.q('[data-rows]').textContent,UI_LABELS.ScheduleEmpty);
+  assert.notEqual(value.q('[data-rows]').textContent,BOARD_LABELS.ScheduleEmpty);
+  assert.equal(value.q('[data-rows]').dataset.listState,'not-enabled');
 });
 
 test('Shared WPF strings and Guide/inline-preview geometry have one production owner',()=>{
@@ -35,12 +145,115 @@ test('Shared WPF strings and Guide/inline-preview geometry have one production o
   assert.doesNotMatch(styles,/\.guide-tabs \[aria-selected="true"\]\{border-bottom/);
 });
 
+test('Settings headings share one reserved row and Diagnostics/About retain WPF content insets',()=>{
+  const source=readFileSync(new URL('../custom_components/vestahome/frontend/settings-panel.js',import.meta.url),'utf8');
+  for(const page of ['boards','categories','general','diagnostics','vestahome','scheduling']){
+    const section=source.match(new RegExp('<section id="settings-'+page+'"[^>]*>([\\s\\S]*?)</section>'));
+    assert.ok(section,page);assert.match(section[1],/^<div class="settings-section-heading"><h3>/);
+  }
+  assert.match(styles,/\.settings-section-heading\{[^}]*align-items:center;[^}]*min-height:44px;flex:none;margin:0 0 12px/);
+  assert.match(styles,/\.settings-section-heading h3\{margin:0\}/);
+  assert.match(styles,/--settings-diagnostics-inset:50px;--settings-about-inset:24px/);
+  assert.match(source,/class="settings-diagnostics-content"/);assert.match(source,/class="settings-about-content"/);
+  assert.match(styles,/\.settings-diagnostics-content\{margin-inline:var\(--settings-diagnostics-inset\)/);
+  assert.match(styles,/\.settings-about-content\{margin-inline:var\(--settings-about-inset\)/);
+});
+
+test('About starts with its board instead of a duplicate heading, retaining its navigation name',()=>{
+  const source=readFileSync(new URL('../custom_components/vestahome/frontend/settings-panel.js',import.meta.url),'utf8');
+  const section=source.match(/<section id="settings-about" role="tabpanel" aria-labelledby="settings-tab-about"[^>]*>([\s\S]*?)<\/section>/);
+  assert.ok(section);assert.match(section[1],/^<div class="settings-about-content">/);
+  assert.doesNotMatch(section[1],/settings-section-heading|<h3>/);
+  assert.match(section[1],/data-about-board role="img" aria-label="ABOUT"/);
+  assert.match(source,/id="settings-tab-about"[^>]*>\$\{UI_LABELS.About\}<\/button>/);
+});
+
+test('Refresh action text, icon tooltip and accessible name are lowercase across HA',()=>{
+  assert.equal(UI_LABELS.DiagnosticsRefresh,'refresh');
+  const controls={'board-settings-panel.js':['data-board-refresh'],'category-settings-panel.js':['data-category-refresh'],'settings-panel.js':['data-diagnostics-refresh'],'index.js':['data-refresh'],'history-panel.js':['data-refresh'],'schedule-panel.js':['data-refresh'],'library-panel.js':['data-refresh-library']};
+  for(const [file,attributes] of Object.entries(controls)){
+    const source=readFileSync(new URL('../custom_components/vestahome/frontend/'+file,import.meta.url),'utf8');
+    for(const attribute of attributes){
+      const buttons=[...source.matchAll(new RegExp('<button[^>]*'+attribute+'[^>]*>([\\s\\S]*?)</button>','g'))];
+      assert.ok(buttons.length,file+' '+attribute);
+      for(const [markup,label] of buttons){
+        if(label.includes('<svg'))assert.match(markup,/title="refresh" aria-label="refresh"/);
+        else assert.ok(label==='refresh'||label==='${UI_LABELS.DiagnosticsRefresh}',file+' '+label);
+      }
+    }
+  }
+});
+
+test('Managed Schedule and History use the same centered card treatment and reserved feedback footer',()=>{
+  const source=readFileSync(new URL('../custom_components/vestahome/frontend/manage-panel.js',import.meta.url),'utf8');
+  assert.match(source,/footer\.prepend\(feedback\)/);
+  assert.match(source,/installManageCollection\(panel\.dialog,footer\)/);
+  assert.match(styles,/\.manage-panel \.manage-collection\{[^}]*border:1px solid var\(--divider-color\);border-radius:12px;padding:20px/);
+  assert.match(styles,/\.manage-panel \[data-managed-panel\]>footer\{margin:0/);
+  assert.doesNotMatch(styles,/\.manage-panel \[data-managed-panel\]\{border:1px solid/);
+  assert.equal(BOARD_LABELS.NoHistoryMessages,'no board publishes yet');
+  assert.match(styles,/\.manage-panel :is\(\[data-rows\],\[data-entries\]\)\{border:1px solid/);
+  assert.match(styles,/\.manage-panel \[data-list-state="empty"\],\.manage-panel \[data-list-state="not-enabled"\]\{display:flex;align-items:center;justify-content:center;text-align:center;color:var\(--secondary-text-color\)/);
+  assert.match(styles,/\.manage-panel footer :is\(\[data-status\],\[data-notice\]\)\{flex:1 1 180px;min-width:0;max-height:44px/);
+});
+
+test('Settings omits the redundant description and reserves one WPF-height footer action row',()=>{
+  const source=readFileSync(new URL('../custom_components/vestahome/frontend/settings-panel.js',import.meta.url),'utf8');
+  assert.doesNotMatch(source,/UI_LABELS.SettingsDescription/);
+  assert.match(styles,/--settings-footer-height:44px/);
+  assert.match(styles,/\.settings-panel\[open\]\{display:grid;grid-template-rows:auto minmax\(0,1fr\) var\(--settings-footer-height\)/);
+  assert.match(styles,/\.settings-footer\{height:var\(--settings-footer-height\)/);
+});
+
+test('All HA dialog action rows share fixed geometry and avoid footer wrapping overrides',()=>{
+  assert.match(styles,/--vh-action-height:44px;--vh-action-gap:8px;--vh-action-feedback-gap:16px;--vh-action-section-gap:16px/);
+  assert.match(styles,/dialog footer\{[^}]*height:var\(--vh-action-height\);min-height:var\(--vh-action-height\);max-height:var\(--vh-action-height\);[^}]*flex-wrap:nowrap;overflow:auto/);
+  assert.match(styles,/dialog footer button\{[^}]*height:var\(--vh-action-height\);min-height:var\(--vh-action-height\);max-height:var\(--vh-action-height\);flex-shrink:0/);
+  const library=readFileSync(new URL('../custom_components/vestahome/frontend/library-layout.js',import.meta.url),'utf8');
+  assert.match(library,/data-library-footer-info\]\{[^}]*max-height:var\(--vh-action-height\)/);
+  assert.match(library,/data-library-footer-actions\]\{[^}]*flex-wrap:nowrap/);
+  assert.match(styles,/settings-footer-actions\{[^}]*flex-wrap:nowrap/);
+  assert.doesNotMatch(styles,/\.schedule-editor footer[^}]*flex-wrap:wrap|\.history-panel footer[^}]*flex-wrap:wrap/);
+});
+
+test('HA surfaces use theme-derived contrast tiers without recoloring physical boards or semantic actions',()=>{
+  for(const tier of ['window','card','inset','action','selected'])assert.ok(styles.includes('--vh-surface-'+tier+':'));
+  assert.match(styles,/--vh-surface-inset:color-mix\(in srgb,var\(--card-background-color/);
+  assert.match(styles,/\.panel,\.card-shell,\.settings-layout nav,\.settings-body,[^}]*background:var\(--vh-surface-card\)/);
+  assert.match(styles,/\.transition-controls \[data-play\]\[data-preview-active="true"\]\{background:var\(--error-color/);
+  assert.doesNotMatch(styles,/\.board\s*\{[^}]*background:var\(--vh-surface/);
+});
+
 test('Guide bit content uses an inner flex wrapper without breaking shared table-row borders',()=>{
   assert.match(styles,/\.guide-bits\s*\{\s*vertical-align:middle;/);
   assert.match(styles,/\.guide-bit-values\{display:flex;/);
-  assert.match(styles,/\.guide-keymap tr\{height:45px;/);
+  assert.match(styles,/\.guide-keymap tr\{height:40px;/);
+  assert.match(styles,/\.guide-bit-values\{[^}]*justify-content:center;/);
+  assert.match(styles,/\.guide-keymap td,\.guide-keymap th\{padding:4px 6px;/);
+  assert.match(styles,/\.playground-guide \.guide-keymap \.cell\{width:20px;height:28px;font-size:13px;/);
+  assert.match(styles,/\.guide-body\{[^}]*overflow:auto/);
+  assert.match(styles,/\.guide-keymap th:first-child\{text-align:center;/);
   assert.match(styles,/\.playground-guide table\{align-self:start;/);
   assert.doesNotMatch(styles,/\.guide-bits\s*\{[^}]*display:flex/);
+});
+
+test('Guide History describes actual editor history rather than listing context-disabled transition controls',()=>{
+  const source=readFileSync(new URL('../custom_components/vestahome/frontend/playground-guide.js',import.meta.url),'utf8');
+  assert.ok(GUIDE_HISTORY_TEXT.includes(`Up to ${EDIT_HISTORY_CAPACITY} undo and ${EDIT_HISTORY_CAPACITY} redo`));
+  assert.match(GUIDE_HISTORY_TEXT,/separate from published-board History in Manage/);
+  assert.match(GUIDE_HISTORY_TEXT,/Undo and redo do not publish/);
+  assert.doesNotMatch(source,/Currently unavailable controls|button:disabled,input:disabled,select:disabled/);
+  assert.match(source,/Choose a non-Classic transition to set its timing/);
+});
+
+test('Transition preview reserves button bounds and uses a red stop state with decorative icons',()=>{
+  const source=readFileSync(new URL('../custom_components/vestahome/frontend/index.js',import.meta.url),'utf8');
+  assert.match(styles,/\[data-play\]\{width:100%;height:44px;/);
+  assert.match(styles,/\[data-play\]\[data-preview-active="true"\]\{background:var\(--error-color,#db4437\);color:#fff;/);
+  assert.match(source,/aria-hidden="true"><path data-preview-play/);
+  assert.match(source,/data-preview-stop/);
+  assert.match(source,/dataset\.previewActive=String\(active\)/);
+  assert.match(source,/\[data-preview-label\]'\)\.textContent=active\?UI_LABELS.StopTransitionPreview:UI_LABELS.PreviewTransition/);
 });
 
 test('Guide uses WPF summary and canonical punctuation columns, not aliases or unsupported Heart',()=>{

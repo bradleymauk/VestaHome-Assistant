@@ -5,6 +5,9 @@ import json
 import selectors
 import time
 
+from custom_components.vestahome.board_management import BoardManagement
+from custom_components.vestahome.board_save_journal import BoardSaveJournal
+from custom_components.vestahome.board_save_transaction import CombinedBoardSave
 from custom_components.vestahome.board_settings_host import BoardSettingsHost, settings_snapshot
 from custom_components.vestahome.board_settings_store import BoardSettingsStore
 from custom_components.vestahome.domain.board_settings import parse_request
@@ -69,6 +72,19 @@ class ReviewRuntime:
             BoardSettingsStore(settings_directory), self.execute
         )
         self.loop.run_until_complete(self.board_settings.read())
+        from tools.review_boards import ReviewBoards
+
+        self.native_boards = ReviewBoards()
+        self.board_settings.management = BoardManagement(
+            self.board_settings,
+            CombinedBoardSave(
+                self.board_settings.store,
+                BoardSaveJournal(str(settings_directory) + "-transactions"),
+                self.execute,
+                self.native_boards,
+            ),
+            self.native_boards,
+        )
 
     async def execute(self, call):
         future = self.worker.submit(call)
@@ -113,6 +129,14 @@ class ReviewRuntime:
         # The clock/wake seam is synthetic; all scheduling decisions are product code.
         await self.scheduler.tick()
         kind = command.get("type")
+        if kind == "vestahome/board_management":
+            request = None if command["action"] == "read" else parse_request(command["settings"])
+            management = self.board_settings.management
+            return await self.board_settings.run_management(
+                lambda: management.dispatch(command["action"], request, lambda: None)
+            )
+        if kind == "vestahome/review_native_api":
+            return self.native_boards.api(command["method"], command["path"], command.get("data"))
         if kind == "vestahome/board_settings":
             if command["action"] == "read":
                 state = await self.board_settings.read()
@@ -125,7 +149,7 @@ class ReviewRuntime:
                 [
                     {
                         "entry_id": "demo-living",
-                        "name": "Synthetic Playground",
+                        "name": self.board_settings.management.native.capture()[0].name,
                         "virtual": True,
                         "available": True,
                     }

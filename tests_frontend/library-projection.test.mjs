@@ -37,6 +37,27 @@ test('Changing Library tabs removes an invisible category filter before the read
   await value.switchLibraryView('saved');assert.equal(read,1);await value.switchLibraryView('saved');assert.equal(read,1);
 });
 
+test('Changing Library tabs clears previous operation status before reading the next view',async()=>{
+  for(const source of ['graphics','saved','deleted'])for(const destination of ['graphics','saved','deleted']){
+    if(source===destination)continue;
+    const {value,library}=fixture();value.view=source;const status=library.querySelector('[data-status]');status.textContent='Move/order saved. Nothing was published.';
+    value.run=async(_root,operation)=>operation(()=>{});let release;const gate=new Promise(resolve=>release=resolve);
+    value.items=async()=>{assert.equal(status.textContent,'');await gate;};
+    const switching=value.switchLibraryView(destination);assert.equal(status.textContent,'');assert.equal(value.view,destination);
+    release();await switching;assert.equal(status.textContent,'');
+  }
+});
+
+test('Blocked, invalid or same-tab navigation preserves pending operation feedback',async()=>{
+  for(const mode of ['working','unresolved','same','invalid']){
+    const {value,library}=fixture();value.view='graphics';value.working=mode==='working';value.client.unresolved=mode==='unresolved';
+    const status=library.querySelector('[data-status]');status.textContent='Check original outcome before continuing.';
+    value.run=()=>assert.fail('Blocked navigation must not dispatch or clear feedback');
+    await value.switchLibraryView(mode==='same'?'graphics':mode==='invalid'?'unknown':'saved');
+    assert.equal(status.textContent,'Check original outcome before continuing.');assert.equal(value.view,'graphics');
+  }
+});
+
 test('Navigation retains previous pixels but invalidates targets while loading; failure removes stale rows',async()=>{
   for(const mode of ['success','failed']){
     const {value,library}=fixture();let release;const gate=new Promise(resolve=>release=resolve),items=library.querySelector('[data-items]'),old={id:'previous-row'},layout=[];

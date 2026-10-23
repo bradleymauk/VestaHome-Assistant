@@ -1,0 +1,20 @@
+// Authored HA-specific board-management copy; generated WPF labels remain unchanged.
+export const BOARD_TEXT=Object.freeze({
+  add:'add board',name:'Name',area:'Location · Home Assistant Area',noArea:'No Area',
+  noDevice:'Area assignment is unavailable until this board has a Home Assistant device.',
+  polling:'Enable automatic reads (30 minutes)',silent:'Dashboard cards update silently. No HA notifications are sent.',
+  test:'Test connection',connection:'Connection settings',remove:'Delete board',
+  removeTitle:'Delete this board configuration?',removeHelp:'This removes the Home Assistant integration entry and its entities, not the physical board or Saved/History content. Appearance/default references are retained.',
+  confirm:'Continue',cancel:'cancel',saveFirst:'Save or cancel board edits before adding, deleting or changing a connection.',
+  recovery:'A previous Save needs review. Refresh is read-only and does not retry it.',
+  finish:'Finish recorded Save',keep:'Keep current settings',
+  finishHelp:'Finish the recorded changes shown below? This may reload boards whose polling option changed. Nothing will be published.',
+  keepHelp:'Keep the currently observed settings and acknowledge the recorded Save? Partial changes are not rolled back. Nothing will be published.',
+  unknown:'The result was not confirmed. Refresh Boards before another change; do not repeat the action automatically.',
+  setup:'Board setup',physical:'Flagship',playground:'Playground',origin:'Local API address',key:'Local API key',
+  verify:'Verify and save connection',optionalKey:'Leave the key blank to retain the existing key. Stored keys are never displayed.',
+  keyHelp:'Only the explicitly entered key is submitted to Home Assistant’s native configuration flow. It is never stored in this page or the recovery journal.',
+  setupFailed:'Connection setup was not confirmed. Check the address and key, or refresh Boards before retrying an uncertain save.',
+  setupDone:'Connection verified and configuration saved in Home Assistant',
+  testDone:'Connection read succeeded. Nothing was published.',testFailed:'Connection test failed. Last observed content is retained.',
+});

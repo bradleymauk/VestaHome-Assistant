@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
 import {UI_LABELS} from '../custom_components/vestahome/frontend/shared-labels.js';
+import {BOARD_LABELS} from '../custom_components/vestahome/frontend/board-labels.js';
 
 // Metadata/command ownership doubles, not native layout or browser focus proof.
 function node(tag='div') {
@@ -28,11 +29,11 @@ function fixture(original=false) {
 }
 
 test('Deleted rows use shared WPF type/restore labels and sibling permanent-delete then restore controls',()=>withDocument(async()=>{
-  assert.equal(UI_LABELS.RestoreMessage,'restore');assert.equal(UI_LABELS.PermanentlyDeleteItem,'Permanently delete item');
+  assert.equal(UI_LABELS.RestoreMessage,'restore');assert.equal(BOARD_LABELS.PermanentlyDeleteItem,'Permanently delete board');
   for(const original of [false,true]){
-    const {value,row,item}=fixture(original),wrapper=value.deletedBoardRow(item,row),type=row.children[1],actions=wrapper.children[1];
-    assert.equal(wrapper.dataset.deletedRow,item.id);assert.equal(type.textContent,'Type '+(original?'Graphics':'Saved'));assert.equal(row.attributes['aria-describedby'],type.id);assert.equal(row.children[0].textContent,item.name);assert.equal(row.children[0].innerHTML,undefined);
-    assert.deepEqual(actions.children.map(control=>control.dataset.deletedAction),['purge','restore']);assert.equal(actions.children[1].textContent,'restore');assert.equal(actions.children[0].attributes['aria-label'],'Permanently delete item — '+item.name);assert.ok(row.children.every(child=>child.tag!=='button'));
+    const {value,row,item}=fixture(original);item.category_name=original?'Holidays':'Custom category';const wrapper=value.deletedBoardRow(item,row),type=row.children[1],actions=wrapper.children[1];
+    assert.equal(wrapper.dataset.deletedRow,item.id);assert.equal(type.textContent,item.category_name);assert.equal(row.attributes['aria-describedby'],type.id);assert.equal(row.children[0].textContent,item.name);assert.equal(row.children[0].innerHTML,undefined);
+    assert.deepEqual(actions.children.map(control=>control.dataset.deletedAction),['purge','restore']);assert.equal(actions.children[1].textContent,'restore');assert.equal(actions.children[0].attributes['aria-label'],'Permanently delete board — '+item.name);assert.ok(row.children.every(child=>child.tag!=='button'));
     const calls=[];value.activateDeletedRow=(source,command)=>calls.push([source,command]);let stopped=0;for(const control of actions.children){control.onclick({stopPropagation(){stopped++;}});control.ondblclick({stopPropagation(){stopped++;}});}assert.deepEqual(calls,[[row,'purge'],[row,'restore']]);assert.equal(stopped,4);
   }
 }));

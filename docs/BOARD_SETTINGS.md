@@ -1,7 +1,8 @@
 # HA-owned board settings
 
-HA-003 / SPEC-006 adds per-configured-board Black/White appearance and one startup
-default with explicit Save/Cancel. This is local HA configuration authority, not
+HA-003 / SPEC-006 provides a combined board editor with explicit Save/Cancel,
+native names/Areas/automatic reads, Black/White appearance and one startup
+default. This is local HA configuration authority, not
 cross-application synchronization. Parent SETTINGS_SYNC_INVENTORY.md owns intended
 shared/local scope; TODO.md owns status and remaining gates.
 
@@ -12,6 +13,73 @@ validation. Config-entry references are HA-local identities, not discovered
 hardware serials or the future portable sync identity. Virtual Playground
 preferences remain local. Connected-board identity mapping and preferred-board
 schema/vectors are required before BACK-054 can deliver these settings to WPF.
+
+## Combined editor Save and recovery
+
+The owner selected one combined Save with a durable recovery journal on
+2026-10-22, rather than separate saves for native names/polling, native Areas and
+appearance/default metadata. The full editor uses the registered admin-only
+`vestahome/board_management` command. Its version-2 snapshot includes bounded
+native metadata, available native Areas, a current-state review token and any
+pending recovery. The existing appearance/default-only command remains compatible
+but shares the same admission gate and recovery journal; it cannot bypass a
+pending combined Save.
+
+`domain/board_save.py` defines strict bounded before/after images, containing
+only config-entry references, names, virtual flags, device/Area references,
+polling booleans and the existing appearance document. Unknown fields,
+credentials, endpoint addresses, config-entry data/options and board content
+are not admitted. Identity/device replacement and unrelated intermediate edits
+are conflicts, not permission to overwrite another owner's changes.
+
+`board_save_journal.py` owns a separate private `journal.json` format in an
+explicitly supplied transaction directory. HA setup supplies
+`vestahome-board-transactions`, separate from `vestahome-board-settings`.
+Back up both directories with the native HA configuration and registries;
+Library/content bundles do not include them. First browsing creates nothing.
+Prepare precedes every native effect. Replacement is bounded to 1 MiB, uses
+an exclusively owned temporary file, flushes before replacement, and flushes
+the directory on POSIX. Existing damaged, future, duplicate-member, missing or
+reparse-backed documents fail closed; there is no implicit migration or reset
+of the existing v1 appearance document.
+
+`board_save_transaction.py` retains one operation across caller cancellation,
+closes admission before shutdown drain, and supplies no waiting queue. Partial
+native writes, uncertain metadata replacement and lost confirmation retain the
+intent. Inspect is read-only. Only explicitly confirmed recovery can finish an
+intent; startup never replays it. Every phase checks current authority and the
+recorded old/new field fence. A new Save cannot bypass an incomplete receipt or
+an unrelated native edit. The injected native adapter must perform the same
+fence immediately before each synchronous native mutation and must never publish.
+
+Native HA registry/config-entry updates schedule their own persistence; their
+in-memory readback is not a filesystem durability fence. Consequently the
+coordinator retains a **completed receipt** too. A restart can detect and
+explicitly recover native values whose delayed writes were lost. A subsequent
+Save replaces that receipt only after checking all owners still match its
+completed generation. This is recoverable coordination across independent
+owners, not a claim that HA's stores form one physical ACID transaction. The
+native adapter applies names/polling through config entries and Areas through
+the device registry. It fences native entry identity/modification generation and
+rechecks permissions and old/new metadata before each effect. Polling changes
+reload loaded entries, as HA's native option does.
+
+Recovery is an explicit Cancel-first review: **Finish recorded Save** is enabled
+only while all owners admit the recorded endpoints and Areas exist. **Keep current
+settings** acknowledges the recorded intent without changing native settings or
+rolling partial changes back. Both require the exact displayed current-state/
+receipt token. Concurrent changes require another refresh/review. A completed
+receipt mismatch after an external native edit/add/remove also requires this
+acknowledgement; nothing silently overwrites those changes. Malformed journals
+stay unavailable, not an invitation to clear or repair files. Add/remove and
+connection setup retain their own explicit confirmations rather than being
+silently included in settings Save.
+
+Reviewed HA 2026.10.1 native ownership sources on 2026-10-22:
+[config entries](https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/config_entries.py),
+[device registry](https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/helpers/device_registry.py),
+and [native configuration commands](https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/components/config/config_entries.py).
+These sources establish adapter design inputs, not installed-runtime acceptance.
 
 `board_settings_store.py` owns one private `vestahome-board-settings/settings.json`
 document beneath HA's configured directory, separate from the Library directory,
@@ -57,9 +125,49 @@ rejected after HA framing. Lease, current user/admin, owner, shutdown and comple
 configured-board membership are checked at dispatch. Replies recheck authority,
 and disconnected clients receive no attempted private result. Errors are fixed,
 redacted codes/text. No endpoint, key, network scan, provider, publish, schedule,
-configuration reload or native polling option is changed by this command.
+configuration reload or native polling option is changed by a legacy
+appearance/default-only Save. It uses the combined journal with unchanged native
+before/after images. The full command admits only `read`, `save`, `finish` and
+`keep_current` under the same retained host/lease and strict-JSON rules.
 
 ## Presentation
+
+The card list presents Playground and physical boards with
+the same identity/appearance-preview/divider layout. Edit opens the existing
+name, native Area and appearance draft inline, plus physical automatic reads;
+cancelling it restores that board's admitted values.
+The startup-default star changes only the draft; explicit Save still commits
+the complete generation through the combined journal. Removed default references
+stay explicit. The decorative blank thumbnail is not an observed board read.
+
+The owner selected **native Home Assistant Areas** for Location on 2026-10-22,
+not a VestaHome-only room-label store. Playground registers a native virtual
+device during entry setup so its Area can be assigned. An older/unloaded board
+without a device shows Area editing as unavailable rather than inventing one.
+
+Add and physical Connection settings run the existing native HA configuration
+flow in a separate dialog. Admission, validation, verification, credential
+persistence and reconfigure remain owned by HA and the existing config flow.
+Only an explicitly entered key is submitted; stored keys are never echoed or
+copied into the page/journal. Reconfigure accepts a blank key to retain the
+existing key. Dirty metadata must be saved or cancelled first. Closing clears
+the key field and aborts the active owned flow; late results cannot reopen a
+dismissed dialog. Unknown outcomes never auto-retry.
+
+Physical Delete has a Cancel-first confirmation and uses native admin config-entry
+removal. It removes the integration entry/entities, not hardware or Library/History
+content; appearance/default references remain explicit. Playground Delete is not
+offered. Connection Test invokes the existing debounced read, never publish or
+discovery, and does not take over the observed Current stream.
+
+The owner selected **no HA notifications** on 2026-10-22. There is no notification
+subscription checkbox or alert channel. Cards silently consume observed-board
+streams. After a native reload closes a stream, each card can reattach its cached
+subscription with at most five backoff attempts (1/2/4/8/15 seconds), then offers
+manual Reconnect. Disconnect/replacement invalidates pending attempts.
+Reattachment never repeats a send or issues a device refresh. Physical automatic
+reads remain listener-driven at 30 minutes; explicit refresh/readback still work
+when polling is disabled. Playground has no polling.
 
 Boards precedes Application in the applicable Settings navigation. All configured
 boards, including unloaded ones, have their own appearance field. Unassigned
@@ -68,11 +176,11 @@ opening/cancelling never persists that fallback. A removed board's appearance an
 startup-default reference are retained, not silently reassigned. An unavailable
 default is displayed explicitly and may be retained or cleared.
 
-Save atomically commits all visible appearance choices and the default. The active
+Save recoverably commits the complete visible metadata draft. The active
 target, draft, selection/history, animations settings and physical board remain
 unchanged. Committed appearance is applied to the workspace's Current, Playground
-and dependent Library/History previews. Other open views refresh metadata on
-Reconnect/reload; no push or cross-app sync is claimed. Application preference
+and dependent Library/History previews. Other open views refresh settings metadata
+on Reconnect/reload; no metadata push or cross-app sync is claimed. Application preference
 saves cannot overwrite a committed board appearance.
 
 Startup default applies only when no explicit card/URL or current target exists;
@@ -84,5 +192,8 @@ HA, never falsely reporting WPF synchronization.
 
 The loopback review uses these same domain/store/host/codec/UI owners over its
 owned temporary directory and synthetic board metadata. It has no HA imports,
-production paths or key discovery. Foundation tests cover admission/file faults/
-cancellation; actual Linux HA/auth and browser cases remain separate acceptance.
+production paths or key discovery. Foundation/frontend tests cover admission/file
+faults, cancellation, partial writes, reviewed recovery, native actions and silent
+reattachment. The synthetic transport cannot verify a physical connection or
+claim physical setup success. Actual Linux HA/auth and installed browser cases
+remain separate acceptance, not substituted by this review.

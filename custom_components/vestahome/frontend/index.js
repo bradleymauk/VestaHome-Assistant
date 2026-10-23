@@ -9,6 +9,7 @@ import { PlaygroundGuide,help } from './playground-guide.js';
 import { SchedulePanel } from './schedule-panel.js';
 import {ManagePanel} from './manage-panel.js';
 import {SettingsPanel} from './settings-panel.js';
+import {friendlyDateTime} from './date-display.js';
 
 const COLORS = new Set(COLOR_VALUES.filter(value=>value!=='Blank'));
 const STATUS = { idle:'', sending:'Sending…', acknowledged:'Acknowledged · not proof of delivery', delivery_uncertain:'Delivery uncertain · refresh before deciding to send again', failed:'Send failed', cancelled_before_dispatch:'Cancelled before dispatch' };
@@ -117,7 +118,7 @@ class VestaHomeView extends HTMLElement {
     const state = this.session.state;
     const virtual=state?.virtual===true;
     if(this.isConnected)this.currentVisual.accept(state?state.current.bits.flat():Array(CELL_COUNT).fill('Blank'),{context:`${this.session.generation}:${this.session.stream}:${this.entryId}:${this.getAttribute('finish')}`,animate:virtual&&this.session.ready&&state.read_success&&!state.stale&&!this.motionQuery?.matches,order:this.capabilities.preview_order,finish:this.getAttribute('finish'),options:state?.playground_transition,speed:this.animationSpeed??4,useFlaps:this.animationEnabled!==false});
-    setText(this.health,!this.session.ready ? 'Unavailable · last known content may be stale' : state.stale ? 'Last read failed · stale' : virtual ? `Virtual Playground · ${state.last_observed_at ? 'Last local publication: '+new Date(state.last_observed_at).toLocaleString() : 'No local publication yet'}` : `Last read: ${state.last_observed_at ? new Date(state.last_observed_at).toLocaleString() : 'unknown'}`);
+    setText(this.health,!this.session.ready ? 'Unavailable · last known content may be stale' : state.stale ? 'Last read failed · stale' : virtual ? `Virtual Playground · ${state.last_observed_at ? 'Last local publication: '+friendlyDateTime(state.last_observed_at) : 'No local publication yet'}` : `Last read: ${state.last_observed_at ? friendlyDateTime(state.last_observed_at) : 'unknown'}`);
     const outcome = state && (virtual ? ({sending:'Publishing to Playground…',acknowledged:'Published locally to Playground · no hardware contacted',failed:'Playground publication failed · refresh before retrying'}[state.publish_status]||'') : (READBACK[state.readback_status] || STATUS[state.publish_status]));
     const historyWarning=historyCaptureWarning(state?.history_status);
     setText(this.notice,((!this.session.ready ? this.session.notice : outcome || this.session.notice) || '')+historyWarning);
@@ -158,7 +159,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.shadowRoot.innerHTML = `<style>${styles}</style>
       <header><button aria-label="Open Home Assistant sidebar" data-menu><ha-icon icon="mdi:menu"></ha-icon></button><h1>VestaHome Assistant</h1></header>
       <main><span data-name hidden></span>
-      <section class="panel" aria-label="${UI_LABELS.LiveBoardHeading}"><div class="heading live-heading"><select data-picker aria-label="${UI_LABELS.WorkspaceBoardLabel}"></select></div><div class="workspace-board"><div class="board" data-current role="img" aria-describedby="read-health"></div><nav class="board-action-rail" aria-label="Live board actions"><button data-refresh title="Refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M20 10a8 8 0 1 0 0 5"/></svg></button><button data-reconnect title="Reconnect" aria-label="Reconnect"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v5M16 3v5M5 8h14v3a7 7 0 0 1-14 0V8M12 18v4"/></svg></button></nav></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span></div></section>
+      <section class="panel" aria-label="${UI_LABELS.LiveBoardHeading}"><div class="heading live-heading"><select data-picker aria-label="${UI_LABELS.WorkspaceBoardLabel}"></select></div><div class="workspace-board"><div class="board" data-current role="img" aria-describedby="read-health"></div><nav class="board-action-rail" aria-label="Live board actions"><button data-refresh title="refresh" aria-label="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M20 10a8 8 0 1 0 0 5"/></svg></button><button data-reconnect title="Reconnect" aria-label="Reconnect"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v5M16 3v5M5 8h14v3a7 7 0 0 1-14 0V8M12 18v4"/></svg></button></nav></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span></div></section>
       <section class="panel"><div class="heading"><h2>${UI_LABELS.Playground}</h2><span class="accent">Editable · not sent</span></div>
       <div class="workspace-board"><div class="edit"><div class="board" data-draft aria-hidden="true"></div><textarea class="capture" data-input aria-label="Editable preview board. Tap a cell and type. Arrow keys move; Backspace and Delete erase." aria-describedby="position" spellcheck="false" autocapitalize="characters" autocomplete="off"></textarea></div><nav class="board-action-rail" data-guide-host aria-label="Playground help"></nav></div>
       <div id="position" class="sr-only" aria-live="polite"></div><div data-error class="error" role="alert"></div>
@@ -258,7 +259,7 @@ class VestaHomeWorkspace extends VestaHomeView {
   }
   buildTransitionControls() {
     const controls=document.createElement('div');controls.className='transition-controls';
-    controls.innerHTML=`<div class="transition-tuning"><div class="transition-field"><label for="transition-step-size">${UI_LABELS.TransitionStepSizeLabel}</label><input id="transition-step-size" data-step-size type="number" inputmode="numeric" min="1" step="1" value="1" aria-label="${UI_LABELS.TransitionStepSizeLabel}"></div><div class="transition-field" title="0 uses the device default. Preview timing is simulated."><label for="transition-step-delay">${UI_LABELS.TransitionIntervalLabel}</label><input id="transition-step-delay" data-step-delay type="number" inputmode="numeric" min="0" max="10000" step="1" value="0" aria-label="${UI_LABELS.TransitionIntervalLabel}"></div></div><button data-play>${UI_LABELS.PreviewTransition}</button>`;
+    controls.innerHTML=`<div class="transition-tuning"><div class="transition-field"><label for="transition-step-size">${UI_LABELS.TransitionStepSizeLabel}</label><input id="transition-step-size" data-step-size type="number" inputmode="numeric" min="1" step="1" value="1" aria-label="${UI_LABELS.TransitionStepSizeLabel}"></div><div class="transition-field" title="0 uses the device default. Preview timing is simulated."><label for="transition-step-delay">${UI_LABELS.TransitionIntervalLabel}</label><input id="transition-step-delay" data-step-delay type="number" inputmode="numeric" min="0" max="10000" step="25" value="0" aria-label="${UI_LABELS.TransitionIntervalLabel}"></div></div><button data-play>${UI_LABELS.PreviewTransition}</button>`;
     this.shadowRoot.querySelector('[data-tuning-host]').replaceWith(controls);this.stepSize=controls.querySelector('[data-step-size]');this.stepDelay=controls.querySelector('[data-step-delay]');this.playButton=controls.querySelector('[data-play]');
     this.shadowRoot.querySelector('[data-transition-footer]').remove();
     for(const input of [this.stepSize,this.stepDelay]) {
@@ -270,6 +271,7 @@ class VestaHomeWorkspace extends VestaHomeView {
       input.oninput=()=>{this.stopPreview();try{this.readTransition();this.error.textContent='';}catch(error){this.error.textContent=error.message;}this.update();};
     }
     this.player=new PreviewPlayer(cells=>{this.previewCells=cells;this.renderPreview();},()=>{this.previewCells=null;this.renderPreview();});
+    this.playButton.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path data-preview-play d="M7 4v16l14-8z"/><path data-preview-stop d="M5 5h14v14H5z" hidden/></svg><span data-preview-label></span>';
     this.playButton.onclick=()=>{
       if(this.player.active){this.stopPreview();this.update();return;}
       try {
@@ -298,12 +300,12 @@ class VestaHomeWorkspace extends VestaHomeView {
     const group=document.createElement('div');group.className='alignment-controls';group.setAttribute('role','group');group.setAttribute('aria-label','Whole-board alignment');
     const buttons=document.createElement('div');
     const choices=[
-      ['top','vertical','start','M4 4H20 M7 8H17 M7 12H17 M7 16H17'],
-      ['middle','vertical','center','M4 12H20 M7 5H17 M7 19H17'],
-      ['bottom','vertical','end','M4 20H20 M7 8H17 M7 12H17 M7 16H17'],
-      ['left','horizontal','start','M4 5H20 M4 10H14 M4 15H20 M4 20H14'],
-      ['center','horizontal','center','M4 5H20 M7 10H17 M4 15H20 M7 20H17'],
-      ['right','horizontal','end','M4 5H20 M10 10H20 M4 15H20 M10 20H20'],
+      ['top','vertical','start','M4 4L20 4 20 20 4 20Z M7 7L17 7'],
+      ['middle','vertical','center','M4 4L20 4 20 20 4 20Z M7 12L17 12'],
+      ['bottom','vertical','end','M4 4L20 4 20 20 4 20Z M7 17L17 17'],
+      ['left','horizontal','start','M3 4L19 4 M3 9L15 9 M3 14L19 14 M3 19L12 19'],
+      ['center','horizontal','center','M3 4L19 4 M5 9L17 9 M3 14L19 14 M7 19L15 19'],
+      ['right','horizontal','end','M3 4L19 4 M7 9L19 9 M3 14L19 14 M10 19L19 19'],
     ];
     for(const [name,axis,alignment,path] of choices) {
       const button=document.createElement('button');button.type='button';const label=UI_LABELS['Align'+name[0].toUpperCase()+name.slice(1)];button.setAttribute('aria-label',label);button.title=label;
@@ -364,7 +366,8 @@ class VestaHomeWorkspace extends VestaHomeView {
     const text=document.createElement('span'); text.className='transition-text';
     const title=document.createElement('strong');title.textContent=choice.name;
     const description=document.createElement('small');description.textContent=choice.description;
-    text.append(title,description); fragment.append(graphic,text);return fragment;
+    const marker=document.createElement('span');marker.className='transition-selection-dot';marker.setAttribute('aria-hidden','true');
+    text.append(title,description); fragment.append(marker,graphic,text);return fragment;
   }
   buildTransitionPicker() {
     const original=this.shadowRoot.querySelector('[data-transition-host]');
@@ -447,7 +450,13 @@ class VestaHomeWorkspace extends VestaHomeView {
     if (!this.preview || !this.draft) return;
     if(this.copyLiveButton)this.setDisabled(this.copyLiveButton,!this.canCopyLive);
     renderBoard(this.preview,this.previewCells||this.draft.cells,this.capabilities.display,this.player?.active?-1:this.draft.caret,this.player?.active?[]:this.draft.indices());
-    if(this.playButton)this.playButton.textContent=this.player?.active?UI_LABELS.StopTransitionPreview:UI_LABELS.PreviewTransition;
+    if(this.playButton){
+      const active=Boolean(this.player?.active);
+      this.playButton.dataset.previewActive=String(active);
+      this.playButton.querySelector('[data-preview-play]').toggleAttribute('hidden',active);
+      this.playButton.querySelector('[data-preview-stop]').toggleAttribute('hidden',!active);
+      this.playButton.querySelector('[data-preview-label]').textContent=active?UI_LABELS.StopTransitionPreview:UI_LABELS.PreviewTransition;
+    }
     const caret=Math.min(CELL_COUNT-1,this.draft.caret);
     setText(this.position,`Row ${Math.floor(caret/COLUMNS)+1}, column ${caret%COLUMNS+1}: ${this.draft.cells[caret]}. ${this.draft.indices().length>1?this.draft.indices().length+' selected. ':''}${this.draft.caret===CELL_COUNT?'End of board.':''}`);
   }
@@ -467,7 +476,7 @@ class VestaHomeCard extends VestaHomeView {
   getCardSize() { return 4; }
   build() {
     if(this.current) return;
-    this.shadowRoot.innerHTML=`<style>${styles}</style><ha-card><div class="card-shell"><div class="heading"><h2 data-name>Vestaboard</h2><span class="muted">Current board</span></div><div class="board" data-current role="img" aria-describedby="read-health"></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span><button data-refresh>Refresh</button><a data-compose class="primary">Compose</a></div><button data-reconnect>Reconnect</button><div data-notice class="muted notice" role="status" aria-atomic="true"></div></div></ha-card>`;
+    this.shadowRoot.innerHTML=`<style>${styles}</style><ha-card><div class="card-shell"><div class="heading"><h2 data-name>Vestaboard</h2><span class="muted">Current board</span></div><div class="board" data-current role="img" aria-describedby="read-health"></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span><button data-refresh>refresh</button><a data-compose class="primary">Compose</a></div><button data-reconnect>Reconnect</button><div data-notice class="muted notice" role="status" aria-atomic="true"></div></div></ha-card>`;
     this.wireCommon(); this.compose=this.shadowRoot.querySelector('[data-compose]');
   }
 }

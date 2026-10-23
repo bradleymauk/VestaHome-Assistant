@@ -1,0 +1,120 @@
+"""Combined editor contract over the retained journal and injected native owners."""
+
+from contextlib import nullcontext
+
+from .domain.board_save import BoardSaveIntent, native_boards
+from .domain.board_settings import BoardSettingsError
+
+
+class BoardManagement:
+    def __init__(self, owner, transaction, native):
+        self.owner, self.transaction, self.native = owner, transaction, native
+
+    def needs_recovery(self, state, receipt, rows):
+        return receipt is not None and (
+            not receipt.completed or state != receipt.after or tuple(rows) != receipt.native_after
+        )
+
+    async def legacy_read(self):
+        state, receipt = await self.transaction.inspect()
+        if self.needs_recovery(state, receipt, self.native.capture()):
+            raise BoardSettingsError("board_save_recovery_required")
+        self.owner.state, self.owner.ready = state, True
+        return state
+
+    async def legacy_save(self, request, configured, admission):
+        state, _receipt = await self.transaction.inspect(admission)
+        rows = self.native.capture()
+        if {row.entry_id for row in rows} != set(configured):
+            raise BoardSettingsError("board_settings_changed")
+        with getattr(self.native, "fence", nullcontext)():
+            await self.transaction.save(
+                BoardSaveIntent(state, state.edit(request, configured), rows, rows), admission
+            )
+        return await self.legacy_read()
+
+    async def snapshot(self, admission):
+        state, receipt = await self.transaction.inspect(admission)
+        rows, areas = self.native.capture(), self.native.areas()
+        admission()
+        recovery = self.needs_recovery(state, receipt, rows)
+        self.owner.state, self.owner.ready = state, not recovery
+        profiles = dict(state.profiles)
+        can_finish = bool(recovery and receipt.accepts(state, rows))
+        if can_finish:
+            try:
+                self.native.validate(receipt.native_after)
+            except BoardSettingsError:
+                can_finish = False
+        return {
+            "version": 2,
+            "revision": str(state.revision),
+            "preferred_entry_id": state.preferred,
+            "baseline": self.transaction.review_token(state, receipt),
+            "areas": areas,
+            "boards": [
+                {
+                    **row.document(),
+                    "available": self.native.available(row.entry_id),
+                    "appearance": profiles.get(row.entry_id),
+                }
+                for row in rows
+            ],
+            "recovery": None
+            if not recovery
+            else {
+                "can_finish": can_finish,
+                "requested": {
+                    "preferred_entry_id": receipt.after.preferred,
+                    "boards": [
+                        {
+                            **row.document(),
+                            "appearance": dict(receipt.after.profiles).get(row.entry_id),
+                        }
+                        for row in receipt.native_after
+                    ],
+                },
+            },
+        }
+
+    async def dispatch(self, action, request, admission):
+        with getattr(self.native, "fence", nullcontext)():
+            return await self._dispatch(action, request, admission)
+
+    async def _dispatch(self, action, request, admission):
+        if action == "save":
+            if type(request) is not dict or set(request) != {
+                "revision",
+                "preferred_entry_id",
+                "appearances",
+                "baseline",
+                "native_before",
+                "native_after",
+            }:
+                raise BoardSettingsError("invalid_board_settings")
+            state, receipt = await self.transaction.inspect(admission)
+            if request["baseline"] != self.transaction.review_token(state, receipt):
+                raise BoardSettingsError("board_settings_changed")
+            before, after = (
+                native_boards(request["native_before"]),
+                native_boards(request["native_after"]),
+            )
+            self.native.validate(after)
+            proposed = state.edit(
+                {key: request[key] for key in ("revision", "preferred_entry_id", "appearances")},
+                {row.entry_id for row in before},
+            )
+            await self.transaction.save(BoardSaveIntent(state, proposed, before, after), admission)
+        elif action in ("finish", "keep_current"):
+            if (
+                type(request) is not dict
+                or set(request) != {"baseline", "confirm"}
+                or request["confirm"] is not True
+            ):
+                raise BoardSettingsError("invalid_board_settings")
+            await self.transaction.recover(
+                admission, token=request["baseline"], keep_current=action == "keep_current"
+            )
+        elif action != "read":
+            raise BoardSettingsError("invalid_board_settings")
+        return await self.snapshot(admission)

@@ -15,6 +15,7 @@ ERRORS = frozenset(
         "board_settings_changed",
         "board_settings_limit",
         "unauthorized",
+        "board_save_recovery_required",
     }
 )
 
@@ -41,6 +42,7 @@ class BoardSettingsHost:
         self._pending = None
         self._loop = None
         self._stop_deadline = None
+        self.management = None
 
     @property
     def busy(self):
@@ -83,6 +85,8 @@ class BoardSettingsHost:
         return self.state
 
     async def read(self, admission=lambda: None):
+        if self.management is not None:
+            return await self.run_management(self.management.legacy_read, admission)
         self._admit()
         admission()
         if not self.ready:
@@ -91,15 +95,43 @@ class BoardSettingsHost:
 
     async def save(self, request, configured, admission=lambda: None):
         self._admit()
+        if self.management is not None:
+            return await self.run_management(
+                lambda: self.management.legacy_save(request, configured, admission), admission
+            )
         if not self.ready:
             raise BoardSettingsError()
         proposed = self.state.edit(request, configured)
         expected = self.state
         return await self._run(lambda: self.store.save(expected, proposed), admission)
 
+    async def run_management(self, operation, admission=lambda: None):
+        """One shared admission/drain owner for metadata and combined operations."""
+        self._admit()
+        self.ready = False
+
+        async def retained():
+            try:
+                admission()
+                return await operation(), None
+            except BoardSettingsError as error:
+                return None, error.code if error.code in ERRORS else "settings_unavailable"
+            except Exception, asyncio.CancelledError:
+                return None, "settings_unavailable"
+
+        self._pending = asyncio.create_task(retained(), name="vestahome-board-management")
+        result, code = await asyncio.shield(self._pending)
+        if code:
+            raise BoardSettingsError(code)
+        return result
+
     async def async_stop(self, _event=None):
         self._check_loop()
         self.closed = True
+        if self.management is not None:
+            # Close both gates before draining the one retained outer request;
+            # internal callers must not rely on a WebSocket lease for shutdown.
+            self.management.transaction.closed = True
         if self._stop_deadline is None:
             self._stop_deadline = self._loop.time() + 60
         if self.busy:
@@ -129,5 +161,27 @@ async def async_setup_board_settings(hass):
         await owner.read()
     except BoardSettingsError:
         # Board observations still work; Settings remains explicitly unavailable.
+        pass
+    from .board_management import BoardManagement
+    from .board_native import NativeBoards
+    from .board_save_journal import BoardSaveJournal
+    from .board_save_transaction import CombinedBoardSave
+
+    native = NativeBoards(hass)
+    owner.management = BoardManagement(
+        owner,
+        CombinedBoardSave(
+            owner.store,
+            BoardSaveJournal(hass.config.path("vestahome-board-transactions")),
+            hass.async_add_executor_job,
+            native,
+        ),
+        native,
+    )
+    owner.ready = False
+    try:
+        await owner.read()
+    except BoardSettingsError:
+        # Detect incomplete native persistence without replaying on startup.
         pass
     return owner

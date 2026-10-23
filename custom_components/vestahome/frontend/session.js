@@ -33,6 +33,7 @@ export class BoardSession {
     this.ready = false;
     this.busy = false;
     this.notice = '';
+    this.resumeAttempt = 0;
   }
   async connect(hass, entryId, values) {
     const previous = entryId === this.entryId ? this.state : null;
@@ -43,8 +44,8 @@ export class BoardSession {
     this.values = values;
     this.connection = hass.connection;
     const generation = this.generation;
-    this.onLost = () => { if (this.generation === generation) { this.stream++; dispose(this.unsubscribe); this.unsubscribe=null; this.ready = false; this.notice = 'Connection lost. Draft retained.'; this.changed(); } };
-    this.onReady = () => { if (this.generation === generation) this.subscribe(generation); };
+    this.onLost = () => { if (this.generation === generation) { clearTimeout(this.resumeTimer);this.resumeTimer=null;this.stream++; dispose(this.unsubscribe); this.unsubscribe=null; this.ready = false; this.notice = 'Connection lost. Draft retained.'; this.changed(); } };
+    this.onReady = () => { if (this.generation === generation) {this.resumeAttempt=0;this.subscribe(generation);} };
     this.connection.addEventListener('disconnected', this.onLost);
     this.connection.addEventListener('ready', this.onReady);
     await this.subscribe(generation);
@@ -61,12 +62,13 @@ export class BoardSession {
       const unsubscribe = await this.connection.subscribeMessage(event => {
         if (generation !== this.generation || stream !== this.stream) return;
         if (!event || typeof event !== 'object') return;
-        if (event.closed) { this.ready = false; this.notice = 'Board unavailable. Draft retained. Reconnect to resume.'; this.changed(); return; }
+        if (event.closed) { this.ready = false; this.notice = 'Board unavailable. Draft retained. Reconnect to resume.'; this.changed(); if(event.code==='board_unavailable')this.resume(generation,stream);return; }
         if (!Number.isInteger(event.sequence) || event.sequence <= sequence) return;
         try { validateState(event.state, this.values); } catch { this.ready = false; this.notice = 'Invalid board update.'; this.changed(); return; }
         if (sequence === 0 && /Connection lost|Unable to subscribe|Board unavailable|Invalid board update/.test(this.notice)) this.notice='';
         sequence = event.sequence;
         this.state = event.state;
+        this.resumeAttempt=0;
         this.ready = true;
         this.changed();
       }, { type: 'vestahome/subscribe', entry_id: this.entryId }, { resubscribe: false });
@@ -75,10 +77,19 @@ export class BoardSession {
     } catch {
       if (generation === this.generation && stream === this.stream) {
         this.ready = false; this.notice = 'Unable to subscribe. Use Reconnect.'; this.changed();
+        if(this.resumeAttempt)this.resume(generation,stream);
       }
     }
   }
+  resume(generation,stream){
+    // A native polling/connection edit reloads its coordinator. Only reattach
+    // the cached read stream, with a bounded backoff; never replay a publication.
+    if(this.resumeTimer||this.resumeAttempt>=5||generation!==this.generation||this.connection?.connected===false)return;
+    const delay=[1000,2000,4000,8000,15000][this.resumeAttempt++];
+    this.resumeTimer=setTimeout(()=>{this.resumeTimer=null;if(generation===this.generation&&stream===this.stream)this.subscribe(generation);},delay);
+  }
   disconnect({preserveState = false} = {}) {
+    clearTimeout(this.resumeTimer);this.resumeTimer=null;this.resumeAttempt=0;
     this.quietBlocked=false;
     this.generation++;
     dispose(this.unsubscribe);

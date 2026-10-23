@@ -80,6 +80,27 @@ test('Category paging that detects a changed generation fences Save until the dr
   await assert.rejects(value.saveInlineSaved(),{code:'stale_generation'});assert.deepEqual(events,[]);assert.equal(edit.input.value,'After');
 }));
 
+test('Opening Add from a saved category keeps the current row draft and epoch instead of closing the editor',()=>options(async()=>{
+  const {value,row}=fixture();await value.beginSavedEdit(row);const editing=value.inlineSaved;editing.input.value='Unsaved rename';editing.select.value='chosen';
+  const input={},error={},status={};value.categoryCreate={open:false,querySelector:key=>key==='[data-category-name]'?input:key==='[data-error]'?error:status,showModal(){this.open=true;}};input.focus=()=>{};value.cancelLibraryHover=()=>{};
+  value.show=()=>assert.fail('Generic modal opening must not discard the saved edit');const epoch=value.epoch;value.openSavedCategoryCreation(editing);
+  assert.equal(value.inlineSaved,editing);assert.equal(value.categoryEditing,editing);assert.equal(editing.input.value,'Unsaved rename');assert.equal(editing.select.value,'chosen');assert.equal(value.epoch,epoch);assert.equal(value.categoryCreate.open,true);
+}));
+
+test('Created category changes only the retained edit destination, not the board name or saved content',()=>options(async()=>{
+  const {value,row,item,events}=fixture();await value.beginSavedEdit(row);const editing=value.inlineSaved;editing.input.value='Unsaved rename';value.categoryEditing=editing;value.categoryParent=value.library;
+  const category={id:'new-category',name:'New category'};value.client.get=async(id,op)=>op==='get_category'?category:item;value.client.page=async()=>({generation:'10'});
+  value.categoryCreate={close(){value.epoch++;editing.epoch=value.epoch;value.categoryEditing=null;}};
+  await value.finishCategoryCreation({generation:'10',references:[{id:category.id}]},()=>{});
+  assert.equal(editing.select.value,category.id);assert.equal(editing.generation,'10');assert.equal(editing.input.value,'Unsaved rename');assert.equal(item.name,'Before');assert.equal(item.category_id,'category');assert.deepEqual(events,[]);
+}));
+
+test('An unrelated edit during category creation cannot rebase the retained board draft',()=>options(async()=>{
+  const {value,row,item}=fixture();await value.beginSavedEdit(row);const editing=value.inlineSaved;value.categoryEditing=editing;value.categoryParent=value.library;
+  value.client.get=async(id,op)=>op==='get_category'?{id:'new',name:'New'}:{...item,revision:'4'};
+  await assert.rejects(value.finishCategoryCreation({generation:'10',references:[{id:'new'}]},()=>{}),{code:'stale_revision'});assert.equal(value.inlineSaved,editing);assert.equal(editing.input.value,'Before');
+}));
+
 test('A committed edit refresh failure reports committed state, not a new Save, and receipt recovery is refresh-only',async()=>{
   const {value,status,error,events}=fixture();value.categories=async()=>{throw {code:'library_unavailable'};};
   await value.finishSavedEdit({references:[{id:'user',revision:'4'}]},()=>{});assert.match(status.textContent,/Changes saved/);assert.match(error.textContent,/Changes committed/);assert.match(error.textContent,/do not repeat/);assert.deepEqual(events,[]);
