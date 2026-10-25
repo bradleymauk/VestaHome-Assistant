@@ -73,11 +73,13 @@ class CatalogSqlCategoryTests(CatalogMutationFixture, unittest.TestCase):
             [name for _, name, _ in self.graphics(path, category)], case["orderedNames"]
         )
         self.original(path, "restore_original")
-        self.assertEqual(
-            [name for _, name, _ in self.graphics(path, category)], case["orderedNames"]
+        self.assertCountEqual(
+            [name for _, name, _ in self.graphics(path, category)],
+            [*case["orderedNames"], "Candle - revised"],
         )
         retained = next(user for user in self.users(path) if user.id == item.id)
-        self.assertEqual((retained.message, retained.trashed), (board("Blue"), True))
+        self.assertEqual((retained.message, retained.trashed), (board("Blue"), False))
+        self.assertEqual(retained.name, "Candle - revised")
 
     def check_removal(self, path, case):
         category = self.category(path)

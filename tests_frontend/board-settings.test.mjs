@@ -59,7 +59,7 @@ function fixture(){
 }
 function dom(callback){
   const saved=new Map(['document','Option'].map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]));
-  const node=()=>({children:[],dataset:{},classList:{add(){}},append(...children){this.children.push(...children);},setAttribute(name,value){this[name]=value;}});
+  const node=()=>({children:[],dataset:{},classList:{add(){}},append(...children){this.children.push(...children);},setAttribute(name,value){this[name]=value;},querySelector(){return null;},querySelectorAll(){return [];},showModal(){this.open=true;},close(){this.open=false;},remove(){},focus(){}});
   globalThis.document={createElement:node};globalThis.Option=class{constructor(text,value){this.textContent=text;this.value=value;}};
   const restore=()=>{for(const [name,descriptor] of saved){if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}};
   try{const result=callback();if(result?.then)return result.finally(restore);restore();return result;}catch(error){restore();throw error;}
@@ -73,11 +73,11 @@ test('Boards render names as text, keep each appearance, and retain unavailable 
   assert.equal(value.workspace.entryId,'board-a');assert.deepEqual(value.workspace.draft,before);
 }));
 
-test('Playground uses the same card and star draft as a physical board, with cancellable inline appearance edits',()=>dom(()=>{
+test('Playground uses the same card and star draft as a physical board, with cancellable modal appearance edits',()=>dom(()=>{
   const {value,nodes}=fixture();let saves=0;value.client={uncertain:false,save(){saves++;}};
   value.adopt(boardSettingsSnapshot(snapshot({boards:[{...row('virtual','Black'),virtual:true},row('physical','White')]})));
   let rows=nodes.get('[data-board-rows]').children;
-  assert.equal(rows[0].className,rows[1].className);assert.equal(rows[0].children[0].children[1].textContent,'Playground');assert.equal(rows[1].children[0].children[1].textContent,'Flagship');
+  assert.equal(rows[0].className,rows[1].className);assert.equal(rows[0].children[2].children.length,2);assert.equal(rows[1].children[2].children[2].textContent,'Automatic reads off');
   rows[0].children[2].children[1].onclick();assert.equal(nodes.get('[data-preferred]').value,'virtual');assert.equal(saves,0);
   rows=nodes.get('[data-board-rows]').children;assert.equal(rows[0].children[2].children[1]['aria-pressed'],'true');
   rows[0].children[2].children[0].onclick();assert.equal(value.editing,'virtual');
@@ -105,7 +105,7 @@ test('Successful Save captures every appearance and the default while preserving
   value.inputs.set('board-a',{value:'White'});value.inputs.set('board-b',{value:'Black'});nodes.get('[data-preferred]').value='board-b';let captured;
   value.client={uncertain:false,async save(draft){captured=structuredClone(draft);return boardSettingsSnapshot(snapshot({revision:'1',preferred_entry_id:'board-b',boards:[row('board-a','White'),row('board-b','Black')]}));}};
   await value.save();assert.deepEqual(captured.appearances,[{entry_id:'board-a',appearance:'White'},{entry_id:'board-b',appearance:'Black'}]);
-  assert.equal(value.workspace.entryId,'board-a');assert.deepEqual(value.workspace.draft,before);assert.equal(value.snapshot.preferred_entry_id,'board-b');assert.match(nodes.get('[data-board-status]').textContent,/Saved in Home Assistant/);
+  assert.equal(value.workspace.entryId,'board-a');assert.deepEqual(value.workspace.draft,before);assert.equal(value.snapshot.preferred_entry_id,'board-b');assert.equal(nodes.get('[data-board-status]').textContent,'');
 }));
 
 test('Late read/save replies cannot overwrite a closed Settings draft or display success',async()=>{

@@ -33,7 +33,7 @@ test('Overwrite review stages the parent Save collision error without losing its
 
 test('HA alignment and transition illustrations use WPF geometry and a distinct selected dot',()=>{
   const source=readFileSync(new URL('../custom_components/vestahome/frontend/index.js',import.meta.url),'utf8');
-  for(const glyph of ['M4 4L20 4 20 20 4 20Z M7 7L17 7','M4 4L20 4 20 20 4 20Z M7 12L17 12','M4 4L20 4 20 20 4 20Z M7 17L17 17','M3 4L19 4 M3 9L15 9 M3 14L19 14 M3 19L12 19'])assert.ok(source.includes(glyph));
+  for(const glyph of ['M4 20L4 4 20 4 20 20 M7 7L17 7','M4 20L4 4 20 4 20 20 M7 12L17 12','M4 20L4 4 20 4 20 20 M7 17L17 17','M3 4L19 4 M3 9L15 9 M3 14L19 14 M3 19L12 19'])assert.ok(source.includes(glyph));
   assert.match(source,/transition-selection-dot/);
   assert.match(styles,/\[aria-pressed="true"\] \.transition-selection-dot\{visibility:visible/);
   assert.match(styles,/\.transition-graphic\{width:68px;height:42px;place-content:center/);
@@ -78,6 +78,12 @@ test('Random color mode reserves swatch geometry without exposing hidden control
 
 test('Reviewed WPF board labels preserve current owner wording, casing and punctuation',()=>{
   assert.deepEqual(BOARD_LABELS,{
+    LibraryGraphicsTab:'Boards',PreviousGraphics:'Previous boards',NextGraphics:'Next boards',
+    ApplyGraphicTooltip:'Select a board to load it into the playground.',DeleteGraphicTooltip:'Move this board to Deleted.',
+    RestoreOriginalHeading:'Restore bundled original?',RestoreOriginalAction:'restore original',
+    RestoreSelectedBoardsHeading:'Restore deleted boards?',
+    RestoreSelectedBoardsHelp:'Restore the selected boards in one action. Bundled originals return with their bundled names. Active replacements stay in Saved as name - revised, with a sequence number if needed; their contents, category and position are unchanged. Selected saved boards are restored after originals, with unused names. Newer boards are never overwritten. Already-deleted replacements stay in Deleted unless selected.',
+    RestoreOriginalHelp:'Restore the bundled original with its bundled name. Any active saved replacement stays in Saved as name - revised, with a sequence number if needed. Its contents, category and position are unchanged. Already-deleted replacements stay in Deleted.',
     ScheduleEmpty:'No boards are scheduled.',
     DeleteSavedMessages:'Delete saved boards',
     DeleteSavedMessagesConfirmationTitle:'Delete saved boards?',
@@ -88,7 +94,7 @@ test('Reviewed WPF board labels preserve current owner wording, casing and punct
     SaveMessageNameExists:'A saved board with this name already exists for this board type. Review it before overwriting.',
     PermanentlyDeleteItem:'Permanently delete board',
     NoTemplatesAvailable:'no templates are available',
-    NoGraphicsAvailable:'no graphics are available in this category.',
+    NoGraphicsAvailable:'no boards are available in this category.',
     NoHistoryMessages:'no board publishes yet',
     NoSavedMessages:'no saved boards',
     NoDeletedItems:'no deleted boards',
@@ -212,7 +218,8 @@ test('All HA dialog action rows share fixed geometry and avoid footer wrapping o
   const library=readFileSync(new URL('../custom_components/vestahome/frontend/library-layout.js',import.meta.url),'utf8');
   assert.match(library,/data-library-footer-info\]\{[^}]*max-height:var\(--vh-action-height\)/);
   assert.match(library,/data-library-footer-actions\]\{[^}]*flex-wrap:nowrap/);
-  assert.match(styles,/settings-footer-actions\{[^}]*flex-wrap:nowrap/);
+  assert.match(styles,/settings-footer-page\{[^}]*flex-wrap:nowrap/);
+  assert.match(styles,/settings-footer-actions\{display:contents\}/);
   assert.doesNotMatch(styles,/\.schedule-editor footer[^}]*flex-wrap:wrap|\.history-panel footer[^}]*flex-wrap:wrap/);
 });
 

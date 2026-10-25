@@ -1,6 +1,100 @@
 # HA-003 frontend implementation and validation boundary
 
+## BACK-055 gateway management
+
+Settings / VestaHome now uses the product GatewayManagementPanel for independent
+normal-browser review, separate consent/Review/Approve, exact review correlation
+and no-replay uncertain outcomes. It reports unavailable by default because no
+production gateway provider is constructed. SETTINGS.md owns interaction details;
+ARCHITECTURE.md owns normal-browser identity, server review, commit and lifecycle
+boundaries. This management-only command does not enable the client transport,
+Resume or shared Library synchronization. Fresh browser-rendered/theme/minimum-
+size acceptance and the isolated actual-HA lane remain distinct from offline tests.
+
+GatewayCheckpointPanel is part of that same product component, not a parallel
+preview implementation. It performs no automatic checkpoint I/O. Explicit
+Inspect retires admission, unchecked consent gates Review, and a distinct
+one-use Confirm performs recovery or coordinator activation. Strict response
+admission compares the original identity/hash/generation snapshot and exact
+prepared successor, without rendering submitted HTML. Mode-specific footer actions
+reuse shared geometry and do not grow the reserved footer. SETTINGS.md and
+ARCHITECTURE.md own review/revocation/recovery limits. Computed checkpoint-state
+minimum/maximized/theme/focus acceptance is still required; fake DOM/state tests
+are not rendered evidence.
+
+## Shared setup and Save presentation
+
+Add Board begins with Vestaboard, Note and Note Array cards matching WPF;
+Note and Note Array remain disabled with `not yet supported`. A separate
+`use playground` action retains the virtual flow. No device support is implied
+by the decorative unavailable cards.
+
+Save Board and inline Saved editing use the same category Add footer, separated
+from real categories by a divider. Choosing Add restores the prior selection;
+creation only updates the draft. Save Board fields have symmetric label insets,
+inline category editors retain focus-outline clearance, and Add category has
+the WPF textbox-to-actions gap. Diagnostic Refresh joins the common far-left
+footer placement. Routine refresh success remains silent.
+
+All confirmed Save actions briefly overlay a white check on green without
+changing button dimensions or label measurements. Failed, stale and uncertain
+outcomes never show success; dialog dismissal and replacement feedback cancel
+the transient state. This adds no notifications or persistence behavior.
+Flagship boards use six explicitly equal grid tracks for both colored and
+letter cells; three-row decorative appearance/Note samples override that track
+count rather than changing the logical board geometry.
+
+## Library double-click shortcuts (BACK-075)
+
+Double-clicking an admitted Graphics carousel card or the current Graphics/Saved
+board preview invokes the existing revalidated `use in playground` action.
+Deleted, stale, unresolved, editing and disabled targets remain ineligible.
+A double-click during the first card selection read waits only for that exact
+row/session/view/generation; failed or obsolete reads never activate another
+board. Saved name/metadata double-click retains inline editing. Single-click
+selection and dragging are unchanged. No publish or Library mutation is added.
+Synthetic frontend tests cover routing, asynchronous selection and stale guards;
+installed/browser acceptance remains separate.
+
 ## Production UI in local review
+
+Filled adjacent action buttons paint their unfocused border with their own fill;
+compact row actions remain 36px and standard/footer actions 44px. Focus and
+intentional selection/error signals remain separate. Deleted name/category and
+bundled badge share one hover/focus target, with the recovery buttons outside it
+and the extra 50px separation retained. Alignment paths fit WPF's 22px logical
+bounds with a fixed 1.4px rounded stroke rather than a padded icon canvas.
+Schedule/History uses the Library pill-container, inset selection and underline.
+Settings Categories omits the built-in Saved identity from rendered rows only;
+Saved remains in authoritative ordering and Library/save pickers.
+Category counts remain in their existing columns, right aligned and number-only;
+successful category reads clear the loading status without a loaded message.
+Boards uses a name/location header with WPF's original room pictograms, an
+identity preview and a separate action/status column. Editing uses a bounded
+vertical modal with Board name, Black/White board previews, Location and a primary
+`save board` action, pinned with WPF. HA Area and automatic-read semantics remain unchanged. Cancel restores
+the original draft values; uncertain Save feedback remains inside the editor.
+Top/Middle/Bottom alignment share the open-bottom top-and-side frame, varying
+only the internal indicator position; Bottom is not an open-top U.
+Restore confirmations use an indented bulleted board list. Single-original and
+multi-board restore wording is pinned with WPF, without a "nothing is published"
+suffix. Only an active Saved replacement requiring a revised name opens this
+review. The original-review generation/revision is revalidated; missing or
+already-deleted replacements restore directly from the explicit action. Routine
+restore success text is omitted, but failures and uncertain receipts remain.
+Saved name/time/category share one focus target outside edit mode; editing hides
+that target and its hover outline. Hover previews never cover Saved/Deleted row
+actions and are suppressed when the inline board is already visible. The category
+picker's separated `add` action is centered and button-styled, using customizable
+select presentation when supported and retaining native selection semantics.
+Refresh is first/far left in popup footers, including Library and Settings' moved
+footer owners. Routine category/schedule refresh and category-save/order success
+chatter is omitted without removing loading/error/outcome guidance.
+Board-editor body content uses equal 25px side insets, an additional 30px control
+inset beneath labels and focus clearance within its scroller. Cards inset the
+identity board 25px. Black/White choices use WPF's 3x7 decorative samples with
+their label on the bits; this does not add a supported board size or alter the
+6x22 message contract.
 
 Library Saved timestamps and Deleted category/Template metadata use the same
 10px inset as WPF, with no Type label. Deleted requests optional bounded category

@@ -2,7 +2,7 @@
 import {UI_LABELS} from './shared-labels.js';
 import {libraryError} from './library-client.js';
 import {libraryOrder,moveLibraryIdentity,insertLibraryIdentity} from './library-panel.js';
-import {dialogChrome} from './dialog-chrome.js';
+import {dialogChrome,savedFeedback} from './dialog-chrome.js';
 import {editButton,trashButton} from './library-icons.js';
 import {SAVE_CATEGORY_ADD} from './library-layout.js';
 
@@ -82,12 +82,14 @@ export class CategorySettingsPanel {
     }while(cursor);
     this.focusId=this.editing||this.removing||this.focusId;
     this.page={entries,generation,cursor:null,next_cursor:null};this.editing=this.removing=null;this.draw();
-    this.q('[data-category-status]').textContent='Categories loaded.';
+    this.q('[data-category-status]').textContent='';
   }
   open(cursor=null){if(this.busy)return;this.generation++;return this.run(async valid=>{const status=await this.client.status();valid();if(status.state!=='ready')throw libraryError(status.error);await this.read(cursor,valid);});}
   draw(){
     this.clearDrag();
     const rows=[];for(const entry of this.page?.entries||[]){
+      // Saved remains in the complete ordering snapshot, but is not a manageable category.
+      if(entry.id===this.library.savedId)continue;
       const row=document.createElement('div');row.className='settings-category-row';row.dataset.categoryId=entry.id;row.setAttribute('role','group');row.setAttribute('aria-label',entry.name);row.setAttribute('aria-describedby','settings-category-drag-help');row.tabIndex=0;
       const grip=document.createElement('span');grip.className='settings-category-grip';grip.textContent='≡';grip.setAttribute('aria-hidden','true');row.append(grip);
       const name=document.createElement('span');name.className='settings-category-name';name.textContent=entry.name;const count=document.createElement('span');count.className='muted';count.textContent=entry.active_count;count.setAttribute('aria-label',`${entry.active_count} active boards`);
@@ -111,13 +113,13 @@ export class CategorySettingsPanel {
     this.q('[data-category-rows]').replaceChildren(...rows);this.lock();
   }
   async commit(command,args,valid){if(this.client.unresolved)throw libraryError('library_action_pending');const result=await this.client.mutate(command,args);valid();this.library.recordResult(command,result);return result;}
-  add(){if(this.locked()||!this.create.open)return;return this.run(async valid=>{const name=this.library.names.normalize(this.create.querySelector('input').value);await this.commit('add_category',{name},valid);await this.read(null,valid);this.create.close();this.q('[data-category-status]').textContent='Category saved. Nothing was published.';});}
-  rename(entry,value){if(this.locked()||entry.id===this.library.savedId)return;return this.run(async valid=>{const name=this.library.names.normalize(value);await this.commit('rename_category',{identity:entry.id,revision:entry.revision,name},valid);await this.read(this.page.cursor,valid);this.q('[data-category-status]').textContent='Category saved. Nothing was published.';});}
-  remove(entry,disposition){if(this.locked()||this.removing!==entry.id||entry.id===this.library.savedId)return;const generation=this.page.generation;return this.run(async valid=>{await this.commit('delete_category',{identity:entry.id,revision:entry.revision,generation,disposition},valid);await this.read(null,valid);this.q('[data-category-status]').textContent='Category removed. Nothing was published.';});}
+  add(){if(this.locked()||!this.create.open)return;return this.run(async valid=>{const name=this.library.names.normalize(this.create.querySelector('input').value);await this.commit('add_category',{name},valid);await this.read(null,valid);this.create.close();});}
+  rename(entry,value){if(this.locked()||entry.id===this.library.savedId)return;return this.run(async valid=>{const name=this.library.names.normalize(value),button=[...this.q('[data-category-rows]').querySelectorAll('button')].find(button=>button.textContent===UI_LABELS.Save);await this.commit('rename_category',{identity:entry.id,revision:entry.revision,name},valid);await savedFeedback(button);valid();await this.read(this.page.cursor,valid);});}
+  remove(entry,disposition){if(this.locked()||this.removing!==entry.id||entry.id===this.library.savedId)return;const generation=this.page.generation;return this.run(async valid=>{await this.commit('delete_category',{identity:entry.id,revision:entry.revision,generation,disposition},valid);await this.read(null,valid);});}
   reorder(entry,direction,drop=null){if(this.locked()||entry.id===this.library.savedId||!this.page)return;const generation=this.page.generation;return this.run(async valid=>{
     const snapshot=await libraryOrder(this.client,'page_categories',{},valid);valid();if(snapshot.generation!==generation||(drop&&drop.generation!==generation))throw libraryError('stale_generation');
     const identities=drop?insertLibraryIdentity(snapshot.entries,entry.id,drop.target,drop.after,this.library.savedId):moveLibraryIdentity(snapshot.entries,entry.id,direction,this.library.savedId);
-    if(!identities)return;await this.commit('reorder_categories',{identities,generation},valid);await this.read(null,valid);this.q('[data-category-status]').textContent='Order saved. Nothing was published.';
+    if(!identities)return;await this.commit('reorder_categories',{identities,generation},valid);await this.read(null,valid);
   });}
   outcome(retry){if(this.busy||!COMMANDS.has(this.client.pending?.descriptor.command))return;return this.run(async valid=>{const result=await (retry?this.client.retryOriginal():this.client.reconcile());valid();if(result.status==='committed'){this.library.recordResult(this.client.pending.descriptor.command,result);await this.read(null,valid);this.q('[data-category-status]').textContent='Original category action committed. Nothing was published.';}else this.q('[data-category-status]').textContent='The original action is still pending. Only an explicit retry of that exact action is available.';});}
 }

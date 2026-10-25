@@ -55,9 +55,7 @@ class CatalogLibraryTests(unittest.TestCase):
         return getattr(library, action)(CANDLE, state.revision, library.generation)
 
     def test_shared_lifecycle_traces_compare_full_payloads_and_identity_links(self):
-        fixture = json.loads(
-            (ROOT / "contracts/spec/test-vectors/library-catalog-lifecycle-v1.json").read_text()
-        )
+        fixture = json.loads((ROOT / "tests/library-catalog-lifecycle-revised-v1.json").read_text())
         self.assertEqual(fixture["schemaVersion"], 1)
         self.assertEqual(fixture["originalId"], CANDLE)
         self.assertEqual(fixture["originalPreset"], self.catalog.asset(CANDLE).preset_key)
@@ -219,11 +217,11 @@ class CatalogLibraryTests(unittest.TestCase):
             self.assertEqual(before, self.snapshot(library))
         item, _ = self.library.replace_original(self.library.review_original(CANDLE), board("Blue"))
         self.library._now = lambda: datetime(2026, 1, 1)
-        before = self.snapshot()
-        with self.assertRaises(LibraryError):
-            self.original_action("restore_original")
-        self.assertEqual(before, self.snapshot())
-        self.assertEqual(self.library.get(item.id), item)
+        self.original_action("restore_original")
+        self.assertEqual(
+            self.library.get(item.id),
+            replace(item, name="Candle - revised", revision=item.revision + 1),
+        )
 
     def test_case_only_rename_keeps_link_and_other_reserved_rename_is_rejected(self):
         item, _ = self.library.replace_original(self.library.review_original(CANDLE), board("Blue"))
@@ -319,8 +317,10 @@ class CatalogLibraryTests(unittest.TestCase):
         self.assertEqual(item.category_id, category.id)
         self.assertEqual([graphic.id for graphic in self.library.graphics(category.id)], [item.id])
         self.original_action("restore_original")
-        self.assertEqual([graphic.id for graphic in self.library.graphics(category.id)], [CANDLE])
-        self.assertEqual(self.library.get(item.id).deleted_category_name, "Renamed")
+        self.assertCountEqual(
+            [graphic.id for graphic in self.library.graphics(category.id)], [CANDLE, item.id]
+        )
+        self.assertFalse(self.library.get(item.id).trashed)
         self.assertEqual(self.catalog.asset(CANDLE), original)
 
     def test_combined_reorder_keeps_custom_original_slot_through_replace_and_restore(self):
@@ -335,7 +335,9 @@ class CatalogLibraryTests(unittest.TestCase):
         replaced = [item.id if identity == CANDLE else identity for identity in expected]
         self.assertEqual([graphic.id for graphic in self.library.graphics(category)], replaced)
         self.original_action("restore_original")
-        self.assertEqual([graphic.id for graphic in self.library.graphics(category)], expected)
+        self.assertCountEqual(
+            [graphic.id for graphic in self.library.graphics(category)], [*expected, item.id]
+        )
         self.assertEqual(self.library.get(item.id).message, board("Blue"))
 
     def test_mixed_reorder_rejects_hidden_deleted_duplicate_missing_and_foreign_ids(self):
@@ -378,7 +380,8 @@ class CatalogLibraryTests(unittest.TestCase):
         self.original_action("restore_original")
         self.assertIn(CANDLE, [graphic.id for graphic in self.library.graphics(original_category)])
         self.assertEqual(self.library.get(item.id).category_id, SAVED_CATEGORY_ID)
-        self.assertEqual(self.library.get(item.id).deleted_category_name, "Saved")
+        self.assertIsNone(self.library.get(item.id).deleted_category_name)
+        self.assertFalse(self.library.get(item.id).trashed)
 
     def test_drag_to_new_category_validates_then_changes_both_once(self):
         state = self.library.overlay(CANDLE)
@@ -543,7 +546,7 @@ class CatalogLibraryTests(unittest.TestCase):
         restored = self.library.restore(item.id, item.revision)
         self.assertEqual(restored.category_id, category.id)
 
-    def test_restore_original_archives_elsewhere_replacement_and_recreates_original_category_atomically(
+    def test_restore_original_keeps_elsewhere_replacement_and_recreates_original_category_atomically(
         self,
     ):
         category_id = self.catalog.asset(CANDLE).category_id
@@ -554,18 +557,15 @@ class CatalogLibraryTests(unittest.TestCase):
             category.id, category.revision, self.library.generation, disposition="delete"
         )
         self.library._now = lambda: datetime(2026, 1, 1)
-        before = self.snapshot()
-        with self.assertRaises(LibraryError):
-            self.original_action("restore_original")
-        self.assertEqual(before, self.snapshot())
-        self.library._now = lambda: datetime(2026, 2, 1, tzinfo=UTC)
         generation = self.library.generation
         self.original_action("restore_original")
         self.assertEqual(self.library.generation, generation + 1)
         self.assertIn(CANDLE, [value.id for value in self.library.graphics(category_id)])
         archived = self.library.get(item.id)
-        self.assertTrue(archived.trashed)
-        self.assertEqual(archived.deleted_category_name, "Saved")
+        self.assertFalse(archived.trashed)
+        self.assertEqual(archived.name, "Candle - revised")
+        self.assertEqual(archived.category_id, SAVED_CATEGORY_ID)
+        self.assertEqual(archived.captured_utc, item.captured_utc)
         self.assertEqual(archived.message, item.message)
 
     def test_new_replacement_after_removed_category_does_not_leave_empty_category_on_failure(self):

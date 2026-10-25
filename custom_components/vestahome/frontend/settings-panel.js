@@ -1,9 +1,10 @@
 // Local presentation preferences only. HA owns board connections and credentials.
 import {UI_LABELS} from './shared-labels.js';
-import {dialogChrome} from './dialog-chrome.js';
+import {dialogChrome,savedFeedback} from './dialog-chrome.js';
 import {BoardSettingsPanel} from './board-settings-panel.js';
 import {CategorySettingsPanel} from './category-settings-panel.js';
 import {SettingsInformation} from './settings-information.js';
+import {GatewayManagementPanel} from './gateway-management-panel.js';
 import {presentationSettings,presentationPreference,PREFERENCE_ERROR} from './presentation-settings.js';
 export {DEFAULT_PRESENTATION,presentationSettings,presentationPreference} from './presentation-settings.js';
 
@@ -18,13 +19,14 @@ export function installSettingsFooter(dialog){
     page.dataset.settingsFooterPage=name;page.className='settings-footer-page';page.hidden=true;
     feedback.className='settings-footer-feedback';actions.className='settings-footer-actions';page.append(feedback,actions);footer.append(page);pages.push(page);
     const move=(selector,target,root=section)=>{const node=root?.querySelector(selector);if(node)target.append(node);};
-    const fields={boards:['[data-board-error]','[data-board-status]'],categories:['[data-category-error]','[data-category-status]'],general:['[data-error]'],diagnostics:['[data-diagnostics-status]']}[name]||[];
+    const fields={boards:['[data-board-error]','[data-board-status]'],categories:['[data-category-error]','[data-category-status]'],general:['[data-error]'],diagnostics:['[data-diagnostics-status]'],vestahome:['[data-gateway-error]']}[name]||[];
     for(const selector of fields)move(selector,feedback);
     if(name==='general')move(':scope > [data-status]',feedback,dialog);
     const form=section?.querySelector('form'),buttons=section?.querySelector('footer');
     if(form&&buttons){form.id='settings-'+name+'-form';for(const button of buttons.querySelectorAll('button'))if(button.type==='submit')button.setAttribute('form',form.id);actions.append(buttons);}
     if(name==='categories')for(const selector of ['[data-category-refresh]','[data-category-outcome]','[data-category-retry]'])move(selector,actions);
     if(name==='diagnostics')move('[data-diagnostics-refresh]',actions);
+    if(name==='vestahome')move('[data-gateway-actions]',actions);
   }
   dialog.append(footer);
   return {show(name){for(const page of pages)page.hidden=page.dataset.settingsFooterPage!==name;}};
@@ -54,7 +56,7 @@ export class SettingsPanel {
               <span class="integer-stepper-buttons"><button type="button" data-speed-step="1" aria-label="Increase ${UI_LABELS.FlapAnimationSpeedLabel}">▲</button><button type="button" data-speed-step="-1" aria-label="Decrease ${UI_LABELS.FlapAnimationSpeedLabel}">▼</button></span>
             </span>
             <p id="settings-animation-help" class="settings-accessible-help">1 is slowest; 5 is fastest. Turning flap animation off keeps transition preview available without cycling through intermediate tiles. Automatic Live board animations respect reduced-motion preferences. Explicit Preview remains available. Board appearance belongs to each board, not Application settings.</p></div>
-            <p data-error class="error" role="alert"></p><footer><button type="button" data-cancel>${UI_LABELS.Cancel}</button><button class="primary" type="submit">${UI_LABELS.Save}</button></footer>
+            <p data-error class="error" role="alert"></p><footer><button type="button" data-cancel>${UI_LABELS.Cancel}</button><button data-save class="primary" type="submit">${UI_LABELS.Save}</button></footer>
           </form>
         </section>
         <section id="settings-categories" role="tabpanel" aria-labelledby="settings-tab-categories" hidden><div class="settings-section-heading"><h3>${UI_LABELS.LibraryCategoriesHeading}</h3><div data-category-toolbar></div></div><div data-category-settings></div></section>
@@ -70,25 +72,26 @@ export class SettingsPanel {
           <p class="settings-accessible-help">Automatic reads use Home Assistant listeners with a 30-minute interval. Enable or disable them in the board editor. Manual refresh and post-publish verification remain available. Playground has no polling. Dashboard cards update silently; no HA notifications are sent.</p>
         </section>
         <section id="settings-scheduling" role="tabpanel" aria-labelledby="settings-tab-scheduling" hidden><div class="settings-section-heading"><h3>Scheduling</h3></div><p>Scheduling and quiet-hours settings will be revisited. Existing schedules are unchanged. Review them in Schedule / History; opening Settings does not publish or schedule anything.</p></section>
-        <section id="settings-vestahome" role="tabpanel" aria-labelledby="settings-tab-vestahome" hidden><div class="settings-section-heading"><h3>${VESTAHOME_NAME}</h3></div><p class="settings-vestahome-placeholder">Setup instructions and synchronized clients will appear here in a future update. Client pairing and synchronization are not available yet.</p></section>
+        <section id="settings-vestahome" role="tabpanel" aria-labelledby="settings-tab-vestahome" hidden><div class="settings-section-heading"><h3>${VESTAHOME_NAME}</h3></div><div data-gateway-management></div></section>
       </div></div><p data-status role="status"></p><button data-close hidden>${UI_LABELS.Close}</button>`;
-    workspace.shadowRoot.append(this.dialog);this.boards=new BoardSettingsPanel(this);this.categories=new CategorySettingsPanel(this);this.information=new SettingsInformation(this);this.button.onclick=()=>this.open();
+    workspace.shadowRoot.append(this.dialog);this.boards=new BoardSettingsPanel(this);this.categories=new CategorySettingsPanel(this);this.information=new SettingsInformation(this);this.gateway=new GatewayManagementPanel(this);this.button.onclick=()=>this.open();
     this.q('[data-close]').onclick=()=>this.dialog.close();this.q('[data-cancel]').onclick=()=>this.dialog.close();
     this.q('form').onsubmit=event=>{event.preventDefault();this.save();};
     this.q('form').oninput=()=>{this.clearFeedback();this.syncEnabled();};
     for(const button of this.dialog.querySelectorAll('[data-speed-step]'))button.onclick=()=>{const input=this.q('[data-speed]');if(input.disabled)return;input.stepUp(Number(button.dataset.speedStep));this.clearFeedback();};
     for(const button of this.dialog.querySelectorAll('[data-page]')){button.onclick=()=>this.page(button.dataset.page);button.onkeydown=event=>this.navigate(event,button);}
-    this.dialog.oncancel=event=>{event.preventDefault();this.dialog.close();};this.dialog.onclose=()=>{this.boards.close();this.categories.close();this.information.close();this.clearFeedback();this.q('[data-speed]').value='';this.q('[data-enabled]').checked=this.current.animationEnabled;if(workspace.isConnected)this.button.focus();};
+    this.dialog.oncancel=event=>{event.preventDefault();this.dialog.close();};this.dialog.onclose=()=>{this.boards.close();this.categories.close();this.information.close();this.gateway.close();this.clearFeedback();this.q('[data-speed]').value='';this.q('[data-enabled]').checked=this.current.animationEnabled;if(workspace.isConnected)this.button.focus();};
     dialogChrome(this.dialog);this.footer=installSettingsFooter(this.dialog);this.q('[data-speed]').title=this.q('#settings-animation-help').textContent;this.apply(this.current);
   }
   q(selector){return this.dialog.querySelector(selector);}
   page(name){
     if(this.pageName==='categories'&&name!=='categories')this.categories?.close();
     if(this.pageName==='diagnostics'&&name!=='diagnostics')this.information?.close();
+    if(this.pageName==='vestahome'&&name!=='vestahome')this.gateway?.close();
     const changed=this.pageName!==name;this.pageName=name;this.footer?.show(name);
     for(const button of this.dialog.querySelectorAll('[data-page]')){const active=button.dataset.page===name;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;this.q('#settings-'+button.dataset.page).hidden=!active;}
     if(changed){const body=this.q('.settings-body');if(body)body.scrollTop=0;}
-    if(changed&&this.dialog.open){if(name==='categories')this.categories?.open();if(name==='diagnostics')this.information?.open();}
+    if(changed&&this.dialog.open){if(name==='categories')this.categories?.open();if(name==='diagnostics')this.information?.open();if(name==='vestahome')this.gateway?.open();}
   }
   navigate(event,button){const pages=[...this.dialog.querySelectorAll('[data-page]')].map(tab=>tab.dataset.page),index=pages.indexOf(button.dataset.page);const next=event.key==='Home'?0:event.key==='End'?pages.length-1:event.key==='ArrowDown'||event.key==='ArrowRight'?(index+1)%pages.length:event.key==='ArrowUp'||event.key==='ArrowLeft'?(index+pages.length-1)%pages.length:-1;if(next<0)return;event.preventDefault();this.page(pages[next]);this.q(`[data-page="${pages[next]}"]`).focus();}
   open(){if(this.dialog.open)return;this.clearFeedback();this.q('[data-enabled]').checked=this.current.animationEnabled;this.q('[data-speed]').value=String(this.current.animationSpeed);this.syncEnabled();this.page('boards');this.dialog.showModal();this.q('[data-page="boards"]').focus();this.boards.open();}
@@ -105,9 +108,9 @@ export class SettingsPanel {
     this.clearFeedback();let value;
     try{value=presentationSettings({...this.current,animationEnabled:this.q('[data-enabled]').checked,animationSpeed:Number(this.q('[data-speed]').value)});}
     catch{this.q('[data-error]').textContent=PREFERENCE_ERROR;return;}
-    try{this.apply(value);const stored=this.preference.write(value);this.q('[data-status]').textContent=stored?'Saved in this browser profile. Board content and physical settings are unchanged.':'Applied for this session only. Browser storage is unavailable; these preferences will not survive reload.';}
+    try{this.apply(value);const stored=this.preference.write(value);this.q('[data-status]').textContent=stored?'':'Applied for this session only. Browser storage is unavailable; these preferences will not survive reload.';if(stored)savedFeedback(this.q('[data-save]'));}
     catch{this.q('[data-error]').textContent=APPLY_ERROR;}
   }
   close(){this.dialog.close();}
-  disconnect(){this.boards.close();this.categories.close();this.information.close();this.dialog.close();}
+  disconnect(){this.boards.close();this.categories.close();this.information.close();this.gateway.close();this.dialog.close();}
 }

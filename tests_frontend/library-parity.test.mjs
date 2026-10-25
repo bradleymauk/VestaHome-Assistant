@@ -77,7 +77,7 @@ test('A successful gallery undo requests focus on the restored visible item or t
     value.mutation=async()=>{item.trashed=false;};value.categories=value.items=async()=>{};
     value.library.querySelector=selector=>selector==='[data-items]'?gallery:status;value.library.querySelectorAll=()=>visible?[row]:[];
     await LibraryPanel.prototype.undoDelete.call(value);
-    assert.equal(value.focusAfterElement,visible?row:gallery);assert.equal(gallery.tabIndex,-1);assert.equal(value.undo.length,0);assert.match(status.textContent,/Restored board/);
+    assert.equal(value.focusAfterElement,visible?row:gallery);assert.equal(gallery.tabIndex,-1);assert.equal(value.undo.length,0);assert.equal(status.textContent,'');
   }
 });
 

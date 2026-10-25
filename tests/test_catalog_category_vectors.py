@@ -63,9 +63,13 @@ class CatalogCategoryVectorTests(unittest.TestCase):
         replacement, _ = library.replace_original(library.review_original(CANDLE), message("Blue"))
         self.assertEqual([item.name for item in library.graphics(category)], case["orderedNames"])
         self.restore_original(library)
-        self.assertEqual([item.name for item in library.graphics(category)], case["orderedNames"])
+        self.assertCountEqual(
+            [item.name for item in library.graphics(category)],
+            [*case["orderedNames"], "Candle - revised"],
+        )
         self.assertEqual(library.get(replacement.id).message, message("Blue"))
-        self.assertTrue(library.get(replacement.id).trashed)
+        self.assertFalse(library.get(replacement.id).trashed)
+        self.assertEqual(library.get(replacement.id).name, "Candle - revised")
 
     def check_mixed_removal(self, library, catalog, case):
         category_id = catalog.asset(CANDLE).category_id

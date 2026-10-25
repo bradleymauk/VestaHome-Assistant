@@ -1,7 +1,437 @@
 # VestaHome Assistant work status
 
+## BACK-055 Windows retained Resume/application service (2026-10-24)
+
+The parent adds an explicit saved-context Resume owner over one retained protected
+connection, immutable local lease, and credential-store-backed Windows adapter.
+The actual WPF connection service now retires/drains explicit Resume work before
+replacement Save and store disposal, without startup/Save auto-Resume or new UI.
+Known local currentness does not prove unobserved HA role/token freshness; server
+principal/grant checks remain required on every read. No Python runtime, browser
+UI, shared frame, import/lock or production provider changes.
+
+Parent Release and Debug each pass 318 Gateway tests and 50 isolated Windows/WPF
+integration tests with zero build/analyzer warnings/errors or skips. New Resume
+context/lease/owner classes have 100% line/branch coverage in both configurations.
+Explicit close has deterministic cancellation coverage before linked callbacks.
+The parent still holds full Strict/release validation for existing aggregate
+Gateway coverage gaps in unchanged intent/journal/stamp codecs; no floor or guard
+was weakened. All 65 selected HA server regressions and 47 shared Resume cases
+pass, and both repositories' text/diff checks pass. Next BACK-055: Library-read session/stamp/
+application wiring and explicit pairing/Resume controls. Production checkpoint
+independence/migration and actual HA/WSS remain gates. No real HA/device/key,
+installation, commit or push.
+
+## BACK-055 explicit checkpoint management (2026-10-24)
+
+Added browser-owned Inspect / Review / Confirm recovery and coordinator activation
+over the existing configured guarded host. Inspection explicitly retires admission;
+no first use, seed, migration, restore blessing, approval replay or client Resume is
+introduced. Exact host/coordinator generations, metadata, reviewer and one-use
+confirmation pin the decision. Recovery only settles the prepared successor and
+closes an uncertain marker only for its exact known proposed hash. Reviewer
+revocation/precommit checks fence checkpoint SQL settlement; cancellation/late
+invalidation cannot leave active admission. Product Settings controls reuse the
+fixed footer, unchecked consent and manual reinspection, with no notifications.
+
+All 13 new maintenance tests and 188 selected gateway regressions pass. All 513
+frontend tests pass with exact Node 24.19.0 and the unchanged permission/no-warning
+gate; PATH's updated bundled Node initially failed preflight, then a retained
+matching runtime was selected for this process only. No install/pin/gate changes.
+The first complete pinned foundation gate passed all 1,020 tests (253.070 seconds).
+A source review then found the private preview's static module list lacked the
+management components; both are now included/versioned, with a synthetic archive
+regression. All eight package tests pass. The final complete pinned offline gate
+passes all 1,021 tests in 265.080 seconds with zero failures/skips, including
+lint/format/text/contract checks; all 513 pinned frontend tests pass on the final
+source tree. Both repositories' text/diff checks pass.
+An actual-HA malformed-checkpoint
+dispatch test is authored but unrun in this Windows/socket-free lane; no fresh
+computed checkpoint-state min/max/theme/focus acceptance is claimed: the attempted
+computer-use/browser attachment returned no available browser. No .NET
+runtime changes, real HA/device/key, production provider/path choice, imported lock
+change, commit or push. Next BACK-055: retained Windows Resume/application
+composition, then Library-read wiring. BRAD: checkpoint placement/restore
+independence and explicit format migration remain installation gates.
+
+## BACK-055 Windows Resume framing and shared candidate vectors (2026-10-24)
+
+The parent now has immutable typed Resume decoding, explicit saved-context
+request construction and exact result comparison over the existing opaque
+carrier. Independent Python matching and an explicit path/hash checker consume
+the same shared candidate without copying imported fixtures or changing locks.
+Neither codec sends commands, consumes callbacks, establishes trust or activates
+grants; retained Windows Resume/application composition remains a separate gate.
+
+All 47 shared cases pass in both independent implementations. The 21 focused
+Python matcher/adapter regressions pass. Parent Release analyzer build has zero
+warnings/errors and all 301 Gateway tests pass in both Release and Debug; the two
+new classes have 100% line/branch coverage in both configurations. Parent .NET
+evidence is Focused, not full-solution Strict; collectors noted existing TRX result
+replacement. The complete pinned HA offline foundation gate passes all 1,007 tests
+in 263.798 seconds with zero failures/skips, including lint/format/text/contract
+checks. Both repositories' text/diff checks pass. Actual HA/WSS acceptance remains
+unverified.
+No real HA/device/credentials, production activation, frontend changes, imported
+lock changes, commit or push. Next BACK-055: checkpoint activation/recovery
+management and retained Windows Resume/application composition, then Library-read
+wiring. BRAD: production checkpoint placement/restore independence and explicit
+format migration remain installation gates.
+
+## BACK-055 retained client command and Resume framing (2026-10-24)
+
+Implemented admin-only vestahome/gateway/client with exact opaque inner-string
+admission and one retained dedicated principal/controller per socket. Describe
+and original-principal receipt lookup use existing guarded session dispatch.
+The explicit candidate Resume envelope carries exact saved history/identity
+revision; bare Resume and changed incarnations are rejected. Pair/Unpair only
+stage independent browser review and return correlated uncertainty, never approve,
+commit, activate or permit replay. Disconnect/cancellation/invalid authority and
+provider replacement close owners/grants; binding/dispatch is serialized, bounded
+and late private replies are suppressed. Setup creates no provider/path/capability.
+
+All 17 new framing/adapter tests and 175 selected gateway regressions pass.
+The final pinned offline foundation gate passes all 1,003 tests in 465.255 seconds
+with zero failures/skips, including lint/format/text/contract checks. Both
+repositories' text/diff checks pass. Three
+actual-HA dispatch tests are authored but unrun in this Windows/socket-free lane.
+No frontend or .NET runtime changes, live HA/device, real keys, imported locks,
+provider activation, commit or push. The new parent candidate documents framing,
+not frozen cross-platform parity. Next BACK-055: typed Windows Resume framing and
+shared vectors, explicit checkpoint activation/recovery management, then Library-
+read application wiring. BRAD: production checkpoint placement/restore independence
+and explicit format migration remain installation gates.
+
+## BACK-055 independent management review UI/adapter (2026-10-24)
+
+Implemented a normal-browser administrator reviewer distinct from dedicated
+clients, a bounded staged request/two-step server review owner, and the product
+Settings / VestaHome consent/Review/Approve panel. The registered management-only
+command retains one browser identity across messages and defaults to constant
+unavailable without an explicitly configured provider. Setup creates no gateway
+store/path or pairing capability. Client tokens cannot self-approve; confirmations
+cannot transfer to another browser. Both client and reviewer fence precommit and
+private delivery. Replacement/stop retires admission, and lost/cancelled approvals
+stay uncertain without replay or silent repair. Existing original receipts survive.
+
+All 17 new foundation tests, 158 selected gateway regressions and all 507 frontend
+tests pass; lint/format pass. The first full gate ran 986 tests but had one
+content_backup_timeout error; all 34 unchanged content-backup tests then passed
+in focused discovery (40.687 seconds). No timeout/gate or backup source was changed;
+the cause remains unproven. The final complete pinned rerun passes all 986 tests
+in 608.941 seconds with zero failures/skips, including lint/format/text/contract
+checks. Two actual-HA decorator/dispatch tests are authored but not executed in
+this Windows/socket-free lane. No fresh rendered browser/theme/size acceptance:
+browser/computer-control tools are unavailable in this session. Official pinned
+HA browser connection/token source was reviewed; no real HA/key/device was used.
+Next BACK-055: exact client mutation/Resume history framing and registered client
+adapter, explicit checkpoint activation/recovery management, then Library-read
+application wiring. BRAD: production checkpoint placement/restore independence
+and explicit format migration remain installation gates. No .NET runtime or
+imported-lock changes, production provider activation, commit or push.
+
+## BACK-055 connection-bound session dispatch (2026-10-24)
+
+Implemented internal retained ledger snapshots and a trusted connection/session
+controller for Describe, original-principal receipt lookup and explicit Resume.
+Resume requires a separately confirmed full identity/history plus exact durable
+user/token/client/epoch/scopes/boards. It changes no durable row. Grants bind to
+the exact principal/connection and coordinator generation; reconnects must Resume,
+and an old connection's close cannot remove its replacement's grant. Pair/Unpair
+submissions cannot self-approve through dispatch. Corruption/cancellation/revocation
+deny private delivery; snapshots use the guarded host's existing worker owner.
+
+All 18 new session tests and 141 selected gateway regressions pass, including
+actual isolated SQLite/principal composition, post-Unpair receipt lookup,
+reconnect, suspend/reactivate, retained cancellation and wrong-thread cleanup.
+A read-concurrency review additionally keeps the pinned checkpoint visible during
+read-only work and rejects busy writes before review consumption. The initial
+full gate was deliberately stopped before changing inputs for that fix. The final
+pinned offline foundation gate passes all 969 tests in 312.148 seconds with zero
+failures/skips, including lint/format/text/contract checks. Both repositories'
+text/diff checks pass. No production command family,
+HA setup hook, management UI, capability, path, automatic Resume or imported-lock
+change. This is the session-controller portion of the requested management/
+dispatch slice, not installed HA dispatch or completion of BACK-055.
+Next BACK-055: trusted management UI/independent reviewer lifetime, exact Resume
+history framing and actual HA adapter registration, then the Library-read bridge.
+BRAD: checkpoint placement/restore independence and explicit format migration
+remain installation gates. No live HA/device, real credentials, commit or push.
+
+## BACK-055 guarded pairing commits/recovery (2026-10-24)
+
+Implemented the host-only GuardedLedgerHost composition over a distinct prepared
+checkpoint format. Exact trusted review consumption precedes synchronous read/
+grant retirement. One retained worker prepares independent before/after hashes,
+holds the checkpoint writer lock across the ledger CAS and settles only an exact
+observed hash. Explicit recovery never replays approval or activates authority.
+The worker precommit fence rechecks principal/installation/stopped generation on
+the event loop and claims a one-use memory permit bounded by principal expiry.
+Revocation/cancellation before claim denies commit; later invalidation suppresses
+private delivery without discarding the durable original receipt.
+
+All 24 new focused tests pass, including Pair/Unpair, competing store locks,
+lost preparation/ledger/final-checkpoint replies, restart-object recovery,
+revocation after SQL update, expiry, cancellation before/after commit and retained
+stop ownership. Recovery settles only the prepared successor hash: an old hash
+after uncertainty cannot distinguish an absent commit from stale restore and
+stays blocked for explicit management. A restart-object test proves restored
+pre-Unpair approvals cannot be resurrected. Partial native first-use state also
+remains unavailable/preserved, not silently repaired. The final pinned offline
+foundation gate passes all 951 tests with zero failures/skips (658.304 seconds),
+including lint/format/text/contract gates. All 123 selected gateway regression
+tests also pass. Both repositories' text/diff checks pass. This is offline
+foundation evidence, not installed HA, HACS, device or release acceptance.
+No .NET runtime changes, imported contracts/locks, endpoint/UI activation, real
+HA/device/credentials, production paths, commit or push. Next BACK-055: trusted
+management UI and HA command/Resume dispatch, then the approved Library-read
+bridge. BRAD: production checkpoint location/restore independence and explicit
+format migration must be reviewed before installation. BACK-055 remains open.
+
+## BACK-055 trusted checkpoint/review management (2026-10-24)
+
+Implemented a distinct explicit-path checkpoint SQLite format/provider and a
+retained management owner. The required first-use decision comes from trusted
+management, not file absence. Known missing, corrupt, partial and foreign state
+cannot become empty/fresh state. Exact CAS and next-generation-only advancement
+reject rollback, same-generation replacement and silent history changes. Reads
+create nothing and expose no expectation until complete; every I/O operation
+retires coordinator admission. Confirmation consumes an exact one-shot object;
+cancel/close retain actual writes and suppress stale publication until reread.
+
+Trusted pairing reviews now bind the independent checkpoint, current coordinator
+generation, live dedicated principal, outer operation/client/history/challenge,
+exact independently approved scopes/boards and expected/proposed immutable ledger.
+Pure proposal validation rejects stale bases and duplicate operations, without
+persisting a ledger or activating grants. Copied/replayed/retargeted reviews,
+revocation, suspension/reactivation and changed expectations cannot be consumed.
+Cancelled cleanup still retires reviews; final lease/principal checks protect
+against reentrant expectation callbacks.
+
+All 27 new focused tests pass, including durable CAS/lost-commit behavior,
+restart, stale/same-generation ledger restore and real checkpoint/coordinator/
+principal composition. The full pinned offline foundation gate passes all 927
+tests with no failures/skips; lint, formatting, text and diff checks pass. No installed
+HA, endpoint, management UI, runtime-grant activation, automatic path selection,
+credential access, imported-lock change, commit or push. BRAD: actual production
+checkpoint location/restore independence must be reviewed; lexical separation
+does not prove independent backup history. Guarded ledger/checkpoint commit,
+uncertain-result recovery and worker precommit fences must precede HA dispatch
+and the Library-read bridge. BACK-055 remains incomplete.
+
+## HA-003 / BACK-074 continuation (2026-10-24)
+
+Color field remains protected against replacement and rename-to-name even while
+deleted; physical boards cannot claim Playground. Save Board uses the shared
+category Add footer and indented fields. Inline category focus clearance and
+Add category spacing now match the requested treatment. Flagship rows use equal
+grid tracks; confirmed Saves briefly overlay green/check feedback without size
+changes, with stale/error/uncertain outcomes excluded. Diagnostics Refresh uses
+the common far-left position. Add Board starts with WPF-style Vestaboard, disabled
+Note/Note Array cards and a separate use playground action. HA remains silent.
+
+All 500 frontend tests and the full 900-test offline foundation gate pass, with
+pinned lint/format/text checks and no failures or skips. Two old regression
+fixtures now honor Color field's protected-name rule. WPF passes 223 selected
+tests including its full native startup smoke with a zero-warning/error Release
+build; the parent TODO owns its detailed evidence. Browser-control tools were
+unavailable for a fresh rendered HA review in this resumed session.
+Live HA/runtime and final rendered
+browser/theme/DPI acceptance remain pending; no real keys/devices, production
+data, imported-lock changes, commit or push.
+
+## HA-003 board/settings/recovery parity follow-up (2026-10-23)
+
+Owner follow-up: full Add Board setup parity is now approved, with HA silent.
+The production config flow/UI now carry name, appearance, native Area and
+automatic-read setup, explicit hostname resolution, emailed-token enablement,
+new-key backup and read-verified Save. Initial native preferences are projected
+idempotently; later edits retain the existing journal. Only newly issued keys
+are offered for backup; stored keys are never returned. Uncertain enablement
+aborts instead of inviting an automatic retry. Actual Library Saved/Deleted
+hover placement (not only the shared History helper) now avoids row actions and
+suppresses duplicate inline previews. Diagnostic refresh success text is quiet.
+The three old restore assertions expecting active replacements to become trash
+now check the approved active revised copy, payload and category preservation.
+The full offline foundation gate passes 898 tests with pinned lint/format/text
+checks; actual-HA/runtime acceptance remains pending. New actual-HA flow tests
+are authored but not executed on Windows; they belong to the isolated Linux lane.
+
+Boards now render identity text and right-side room/location headers without a
+redundant Playground label. The editor uses matching symmetric body/control
+insets, focus clearance, WPF-style compact BLACK/WHITE samples and pinned
+`save board`. Native setup separates API selection, address and authentication;
+Back clears entered keys; discovery/authentication use the real native flow.
+The full setup extension above supersedes the earlier existing-key-only scope.
+Counts are right aligned, Saved focus includes category, edit focus is isolated,
+dropdown Add is centered/button-styled and hover previews avoid recovery actions
+or defer to an existing inline preview. Popup refresh is far left, including
+Settings/Library footer wrappers. Routine Settings/category/schedule/restore
+success text is quiet; storage warnings, errors, tests and uncertain-outcome
+guidance remain. Restore confirmations require an active replacement conflict;
+the authoritative original-review generation/revision fence remains required.
+All pinned frontend checks pass with no failures/skips/cancellations/todos;
+text/diff checks pass. Isolated rendering confirms the changed views and setup
+navigation; all edits/setup were cancelled without credentials or publishing.
+WPF's focused/native evidence is in the parent TODO. No live HA/device/production
+data, imported-lock changes, commit or push. Installed/theme/DPI acceptance remains.
+
+## HA-003 adjacent button / parity follow-up (2026-10-23)
+
+Filled adjacent action edges now match their own unfocused fill, with a standard
+44px destructive fallback and explicit 36px compact rows. Deleted hover no longer
+draws a misleading name-only inset inside the bundled focus group; the extra
+50px action gap remains. Alignment uses WPF's geometry bounds/22px size/1.4px
+rounded stroke. Saved is omitted from Settings category management, not removed
+from data/pickers. Schedule/History tabs use Library's pill treatment. Restore
+dialogs share single/bulk copy with WPF and omit "nothing is published".
+All 486 pinned frontend checks pass with zero failures/skips/cancellations/todos;
+text/diff checks pass. Isolated product rendering confirms matching 36px recovery
+actions and 44px standard actions, same-fill borders, grouped bundled focus,
+Saved omission and rounded Schedule tabs. Single and mixed restore reviews show
+the pinned copy/bullets and were cancelled without mutation. WPF validation is
+tracked in the parent TODO. No live HA, key, board, publishing, commit or push.
+Imported locks are unchanged. Broader device/theme/DPI acceptance remains open.
+
+## BACK-055 portable Library response (2026-10-23)
+
+Host-only portable SQL reads emit bounded v1 categories/boards with request,
+catalog and coherent snapshot correlation. The independent strict Python reader
+agrees on all 30 explicit parent original-JSON cases. Actual authorized SQL
+paging and prior read/identity/worker coverage pass all 62 focused tests.
+The Windows reader and memory-only atomic cache pass the parent Release analyzer
+build with zero warnings/errors and all five focused tests without skips.
+No endpoint/capability, durable cache or production WPF
+binding is enabled. Next: trusted management/runtime composition, then BACK-054
+protected persistence and explicit cache viewing/adoption. No live HA/key/board.
+The current broader HA run was interrupted after exceeding fifteen minutes
+without returning a result; no full-suite pass is claimed. The preceding
+completed full HA gate has three restore-expectation failures.
+
+## BACK-055 Library-read worker integration (2026-10-23)
+
+The authorized read session now composes with LibraryService's existing busy gate,
+retained worker and shutdown drain. One read-only catalog transaction captures
+logical pages/payloads and collection/generation/catalog binding. Continuations
+and point fetches reject changed snapshots; legacy stores are not migrated.
+All 61 focused read/identity/worker tests pass, including ten new temporary SQL
+integration tests. Lint/formatting pass. The full pinned gate runs 888 tests:
+885 pass; the same three prior archive-expectation assertions fail in
+test_catalog_wire and test_library_bulk_recovery. All 33 explicit parent stamp
+cases still agree; no new read-path failure. Prior HA-003 restore-test failures
+are not resolved by this slice. No endpoint/capability is
+registered; Python handoff bytes are not a portable response contract. Next:
+portable page schema/vectors and .NET validation/correlation, trusted management/
+runtime composition, then BACK-054 cache/adoption. No real HA/key/board, commit/push.
+
+## HA-003 Deleted row action placement correction (2026-10-23)
+
+The bundled marker now has its own column before the existing right-hand
+Delete/Restore group, rather than forcing that group onto a new line. Narrow
+layouts retain the marker immediately left of right-aligned actions below the
+name. This is presentation only; recovery and selection behavior are unchanged.
+Owner follow-up adds 50px after a visible bundled marker, in addition to the
+existing row gap, while leaving Delete/Restore anchored at right. Empty user-board
+marker columns receive no additional margin.
+The name/category and bundled badge now share one focus group; Delete/Restore
+remain outside its outline. The extra 50px gap is outside that focus group.
+All 481 pinned frontend checks pass and git diff --check passes. Rendered confirmation remains
+pending because the prior Firefox computer-use session was policy-blocked.
+
 Parent roadmap: VestaHome RMAP-006 / HA-001–003 / SPEC-006. This file tracks only
 Python delivery; VestaHome TODO.md owns cross-product priority and decisions.
+
+## Shared Library delivery scope (owner choice 2026-10-23)
+
+The first BACK-055 connection-only slice is now implemented in source: a registered
+constant-descriptor check on HA's existing authenticated WebSocket channel, wired
+to Windows Test HA access after token authentication. See the checkpoint below;
+this is not yet Library access, download/cache delivery or installed acceptance.
+
+Initial BACK-054 delivery is online shared Library editing plus read-only cached
+viewing while HA is unavailable. Target one LAN-only HA/VestaHome Assistant
+installation and 2–3 WPF clients, with no Internet relay or exposure. Standalone
+operation and drafts remain independent; reconnect refreshes the cache before
+shared writes, with no offline shared-edit queue or automatic local-content upload.
+Parent BACK-076 retains full offline editing/reconciliation as owner-deferred
+future work, not a first-delivery gate. BACK-055 secure connection/compatibility
+and BACK-056 state/UI work remain necessary. The narrowed contracts and first
+connection-only check are recorded below; trusted Library-read admission and cache
+delivery remain separate next slices, not expansion of offline Library intents.
+Existing schedules/credentials and deferred work are unchanged.
+The contract-narrowing pass now explicitly separates parent initial acceptance
+from preserved BACK-076 design/acceptance. Existing schemas, imported lock hashes,
+vectors and reusable components/tests are retained; no offline edit machinery is
+automatically composed or required for initial feature acceptance. Common online
+authorization and uncertain-request receipt recovery remain active. Next is the
+Library-read identity/authorization and snapshot contract before cache delivery.
+This Library scope decision implies no live authorization or completed sync.
+
+## BACK-055 minimal authenticated connection check (2026-10-23)
+
+Implemented `vestahome/connection/check` with a completed-current-setup marker and
+fresh dedicated administrator principal checks. Replacement setup, shutdown,
+revocation and cancellation cannot emit a successful descriptor; callbacks always
+close. The exact descriptor exposes product, connection version and only
+`connection-check-v1`, never identities, content, permissions or Library readiness.
+No persistent store, client registration, offline queue or mutation was enabled.
+The WPF client performs one check after auth on the same protected socket/deadline;
+incompatible results block explicit connection Save and preserve existing settings.
+
+All 31 explicit parent response cases agree in independent .NET/Python readers.
+Nine isolated Python tests cover the codec, fresh principal, lifecycle and actual
+source decorator/registration order. The full pinned offline gate passes all 861
+tests without failures/skips; lint/format/text/contracts pass. Parent Release
+gateway and connection/discovery focused tests pass; see parent TODO for final
+counts and evidence. The actual HA decorator/dispatch regression is authored in
+tests_ha/test_gateway_connection.py but not executed on this Windows offline host.
+No real HA, credentials, board, installed TLS/browser/native UI, full Strict,
+commit or push. BACK-055 as a whole remains incomplete. Next is the trusted
+Library-read identity/authorization and snapshot contract before BACK-054 cache
+delivery, not BACK-076 offline shared-edit composition.
+
+## BACK-075 Library double-click shortcuts (2026-10-23)
+
+Implemented for Graphics carousel cards and Graphics/Saved board previews using
+the existing revalidated Playground load. Deleted, unresolved, stale, editing and
+disabled targets remain ineligible; Saved name/metadata double-click still edits.
+An in-flight first-click selection may retain a double-click only for the exact
+row/session/view/generation. Failed or obsolete reads cannot load another board.
+No publish, Library mutation or new transport was added. Eight new isolated
+frontend tests and all 477 frontend checks pass; the full pinned offline gate
+passes all 852 tests without failures/skips. Parent Release analyzer build and
+partial Layout native smoke also pass, including WPF interaction routing.
+Owner rendered/browser acceptance remains open; no installed HA, physical device,
+real credentials, full release validation, commit or push. Parent TODO.md owns
+cross-product status and priority.
+
+## Current BACK-055 offline exchange checkpoint (2026-10-23)
+
+Independent strict mutation/Describe/failure decoders now consume the parent's
+candidate envelopes. Exact kind-dependent fields, original-byte admission,
+history/operation identity and inner request/review/receipt comparisons preserve
+the existing pairing invariants. Resume is not a durable mutation; Describe is
+correlation only. Constant bounded failures expose no grants/raw errors and never
+prove rollback or authorize replay. Trusted host review must bind the entire
+outer intent, not merely an inner review ID. No emitter, HA command/adapter,
+durable client intent store, callback consumption, grant activation or sync added.
+
+Six new isolated tests and the full pinned offline gate (852 tests) pass with no
+failures/skips; lint/format/contracts/text/diff checks pass. The explicit-path/hash
+checker passes all 97 shared exchange cases without importing contracts or
+changing the lock; prior 52 pairing-wire and 35 reconciliation cases still agree.
+Parent Release/Debug analyzer builds pass all 234 gateway tests in each with zero
+warnings/errors and measured 100% line/branch coverage. This is not installed HA,
+TLS/device/native UI or full release acceptance. No real keys, commits or push.
+
+Parent TODO.md owns sequencing under the later online-only scope decision, not
+the older proposed offline retained client exchange/callback item. Common
+uncertain online-operation ownership/recovery remains required. Independent
+checkpoint persistence/advancement and
+lost-commit recovery, current-authority/precommit/delivery orchestration, runtime
+grant retirement, trusted full-envelope review, retention and installed adapters
+remain gates. Existing private metadata owners still admit no mutable composition
+or endpoint through this codec alone; BACK-055 is not complete.
 
 ## HA-003 narrow Library carousel follow-up (2026-10-23)
 
@@ -19,7 +449,7 @@ keyboard selection were checked; the 960px layout retained four equal cards.
 This is local product rendering, not installed HA, device or owner acceptance.
 The wider WPF/HA comparison and prior modal final-render review remain separate.
 
-## Current BACK-055 offline coordinator/history checkpoint (2026-10-22)
+## Earlier BACK-055 offline coordinator/history checkpoint (2026-10-22)
 
 Explicit integration-owned identity initialization, stable coordinator/CAS history
 rotation and independently supplied exact identity/ledger checkpoint validation

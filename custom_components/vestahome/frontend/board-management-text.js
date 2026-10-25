@@ -1,5 +1,8 @@
 // Authored HA-specific board-management copy; generated WPF labels remain unchanged.
 export const BOARD_TEXT=Object.freeze({
+  tokenRequestUrl:'https://www.vestaboard.com/local-api',
+  edit:'Edit board',boardName:'Board name',color:'Color',save:'save board',manualReads:'Automatic reads off',automaticReads:'Automatic reads (30 minutes)',
+  editHelp:'Edit board identity and preferences. Connection addresses and credentials remain protected in board setup.',
   add:'add board',name:'Name',area:'Location · Home Assistant Area',noArea:'No Area',
   noDevice:'Area assignment is unavailable until this board has a Home Assistant device.',
   polling:'Enable automatic reads (30 minutes)',silent:'Dashboard cards update silently. No HA notifications are sent.',
@@ -12,9 +15,17 @@ export const BOARD_TEXT=Object.freeze({
   keepHelp:'Keep the currently observed settings and acknowledge the recorded Save? Partial changes are not rolled back. Nothing will be published.',
   unknown:'The result was not confirmed. Refresh Boards before another change; do not repeat the action automatically.',
   setup:'Board setup',physical:'Flagship',playground:'Playground',origin:'Local API address',key:'Local API key',
+  vestaboard:'Vestaboard',note:'Note',noteArray:'Note Array',usePlayground:'use playground',
+  chooseApi:'Choose an API',localApi:'Local API',cloudApi:'Cloud API',unsupported:'not yet supported',details:'Local board details',authentication:'Local API authentication',next:'next',back:'back',
+  discover:'discover',token:'Emailed enablement token',existingKey:'Use an existing Local API key',enable:'enable Local API',requestToken:'request enablement token',
+  newKey:'New Local API key',copyKey:'copy key',downloadKey:'save key',keyBackedUp:'I have saved my new Local API key',
+  keyExportFailed:'The key could not be copied. Save it before continuing.',
+  activationHelp:'Enablement changes the board immediately. Cancelling does not undo enablement. Save the new key before leaving. Keys in HA configuration/backups and Local API HTTP traffic are not encrypted.',
+  activationUnknown:'Local API enablement was not confirmed and may have changed the board. Do not repeat it automatically. Check the board and preserve any new key; refresh Boards before starting again.',
   verify:'Verify and save connection',optionalKey:'Leave the key blank to retain the existing key. Stored keys are never displayed.',
   keyHelp:'Only the explicitly entered key is submitted to Home Assistant’s native configuration flow. It is never stored in this page or the recovery journal.',
   setupFailed:'Connection setup was not confirmed. Check the address and key, or refresh Boards before retrying an uncertain save.',
+  setupErrors:Object.freeze({invalid_name:'Enter a board name between 1 and 256 characters.',invalid_area:'The selected Home Assistant Area no longer exists. Choose another location.',invalid_origin:'Enter a valid HTTP board address.',invalid_key:'Enter a key or enablement token without whitespace or control characters.',invalid_auth:'The board rejected the key or enablement token.',cannot_connect:'Unable to reach the board. Check its address, port and network connection.',board_type_mismatch:'This is a Note board. A 6 × 22 Flagship is required.'}),
   setupDone:'Connection verified and configuration saved in Home Assistant',
   testDone:'Connection read succeeded. Nothing was published.',testFailed:'Connection test failed. Last observed content is retained.',
 });

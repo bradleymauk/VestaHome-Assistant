@@ -191,5 +191,8 @@ class ProtocolTests(unittest.TestCase):
                 "cannot_connect",
                 "invalid_response",
                 "board_type_mismatch",
+                "invalid_name",
+                "invalid_area",
+                "delivery_uncertain",
             },
         )

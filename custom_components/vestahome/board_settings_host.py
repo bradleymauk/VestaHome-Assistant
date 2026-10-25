@@ -27,7 +27,10 @@ def settings_snapshot(state, boards):
         "version": 1,
         "revision": str(state.revision),
         "preferred_entry_id": state.preferred,
-        "boards": [{**row, "appearance": profiles.get(row["entry_id"])} for row in boards],
+        "boards": [
+            {**row, "appearance": profiles.get(row["entry_id"], row.get("appearance"))}
+            for row in boards
+        ],
     }
 
 

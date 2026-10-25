@@ -1,4 +1,10 @@
 // Read-only previews share one lifetime owner. Readers supply generation fences.
+export function rowHoverPosition(anchor,bounds,viewport){
+  const below=anchor.bottom+8,above=anchor.top-bounds.height-8;
+  const top=below+bounds.height<=viewport.height-8?below:above>=8?above:null;
+  return top===null?null:{left:Math.max(8,Math.min(anchor.left,viewport.width-bounds.width-8)),top};
+}
+
 export class BoardHover {
   constructor(dialog,paint,{escapeThrough=()=>false}={}) {
     this.dialog=dialog;this.paint=paint;this.epoch=0;
@@ -15,11 +21,14 @@ export class BoardHover {
   async show(row,read,valid,epoch=this.epoch) {
     if(this.busy||!this.dialog.open||!row.isConnected||!valid())return;this.busy=true;
     try {
+      const group=row.closest?.('[data-saved-row],[data-deleted-row]');
+      if(group?.querySelector('.library-inline-board-preview'))return;
       const result=await read();
       if(epoch!==this.epoch||!this.dialog.open||!row.isConnected||!valid())return;
       this.caption.textContent=result.name;this.paint(this.board,result.message);this.host.hidden=false;
       const box=row.getBoundingClientRect(),view=row.ownerDocument.defaultView,bounds=this.host.getBoundingClientRect();
-      this.host.style.left=Math.max(8,Math.min(box.right+8,view.innerWidth-bounds.width-8))+'px';this.host.style.top=Math.max(8,Math.min(box.top,view.innerHeight-bounds.height-8))+'px';
+      if(group){const anchor=group.getBoundingClientRect(),position=rowHoverPosition({left:box.left,top:anchor.top,bottom:anchor.bottom},bounds,{width:view.innerWidth,height:view.innerHeight});if(!position){this.host.hidden=true;return;}this.host.style.top=position.top+'px';this.host.style.left=position.left+'px';}
+      else{this.host.style.left=Math.max(8,Math.min(box.right+8,view.innerWidth-bounds.width-8))+'px';this.host.style.top=Math.max(8,Math.min(box.top,view.innerHeight-bounds.height-8))+'px';}
       this.viewport=view;this.resize=()=>this.cancel();view.addEventListener('resize',this.resize);
     } catch { /* Hover cannot change selection or mutation outcomes. */ }
     finally {this.busy=false;}

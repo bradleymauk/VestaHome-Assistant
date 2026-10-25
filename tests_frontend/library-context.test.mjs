@@ -62,7 +62,7 @@ test('Deleted multi-selection revalidates the pointed item/page without mutation
 test('Bundled recovery reviews an immutable exact global snapshot before one explicitly confirmed batch',()=>withDocument(async()=>{
   const {value,item}=fixture(),nodes=new Map();value.view='deleted';value.purge=node('dialog');value.purge.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,node());return nodes.get(selector);};
   const entries=[{...item,name:'Candle'},{...item,id:'second',name:'Other'}];value.client.deletedOriginals=async()=>({generation:'11',entries});value.show=dialog=>{dialog.open=true;};
-  await value.openBulkRecovery(true);assert.equal(value.purge.open,true);assert.equal(nodes.get('[data-close]').focused,1);assert.equal(value.bulkCapture.generation,'11');assert.deepEqual(value.events,[]);assert.match(nodes.get('p').textContent,/active saved replacements/);assert.match(nodes.get('p').textContent,/across all categories/);
+  await value.openBulkRecovery(true);assert.equal(value.purge.open,true);assert.equal(nodes.get('[data-close]').focused,1);assert.equal(value.bulkCapture.generation,'11');assert.deepEqual(value.events,[]);assert.match(nodes.get('p').textContent,/Active replacements stay in Saved as name - revised/);assert.match(nodes.get('p').textContent,/Newer boards are never overwritten/);assert.doesNotMatch(nodes.get('p').textContent,/nothing is published/i);assert.equal(nodes.get('h2').textContent,'Restore deleted boards?');
   entries[0].id='changed';assert.equal(value.bulkCapture.entries[0].id,'original');assert.equal(Object.isFrozen(value.bulkCapture.entries),true);
   value.finishBulkRecovery=async(result,_valid,capture)=>value.events.push({count:result.affected,names:capture.entries.map(entry=>entry.name)});value.mutation=async(command,args)=>{value.events.push({command,args});return {affected:'2',references:[]};};
   await value.restoreBulkSelection();assert.deepEqual(value.events,[{command:'restore_selected',args:{identities:['original','second'],generation:'11'}},{count:'2',names:['Candle','Other']}]);assert.equal(value.bulkCapture,null);assert.equal(value.purge.open,false);
@@ -73,7 +73,7 @@ test('Selected recovery refuses stale page scope and reports a committed restore
   const {value,item}=fixture();value.view='deleted';value.deletedSelection=new Set([item.id]);value.client.page=async()=>({generation:'10'});
   await assert.rejects(value.openBulkRecovery(false),{code:'stale_generation'});assert.deepEqual(value.events,[]);
   const nodes=new Map();value.library.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,{textContent:''});return nodes.get(selector);};value.categories=async()=>{throw {code:'library_unavailable'};};await value.finishBulkRecovery({affected:'2'},()=>{});
-  assert.match(nodes.get('[data-status]').textContent,/Restored 2/);assert.match(nodes.get('[data-error]').textContent,/Restore committed/);assert.deepEqual(value.events,[]);
+  assert.equal(nodes.get('[data-status]').textContent,'');assert.match(nodes.get('[data-error]').textContent,/Restore committed/);assert.deepEqual(value.events,[]);
 }));
 
 test('Bulk permanent deletion reviews immutable current-page names, focuses Cancel and mutates only on confirmation',()=>withDocument(async()=>{
@@ -130,6 +130,7 @@ function fixture(kind='item') {
   Object.assign(value,{workspace:{isConnected:true,shadowRoot:shadow,ownerDocument:{defaultView:viewport}},library,view:'graphics',epoch:1,librarySession:2,savedId:'saved',working:false,railReady:true,pageScope:{generation:'9',category_id:'category'},categoryPage:{generation:'9',entries:[category]},pageEntries:[item],selected:{id:'old'},client:{unresolved:false,get:async(id,op)=>op==='get_category'?category:item,page:async()=>({generation:'9',entries:[]})},events:[]});
   library.querySelector=selector=>selector==='[data-detail]'?detail:error;library.querySelectorAll=()=>[row];
   value.run=async(_dialog,operation)=>operation(()=>{});value.board=()=>value.events.push('preview');value.clearSelection=()=>{value.selected=null;};value.buttons=()=>{};value.clearDrag=()=>{};
+  value.client.originalReview=async()=>({generation:'11',overlay_revision:'3',target_id:'replacement'});
   value.mutation=async(command,args)=>{value.events.push({command,args});return {references:[]};};value.categories=value.items=async()=>{};
   value.names={normalize:name=>{if(!name.trim())throw {code:'invalid_library_name'};return name.trim();}};
   value.installLibraryContext();return {value,row,library,shadow,viewport,item,category};

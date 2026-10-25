@@ -45,6 +45,7 @@ class CoordinatorOwner:
         self._pending = None
         self._generation = 0
         self._deadline = None
+        self._commit_fences = set()
         self.closed = False
         with _OWNER_LOCK:
             if self._keys[0] == self._keys[1] or any(key in _OWNERS for key in self._keys):
@@ -70,6 +71,17 @@ class CoordinatorOwner:
         ):
             raise ApprovalError()
         return active.identity
+
+    def capture_read(self, installation_owner):
+        """Capture current authority without creating, resuming or persisting it.
+
+        The lease also fences a suspend/reactivate cycle with identical durable
+        IDs. A response's advertised IDs alone cannot revive an earlier read.
+        """
+        identity = self.validated_identity
+        if installation_owner is not self._owner:
+            raise ApprovalError()
+        return CoordinatorReadLease(self, identity, self._generation)
 
     def _check(self):
         try:
@@ -99,6 +111,18 @@ class CoordinatorOwner:
         self._check()
         self._generation += 1
         self._active = None
+        for fence in self._commit_fences:
+            fence.retire()
+
+    def begin_commit(self, installation_owner):
+        """Retire reads, then pin this stopped generation for guarded host work.
+
+        The guarded checkpoint/ledger owner must supply its separate durable
+        transaction protocol. This lease alone authorizes no store write.
+        """
+        identity = self.capture_read(installation_owner).identity
+        self.suspend()
+        return CoordinatorCommitLease(self, identity, self._generation)
 
     def is_current(self, owner, coordinator, history):
         """Loop-owned predicate for retained callers; never generates authority."""
@@ -210,6 +234,8 @@ class CoordinatorOwner:
         if asyncio.get_running_loop() is not self._loop:
             raise ApprovalError()
         self.closed, self._active = True, None
+        for fence in self._commit_fences:
+            fence.retire()
         self._generation += 1
         if self._deadline is None:
             self._deadline = self._loop.time() + 60
@@ -220,3 +246,34 @@ class CoordinatorOwner:
             except TimeoutError:
                 return
         self._release()
+
+
+class CoordinatorReadLease:
+    """Loop-only current-generation proof; no filesystem access or wire grant."""
+
+    def __init__(self, owner, identity, generation):
+        self._owner, self.identity, self._generation = owner, identity, generation
+
+    def check(self):
+        owner = self._owner
+        if owner.validated_identity != self.identity or owner._generation != self._generation:
+            raise ApprovalError()
+
+
+class CoordinatorCommitLease:
+    """Loop-only stopped-generation fence; later maintenance invalidates it."""
+
+    def __init__(self, owner, identity, generation):
+        self._owner, self.identity, self._generation = owner, identity, generation
+
+    def check(self):
+        owner = self._owner
+        owner._check()
+        if owner._active is not None or owner._generation != self._generation:
+            raise ApprovalError()
+
+    def watch_commit(self, fence):
+        """Later suspend/stop retires the memory permit before the worker claim."""
+        self.check()
+        self._owner._commit_fences.add(fence)
+        return lambda: self._owner._commit_fences.discard(fence)

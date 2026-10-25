@@ -77,6 +77,14 @@ def websocket_capabilities(hass, connection, msg):
     settings = hass.data.get(SETTINGS_KEY)
     admitted = settings is not None and settings.ready and not settings.closed
     profiles = dict(settings.state.profiles) if admitted else {}
+    if admitted:
+        from .board_native import setup_appearance
+
+        profiles = {
+            entry.entry_id: appearance
+            for entry in entries
+            if (appearance := profiles.get(entry.entry_id, setup_appearance(entry))) is not None
+        }
     if len(entries) > 256:
         connection.send_error(msg["id"], "board_limit", "Too many configured boards.")
         return

@@ -45,6 +45,26 @@ def restored_name(value, occupied):
     return recovery_name(value, lambda key: key in occupied, len(occupied))
 
 
+def revised_name(value, is_occupied, occupied_count):
+    """Keep an active replacement under a unique scalar-safe revised name."""
+    name = normalize_name(value)
+    if type(occupied_count) is not int or occupied_count < 0:
+        raise LibraryNameError()
+    for number in range(1, occupied_count + 2):
+        suffix = " - revised" if number == 1 else f" - revised {number}"
+        budget, used, base = MAXIMUM_UTF16_UNITS - len(suffix), 0, []
+        for char in name:
+            size = 2 if ord(char) > 0xFFFF else 1
+            if used + size > budget:
+                break
+            base.append(char)
+            used += size
+        candidate = "".join(base) + suffix
+        if not is_occupied(comparison_key(candidate)):
+            return candidate
+    raise LibraryNameError()
+
+
 def recovery_name(value, is_occupied, occupied_count):
     """Use indexed namespace probes without materializing every stored name."""
     if type(occupied_count) is not int or occupied_count < 0:

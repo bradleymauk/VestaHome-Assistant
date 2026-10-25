@@ -29,6 +29,28 @@ def synthetic_sources():
 
 
 class PrivatePreviewTests(unittest.TestCase):
+    def test_management_and_checkpoint_modules_are_in_the_versioned_product_graph(self):
+        sources = synthetic_sources()
+        prefix = "custom_components/vestahome/frontend/"
+        sources[prefix + "settings-panel.js"] = (
+            b"import {GatewayManagementPanel} from './gateway-management-panel.js';\n"
+        )
+        sources[prefix + "gateway-management-panel.js"] = (
+            b"import {GatewayCheckpointPanel} from './gateway-checkpoint-panel.js';\n"
+        )
+        revision = "c" * 40
+        with zipfile.ZipFile(io.BytesIO(builder.package_bytes(sources, revision, {}))) as archive:
+            for parent, child in (
+                ("settings-panel.js", "gateway-management-panel.js"),
+                ("gateway-management-panel.js", "gateway-checkpoint-panel.js"),
+            ):
+                self.assertEqual(archive.read(prefix + parent), sources[prefix + parent])
+                self.assertIn(
+                    (child + "?v=" + revision).encode(),
+                    archive.read("www/vestahome-preview/" + parent),
+                )
+                self.assertIn("www/vestahome-preview/" + child, archive.namelist())
+
     def test_content_maintenance_and_all_four_store_owners_are_package_owned(self):
         names = (
             "content_admin.py",

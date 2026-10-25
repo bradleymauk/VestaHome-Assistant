@@ -1,5 +1,36 @@
 # Python foundation and boundaries
 
+The generated bundled `Color field` (`FullColorSolid`) name is protected even
+when its original is hidden or purged. Original lookup and both memory/SQL
+mutation owners reject replacement and rename-to-name with `protected_name`;
+ordinary delete/recover visibility remains available. Other bundled originals
+retain their reviewed replacement lifecycle. The parent shared lifecycle spec
+owns this behavior; no catalog payload, imported contract or lock is rewritten.
+
+## Initial shared Library scope (owner choice 2026-10-23)
+
+Target one LAN-only HA installation containing one VestaHome Assistant integration
+and 2–3 WPF clients. HA is the shared Library authority; desktop clients use a
+read-only cache during disconnect and require refreshed, authorized online state
+for shared writes. Playground drafts and standalone/local-only operation remain
+independent. No offline shared-edit queue or automatic local-content upload is
+part of first delivery. Authentication/protected transport, revision conflicts,
+compatibility checks and uncertain online-write outcome recovery remain required.
+Full offline shared editing is parent BACK-076, deferred until owner resumption;
+BACK-055/054/056 retain initial gateway, shared Library and UI ownership.
+This is design scope, not an enabled WPF sync API or permission for live access.
+Existing shared schedule/credential decisions and Templates/AI deferrals remain.
+
+The parent spec/content-sync.md now separates initial Library acceptance from
+BACK-076 offline-edit acceptance. Preserve imported contracts, candidate snapshots,
+vectors and reusable components without importing new semantics or changing lock
+hashes. Initial composition may reuse common online authorization/receipt/history
+safety; these are not disconnected-edit queues. Keep their existing tests active.
+The full writable-replica design is reference material for later explicit reuse,
+not an initial runtime or feature-acceptance prerequisite. Interrupted online-save
+outcome lookup remains required. Contract-subset wire schemas and compatibility
+vectors still require review before an installed command is advertised.
+
 Color-pattern math is owned by the imported shared `spec/color-pattern.md`, not
 by the immutable bundled catalog. Independent Python/browser generators accept
 explicit seed, finite density, logical color and mode; they do not load .NET or
@@ -53,11 +84,62 @@ https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/he
 and the matching zeroconf implementation. Offline decoder/fake tests are not
 installed HA routing, TLS, lifecycle or Windows interoperability acceptance.
 
-### Unregistered gateway authorization foundation (BACK-055)
+### Read-only connection compatibility (BACK-055)
+
+The parent spec/home-assistant-connection-check.md owns the initial version-one
+`vestahome/connection/check` exchange. Domain setup registers its HA command and
+enables a constant product/version/capability descriptor only after successful
+current setup; no physical board is required. Replacement setup or shutdown fences
+an in-flight reply. The adapter reuses async_bind_principal with a trusted runtime
+setup owner and rechecks the dedicated active administrator/token lease immediately
+before sending. That owner is not a persistent coordinator/history identity.
+Admin admission wraps HA async-response scheduling, not an unawaited coroutine.
+Every temporary principal callback is released in finally, including on cancel.
+
+Only `connection-check-v1` is advertised. No Library read/write, pairing or sync
+readiness is implied; no content, identity, registration or protected-secret store
+is opened. Existing private pairing/ledger/identity owners remain unregistered.
+The pure independent response classifier shares explicit original-byte vectors
+with .NET without changing imported locks. Offline principal/codec/source-order
+tests pass; tests_ha/test_gateway_connection.py supplies the separate actual-HA
+decorator/dispatch lane with memory-backed clients, not a live-server test. That
+lane and installed TLS interoperability have not been executed in this slice.
+
+### Unregistered Library-read boundary (BACK-055)
+
+The parent spec/home-assistant-library-read.md owns approved content-read admission
+and coherent snapshot metadata, not a complete page wire schema. LibraryReadSession
+borrows the fresh principal, resolves its token-bound content registration and
+captures a current CoordinatorOwner read lease. Lifecycle generation is pinned as
+well as durable IDs; suspend/reactivate cannot revive an earlier session. Recheck
+before work and immediately before synchronous private staging delivery. The first
+page pins collection/generation; mixed pages, failures or cancellation retire the
+download and preserve the previous cache. Readers must own transactional coherence,
+logical validation and bounded worker cancellation/drain. This seam owns no SQL,
+cache, request router or worker lifetime. SnapshotReadPage holds bounded immutable
+opaque bytes only; the stamp is correlation metadata, never identity authority.
+No capability, command, pairing activation, physical board access or shared write
+is installed. Trusted management composition and portable page wire/correlation
+remain gates before Windows cache/adoption delivery.
+
+The host-only read_library bridge now calls LibraryService.async_gateway_read
+through the existing busy gate, shielded worker and shutdown drain. Its typed
+immutable requests admit category/board-summary pages and saved/original boards,
+never writes or a caller-supplied method. gateway_library_reader uses ONE actual
+CatalogRepository read-only transaction for logical content, collection/generation
+and installed catalog ID/revision/digest. Existing validators/serializers are
+reused; continuations and point fetches reject stale stamps. Legacy stores are not
+migrated or silently treated as empty. Caller deadlines cancel the wait, not the
+retained SQL worker; session authority is rechecked before delivery. The internal
+Python handoff is not a portable response contract or a direct public response.
+
+### Gateway principal and private authorization foundation (BACK-055)
 
 `gateway_ha.py` adapts the reviewed HA 2026.10.1 callback API to
 `gateway_principal.py`. Bind accepts only a server-owned ActiveConnection and a
-current installation-owner predicate. Identity, transport trust and liveness
+current server-owned runtime predicate. The read-only check is its first registered
+consumer; private pairing authority still needs the persistent installation gates.
+Identity, transport trust and liveness
 flags never come from an operation request. Current HA refresh-token lookup,
 current-user lookup/object ownership, token membership, active administrator role
 and dedicated long-lived token type must agree. Tokenless/preauthenticated,
@@ -357,8 +439,10 @@ obsolete activation never activates on late worker completion. Shutdown closes
 admission before its shared bounded drain and keeps path ownership until actual
 completion.
 
-This owner is unregistered and has no production paths, HA setup/Describe command,
-checkpoint persistence provider, runtime grants, endpoint or sync wiring. The
+This owner remains unregistered and has no production paths, HA setup/Describe
+command, runtime grants, endpoint or sync wiring. The separate host-only
+checkpoint persistence and trusted-review components below supply explicit
+management seams, not installed adapters. The
 read-only ledger predicate seam is tested; **do not compose mutable LedgerHost
 operations with it** until independent checkpoint advancement, lost-commit
 reconciliation and current-authority/precommit fences are implemented together.
@@ -368,6 +452,393 @@ sandbox against hostile same-user filesystem replacement. A copied whole host
 including its supposed independent expectation cannot detect its own rollback.
 Installed lifecycle, independent checkpoint ownership, restore orchestration and
 production retention/transport/auth acceptance remain separate gates.
+
+### Explicit checkpoint persistence and trusted management review (BACK-055)
+
+`CheckpointStore` reuses the private off-loop SQLite/CAS container with a distinct
+application ID and `checkpoint.sqlite3` file; it does not migrate identity,
+approval or ledger files. Its absolute directory is explicitly supplied and
+cannot equal, contain or be contained by the identity/ledger directories.
+The required trusted `first_use` decision is not derived from missing files.
+Known installations reject missing, partial, foreign or corrupt state, including
+after restart. A separate directory alone is not independent backup history.
+
+Private checkpoint record v1 contains version, protected root, coordinator,
+management revision and an optional exact ExpectedCheckpoint. The latter embeds
+the complete CoordinatorIdentity, ledger generation and canonical digest. The
+strict 8-KiB JSON document rejects duplicate/unknown fields, boolean counters,
+noncanonical identity metadata and invalid digests. A missing first-use read
+creates nothing. First confirmation permits only identity revision one and an
+empty-generation ledger; subsequent confirmations require the identical identity
+and exactly the next ledger generation. Same-generation replacements, rollback,
+skipped generations and changed histories require separate management, not this
+advance operation. SQLite compares the complete expected record before saving.
+
+`CheckpointHost` loads the provider through the retained executor and exposes a
+synchronous expectation only after a successful complete read. Unknown or failed
+reads are unavailable, never fresh absence. Every read/write retires coordinator
+admission before I/O; loading, confirmation and restart never activate it. Only
+the exact one-shot host review object can confirm a checkpoint. Cancellation
+keeps actual writes owned, suppresses late publication and requires a reread;
+a lost commit is not replayed or described as rolled back. Stop fences first,
+drains work and retains exclusive in-process path ownership until completion.
+
+`PairingReviewOwner` captures an explicit trusted host decision under a current
+coordinator-generation lease and live dedicated principal. Its independently
+approved scopes/boards must exactly match the request. The complete immutable
+ledger must match the independently retained checkpoint; pure proposed-ledger
+validation rejects stale bases and duplicate operation IDs without writing.
+The one-shot snapshot binds root/identity/history, outer operation/client/
+challenge, exact inner permissions/base/epoch, principal user/token IDs and both
+expected/proposed ledgers. A copied review or matching review ID is not approval.
+Changed checkpoint, principal revocation, suspension/reactivation or retargeted
+metadata prevents consumption. Consumption returns a private host snapshot only:
+it does not persist the proposed ledger, activate a grant or emit a response.
+
+No network decoder, setup hook or frontend can self-approve through these
+host-only components. The version-one CheckpointHost and legacy LedgerHost must
+not be composed as a mutable transaction using the read-only CoordinatorOwner
+predicate. The guarded composition below owns that separate protocol. Production
+placement/independence, restore management, HA command dispatch and approval UI
+remain BACK-055 gates. A whole-host copy including the checkpoint still cannot
+prove its own freshness. No imported contract/lock or wire schema is changed.
+
+### Guarded pairing commits and uncertain-result recovery (BACK-055)
+
+`gateway_commit_checkpoint.py` defines a distinct private format, not a silent
+extension/migration of CheckpointRecord. `CommitCheckpointStore` uses application
+ID 0x56484747, SQLite schema one, `guarded-checkpoint.sqlite3`, and exact bounded
+JSON version one containing root/coordinator/revision, confirmed checkpoint and
+optional pending successor. The checkpoint representation contains the complete
+identity, ledger generation and canonical SHA-256 digest. Both digests include
+the ledger's complete original user/token-ID/review/result receipt metadata;
+there are no token values, board content or executable mutation payloads here.
+The inherited private-file, schema, corruption, CAS and high-water guards apply.
+First use remains a mandatory independently trusted decision, not file absence.
+An existing version-one checkpoint directory is rejected without conversion or
+overwrite. Production migration/placement is not provided by this seam.
+
+`GuardedLedgerHost` replaces, rather than runs beside, the legacy checkpoint and
+ledger hosts for its paths. The coordinator's trusted expectation callback must
+use this host's `expected`. It exposes an expectation only after complete I/O
+and only with no pending intent. An exact one-shot initial review can seed only
+identity revision one/ledger generation zero. Commit consumes the original
+PairingReviewOwner decision while its read lease is current, retires coordinator
+reads and all runtime grants synchronously, then captures the stopped generation.
+The injected retirement callback must retire the actual runtime registry; a
+new registry/resume requires separate explicit trusted composition.
+
+One retained worker performs this protocol without automatic retry:
+
+1. CAS the independent checkpoint to a prepared record containing its exact
+   confirmed hash and exactly-next-generation proposed hash.
+2. Hold the checkpoint's BEGIN IMMEDIATE writer transaction while reading the
+   real identity/ledger and requiring the confirmed hash. Under that lock, save
+   the one reviewed ledger change with its original receipt in one ledger CAS.
+3. Observe the exact resulting identity/ledger and settle the checkpoint to the
+   pending hash. Only a current principal/stopped-generation check permits the
+   private original result to return. No grant or coordinator is activated.
+
+The files are NOT one atomic transaction. A lost preparation reply prevents
+ledger dispatch. A lost ledger/final-checkpoint reply leaves state unavailable
+until explicit recovery. Recovery holds the same checkpoint writer lock before
+observing the identity/ledger, and settles only the exact prepared successor
+hash. Observing the old confirmed hash cannot prove absence of commit rather
+than a stale restore: that case remains pending/unavailable for explicit trusted
+management, including new-history/approval review, not automatic rollback or
+retry. This also applies to a lost preparation reply even if no ledger work was
+dispatched. Recovery never calls ledger save, reconstructs approval, retries a mutation,
+returns a private receipt or activates authority. The writer lock plus full CAS
+prevents a cooperating second store/process from settling an intent as aborted
+while the first can still commit it. Missing/corrupt/foreign state or any other
+hash stays unavailable and is preserved for explicit management. A failed first
+native ledger initialization may leave a partial file; it is deliberately not
+deleted or interpreted as an empty ledger during recovery.
+
+Immediately after the ledger's SQL CAS/update and before SQLite COMMIT,
+`CommitFence` schedules a bounded fresh principal/installation/stopped-generation
+check on the owning event loop. No HA APIs run on workers. The worker waits at
+most 30 seconds, further bounded by conservatively sampled principal expiry;
+loop rechecks can only shorten that monotonic deadline. Principal revocation,
+disconnect/user invalidation, coordinator suspend/stop and host cancellation/stop
+retire attached memory permits. The one-use memory claim is the authorization
+linearization boundary: retirement before claim denies COMMIT; after claim a
+commit may already be inevitable and cannot be undone by later revocation.
+The lock protects only memory and is never held across callbacks, waits or disk
+I/O. The event loop never blocks on SQLite. Late revocation/cancellation suppresses
+private delivery even when durable commit has completed.
+
+Cancellation retains the actual worker and exclusive in-process checkpoint-path
+owner until completion. Stop fences first and shares one 60-second drain deadline;
+timeout does not abandon work or release its path. Read, recovery, restart and
+successful commit leave runtime grants inactive. This protocol serializes
+cooperating writers, not malicious file replacement, external live revocation or
+whole-host rollback. Production checkpoint restore independence, first-use/
+migration management, trusted approval UI, actual HA dispatch/Resume and installed
+TLS/lifecycle acceptance remain separate gates. Content-operation SQL authorization
+is not implemented by the pairing-ledger fence.
+
+### Connection-bound session dispatch (BACK-055)
+
+`GatewaySessions` composes the guarded ledger, live dedicated principals and
+current coordinator-generation leases for Describe, original-receipt lookup and
+explicit Resume. Trusted composition must wire its synchronous `retire` into
+GuardedLedgerHost's actual runtime-grant retirement callback before I/O. It owns
+the replaceable PairingAuthority and maps a resumed token to the exact principal
+object/connection and captured coordinator lease. A newly bound connection using
+the same token inherits nothing: explicit Resume replaces only its matching
+session. Closing an older connection cannot remove the replacement's grant.
+Other clients' existing grant leases conservatively expire when the registry
+generation changes; fresh admission of their unchanged current sessions remains
+possible. Suspend/reactivate never revives an old session lease.
+
+`GuardedLedgerHost.snapshot` is an internal retained, read-only ledger handoff,
+not a public full-ledger response. It validates the complete actual identity and
+ledger against the pinned independent checkpoint and checks the principal and
+coordinator generation before delivery. The read does not retire a valid current
+coordinator. Failure/cancellation retires admission and actual dispatched I/O
+remains owned; no late snapshot activates a grant. It uses the same busy/path/
+shutdown owner as guarded writes, not a second ledger executor.
+Its already validated checkpoint remains visible during read-only I/O so other
+clients' lease checks do not retire valid authority by observation. A competing
+write is rejected before consuming its review; mutation/management I/O still
+clears the expectation before dispatch.
+
+Describe serializes only the current validated server coordinator/history and
+exact client/challenge correlation. It cannot initialize identity or activate
+permissions. Receipt lookup requires exact current coordinator/history and
+filters the observed ledger by original user/token/client/operation. A foreign
+lookup is indistinguishable from an unknown operation; unavailable/corrupt/stale
+authority is failure, not unknown. Original receipts remain queryable after
+Unpair without resuming the removed grant. Outputs are encoded back through the
+existing strict candidate readers before returning bounded bytes.
+
+Resume receives the separately confirmed complete CoordinatorIdentity as a
+trusted host argument and requires exact equality, including root/history/
+identity revision, with the current lease. The inner request alone has no
+history field and cannot supply that proof; an automatic Describe echo must not
+populate it. The candidate client adapter below now carries explicit history and
+identity revision; Windows confirmation/framing and installed acceptance remain
+gates. The actual current ledger row
+must exactly match principal user/token, asserted client, epoch, scopes and board
+grants. The request's canonical base is at least its epoch (existing inner
+admission) and cannot exceed the current approval revision; unrelated later
+approval revisions need not change that row's epoch. Resume neither mutates the
+ledger nor repairs/widens a registration. Only this explicit successful path
+activates a connection-bound runtime grant.
+
+`GatewayClientConnection` retains one server-bound HaPrincipal for an actual
+authenticated socket, serializes dispatch, and rejects Pair/Unpair submissions
+instead of interpreting them as approval. Its factory takes the existing trusted
+bind/current-owner seams, not JSON identity facts. Do not bind/close a temporary
+principal for each command or let another socket borrow one. The future HA host
+must retain/close this owner through socket shutdown, perform cleanup outside HA
+notification traversal, and recheck before synchronous private send. All cleanup
+is loop-owned. No command name, endpoint, capability, management UI, production
+path, setup registration or automatic Resume is installed by these controller
+components. The separate management adapter/panel below now supplies the browser
+surface, still unavailable by default. The candidate client adapter below adds
+registration without a default provider; production checkpoint/restore and
+cross-platform framing acceptance remain required before activation.
+
+### Independent browser review and management adapter (BACK-055)
+
+`HaReviewer` is distinct from the dedicated-client HaPrincipal. It accepts only
+HA's normal browser refresh-token type and reuses the server connection/auth/user/
+membership/admin/revocation checks. Long-lived, system and tokenless clients
+cannot review; GatewaySessions also rejects reviewer principals as client grants.
+Normal refresh tokens can predate renewed access tokens. Review checks therefore
+use the established HA socket/token lifetime and refresh-token expire_at, not
+refresh creation time plus one access-token lifetime. ActiveConnection exposes
+no independently inspectable current JWT expiry; no JWT/credential is obtained
+or decoded and no JWT-freshness/TLS proof is claimed. Normal token type is not
+proof of a browser user agent or human presence; HA administrators remain trusted
+platform authority, not sandboxed by this integration. The browser's protected,
+trusted hosting and actual HA acceptance remain installation requirements.
+Sources checked 2026-10-24 (official 2026.10.1 baseline):
+https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/components/websocket_api/connection.py
+and https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/auth/models.py.
+
+`GatewayManagement` stages one strict original Pair/Unpair candidate envelope
+under the exact live client/coordinator lease, for at most 120 monotonic seconds.
+Staging is a trusted adapter seam, not approval; the client command below can
+submit assertions into this seam but cannot consume a review or commit them.
+The independent normal administrator browser supplies its explicitly approved
+permissions, then captures the existing PairingReviewOwner snapshot after a
+retained exact ledger read. A second Approve checks that original request,
+captured review, exact reviewer object and one-shot confirmation. IDs are only
+correlation; another browser/request cannot transfer them as authority. Successful
+commit writes the original client's user/token/review/result, never the browser's
+identity as grant owner, and activates no client/coordinator. The original client
+must use separately authorized receipt lookup/Resume through its retained adapter.
+
+GuardedLedgerHost's optional trusted reviewer boundary checks both client and
+reviewer before consumption, at the worker-to-loop precommit check and before
+private delivery. Both attach retirement signals to the same one-use permit;
+the deadline can only shorten to the earlier principal bound. Reviewer revocation
+before claim denies COMMIT. After claim a durable original receipt can survive,
+but no late private success is sent. Unknown/failed/cancelled approval is marked
+uncertain and cannot be approved/rejected/replayed through the management API.
+Existing checkpoint recovery, explicit activation and original receipt lookup
+remain necessary; this panel does not implement destructive repair/history reset.
+
+Domain setup registers the administrator-only `vestahome/gateway/manage` command
+with require_admin outside async_response. This private browser command is not
+the .NET candidate client command family and does not freeze its wire framing.
+It accepts exact fields for status, review, approve and reject; permissions are
+bounded sorted unique arrays, with no raw exception/schema interpolation. The
+provider key has no default owner: without explicitly configured GatewayManagement
+the only status is constant unavailable and mutations fail. Setup opens no
+gateway store, chooses no paths and advertises no new pairing capability.
+
+One browser lease per actual HA connection retains its normal principal across
+review and approval. At most eight management browsers are owned concurrently.
+Disconnect marks it inactive immediately and schedules cleanup after HA's
+subscription traversal; private late replies are suppressed. Token/user callbacks
+retain loop affinity through gateway_ha. Setup replacement and HA stop retire the
+provider/browsers/runtime sessions/coordinator synchronously; old actual guarded
+I/O is still retained by its original host and must drain before path reuse.
+Production composition remains responsible for that host's async stop/drain.
+The product Settings panel is the sole frontend implementation, including local
+synthetic review/tests. UI details live in SETTINGS.md. Retained Windows Resume
+composition, normal-browser isolated HA acceptance, rendered UI checks,
+production checkpoint placement/restore independence and explicit migration remain
+gates before pairing installation. No imported contract/lock is changed.
+
+### Explicit checkpoint inspection, recovery and activation (BACK-055)
+
+CheckpointManagement belongs to the configured GatewayManagement owner and
+exposes no constructor for production paths/provider, first use, seed, migration,
+history reset or trust-on-restore. The existing browser-only command admits exact
+additional actions: checkpoint-inspect (no fields), checkpoint-review (operation)
+and checkpoint-confirm (operation, confirmation). Only recover/activate operations
+are admitted. The client command has no access to these actions. No request can
+supply an expected digest, identity, path or authoritative checkpoint.
+
+Inspection is an explicit maintenance action, not opening Settings or Refresh:
+GuardedLedgerHost.read retires coordinator admission/runtime grants before reading
+the independent checkpoint. It creates no state. The response contains only the
+cached record's root/coordinator/history/identity revision, checkpoint revision,
+confirmed ledger generation/hash and optional prepared successor generation/hash.
+These are review metadata, not observed approval/content data or grants. An
+unseeded record cannot be recovered or activated by this interface.
+
+After explicit consent, Review pins that exact host record/generation, stopped
+coordinator generation, uncertain pairing marker, operation, reviewer object and
+one-use confirmation for 120 monotonic seconds. Another browser or a later
+read/suspend/activation cannot borrow the confirmation. Pairing review/commit and
+maintenance cannot interleave; busy work is rejected rather than queued.
+Confirm consumes the review before awaiting work. Lost/failed/cancelled outcomes
+require fresh inspection/review, not replay or automatic repair.
+
+Recovery reuses the guarded host's exact-successor observation under the checkpoint
+writer lock. The old hash under prepared uncertainty remains blocked, including
+after restore. No approval write or receipt replay occurs. Browser recovery adds
+a reviewer deadline/revocation/precommit fence immediately before checkpoint SQL
+COMMIT, including coordinator/host retirement. Revocation before claim denies
+settlement; a later revocation may leave durable settlement but suppresses private
+success and marker resolution. Actual dispatched work remains retained/drained.
+An in-memory uncertain pairing marker closes only if the recovered checkpoint
+exactly equals its known original proposed ledger hash. This neither reissues a
+private client result nor changes the durable original receipt. Other/old outcomes
+remain uncertain and preserved, never discarded as an absent commit.
+
+Recovery never activates the coordinator. A new explicit inspection/review is
+required before Activate. Activate revalidates identity/ledger against the exact
+independent checkpoint, with current reviewer checks before work and private
+delivery. Cancellation/late invalidation synchronously retires any newly activated
+admission before another loop turn. Activation creates no runtime client grants:
+each freshly authenticated client still needs explicit exact Resume. Replacement/
+stop invalidates reviews and fences late results; production composition must
+drain original host/coordinator I/O before path reuse. Actual HA/WSS, rendered
+minimum/maximized/theme acceptance and production checkpoint independence remain
+separate installation gates.
+
+### Retained candidate client command (BACK-055)
+
+The parent's spec/home-assistant-client-command-candidate.md owns the exact
+candidate carrier and Resume history envelope. Setup registers the admin-only
+`vestahome/gateway/client` alongside management, without constructing a provider,
+path, checkpoint or capability. Its payload/result are original inner JSON
+strings, compatible with the existing opaque Windows carrier. Independent typed
+Windows Resume construction/decoding now compares the same candidate metadata;
+it is not installed application composition or a frozen deployed API.
+Dedicated HaPrincipal binding is retained per
+actual socket; normal reviewer tokens cannot bind as clients. Eight client owners
+per provider and one admitted request per owner bound resource use; overlapping
+binding/dispatch fails busy rather than queuing. Subscription cleanup runs after
+HA disconnect traversal. Cancellation, stop/replacement and invalid authority
+close admission/owners and suppress private late replies, without abandoning the
+guarded host's actual retained worker. Production shutdown must still drain it.
+
+Describe and original-principal receipt queries dispatch through GatewaySessions.
+Pair/Unpair only stage the exact original mutation bytes for independent browser
+review. Admission returns the correlated existing `uncertain` failure, not a
+success, grant, durable pending receipt or permission to retry. The future client
+application must preserve its immutable intent and explicitly reconcile after
+review and checkpoint activation. Repeated submissions cannot queue or commit.
+The panel does not automatically poll, approve, activate or repair a request.
+
+Bare Resume is rejected. The explicit resume-request/result wrapper binds the
+saved coordinator/history and canonical positive identityRevision plus the exact
+nested Resume request/result. This revision is installation identity metadata,
+not registry revision. Server origin comes only from trusted configured state;
+asserted identity must exactly match the validated current lease and durable
+principal/client/epoch/permissions. Body assertions do not prove client human
+confirmation: saved-root confirmation, independent first-pair review and typed
+client acceptance remain Windows application responsibilities. No Describe reply
+automatically populates saved context. Resume mutates no durable row.
+
+The adapter rejects duplicate inner members (including escaped/nested duplicates),
+unknown fields, malformed scalars, invalid Unicode and over-budget UTF-8 before
+dispatch. Results are serialized through strict readers; outer errors contain
+only fixed text, never schema/private input or exception details. No production
+provider, implicit migration, Library endpoint, credential provisioning or installed
+HA/WSS acceptance is supplied by registration.
+
+The independent pure matches_resume helper compares the exact decoded request
+and result, including history/identity revision, correlation, epoch/base/review
+and complete scopes/boards. It deliberately consumes no callback or grant.
+The explicit tools/check_gateway_resume_frame.py checker uses the parent's shared
+home-assistant-resume-frame-v1.json by caller-supplied path and exact SHA-256.
+It bounds fixture bytes/case counts/merge depth and rejects invalid expected
+results/identities; it changes no imported contract/lock or runtime dependency.
+The Windows Gateway suite consumes the same candidate, with separate malformed
+bytes/duplicates and original-budget regressions. Retained Windows Resume
+adoption and actual HA/protected transport remain application/installation gates.
+
+The Windows parent now also supplies a retained explicit Resume owner and
+credential-store-backed application adapter without changing this server framing.
+The WPF connection service retires/drains its borrowed lease before replacement
+Save/shutdown; it supplies no startup/Save auto-Resume or first-pair metadata.
+The lease proves only known local context/currentness. It cannot observe HA token/
+role changes without a command and does not replace GatewaySessions' fresh server
+principal/registration checks. It exposes no generic mutation or Library endpoint.
+Explicit WPF controls, coherent read-session/stamp composition and actual HA/WSS
+acceptance remain separate gates. No Python runtime or imported lock changes.
+
+### Offline candidate exchange envelopes (BACK-055)
+
+`gateway_exchange.py` independently admits the parent's candidate Describe,
+Pair/Unpair submission/result and bounded failure shapes. Original UTF-8,
+duplicate/unknown-field rejection, exact kind-dependent fields, ID/counter bounds
+and the 384-KiB enclosing budget retain the existing pairing/receipt semantics.
+Resume cannot become a durable mutation. A failure contains constant code and
+correlation only, never private review/grant metadata or automatic-retry advice.
+Describe equality establishes correlation, not installation trust or readiness.
+
+Mutation comparison requires the retained outer history/operation ID and exact
+inner request, independent review and original result. Actual host review must
+capture that entire outer intent; an inner review ID cannot authorize a new
+operation wrapper. No decoder creates host approval, writes an intent/ledger,
+consumes callbacks, checks current authority or activates a grant. This module
+has no HA setup, command registration, emitter, production path or transport.
+Mutable checkpoint/commit orchestration and installed adapters remain gated.
+
+`tools/check_gateway_exchange.py` consumes an explicit path and SHA-256 candidate
+corpus without importing contracts or accessing sockets. Ordinary isolated tests
+exercise byte admission, malformed inputs, exact negative comparisons and checker
+boundaries. These are offline contract checks, not installed pairing/sync proof.
 
 ### Existing product owners
 
@@ -1053,11 +1524,20 @@ operation. The authoritative shared spec remains VestaHome/spec/local-api.md.
 
 ## HA-002 manual setup and read-only boundary
 
-The `vestahome` config flow accepts an explicit HTTP origin and existing Local API
-key, displayed with HA's password selector. It does not ask for the historical
-enablement token required by the Windows application policy, activate the API,
-scan networks, send content or automatically retry. The owner must enable the
-Local API separately. Before creating a config entry, setup requires a successful
+The `vestahome` config flow accepts an explicit HTTP origin and either an existing
+Local API key or an emailed enablement token, displayed with password fields.
+`board_setup_flow.py` owns the transient details/activation draft. Explicit
+Discover resolves only the entered hostname to IPv4 under the request deadline;
+it neither scans networks nor proves board identity. `provisioning.py` uses the
+same private session policy for one explicit POST to `/local-api/enablement` with
+the published enablement-token header. It bounds streamed JSON, rejects duplicate
+members and unsafe returned keys, and never retries a POST. Unconfirmed outcomes
+abort with a constant uncertainty error, not another activation form. Only a
+newly issued, not yet stored key is deliberately returned to the authenticated
+flow UI for backup; it stays transient until explicit confirmation. Failed reads
+reuse that key without re-enablement. Cancellation cannot roll back enablement.
+No token is persisted and no message is sent by setup. Before creating a config
+entry, setup requires a successful
 bounded GET returning a complete supported Flagship logical message. Invalid input,
 authentication, connection, response and Note-layout failures are distinct safe
 errors. Cancellation propagates and leaves no entry. Origin is canonicalized;
@@ -1065,11 +1545,14 @@ duplicates are checked before and after awaited verification. Host aliases for
 the same physical board cannot be deduplicated without a reliable hardware ID.
 No hostname/IP/key is misrepresented as HA's stable unique device ID.
 
-Config entries store only the normalized origin and API key after validation.
+Config-entry data stores only the normalized origin and API key after validation.
+The user title and nonsecret initial appearance/Area/polling options are committed
+with that entry. BOARD_SETTINGS.md owns their idempotent native projection and
+appearance fallback; subsequent metadata edits retain the combined journal.
 This is standard HA-managed persistence, **not application-level encryption**.
 HA configuration/backups and HTTP LAN traffic may expose the key; protect host,
 backups and network. The initial form discloses these boundaries. Errors, logs,
-form suggestions and entry titles never include keys or upstream bodies. The
+stored-key form suggestions and entry titles never include keys or upstream bodies. The
 saved origin is visible only in the connection-edit form; integration error text,
 logs and entry titles do not expose it.
 User-submitted input necessarily passes through HA's flow machinery; this is not
@@ -1077,6 +1560,23 @@ a promise that arbitrary HA debug logging/export tools cannot expose inputs.
 Reauthentication/reconfiguration now verify changes before saving. Credential
 diagnostics/export redaction still needs review before deployment; no diagnostic
 export is provided here.
+
+The new-key backup UI is an explicit exception to stored-key non-disclosure: it
+offers only the freshly returned enablement key, with password masking and
+user-triggered copy/plaintext-file backup. HA flow machinery/debug exports and
+browser/OS clipboard/download storage can expose it; it is never put in local
+storage, metadata journals, error text or ordinary logs. Protect backups and clear
+exported plaintext yourself. The popup clears credential fields on navigation,
+submission and dismissal. Real HA flow/registry lifecycle remains a separate
+isolated Linux validation lane, not established by production-body fakes.
+
+Protocol/setup sources rechecked 2026-10-23 (documentation only):
+
+- https://docs.vestaboard.com/docs/local-api/endpoints/
+- https://docs.vestaboard.com/docs/local-api/authentication/
+- https://docs.vestaboard.com/docs/local-api/networking/
+- https://www.vestaboard.com/local-api
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/config_entries.py
 
 The transport uses a private HA-helper session over HA's shared IPv4 connector,
 with environment proxies disabled, no cookies/default credential headers, no

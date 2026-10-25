@@ -300,16 +300,19 @@ class VestaHomeWorkspace extends VestaHomeView {
     const group=document.createElement('div');group.className='alignment-controls';group.setAttribute('role','group');group.setAttribute('aria-label','Whole-board alignment');
     const buttons=document.createElement('div');
     const choices=[
-      ['top','vertical','start','M4 4L20 4 20 20 4 20Z M7 7L17 7'],
-      ['middle','vertical','center','M4 4L20 4 20 20 4 20Z M7 12L17 12'],
-      ['bottom','vertical','end','M4 4L20 4 20 20 4 20Z M7 17L17 17'],
+      ['top','vertical','start','M4 20L4 4 20 4 20 20 M7 7L17 7'],
+      ['middle','vertical','center','M4 20L4 4 20 4 20 20 M7 12L17 12'],
+      ['bottom','vertical','end','M4 20L4 4 20 4 20 20 M7 17L17 17'],
       ['left','horizontal','start','M3 4L19 4 M3 9L15 9 M3 14L19 14 M3 19L12 19'],
       ['center','horizontal','center','M3 4L19 4 M5 9L17 9 M3 14L19 14 M7 19L15 19'],
       ['right','horizontal','end','M3 4L19 4 M7 9L19 9 M3 14L19 14 M10 19L19 19'],
     ];
     for(const [name,axis,alignment,path] of choices) {
       const button=document.createElement('button');button.type='button';const label=UI_LABELS['Align'+name[0].toUpperCase()+name.slice(1)];button.setAttribute('aria-label',label);button.title=label;
-      const graphic=document.createElementNS('http://www.w3.org/2000/svg','svg');graphic.setAttribute('viewBox','0 0 24 24');graphic.setAttribute('aria-hidden','true');
+      // WPF stretches the geometry bounds into a 22-DIP Path, not a padded 24-unit icon canvas.
+      // Reserve the fixed 1.4-DIP stroke and center the 16x16 / 16x15 logical bounds.
+      const extent=16*22/(22-1.4),centerX=axis==='vertical'?12:11,centerY=axis==='vertical'?12:11.5;
+      const graphic=document.createElementNS('http://www.w3.org/2000/svg','svg');graphic.setAttribute('viewBox',`${centerX-extent/2} ${centerY-extent/2} ${extent} ${extent}`);graphic.setAttribute('aria-hidden','true');
       const shape=document.createElementNS('http://www.w3.org/2000/svg','path');shape.setAttribute('d',path);graphic.append(shape);button.append(graphic);
       button.onclick=()=>this.edit(()=>this.draft.align(axis,alignment));buttons.append(button);
     }

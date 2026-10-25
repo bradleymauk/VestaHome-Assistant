@@ -6,7 +6,7 @@ import {LibraryPanel,libraryKeyboardTarget,libraryViewportStep,libraryTypeAhead}
 const fold=text=>text.toUpperCase();
 function fixture(view='saved') {
   const events=[],entries=['Alpine','Apple','Beta','Candle','Delta','Echo'].map((name,index)=>({id:String(index),name,revision:'1',category_id:'category',is_original:false,trashed:view==='deleted',message:{synthetic:name}}));
-  const rows=entries.map(entry=>({dataset:{item:entry.id},isConnected:true,disabled:false,hidden:false,focus(){events.push('focus:'+entry.id);},matches:()=>false,closest(selector){return selector.includes('data-item')||selector.includes('data-saved-row')?this:null;},getBoundingClientRect:()=>({height:40,right:500,top:50}),setAttribute(){}}));
+  const rows=entries.map(entry=>({dataset:{item:entry.id},isConnected:true,disabled:false,hidden:false,focus(){events.push('focus:'+entry.id);},matches:()=>false,closest(selector){return selector.includes('data-item')||selector.includes('data-saved-row')?this:null;},querySelector(){return null;},getBoundingClientRect:()=>({height:40,left:20,right:500,top:50,bottom:90}),setAttribute(){}}));
   const list={clientHeight:160,contains:row=>rows.includes(row)},status={textContent:'',replaceChildren(){}},library={open:true,contains:row=>rows.includes(row),querySelector:key=>key==='[data-items]'?list:key==='[data-item]'?rows[0]:status,querySelectorAll:()=>rows};
   const host={hidden:true,style:{},getBoundingClientRect:()=>({width:330,height:110})},board={replaceChildren(){events.push('clear-hover');}};
   const value=Object.assign(Object.create(LibraryPanel.prototype),{workspace:{isConnected:true,shadowRoot:{activeElement:null},ownerDocument:{defaultView:{innerWidth:800,innerHeight:600}}},library,view,epoch:1,librarySession:1,pageEntries:entries,pageScope:{generation:'9',category_id:null,trashed:view==='deleted',users_only:view==='saved'},categoryPage:{generation:'9'},galleryReady:true,galleryOffset:0,savedSelection:new Set(),deletedSelection:new Set(),hoverHost:host,hoverBoard:board,hoverTitle:{},names:{key:fold},undo:[],
@@ -45,6 +45,19 @@ test('Hover paints only its separate tooltip after point and generation validati
 test('Visible hover owns and releases its viewport callback when resized or cancelled',async()=>{
   const {value,rows,host}=fixture(),listeners=new Map(),viewport=value.workspace.ownerDocument.defaultView;viewport.addEventListener=(event,callback)=>listeners.set(event,callback);viewport.removeEventListener=(event,callback)=>{if(listeners.get(event)===callback)listeners.delete(event);};
   await value.requestLibraryHover(rows[0]);assert.equal(listeners.size,1);listeners.get('resize')();assert.equal(host.hidden,true);assert.equal(listeners.size,0);assert.equal(value.hoverViewport,null);
+});
+
+test('Actual Saved and Deleted previews stay outside the complete action row and defer to inline boards',async()=>{
+  for(const view of ['saved','deleted'])for(const mode of ['below','above','no-room','inline','late-inline']){
+    const {value,rows,host,events,entries}=fixture(view),viewport=value.workspace.ownerDocument.defaultView;
+    let inline=mode==='inline';const group={querySelector:()=>inline?{}:null,getBoundingClientRect:()=>({top:mode==='above'?200:50,bottom:mode==='above'?260:90})};rows[0].closest=()=>group;
+    if(mode==='above')viewport.innerHeight=300;if(mode==='no-room')viewport.innerHeight=200;
+    let release;if(mode==='late-inline')value.client.get=()=>new Promise(resolve=>{release=resolve;});
+    const task=value.requestLibraryHover(rows[0]);if(mode==='late-inline'){inline=true;release(entries[0]);}await task;
+    assert.equal(host.hidden,!['below','above'].includes(mode));
+    if(mode==='below')assert.equal(host.style.top,'98px');if(mode==='above')assert.equal(host.style.top,'82px');
+    if(mode==='inline')assert.equal(events.some(event=>String(event).startsWith('get:')),false);
+  }
 });
 
 test('Late hover reads after leave/session/page/close/drag changes cannot paint, queue or steal selection',async()=>{

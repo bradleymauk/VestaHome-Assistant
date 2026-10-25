@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from . import library_catalog_pages, library_catalog_receipts, library_playground, library_receipts
 from .domain.catalog_mutations import CatalogMutations
-from .domain.library import _identity
+from .domain.library import LibraryError, _identity
 from .domain.library_names import comparison_key, normalize_name
 from .library_catalog_records import CatalogRecords
 from .library_catalog_schema import CATALOG_SCHEMA_VERSION
@@ -237,6 +237,8 @@ class CatalogRepository:
             )
             if original is None:
                 return None
+            if original.preset_key == "FullColorSolid":
+                raise LibraryError("protected_name")
             return CatalogMutations(catalog, new_id=self.new_id, now=self.now).review_original(
                 original.identity
             )

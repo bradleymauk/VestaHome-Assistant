@@ -69,14 +69,15 @@ class BulkRecoveryTests(CatalogMutationFixture, unittest.TestCase):
         self.assertEqual(item.name, "Candle (restored 1)")
         self.assertEqual(item.message, board("Blue"))
 
-    def test_original_batch_archives_active_replacement_and_preserves_unselected_deletion(self):
+    def test_original_batch_keeps_revised_replacement_and_preserves_unselected_deletion(self):
         unselected = self.create_deleted("Untouched")
         replacement = self.execute(
             "replace_original", self.store.review_original(CANDLE), board("Red")
         )
         identity = replacement.references[0][0]
         self.execute("restore_selected", [CANDLE], replacement.generation)
-        self.assertTrue(self.store.get(identity).trashed)
+        self.assertFalse(self.store.get(identity).trashed)
+        self.assertEqual(self.store.get(identity).name, "Candle - revised")
         self.assertEqual(self.store.get(identity).message, board("Red"))
         self.assertTrue(self.store.get(unselected).trashed)
 
@@ -164,7 +165,10 @@ class BulkRecoveryTests(CatalogMutationFixture, unittest.TestCase):
         generation, originals = self.store.deleted_originals()
         self.assertEqual(generation, restored.generation)
         self.assertEqual(originals, ())
-        self.assertTrue(self.store.get(replacement.references[0][0]).trashed)
+        retained = self.store.get(replacement.references[0][0])
+        self.assertFalse(retained.trashed)
+        self.assertEqual(retained.name, "Candle - revised")
+        self.assertEqual(retained.message, board("Red"))
 
     def test_sixty_four_is_an_atomic_request_bound_not_a_library_capacity_limit(self):
         identities = [self.create_deleted(f"Board {index}") for index in range(64)]

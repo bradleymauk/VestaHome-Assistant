@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import area_registry
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.vestahome.domain.message import LogicalMessage
@@ -156,4 +157,58 @@ async def test_failed_attempt_can_retry_without_enablement(hass):
         result = await hass.config_entries.flow.async_configure(result["flow_id"], DATA)
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert verify.await_count == 2
+
+
+async def test_full_setup_creates_one_verified_named_entry_with_initial_preferences(hass):
+    area = area_registry.async_get(hass).async_create("Synthetic Studio")
+    with (
+        patch(VERIFY, return_value=LogicalMessage.blank()) as verify,
+        patch("custom_components.vestahome.async_setup_entry", return_value=True),
+    ):
+        result = await begin_board(
+            hass,
+            DATA | {"name": "Studio", "appearance": "White", "area_id": area.id, "polling": False},
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].title == "Studio"
+    assert result["data"] == DATA
+    assert result["result"].options == {
+        "setup_appearance": "White",
+        "initial_area_id": area.id,
+        "initial_polling": False,
+    }
+    verify.assert_awaited_once()
+
+
+async def test_activation_requires_key_backup_and_read_without_repeating_enablement(hass):
+    from custom_components.vestahome.domain.configuration import ConnectionDraft
+
+    with (
+        patch(
+            "custom_components.vestahome.board_setup_flow.async_activate",
+            return_value=ConnectionDraft(DATA["origin"], "new-synthetic-key"),
+        ) as activate,
+        patch(VERIFY, side_effect=[CannotConnect(), LogicalMessage.blank()]) as verify,
+        patch("custom_components.vestahome.async_setup_entry", return_value=True),
+    ):
+        result = await begin_board(
+            hass,
+            {"origin": DATA["origin"], "name": "Studio", "enablement_token": "synthetic-token"},
+        )
+        assert result["step_id"] == "activated"
+        assert not hass.config_entries.async_entries(DOMAIN)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"confirm": True}
+        )
+        assert result["errors"] == {"base": "cannot_connect"}
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"confirm": True}
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["api_key"] == "new-synthetic-key"
+    assert "enablement_token" not in result["data"]
+    activate.assert_awaited_once()
     assert verify.await_count == 2

@@ -8,13 +8,14 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResu
 from homeassistant.const import CONF_API_KEY
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
 
+from .board_setup_flow import BoardSetupFlow
 from .connection import async_verify_connection
 from .const import CONF_ORIGIN, CONF_PLAYGROUND, DEFAULT_ORIGIN, DOMAIN, PLAYGROUND_UNIQUE_ID
 from .domain.configuration import ConnectionDraft, InvalidCredential, InvalidOrigin
 from .errors import LocalApiError
 
 
-class VestaHomeConfigFlow(ConfigFlow, domain=DOMAIN):
+class VestaHomeConfigFlow(BoardSetupFlow, ConfigFlow, domain=DOMAIN):
     """Manual setup; endpoint deduplication is not physical device identity."""
 
     VERSION = 1
@@ -24,7 +25,11 @@ class VestaHomeConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_board(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Physical boards still require a successful complete read before setup."""
-        return await self._async_connection_step("board", user_input)
+        # Preserve explicit existing-key clients; the full editor submits its
+        # metadata draft together with authentication, not separate writes.
+        if user_input is not None and set(user_input) <= {CONF_ORIGIN, CONF_API_KEY}:
+            return await self._async_connection_step("board", user_input)
+        return await self._async_board_setup(user_input)
 
     async def async_step_playground(self, user_input=None):
         """One explicitly virtual installation entry, without address/key fields."""

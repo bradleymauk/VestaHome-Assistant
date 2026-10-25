@@ -19,6 +19,8 @@ class HaPrincipal:
     adapter is not installed and does not authenticate/provision tokens itself.
     """
 
+    required_token_type = "long_lived_access_token"
+
     @classmethod
     async def bind(cls, hass, connection, owner, is_current, *, listen, now=time.time):
         """Observe disconnect/revocation before any asynchronous identity lookup."""
@@ -54,6 +56,7 @@ class HaPrincipal:
         self._active = True
         self._remove = None
         self._listeners = []
+        self._commit_fences = set()
         self._key = object()
         self._notification = self._invalidate
         try:
@@ -74,6 +77,35 @@ class HaPrincipal:
         # HA iterates subscription dictionaries and revocation callback sets.
         # Never mutate either collection from inside its notification traversal.
         self._active = False
+        for fence in self._commit_fences:
+            fence.retire()
+
+    def watch_commit(self, fence):
+        """Attach a host-owned memory fence; notifications never run worker/HA I/O."""
+        self.check()
+        self._commit_fences.add(fence)
+        return lambda: self._commit_fences.discard(fence)
+
+    def commit_deadline(self):
+        """Conservative monotonic expiry sampled before loop-owned HA checks."""
+        started = time.monotonic()
+        self.check()
+        try:
+            token = self._token
+            now = self._now()
+            if type(now) not in (int, float) or not math.isfinite(now):
+                raise GatewayAuthorizationError()
+            seconds = min(
+                30,
+                token.created_at.timestamp() + token.access_token_expiration.total_seconds() - now,
+                token.expire_at - now if token.expire_at is not None else 30,
+            )
+            if not math.isfinite(seconds) or seconds <= 0:
+                raise GatewayAuthorizationError()
+            return started + seconds
+        except Exception:
+            self._invalidate()
+            raise GatewayAuthorizationError() from None
 
     def _user_changed(self, event):
         if event.data.get("user_id") == self.user_id:
@@ -103,13 +135,13 @@ class HaPrincipal:
                 or token.id != self.token_id
                 or token.user is not user
                 or user.refresh_tokens.get(self.token_id) is not token
-                or token.token_type != "long_lived_access_token"
+                or token.token_type != self.required_token_type
             ):
                 raise GatewayAuthorizationError()
             self._check_expiry(token)
         except Exception:
             # Trusted API failures are also fail-closed and payload-free.
-            self._active = False
+            self._invalidate()
             raise GatewayAuthorizationError() from None
 
     def check_owner(self, owner):
@@ -139,7 +171,7 @@ class HaPrincipal:
 
     def close(self):
         """Idempotent release outside HA notification traversal; no raw errors."""
-        self._active = False
+        self._invalidate()
         self._subscriptions.pop(self._key, None)
         remove, self._remove = self._remove, None
         listeners, self._listeners = self._listeners, []

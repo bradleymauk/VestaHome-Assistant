@@ -31,7 +31,7 @@ test('Categories automatically read all metadata batches and adopt one list with
   assert.deepEqual(calls.map(call=>call.cursor),[null,'32','64']);
   assert.ok(calls.every(call=>call.command==='page_categories'&&call.limit===32&&call.include_counts===true));
   assert.deepEqual(value.page.entries,entries);assert.equal(drawn.length,1);
-  assert.equal(value.q('[data-category-rows]')['aria-busy'],'false');assert.equal(value.q('[data-category-status]').textContent,'Categories loaded.');
+  assert.equal(value.q('[data-category-rows]')['aria-busy'],'false');assert.equal(value.q('[data-category-status]').textContent,'');
   const source=readFileSync(new URL('../custom_components/vestahome/frontend/category-settings-panel.js',import.meta.url),'utf8');
   assert.doesNotMatch(source,/data-category-first|data-category-next|First categories|More categories/);
 });
@@ -70,7 +70,7 @@ test('Category rename saves a normalized name through the same Library client, w
   value.client.mutate=async(command,args)=>{calls.push({command,args});return {status:'committed',references:[]};};
   await value.rename({id:'category-a',revision:'2'},'  Weather  ');
   assert.deepEqual(calls,[{command:'rename_category',args:{identity:'category-a',revision:'2',name:'Weather'}}]);
-  assert.deepEqual(value.workspace.draft,before);assert.match(value.q('[data-category-status]').textContent,/Nothing was published/);
+  assert.deepEqual(value.workspace.draft,before);assert.equal(value.q('[data-category-status]').textContent,'');
 });
 test('Saved is protected, invalid names never dispatch, and removal requires an explicit reviewed row',async()=>{
   const {value}=fixture();value.client.mutate=()=>assert.fail('No mutation is admitted');
@@ -122,20 +122,19 @@ test('Category actions share Library busy/unresolved admission rather than creat
   const source=readFileSync(new URL('../custom_components/vestahome/frontend/category-settings-panel.js',import.meta.url),'utf8');
   assert.match(source,/this\.client=this\.library\.client/);assert.doesNotMatch(source,/new LibraryClient|localStorage|callWS|publish\(/);
 });
-test('Category rows render unsafe names as text, rename in the same row and protect Saved controls',()=>{
+test('Category rows render unsafe names as text, rename in the same row and omit Saved entirely',()=>{
   const previous=Object.getOwnPropertyDescriptor(globalThis,'document');
   const node=()=>({dataset:{},children:[],classList:{add(){}},append(...children){this.children.push(...children);},setAttribute(name,value){this[name]=value;}});
   globalThis.document={createElement:node};
   try{
     const {value}=fixture();value.draw=CategorySettingsPanel.prototype.draw;value.lock=()=>{};
     value.page={generation:'1',entries:[{id:'a',name:'<img src=synthetic>',active_count:'2',deleted_count:'1'},{id:'saved',name:'Saved',active_count:'0',deleted_count:'0'}]};
-    value.draw();let rows=value.q('[data-category-rows]').children;assert.equal(rows.length,2);assert.equal(rows[0].children[1].textContent,'<img src=synthetic>');assert.equal(rows[0].children[2].textContent,'2');assert.equal(rows[0].draggable,true);assert.equal(rows[1].draggable,false);
+    value.draw();let rows=value.q('[data-category-rows]').children;assert.equal(rows.length,1);assert.equal(rows[0].children[1].textContent,'<img src=synthetic>');assert.equal(rows[0].children[2].textContent,'2');assert.equal(rows[0].draggable,true);assert.equal(rows.some(row=>row.dataset.categoryId==='saved'),false);assert.equal(value.page.entries.length,2);
     const [edit,remove]=rows[0].children[3].children;
     assert.match(edit.innerHTML,/viewBox="0 0 24 24" aria-hidden="true"/);assert.match(remove.innerHTML,/viewBox="0 0 24 24" aria-hidden="true"/);
     assert.equal(edit['aria-label'],UI_LABELS.LibraryCategoryEdit+' — <img src=synthetic>');assert.equal(remove.title,UI_LABELS.DeleteTitleCase+' — <img src=synthetic>');
     assert.doesNotMatch(edit.innerHTML+remove.innerHTML,/<img/);
-    for(const button of rows[1].children[3].children)assert.ok(Object.hasOwn(button.dataset,'protected'));
-    value.editing='a';value.draw();rows=value.q('[data-category-rows]').children;assert.equal(rows.length,2);assert.equal(rows[0].children[1].value,'<img src=synthetic>');
+    value.editing='a';value.draw();rows=value.q('[data-category-rows]').children;assert.equal(rows.length,1);assert.equal(rows[0].children[1].value,'<img src=synthetic>');
   }finally{if(previous)Object.defineProperty(globalThis,'document',previous);else delete globalThis.document;}
 });
 test('Diagnostics admits only fixed status labels and never reads private payloads or echoes arbitrary errors',()=>{
@@ -151,6 +150,7 @@ test('Diagnostic refresh uses only Library status, rejects late replies and reda
   const read=value.open();value.close();wait.resolve({state:'ready'});await read;assert.deepEqual(drawn,[undefined]);
   value.workspace.libraryPanel.client.status=async()=>{throw Error('synthetic private detail');};await value.open();
   assert.doesNotMatch(nodes.get('[data-diagnostics-status]').textContent,/private detail/);assert.equal(drawn.at(-1),'Unavailable');
+  value.workspace.libraryPanel.client.status=async()=>({state:'ready'});await value.open();assert.equal(nodes.get('[data-diagnostics-status]').textContent,'');assert.equal(drawn.at(-1),'ready');
 });
 test('Read-only detail rows use text nodes and About has pinned safe links plus the actual package version',()=>{
   const previous=Object.getOwnPropertyDescriptor(globalThis,'document'),nodes=[];
@@ -165,7 +165,8 @@ test('Every new Settings label is generated, tabs follow WPF applicable order, a
   const source=readFileSync(new URL('../custom_components/vestahome/frontend/settings-panel.js',import.meta.url),'utf8');
   assert.deepEqual([...source.matchAll(/data-page="([a-z]+)" aria-controls/g)].map(match=>match[1]),['boards','categories','scheduling','general','diagnostics','vestahome','about']);
   assert.equal((source.match(/class="settings-navigation-divider" role="presentation"/g)||[]).length,2);
-  assert.match(source,/Client pairing and synchronization are not available yet/);
+  assert.match(source,/data-gateway-management/);
+  const gateway=readFileSync(new URL('../custom_components/vestahome/frontend/gateway-management-panel.js',import.meta.url),'utf8');assert.match(gateway,/Client pairing and synchronization are not available yet/);
   for(const page of ['categories','diagnostics','about'])assert.ok(source.includes(`id="settings-${page}" role="tabpanel" aria-labelledby="settings-tab-${page}"`));
   const info=readFileSync(new URL('../custom_components/vestahome/frontend/settings-information.js',import.meta.url),'utf8');assert.match(info,/noopener noreferrer/);assert.doesNotMatch(info,/privacy\.html|clear.*log|download|fetch\(/i);
 });

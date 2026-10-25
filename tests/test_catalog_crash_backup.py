@@ -204,9 +204,9 @@ class CatalogCrashBackupTests(CatalogMutationFixture, unittest.TestCase):
                 self.assertEqual(result is None, phase != "after")
                 self.assertEqual(reopened.get(identity).trashed, phase != "after")
                 self.assertEqual(reopened.get_original(CANDLE)[1].hidden, phase != "after")
-                self.assertEqual(
-                    reopened.get(replacement.references[0][0]).trashed, phase == "after"
-                )
+                revised = reopened.get(replacement.references[0][0])
+                self.assertFalse(revised.trashed)
+                self.assertEqual(revised.name, "Candle - revised" if phase == "after" else "Candle")
                 result = reopened.execute(token, "restore_selected", *arguments)
                 self.assertEqual(
                     (result.affected, result.generation), (2, replacement.generation + 1)

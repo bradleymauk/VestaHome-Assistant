@@ -7,6 +7,39 @@ from .domain.board_save import NativeBoardSettings, native_boards
 from .domain.board_settings import MAX_BOARDS, BoardSettingsError, identity
 
 
+def setup_appearance(entry):
+    """Immutable setup seed; an explicit journaled appearance always wins."""
+    value = getattr(entry, "options", {}).get("setup_appearance")
+    return value if value in ("Black", "White") else None
+
+
+def apply_initial_settings(hass, entry):
+    """Idempotent first-setup projection of the atomically saved entry draft."""
+    from homeassistant.exceptions import ConfigEntryError
+    from homeassistant.helpers import area_registry, device_registry
+
+    options = dict(entry.options)
+    if "initial_polling" not in options:
+        return
+    if type(options["initial_polling"]) is not bool or setup_appearance(entry) is None:
+        raise ConfigEntryError("Initial board preferences are invalid.")
+    area = options.get("initial_area_id")
+    if area is not None and area_registry.async_get(hass).async_get_area(area) is None:
+        raise ConfigEntryError("The selected Home Assistant Area no longer exists.")
+    devices = device_registry.async_get(hass)
+    device = devices.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id)},
+        name=entry.title,
+        manufacturer="Vestaboard",
+        model="Flagship",
+    )
+    devices.async_update_device(device.id, area_id=area)
+    polling = options.pop("initial_polling")
+    options.pop("initial_area_id", None)
+    hass.config_entries.async_update_entry(entry, options=options, pref_disable_polling=not polling)
+
+
 def register_playground_device(hass, entry):
     """Give the virtual board an Area-capable native device during entry setup."""
     from homeassistant.helpers import device_registry
@@ -108,7 +141,18 @@ class NativeBoards:
         entry = self.hass.config_entries.async_get_entry(entry_id)
         return bool(entry and entry.domain == DOMAIN and entry.state is ConfigEntryState.LOADED)
 
+    def appearance(self, entry_id):
+        entry = self.hass.config_entries.async_get_entry(entry_id)
+        return setup_appearance(entry) if entry is not None else None
+
     def validate(self, rows):
+        proposed = {row.entry_id: row for row in self.capture()}
+        proposed.update({row.entry_id: row for row in rows})
+        if any(
+            not row.virtual and row.name.strip().casefold() == "playground"
+            for row in proposed.values()
+        ):
+            raise BoardSettingsError("invalid_board_settings")
         for row in rows:
             if row.area_id is not None and self.area_registry.async_get_area(row.area_id) is None:
                 raise BoardSettingsError("board_settings_changed")

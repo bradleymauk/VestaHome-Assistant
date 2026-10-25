@@ -80,6 +80,24 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.owner.is_current(self.owner_key, "wrong", record.history))
         self.assertTrue(self.current(record))
 
+    async def test_read_lease_needs_current_owner_and_cannot_survive_reactivation(self):
+        with self.assertRaises(ApprovalError):
+            self.owner.capture_read(self.owner_key)
+        record = await self.initialize()
+        await self.owner.activate()
+        with self.assertRaises(ApprovalError):
+            self.owner.capture_read(object())
+        lease = self.owner.capture_read(self.owner_key)
+        self.assertEqual(lease.identity, record)
+        lease.check()
+        self.owner.suspend()
+        with self.assertRaises(ApprovalError):
+            lease.check()
+        await self.owner.activate()
+        with self.assertRaises(ApprovalError):
+            lease.check()
+        self.owner.capture_read(self.owner_key).check()
+
     async def test_restart_requires_fresh_explicit_validation(self):
         record = await self.initialize()
         await self.owner.activate()

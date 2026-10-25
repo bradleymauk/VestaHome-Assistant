@@ -10,7 +10,7 @@ from dataclasses import replace
 from .catalog_library import CatalogReview
 from .library import LibraryError, LibraryItem, _identity
 from .library_mutations import LibraryMutations
-from .library_names import comparison_key, normalize_name, recovery_name
+from .library_names import comparison_key, normalize_name, recovery_name, revised_name
 
 
 class CatalogMutations(LibraryMutations):
@@ -89,6 +89,8 @@ class CatalogMutations(LibraryMutations):
         self._message(message)
         state = self.catalog.get(review.original_id)
         original = self.catalog.catalog.asset(review.original_id)
+        if original.preset_key == "FullColorSolid":
+            raise LibraryError("protected_name")
         if review.target_id is None:
             if self.records.name_exists(comparison_key(original.name)):
                 raise LibraryError("catalog_reconciliation_required")
@@ -125,6 +127,8 @@ class CatalogMutations(LibraryMutations):
         self._category(category_id)
         normalized = normalize_name(name)
         original, state = self._original(normalized), self.catalog.linked(identity)
+        if original is not None and original.preset_key == "FullColorSolid":
+            raise LibraryError("protected_name")
         if original is not None and (state is None or state.original_id != original.identity):
             raise LibraryError("duplicate_name")
         self._free_name(normalized, excluding=identity)
@@ -182,7 +186,17 @@ class CatalogMutations(LibraryMutations):
         self._restore_category(state.category_id)
         linked = self.records.item(state.replacement_id) if state.replacement_id else None
         if linked is not None and not linked.trashed:
-            super().delete(linked.id, linked.revision)
+            reserved = {comparison_key(asset.name) for asset in self.catalog.catalog.assets}
+            name = revised_name(
+                linked.name,
+                lambda key: key in reserved or self.records.name_exists(key),
+                self.records.namespace_count() + len(reserved),
+            )
+            # Detach before renaming: catalog validation requires a linked
+            # replacement to retain its reserved name until the link is gone.
+            updated = self.catalog.update(state, hidden=False, purged=False, replacement_id=None)
+            self._write(replace(linked, name=name, revision=linked.revision + 1))
+            return updated
         return self.catalog.update(state, hidden=False, purged=False, replacement_id=None)
 
     def restore_selected(self, identities, generation):

@@ -172,7 +172,7 @@ class ReviewLibraryTests(unittest.TestCase):
 
         item = self.create("User save stays Deleted")
         self.mutate("delete", identity=item["id"], revision=item["revision"])
-        original = self.call("find_original", name="Color field")
+        original = self.call("find_original", name="Candle")
         self.mutate(
             "hide_original",
             identity=original["original_id"],

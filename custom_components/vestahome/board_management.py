@@ -56,7 +56,10 @@ class BoardManagement:
                 {
                     **row.document(),
                     "available": self.native.available(row.entry_id),
-                    "appearance": profiles.get(row.entry_id),
+                    "appearance": profiles.get(
+                        row.entry_id,
+                        getattr(self.native, "appearance", lambda _key: None)(row.entry_id),
+                    ),
                 }
                 for row in rows
             ],

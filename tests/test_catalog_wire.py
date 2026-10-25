@@ -108,7 +108,11 @@ class CatalogWireTests(CatalogMutationFixture, unittest.TestCase):
             revision=current["revision"],
             generation=result["generation"],
         )
-        self.assertTrue(self.call("get", identity=item["id"])["trashed"])
+        retained = self.call("get", identity=item["id"])
+        self.assertFalse(retained["trashed"])
+        self.assertEqual(retained["name"], "Candle - revised")
+        self.assertEqual(retained["category_id"], item["category_id"])
+        self.assertEqual(retained["message"], self.message)
         self.assertFalse(self.call("get_original", identity=CANDLE)["hidden"])
         self.store.validate_startup()
 

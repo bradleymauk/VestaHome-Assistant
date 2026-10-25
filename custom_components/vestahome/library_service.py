@@ -284,6 +284,30 @@ class LibraryService:
         """Reserve a request-bound token; no implicit new-action retries."""
         return await self._call(self._repository.prepare, command, *args, **kwargs)
 
+    async def async_gateway_read(self, identity, request, expected=None):
+        """Host-only read via the existing single retained worker, never new authority.
+
+        Only an authorized LibraryReadSession should compose this with delivery.
+        Cancellation retains the worker; ordinary reads/writes share its busy gate.
+        """
+        from .gateway_library_reader import read_snapshot, validate_inputs
+
+        self._admit()
+        validate_inputs(identity, request, expected)
+        return await self._wait(
+            self._launch(partial(read_snapshot, self._repository, identity, request, expected))
+        )
+
+    async def async_gateway_portable_read(self, identity, request, expected=None):
+        """Portable response through the same retained owner, without new grants."""
+        from .gateway_library_portable import read_portable, validate_portable_inputs
+
+        self._admit()
+        validate_portable_inputs(identity, request, expected)
+        return await self._wait(
+            self._launch(partial(read_portable, self._repository, identity, request, expected))
+        )
+
     async def async_execute(self, token, command, *args, **kwargs):
         """Execute/replay one token; cancellation is not evidence of rollback."""
         return await self._call(self._repository.execute, token, command, *args, **kwargs)

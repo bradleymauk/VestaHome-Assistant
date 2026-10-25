@@ -10,6 +10,9 @@ async def async_setup(hass, config):
     from .board_settings_websocket import websocket_board_settings
     from .discovery_http import async_schedule_discovery, async_set_discovery_ready
     from .frontend_setup import async_schedule_frontend
+    from .gateway_connection_host import begin_setup, finish_setup
+    from .gateway_connection_websocket import websocket_connection_check
+    from .gateway_management_websocket import setup_gateway_management
     from .history_websocket import websocket_history
     from .library_host import async_setup_library
     from .library_websocket import websocket_library
@@ -23,6 +26,8 @@ async def async_setup(hass, config):
         websocket_subscribe,
     )
 
+    connection_state = begin_setup(hass)
+    setup_gateway_management(hass)
     async_schedule_discovery(hass)
     async_set_discovery_ready(hass, False)
     websocket_api.async_register_command(hass, websocket_send)
@@ -32,6 +37,7 @@ async def async_setup(hass, config):
     websocket_api.async_register_command(hass, websocket_subscribe)
     websocket_api.async_register_command(hass, websocket_capabilities)
     websocket_api.async_register_command(hass, websocket_refresh)
+    websocket_api.async_register_command(hass, websocket_connection_check)
     websocket_api.async_register_command(hass, websocket_library)
     websocket_api.async_register_command(hass, websocket_history)
     websocket_api.async_register_command(hass, websocket_templates)
@@ -40,6 +46,7 @@ async def async_setup(hass, config):
     setup_schedules(hass, await async_setup_library(hass))
     await async_setup_board_settings(hass)
     async_set_discovery_ready(hass, True)
+    finish_setup(hass, connection_state)
     return True
 
 
@@ -86,6 +93,9 @@ async def async_setup_entry(hass, entry):
     )
     try:
         await coordinator.async_config_entry_first_refresh()
+        from .board_native import apply_initial_settings
+
+        apply_initial_settings(hass, entry)
         entry.runtime_data = coordinator
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except BaseException:

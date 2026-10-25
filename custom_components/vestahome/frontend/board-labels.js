@@ -1,6 +1,16 @@
 // Reviewed against the owner's AppText.Playground.cs edits on 2026-10-22.
 // Local presentation copy only: the authenticated imported snapshot is unchanged.
 export const BOARD_LABELS=Object.freeze({
+  LibraryGraphicsTab:'Boards',
+  PreviousGraphics:'Previous boards',
+  NextGraphics:'Next boards',
+  ApplyGraphicTooltip:'Select a board to load it into the playground.',
+  DeleteGraphicTooltip:'Move this board to Deleted.',
+  RestoreOriginalHeading:'Restore bundled original?',
+  RestoreOriginalAction:'restore original',
+  RestoreSelectedBoardsHeading:'Restore deleted boards?',
+  RestoreSelectedBoardsHelp:'Restore the selected boards in one action. Bundled originals return with their bundled names. Active replacements stay in Saved as name - revised, with a sequence number if needed; their contents, category and position are unchanged. Selected saved boards are restored after originals, with unused names. Newer boards are never overwritten. Already-deleted replacements stay in Deleted unless selected.',
+  RestoreOriginalHelp:'Restore the bundled original with its bundled name. Any active saved replacement stays in Saved as name - revised, with a sequence number if needed. Its contents, category and position are unchanged. Already-deleted replacements stay in Deleted.',
   ScheduleEmpty:'No boards are scheduled.',
   DeleteSavedMessages:'Delete saved boards',
   DeleteSavedMessagesConfirmationTitle:'Delete saved boards?',
@@ -11,7 +21,7 @@ export const BOARD_LABELS=Object.freeze({
   SaveMessageNameExists:'A saved board with this name already exists for this board type. Review it before overwriting.',
   PermanentlyDeleteItem:'Permanently delete board',
   NoTemplatesAvailable:'no templates are available',
-  NoGraphicsAvailable:'no graphics are available in this category.',
+  NoGraphicsAvailable:'no boards are available in this category.',
   NoHistoryMessages:'no board publishes yet',
   NoSavedMessages:'no saved boards',
   NoDeletedItems:'no deleted boards',

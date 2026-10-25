@@ -15,7 +15,7 @@ export function installManageCollection(dialog,footer){
 export class ManagePanel {
   constructor(workspace,history,scheduled) {
     this.workspace=workspace;this.history=history;this.scheduled=scheduled;
-    const title=UI_LABELS.HomeAssistantApplicationName+' manage';
+    const title=UI_LABELS.HomeAssistantApplicationName+' Schedule';
     this.dialog=document.createElement('dialog');this.dialog.className='manage-panel';this.dialog.setAttribute('aria-label',title);
     this.dialog.innerHTML=`<h2>${title}</h2><div class="manage-tabs" role="tablist" aria-label="${UI_LABELS.ScheduleHeading} / ${UI_LABELS.History}"><button role="tab" data-manage-tab="scheduled" aria-selected="false">${UI_LABELS.ScheduleHeading}</button><button role="tab" data-manage-tab="history" aria-selected="false">${UI_LABELS.History}</button></div><div data-manage-body></div><button data-close>${UI_LABELS.Close}</button>`;
     const body=this.dialog.querySelector('[data-manage-body]');
@@ -23,6 +23,7 @@ export class ManagePanel {
       const description=panel.dialog.querySelector(':scope > p:not([data-status]):not([data-notice])'),footer=panel.dialog.querySelector('footer'),feedback=panel.dialog.querySelector('[data-status],[data-notice]');
       if(description){description.classList.add('sr-only');panel.dialog.title=description.textContent;}
       if(footer&&feedback)footer.prepend(feedback);
+      const refresh=footer?.querySelector('[data-refresh]');if(refresh)footer.insertBefore(refresh,feedback?.nextSibling||footer.firstChild);
       installManageCollection(panel.dialog,footer);
       panel.manager=this;panel.dialog.dataset.managedPanel=name;body.append(panel.dialog);
       panel.dialog.addEventListener('close',()=>{if(this.dialog.open&&!history.dialog.open&&!scheduled.dialog.open)this.dialog.close();});

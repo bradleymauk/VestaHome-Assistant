@@ -1,12 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
 import {UI_LABELS} from '../custom_components/vestahome/frontend/shared-labels.js';
 import {BOARD_LABELS} from '../custom_components/vestahome/frontend/board-labels.js';
 
+test('Deleted groups the name and bundled mark before the original right-hand action group',()=>{
+  const source=readFileSync(new URL('../custom_components/vestahome/frontend/library-panel.js',import.meta.url),'utf8');
+  assert.match(source,/\.deleted-board-row\{grid-template-columns:minmax\(0,1fr\) auto\}/);
+  assert.match(source,/selection\.append\(button,origin\);row\.append\(selection,actions\)/);
+});
+
 // Metadata/command ownership doubles, not native layout or browser focus proof.
 function node(tag='div') {
-  return {tag,children:[],dataset:{},attributes:{},isConnected:true,open:true,focused:0,
+  const classes=new Set();return {tag,children:[],dataset:{},attributes:{},isConnected:true,open:true,focused:0,classList:{toggle(key,on){if(on)classes.add(key);else classes.delete(key);},contains:key=>classes.has(key)},
     append(...children){for(const child of children){this.children.push(child);child.parentElement=this;}},
     setAttribute(key,value){this.attributes[key]=value;},replaceChildren(...children){this.children=[];this.append(...children);},
     contains(child){return this===child||this.children.some(value=>value.contains(child));},
@@ -24,6 +31,7 @@ function fixture(original=false) {
   Object.assign(value,{library,purge,selected:{id:'previous',is_original:!original},pageEntries:[item],pageScope:{generation:'9',category_id:null},categoryPage:{generation:'9'},view:'deleted',deletedSelection:new Set(['previous']),epoch:1,librarySession:2,undo:[],workspace:{isConnected:true},
     client:{catalog:true,unresolved:false,get:async(id,op)=>{events.push({id,op});return {...item,name:item.name+' (restored 1)'};},page:async(op,args)=>{events.push({op,args});return {generation:'9'};}}});
   value.run=async(_dialog,operation)=>operation(()=>{});value.show=dialog=>{assert.equal(dialog,purge);events.push('review');};value.board=value.closeInlineSaved=value.drawGraphicColors=()=>{};
+  value.client.originalReview=async()=>({generation:'9',overlay_revision:'3',target_id:'replacement'});
   value.mutation=async(command,args)=>{events.push({command,args});return {references:[{id:item.id,revision:'4'}]};};value.categories=value.items=async()=>{};
   return {value,row,item,library,purge,events,nodes};
 }
@@ -40,7 +48,12 @@ test('Deleted rows use shared WPF type/restore labels and sibling permanent-dele
 
 test('Restoring an unselected user row targets that row even if a different original was selected',async()=>{
   const {value,row,events,nodes}=fixture();await value.activateDeletedRow(row,'restore');
-  assert.deepEqual(events.slice(0,3),[{id:'target',op:'get'},{op:'page_items',args:{category_id:null,trashed:true,limit:1}},{command:'restore',args:{identity:'target',revision:'3'}}]);assert.equal(events.includes('review'),false);assert.match(nodes.get('[data-status]').textContent,/restored 1/);assert.equal(value.selected,null);assert.equal(value.deletedActionCapture,null);
+  assert.deepEqual(events.slice(0,3),[{id:'target',op:'get'},{op:'page_items',args:{category_id:null,trashed:true,limit:1}},{command:'restore',args:{identity:'target',revision:'3'}}]);assert.equal(events.includes('review'),false);assert.equal(nodes.get('[data-status]').textContent,'');assert.equal(value.selected,null);assert.equal(value.deletedActionCapture,null);
+});
+
+test('Uncontested originals restore directly, while stale conflict reads never mutate',async()=>{
+  for(const linked of [null,'already-deleted']){const {value,row,events,nodes}=fixture(true);value.client.originalReview=async()=>({generation:'9',overlay_revision:'3',linked_id:linked,target_id:null});await value.activateDeletedRow(row,'restore');assert.equal(events.includes('review'),false);assert.equal(events.find(event=>event.command)?.command,'restore_original');assert.equal(nodes.get('[data-status]').textContent,'');}
+  for(const review of [{generation:'10',overlay_revision:'3',target_id:null},{generation:'9',overlay_revision:'4',target_id:null}]){const {value,row,events}=fixture(true);value.client.originalReview=async()=>review;await assert.rejects(value.activateDeletedRow(row,'restore'),{code:'stale_generation'});assert.equal(events.some(event=>event.command),false);}
 });
 
 test('Original restoration and both purge types require exact named Cancel-focused review before mutation',()=>withDocument(async()=>{
@@ -79,4 +92,18 @@ test('Lost single-action reply uses its retained capture for refresh-only reconc
 test('Deleted groups hide for multiple selection and disable all actions while busy or uncertain',()=>withDocument(async()=>{
   const {value,row,item,library}=fixture(),wrapper=value.deletedBoardRow(item,row);library.replaceChildren(wrapper);const actions=wrapper.children[1];
   value.syncDeletedRowActions();assert.equal(actions.hidden,false);assert.ok(actions.children.every(control=>!control.disabled));value.working=true;value.syncDeletedRowActions();assert.ok(actions.children.every(control=>control.disabled));value.working=false;value.client.unresolved=true;value.syncDeletedRowActions();assert.ok(actions.children.every(control=>control.disabled));value.client.unresolved=false;value.deletedSelection.add('target');value.syncDeletedRowActions();assert.equal(actions.hidden,true);value.deletedSelection.clear();value.syncDeletedRowActions();assert.equal(actions.hidden,false);
+}));
+
+test('Bundled Deleted rows retain their app mark when collapsed and expanded',()=>withDocument(async()=>{
+  const {value,row,item}=fixture(true),wrapper=value.deletedBoardRow(item,row),origin=wrapper.children[0].children[1];
+  assert.equal(origin.className,'deleted-board-origin');assert.equal(origin.children[0].className,'bundled-row-label');
+  assert.match(origin.children[0].innerHTML,/<svg.*viewBox="0 0 24 24"/);assert.equal(origin.children[0].children[0].textContent,'bundled');
+  value.deletedSelection.clear();value.syncDeletedRowActions();assert.equal(origin.children[0].children[0].textContent,'bundled');
+}));
+
+test('Deleted row whitespace forwards selection with modifiers but nested controls do not',()=>withDocument(async()=>{
+  const {value,row,item}=fixture(),wrapper=value.deletedBoardRow(item,row);let observed;
+  row.onclick=event=>{observed=event;};const event={ctrlKey:true,shiftKey:true,target:{closest:()=>null}};
+  wrapper.onclick(event);assert.equal(observed,event);observed=null;
+  wrapper.onclick({...event,target:{closest:()=>({})}});assert.equal(observed,null);
 }));

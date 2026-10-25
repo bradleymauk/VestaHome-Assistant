@@ -38,6 +38,15 @@ test('Shared board hover admits only a current read, never changes selection, an
   await hover.show(row,async()=>({name:'History',message}),()=>true);let stopped=0;dialog.listeners.get('keydown')({key:'Escape',preventDefault(){stopped++;},stopPropagation(){stopped++;}});assert.equal(stopped,2);assert.equal(hover.host.hidden,true);
 }));
 
+test('Saved and Deleted hover never cover row actions or duplicate an inline preview',()=>documentFixture(async()=>{
+  for(const kind of ['saved','deleted']){
+    const dialog=node(),row=node(),group=node(),view={innerWidth:1000,innerHeight:600,addEventListener(){},removeEventListener(){}};group.dataset={[kind+'Row']:'target'};group.querySelector=()=>null;group.getBoundingClientRect=()=>({top:100,bottom:160});row.getBoundingClientRect=()=>({left:20,right:400,top:100,bottom:160});row.closest=()=>group;row.ownerDocument={defaultView:view};const hover=new BoardHover(dialog,()=>{});
+    await hover.show(row,async()=>({name:'Preview',message}),()=>true);assert.equal(hover.host.style.top,'168px');assert.equal(hover.host.style.left,'20px');hover.cancel();
+    group.querySelector=()=>node();await hover.show(row,()=>assert.fail('Inline previews need no hover read'),()=>true);assert.equal(hover.host.hidden,true);
+    group.querySelector=()=>null;view.innerHeight=180;group.getBoundingClientRect=()=>({top:10,bottom:70});await hover.show(row,async()=>({name:'Preview',message}),()=>true);assert.equal(hover.host.hidden,true);
+  }
+}));
+
 test('Managed History hover cancels without consuming the same Escape needed by its owning window',()=>documentFixture(async()=>{
   const dialog=node(),row=node();row.ownerDocument={defaultView:{innerWidth:1000,innerHeight:600,addEventListener(){},removeEventListener(){}}};
   const hover=new BoardHover(dialog,()=>{},{escapeThrough:()=>true});await hover.show(row,async()=>({name:'History',message}),()=>true);

@@ -169,7 +169,7 @@ class ApprovalStore:
         except OSError, sqlite3.Error, ValueError:
             raise ApprovalError() from None
 
-    def save(self, expected, proposed):
+    def save(self, expected, proposed, *, before_commit=None):
         _off_loop()
         if type(expected) is not self.state_type or type(proposed) is not self.state_type:
             raise ApprovalError()
@@ -195,16 +195,21 @@ class ApprovalStore:
                     self._initialize(connection)
                 if self._read(connection) != expected:
                     raise ApprovalError()
-                connection.execute(
-                    "UPDATE approvals SET document=?, digest=? WHERE singleton=1",
-                    (payload, hashlib.sha256(payload.encode("utf-8")).hexdigest()),
-                )
+                self._write(connection, payload)
+                if before_commit is not None:
+                    before_commit()
                 self._commit(connection)
             self._loaded = proposed
             self._known = proposed
             return proposed
         except OSError, sqlite3.Error, ValueError:
             raise ApprovalError() from None
+
+    def _write(self, connection, payload):
+        connection.execute(
+            "UPDATE approvals SET document=?, digest=? WHERE singleton=1",
+            (payload, hashlib.sha256(payload.encode("utf-8")).hexdigest()),
+        )
 
     def _initialize(self, connection):
         connection.execute(f"PRAGMA application_id={self.application_id}")

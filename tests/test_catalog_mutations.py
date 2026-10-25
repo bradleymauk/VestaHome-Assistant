@@ -67,10 +67,53 @@ class CatalogMutationFixture(CatalogStorageFixture):
 
 
 class CatalogMutationTests(CatalogMutationFixture, unittest.TestCase):
+    def test_color_field_cannot_be_replaced_even_while_deleted(self):
+        identity = "b34fa6e0-4d76-4fcb-9f82-51dad74b0001"
+        path = self.fresh()
+        for deleted in (False, True):
+            if deleted:
+                self.transact(
+                    path,
+                    lambda catalog: catalog.hide_original(
+                        identity, catalog.get(identity).revision, catalog.records.generation
+                    ),
+                )
+            before = path.read_bytes()
+            with self.assertRaises(LibraryError) as caught:
+                self.act(
+                    path,
+                    lambda commands: commands.replace_original(
+                        commands.review_original(identity), board("Blue")
+                    ),
+                )
+            self.assertEqual(caught.exception.code, "protected_name")
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(self.users(path), ())
+
+    def test_restore_keeps_unique_revised_copies_and_capture_identity_placement(self):
+        path = self.fresh()
+        for number in range(1, 4):
+            item, _ = self.save(path, "Blue")
+            self.original(path, "restore_original")
+            revised = next(value for value in self.users(path) if value.id == item.id)
+            self.assertEqual(
+                revised.name, "Candle - revised" if number == 1 else f"Candle - revised {number}"
+            )
+            self.assertFalse(revised.trashed)
+            self.assertEqual(
+                (
+                    revised.id,
+                    revised.message,
+                    revised.category_id,
+                    revised.order,
+                    revised.captured_utc,
+                ),
+                (item.id, item.message, item.category_id, item.order, item.captured_utc),
+            )
+            self.inspect(path)
+
     def test_all_shared_lifecycle_steps_reopen_and_preserve_complete_payloads(self):
-        fixture = json.loads(
-            (ROOT / "contracts/spec/test-vectors/library-catalog-lifecycle-v1.json").read_text()
-        )
+        fixture = json.loads((ROOT / "tests/library-catalog-lifecycle-revised-v1.json").read_text())
         self.assertEqual((fixture["schemaVersion"], fixture["originalId"]), (1, CANDLE))
         self.assertEqual(sum(len(case["steps"]) for case in fixture["cases"]), 21)
         for case in fixture["cases"]:

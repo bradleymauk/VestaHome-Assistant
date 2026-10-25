@@ -31,6 +31,7 @@ _ERRORS = frozenset(
         "operation_expired",
         "operation_mismatch",
         "protected_category",
+        "protected_name",
         "category_not_empty",
         "invalid_disposition",
         "invalid_order",

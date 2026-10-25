@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "originalPreset": "BirthdayCandle",
+  "originalId": "b34fa6e0-4d76-4fcb-9f82-51dad74b0002",
+  "cases": [
+    {
+      "id": "cancel-two-overwrites-restore-and-reused-recovery-name",
+      "steps": [
+        { "op": "cancelSave", "color": "Blue", "previewCell": "Blank", "original": "visible", "link": null, "active": [], "deleted": [] },
+        { "op": "save", "color": "Blue", "alias": "replacement", "previewCell": "Blank", "original": "recoverable", "link": "replacement", "active": [["replacement", "Candle", "Blue"]], "deleted": [] },
+        { "op": "save", "color": "Green", "alias": "replacement", "backup": "prior", "previewCell": "Blue", "original": "recoverable", "link": "replacement", "active": [["replacement", "Candle", "Green"]], "deleted": [["prior", "Candle", "Blue"]] },
+        { "op": "restoreOriginal", "original": "visible", "link": null, "active": [["replacement", "Candle - revised", "Green"]], "deleted": [["prior", "Candle", "Blue"]] },
+        { "op": "cancelSave", "color": "Red", "previewCell": "Blank", "original": "visible", "link": null, "active": [["replacement", "Candle - revised", "Green"]], "deleted": [["prior", "Candle", "Blue"]] },
+        { "op": "recover", "alias": "prior", "original": "visible", "link": null, "active": [["replacement", "Candle - revised", "Green"], ["prior", "Candle (restored 1)", "Blue"]], "deleted": [] }
+      ]
+    },
+    {
+      "id": "rename-away-reveals-original-and-new-replacement-is-distinct",
+      "steps": [
+        { "op": "save", "color": "Red", "alias": "detached", "previewCell": "Blank", "original": "recoverable", "link": "detached", "active": [["detached", "Candle", "Red"]], "deleted": [] },
+        { "op": "rename", "alias": "detached", "name": "My candle", "original": "visible", "link": null, "active": [["detached", "My candle", "Red"]], "deleted": [] },
+        { "op": "save", "color": "Blue", "alias": "replacement", "previewCell": "Blank", "original": "recoverable", "link": "replacement", "active": [["detached", "My candle", "Red"], ["replacement", "Candle", "Blue"]], "deleted": [] },
+        { "op": "restoreOriginal", "original": "visible", "link": null, "active": [["detached", "My candle", "Red"], ["replacement", "Candle - revised", "Blue"]], "deleted": [] }
+      ]
+    },
+    {
+      "id": "deleted-replacement-retains-association-until-purge",
+      "steps": [
+        { "op": "save", "color": "Blue", "alias": "replacement", "previewCell": "Blank", "original": "recoverable", "link": "replacement", "active": [["replacement", "Candle", "Blue"]], "deleted": [] },
+        { "op": "delete", "alias": "replacement", "original": "recoverable", "link": "replacement", "active": [], "deleted": [["replacement", "Candle", "Blue"]] },
+        { "op": "recover", "alias": "replacement", "original": "recoverable", "link": "replacement", "active": [["replacement", "Candle", "Blue"]], "deleted": [] },
+        { "op": "delete", "alias": "replacement", "original": "recoverable", "link": "replacement", "active": [], "deleted": [["replacement", "Candle", "Blue"]] },
+        { "op": "purgeUser", "alias": "replacement", "original": "recoverable", "link": null, "active": [], "deleted": [] },
+        { "op": "restoreOriginal", "original": "visible", "link": null, "active": [], "deleted": [] }
+      ]
+    },
+    {
+      "id": "purged-original-name-remains-reserved-and-confirmed-save-recovers-original",
+      "steps": [
+        { "op": "hideOriginal", "original": "recoverable", "link": null, "active": [], "deleted": [] },
+        { "op": "purgeOriginal", "original": "purged", "link": null, "active": [], "deleted": [] },
+        { "op": "cancelSave", "color": "Red", "previewCell": "Blank", "original": "purged", "link": null, "active": [], "deleted": [] },
+        { "op": "save", "color": "Red", "alias": "replacement", "previewCell": "Blank", "original": "recoverable", "link": "replacement", "active": [["replacement", "Candle", "Red"]], "deleted": [] },
+        { "op": "restoreOriginal", "original": "visible", "link": null, "active": [["replacement", "Candle - revised", "Red"]], "deleted": [] }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {dialogChrome,syncDialogChrome} from '../custom_components/vestahome/frontend/dialog-chrome.js';
+import {dialogChrome,syncDialogChrome,savedFeedback} from '../custom_components/vestahome/frontend/dialog-chrome.js';
 
 function node(text=''){return {textContent:text,dataset:{},children:[],attributes:{},append(...children){this.children.push(...children);},setAttribute(key,value){this.attributes[key]=value;},before(header){this.header=header;},click(){this.clicked=(this.clicked||0)+1;}};}
 function fixture(label){const original=node(label),title=node('Title'),dialog={querySelectorAll:()=>[original],querySelector(selector){if(selector.endsWith('h2'))return title;if(selector==='[data-close]')return original;return title.header?.children.find(child=>Object.hasOwn(child.dataset,'dialogDismiss'))||null;}};original.closest=()=>dialog;return {dialog,original,title};}
@@ -19,3 +19,12 @@ test('Dialog cancel wording comes from the authenticated WPF master, including u
 test('Nested panel dismiss controls never replace the outer window Close owner',()=>dom(()=>{
   const {dialog,original,title}=fixture('Close'),inner=node('Close');inner.closest=()=>({inner:true});dialog.querySelectorAll=()=>[inner,original];dialogChrome(dialog);assert.equal(title.header.children[1],original);assert.equal(inner.dataset.dialogDismiss,undefined);
 }));
+
+test('Confirmed Save overlays a bounded check without changing its label, dimensions or disablement',async()=>{
+  const previousSet=globalThis.setTimeout,previousClear=globalThis.clearTimeout,timers=new Map(),listeners=new Map();let serial=0;
+  globalThis.setTimeout=callback=>{timers.set(++serial,callback);return serial;};globalThis.clearTimeout=id=>timers.delete(id);
+  try{const dialog={addEventListener:(name,call)=>listeners.set(name,call),removeEventListener:(name,call)=>{if(listeners.get(name)===call)listeners.delete(name);}},button={isConnected:true,textContent:'save board',disabled:true,style:{width:'90px'},dataset:{},attributes:{'aria-label':'Save board'},closest:()=>dialog,getAttribute(name){return this.attributes[name]??null;},setAttribute(name,value){this.attributes[name]=value;},removeAttribute(name){delete this.attributes[name];}};
+    const first=savedFeedback(button),obsolete=timers.get(serial);assert.equal(button.dataset.savedFeedback,'');assert.equal(button.textContent,'save board');assert.equal(button.style.width,'90px');assert.equal(button.disabled,true);assert.equal(button.attributes['aria-label'],'Saved');
+    const second=savedFeedback(button);await first;obsolete();assert.equal(button.dataset.savedFeedback,'');listeners.get('close')();await second;assert.equal(button.dataset.savedFeedback,undefined);assert.equal(button.attributes['aria-label'],'Save board');assert.equal(timers.size,0);assert.equal(listeners.size,0);
+  }finally{globalThis.setTimeout=previousSet;globalThis.clearTimeout=previousClear;}
+});

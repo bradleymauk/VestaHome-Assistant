@@ -8,6 +8,11 @@ shared/local scope; TODO.md owns status and remaining gates.
 
 ## Persistence and identity
 
+Physical names cannot claim `Playground`, ignoring case and surrounding
+whitespace, during initial setup or combined Settings Save. The permanent
+virtual board retains that name and may still change appearance/location.
+Existing data is not automatically renamed.
+
 `domain/board_settings.py` owns immutable preference generations and exact-set
 validation. Config-entry references are HA-local identities, not discovered
 hardware serials or the future portable sync identity. Virtual Playground
@@ -15,6 +20,30 @@ preferences remain local. Connected-board identity mapping and preferred-board
 schema/vectors are required before BACK-054 can deliver these settings to WPF.
 
 ## Combined editor Save and recovery
+
+The edit dialog's primary action is pinned as `save board` in WPF and HA. Native
+physical setup presents API selection (Local enabled, Cloud unavailable), board
+details and authentication as separate stages with lowercase `back`/`next`.
+Details include explicit address/hostname discovery, name, Black/White previews,
+native Area and automatic reads. Normal navigation is local; Discover submits
+only the nonsecret draft to the native flow. Authentication accepts either an
+existing key or an emailed enablement token, never both. The latter performs one
+explicit enablement POST, presents only its newly issued key for optional copy
+or plaintext-file backup, and requires backup acknowledgement before verification
+and Save. No stored key is returned. Failed verification retains the new key in
+the transient flow and never repeats enablement. An uncertain enablement aborts
+the flow and blocks further UI writes until explicit Refresh. Cancellation cannot
+undo remote enablement; the authentication page discloses that consequence.
+Reconfiguration retains its blank-key/retain-stored-key behavior.
+
+HA saves the verified connection, title and initial preference seeds in one native
+config entry. After its first successful runtime read, idempotent initialization
+projects Area and polling into HA's native owners before entities attach, then
+removes only those initialization markers. A deleted Area prevents projection.
+The immutable setup appearance is a fallback until an explicit journaled edit
+overrides it; opening Settings never writes that fallback into the journal.
+Subsequent edits continue to use the combined recoverable Save below. There is
+no notification subscription field or HA notification channel.
 
 The owner selected one combined Save with a durable recovery journal on
 2026-10-22, rather than separate saves for native names/polling, native Areas and

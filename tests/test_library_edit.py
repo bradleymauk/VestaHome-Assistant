@@ -190,6 +190,6 @@ class LibraryEditTests(CatalogMutationFixture, unittest.TestCase):
         args = (identity, revision + 1, "Color field", SAVED_CATEGORY_ID)
         token = store.prepare("edit", *args)
         before = path.read_bytes()
-        with self.assertRaisesRegex(LibraryError, "duplicate_name"):
+        with self.assertRaisesRegex(LibraryError, "protected_name"):
             store.execute(token, "edit", *args)
         self.assertEqual(path.read_bytes(), before)

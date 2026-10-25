@@ -190,8 +190,8 @@ test('Dragging an original to a category uses the captured generation and origin
   assert.deepEqual(events,[{command:'move_original',args:{identity:'original',revision:'2',generation:'8',category_id:'new'}}]);
 });
 
-test('Restoring a bundled original requires confirmation instead of silently archiving its replacement',async()=>{
-  const value=panel(),calls=[];value.selected={id:'original',is_original:true};value.openItemConfirmation=command=>calls.push(command);value.run=()=>assert.fail('No mutation before confirmation');
+test('Restoring a bundled original with an active replacement requires review, not mutation',async()=>{
+  const value=panel(),calls=[];value.selected={id:'original',is_original:true};value.pageScope={generation:'9'};value.client.originalReview=async()=>({generation:'9',target_id:'replacement'});value.showItemConfirmation=command=>calls.push(command);value.run=async(_dialog,operation)=>operation(()=>{});value.mutation=()=>assert.fail('No mutation before confirmation');
   await value.changeItem('restore');assert.deepEqual(calls,['restore']);
 });
 

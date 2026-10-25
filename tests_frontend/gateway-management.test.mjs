@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {GatewayManagementPanel,managementState} from '../custom_components/vestahome/frontend/gateway-management-panel.js';
+
+const pending=()=>({id:'request-a',state:'requested',operation:'pair',client:'client-a',origin:'https://synthetic.invalid',coordinator:'coordinator-a',history:'history-a',scopes:['content'],boards:['board-a'],confirmation:null});
+const page=(change={})=>({state:'ready',pending:{...pending(),...change}});
+const deferred=()=>{let resolve,reject;return {promise:new Promise((yes,no)=>{resolve=yes;reject=no;}),resolve,reject};};
+function node(){return {textContent:'',checked:false,hidden:false,disabled:false,children:[],replaceChildren(...children){this.children=children;},append(...children){this.children.push(...children);}};}
+async function fixture(action){
+  const previous=globalThis.document;globalThis.document={createElement:()=>node()};
+  const nodes=new Map(),q=selector=>{if(!nodes.has(selector))nodes.set(selector,node());return nodes.get(selector);},host={querySelector:q};
+  const calls=[],workspace={isConnected:true,hass:{connection:{},callWS:async command=>{calls.push(command);return page();}}};
+  const settings={workspace,dialog:{open:true},pageName:'vestahome',q:selector=>selector==='[data-gateway-management]'?host:q(selector)};
+  try{await action({panel:new GatewayManagementPanel(settings),nodes,q,calls,workspace,settings});}
+  finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+}
+
+test('Management starts unavailable and cannot approve or perform automatic setup',()=>fixture(async({panel,q,calls,workspace})=>{
+  assert.match(q('[data-gateway-summary]').textContent,/not available yet/);assert.equal(q('[data-gateway-approve]').hidden,true);assert.deepEqual(calls,[]);
+  workspace.hass.callWS=async command=>{calls.push(command);return {state:'unavailable',pending:null};};await panel.open();assert.deepEqual(calls,[{type:'vestahome/gateway/manage',action:'status'}]);assert.equal(q('[data-gateway-review]').hidden,true);
+}));
+
+test('Review requires explicit unchecked consent, then a distinct server confirmation before Approve',()=>fixture(async({panel,q,calls,workspace})=>{
+  await panel.open();assert.equal(q('[data-gateway-consent]').checked,false);await panel.act('review');assert.equal(calls.length,1);
+  q('[data-gateway-consent]').checked=true;
+  workspace.hass.callWS=async command=>{calls.push(command);return command.action==='review'?page({state:'reviewed',confirmation:'confirmation-a'}):{state:'committed',pending:null};};
+  await panel.act('review');assert.deepEqual(calls[1],{type:'vestahome/gateway/manage',action:'review',request:'request-a',scopes:['content'],boards:['board-a']});
+  assert.equal(q('[data-gateway-approve]').hidden,false);await panel.act('approve');assert.equal(calls[2].confirmation,'confirmation-a');assert.equal(panel.state.state,'committed');assert.equal(calls.length,3);
+}));
+
+test('A lost Approve reply blocks replay until manual status refresh and uncertain state has no mutation actions',()=>fixture(async({panel,q,calls,workspace})=>{
+  panel.state=page({state:'reviewed',confirmation:'confirmation-a'});panel.draw();
+  workspace.hass.callWS=async command=>{calls.push(command);throw Error('synthetic-private');};await panel.act('approve');assert.equal(panel.unresolved,true);await panel.act('approve');assert.equal(calls.length,1);assert.doesNotMatch(q('[data-gateway-error]').textContent,/synthetic-private/);
+  workspace.hass.callWS=async command=>{calls.push(command);return page({state:'uncertain'});};await panel.open();assert.equal(panel.state.pending.state,'uncertain');for(const action of ['review','approve','reject'])assert.equal(q(`[data-gateway-${action}]`).hidden,true);
+}));
+
+test('Navigation, close and replaced HA connection cannot adopt a late review',()=>fixture(async({panel,workspace,settings})=>{
+  for(const change of [()=>panel.close(),()=>{settings.pageName='boards';},()=>{workspace.hass.connection={};}]){
+    settings.pageName='vestahome';const wait=deferred();workspace.hass.callWS=()=>wait.promise;const read=panel.open();change();wait.resolve(page({state:'reviewed',confirmation:'late'}));await read;assert.equal(panel.state,null);
+  }
+}));
+
+test('Foreign browser confirmation remains unavailable and permission content is rendered as text only',()=>fixture(async({panel,q,workspace})=>{
+  workspace.hass.callWS=async()=>page({state:'reviewed',origin:'<img src=synthetic>',confirmation:null});await panel.open();assert.equal(q('[data-gateway-approve]').hidden,true);assert.ok(q('[data-gateway-details]').children.some(child=>child.textContent==='<img src=synthetic>'));
+}));
+
+test('Management response admission rejects extra fields, invalid permissions and duplicate grants',()=>{
+  for(const value of [null,{},page({scopes:['publish']}),page({boards:['board-a','board-a']}),page({confirmation:{}}),{...page(),private:'secret'},page({state:'anything'})])assert.throws(()=>managementState(value));
+  assert.deepEqual(managementState({state:'unavailable',pending:null}),{state:'unavailable',pending:null});
+});
+
+test('A changed review identity or permission snapshot cannot enable approval',()=>fixture(async({panel,q,workspace})=>{
+  for(const change of [{id:'other-request'},{coordinator:'other-coordinator'},{boards:[]},{scopes:['content','credential']}]){
+    panel.state=page();panel.unresolved=false;q('[data-gateway-consent]').checked=true;
+    workspace.hass.callWS=async()=>page({state:'reviewed',confirmation:'confirmation-a',...change});
+    await panel.act('review');assert.equal(panel.state,null);assert.equal(panel.unresolved,true);assert.equal(q('[data-gateway-approve]').hidden,true);
+  }
+}));

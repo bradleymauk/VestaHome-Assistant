@@ -51,7 +51,7 @@ export class SettingsInformation {
     this.draw();status.textContent='';
     if(library.working||library.client.busy){status.textContent='A Library operation is finishing. Refresh diagnostics when it completes.';return;}
     this.busy=true;button.disabled=true;
-    try{const result=await library.client.status();if(active()){this.draw(['new','starting','ready','failed','closing','closed'].includes(result.state)?result.state:'Unavailable');status.textContent=UI_LABELS.DiagnosticsRefreshed;}}
+    try{const result=await library.client.status();if(active()){this.draw(['new','starting','ready','failed','closing','closed'].includes(result.state)?result.state:'Unavailable');status.textContent='';}}
     catch{if(active()){this.draw('Unavailable');status.textContent='Library diagnostic status could not be read. No settings or board content were changed.';}}
     finally{this.busy=false;button.disabled=false;}
   }

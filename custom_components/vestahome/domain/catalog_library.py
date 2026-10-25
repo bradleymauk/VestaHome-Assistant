@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from ._library_names import SAVED_CATEGORY_ID
 from .graphic_catalog import GraphicCatalog
 from .library import LibraryCategory, LibraryError, LibraryItem, MemoryLibrary, _identity
-from .library_names import comparison_key, normalize_name, restored_name
+from .library_names import comparison_key, normalize_name, restored_name, revised_name
 from .message import LogicalMessage
 
 
@@ -156,6 +156,8 @@ class MemoryCatalogLibrary(MemoryLibrary):
             raise LibraryError("stale_catalog_review")
         self._message(message)
         original, state = self._originals[review.original_id], self.overlay(review.original_id)
+        if self.catalog.asset(review.original_id).preset_key == "FullColorSolid":
+            raise LibraryError("protected_name")
         if review.target_id is None:
             if self.find_name(original.name):
                 raise LibraryError("catalog_reconciliation_required")
@@ -219,7 +221,10 @@ class MemoryCatalogLibrary(MemoryLibrary):
         categories, order, removed = self._restored_category(self._original_category(state))
         linked = self.get(state.replacement_id) if state.replacement_id else None
         if linked is not None and not linked.trashed:
-            super().delete(linked.id, linked.revision)
+            occupied = {comparison_key(asset.name) for asset in self.catalog.assets}
+            occupied.update(comparison_key(item.name) for item in self.items())
+            name = revised_name(linked.name, lambda key: key in occupied, len(occupied))
+            super().rename(linked.id, linked.revision, name)
         else:
             self.generation += 1
         self._categories, self._category_order, self._removed_categories = (
@@ -243,6 +248,8 @@ class MemoryCatalogLibrary(MemoryLibrary):
         item = self._expected(identity, revision, trashed=False)
         normalized = normalize_name(name)
         original, state = self.original_name_match(normalized), self._linked_original(identity)
+        if original is not None and original.preset_key == "FullColorSolid":
+            raise LibraryError("protected_name")
         if original is not None and (state is None or state.original_id != original.identity):
             raise LibraryError("duplicate_name")
         restored_category = (

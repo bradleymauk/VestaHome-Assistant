@@ -4,9 +4,58 @@ HA-003 / SPEC-006 uses WPF as the applicable navigation/wording reference:
 Boards, Categories, the retained Scheduling notice, Application, Diagnostics,
 divider, orange VestaHome, divider, About last. Scheduling remains deferred-review
 information in WPF's Quiet Hours position, not an implemented Quiet Hours page.
-VestaHome is an informational placeholder for future setup instructions and
-synchronized clients; it exposes no pairing, client list or synchronization.
+VestaHome contains BACK-055's independent administrator-browser review panel.
+It defaults to unavailable: setup does not construct a pairing provider or choose
+checkpoint paths. No client pairing transport, client list or synchronization is
+enabled by opening Settings. The management boundary is described below.
 AI, Templates and Workbench are not enabled by Settings navigation.
+
+## Gateway management review (BACK-055)
+
+`GatewayManagementPanel` uses only `vestahome/gateway/manage` over the current HA
+browser connection. Without a separately installed trusted provider, status is
+the constant unavailable response and all approval actions are hidden. The page
+does not initialize identities, read credentials, enable client commands or select
+production paths. Retained Windows Resume/application composition and production
+checkpoint restore decisions remain separate gates, not hidden defaults in Settings.
+
+For an explicitly staged request, the panel shows action, client, protected
+origin, coordinator/history and exact requested scopes/board IDs as text, never
+HTML or navigable client-controlled links. Consent starts unchecked. Review
+requires that explicit consent, captures a server-owned browser-bound decision,
+and checks the returned installation/permissions against the displayed snapshot.
+Approve is a separate action and requires that same browser's confirmation.
+Another browser cannot borrow it. Reject affects only an uncommitted request.
+There is no approval retry; an unknown outcome hides actions until manual status
+refresh, and server uncertain/committing states offer no replay/reject action.
+The panel does not claim that an uncertain ledger is repaired or rolled back.
+
+The existing fixed Settings footer rehosts the original management controls;
+Refresh stays far left and consent remains in the body. Navigation/close or HA
+connection replacement suppresses late adoption and clears local consent. Server
+reviews expire after their bounded staging lifetime; closing the panel does not
+undo a committed decision. Normal browser identity, reviewer revocation and the
+guarded commit protocol belong to ARCHITECTURE.md. No notification is emitted.
+
+The checkpoint section offers explicit Inspect checkpoint, which retires current
+admission/grants before reading existing metadata. Opening the page or Refresh
+does not inspect, initialize or activate it. Hashes/identity/generations are shown
+as text with the shared wrapping details style. Consent starts unchecked. Review
+recovery or Review activation captures one browser-owned decision; Confirm is a
+separate action. A prepared successor offers only recovery, not activation. An
+unseeded record offers neither operation; no Seed, Migrate, Reset history or
+Trust restored data action exists. Recovery never replays approvals or trusts an
+ambiguous old hash. Inspect again is required before a subsequent activation.
+Activation validates the checkpoint but never resumes client grants.
+
+Controls reuse the fixed footer/44-pixel action family, with Refresh far left.
+Only the current maintenance phase's actions are shown; inspection is hidden
+during a live pairing review. At most two maintenance actions accompany Refresh.
+Disabled actions explain their prerequisites. Busy admission is shared with the
+pairing panel; closing/navigating/replacing the connection clears consent and
+suppresses late UI adoption. Unknown outcomes clear the local confirmation and
+require explicit inspection/review. Server confirmations are one-use and cannot
+transfer to another browser. No background polling or HA notification is added.
 
 Boards is a complete HA-owned editor, not a link out to native management.
 Name, native HA Area, Black/White appearance, physical automatic reads and the

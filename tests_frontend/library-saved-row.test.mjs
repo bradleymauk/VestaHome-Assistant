@@ -44,8 +44,8 @@ function fixture() {
 }
 
 test('Saved rows contain sibling selection and Edit/Delete/Playground actions, never nested buttons or name HTML',()=>withDocument(async()=>{
-  const {value,row,item}=fixture(),wrapper=value.savedBoardRow(item,row),actions=wrapper.children[2];
-  assert.equal(wrapper.dataset.savedRow,item.id);assert.equal(wrapper.children[0],row);assert.equal(row.children.filter(child=>child.tag==='button').length,0);assert.equal(actions.attributes.role,'group');assert.equal(actions.attributes['aria-label'],item.name+' actions');
+  const {value,row,item}=fixture(),wrapper=value.savedBoardRow(item,row),actions=wrapper.children[1];
+  assert.equal(wrapper.dataset.savedRow,item.id);assert.equal(wrapper.children[0].className,'saved-row-selection');assert.equal(wrapper.children[0].children[0],row);assert.equal(row.children.filter(child=>child.tag==='button').length,0);assert.equal(actions.attributes.role,'group');assert.equal(actions.attributes['aria-label'],item.name+' actions');
   assert.deepEqual(actions.children.map(button=>button.dataset.savedAction),['edit','delete','load']);assert.deepEqual(actions.children.map(button=>button.title),[UI_LABELS.LibraryCategoryEdit,BOARD_LABELS.DeleteSavedMessages,UI_LABELS.LoadSavedMessageTooltip]);
   assert.equal(actions.children[2].className,'primary');
   assert.ok(actions.children.every(button=>button.attributes['aria-label'].endsWith(' — '+item.name)));assert.ok(actions.children.every(button=>!button.innerHTML?.includes(item.name)));
@@ -54,7 +54,7 @@ test('Saved rows contain sibling selection and Edit/Delete/Playground actions, n
 }));
 
 test('Saved time uses local culture while UTC metadata and category text stay exact and accessible',()=>withDocument(async()=>{
-  const {value,row,item}=fixture();item.category_name='<Birthday>';const wrapper=value.savedBoardRow(item,row),time=row.children[1],category=wrapper.children[1];
+  const {value,row,item}=fixture();item.category_name='<Birthday>';const wrapper=value.savedBoardRow(item,row),time=row.children[1],category=wrapper.children[0].children[1];
   assert.equal(time.tag,'time');assert.equal(time.dateTime,item.captured_utc);assert.equal(time.title,item.captured_utc);assert.equal(category.textContent,'<Birthday>');assert.equal(category.innerHTML,undefined);assert.equal(row.attributes['aria-describedby'],time.id+' '+category.id);
   for(const locale of ['en-US','en-GB'])assert.equal(libraryCapturedLabel(item.captured_utc,locale),new Intl.DateTimeFormat(locale,{year:'numeric',month:'long',day:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(item.captured_utc)));
   assert.throws(()=>libraryCapturedLabel('2026-02-30T00:00:00Z'),{code:'invalid_library_response'});
@@ -88,7 +88,7 @@ test('Changed row revision generation connection session or projection cannot de
 });
 
 test('Saved row groups hide for multiple selection or inline editing and lock every action on busy or uncertain outcomes',()=>withDocument(async()=>{
-  const {value,row,item,library}=fixture(),wrapper=value.savedBoardRow(item,row);library.replaceChildren(wrapper);const group=wrapper.children[2];
+  const {value,row,item,library}=fixture(),wrapper=value.savedBoardRow(item,row);library.replaceChildren(wrapper);const group=wrapper.children[1];
   value.syncSavedRowActions();assert.equal(group.hidden,false);assert.ok(group.children.every(button=>!button.disabled));
   value.working=true;value.syncSavedRowActions();assert.ok(group.children.every(button=>button.disabled));value.working=false;value.client.unresolved=true;value.syncSavedRowActions();assert.ok(group.children.every(button=>button.disabled));
   value.client.unresolved=false;value.savedSelection.add('target');value.syncSavedRowActions();assert.equal(group.hidden,true);value.savedSelection.clear();value.inlineSaved={};value.syncSavedRowActions();assert.equal(group.hidden,true);value.inlineSaved=null;value.syncSavedRowActions();assert.equal(group.hidden,false);assert.ok(group.children.every(button=>!button.disabled));

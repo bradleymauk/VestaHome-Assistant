@@ -1,16 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {boardManagementSnapshot,BoardSettingsClient} from '../custom_components/vestahome/frontend/board-settings-client.js';
-import {BoardSettingsPanel} from '../custom_components/vestahome/frontend/board-settings-panel.js';
+import {BoardSettingsPanel,boardIdentityPreview} from '../custom_components/vestahome/frontend/board-settings-panel.js';
 import {BoardNativeActions} from '../custom_components/vestahome/frontend/board-native-actions.js';
 import {BOARD_TEXT as T} from '../custom_components/vestahome/frontend/board-management-text.js';
 
 const row=(virtual=false)=>({entry_id:virtual?'playground':'physical',name:virtual?'Playground':'Physical',virtual,device_id:virtual?'device-p':'device-a',area_id:null,polling:!virtual,available:true,appearance:'Black'});
 const snapshot=(extra={})=>({version:2,revision:'0',baseline:'a'.repeat(64),preferred_entry_id:null,boards:[row(),row(true)],areas:[{area_id:'living',name:'Living room'}],recovery:null,...extra});
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
+
+test('Decorative board identity previews center names, place location below and mark overflow',()=>{
+  const glyphs=Object.fromEntries([...'ABCDEFGHIJKLMNOPQRSTUVWXYZ: .?'].map(character=>[character,character===' '?'Blank':character]));
+  const bits=boardIdentityPreview('Kitchen board','Kitchen',glyphs);assert.equal(bits.length,132);
+  assert.equal(bits.slice(48,61).join(''),'KITCHENBlankBOARD');assert.equal(bits.slice(110,127).join(''),'LOCATION:BlankKITCHEN');
+  const long=boardIdentityPreview('A'.repeat(200),'B'.repeat(200),glyphs);assert.equal(long.length,132);assert.deepEqual(long.slice(-3),['.','.','.']);assert.ok(long.includes('.'));
+});
 class Element {
   constructor(tag='div'){this.tagName=tag;this.children=[];this.dataset={};this.classList={add(){}};this.value='';this.textContent='';this.open=false;}
   append(...nodes){for(const node of nodes){node.parent=this;this.children.push(node);}}
+  insertBefore(node,before){node.parent=this;const index=this.children.indexOf(before);this.children.splice(index<0?this.children.length:index,0,node);}
   replaceChildren(...nodes){this.children=[];this.append(...nodes);}
   setAttribute(name,value){this[name]=value;}
   querySelector(){return null;}
@@ -73,8 +81,8 @@ test('Board editor Cancel restores all native fields; unsaved metadata blocks se
 
 test('Playground has native Area editing but no physical Test/Delete controls or notification checkbox',()=>dom(()=>{
   const {panel,nodes}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const cards=nodes.get('[data-board-rows]').children;
-  assert.equal(cards[0].children[2].children.length,4);assert.equal(cards[1].children[2].children.length,2);assert.equal(panel.fields.get('playground').area.disabled,false);
-  panel.editing='playground';panel.draw();const labels=nodes.get('[data-board-rows]').children[1].children[3].children.filter(child=>child.tagName==='label').map(child=>child.textContent);
+  assert.equal(cards[0].children[2].children.filter(child=>child.tagName==='button').length,4);assert.equal(cards[1].children[2].children.filter(child=>child.tagName==='button').length,2);assert.equal(panel.fields.get('playground').area.disabled,false);
+  panel.editing='playground';panel.draw();const labels=nodes.get('[data-board-rows]').children[1].children[3].children.find(child=>child.className==='settings-board-editor-fields').children.filter(child=>child.tagName==='label').map(child=>child.textContent);
   assert.ok(labels.includes(T.area));assert.ok(!labels.includes(T.polling));assert.ok(!labels.some(label=>/subscrib|notif/i.test(label)));
 }));
 
@@ -101,11 +109,53 @@ test('Native setup starts only the selected integration; late initial flow is ca
   const pending=panel.native.begin();panel.native.close();wait.resolve({type:'menu',flow_id:'late-flow'});await pending;assert.deepEqual(calls,[['POST','config/config_entries/flow',{handler:'vestahome'}],['DELETE','config/config_entries/flow/late-flow']]);assert.equal(panel.native.dialog,null);
 }));
 
+test('Product choice matches three WPF device cards and a separate Playground action',()=>dom(()=>{
+  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const actions=panel.native;actions.hass=panel.workspace.hass;
+  actions.show({type:'menu',step_id:'user',flow_id:'type-flow',menu_options:['board','playground']},null);
+  const buttons=actions.dialog.querySelectorAll('button'),cards=buttons.filter(button=>button.dataset.setupType);
+  assert.deepEqual(cards.map(card=>card.dataset.setupType),['board','note','array']);assert.equal(cards[1].disabled,true);assert.equal(cards[2].disabled,true);assert.equal(cards[1].title,T.unsupported);assert.ok(buttons.some(button=>button.textContent===T.usePlayground));assert.equal(actions.dialog.dataset.setupTypes,'true');
+}));
+
 test('Reconfigure leaves stored key blank; only explicit input is submitted and immediately cleared',()=>dom(async()=>{
   const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const calls=[];panel.workspace.hass.callApi=async(...args)=>{calls.push(args);return {type:'abort',reason:'reconfigure_successful'};};panel.open=async()=>{};
   const actions=panel.native;actions.hass=panel.workspace.hass;actions.show({type:'form',flow_id:'flow-a',step_id:'reconfigure',data_schema:[{name:'origin',default:'http://synthetic.invalid'}]},panel.snapshot.boards[0]);
   const dialog=actions.dialog,key=actions.key,form=dialog.querySelectorAll('form')[0];assert.equal(key.value,'');assert.equal(key.required,false);assert.equal(key.type,'password');assert.equal(key.autocomplete,'new-password');
   key.value='explicit-synthetic-key';form.onsubmit({preventDefault(){}});assert.equal(key.value,'');await Promise.resolve();assert.deepEqual(calls[0],['POST','config/config_entries/flow/flow-a',{origin:'http://synthetic.invalid',api_key:'explicit-synthetic-key'}]);assert.equal(actions.key,null);
+}));
+
+test('Physical setup stages full details before explicit authentication and clears secrets on back',()=>dom(async()=>{
+  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const calls=[];panel.workspace.hass.callApi=async(...args)=>{calls.push(args);return {type:'create_entry'};};panel.open=async()=>{};
+  const actions=panel.native;actions.hass=panel.workspace.hass;actions.show({type:'form',flow_id:'flow-a',step_id:'board',data_schema:[{name:'origin',default:'http://synthetic.invalid'}]},null);
+  const dialog=actions.dialog,buttons=dialog.querySelectorAll('button'),form=dialog.querySelectorAll('form')[0],local=buttons.find(button=>button.textContent===T.localApi),back=buttons.find(button=>button.textContent===T.back);
+  assert.equal(T.back,'back');assert.equal(T.next,'next');assert.equal(form.hidden,true);assert.equal(buttons.find(button=>button.dataset.setupUnavailable==='true').disabled,true);local.onclick();assert.equal(form.children[0].hidden,false);assert.equal(form.children[1].hidden,true);assert.deepEqual(calls,[]);
+  const next=buttons.find(button=>button.textContent===T.next),fields=form.querySelectorAll('input'),name=fields.find(field=>field.type==='text'),existing=form.children[1].querySelectorAll('input').find(field=>field.type==='checkbox');name.value='Studio';
+  next.onclick();assert.equal(form.children[0].hidden,true);assert.equal(form.children[1].hidden,false);actions.key.value='throw-away-synthetic';back.onclick();assert.equal(actions.key.value,'');assert.deepEqual(calls,[]);
+  next.onclick();existing.checked=true;existing.onchange();actions.key.value='explicit-synthetic';form.onsubmit({preventDefault(){}});await Promise.resolve();assert.deepEqual(calls[0],['POST','config/config_entries/flow/flow-a',{origin:'http://synthetic.invalid',name:'Studio',appearance:'Black',area_id:'',polling:true,api_key:'explicit-synthetic'}]);assert.equal(actions.key,null);
+}));
+
+test('Newly activated keys require backup acknowledgement and are cleared on close',()=>dom(()=>{
+  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const actions=panel.native;actions.hass=panel.workspace.hass;
+  actions.show({type:'form',flow_id:'flow-key',step_id:'activated',description_placeholders:{generated_key:'new-synthetic-key'}},null);
+  const key=actions.key,save=actions.dialog.querySelectorAll('button').find(button=>button.textContent===T.verify),confirm=actions.dialog.querySelectorAll('input').find(input=>input.type==='checkbox');
+  assert.equal(key.readOnly,true);assert.equal(key.type,'password');assert.equal(save.disabled,true);confirm.checked=true;confirm.onchange();assert.equal(save.disabled,false);actions.close();assert.equal(key.value,'');assert.equal(actions.key,null);
+}));
+
+test('Uncertain activation aborts the wizard and blocks further changes until refresh',()=>dom(()=>{
+  const {panel,nodes}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const actions=panel.native;actions.hass=panel.workspace.hass;actions.show({type:'abort',reason:'activation_uncertain'},null);
+  assert.equal(actions.dialog,null);assert.equal(panel.client.uncertain,true);assert.equal(nodes.get('[data-board-error]').textContent,T.activationUnknown);
+}));
+
+test('Setup field failures return to editable details and unknown error codes are never echoed',()=>dom(()=>{
+  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const actions=panel.native;actions.hass=panel.workspace.hass;actions.setupStage='authentication';actions.setupExisting=true;
+  actions.show({type:'form',flow_id:'flow-error',step_id:'board',data_schema:[{name:'origin',default:'http://synthetic.invalid'}],errors:{area_id:'invalid_area'}},null);
+  const form=actions.dialog.querySelectorAll('form')[0];assert.equal(form.children[0].hidden,false);assert.equal(form.children[1].hidden,true);assert.equal(form.querySelectorAll('select')[0]['aria-invalid'],'true');assert.ok(actions.dialog.querySelectorAll('p').some(node=>node.textContent===T.setupErrors.invalid_area));
+  actions.show({type:'form',flow_id:'flow-error',step_id:'board',errors:{base:'__proto__'}},null);assert.ok(actions.dialog.querySelectorAll('p').some(node=>node.textContent===T.setupFailed));
+}));
+
+test('Appearance samples render their label on the board using logical glyphs',()=>dom(()=>{
+  assert.equal(T.save,'save board');
+  const {panel}=fixture(),painted=[];panel.workspace.capabilities.glyphs=Object.fromEntries([...'BLACKWHITE'].map(character=>[character,character]));panel.workspace.libraryPanel.renderer=(_visual,bits)=>painted.push(bits);
+  panel.thumbnail('Black',null,'Black',true);panel.thumbnail('White',null,'White',true);assert.equal(painted[0].slice(8,13).join(''),'BLACK');assert.equal(painted[1].slice(8,13).join(''),'WHITE');
 }));
 
 test('Unknown native flow forms are closed, redacted and never submitted',()=>dom(async()=>{

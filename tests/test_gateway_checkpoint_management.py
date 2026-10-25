@@ -1,0 +1,272 @@
+"""Explicit checkpoint maintenance over isolated stores and synthetic browser principals."""
+
+import asyncio
+import sqlite3
+import unittest
+from unittest.mock import patch
+
+from custom_components.vestahome.gateway_approvals import ApprovalError
+from custom_components.vestahome.gateway_authorization import GatewayAuthorizationError
+from custom_components.vestahome.gateway_commit_checkpoint import CommitCheckpoint
+from custom_components.vestahome.gateway_management_host import COMMAND, async_manage
+from tests import test_gateway_guarded_ledger as guarded
+from tests import test_gateway_management as management
+
+
+class CheckpointManagementTests(unittest.IsolatedAsyncioTestCase):
+    loop_factory = guarded.PollingWorkerLoop
+    make_store = guarded.GuardedLedgerTests.make_store
+    make_host = guarded.GuardedLedgerTests.make_host
+    pause = guarded.GuardedLedgerTests.pause
+    worker_wait = guarded.GuardedLedgerTests.worker_wait
+    bind = management.ManagementTests.bind
+
+    async def asyncSetUp(self):
+        await management.ManagementTests.asyncSetUp(self)
+        self.manager.reject(self.reviewer, self.stage)
+        self.maintenance = self.manager.checkpoint
+
+    async def asyncTearDown(self):
+        await management.ManagementTests.asyncTearDown(self)
+
+    async def pair(self, *, lost=False):
+        identity = self.manager.stage(self.client, self.payload)
+        reviewed = await self.manager.review(
+            self.reviewer, identity, scopes=frozenset({"content"}), boards=frozenset({"board-a"})
+        )
+        confirmation = reviewed["pending"]["confirmation"]
+        original = self.ledger._commit
+
+        def fail(connection):
+            original(connection)
+            raise sqlite3.OperationalError("synthetic-private")
+
+        if lost:
+            with patch.object(self.ledger, "_commit", fail), self.assertRaises(ApprovalError):
+                await self.manager.approve(self.reviewer, identity, confirmation)
+        else:
+            await self.manager.approve(self.reviewer, identity, confirmation)
+
+    async def inspect(self):
+        return await self.maintenance.inspect(self.reviewer)
+
+    def review(self, operation="activate"):
+        return self.maintenance.capture(self.reviewer, operation)["checkpoint"]["confirmation"]
+
+    async def confirm(self, operation="activate", confirmation=None):
+        return await self.maintenance.confirm(
+            self.reviewer, operation, confirmation or self.review(operation)
+        )
+
+    async def test_inspection_explicitly_retires_admission_and_creates_no_approval(self):
+        before = self.checkpoints.path.read_bytes()
+        result = await self.inspect()
+        self.assertEqual(result["checkpoint"]["phase"], "inspected")
+        self.assertIsNone(self.coordinator._active)
+        self.assertEqual(self.sessions._sessions, {})
+        self.assertEqual(self.checkpoints.path.read_bytes(), before)
+        self.assertFalse(self.ledger.directory.exists())
+
+    async def test_activation_requires_separate_exact_review_and_never_resumes_clients(self):
+        await self.pair()
+        before = self.ledger.path.read_bytes()
+        await self.inspect()
+        with self.assertRaises(ApprovalError):
+            await self.maintenance.confirm(self.reviewer, "activate", "made-up")
+        result = await self.confirm()
+        self.assertEqual(result["checkpoint"]["phase"], "active")
+        self.coordinator.capture_read(self.owner).check()
+        self.assertEqual(self.sessions._sessions, {})
+        self.assertEqual(self.ledger.path.read_bytes(), before)
+        with self.assertRaises(GatewayAuthorizationError):
+            self.sessions.admit(self.principal, "client-a", "content")
+
+    async def test_successor_recovery_closes_only_matching_uncertain_marker_without_replay(self):
+        await self.pair(lost=True)
+        pending = self.manager.pending
+        inspected = await self.inspect()
+        self.assertIsNotNone(inspected["checkpoint"]["pendingDigest"])
+        with self.assertRaises(ApprovalError):
+            self.review("activate")
+        with patch.object(self.ledger, "save", side_effect=AssertionError("must not replay")):
+            result = await self.confirm("recover")
+        self.assertEqual(result["checkpoint"]["phase"], "recovered")
+        self.assertIsNone(self.manager.pending)
+        self.assertIsNone(self.coordinator._active)
+        ledger = await self.execute(self.ledger.load)
+        self.assertEqual(len(ledger.receipts), 1)
+        self.assertEqual(ledger.receipts[0].operation_id, pending.submission.operation_id)
+        await self.inspect()
+        await self.confirm()
+        self.assertEqual(self.sessions._sessions, {})
+
+    async def test_prepared_old_hash_is_blocked_not_blessed_or_replayed(self):
+        identity = self.manager.stage(self.client, self.payload)
+        reviewed = await self.manager.review(
+            self.reviewer, identity, scopes=frozenset({"content"}), boards=frozenset({"board-a"})
+        )
+        with (
+            patch.object(self.checkpoints, "settle", side_effect=ApprovalError()),
+            self.assertRaises(ApprovalError),
+        ):
+            await self.manager.approve(self.reviewer, identity, reviewed["pending"]["confirmation"])
+        await self.inspect()
+        with (
+            patch.object(self.ledger, "save", side_effect=AssertionError("must not replay")),
+            self.assertRaises(ApprovalError),
+        ):
+            await self.confirm("recover")
+        self.assertEqual(self.manager.pending.state, "uncertain")
+        self.assertIsNone(self.coordinator._active)
+        self.assertIsNotNone((await self.host.read()).pending)
+
+    async def test_another_browser_cannot_use_confirmation_and_expiry_does_not_replay(self):
+        await self.inspect()
+        nonce = self.review()
+        other = await self.bind(
+            self.hass, self.browser, self.owner, lambda owner: owner is self.owner
+        )
+        try:
+            self.assertIsNone(self.maintenance.status(other)["checkpoint"]["confirmation"])
+            with self.assertRaises(ApprovalError):
+                await self.maintenance.confirm(other, "activate", nonce)
+            with (
+                patch(
+                    "custom_components.vestahome.gateway_checkpoint_management.time.monotonic",
+                    return_value=float("inf"),
+                ),
+                self.assertRaises(ApprovalError),
+            ):
+                await self.maintenance.confirm(self.reviewer, "activate", nonce)
+        finally:
+            other.close()
+        self.assertIsNone(self.coordinator._active)
+
+    async def test_changed_host_or_coordinator_generation_invalidates_confirmation(self):
+        for change in (self.host.read, self.coordinator.activate):
+            await self.inspect()
+            nonce = self.review()
+            await change()
+            with self.assertRaises(ApprovalError):
+                await self.maintenance.confirm(self.reviewer, "activate", nonce)
+
+    async def test_pairing_and_checkpoint_review_do_not_interleave(self):
+        identity = self.manager.stage(self.client, self.payload)
+        with self.assertRaises(ApprovalError):
+            await self.inspect()
+        self.manager.reject(self.reviewer, identity)
+        await self.inspect()
+        self.review()
+        with self.assertRaises(ApprovalError):
+            self.manager.stage(self.client, self.payload)
+
+    async def test_cancellation_during_activation_keeps_admission_retired(self):
+        await self.inspect()
+        nonce = self.review()
+        self.entered.clear()
+        self.release.clear()
+        task = asyncio.create_task(self.maintenance.confirm(self.reviewer, "activate", nonce))
+        await self.entered.wait()
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.release.set()
+        await self.coordinator.async_stop()
+        self.assertIsNone(self.coordinator._active)
+        self.assertIsNone(self.maintenance.review)
+
+    async def test_reviewer_revocation_at_checkpoint_precommit_prevents_settlement(self):
+        await self.pair(lost=True)
+        await self.inspect()
+        nonce = self.review("recover")
+        original = self.checkpoints._write
+
+        def pause(connection, payload):
+            original(connection, payload)
+            self.pause()
+
+        self.worker_release.clear()
+        with (
+            patch.object(self.checkpoints, "_write", pause),
+            patch.object(self.checkpoints, "_commit") as commit,
+        ):
+            task = asyncio.create_task(self.maintenance.confirm(self.reviewer, "recover", nonce))
+            await self.worker_wait()
+            self.auth.revoke_token(self.browser_token.id)
+            self.worker_release.set()
+            with self.assertRaises((ApprovalError, GatewayAuthorizationError)):
+                await task
+            commit.assert_not_called()
+        self.assertIsNotNone((await self.host.read()).pending)
+        self.assertEqual(self.manager.pending.state, "uncertain")
+
+    async def test_invalid_fields_and_no_provider_never_initialize(self):
+        for action, fields in (
+            ("checkpoint-inspect", {"extra": "private"}),
+            ("checkpoint-review", {"operation": "seed", "digest": "private"}),
+        ):
+            await async_manage(
+                self.hass,
+                self.browser,
+                {"id": 1, "type": COMMAND, "action": action, **fields},
+                bind=self.bind,
+            )
+            self.assertEqual(self.responses[-1][1], "invalid_format")
+            self.assertNotIn("private", str(self.responses[-1]))
+        self.hass.data.clear()
+        await async_manage(
+            self.hass,
+            self.browser,
+            {"id": 1, "type": COMMAND, "action": "checkpoint-inspect"},
+            bind=self.bind,
+        )
+        self.assertEqual(self.responses[-1][1], "unavailable")
+        self.assertFalse(self.ledger.directory.exists())
+
+    async def test_unseeded_metadata_offers_no_first_use_or_recovery(self):
+        await self.inspect()
+        record = CommitCheckpoint(self.identity.origin, self.identity.coordinator)
+        self.host._record = self.maintenance.record = record
+        before = self.checkpoints.path.read_bytes()
+        self.assertIsNone(self.maintenance.status(self.reviewer)["checkpoint"]["digest"])
+        for operation in ("seed", "recover", "activate"):
+            with self.assertRaises(ApprovalError):
+                self.review(operation)
+        self.assertEqual(before, self.checkpoints.path.read_bytes())
+        self.assertFalse(self.ledger.directory.exists())
+
+    async def test_late_revocation_keeps_settlement_but_not_success_or_marker_resolution(self):
+        await self.pair(lost=True)
+        await self.inspect()
+        nonce = self.review("recover")
+        original = self.checkpoints._commit
+
+        def lost(connection):
+            original(connection)
+            self.pause()
+
+        self.worker_release.clear()
+        with patch.object(self.checkpoints, "_commit", lost):
+            task = asyncio.create_task(self.maintenance.confirm(self.reviewer, "recover", nonce))
+            await self.worker_wait()
+            self.auth.revoke_token(self.browser_token.id)
+            self.worker_release.set()
+            with self.assertRaises((ApprovalError, GatewayAuthorizationError)):
+                await task
+        self.assertIsNone((await self.host.read()).pending)
+        self.assertEqual(self.manager.pending.state, "uncertain")
+        self.assertIsNone(self.coordinator._active)
+
+    async def test_provider_close_during_activation_cannot_publish_authority(self):
+        await self.inspect()
+        nonce = self.review()
+        self.entered.clear()
+        self.release.clear()
+        task = asyncio.create_task(self.maintenance.confirm(self.reviewer, "activate", nonce))
+        await self.entered.wait()
+        self.manager.close()
+        self.release.set()
+        with self.assertRaises((ApprovalError, GatewayAuthorizationError)):
+            await task
+        self.assertIsNone(self.coordinator._active)
+        self.assertEqual(self.sessions._sessions, {})

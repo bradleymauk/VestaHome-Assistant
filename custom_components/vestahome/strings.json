@@ -15,6 +15,11 @@
   },
   "config": {
     "step": {
+      "activated": {
+        "title": "Save the newly issued Local API key",
+        "description": "New key: {generated_key}\n\nSave this key before continuing. This is a newly issued key, not a stored key. Enablement has already changed the board and cannot be undone by cancelling. Verification reads the board before HA configuration is saved.",
+        "data": {"confirm": "I have saved my new Local API key", "action": "Action"}
+      },
       "reconfigure": {
         "title": "Edit board connection",
         "description": "Verify a read before saving. Leave the key empty to keep the saved key; enter a replacement to change it. Failed verification leaves the saved connection unchanged. The address does not prove the physical board or finish. HA configuration/backups may contain the key; HTTP traffic is not encrypted.",
@@ -48,10 +53,16 @@
       },
       "board": {
         "title": "Connect a Vestaboard Flagship",
-        "description": "Use an existing Local API key. Verification reads the board; it does not send a message or enable the API. The key is stored in Home Assistant configuration and may be included in backups; protect access to both. HTTP traffic is not encrypted. The address does not prove the physical board or its finish.",
+        "description": "Enter board details, then an existing Local API key or an emailed enablement token (never both). Discover resolves only the entered hostname. Enablement changes the board immediately and returns a new key for backup. Verification reads a complete Flagship before HA configuration is saved. HA configuration/backups may contain the key; HTTP traffic is not encrypted. Cards update silently.",
         "data": {
           "origin": "Board address",
-          "api_key": "Local API key"
+          "api_key": "Local API key",
+          "enablement_token": "Emailed enablement token",
+          "name": "Board name",
+          "appearance": "Color",
+          "area_id": "Home Assistant Area ID (optional)",
+          "polling": "Enable automatic reads (30 minutes)",
+          "action": "Action"
         },
         "data_description": {
           "origin": "Include http:// and the port, for example http://vestaboard.local:7000.",
@@ -60,14 +71,18 @@
       }
     },
     "error": {
+      "invalid_name": "Enter a board name between 1 and 256 characters.",
+      "invalid_area": "The selected Home Assistant Area no longer exists.",
+      "delivery_uncertain": "Enablement was not confirmed. Do not repeat it automatically. Check the board and retain any returned key before trying again.",
       "invalid_origin": "Enter an HTTP hostname or IPv4 address with no credentials or path.",
       "invalid_key": "Enter a key without whitespace or control characters.",
-      "invalid_auth": "The board rejected the API key. Check the key and Local API enablement.",
+      "invalid_auth": "The board rejected the key or enablement token. Check the credential and Local API settings.",
       "cannot_connect": "Unable to reach the board. Check its address, port and network connection.",
       "invalid_response": "The board returned an unsupported or invalid response.",
       "board_type_mismatch": "This address returned a 3 × 15 Note board. A 6 × 22 Flagship is required."
     },
     "abort": {
+      "activation_uncertain": "Enablement was not confirmed and may have changed the board. Do not repeat it automatically. Check the board and preserve any returned key before starting again.",
       "already_configured": "This board or Playground is already configured.",
       "playground_entry": "Playground has no board address or key. Add another VestaHome Assistant entry to connect a physical board.",
       "configuration_changed": "The saved connection changed or was removed. Start again to use its current settings."

@@ -1,5 +1,14 @@
 import {UI_LABELS} from './shared-labels.js';
 
+const saveFeedbacks=new WeakMap();
+// Change only overlaid paint, never the label's measured size or commit outcome.
+export function savedFeedback(button){
+  if(!button?.isConnected)return Promise.resolve();
+  saveFeedbacks.get(button)?.();
+  const label=button.getAttribute('aria-label'),dialog=button.closest('dialog');button.dataset.savedFeedback='';button.setAttribute('aria-label','Saved');
+  return new Promise(resolve=>{let timer;const clear=()=>{clearTimeout(timer);dialog?.removeEventListener('close',clear);if(saveFeedbacks.get(button)===clear){saveFeedbacks.delete(button);delete button.dataset.savedFeedback;if(label===null)button.removeAttribute('aria-label');else button.setAttribute('aria-label',label);}resolve();};saveFeedbacks.set(button,clear);dialog?.addEventListener('close',clear,{once:true});timer=setTimeout(clear,1000);});
+}
+
 // One dismissal surface; delegate to the existing Cancel/Close owner, never submit.
 export function dialogChrome(dialog,selector='[data-close]') {
   if(dialog.querySelector(':scope > .dialog-titlebar [data-dialog-dismiss]'))return;

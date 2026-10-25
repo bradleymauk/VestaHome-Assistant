@@ -11,6 +11,24 @@ editors and AI remain deferred; no live installation or full desktop parity is i
 
 This is a development foundation, **not a HACS release or ready for live use**.
 
+Windows connection setup now tests a constant authenticated connection descriptor
+through `vestahome/connection/check` after HA token authentication. A fresh dedicated
+administrator principal and completed integration setup are required; incompatible
+versions block Windows connection Save. This exposes no Library/board content,
+pairing identity or write grant and does not enable synchronization. See the parent
+`spec/home-assistant-connection-check.md` and the architecture boundary. Isolated
+HA dispatch/TLS and installed interoperability acceptance remain pending.
+
+The unregistered Library-read seam requires approved content permission and a
+validated current coordinator before admitting data. Its host-only bridge now
+uses the retained Library worker and one read-only SQL transaction for logical
+content, collection/generation and installed catalog binding. Independent stamp
+parsers pin one collection generation; no Library endpoint or cache is enabled.
+Internal Python handoff bytes are not a frozen cross-platform page API.
+See parent spec/home-assistant-library-read.md and docs/ARCHITECTURE.md. Its
+explicit checker is `tools/check_gateway_snapshot_stamp.py --vectors
+<explicit-file> --sha256 <exact-lowercase-SHA256>`; no imported lock changes.
+
 Settings Boards now includes native names/Areas/automatic reads, appearance and
 startup default in one recoverable Save, plus native Add/connection/Delete and
 read-only Test actions. Cards update silently without HA notifications.
@@ -38,8 +56,9 @@ Actual isolated HA/browser acceptance is still pending. Standalone durable
 scheduling now includes recurrence, management, quiet hours and restart-safe
 claims; see [scheduling boundaries](docs/SCHEDULING.md). History also captures
 changed actively viewed physical boards, with an explicit upgrade for older
-stores. Physical boards retain the existing-key setup flow and
-read-only connection verification. Listener-driven periodic/manual refresh and
+stores. Physical setup now offers board details/hostname discovery and either
+an existing key or explicit emailed-token enablement with new-key backup before
+read verification and Save. No HA notifications are sent. Listener-driven periodic/manual refresh and
 shutdown coordination are implemented for physical targets.
 Read-verified reauthentication and connection editing are implemented. A diagnostic
 Connection entity and read-only Refresh button now use the shared coordinator;
@@ -119,6 +138,24 @@ checker: `tools/check_gateway_reconciliation.py --vectors <explicit-file>
 --sha256 <exact-lowercase-SHA256>`. It compares original reviewed metadata under
 the pinned coordinator/history and fresh lookup. It does not implement an atomic
 receipt ledger or establish current grants; see the parent reconciliation candidate.
+
+Candidate mutation/Describe/failure envelopes have a separate explicit-path/hash
+checker: `tools/check_gateway_exchange.py --vectors <explicit-file> --sha256
+<exact-lowercase-SHA256>` with the same pinned Python runtime. Independent strict
+admission and retained-intent/review/correlation comparisons enable no command,
+identity trust, replay, durable client intent owner or active grant. See the
+architecture's offline exchange boundary and the parent exchange candidate.
+Candidate Resume history framing/equality has its own explicit checker:
+`tools/check_gateway_resume_frame.py --vectors <explicit-file> --sha256
+<exact-lowercase-SHA256>`. It consumes the parent's
+home-assistant-resume-frame-v1.json without importing/copying candidate contracts
+or changing locks. Compare with the Windows Gateway suite; matching metadata
+establishes no transport provenance, callback consumption or runtime grant.
+The initial connection-check corpus has its own explicit-path/hash checker:
+`tools/check_gateway_connection.py --vectors <explicit-file> --sha256
+<exact-lowercase-SHA256>`. It independently classifies bounded responses without
+importing contracts or changing locks. Run the pinned offline gate as well; its
+synthetic principal tests are not installed HA/TLS or Library-access evidence.
 The separate unregistered version-two private ledger now stores approval changes
 and receipts atomically, with permanent retired markers and original-principal
 lookup. It has no production identity source, v1 migration, endpoints or active

@@ -23,7 +23,7 @@ class LedgerStore(ApprovalStore):
             raise ApprovalError()
         return state
 
-    def save(self, expected, proposed):
+    def save(self, expected, proposed, *, before_commit=None):
         """Accept exactly one reviewed mutation or one explicit retirement."""
         if type(expected) is not LedgerState or type(proposed) is not LedgerState:
             raise ApprovalError()
@@ -42,4 +42,4 @@ class LedgerStore(ApprovalStore):
             valid = expected.retire(changed[0].operation_id)
         if proposed != valid:
             raise ApprovalError()
-        return super().save(expected, proposed)
+        return super().save(expected, proposed, before_commit=before_commit)

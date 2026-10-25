@@ -15,6 +15,8 @@ LEASE = "vestahome_board_settings_request"
 
 
 def configured_boards(hass):
+    from .board_native import setup_appearance
+
     entries = hass.config_entries.async_entries(DOMAIN)
     if len(entries) > MAX_BOARDS:
         raise BoardSettingsError("board_settings_limit")
@@ -26,6 +28,7 @@ def configured_boards(hass):
             else "Configured board",
             "virtual": entry.data.get(CONF_PLAYGROUND) is True,
             "available": entry.state is ConfigEntryState.LOADED,
+            "appearance": setup_appearance(entry),
         }
         for entry in entries
     ]
