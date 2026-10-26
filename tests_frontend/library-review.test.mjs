@@ -52,3 +52,9 @@ test('Typed backend errors retain the production client error boundary',async()=
   const client=new LibraryClient(new Set(['Blank']));client.connect({connection:{connected:true},callWS:request});
   await assert.rejects(client.status(),{code:'duplicate_name'});
 });
+test('Preview startup reads serialize at the transport and capture input without replay',async()=>{
+  let release,started=0;const calls=[],barrier=new Promise(resolve=>{release=resolve;});
+  const request=bridge.reviewLibraryTransport({origin,token,send:async(_url,options)=>{calls.push(JSON.parse(options.body));if(++started===1)await barrier;return reply({name:'Synthetic'});}});
+  const first=request({type:'vestahome/profile',action:'read'}),command={type:'vestahome/profile',action:'save',name:'Alex'},second=request(command);command.name='Changed';
+  await Promise.resolve();assert.equal(started,1);release();await Promise.all([first,second]);assert.equal(started,2);assert.equal(calls[1].name,'Alex');
+});

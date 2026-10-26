@@ -293,6 +293,11 @@ async def websocket_send(hass, connection, msg):
 
         options["admission"] = admission
         await coordinator.async_publish(message, **options)
+        from uuid import uuid4
+
+        from .action_attribution import record_action
+
+        await record_action(owner, admitted_user, "publish", entry_id + ":" + str(uuid4()))
     except LibraryError as error:
         connection.send_error(
             msg["id"],

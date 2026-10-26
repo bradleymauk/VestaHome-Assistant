@@ -1,5 +1,23 @@
 # VestaHome Assistant work status
 
+## BACK-078 / BACK-079 / HA-003 profile and picker follow-up (2026-10-26)
+
+Application settings starts with My Name inline editing, then a divider. A
+missing server-owned name prompts at frontend startup. Stable HA user references
+resolve historical actions after rename; the new private sidecar uses bounded
+validation, fixed failures and atomic replacement. Confirmed Library/schedule/
+publish and full-editor board actions begin recording actors. The parent
+spec/user-attribution.md records remaining separate-commit, native-flow and
+scheduler-context limitations; no other attribution UI is added. File-picker
+cancel stops propagation and cannot dismiss Add Board. The loopback production
+preview uses the actual profile store in its disposable directory. Verification
+and native/installed acceptance are reported separately; no live HA/device use.
+All 541 frontend and 55 socket-blocked backend/package tests pass, with zero
+failures/skips. Pinned lint/format/text and Git diff checks pass. Synthetic browser
+checks verify the startup prompt, inline rename and saved-name reload without
+breaking board admission. Metadata failure preserves acknowledged send results
+and records a fixed diagnostic instead of inviting another physical publish.
+
 ## BACK-079 / HA-003 import footer alignment (2026-10-26)
 
 The product selector places import configuration at footer left on the same row

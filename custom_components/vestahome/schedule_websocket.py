@@ -93,6 +93,9 @@ async def websocket_schedules(hass, connection, msg):
                 )
                 if request["op"] == "quiet":
                     owner.scheduler.invalidate()
+            from .action_attribution import record_schedule
+
+            await record_schedule(owner, user, request, result)
         except (LibraryError, LibraryStorageError) as error:
             failure = error.code
         except LocalApiError as error:

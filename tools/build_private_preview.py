@@ -31,6 +31,7 @@ MODULES = (
     "date-display.js",
     "manage-panel.js",
     "settings-panel.js",
+    "profile-panel.js",
     "gateway-management-panel.js",
     "gateway-checkpoint-panel.js",
     "presentation-settings.js",

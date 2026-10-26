@@ -20,6 +20,26 @@ class ReviewLibraryTests(unittest.TestCase):
     def setUp(self):
         self.review = self.enterContext(ReviewLibrary())
 
+    def test_profile_preview_uses_product_store_in_disposable_directory(self):
+        self.assertEqual(
+            self.review.request({"type": "vestahome/profile", "action": "read"}), {"name": ""}
+        )
+        self.assertEqual(
+            self.review.request({"type": "vestahome/profile", "action": "save", "name": "Alex"}),
+            {"name": "Alex"},
+        )
+        self.assertEqual(
+            self.review.request({"type": "vestahome/profile", "action": "read"}), {"name": "Alex"}
+        )
+        self.assertEqual(
+            len(
+                self.review.request({"type": "vestahome/board_management", "action": "read"})[
+                    "boards"
+                ]
+            ),
+            1,
+        )
+
     def test_full_board_editor_uses_real_journal_and_retains_native_metadata_without_publish(self):
         read = {"type": "vestahome/board_management", "action": "read"}
         before = self.review.request(read)

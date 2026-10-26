@@ -55,6 +55,9 @@ class ReviewRuntime:
 
     def __init__(self, repository, history, templates, schedules, worker, *, settings_directory):
         self.loop, self.worker = _Loop(), worker
+        from custom_components.vestahome.user_profiles import UserProfiles
+
+        self.profiles = UserProfiles(settings_directory.parent / "user-profiles.json")
         self.service = LibraryService(
             repository, self.execute, history=history, templates=templates, schedules=schedules
         )
@@ -129,6 +132,10 @@ class ReviewRuntime:
         # The clock/wake seam is synthetic; all scheduling decisions are product code.
         await self.scheduler.tick()
         kind = command.get("type")
+        if kind == "vestahome/profile":
+            return await self.service._call(
+                self.profiles.request, "synthetic-user", command.get("action"), command.get("name")
+            )
         if kind == "vestahome/board_management":
             request = None if command["action"] == "read" else parse_request(command["settings"])
             management = self.board_settings.management

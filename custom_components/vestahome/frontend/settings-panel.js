@@ -1,5 +1,6 @@
 // Local presentation preferences only. HA owns board connections and credentials.
 import {UI_LABELS} from './board-labels.js';
+import {ProfilePanel} from './profile-panel.js';
 import {dialogChrome,savedFeedback} from './dialog-chrome.js';
 import {BoardSettingsPanel} from './board-settings-panel.js';
 import {CategorySettingsPanel} from './category-settings-panel.js';
@@ -81,7 +82,7 @@ export class SettingsPanel {
     for(const button of this.dialog.querySelectorAll('[data-speed-step]'))button.onclick=()=>{const input=this.q('[data-speed]');if(input.disabled)return;input.stepUp(Number(button.dataset.speedStep));this.clearFeedback();};
     for(const button of this.dialog.querySelectorAll('[data-page]')){button.onclick=()=>this.page(button.dataset.page);button.onkeydown=event=>this.navigate(event,button);}
     this.dialog.oncancel=event=>{event.preventDefault();this.dialog.close();};this.dialog.onclose=()=>{this.boards.close();this.categories.close();this.information.close();this.gateway.close();this.clearFeedback();this.q('[data-speed]').value='';this.q('[data-enabled]').checked=this.current.animationEnabled;if(workspace.isConnected)this.button.focus();};
-    dialogChrome(this.dialog);this.footer=installSettingsFooter(this.dialog);this.q('[data-speed]').title=this.q('#settings-animation-help').textContent;this.apply(this.current);
+    dialogChrome(this.dialog);this.footer=installSettingsFooter(this.dialog);this.q('[data-speed]').title=this.q('#settings-animation-help').textContent;this.apply(this.current);this.profile=new ProfilePanel(this);
   }
   q(selector){return this.dialog.querySelector(selector);}
   page(name){
@@ -112,5 +113,5 @@ export class SettingsPanel {
     catch{this.q('[data-error]').textContent=APPLY_ERROR;}
   }
   close(){this.dialog.close();}
-  disconnect(){this.boards.close();this.categories.close();this.information.close();this.gateway.close();this.dialog.close();}
+  disconnect(){this.profile.disconnect();this.boards.close();this.categories.close();this.information.close();this.gateway.close();this.dialog.close();}
 }

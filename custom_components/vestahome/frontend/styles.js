@@ -1,4 +1,5 @@
 export const styles = `
+  .profile-setting>[data-profile-display],.profile-setting>[data-profile-editor]{display:flex;align-items:center;gap:8px;margin-top:8px;}.profile-setting [hidden]{display:none;}.profile-setting input{max-width:300px;min-width:0;}.profile-dialog{width:min(440px,calc(100vw - 48px));}.profile-dialog>input{box-sizing:border-box;width:100%;}.profile-dialog>p{white-space:normal;}
   :host{--vh-action-height:44px;--vh-action-gap:8px;--vh-action-feedback-gap:16px;--vh-action-section-gap:16px;}
   dialog footer{box-sizing:border-box;display:flex;align-items:center;justify-content:flex-end;gap:var(--vh-action-gap);height:var(--vh-action-height);min-height:var(--vh-action-height);max-height:var(--vh-action-height);flex:none;flex-wrap:nowrap;overflow:auto;margin:var(--vh-action-section-gap) 0 0;}
   dialog footer button{box-sizing:border-box;height:var(--vh-action-height);min-height:var(--vh-action-height);max-height:var(--vh-action-height);flex-shrink:0;}

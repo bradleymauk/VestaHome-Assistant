@@ -14,6 +14,7 @@ export function configurationFile(values){
 export function chooseConfigurationFile(actions,host,submit,{initial=false,buttonHost=host,before=null}={}){
   const input=document.createElement('input'),error=document.createElement('p');input.type='file';input.accept=CONFIGURATION_EXTENSION;input.hidden=true;error.className='error';host.append(input,error);
   const generation=actions.generation,dialog=actions.dialog;
+  input.oncancel=event=>{event.stopPropagation();input.value='';};
   input.onchange=async()=>{
     const file=input.files?.[0];if(!file)return;
     try{

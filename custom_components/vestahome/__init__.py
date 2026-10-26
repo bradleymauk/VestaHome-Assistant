@@ -16,6 +16,7 @@ async def async_setup(hass, config):
     from .history_websocket import websocket_history
     from .library_host import async_setup_library
     from .library_websocket import websocket_library
+    from .profile_websocket import websocket_profile
     from .schedule_websocket import setup_schedules, websocket_schedules
     from .template_websocket import websocket_templates
     from .websocket import (
@@ -39,6 +40,7 @@ async def async_setup(hass, config):
     websocket_api.async_register_command(hass, websocket_refresh)
     websocket_api.async_register_command(hass, websocket_connection_check)
     websocket_api.async_register_command(hass, websocket_library)
+    websocket_api.async_register_command(hass, websocket_profile)
     websocket_api.async_register_command(hass, websocket_history)
     websocket_api.async_register_command(hass, websocket_templates)
     websocket_api.async_register_command(hass, websocket_schedules)

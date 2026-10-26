@@ -1,5 +1,18 @@
 # Python foundation and boundaries
 
+BACK-078 adds server-owned display profiles per authenticated administrator,
+separate from permission/identity decisions. `user_profiles.py` validates and
+atomically replaces a private version-one sidecar through the retained Library
+worker. The own-profile WebSocket never accepts an actor identity from browser
+input and suppresses late private replies after disconnect/session replacement.
+The first Application setting edits My Name; startup prompts when unset.
+Historical action references resolve the latest name; unknown legacy authors
+remain unknown. Initial confirmed Library/schedule/publish and full-editor board
+hooks do not modify logical messages or portable contracts. The parent
+`spec/user-attribution.md` owns current coverage, separate metadata/content commit
+limitations and remaining scheduler/native-flow context and retention work.
+No additional attribution badges or synchronization authority are introduced.
+
 The owner approved BACK-054 explicit acknowledgment of unconfirmed Library edits
 on 2026-10-26. The parent spec/home-assistant-library-mutations.md owns the policy:
 retain original recovery evidence, require a fresh trusted Library read and user

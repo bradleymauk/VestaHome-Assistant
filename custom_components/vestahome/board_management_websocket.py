@@ -49,6 +49,11 @@ async def websocket_board_management(hass, connection, msg):
         result = await owner.run_management(
             lambda: management.dispatch(action, request, admission), admission
         )
+        if action == "save":
+            from .action_attribution import record_board_edit
+            from .library_host import DATA_KEY as LIBRARY_KEY
+
+            await record_board_edit(hass.data.get(LIBRARY_KEY), user, request, result)
         admission()
         connection.send_result(msg["id"], result)
     except asyncio.CancelledError:

@@ -83,6 +83,7 @@ class ReviewLibrary:
             raise LibraryError("library_closed")
         if type(value) is dict and value.get("type") in (
             "vestahome/library",
+            "vestahome/profile",
             "vestahome/templates",
             "vestahome/history",
             "vestahome/schedules",
@@ -93,7 +94,12 @@ class ReviewLibrary:
             "vestahome/board_management",
             "vestahome/review_native_api",
         ):
-            if value["type"] == "vestahome/review_native_api":
+            if value["type"] == "vestahome/profile":
+                fields(
+                    value,
+                    {"type", "action"} | ({"name"} if value.get("action") == "save" else set()),
+                )
+            elif value["type"] == "vestahome/review_native_api":
                 fields(value, {"type", "method", "path"}, {"data"})
                 if (
                     value["method"] not in ("POST", "DELETE")

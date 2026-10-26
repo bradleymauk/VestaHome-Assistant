@@ -25,6 +25,7 @@ class LibraryHost:
             repository, executor, history=history, templates=templates, schedules=schedules
         )
         self.scheduler = None
+        self.profiles = None
         self.error = None
         self.history_error = None
         self._stop_task = None
@@ -95,6 +96,9 @@ async def async_setup_library(hass):
         schedules=ScheduleStore(hass.config.path(DOMAIN, "schedules.sqlite3")),
     )
     hass.data[DATA_KEY] = owner
+    from .user_profiles import UserProfiles
+
+    owner.profiles = UserProfiles(hass.config.path(DOMAIN, "user-profiles.json"))
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, owner.async_stop)
     await owner.async_start()
     return owner

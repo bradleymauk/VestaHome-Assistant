@@ -218,6 +218,12 @@ test('Configuration picker filters files and opens only prefilled authentication
   const fields=actions.secretFields;actions.close();assert.ok(fields.every(field=>field.value===''));
 }));
 
+test('Cancelling the file picker keeps Add Board open and stops native cancel bubbling',()=>dom(()=>{
+  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const actions=panel.native;actions.hass=panel.workspace.hass;actions.show({type:'menu',flow_id:'flow-import',step_id:'user',menu_options:['board','playground','import_configuration']},null);
+  const dialog=actions.dialog,file=dialog.querySelectorAll('input').find(node=>node.type==='file');let stopped=0;
+  file.oncancel({stopPropagation(){stopped++;}});assert.equal(stopped,1);assert.equal(actions.dialog,dialog);assert.equal(dialog.open,true);assert.equal(file.value,'');
+}));
+
 test('Closed configuration pickers cannot submit a late private file read',()=>dom(async()=>{
   const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const actions=panel.native,calls=[],wait=deferred();
   panel.workspace.hass.callApi=async(...args)=>calls.push(args);actions.hass=panel.workspace.hass;actions.show({type:'menu',flow_id:'flow-import',step_id:'user',menu_options:['board','playground','import_configuration']},null);
