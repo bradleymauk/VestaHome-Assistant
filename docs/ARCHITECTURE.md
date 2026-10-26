@@ -12,8 +12,15 @@ History and actor metadata commit together. Exact original/revision references
 preserve authorship on replay, and schedules retain their creator across restart.
 An explicit Publish now uses the requesting user; observation contexts stay unknown.
 The original private Library/History/schedule schemas and wire fields are unchanged.
+Native flow receipts capture HA's trusted HTTP admin and travel with entry options;
+the combined editor captures its WebSocket principal into a version-two journal.
+Recovery retains original actors. Native removal receipts survive entry lifetime
+and retry metadata/target cleanup without publication. Version-two coherent bundles
+include actor data, names and removal receipts; version-one bundles remain readable.
+Offline retention requires a fresh exact plan and matching verified backup, protects
+current scopes/native receipts/creators and only prunes retired-scope metadata.
 The parent `spec/user-attribution.md` owns version/budget/recovery behavior and
-remaining native-configuration, retention and portable-backup limitations. Physical
+native persistence boundaries. Physical
 ACK and local persistence remain separate; attribution never authorizes a resend.
 No new UX, synchronization authority or installed/device acceptance is introduced.
 

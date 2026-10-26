@@ -89,7 +89,13 @@ async def websocket_board_settings(hass, connection, msg):
         if action == "read":
             state = await owner.read(admission)
         else:
-            state = await owner.save(parse_request(msg["settings"]), keys, save_admission)
+            from .attribution_store import NATIVE_ACTOR
+
+            token = NATIVE_ACTOR.set(getattr(user, "id", None))
+            try:
+                state = await owner.save(parse_request(msg["settings"]), keys, save_admission)
+            finally:
+                NATIVE_ACTOR.reset(token)
         admission()
         if lease.active:
             connection.send_result(msg["id"], settings_snapshot(state, configured_boards(hass)))

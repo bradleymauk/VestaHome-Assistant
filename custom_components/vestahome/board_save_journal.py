@@ -44,8 +44,11 @@ class BoardSaveJournal:
                 type(value) is not dict
                 or set(value) != {"version", "pending"}
                 or type(value["version"]) is not int
-                or value["version"] != 1
+                or value["version"] not in (1, 2)
             ):
+                raise BoardSettingsError("invalid_board_settings")
+            has_actor = type(value["pending"]) is dict and "actor_id" in value["pending"]
+            if (value["version"] == 2) != has_actor:
                 raise BoardSettingsError("invalid_board_settings")
             return (
                 None
@@ -65,7 +68,10 @@ class BoardSaveJournal:
         if proposed is not None:
             proposed = BoardSaveIntent.from_document(proposed.document())
         payload = json.dumps(
-            {"version": 1, "pending": None if proposed is None else proposed.document()},
+            {
+                "version": 2 if proposed is not None and proposed.actor_id is not None else 1,
+                "pending": None if proposed is None else proposed.document(),
+            },
             ensure_ascii=True,
             separators=(",", ":"),
         ).encode()

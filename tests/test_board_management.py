@@ -321,6 +321,7 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         )
         old = Path(__file__).parents[1] / "custom_components/vestahome/board_settings_websocket.py"
         namespace = dict(
+            __package__="custom_components.vestahome",
             asyncio=asyncio,
             DATA_KEY=DATA_KEY,
             LEASE="lease",

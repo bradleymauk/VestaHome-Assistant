@@ -1,7 +1,9 @@
 """Combined editor contract over the retained journal and injected native owners."""
 
 from contextlib import nullcontext
+from uuid import uuid4
 
+from .attribution_store import NATIVE_ACTOR
 from .domain.board_save import BoardSaveIntent, native_boards
 from .domain.board_settings import BoardSettingsError
 
@@ -9,6 +11,18 @@ from .domain.board_settings import BoardSettingsError
 class BoardManagement:
     def __init__(self, owner, transaction, native):
         self.owner, self.transaction, self.native = owner, transaction, native
+
+    @staticmethod
+    def intent(state, proposed, before, after):
+        actor = NATIVE_ACTOR.get()
+        return BoardSaveIntent(
+            state,
+            proposed,
+            before,
+            after,
+            actor_id=actor,
+            operation_id=str(uuid4()) if actor is not None else None,
+        )
 
     def needs_recovery(self, state, receipt, rows):
         return receipt is not None and (
@@ -29,7 +43,7 @@ class BoardManagement:
             raise BoardSettingsError("board_settings_changed")
         with getattr(self.native, "fence", nullcontext)():
             await self.transaction.save(
-                BoardSaveIntent(state, state.edit(request, configured), rows, rows), admission
+                self.intent(state, state.edit(request, configured), rows, rows), admission
             )
         return await self.legacy_read()
 
@@ -107,7 +121,7 @@ class BoardManagement:
                 {key: request[key] for key in ("revision", "preferred_entry_id", "appearances")},
                 {row.entry_id for row in before},
             )
-            await self.transaction.save(BoardSaveIntent(state, proposed, before, after), admission)
+            await self.transaction.save(self.intent(state, proposed, before, after), admission)
         elif action in ("finish", "keep_current"):
             if (
                 type(request) is not dict

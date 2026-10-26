@@ -1,4 +1,4 @@
-"""Coherent four-store snapshots and explicitly offline, non-overwriting restore.
+"""Coherent content/attribution snapshots and offline, non-overwriting restore.
 
 The retained Library worker owns backup. Restore/activation require a stopped
 host and a new directory; no API exposes filesystem paths to a browser.
@@ -16,18 +16,32 @@ from itertools import islice
 from pathlib import Path
 from uuid import UUID, uuid4
 
+from .attribution_store import AttributionStore
 from .domain.library import LibraryError
 from .domain.scheduling import ScheduleError
 from .history_installation import HistoryInstallation
 from .library_database import _off_loop
 from .library_installation import InstallationRepository
+from .native_removals import FILENAME as REMOVALS
+from .native_removals import MAX_BYTES as REMOVAL_BYTES
+from .native_removals import NativeRemovals
 from .schedule_store import RESTORE_HOLD, ScheduleStore
 from .template_store import TemplateStore
+from .user_profiles import UserProfiles
 
-DATABASES = ("library.sqlite3", "history.sqlite3", "templates.sqlite3", "schedules.sqlite3")
+DATABASES = (
+    "library.sqlite3",
+    "history.sqlite3",
+    "templates.sqlite3",
+    "schedules.sqlite3",
+)
+ATTRIBUTION_DATABASE = "action-attribution.sqlite3"
+ALL_DATABASES = (*DATABASES, ATTRIBUTION_DATABASE)
+PROFILES = "user-profiles.json"
 MARKERS = {
     "history.sqlite3": "history.sqlite3.registered",
     "schedules.sqlite3": "schedules.registered",
+    "action-attribution.sqlite3": "action-attribution.registered",
 }
 COMPLETE = "content-backup.json"
 PENDING = ".content-restore-pending"
@@ -47,6 +61,9 @@ class ContentSnapshot:
     history: object
     templates: str
     schedules: str
+    attribution: object = None
+    profiles: str | None = None
+    removals: str | None = None
 
 
 def _encode(value):
@@ -118,7 +135,7 @@ def _small(path, limit):
 
 def _presence(directory):
     files = []
-    for name in DATABASES:
+    for name in ALL_DATABASES:
         path = directory / name
         exists = path.exists() or path.is_symlink()
         marker = MARKERS.get(name)
@@ -133,6 +150,14 @@ def _presence(directory):
                 if (directory / marker).stat().st_size > 128:
                     raise BackupError("invalid_content_backup")
                 files.append(marker)
+    profile = directory / PROFILES
+    if profile.exists() or profile.is_symlink():
+        _small(profile, 2_000_000)
+        files.append(PROFILES)
+    removals = directory / REMOVALS
+    if removals.exists() or removals.is_symlink():
+        _small(removals, REMOVAL_BYTES)
+        files.append(REMOVALS)
     hold = directory / RESTORE_HOLD
     if hold.exists() or hold.is_symlink():
         _regular(hold)
@@ -162,6 +187,11 @@ def _admit(directory, files):
         history,
         _encode(templates).decode(),
         _encode(schedules).decode(),
+        AttributionStore(directory / ATTRIBUTION_DATABASE).snapshot(),
+        _encode(UserProfiles(directory / PROFILES)._read()).decode() if PROFILES in files else None,
+        _encode(NativeRemovals(directory / REMOVALS).snapshot()).decode()
+        if REMOVALS in files
+        else None,
     )
 
 
@@ -182,11 +212,15 @@ def _stamp(path):
 
 
 def _seal(directory, files, identity, check):
+    attributed = ATTRIBUTION_DATABASE in files or PROFILES in files or REMOVALS in files
     return _encode(
         {
-            "version": 1,
+            "version": 2 if attributed else 1,
             "id": identity,
-            "stores": {name: "ready" if name in files else "uninitialized" for name in DATABASES},
+            "stores": {
+                name: "ready" if name in files else "uninitialized"
+                for name in (ALL_DATABASES if attributed else DATABASES)
+            },
             "files": {name: _digest(directory / name, check) for name in files},
         }
     )
@@ -210,7 +244,7 @@ def _validate(directory, check, *, restored=False):
     content, identity = _completion(directory)
     files = _presence(directory)
     extra = {PENDING if (directory / PENDING).exists() else ACTIVATED} if restored else set()
-    if {p.name for p in islice(directory.iterdir(), 14)} != {*files, COMPLETE, *extra}:
+    if {p.name for p in islice(directory.iterdir(), 18)} != {*files, COMPLETE, *extra}:
         raise BackupError("content_backup_incomplete")
     if content != _seal(directory, files, identity, check):
         raise BackupError("content_backup_incomplete")
@@ -264,7 +298,7 @@ def _backup(directory, destination, check):
     stamps = {name: _stamp(directory / name) for name in files}
     with ExitStack() as stack:
         sources = {}
-        for name in DATABASES:
+        for name in ALL_DATABASES:
             if name not in files:
                 continue
             connection = stack.enter_context(
@@ -285,7 +319,11 @@ def _backup(directory, destination, check):
             sources[name] = connection
             check()
         expected = _admit(directory, files)
-        markers = {name: _small(directory / name, 128) for name in files if name not in DATABASES}
+        markers = {
+            name: _small(directory / name, 2_000_000 if name in (PROFILES, REMOVALS) else 128)
+            for name in files
+            if name not in ALL_DATABASES
+        }
         check()
         try:
             destination.mkdir(mode=0o700)
@@ -308,7 +346,8 @@ def _backup(directory, destination, check):
         for name, value in markers.items():
             _write(destination / name, value)
         if _presence(directory) != files or any(
-            _small(directory / name, 128) != value for name, value in markers.items()
+            _small(directory / name, 2_000_000 if name in (PROFILES, REMOVALS) else 128) != value
+            for name, value in markers.items()
         ):
             raise BackupError("content_store_changed")
         if any(_stamp(directory / name) != value for name, value in stamps.items()):

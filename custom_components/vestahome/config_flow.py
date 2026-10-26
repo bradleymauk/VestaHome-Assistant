@@ -25,6 +25,18 @@ class VestaHomeConfigFlow(BoardSetupFlow, ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
+    def async_create_entry(self, *, title, data, options=None, **kwargs):
+        """Capture the trusted principal in the native entry's persistence unit."""
+        from .native_attribution import options as attributed_options
+        from .native_attribution import request_actor
+
+        return super().async_create_entry(
+            title=title,
+            data=data,
+            options=attributed_options(options or {}, request_actor(), "create_board"),
+            **kwargs,
+        )
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
             step_id="user", menu_options=["playground", "board", "import_configuration"]
@@ -119,7 +131,30 @@ class VestaHomeConfigFlow(BoardSetupFlow, ConfigFlow, domain=DOMAIN):
                     self._async_abort_entries_match({CONF_ORIGIN: draft.origin})
                     data = {CONF_ORIGIN: draft.origin, CONF_API_KEY: draft.api_key}
                     if entry:
-                        return self.async_update_reload_and_abort(entry, data_updates=data)
+                        from .native_attribution import options, project, request_actor
+
+                        actor = request_actor()
+                        original_options = dict(entry.options)
+                        await project(self.hass, entry)
+                        if (
+                            self.hass.config_entries.async_get_entry(entry.entry_id) is not entry
+                            or dict(entry.data) != original
+                            or dict(entry.options) != original_options
+                        ):
+                            return self.async_abort(reason="configuration_changed")
+                        if not any(
+                            flow["flow_id"] == self.flow_id
+                            for flow in self.hass.config_entries.flow.async_progress_by_handler(
+                                DOMAIN, include_uninitialized=True
+                            )
+                        ):
+                            raise asyncio.CancelledError()
+                        self._async_abort_entries_match({CONF_ORIGIN: draft.origin})
+                        return self.async_update_reload_and_abort(
+                            entry,
+                            data_updates=data,
+                            options=options(entry.options, actor, "edit_board"),
+                        )
                     return self.async_create_entry(
                         title="Vestaboard Flagship",
                         data=data,

@@ -12,8 +12,9 @@ from .domain.board_settings import BoardSettingsError
 class CombinedBoardSave:
     """Explicit recovery only; there is no startup replay or implicit overwrite."""
 
-    def __init__(self, store, journal, execute, native):
+    def __init__(self, store, journal, execute, native, record_attribution=None):
         self.store, self.journal, self.execute, self.native = store, journal, execute, native
+        self.record_attribution = record_attribution
         self._pending = None
         self._loop = None
         self._deadline = None
@@ -145,6 +146,8 @@ class CombinedBoardSave:
         if state != intent.after or tuple(self.native.capture()) != intent.native_after:
             raise BoardSettingsError("board_save_recovery_required")
         admission()
+        if self.record_attribution is not None:
+            await self.record_attribution(intent)
         # Native HA owners debounce persistence. Retain the complete receipt so
         # restart can detect/recover a lost native write. An in-memory readback
         # is not a native filesystem durability fence.

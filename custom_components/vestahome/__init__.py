@@ -63,6 +63,9 @@ async def async_setup_entry(hass, entry):
     from .coordinator import BoardCoordinator
     from .domain.configuration import ConnectionDraft, InvalidCredential, InvalidOrigin
     from .entity import PLATFORMS
+    from .native_attribution import project
+
+    await project(hass, entry)
 
     if entry.data.get(CONF_PLAYGROUND) is True:
         from homeassistant.const import EVENT_HOMEASSISTANT_STOP
@@ -136,6 +139,18 @@ async def async_remove_entry(hass, entry):
     from functools import partial
 
     from .library_host import DATA_KEY, async_setup_library
+    from .native_attribution import project, receipt, request_actor
 
+    actor = request_actor()
     owner = hass.data.get(DATA_KEY) or await async_setup_library(hass)
-    await owner.service._call(partial(owner.service._schedules.remove_target, entry.entry_id))
+    stamp = receipt(actor, "delete_board")
+    try:
+        if stamp is not None:
+            stamp = await owner.service._call(
+                partial(owner.native_removals.prepare, entry.entry_id, stamp)
+            )
+            await project(hass, entry, stamp)
+    finally:
+        # HA already removed its entry before invoking this hook. Attribution
+        # failure must never leave future publishes for a removed target.
+        await owner.service._call(partial(owner.service._schedules.remove_target, entry.entry_id))

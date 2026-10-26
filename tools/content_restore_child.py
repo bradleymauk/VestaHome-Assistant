@@ -22,7 +22,8 @@ def main():
         or source.parent != destination.parent
         or not source.parent.name.startswith("vestahome-content-backup-")
         or not destination.name.startswith("crash-")
-        or phase not in (*backup.DATABASES, "complete", "activated")
+        or phase
+        not in (*backup.ALL_DATABASES, backup.PROFILES, backup.REMOVALS, "complete", "activated")
     ):
         raise ValueError("Invalid isolated restore probe.")
     sys.addaudithook(deny_network)

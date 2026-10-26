@@ -105,6 +105,20 @@ async def async_setup_library(hass):
     owner.service.attribution_store = AttributionStore(
         hass.config.path(DOMAIN, "action-attribution.sqlite3")
     )
+    from .native_removals import FILENAME, NativeRemovals
+
+    owner.native_removals = NativeRemovals(hass.config.path(DOMAIN, FILENAME))
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, owner.async_stop)
     await owner.async_start()
+    if owner.error is None:
+        try:
+            await owner.service._call(
+                lambda: owner.native_removals.recover(
+                    owner.service.attribution_store, owner.service._schedules
+                )
+            )
+        except Exception:
+            # Original receipts remain for retry; never print private metadata.
+            owner.profile_error = "profile_unavailable"
+            _LOGGER.error("Native removal metadata recovery is incomplete.")
     return owner

@@ -64,7 +64,9 @@ def _start_repository(repository):
     return repository.validate_startup()
 
 
-def _backup_content(repository, history, templates, schedules, destination, timeout):
+def _backup_content(
+    repository, history, templates, schedules, destination, timeout, attribution=None, profiles=None
+):
     from .content_backup import BackupError, backup
     from .schedule_store import ScheduleStore
     from .template_store import TemplateStore
@@ -78,6 +80,10 @@ def _backup_content(repository, history, templates, schedules, destination, time
         or history._store._path != directory / "history.sqlite3"
         or templates.path != directory / "templates.sqlite3"
         or schedules.path != directory / "schedules.sqlite3"
+        or (
+            attribution is not None and attribution.path != directory / "action-attribution.sqlite3"
+        )
+        or (profiles is not None and profiles.path != directory / "user-profiles.json")
     ):
         raise BackupError("invalid_content_backup_owners")
     return backup(directory, destination, timeout=timeout)
@@ -480,10 +486,16 @@ class LibraryService:
         )
 
     async def async_backup_content(self, destination, *, timeout=30):
-        """Coherent four-store backup on the retained worker, never live restore."""
+        """Coherent content and attribution backup, never live restore."""
         return await self._call(
             partial(
-                _backup_content, self._repository, self._history, self._templates, self._schedules
+                _backup_content,
+                self._repository,
+                self._history,
+                self._templates,
+                self._schedules,
+                attribution=self.attribution_store,
+                profiles=getattr(self, "legacy_profiles", None),
             ),
             destination,
             timeout,

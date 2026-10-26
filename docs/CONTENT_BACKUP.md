@@ -1,6 +1,6 @@
 # Coherent content backup and offline restore (HA-003)
 
-`content_backup.py` owns the four-store bundle, staged restore and offline
+`content_backup.py` owns content/attribution bundles, staged restore and offline
 activation. This supersedes the two-store History backup as the operational
 content boundary. TODO.md owns status and installation/release evidence.
 
@@ -14,6 +14,13 @@ backup/restore does not migrate an older catalog.
 
 Participants are library.sqlite3 (legacy schema four or current catalog schema six),
 history.sqlite3 (versions one/two/three), templates.sqlite3 and schedules.sqlite3.
+Version-two bundles also include optional action-attribution.sqlite3 and its
+registration, user-profiles.json (current names and legacy references), and
+native-removals.json (retained native deletion receipts). Actor IDs are preserved;
+restoration neither creates HA users nor assigns their actions to the operator.
+Version-one four-store bundles remain valid. Backing up absent attribution files
+does not initialize them. These private bundles contain names; protect them like
+the rest of the installation data. They contain no native config-entry keys.
 History and scheduling registration files travel with their databases; Library
 and Templates have no separate marker. Optional never-initialized stores remain
 absent and are explicitly recorded as uninitialized. A missing registered file,
@@ -167,3 +174,27 @@ This is a **working-tree rehearsal, not an installable package or installed HA
 acceptance**. The committed-source preview builder remains unchanged: reviewed
 source must be committed before producing a current identified installation ZIP.
 Do not label the dirty working tree with HEAD's commit ID or bypass that guard.
+
+## Attribution retention (BACK-078)
+
+There is no automatic aging or budget eviction. Stop HA and close clients before
+using the package-owned `content_admin` commands. `review-attribution --directory
+<data> --host-stopped --clients-closed` returns only counts and an exact plan
+token. Create and verify a fresh matching `backup` bundle, then apply with
+`retain-attribution --directory <data> --bundle <verified-bundle> --plan-token
+<reviewed-token> --host-stopped --clients-closed --confirm`.
+
+The plan protects current Library/History/schedule store identities, all native
+board receipts and every schedule creator reference. It can remove only actor
+rows for retired scopes. Names, legacy profile references, native removal
+receipts and current content remain unchanged. The matching complete sealed
+bundle is the archive; ordinary new-directory restore can recover its metadata.
+Stale plans, changed content/names/receipts, incomplete or mismatched backups,
+pending restore and failed SQL commits refuse pruning. No browser accepts file
+paths or starts retention. A store full of protected rows still refuses new
+attribution; choosing a broader aging policy is separate owner work.
+
+Portable bundles do not recreate HA config entries, credentials, users, Areas or
+device-registry state. The separate full-editor settings and recovery journal
+still belong in a whole-HA backup. Native deletion receipts are metadata/cleanup
+instructions only; replay cannot send a board or enable an API.

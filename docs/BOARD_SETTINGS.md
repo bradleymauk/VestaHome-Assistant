@@ -269,3 +269,37 @@ faults, cancellation, partial writes, reviewed recovery, native actions and sile
 reattachment. The synthetic transport cannot verify a physical connection or
 claim physical setup success. Actual Linux HA/auth and installed browser cases
 remain separate acceptance, not substituted by this review.
+
+## Native action attribution (BACK-078)
+
+Native creation/reconfiguration stores an original actor/action/operation receipt
+in server-owned entry options, from the authenticated administrator HTTP context.
+Submitted flow context or form data cannot nominate a user. Legacy and contextless
+operations remain unknown. Setup/reload idempotently projects a saved receipt;
+reconfigure projects the preceding receipt before replacing it and repeats
+entry/flow/endpoint admission after that await. No new board I/O is introduced.
+
+Full-editor/legacy-settings saves capture the admitted WebSocket user in their
+retained task. The version-two board-save journal includes that actor and a random
+operation ID before native effects; old journals remain version one and unknown.
+Changed native/appearance/preferred settings project together into private SQLite
+before the journal completes. Projection failure leaves explicit recovery with
+the original actor. Recovery by another administrator never transfers authorship.
+Native HA writes remain debounced; readback is not a native durability fence.
+
+Removal captures its requesting admin, retains native-removals.json before actor
+projection and always attempts all-state schedule cleanup, even if metadata fails.
+Startup retries retained removal metadata and cleanup without recreating an entry
+or publishing. Receipts are bounded at 1024 and never silently evicted. A crash
+before this hook's first durable receipt, or failure of that first write, can
+leave a native deletion unattributed: HA already removed its entry before the
+hook and does not roll that deletion back on callback error. This boundary is
+explicit; it is not a filesystem transaction across HA and our stores.
+
+Version-two content bundles retain actor data, names and native removal receipts;
+whole-HA backup remains necessary for registry state and this editor's journal.
+See [CONTENT_BACKUP.md](CONTENT_BACKUP.md) and the parent spec/user-attribution.md.
+HA 2026.10.1 request/lifecycle APIs were checked 2026-10-26:
+
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/helpers/http.py
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/config_entries.py

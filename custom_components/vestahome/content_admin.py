@@ -9,6 +9,7 @@ import json
 import sys
 
 from . import content_backup
+from .attribution_retention import apply_retention, plan_retention
 from .domain.library import LibraryError
 from .library_catalog_upgrade import inspect_catalog, maintain_catalog
 from .library_database import LibraryStorageError
@@ -62,6 +63,15 @@ def _parser():
             command.add_argument("--host-stopped", action="store_true")
             command.add_argument("--clients-closed", action="store_true")
             command.add_argument("--confirm", action="store_true")
+    for name in ("review-attribution", "retain-attribution"):
+        command = commands.add_parser(name, allow_abbrev=False)
+        command.add_argument("--directory", required=True)
+        command.add_argument("--host-stopped", action="store_true")
+        command.add_argument("--clients-closed", action="store_true")
+        if name == "retain-attribution":
+            command.add_argument("--bundle", required=True)
+            command.add_argument("--plan-token", required=True)
+            command.add_argument("--confirm", action="store_true")
     return parser
 
 
@@ -93,6 +103,19 @@ def _dispatch(args):
         return inspect_catalog(args.database, timeout=args.timeout)
     if args.action in ("upgrade-catalog", "rollback-catalog"):
         return _catalog_change(args)
+    if args.action in ("review-attribution", "retain-attribution"):
+        plan = plan_retention(args.directory)
+        if args.action == "review-attribution":
+            return {
+                "result": "attribution_review",
+                "plan_token": plan.token,
+                "removable": plan.removable,
+                "retained": plan.retained,
+            }
+        if args.plan_token != plan.token:
+            raise content_backup.BackupError("attribution_retention_changed")
+        removed = apply_retention(args.directory, args.bundle, plan, confirm=args.confirm)
+        return {"result": "attribution_retained", "removed": removed}
     if args.action == "validate":
         content_backup.validate_backup(args.bundle, timeout=args.timeout)
         return {"result": "bundle_verified"}

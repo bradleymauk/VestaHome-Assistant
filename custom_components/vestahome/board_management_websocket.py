@@ -44,16 +44,17 @@ async def websocket_board_management(hass, connection, msg):
             raise BoardSettingsError("settings_closed")
 
     try:
+        from .attribution_store import NATIVE_ACTOR
+
         admission()
         request = None if action == "read" else parse_request(msg["settings"])
-        result = await owner.run_management(
-            lambda: management.dispatch(action, request, admission), admission
-        )
-        if action == "save":
-            from .action_attribution import record_board_edit
-            from .library_host import DATA_KEY as LIBRARY_KEY
-
-            await record_board_edit(hass.data.get(LIBRARY_KEY), user, request, result)
+        token = NATIVE_ACTOR.set(getattr(user, "id", None))
+        try:
+            result = await owner.run_management(
+                lambda: management.dispatch(action, request, admission), admission
+            )
+        finally:
+            NATIVE_ACTOR.reset(token)
         admission()
         connection.send_result(msg["id"], result)
     except asyncio.CancelledError:

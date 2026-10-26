@@ -14,6 +14,7 @@ SCHEMA = "CREATE TABLE actions(scope TEXT NOT NULL,action TEXT NOT NULL,subject 
 LIMIT = 10000
 _CURRENT = ContextVar("vestahome_attribution", default=None)
 PUBLICATION_ACTOR = ContextVar("vestahome_publication_actor", default=None)
+NATIVE_ACTOR = ContextVar("vestahome_native_actor", default=None)
 
 
 def _fail():
@@ -210,6 +211,79 @@ class AttributionStore:
             return None
         self.initialize()
         return self._resolve(scope, action, subject, readonly=True)
+
+    def record(self, scope, records):
+        """Idempotently project a retained native receipt in one metadata commit."""
+        _off_loop()
+        records = tuple(records)
+        if len(records) > 1024:
+            _fail()
+        for action, subject, actor in records:
+            with attributed(self, actor, action, subject):
+                if actor is None:
+                    _fail()
+        self.initialize()
+        try:
+            with closing(
+                sqlite3.connect(":memory:", uri=True, autocommit=True, timeout=LOCK_TIMEOUT_SECONDS)
+            ) as connection:
+                # Metadata-only projection has one disk participant; no content
+                # owner is being committed through this connection.
+                connection.execute(
+                    "ATTACH DATABASE ? AS actor_metadata", (self.path.as_uri() + "?mode=rw",)
+                )
+                if connection.execute("PRAGMA actor_metadata.journal_mode").fetchone() != (
+                    "delete",
+                ):
+                    _fail()
+                connection.execute("PRAGMA actor_metadata.synchronous=EXTRA")
+                self._validate(connection)
+                connection.execute("BEGIN IMMEDIATE")
+                for action, subject, actor in records:
+                    self.write(connection, scope, action, subject, actor)
+                connection.execute("COMMIT")
+        except OSError, sqlite3.Error:
+            _fail()
+
+    def snapshot(self):
+        """Read bounded, validated private rows without initializing missing stores."""
+        _off_loop()
+        if not self.path.exists() and not self.marker.exists():
+            return None
+        self.initialize()
+        return self._snapshot(readonly=True)
+
+    def _snapshot(self, *, readonly):
+        try:
+            with closing(
+                sqlite3.connect(":memory:", uri=True, autocommit=True, timeout=LOCK_TIMEOUT_SECONDS)
+            ) as connection:
+                connection.execute(
+                    "ATTACH DATABASE ? AS actor_metadata",
+                    (self.path.as_uri() + ("?mode=ro" if readonly else "?mode=rw"),),
+                )
+                self._validate(connection)
+                rows = tuple(
+                    connection.execute(
+                        "SELECT scope,action,subject,actor FROM actor_metadata.actions ORDER BY scope,action,subject"
+                    )
+                )
+                for scope, action, subject, actor in rows:
+                    if type(scope) is not str or not 1 <= len(scope) <= 128:
+                        _fail()
+                    with attributed(self, actor, action, subject):
+                        if actor is None:
+                            _fail()
+                return rows
+        except sqlite3.Error as error:
+            if (
+                readonly
+                and getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_READONLY_ROLLBACK
+            ):
+                return self._snapshot(readonly=False)
+            _fail()
+        except OSError:
+            _fail()
 
     def _resolve(self, scope, action, subject, *, readonly):
         try:

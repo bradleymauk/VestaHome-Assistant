@@ -169,6 +169,7 @@ async def async_setup_board_settings(hass):
     from .board_native import NativeBoards
     from .board_save_journal import BoardSaveJournal
     from .board_save_transaction import CombinedBoardSave
+    from .native_attribution import record_save
 
     native = NativeBoards(hass)
     owner.management = BoardManagement(
@@ -178,6 +179,7 @@ async def async_setup_board_settings(hass):
             BoardSaveJournal(hass.config.path("vestahome-board-transactions")),
             hass.async_add_executor_job,
             native,
+            lambda intent: record_save(hass, intent),
         ),
         native,
     )

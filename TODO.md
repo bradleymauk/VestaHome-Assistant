@@ -1,5 +1,24 @@
 # VestaHome Assistant work status
 
+## BACK-078 native attribution, portable backup and retention (2026-10-26)
+
+Native create/reconfigure retains the authenticated HTTP administrator in entry
+options; setup/reload projects its original receipt. Combined editor/legacy saves
+retain their WebSocket actor in the version-two recovery journal. Metadata faults
+leave explicit recovery with original ownership. Native removal receipts persist
+before projection; schedule cleanup still runs on failure and startup retries
+metadata/cleanup only. A crash before the hook's first durable receipt remains
+an explicit native lifecycle boundary. Version-two coherent portable bundles now
+retain actor metadata/registration, names/legacy references and removal receipts;
+old four-store bundles remain valid. Offline exact-plan retention requires a
+matching verified backup and protects current scopes/native stamps/creators.
+No UX, native registry restore, provider activation or live HA/device use.
+The parent spec/user-attribution.md owns guarantees; parent TODO.md owns remaining
+Windows retention, broader aging decisions and installed HA lifecycle acceptance.
+Verification: 184 selected socket-blocked backend/recovery/backup/package tests
+and all 541 frontend checks pass, with no failures or skips; pinned lint/format/
+text checks pass. No installed HA lifecycle or device acceptance is claimed.
+
 ## BACK-078 durable attribution and recovery (2026-10-26)
 
 Library mutations, schedule definitions/creator references and acknowledged

@@ -1,6 +1,8 @@
 """Secret-free combined-save intent, independent of HA and filesystem owners."""
 
+import re
 from dataclasses import dataclass
+from uuid import UUID
 
 from .board_settings import MAX_BOARDS, BoardSettings, BoardSettingsError, identity
 
@@ -84,17 +86,45 @@ class BoardSaveIntent:
     native_before: tuple[NativeBoardSettings, ...]
     native_after: tuple[NativeBoardSettings, ...]
     completed: bool = False
+    actor_id: str | None = None
+    operation_id: str | None = None
 
     @classmethod
     def from_document(cls, value):
-        if type(value) is not dict or set(value) != {
-            "before",
-            "after",
-            "native_before",
-            "native_after",
-            "completed",
-        }:
+        if type(value) is not dict or set(value) not in (
+            {
+                "before",
+                "after",
+                "native_before",
+                "native_after",
+                "completed",
+            },
+            {
+                "before",
+                "after",
+                "native_before",
+                "native_after",
+                "completed",
+                "actor_id",
+                "operation_id",
+            },
+        ):
             raise BoardSettingsError("invalid_board_settings")
+        actor, operation = value.get("actor_id"), value.get("operation_id")
+        if (actor is None) != (operation is None):
+            raise BoardSettingsError("invalid_board_settings")
+        if actor is not None:
+            if type(actor) is not str or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", actor) is None:
+                raise BoardSettingsError("invalid_board_settings")
+            try:
+                if (
+                    type(operation) is not str
+                    or str(UUID(operation)) != operation
+                    or not UUID(operation).int
+                ):
+                    raise ValueError
+            except ValueError:
+                raise BoardSettingsError("invalid_board_settings") from None
         if type(value["completed"]) is not bool:
             raise BoardSettingsError("invalid_board_settings")
         before = BoardSettings.from_document(value["before"])
@@ -122,7 +152,7 @@ class BoardSaveIntent:
         )
         if expected != after:
             raise BoardSettingsError("invalid_board_settings")
-        return cls(before, after, old, new, value["completed"])
+        return cls(before, after, old, new, value["completed"], actor, operation)
 
     def document(self):
         return {
@@ -131,6 +161,11 @@ class BoardSaveIntent:
             "native_before": [row.document() for row in self.native_before],
             "native_after": [row.document() for row in self.native_after],
             "completed": self.completed,
+            **(
+                {"actor_id": self.actor_id, "operation_id": self.operation_id}
+                if self.actor_id is not None or self.operation_id is not None
+                else {}
+            ),
         }
 
     def accepts(self, state, current):
