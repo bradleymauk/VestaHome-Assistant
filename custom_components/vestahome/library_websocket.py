@@ -133,10 +133,11 @@ async def websocket_library(hass, connection, msg):
                     "catalog": owner.service.catalog_supported,
                 }
             else:
-                result = {"payload": await owner.service.async_request(msg.get("payload"))}
-                from .action_attribution import record_library
-
-                await record_library(owner, user, msg.get("payload"), result["payload"])
+                result = {
+                    "payload": await owner.service.async_request(
+                        msg.get("payload"), actor=getattr(user, "id", None)
+                    )
+                }
         except (LibraryError, LibraryStorageError) as error:
             failure = _code(error.code)
         except asyncio.CancelledError:

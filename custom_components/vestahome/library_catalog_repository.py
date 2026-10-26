@@ -9,7 +9,13 @@ from contextlib import closing
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from . import library_catalog_pages, library_catalog_receipts, library_playground, library_receipts
+from . import (
+    attribution_store,
+    library_catalog_pages,
+    library_catalog_receipts,
+    library_playground,
+    library_receipts,
+)
 from .domain.catalog_mutations import CatalogMutations
 from .domain.library import LibraryError, _identity
 from .domain.library_names import comparison_key, normalize_name
@@ -43,6 +49,8 @@ class CatalogRepository:
             raise LibraryError("invalid_operation")
         try:
             with closing(self.database._connect(readonly=not (write or recover))) as connection:
+                if write:
+                    attribution_store.prepare(connection)
                 connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 try:
                     metadata = self.database._metadata(
@@ -59,6 +67,8 @@ class CatalogRepository:
                             "UPDATE collection SET generation=generation+1 WHERE singleton=1"
                         )
                     if write:
+                        if records.changed:
+                            attribution_store.commit(connection, metadata.collection_id, result)
                         self._before_commit(connection)
                         if before_commit is not None:
                             before_commit()

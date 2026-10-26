@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from .attribution_store import PUBLICATION_ACTOR
 from .domain.history import HistoryError, HistoryRecord, HistorySummary
 from .domain.publication import PublishStatus
 
@@ -44,7 +45,7 @@ class PublishHistory:
             summary = HistorySummary(
                 str(self.new_id()), self.target_id, "Configured board", self.source, self._time()
             )
-        record = HistoryRecord(summary, message)
+        record = HistoryRecord(summary, message, PUBLICATION_ACTOR.get())
         self._latest = record.summary.identity
         self.status = "idle"
         return record
@@ -100,7 +101,7 @@ class PublishHistory:
         if not capture or previous is None or previous == message:
             return
         record = self.prepare(message)
-        record = replace(record, summary=replace(record.summary, source="observed"))
+        record = replace(record, summary=replace(record.summary, source="observed"), actor_id=None)
         self._status(record, "pending")
         try:
             state, _ = await self.service.async_history_metadata()

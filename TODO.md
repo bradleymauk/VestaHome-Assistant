@@ -1,5 +1,21 @@
 # VestaHome Assistant work status
 
+## BACK-078 durable attribution and recovery (2026-10-26)
+
+Library mutations, schedule definitions/creator references and acknowledged
+History now commit actor references through a registered private SQLite
+participant in the existing worker transaction. Virtual Current/History/actor
+metadata share one commit; operation nonces and record revisions retain original
+authorship after lost replies. Scheduler execution carries its saved creator,
+explicit Publish now carries the requester and observations stay unknown.
+Legacy receipts are not retroactively assigned. Missing/unsafe/corrupt/full actor
+stores fail closed; physical ACK is never undone or replayed for a storage error.
+No UX change, provider activation, HA/device access or deployment. The parent
+spec/user-attribution.md owns exact guarantees and remaining native-configuration,
+retention and content-only backup limitations. All 541 frontend and 210 selected
+socket-blocked backend/backup/package tests pass, including actual process exits
+before/after commit, rollback/retry, original ownership and scheduler restart.
+
 ## BACK-078 / BACK-079 / HA-003 profile and picker follow-up (2026-10-26)
 
 Application settings starts with My Name inline editing, then a divider. A

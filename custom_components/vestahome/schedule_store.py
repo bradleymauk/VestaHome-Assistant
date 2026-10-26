@@ -9,6 +9,7 @@ from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
 
+from . import attribution_store
 from .domain.history import identity
 from .domain.scheduling import (
     LIMIT,
@@ -255,12 +256,17 @@ class ScheduleStore:
         _off_loop()
         try:
             with closing(self._connect(readonly=not write and not recovery)) as connection:
+                if write:
+                    attribution_store.prepare(connection)
                 connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 value = self._read(connection)
+                original_generation = value["generation"]
                 result = operation(value)
                 if write:
                     self._validate(value)
                     self._save(connection, value)
+                    if value["generation"] != original_generation:
+                        attribution_store.commit(connection, value["store_id"])
                     self._before_commit(connection)
                 connection.execute("COMMIT")
                 if write:

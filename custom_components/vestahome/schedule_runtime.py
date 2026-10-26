@@ -5,6 +5,7 @@ import json
 from datetime import UTC, datetime
 from functools import partial
 
+from .attribution_store import PUBLICATION_ACTOR
 from .domain.message import LogicalMessage
 from .domain.scheduling import ScheduleError, instant, is_quiet
 from .errors import DeliveryUncertain, LocalApiError, OperationBusy
@@ -150,11 +151,27 @@ class ScheduleRuntime:
             if target is None or target.closed:
                 raise ScheduleError("target_unavailable")
             admission()
-            await target.async_publish(
-                LogicalMessage.from_json(json.dumps(captured["message"])),
-                admission=admission,
-                **captured["options"],
+            audit = getattr(self.service, "attribution_store", None)
+            actor = (
+                await self.call(
+                    audit.resolve, self.store.store_id, "schedule_creator", captured["id"]
+                )
+                if audit is not None
+                else None
             )
+            if actor is None and getattr(self.service, "legacy_profiles", None) is not None:
+                actor = await self.call(self.service.legacy_profiles.schedule_actor, captured["id"])
+            actor_context = PUBLICATION_ACTOR.set(
+                PUBLICATION_ACTOR.get() if manual and PUBLICATION_ACTOR.get() is not None else actor
+            )
+            try:
+                await target.async_publish(
+                    LogicalMessage.from_json(json.dumps(captured["message"])),
+                    admission=admission,
+                    **captured["options"],
+                )
+            finally:
+                PUBLICATION_ACTOR.reset(actor_context)
             outcome = "published"
         except ScheduleError as error:
             outcome = (

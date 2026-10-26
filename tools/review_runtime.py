@@ -61,6 +61,12 @@ class ReviewRuntime:
         self.service = LibraryService(
             repository, self.execute, history=history, templates=templates, schedules=schedules
         )
+        from custom_components.vestahome.attribution_store import AttributionStore
+
+        self.service.attribution_store = AttributionStore(
+            repository.database._path.parent / "action-attribution.sqlite3"
+        )
+        self.service.legacy_profiles = self.profiles
         self.target = self
         self.virtual, self.closed, self.sends = True, False, 0
         self.visual_transition = None
@@ -165,7 +171,11 @@ class ReviewRuntime:
         if kind == "vestahome/library":
             if command.get("action") in ("status", "retry"):
                 return {"state": self.service.state, "error": None, "catalog": True}
-            return {"payload": await self.service.async_request(command["payload"])}
+            return {
+                "payload": await self.service.async_request(
+                    command["payload"], actor="synthetic-user"
+                )
+            }
         if kind == "vestahome/templates":
             return {"payload": await self.service.async_templates_request(command["payload"])}
         if kind == "vestahome/history":
@@ -175,7 +185,9 @@ class ReviewRuntime:
             if request["op"] == "publish_now":
                 result = await self.scheduler.manual(command["payload"])
             else:
-                result = await self.service.async_schedule_request(command["payload"], "UTC")
+                result = await self.service.async_schedule_request(
+                    command["payload"], "UTC", actor="synthetic-user"
+                )
                 if request["op"] == "quiet":
                     self.scheduler.invalidate()
             return {"payload": result}

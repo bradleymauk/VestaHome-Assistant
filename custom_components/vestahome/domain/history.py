@@ -1,6 +1,6 @@
 """Local confirmed-publication History, independent of HA, SQL and native codes."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -78,7 +78,14 @@ class HistoryRecord:
 
     summary: HistorySummary
     message: LogicalMessage
+    actor_id: str | None = field(default=None, compare=False)
 
     def __post_init__(self):
+        if self.actor_id is not None and (
+            type(self.actor_id) is not str
+            or not 1 <= len(self.actor_id) <= 128
+            or not all(c.isascii() and (c.isalnum() or c in "_-") for c in self.actor_id)
+        ):
+            raise HistoryError("invalid_history_record")
         if type(self.summary) is not HistorySummary or type(self.message) is not LogicalMessage:
             raise HistoryError("invalid_history_record")

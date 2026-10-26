@@ -129,3 +129,16 @@ class UserProfiles:
         """Resolve a historical reference against the current name."""
         value = self._read()
         return value["names"].get(value["actions"].get(action + ":" + subject), "")
+
+    def schedule_actor(self, identity):
+        """Preserve an unambiguous previously recorded schedule creator on upgrade."""
+        actors = {
+            actor
+            for key, actor in self._read()["actions"].items()
+            if key.startswith("schedule_create:" + identity + ":")
+        }
+        return next(iter(actors)) if len(actors) == 1 else None
+
+    def resolve_actor(self, actor):
+        """Resolve committed SQL actor references after a display-name change."""
+        return self._read()["names"].get(actor, "")

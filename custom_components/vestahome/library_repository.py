@@ -9,7 +9,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from . import library_pages, library_playground, library_receipts
+from . import attribution_store, library_pages, library_playground, library_receipts
 from .domain.library import _identity
 from .domain.library_mutations import LibraryMutations
 from .domain.library_names import comparison_key, normalize_name
@@ -28,6 +28,8 @@ class SqliteLibrary:
         _off_loop()
         try:
             with closing(self.database._connect(readonly=not (write or recover))) as connection:
+                if write:
+                    attribution_store.prepare(connection)
                 connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 try:
                     metadata = self.database._metadata(connection, integrity=False)
@@ -42,6 +44,8 @@ class SqliteLibrary:
                             "UPDATE collection SET generation=generation+1 WHERE singleton=1"
                         )
                     if write:
+                        if records.changed:
+                            attribution_store.commit(connection, metadata.collection_id, result)
                         self._before_commit(connection)
                         connection.execute("COMMIT")
                         self._after_commit()

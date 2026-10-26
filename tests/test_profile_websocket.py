@@ -7,11 +7,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from custom_components.vestahome.action_attribution import (
-    record_action,
-    record_library,
-    record_schedule,
-)
+from custom_components.vestahome.action_attribution import record_action
 from custom_components.vestahome.user_profiles import UserProfiles
 from tests.test_animation_player import SocketFreeTestLoop
 
@@ -108,31 +104,14 @@ class ProfileWebsocketTests(unittest.TestCase):
             self.errors, [(1, "profile_unavailable", "Your name could not be loaded or saved.")]
         )
 
-    def test_confirmed_actions_record_references_but_prepare_does_not(self):
+    def test_legacy_schedule_actor_resolves_renamed_profile(self):
         self.profiles.request("trusted-user", "save", "Alex")
-        import json
-
-        async def run():
-            reply = json.dumps(
-                {"status": "committed", "references": [{"id": "board", "revision": "2"}]}
-            )
-            await record_library(
-                self.owner, self.user, json.dumps({"op": "prepare", "command": "create"}), reply
-            )
-            self.assertEqual(self.profiles.resolve("create", "board:2"), "")
-            await record_library(
-                self.owner, self.user, json.dumps({"op": "execute", "command": "create"}), reply
-            )
-            await record_schedule(
-                self.owner, self.user, {"op": "create", "id": "schedule"}, '{"generation":"1"}'
-            )
-
-        self.loop.run_until_complete(run())
+        self.profiles.record("trusted-user", "schedule_create", "schedule:1")
         self.profiles.request("trusted-user", "save", "Sam")
-        self.assertEqual(self.profiles.resolve("create", "board:2"), "Sam")
-        self.assertEqual(self.profiles.resolve("schedule_create", "schedule:1"), "Sam")
+        self.assertEqual(self.profiles.schedule_actor("schedule"), "trusted-user")
+        self.assertEqual(self.profiles.resolve_actor("trusted-user"), "Sam")
 
-    def test_metadata_failure_does_not_reclassify_a_confirmed_publish_as_uncertain(self):
+    def test_native_annotation_failure_keeps_confirmed_configuration_outcome(self):
         async def failed(*_args):
             raise OSError("private synthetic path")
 
@@ -140,6 +119,8 @@ class ProfileWebsocketTests(unittest.TestCase):
         with self.assertLogs(
             "custom_components.vestahome.action_attribution", level="ERROR"
         ) as captured:
-            self.loop.run_until_complete(record_action(self.owner, self.user, "publish", "target"))
+            self.loop.run_until_complete(
+                record_action(self.owner, self.user, "edit_board", "target")
+            )
         self.assertEqual(self.owner.profile_error, "profile_unavailable")
         self.assertNotIn("private", " ".join(captured.output))

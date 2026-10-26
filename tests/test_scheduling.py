@@ -294,6 +294,41 @@ class ScheduleStoreTests(unittest.TestCase):
 class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
 
+    async def test_restart_publication_carries_saved_creator_and_resets_context(self):
+        from custom_components.vestahome.attribution_requests import request as attributed_request
+        from custom_components.vestahome.attribution_store import (
+            PUBLICATION_ACTOR,
+            AttributionStore,
+        )
+
+        audit = AttributionStore(self.store.path.parent / "attribution.sqlite3")
+        self.service.attribution_store = audit
+        state = await self.worker(self.store.snapshot)
+        payload = request(state, id=str(uuid4()), definition=definition())
+        await self.worker(
+            lambda: attributed_request(
+                lambda: self.store.mutate(payload, NOW, "UTC"),
+                audit,
+                "schedule-creator",
+                json.dumps(payload),
+                schedule=True,
+            )
+        )
+        self.service.attribution_store = AttributionStore(audit.path)
+        captured = []
+
+        async def publish(_message, *, admission=None, **_options):
+            if admission:
+                admission()
+            captured.append(PUBLICATION_ACTOR.get())
+
+        self.target.async_publish = publish
+        self.runtime.startup = False
+        self.now = NOW + timedelta(minutes=1)
+        await self.runtime.tick()
+        self.assertEqual(captured, ["schedule-creator"])
+        self.assertIsNone(PUBLICATION_ACTOR.get())
+
     async def asyncSetUp(self):
         directory = TemporaryDirectory(prefix="vestahome-schedule-runtime-")
         self.addCleanup(directory.cleanup)

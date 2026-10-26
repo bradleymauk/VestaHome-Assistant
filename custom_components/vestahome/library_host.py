@@ -99,6 +99,12 @@ async def async_setup_library(hass):
     from .user_profiles import UserProfiles
 
     owner.profiles = UserProfiles(hass.config.path(DOMAIN, "user-profiles.json"))
+    owner.service.legacy_profiles = owner.profiles
+    from .attribution_store import AttributionStore
+
+    owner.service.attribution_store = AttributionStore(
+        hass.config.path(DOMAIN, "action-attribution.sqlite3")
+    )
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, owner.async_stop)
     await owner.async_start()
     return owner

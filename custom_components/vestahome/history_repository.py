@@ -295,8 +295,12 @@ class HistoryRepository:
             raise HistoryError("history_not_admitted")
         try:
             with closing(self._connect(readonly=not write)) as connection:
+                from . import attribution_store
+
                 if prepare is not None:
                     prepare(connection)
+                if write:
+                    attribution_store.prepare(connection)
                 connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 state = self._state(connection)
                 if state.store_id != self._store_id:
@@ -304,6 +308,8 @@ class HistoryRepository:
                 self._summaries(connection, state)
                 result = operation(connection, state)
                 if write:
+                    if self._state(connection).revision != state.revision:
+                        attribution_store.commit(connection, state.store_id)
                     self._before_commit(connection)
                 connection.execute("COMMIT")
                 if write:

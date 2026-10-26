@@ -292,12 +292,13 @@ async def websocket_send(hass, connection, msg):
                 policy_guard()
 
         options["admission"] = admission
-        await coordinator.async_publish(message, **options)
-        from uuid import uuid4
+        from .attribution_store import PUBLICATION_ACTOR
 
-        from .action_attribution import record_action
-
-        await record_action(owner, admitted_user, "publish", entry_id + ":" + str(uuid4()))
+        actor_context = PUBLICATION_ACTOR.set(getattr(admitted_user, "id", None))
+        try:
+            await coordinator.async_publish(message, **options)
+        finally:
+            PUBLICATION_ACTOR.reset(actor_context)
     except LibraryError as error:
         connection.send_error(
             msg["id"],

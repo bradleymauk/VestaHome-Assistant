@@ -34,6 +34,8 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
         root = Path(__file__).parents[1] / "custom_components/vestahome"
         lease = production_body(root / "library_websocket.py", "_RequestLease", {})
         namespace = dict(
+            __name__="custom_components.vestahome.schedule_websocket",
+            __package__="custom_components.vestahome",
             asyncio=asyncio,
             ScheduleError=ScheduleError,
             LibraryError=LibraryError,

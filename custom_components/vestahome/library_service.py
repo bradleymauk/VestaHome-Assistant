@@ -149,6 +149,7 @@ class LibraryService:
         self._history = history
         self._templates = templates
         self._schedules = schedules
+        self.attribution_store = None
         self._loop = None
         self._worker = None
         self._state = "new"
@@ -283,14 +284,19 @@ class LibraryService:
         if self._state != "ready":
             raise LibraryStorageError("library_not_ready")
 
-    async def async_request(self, payload):
+    async def async_request(self, payload, *, actor=None):
         """Parse/hash/dispatch/serialize a bounded UI request on the same worker."""
         from .library_receipts import REQUEST_BYTES
 
         self._admit()
         if type(payload) is not str or not 1 <= len(payload) <= REQUEST_BYTES:
             raise LibraryError("invalid_library_request")
-        return await self._wait(self._launch(partial(_dispatch, self._repository, payload)))
+        from .attribution_requests import request
+
+        call = partial(_dispatch, self._repository, payload)
+        return await self._wait(
+            self._launch(partial(request, call, self.attribution_store, actor, payload))
+        )
 
     async def async_prepare(self, command, *args, **kwargs):
         """Reserve a request-bound token; no implicit new-action retries."""
@@ -406,15 +412,36 @@ class LibraryService:
 
     async def async_record_history(self, record, status, revision):
         """Internal acknowledged-capture admission; never sends or retries a board."""
-        return await self._call(self._history_owner().append, record, status, revision)
+        record, status, revision = _freeze(record), _freeze(status), _freeze(revision)
+        from .attribution_requests import history
 
-    async def async_schedule_request(self, payload, timezone):
+        return await self._call(
+            partial(
+                history,
+                partial(self._history_owner().append, record, status, revision),
+                self.attribution_store,
+                record,
+            )
+        )
+
+    async def async_schedule_request(self, payload, timezone, *, actor=None):
         """Strict scheduling codecs and SQL stay on the existing retained worker."""
         from .schedule_wire import dispatch
 
         if self._schedules is None or type(payload) is not str or len(payload) > 16384:
             raise LibraryError("schedules_unavailable")
-        return await self._call(partial(dispatch, self._schedules, payload, timezone))
+        from .attribution_requests import request
+
+        return await self._call(
+            partial(
+                request,
+                partial(dispatch, self._schedules, payload, timezone),
+                self.attribution_store,
+                actor,
+                payload,
+                schedule=True,
+            )
+        )
 
     async def async_observe_history(self, record, revision):
         """Only the successful-read owner calls this; not a browser append command."""
@@ -422,12 +449,28 @@ class LibraryService:
 
     async def async_publish_with_history(self, record, current_revision, history_revision):
         """Retain one atomic virtual Current/History commit through cancellation."""
+        record, current_revision, history_revision = (
+            _freeze(record),
+            _freeze(current_revision),
+            _freeze(history_revision),
+        )
         history = self._history_owner()
+        from .attribution_requests import history as attributed_history
+
         return await self._call(
-            partial(_publish_with_history, self._repository, history),
-            record,
-            current_revision,
-            history_revision,
+            partial(
+                attributed_history,
+                partial(
+                    _publish_with_history,
+                    self._repository,
+                    history,
+                    record,
+                    current_revision,
+                    history_revision,
+                ),
+                self.attribution_store,
+                record,
+            ),
         )
 
     async def async_backup_history(self, destination, *, timeout=30):

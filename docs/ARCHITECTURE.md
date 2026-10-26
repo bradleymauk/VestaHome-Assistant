@@ -1,17 +1,21 @@
 # Python foundation and boundaries
 
-BACK-078 adds server-owned display profiles per authenticated administrator,
-separate from permission/identity decisions. `user_profiles.py` validates and
-atomically replaces a private version-one sidecar through the retained Library
-worker. The own-profile WebSocket never accepts an actor identity from browser
-input and suppresses late private replies after disconnect/session replacement.
-The first Application setting edits My Name; startup prompts when unset.
-Historical action references resolve the latest name; unknown legacy authors
-remain unknown. Initial confirmed Library/schedule/publish and full-editor board
-hooks do not modify logical messages or portable contracts. The parent
-`spec/user-attribution.md` owns current coverage, separate metadata/content commit
-limitations and remaining scheduler/native-flow context and retention work.
-No additional attribution badges or synchronization authority are introduced.
+BACK-078 keeps server-owned display profiles per administrator separate from
+permission/identity decisions. `user_profiles.py` atomically stores editable names;
+the own-profile WebSocket accepts no browser-supplied actor identity and suppresses
+late replies after disconnect/session replacement. Historical references resolve
+the current name; legacy authors remain unknown. `attribution_store.py` now adds
+a registered private SQLite participant to the retained Library/schedule/History
+worker. Disk databases in one directory, DELETE journals and EXTRA synchronization
+are required. Actor references share content/receipt commits; virtual Current,
+History and actor metadata commit together. Exact original/revision references
+preserve authorship on replay, and schedules retain their creator across restart.
+An explicit Publish now uses the requesting user; observation contexts stay unknown.
+The original private Library/History/schedule schemas and wire fields are unchanged.
+The parent `spec/user-attribution.md` owns version/budget/recovery behavior and
+remaining native-configuration, retention and portable-backup limitations. Physical
+ACK and local persistence remain separate; attribution never authorizes a resend.
+No new UX, synchronization authority or installed/device acceptance is introduced.
 
 The owner approved BACK-054 explicit acknowledgment of unconfirmed Library edits
 on 2026-10-26. The parent spec/home-assistant-library-mutations.md owns the policy:
