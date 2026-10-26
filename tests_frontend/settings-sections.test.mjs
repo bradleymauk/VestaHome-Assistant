@@ -1,12 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {CategorySettingsPanel} from '../custom_components/vestahome/frontend/category-settings-panel.js';
+import {CategorySettingsPanel,reconcileCategoryRows} from '../custom_components/vestahome/frontend/category-settings-panel.js';
 import {SettingsInformation,diagnosticRows,detailRows,aboutHeaderBits} from '../custom_components/vestahome/frontend/settings-information.js';
 import {UI_LABELS} from '../custom_components/vestahome/frontend/board-labels.js';
 import {SHARED_LINKS,PACKAGE_INFO} from '../custom_components/vestahome/frontend/settings-resources.js';
 
 const deferred=()=>{let resolve;const promise=new Promise(done=>resolve=done);return {promise,resolve};};
+
+test('Confirmed category order moves retained nodes smoothly and respects reduced motion',()=>{
+  for(const reduced of [false,true]){
+    const animations=[],root={activeElement:null};let focusCalls=0,moves=0;
+    const host={children:[],getRootNode:()=>root,contains:node=>host.children.includes(node),ownerDocument:{defaultView:{matchMedia:()=>({matches:reduced})}},insertBefore(row,before){moves++;this.children=this.children.filter(item=>item!==row);this.children.splice(before?this.children.indexOf(before):this.children.length,0,row);root.activeElement=null;}};
+    const make=()=>({isConnected:true,animate:frames=>animations.push(frames)});
+    const a=make(),b=make();for(const row of [a,b]){row.getBoundingClientRect=()=>({top:host.children.indexOf(row)*40});row.focus=()=>{focusCalls++;root.activeElement=row;};}
+    host.children=[a,b];root.activeElement=b;
+    reconcileCategoryRows(host,[b,a]);assert.deepEqual(host.children,[b,a]);assert.equal(moves,1);assert.equal(root.activeElement,b);assert.equal(focusCalls,1);assert.equal(animations.length,reduced?0:2);
+    reconcileCategoryRows(host,[b,a]);assert.equal(moves,1);
+  }
+});
+
+test('Category save rejection preserves the draft and marks its name invalid',async()=>{
+  const {value}=fixture(),input={value:'Birthday',setAttribute(name,text){this[name]=text;},focus(){this.focused=true;}};
+  value.editing='a';value.host.querySelectorAll=selector=>selector==='[data-category-id]'?[{dataset:{categoryId:'a'},querySelector:()=>input}]:[];
+  value.client.mutate=async()=>{throw {code:'duplicate_category'};};
+  await value.rename({id:'a',revision:'2'},input.value);
+  assert.equal(value.editing,'a');assert.equal(input.value,'Birthday');assert.equal(input['aria-invalid'],'true');assert.equal(input.focused,true);assert.equal(value.q('[data-category-error]').textContent,UI_LABELS.LibraryCategoryNameExists);
+});
 
 test('About thumbnail uses WPF three-by-fifteen centered logical ABOUT without content or device reads',()=>{
   const bits=aboutHeaderBits({A:'A',B:'B',O:'O',U:'U',T:'T'});
@@ -14,7 +34,7 @@ test('About thumbnail uses WPF three-by-fifteen centered logical ABOUT without c
   assert.equal(bits.filter(bit=>bit==='Blank').length,40);assert.ok(aboutHeaderBits({}).every(bit=>bit==='Blank'));
 });
 function fixture(){
-  const nodes=new Map();const node=()=>({textContent:'',value:'',children:[],setAttribute(name,value){this[name]=value;},replaceChildren(...children){this.children=children;},append(...children){this.children.push(...children);},querySelectorAll(){return [];}});
+  const nodes=new Map();const node=()=>({textContent:'',value:'',children:[],setAttribute(name,value){this[name]=value;},replaceChildren(...children){this.children=children;},append(...children){this.children.push(...children);},insertBefore(child,before){this.children=this.children.filter(item=>item!==child);const index=before?this.children.indexOf(before):this.children.length;this.children.splice(index,0,child);child.remove=()=>{this.children=this.children.filter(item=>item!==child);};},querySelectorAll(){return [];}});
   const value=Object.create(CategorySettingsPanel.prototype);value.generation=0;value.busy=false;value.page={generation:'3',cursor:null,entries:[]};
   value.settings={dialog:{open:true},pageName:'categories'};value.workspace={isConnected:true,hass:{connection:{}},draft:{cells:['A']}};
   value.library={working:false,savedId:'saved',names:{normalize:name=>{if(!name.trim())throw {code:'invalid_library_name'};return name.trim();}},buttons(){},recordResult(){}};

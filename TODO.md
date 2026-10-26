@@ -1,5 +1,55 @@
 # VestaHome Assistant work status
 
+## HA-003 reviewed UI checkpoint (2026-10-26)
+
+The combined affected frontend check passes all 218 tests with no failures or
+skips. Tooltip fixtures now support the accessible-label DOM contract. Source
+text and diff checks pass. Companion WPF evidence remains 156 focused tests,
+zero Release build warnings/errors and the passing native Layout scope. The
+full native timeout hold remains ENG-005 / ENG-009 / RMAP-008, the next prioritized
+slice in the parent backlog. This checkpoint includes the owner's UI corrections
+and WPF label consolidation; HA imported label pins remain unchanged. No full
+suite, live HA/device/credential access, deployment or push.
+
+## HA-003 History/picker/count correction (2026-10-26)
+
+History previews now anchor above/below the complete row, clear of its actions;
+hover no longer draws an inner name-button border. Category counts move another
+40px left (80px total) and use a fixed action track so editing never shifts them.
+Saved inline category width is halved and Add is centered. All 106 affected
+frontend checks pass. Synthetic browser measurements confirm identical category
+count positions before/during edit, 3:1 Name/category field widths, centered Add,
+whole-row History focus/selection and an 8px preview gap below the complete row.
+No full suite, installed/live HA/device/credential access, deployment or commit.
+
+## HA-003 collection/Settings row follow-up (2026-10-26)
+
+Complete-row focus/dividers now align Saved, Deleted, History and Schedule.
+Hover tooltips are board-only; help paragraphs preserve WPF newlines. Clicking
+outside idle Saved/category edits cancels drafts. Settings Vestaboards have
+focus/selection, and category rows have dividers, whole-row edit focus, counts
+40px left, red name errors and retained-node confirmed reorders with reduced-motion
+support. All 158 focused frontend checks pass. Synthetic browser review confirms
+red category error focus, whole-row editing and category/Saved click-away cancellation.
+Companion WPF Release build has zero warnings/errors; native Layout passes (31s),
+including footer-gap and category button/count geometry regressions. Source text
+and diff checks pass. No full suite, installed/live HA/device/credential access,
+deployment or commit. Local synthetic review: http://127.0.0.1:8775/.
+
+## HA-003 confirmation/focus follow-up (2026-10-26)
+
+Plain carousel context edit/delete, hidden extra item paging, removed move/order
+notice and whole-row selection/focus/hover align with the owner review. Category
+and rename errors sit beneath the name field with invalid/red focus and fallback
+theme color; local labels pin shortened WPF copy and edit board. Saved/permanent
+deletion descriptions match WPF; permanent lists omit saved-board suffixes.
+History uses Delete history? and the approved publishes description, with a
+standard right-aligned footer. No mutation/receipt/protection changes. All 145
+affected frontend tests and 155 WPF view-model tests pass; WPF build has zero
+warnings/errors; the native Layout check also passes (22 seconds). Synthetic browser review
+confirms category/rename error styling/placement and plain context actions.
+No full suite, installed/live HA/device/credential access, deployment or commit.
+
 ## BACK-054 explicit acknowledgment backend (2026-10-26)
 
 Windows now implements the approved local acknowledgment disposition: complete

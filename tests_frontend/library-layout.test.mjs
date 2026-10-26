@@ -8,7 +8,8 @@ test('Saved focus encloses its row, editors contrast, and Add category advertise
   installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
   assert.match(css,/saved-board-row:has\(>\[data-item\]:focus-visible\)\{outline:2px solid/);
   assert.match(css,/\.deleted-board-origin:has\(\.bundled-row-label\)\{margin-inline-end:25px\}/);
-  assert.match(css,/\.deleted-row-selection:has\(>\[data-item\]:focus\)\{outline:2px solid var\(--primary-color\);outline-offset:-2px\}/);
+  assert.match(css,/\.deleted-row-selection:has\(>\[data-item\]:focus\)\{outline:none\}/);
+  assert.match(styles,/\.durable-library \.saved-board-row:is\(:focus-within,:has\(\[data-item\]\[aria-pressed="true"\]\)\)/);
   assert.match(css,/\.deleted-row-selection\{[^}]*grid-template-columns:minmax\(0,1fr\) minmax\(100px,150px\)/);
   assert.match(css,/\.deleted-row-selection>\.deleted-board-origin\{margin-inline-end:0\}/);
   assert.match(css,/saved-inline-editor :is\(input,select\)\{background:var\(--vh-surface-window\);border:1px solid var\(--secondary-text-color\)/);

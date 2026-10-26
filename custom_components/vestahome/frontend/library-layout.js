@@ -103,8 +103,8 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .saved-row-selection{display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,150px);align-items:center;gap:8px;min-width:0;padding-inline-end:8px;border-radius:8px}
     .desktop-library .saved-row-selection>[data-item]{display:block;min-width:0;width:100%;text-align:left;border-color:transparent;background:transparent;color:var(--primary-text-color);box-shadow:none}
     .desktop-library .saved-row-selection>[data-item]:is(:focus,[aria-pressed="true"]){outline:none}
-    .saved-row-selection:has(>[data-item]:focus){outline:2px solid var(--primary-color);outline-offset:-2px}
-    .desktop-library .saved-row-selection:hover{box-shadow:inset 0 0 0 1px currentColor}
+    .saved-row-selection:has(>[data-item]:focus){outline:none}
+    .desktop-library .saved-row-selection:hover{box-shadow:none}
     .desktop-library .saved-row-selection:has([data-saved-editor]){display:block;padding:0;box-shadow:none;outline:none}
     .desktop-library .saved-row-selection>[data-item][hidden]{display:none}
     .saved-row-selection:has([data-saved-editor])>.saved-board-category{display:none}
@@ -126,8 +126,9 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .deleted-row-selection{display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,150px);align-items:center;gap:8px;min-width:0;border-radius:8px;padding-inline-end:8px}
     .desktop-library .deleted-row-selection>[data-item]{display:block;min-width:0;width:100%;text-align:left;border-color:transparent;background:transparent;color:var(--primary-text-color);box-shadow:none}
     .desktop-library .deleted-row-selection>[data-item]:is(:focus,[aria-pressed="true"]){outline:none}
-    .deleted-row-selection:has(>[data-item]:focus){outline:2px solid var(--primary-color);outline-offset:-2px}
-    .desktop-library .deleted-row-selection:hover{box-shadow:inset 0 0 0 1px currentColor}
+    .deleted-row-selection:has(>[data-item]:focus){outline:none}
+    .desktop-library .deleted-row-selection:hover{box-shadow:none}
+    .desktop-library .saved-board-row:hover:not(:focus-within):not(:has([data-item][aria-pressed="true"])){box-shadow:inset 0 0 0 1px currentColor}
     .deleted-board-row .bundled-row-label{display:inline-flex;align-items:center;margin:0}
     .deleted-row-selection>.deleted-board-origin{margin-inline-end:0}
     .desktop-library .saved-board-row:not(.deleted-board-row),.desktop-library .saved-board-row.deleted-board-row{grid-template-columns:minmax(0,1fr) 260px}

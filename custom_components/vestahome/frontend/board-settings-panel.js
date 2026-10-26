@@ -84,12 +84,19 @@ export class BoardSettingsPanel {
     const fields=this.fields?.get(board?.entry_id);if(fields){fields.name.value=board.name;fields.area.value=board.area_id??'';fields.polling.checked=board.polling;}
     this.editing=null;this.draw();
   }
+  selectBoard(identity){
+    this.selectedBoardId=identity;
+    for(const row of this.q('[data-board-rows]').children){const selected=row.dataset.boardId===identity;row.dataset.selected=String(selected);row.setAttribute('aria-current',String(selected));}
+  }
   draw(){
     const dismissed=this.editorDialog?.dataset.boardId;
     this.editorDialog?.close();this.editorDialog?.remove();this.editorDialog=null;
     const preferred=this.q('[data-preferred]').value,rows=[];
+    if(!this.snapshot?.boards.some(board=>board.entry_id===this.selectedBoardId))this.selectedBoardId=this.snapshot?.boards[0]?.entry_id??null;
     for(const board of this.snapshot?.boards||[]){
-      const row=document.createElement('section');row.className='settings-board-card';row.dataset.boardId=board.entry_id;row.dataset.editing=String(this.editing===board.entry_id);
+      const row=document.createElement('section');row.className='settings-board-card';row.dataset.boardId=board.entry_id;row.dataset.editing=String(this.editing===board.entry_id);row.dataset.selected=String(this.selectedBoardId===board.entry_id);row.tabIndex=0;row.setAttribute('role','group');row.setAttribute('aria-label',board.name);row.setAttribute('aria-current',String(this.selectedBoardId===board.entry_id));
+      row.onclick=row.onfocusin=()=>this.selectBoard(board.entry_id);
+      row.onkeydown=event=>{if(event.target===row&&['Enter',' '].includes(event.key)){event.preventDefault();this.selectBoard(board.entry_id);}};
       const identity=document.createElement('div'),name=document.createElement('strong');identity.className='settings-board-identity';name.textContent=board.name;identity.append(name);if(board.area_id){const location=document.createElement('span'),label=document.createElement('span');location.className='settings-board-location muted';const area=this.snapshot.areas?.find(area=>area.area_id===board.area_id)?.name||'Unavailable Area';location.innerHTML=roomIcon(area);label.textContent=area;location.append(label);identity.append(location);}
       const input=this.inputs.get(board.entry_id),visual=this.thumbnail(input.value,board),actions=document.createElement('div');actions.className='settings-board-actions';
       const action=(label,run)=>{const button=document.createElement('button');button.type='button';button.dataset.boardRowAction='';button.title=label;button.setAttribute('aria-label',label+' — '+board.name);button.onclick=run;actions.append(button);return button;};

@@ -1739,3 +1739,42 @@ Sources verified 2026-10-16 (documentation only):
 - https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/components/panel_custom/__init__.py
 - https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/setup.py
 - https://github.com/home-assistant/home-assistant-js-websocket/blob/master/lib/connection.ts
+## Confirmation and row-feedback follow-up (2026-10-26)
+
+Library carousel rename is headed `edit board`, with current owner WPF collision
+copy pinned in local presentation labels. Add-category and rename errors follow
+their name field, before the footer, and use aria-invalid with red border/focus
+and a theme fallback color. Typing clears stale validation. Carousel context
+edit/delete remain simple text; extra item paging is hidden in Boards while
+thumbnail/keyboard navigation remains. Move/order completion omits redundant copy.
+Saved/Deleted and Schedule/History selection/focus cover complete rows including
+actions; metadata hover does not add an inner outline. Deletion review descriptions
+match WPF and permanent board lists show names without saved-board suffixes.
+History deletion uses `Delete history?` and `This permanently removes the selected
+publishes from history`, with standard right-aligned cancel/delete footer buttons.
+Existing admission, protection, confirmation, receipt and recovery behavior stays.
+
+## Collection and Settings row consistency (2026-10-26)
+
+Saved, Deleted, History and Schedule use complete-row focus/selection and the
+same divider/padding treatment. Hover tooltips show only the board; their name
+remains available as the accessible tooltip label. WPF help-copy newlines are
+preserved in HA paragraphs, including the overwrite category/position note.
+Clicking outside an idle inline Saved/category editor cancels its draft without
+saving or swallowing the destination click. Busy/unresolved work and nested
+category dialogs retain their existing ownership.
+
+Settings Vestaboards retain a local selected-row indicator and show whole-card
+keyboard focus. Category rows have dividers, whole-row edit focus, counts moved
+80px left in total and red invalid-name focus after a save failure. A fixed 160px
+action track keeps every count in the same position in idle and edit modes. Confirmed reorder
+results reconcile retained keyed rows, update captured metadata/revisions and
+animate their movement for 140ms; reduced-motion preferences disable animation.
+No optimistic reorder, retry, transport, persistence or publication behavior is added.
+
+History hover also uses the complete row as its above/below preview anchor,
+leaving row actions unobscured. Name-button hover cannot paint an inner border;
+hover, selection and keyboard focus belong to the complete row. Saved inline
+editing allocates one quarter of the flexible field width to category (half its
+previous share), with the mobile single-column fallback retained. The category
+picker Add entry uses centered block text, avoiding native option flex alignment.

@@ -26,5 +26,5 @@ test('Delete glyph matches WPF DeleteGeometry with a red silhouette and accessib
 test('All Library destructive selectors share the glyph; explicit confirmation wording is retained',()=>{
   const control=button('Delete selected boards'),previous=globalThis.document;globalThis.document={createElement:()=>({})};
   try{trashButton(control,'Delete selected boards',{iconOnly:false});assert.equal(control.children[0].textContent,'Delete selected boards');}finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
-  let selector;libraryTrashButtons({querySelectorAll:value=>{selector=value;return [control];}});for(const key of ['data-delete','data-purge','data-delete-selected','data-purge-selected','data-context-action','data-template-delete','data-category-remove'])assert(selector.includes(key));
+  let selector;libraryTrashButtons({querySelectorAll:value=>{selector=value;return [control];}});for(const key of ['data-delete','data-purge','data-delete-selected','data-purge-selected','data-template-delete','data-category-remove'])assert(selector.includes(key));assert(!selector.includes('data-context-action'));
 });

@@ -28,3 +28,10 @@ export function syncDialogChrome(dialog,selector='[data-close]') {
   const close=dialog.querySelector(':scope > .dialog-titlebar [data-dialog-dismiss]'),original=[...dialog.querySelectorAll(selector)].find(control=>control.closest('dialog')===dialog);
   if(close&&original&&close!==original)close.disabled=original.disabled;
 }
+
+// Cancel only an idle inline draft; clicks inside its row and admitted work keep ownership.
+export function dismissRowEditOnOutsidePointer(scope,{row,blocked,cancel}) {
+  const handler=event=>{const current=row();if(current&&!blocked()&&!current.contains(event.target))cancel();};
+  scope.addEventListener('pointerdown',handler,true);
+  return ()=>scope.removeEventListener('pointerdown',handler,true);
+}

@@ -58,7 +58,7 @@ test('An inline duplicate error asks for a new name, never an overwrite, and ret
   const {value,row,error}=fixture();await value.beginSavedEdit(row);const edit=value.inlineSaved;
   edit.input.value='Taken';edit.select.value='destination';value.run=LibraryPanel.prototype.run;
   value.mutation=async()=>{throw {code:'duplicate_name'};};await value.saveInlineSaved();
-  assert.match(error.textContent,/Choose a different name/);assert.doesNotMatch(error.textContent,/Overwrite/);assert.equal(value.inlineSaved,edit);assert.equal(edit.select.value,'destination');
+  assert.equal(error.textContent,'This name is already used by another saved board');assert.doesNotMatch(error.textContent,/Overwrite/);assert.equal(value.inlineSaved,edit);assert.equal(edit.select.value,'destination');
 }));
 
 test('Originals and obsolete generation/session/row contexts never acquire a mutable saved editor',()=>options(async()=>{

@@ -71,7 +71,7 @@ test('Previous metadata control is distinct from Graphics carousel and explains 
   value.itemPrevious=value.itemCursor=null;value.syncLibraryPaging();assert.equal(q('[data-previous]').disabled,true);assert.match(q('[data-previous]').title,/first page/);
   value.client.unresolved=true;value.syncLibraryPaging();assert.match(q('[data-previous]').title,/original outcome/);
   value.client.unresolved=false;value.working=true;value.syncLibraryPaging();assert.match(q('[data-previous]').title,/Wait/);
-  value.working=false;value.view='graphics';value.syncLibraryPaging();assert.equal(q('[data-previous]').hidden,true);
+  value.working=false;value.view='graphics';value.syncLibraryPaging();assert.equal(q('[data-previous]').hidden,true);assert.equal(q('[data-library-paging]').hidden,true);
 });
 
 test('Plain arrows cross Saved/Deleted page boundaries, replace old selection and point-validate the new row',async()=>{

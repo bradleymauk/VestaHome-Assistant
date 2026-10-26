@@ -15,6 +15,7 @@ test('Deleted groups the name and bundled mark before the original right-hand ac
 function node(tag='div') {
   const classes=new Set();return {tag,children:[],dataset:{},attributes:{},isConnected:true,open:true,focused:0,classList:{toggle(key,on){if(on)classes.add(key);else classes.delete(key);},contains:key=>classes.has(key)},
     append(...children){for(const child of children){this.children.push(child);child.parentElement=this;}},
+    prepend(...children){for(const child of children)child.parentElement=this;this.children.unshift(...children);},
     setAttribute(key,value){this.attributes[key]=value;},replaceChildren(...children){this.children=[];this.append(...children);},
     contains(child){return this===child||this.children.some(value=>value.contains(child));},
     querySelectorAll(selector){const all=this.children.flatMap(child=>[child,...child.querySelectorAll(selector)]);return all.filter(child=>selector==='button'?child.tag==='button':selector==='[data-deleted-actions]'?'deletedActions' in child.dataset:selector==='[data-item]'?'item' in child.dataset:false);},
@@ -40,9 +41,10 @@ test('Deleted rows use shared WPF type/restore labels and sibling permanent-dele
   assert.equal(UI_LABELS.RestoreMessage,'restore');assert.equal(BOARD_LABELS.PermanentlyDeleteItem,'Permanently delete board');
   for(const original of [false,true]){
     const {value,row,item}=fixture(original);item.category_name=original?'Holidays':'Custom category';const wrapper=value.deletedBoardRow(item,row),type=row.children[1],actions=wrapper.children[1];
+    const buttons=actions.children.filter(control=>control.tag==='button');
     assert.equal(wrapper.dataset.deletedRow,item.id);assert.equal(type.textContent,'');assert.equal(wrapper.children[0].children[1].textContent,item.category_name);assert.equal(row.attributes['aria-describedby'],type.id);assert.equal(row.children[0].textContent,item.name);assert.equal(row.children[0].innerHTML,undefined);
-    assert.deepEqual(actions.children.map(control=>control.dataset.deletedAction),['purge','restore']);assert.equal(actions.children[1].textContent,'restore');assert.equal(actions.children[0].attributes['aria-label'],'Permanently delete board — '+item.name);assert.ok(row.children.every(child=>child.tag!=='button'));
-    const calls=[];value.activateDeletedRow=(source,command)=>calls.push([source,command]);let stopped=0;for(const control of actions.children){control.onclick({stopPropagation(){stopped++;}});control.ondblclick({stopPropagation(){stopped++;}});}assert.deepEqual(calls,[[row,'purge'],[row,'restore']]);assert.equal(stopped,4);
+    assert.deepEqual(buttons.map(control=>control.dataset.deletedAction),['purge','restore']);assert.equal(buttons[1].textContent,'restore');assert.equal(buttons[0].attributes['aria-label'],'Permanently delete board — '+item.name);assert.ok(row.children.every(child=>child.tag!=='button'));
+    const calls=[];value.activateDeletedRow=(source,command)=>calls.push([source,command]);let stopped=0;for(const control of buttons){control.onclick({stopPropagation(){stopped++;}});control.ondblclick({stopPropagation(){stopped++;}});}assert.deepEqual(calls,[[row,'purge'],[row,'restore']]);assert.equal(stopped,4);
   }
 }));
 
@@ -60,7 +62,7 @@ test('Original restoration and both purge types require exact named Cancel-focus
   for(const [original,command] of [[true,'restore'],[true,'purge'],[false,'purge']]){
     const {value,row,item,events,nodes}=fixture(original);await value.activateDeletedRow(row,command);
     assert.equal(events.some(event=>event.command),false);assert.equal(nodes.get('[data-close]').focused,1);assert.match(nodes.get('[data-recovery-items]').children[0].textContent,/<Recovery target>/);assert.equal(value.purgeTarget.id,'target');
-    if(command==='restore')assert.match(nodes.get('p').textContent,/active saved replacement.*Deleted/);else assert.match(nodes.get('p').textContent,original?/installed package.*not erased/:/cannot be recovered/);
+    if(command==='restore')assert.match(nodes.get('p').textContent,/active saved replacement.*Deleted/);else{assert.equal(nodes.get('p').textContent,'Delete the 1 selected board?');assert.equal(nodes.get('[data-recovery-items]').children[0].textContent,value.purgeTarget.name);}
     value.pageScope.generation='10';await value.confirmItemAction();const mutation=events.find(event=>event.command);assert.deepEqual(mutation,{command:original?command+'_original':command,args:{identity:item.id,revision:item.revision,...(original?{generation:'9'}:{})}});assert.equal(value.purge.open,false);
   }
 }));
@@ -95,7 +97,7 @@ test('Deleted groups hide for multiple selection and disable all actions while b
 }));
 
 test('Bundled Deleted rows retain their app mark when collapsed and expanded',()=>withDocument(async()=>{
-  const {value,row,item}=fixture(true),wrapper=value.deletedBoardRow(item,row),origin=wrapper.children[0].children[1].children[0];
+  const {value,row,item}=fixture(true),wrapper=value.deletedBoardRow(item,row),origin=wrapper.children[1].children[0];
   assert.equal(origin.className,'deleted-board-origin');assert.equal(origin.children[0].className,'bundled-row-label');
   assert.match(origin.children[0].innerHTML,/<svg.*viewBox="0 0 24 24"/);assert.equal(origin.children[0].children[0].textContent,'bundled');
   value.deletedSelection.clear();value.syncDeletedRowActions();assert.equal(origin.children[0].children[0].textContent,'bundled');

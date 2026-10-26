@@ -18,9 +18,10 @@ test('Settings cards keep location at the header edge and counts right aligned w
 
 test('Saved row focus includes its category, edit mode suppresses group outlines and Add looks like a button',()=>{
   const layout=source('library-layout.js');
-  assert.match(layout,/saved-row-selection:has\(>\[data-item\]:focus\)\{outline:2px solid/);
+  assert.match(layout,/saved-row-selection:has\(>\[data-item\]:focus\)\{outline:none\}/);
+  assert.match(styles,/\.durable-library \.saved-board-row:is\(:focus-within/);
   assert.match(layout,/saved-row-selection:has\(\[data-saved-editor\]\)\{display:block;padding:0;box-shadow:none;outline:none\}/);
-  assert.match(styles,/option\[data-category-add\]\{display:flex;justify-content:center;[^}]*border-radius:6px/);
+  assert.match(styles,/option\[data-category-add\]\{display:block;text-align:center;[^}]*border-radius:6px/);
   assert.match(styles,/settings-board-editor>:is\(p,\.settings-board-editor-fields\)\{margin-inline:25px/);
 });
 
@@ -39,7 +40,7 @@ test('Adjacent filled action families retain their own fill through the unfocuse
   assert.ok(rule);
   for(const family of ['dialog footer','.saved-board-actions','.history-actions','.settings-category-actions','.settings-footer-actions','.settings-board-actions','.settings-board-editor','.settings-section-heading','.board-action-rail','.action-rail','.library-actions','.alignment-controls','.transition-controls'])assert.ok(rule.includes(family),family);
   assert.match(styles,/button\.primary\{border:1px solid var\(--primary-color,#03a9f4\);\}/);
-  assert.match(source('library-layout.js'),/saved-inline-editor \[data-inline-cancel\]\{background:var\(--vh-surface-action\);border:1px solid var\(--vh-surface-action\)/);
+  assert.match(source('library-layout.js'),/saved-inline-editor,\.carousel-inline-editor\) \[data-inline-cancel\]\{background:var\(--vh-surface-window\);border:1px solid var\(--secondary-text-color\)/);
 });
 
 test('Destructive controls have a full-height default and compact action rows explicitly override it',()=>{
@@ -51,9 +52,10 @@ test('Destructive controls have a full-height default and compact action rows ex
 test('Deleted name never paints a separate hover rectangle inside the grouped bundled focus target',()=>{
   const layout=source('library-layout.js');
   assert.match(layout,/deleted-row-selection>\[data-item\]\{[^}]*box-shadow:none/);
-  assert.match(layout,/deleted-row-selection:hover\{box-shadow:inset 0 0 0 1px currentColor\}/);
+  assert.match(layout,/deleted-row-selection:hover\{box-shadow:none\}/);
+  assert.match(layout,/saved-board-row:hover[^}]*\{box-shadow:inset 0 0 0 1px currentColor\}/);
   assert.match(layout,/deleted-row-selection\{[^}]*padding-inline-end:8px/);
-  assert.match(layout,/deleted-row-selection:has\(>\[data-item\]:focus\)\{outline:2px solid/);
+  assert.match(layout,/deleted-row-selection:has\(>\[data-item\]:focus\)\{outline:none\}/);
   assert.match(layout,/deleted-row-selection\{[^}]*grid-template-columns:minmax\(0,1fr\) minmax\(100px,150px\)/);
 });
 

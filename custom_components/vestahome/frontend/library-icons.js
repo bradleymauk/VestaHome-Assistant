@@ -27,8 +27,8 @@ export function trashButton(button,label,{iconOnly=true}={}) {
 }
 
 export function libraryTrashButtons(root) {
-  for(const button of root?.querySelectorAll('[data-delete],[data-purge],[data-delete-selected],[data-purge-selected],[data-category-remove],[data-saved-action="delete"],[data-deleted-action="purge"],[data-context-action="delete"],[data-template-delete],[data-template-purge]')||[])
-    trashButton(button,button.getAttribute('aria-label')||button.title||button.textContent,{iconOnly:button.dataset?.contextAction!=='delete'});
+  for(const button of root?.querySelectorAll('[data-delete],[data-purge],[data-delete-selected],[data-purge-selected],[data-category-remove],[data-saved-action="delete"],[data-deleted-action="purge"],[data-template-delete],[data-template-purge]')||[])
+    trashButton(button,button.getAttribute('aria-label')||button.title||button.textContent,{iconOnly:true});
 }
 
 // Original VestaHome room geometries, shared visually with WPF RoomIcons.

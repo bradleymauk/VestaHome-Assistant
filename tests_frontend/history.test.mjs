@@ -199,7 +199,7 @@ test('History rows use metadata-only bit initials and sibling actions, hidden fo
 test('History confirmation defaults to Cancel and freezes the exact selection without sending',()=>historyDocument(async()=>{
   const {value}=panel(),nodes=new Map();value.scope=scope;value.selection=new Set([identity,third]);value.client.pending=null;
   value.confirm=historyNode('dialog');value.confirm.querySelector=key=>{if(!nodes.has(key))nodes.set(key,historyNode());return nodes.get(key);};
-  value.ask('delete');assert.equal(value.confirm.open,true);assert.equal(nodes.get('[data-cancel]').focused,true);assert.deepEqual(value.confirmAction.payload.identities,[identity,third]);assert.match(nodes.get('[data-confirm-description]').textContent,/permanently/);
+  value.ask('delete');assert.equal(value.confirm.open,true);assert.equal(nodes.get('[data-cancel]').focused,true);assert.deepEqual(value.confirmAction.payload.identities,[identity,third]);assert.equal(nodes.get('h2').textContent,'Delete history?');assert.equal(nodes.get('[data-confirm-description]').textContent,'This permanently removes the selected publishes from history');
   value.selection.add(second);assert.deepEqual(value.confirmAction.payload.identities,[identity,third]);assert.equal(value.working,false);
   value.confirm.close();assert.equal(value.confirm.open,false);assert.equal(value.client.pending,null);
 }));

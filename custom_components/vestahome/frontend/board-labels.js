@@ -2,6 +2,12 @@ import {UI_LABELS as SHARED_UI_LABELS} from './shared-labels.js';
 // Reviewed against the owner's AppText.Playground.cs edits on 2026-10-26.
 // Local presentation copy only: the authenticated imported snapshot is unchanged.
 export const BOARD_LABELS=Object.freeze({
+  EditLibraryBoard:'edit board',
+  SaveMessageRenameCollision:'This name is already used by another saved board',
+  ProtectedLibraryBoardName:'This built-in board name is protected, including while deleted',
+  LibraryCategoryNameExists:'That category already exists',
+  DeleteHistoryConfirmationTitle:'Delete history?',
+  DeleteHistoryConfirmationHelp:'This permanently removes the selected publishes from history',
   SettingsVestaboards:'Vestaboards',
   SettingsDescription:'Manage your Vestaboards and application preferences.',
   OverwriteRecoveryHelp:'The previous contents will be kept in Deleted\nThe existing category and position will stay unchanged.',
@@ -35,8 +41,10 @@ export const BOARD_LABELS=Object.freeze({
   NoDeletedItems:'no deleted boards',
 });
 
+export function savedBoardDeletePrompt(count) { return `Move the ${count} selected saved boards to Deleted?`; }
+
 export const UI_LABELS=Object.freeze({...SHARED_UI_LABELS,...BOARD_LABELS});
 
 export function permanentBoardDeletePrompt(count) {
-  return count===1?'Delete the 1 selected board? It cannot be recovered.':`Delete the ${count} selected boards? They cannot be recovered.`;
+  return `Delete the ${count} selected board${count===1?'':'s'}?`;
 }

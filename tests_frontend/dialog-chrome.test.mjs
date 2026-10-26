@@ -1,9 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {dialogChrome,syncDialogChrome,savedFeedback} from '../custom_components/vestahome/frontend/dialog-chrome.js';
+import {dialogChrome,syncDialogChrome,savedFeedback,dismissRowEditOnOutsidePointer} from '../custom_components/vestahome/frontend/dialog-chrome.js';
 
 function node(text=''){return {textContent:text,dataset:{},children:[],attributes:{},append(...children){this.children.push(...children);},setAttribute(key,value){this.attributes[key]=value;},before(header){this.header=header;},click(){this.clicked=(this.clicked||0)+1;}};}
 function fixture(label){const original=node(label),title=node('Title'),dialog={querySelectorAll:()=>[original],querySelector(selector){if(selector.endsWith('h2'))return title;if(selector==='[data-close]')return original;return title.header?.children.find(child=>Object.hasOwn(child.dataset,'dialogDismiss'))||null;}};original.closest=()=>dialog;return {dialog,original,title};}
+
+test('Outside pointer cancels only an idle row draft and leaves the destination click intact',()=>{
+  let handler,cancelled=0,blocked=false,current;const inside={},outside={};
+  const scope={addEventListener(type,call,capture){assert.equal(type,'pointerdown');assert.equal(capture,true);handler=call;},removeEventListener(type,call,capture){assert.equal(call,handler);assert.equal(capture,true);handler=null;}};
+  current={contains:target=>target===inside};
+  const dispose=dismissRowEditOnOutsidePointer(scope,{row:()=>current,blocked:()=>blocked,cancel:()=>{cancelled++;current=null;}});
+  handler({target:inside});assert.equal(cancelled,0);
+  blocked=true;handler({target:outside});assert.equal(cancelled,0);
+  blocked=false;handler({target:outside});assert.equal(cancelled,1);
+  handler({target:outside});assert.equal(cancelled,1);dispose();assert.equal(handler,null);
+});
 async function dom(action){const previous=globalThis.document;globalThis.document={createElement:()=>node()};try{await action();}finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}}
 test('Read-only Close becomes one accessible upper-right X without losing its original action',()=>dom(()=>{
   const {dialog,original,title}=fixture('Close');original.hidden=true;let closed=0;original.onclick=()=>closed++;dialogChrome(dialog);assert.equal(original.hidden,false);assert.equal(title.header.children[1],original);assert.equal(original.attributes['aria-label'],'Close');assert.match(original.innerHTML,/svg/);original.onclick();assert.equal(closed,1);dialogChrome(dialog);assert.equal(title.header.children.length,2);
