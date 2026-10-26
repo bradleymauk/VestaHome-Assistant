@@ -34,7 +34,9 @@ class CatalogStorageFixture:
         self.directory = tempfile.TemporaryDirectory(prefix="vestahome-catalog-probe-")
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
-        self.text = (ROOT / "custom_components/vestahome/graphic-catalog-v1.json").read_text()
+        self.text = (ROOT / "custom_components/vestahome/graphic-catalog-v1.json").read_text(
+            encoding="utf-8"
+        )
         self.index = 0
 
     def fresh(self):
@@ -57,7 +59,7 @@ class CatalogStorageFixture:
         with closing(LibraryDatabase(path)._connect(readonly=not write)) as connection:
             connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             try:
-                metadata = LibraryDatabase._metadata(connection, expected_version=5)
+                metadata = LibraryDatabase._metadata(connection, expected_version=6)
                 records = LibraryRecords(connection, metadata.generation)
                 result = operation(CatalogRecords(records, self.text))
                 if records.changed:
@@ -72,7 +74,7 @@ class CatalogStorageFixture:
     def inspect(self, path, text=None):
         with closing(LibraryDatabase(path)._connect(readonly=True)) as connection:
             connection.execute("BEGIN")
-            metadata = LibraryDatabase._metadata(connection, expected_version=5)
+            metadata = LibraryDatabase._metadata(connection, expected_version=6)
             return validate(
                 LibraryRecords(connection, metadata.generation),
                 catalog_text=self.text if text is None else text,
@@ -89,7 +91,7 @@ class CatalogStorageTests(CatalogStorageFixture, unittest.TestCase):
         self.assertEqual(self.inspect(path).generation, 0)
         before = path.read_bytes()
         with closing(LibraryDatabase(path)._connect(readonly=True)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (5,))
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone(), (6,))
             self.assertEqual(
                 connection.execute("SELECT count(*) FROM catalog_assets").fetchone(), (30,)
             )

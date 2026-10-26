@@ -21,7 +21,7 @@ function fixture() {
   value.categories=async element=>{element.categoryNext={position:'0'};};value.items=async()=>{};
   value.mutation=async(command,args)=>{events.push({command,args});return {references:[{id:'user',revision:'4'}]};};
   value.createSavedEditor=(detail,source)=>{
-    const element=node(),input={value:detail.name},select={value:detail.category_id,replaceChildren(){}},save={};
+    const element=node(),input=Object.assign(node(),{value:detail.name,isConnected:true,disabled:false,select(){this.selected=true;}}),select={value:detail.category_id,replaceChildren(){}},save={};
     for(const key of ['[data-inline-cancel]','[data-category-first]','[data-category-next]'])controls.set(key,{});
     element.querySelector=key=>controls.get(key);
     return {element,input,select,save,row:source,identity:detail.id,revision:detail.revision,generation:'9',epoch:1,session:2};

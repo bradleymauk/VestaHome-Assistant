@@ -133,6 +133,23 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
             boards=frozenset({"board-a"}),
         )
 
+    async def test_browser_can_compare_context_without_approving_or_suspending(self):
+        original = self.manager.pending
+        await self.send("context")
+        result = self.responses[-1][1]
+        self.assertEqual(result["state"], "context")
+        self.assertEqual(result["context"]["origin"], self.identity.origin)
+        self.assertEqual(result["context"]["history"], self.identity.history)
+        self.assertEqual(result["context"]["registryRevision"], "0")
+        self.assertIs(self.manager.pending, original)
+        self.coordinator.capture_read(self.owner).check()
+        self.assertEqual(self.sessions._sessions, {})
+
+    async def test_browser_context_without_provider_is_fixed_unavailable(self):
+        self.hass.data.pop(STATE_KEY)
+        await self.send("context")
+        self.assertEqual(self.responses[-1][1], "unavailable")
+
     async def send(self, action="status", **fields):
         await async_manage(
             self.hass,

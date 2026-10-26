@@ -26,7 +26,9 @@ def seed(path, count, *, concentrated=False):
     """Bulk synthetic SQL is not a public ingestion/throughput benchmark."""
     if type(count) is not int or not 64 <= count <= SIZES[-1]:
         raise ValueError("Invalid synthetic catalog size")
-    text = (ROOT / "custom_components/vestahome/graphic-catalog-v1.json").read_text()
+    text = (ROOT / "custom_components/vestahome/graphic-catalog-v1.json").read_text(
+        encoding="utf-8"
+    )
     catalog, _ = baseline(text)
     users = count - len(catalog.assets)
     _reserve(path)

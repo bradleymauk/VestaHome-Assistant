@@ -9,10 +9,16 @@ from .gateway_client_frame import read_resume
 from .gateway_exchange import MAX_BYTES, read_document
 from .gateway_identity import CoordinatorIdentity
 from .gateway_ledger import _document
+from .gateway_library_mutation_wire import read_request as read_mutation_request
+from .gateway_library_request import read_request as read_library_request
 from .gateway_management import GatewayManagement
 from .gateway_management_host import STATE_KEY
+from .gateway_pairing_context import client_context
+from .gateway_pairing_context import read_request as read_context_request
 from .gateway_reconciliation import read_document as receipt_document
 from .gateway_sessions import _encode
+from .library_host import DATA_KEY as LIBRARY_KEY
+from .library_host import LibraryHost
 
 COMMAND = "vestahome/gateway/client"
 _CLIENT_KEY = "vestahome_gateway_client"
@@ -42,7 +48,20 @@ class _Client:
         self.manager.clients.discard(self)
 
 
-async def _dispatch(manager, client, payload):
+async def _dispatch(manager, client, payload, library=None, check_current=None):
+    context_request = read_context_request(payload)
+    if context_request is not None:
+        return await client_context(manager, client.principal, context_request)
+    mutation = read_mutation_request(payload)
+    if mutation is not None:
+        if type(library) is not LibraryHost or check_current is None:
+            raise ApprovalError()
+        return await client.mutate_library_portable(library.service, mutation, check_current)
+    read = read_library_request(payload)
+    if read is not None:
+        if type(library) is not LibraryHost:
+            raise ApprovalError()
+        return await client.read_library_page(library.service, read)
     submission = read_document(payload)
     if submission is not None and submission.kind == "mutation-request":
         manager.stage(client, payload)
@@ -135,6 +154,11 @@ async def async_client(hass, connection, message, *, bind):
         )
 
     holder = connection.subscriptions.get(_CLIENT_KEY)
+    library = (
+        hass.data.get(LIBRARY_KEY)
+        if (read_library_request(payload) is not None or read_mutation_request(payload) is not None)
+        else None
+    )
     if holder is not None and (type(holder) is not _Client or holder.manager is not manager):
         if type(holder) is not _Client:
             error("denied")
@@ -162,10 +186,16 @@ async def async_client(hass, connection, message, *, bind):
         def check():
             if not holder.active or not current(manager.owner):
                 raise ApprovalError()
+            if library is not None and (
+                hass.data.get(LIBRARY_KEY) is not library
+                or type(library) is not LibraryHost
+                or library.service.state != "ready"
+            ):
+                raise ApprovalError()
             holder.client.check()
 
         check()
-        result = await _dispatch(manager, holder.client, payload)
+        result = await _dispatch(manager, holder.client, payload, library, check)
         check()
         connection.send_result(request_id, result.decode("utf-8", errors="strict"))
     except asyncio.CancelledError:

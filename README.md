@@ -11,6 +11,20 @@ editors and AI remain deferred; no live installation or full desktop parity is i
 
 This is a development foundation, **not a HACS release or ready for live use**.
 
+The existing candidate client carrier can route typed saved-board mutations only
+through an explicitly resumed approved content session and the retained Library
+worker. Windows binds protected operation history to that same connection;
+neither loading history nor setup replays edits. The production provider remains
+unconfigured by default. See the authority and activation boundaries in
+[the architecture](docs/ARCHITECTURE.md); this does not enable a write UI or waive
+installed interoperability, terminal-recovery policy or release validation.
+
+Existing catalog schema-five stores have an explicit offline
+[upgrade with verified backup and guarded rollback](docs/CATALOG_UPGRADE.md).
+Startup never migrates them automatically; existing schema-four user-only stores
+retain their separate owner. The maintenance commands require named offline files
+and operator confirmation, not a live HA connection or credentials.
+
 Windows connection setup now tests a constant authenticated connection descriptor
 through `vestahome/connection/check` after HA token authentication. A fresh dedicated
 administrator principal and completed integration setup are required; incompatible
@@ -103,6 +117,23 @@ source paths. TODO.md owns SPEC-006 completion and the separate installed
 HA/browser, hardware and release gates; shared tests do not establish those gates.
 
 ## Offline development
+
+Windows pairing now has explicit inspection/comparison, protected local identity/
+intent history, independent HA browser approval, manual result lookup, Resume and
+unpair/disconnect controls. The HA management page's inspect installation action
+shows only validated identity/base metadata for that comparison. Neither path
+enables a default checkpoint provider or initializes/approves/resumes on startup.
+The independent inspection checker is `tools/check_gateway_pairing_context.py
+--vectors <explicit-file> --sha256 <exact-lowercase-SHA256>`. It changes no imported
+contracts or locks; actual HA/WSS and production checkpoint decisions remain gates.
+
+The retained client Library-read candidate is checked independently with
+`tools/check_gateway_library_request.py --vectors <explicit-file> --sha256
+<exact-lowercase-SHA256>`. It does not import contracts or update locks. The
+foundation suite exercises actual temporary SQL behind fake authenticated client
+dispatch, including revocation, owner replacement and exact stamp pinning. These
+checks do not establish installed HA/WSS interoperability or enable a default
+pairing/checkpoint provider.
 
 BACK-055 confirmed discovery now has a credential-free product-presence HTTP view
 and independent strict decoder. It exposes only constant product/version metadata,

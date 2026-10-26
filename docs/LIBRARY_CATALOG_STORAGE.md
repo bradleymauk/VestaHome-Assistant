@@ -1,11 +1,19 @@
 # Bundled catalog SQL storage
 
-This is the internal schema-five catalog owner, not a
+This is the internal schema-six catalog owner, not a
 live installation, migration or portable database contract. The installation host
-now selects this owner for fresh schema-five stores and readmits existing ones;
+now selects this owner for fresh schema-six stores and readmits existing ones;
 existing schema-four stores keep their user-only owner. The catalog initializer
 still refuses existing stores. No live HA deployment is implied.
 TODO.md owns delivery status and validation evidence.
+
+Schema six adds catalog_deletions(id, deleted_utc), written atomically with a
+bundled visibility change and cleared on restoration. Dates are canonical UTC;
+existing user deletion timestamps remain in items. Schema five has an explicit
+[offline upgrade with verified backup and guarded inverse](CATALOG_UPGRADE.md);
+startup still rejects it and never silently upgrades, resets or falls back.
+Other earlier catalog formats are unsupported. Existing schema-four stores remain on
+their separate user-only owner. Older schema-five references below are historical.
 
 ## Record ownership
 

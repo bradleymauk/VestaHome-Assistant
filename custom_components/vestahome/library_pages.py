@@ -6,6 +6,7 @@ from .domain._library_names import SAVED_CATEGORY_ID
 from .domain.library import LibraryError, _identity
 from .domain.library_names import comparison_key, normalize_name
 from .library_database import LibraryStorageError
+from .library_recent import time_key
 from .library_records import _timestamp
 
 PAGE_SIZE = 64
@@ -41,6 +42,7 @@ class LibrarySummary:
     deleted_count: int | None = None
     captured_utc: str | None = None
     category_name: str | None = None
+    deleted_utc: str | None = None
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -75,7 +77,10 @@ def page(
     include_counts=False,
     include_details=False,
     backwards=False,
+    recent=False,
 ):
+    if type(recent) is not bool or (recent and categories):
+        raise LibraryError("invalid_page")
     if type(backwards) is not bool or (backwards and categories):
         raise LibraryError("invalid_page")
     if type(include_details) is not bool or (include_details and categories):
@@ -87,7 +92,11 @@ def page(
     if category_id is not None:
         category_id = _identity(category_id)
         records.category_state(category_id)
-    scope = ("categories" if categories else "items", category_id, trashed)
+    scope = (
+        "categories" if categories else "items-recent" if recent else "items",
+        category_id,
+        trashed,
+    )
     collection = records.connection.execute(
         "SELECT collection_id FROM collection WHERE singleton=1"
     ).fetchone()[0]
@@ -128,24 +137,28 @@ def page(
             ", CASE WHEN length(CAST(captured_utc AS BLOB))<=40 THEN captured_utc END,"
             f" CASE WHEN length(CAST({category_name} AS BLOB))<=320 THEN {category_name} END,"
             " (SELECT CASE WHEN length(name_key)<=640 THEN name_key END"
-            " FROM categories WHERE id=items.category_id AND active=1)"
+            " FROM categories WHERE id=items.category_id AND active=1),"
+            " CASE WHEN length(deleted_utc)<=40 THEN deleted_utc END"
             if include_details
             else ""
         )
-        sql = f"SELECT {METADATA_COLUMNS}CASE WHEN length(category_id)=36 THEN category_id END,rank,{NAME_KEY_COLUMN}{details} FROM items WHERE trashed=?"
+        order = time_key("deleted_utc" if trashed else "captured_utc") if recent else "rank"
+        sql = f"SELECT {METADATA_COLUMNS}CASE WHEN length(category_id)=36 THEN category_id END,{order} AS sort_key,{NAME_KEY_COLUMN}{details} FROM items WHERE trashed=?"
         parameters = [int(trashed)]
         if category_id is not None:
             sql += " AND category_id=?"
             parameters.append(category_id)
         if cursor is not None:
             sql += (
-                " AND rank>=? AND (rank>? OR (rank=? AND id<?))"
+                " AND sort_key>=? AND (sort_key>? OR (sort_key=? AND id<?))"
                 if backwards
-                else " AND rank<=? AND (rank<? OR (rank=? AND id>?))"
+                else " AND sort_key<=? AND (sort_key<? OR (sort_key=? AND id>?))"
             )
             parameters.extend((cursor.position, cursor.position, cursor.position, cursor.identity))
         sql += (
-            " ORDER BY rank ASC,id DESC LIMIT ?" if backwards else " ORDER BY rank DESC,id LIMIT ?"
+            " ORDER BY sort_key ASC,id DESC LIMIT ?"
+            if backwards
+            else " ORDER BY sort_key DESC,id LIMIT ?"
         )
     parameters.append(limit + 1)
     rows = records.connection.execute(sql, parameters).fetchall()
@@ -164,6 +177,8 @@ def page(
                 raise ValueError()
             if include_details:
                 _timestamp(row[6])
+                if trashed:
+                    _timestamp(row[9])
                 if normalize_name(row[7]) != row[7] or (
                     not trashed and comparison_key(row[7]).encode("utf-8") != row[8]
                 ):
@@ -178,6 +193,7 @@ def page(
                     row[7] if include_counts else None,
                     row[6] if include_details else None,
                     row[7] if include_details else None,
+                    row[9] if include_details else None,
                 )
             )
     except ValueError, TypeError:

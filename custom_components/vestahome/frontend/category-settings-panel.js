@@ -1,5 +1,6 @@
 // Settings presentation over the existing Library client, receipts and store.
-import {UI_LABELS} from './shared-labels.js';
+import {BOARD_LABELS} from './board-labels.js';
+import {UI_LABELS} from './board-labels.js';
 import {libraryError} from './library-client.js';
 import {libraryOrder,moveLibraryIdentity,insertLibraryIdentity} from './library-panel.js';
 import {dialogChrome,savedFeedback} from './dialog-chrome.js';
@@ -96,8 +97,8 @@ export class CategorySettingsPanel {
       const actions=document.createElement('div');actions.className='settings-category-actions';
       const button=(label,call)=>{const value=document.createElement('button');value.type='button';value.textContent=label;value.onclick=call;actions.append(value);return value;};
       const protectedRow=entry.id===this.library.savedId;
-      if(this.editing===entry.id){const input=document.createElement('input');input.value=entry.name;input.maxLength=80;input.setAttribute('aria-label',UI_LABELS.CategoryName);input.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();this.rename(entry,input.value);}};row.append(input);button(UI_LABELS.Save,()=>this.rename(entry,input.value));button(UI_LABELS.Cancel,()=>{this.editing=null;this.draw();});}
-      else{row.append(name);editButton(button(UI_LABELS.LibraryCategoryEdit,()=>{if(this.locked())return;this.editing=entry.id;this.removing=null;this.draw();this.q('input')?.focus();}),UI_LABELS.LibraryCategoryEdit+' — '+entry.name);trashButton(button(UI_LABELS.DeleteTitleCase,()=>{if(this.locked())return;this.removing=entry.id;this.editing=null;this.draw();}),UI_LABELS.DeleteTitleCase+' — '+entry.name);}
+      if(this.editing===entry.id){const input=document.createElement('input');input.value=entry.name;input.maxLength=80;input.setAttribute('aria-label',UI_LABELS.CategoryName);input.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();this.rename(entry,input.value);}};row.append(input);button(UI_LABELS.Cancel,()=>{this.editing=null;this.draw();});button(UI_LABELS.Save,()=>this.rename(entry,input.value));}
+      else{row.append(name);editButton(button(UI_LABELS.LibraryCategoryEdit,()=>{if(this.locked())return;this.editing=entry.id;this.removing=null;this.draw();this.q('input')?.focus();}),UI_LABELS.LibraryCategoryEdit+' — '+entry.name);trashButton(button(BOARD_LABELS.DeleteTitleCase,()=>{if(this.locked())return;this.removing=entry.id;this.editing=null;this.draw();}),BOARD_LABELS.DeleteTitleCase+' — '+entry.name);}
       if(protectedRow)for(const control of actions.children)control.dataset.protected='';
       row.append(count,actions);
       row.draggable=!protectedRow&&!this.locked()&&this.editing!==entry.id&&this.removing!==entry.id;row.title=protectedRow?'Saved stays last.':UI_LABELS.LibraryCategoryDragHelp;

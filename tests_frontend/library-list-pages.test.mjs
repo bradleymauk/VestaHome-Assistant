@@ -35,7 +35,7 @@ test('Saved and Deleted Previous retain scope/projection and clear all selection
     const {value,events,previous,q}=fixture(view),read=value.client.page;
     value.client.page=async(op,args)=>{assert.equal(value.savedSelection.size,0);assert.equal(value.deletedSelection.size,0);assert.equal(value.selected,null);return read(op,args);};
     await value.navigateLibraryPage(-1);
-    assert.deepEqual(events.find(event=>event.op),{op:'page_items',args:{limit:32,cursor:previous,trashed:view==='deleted',category_id:'category',backwards:true,include_details:true,...(view==='saved'?{users_only:true}:{})}});
+    assert.deepEqual(events.find(event=>event.op),{op:'page_items',args:{limit:32,cursor:previous,trashed:view==='deleted',category_id:'category',backwards:true,include_details:true,recent:true,...(view==='saved'?{users_only:true}:{})}});
     assert.equal(value.savedAnchor,null);assert.equal(value.deletedAnchor,null);assert.equal(value.selected,null);assert.deepEqual(value.pageEntries.map(entry=>entry.id),['new']);assert.equal(value.focusAfterElement,q('[data-item]'));
   }
 });
@@ -117,7 +117,7 @@ test('Late keyboard page hand-off cannot select from a replacement page, session
 test('Plain Saved/Deleted Home/End selects collection endpoints with one bounded query and pointed validation',async()=>{
   for(const view of ['saved','deleted'])for(const [name,identity] of [['Home','new0'],['End','new3']]){
     const {value,key,events}=keyboardFixture(view),event=key(name,1);await value.handleLibraryKey(event);
-    const requests=events.filter(item=>item.op);assert.equal(requests.length,2);assert.deepEqual(requests[0].args,{limit:32,cursor:null,trashed:view==='deleted',category_id:'category',include_details:true,...(name==='End'?{backwards:true}:{}),...(view==='saved'?{users_only:true}:{})});
+    const requests=events.filter(item=>item.op);assert.equal(requests.length,2);assert.deepEqual(requests[0].args,{limit:32,cursor:null,trashed:view==='deleted',category_id:'category',include_details:true,recent:true,...(name==='End'?{backwards:true}:{}),...(view==='saved'?{users_only:true}:{})});
     assert.equal(requests[1].args.limit,1);assert.equal(value.selected.id,identity);assert.deepEqual([...(view==='saved'?value.savedSelection:value.deletedSelection)],[identity]);assert.equal(value.focusAfterElement.dataset.item,identity);assert.equal(event.defaultPrevented,true);
   }
 });

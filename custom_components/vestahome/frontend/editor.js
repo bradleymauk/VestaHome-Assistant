@@ -1,5 +1,5 @@
 // Logical cells only. The authenticated backend supplies the character vocabulary.
-import {UI_LABELS} from './shared-labels.js';
+import {UI_LABELS} from './board-labels.js';
 import {flapIntervalMilliseconds} from './presentation-settings.js';
 export const ROWS = 6;
 export const COLUMNS = 22;

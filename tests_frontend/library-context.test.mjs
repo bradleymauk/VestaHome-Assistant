@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {LibraryPanel,libraryMenuActions,libraryMenuPosition} from '../custom_components/vestahome/frontend/library-panel.js';
 import {LibraryClient} from '../custom_components/vestahome/frontend/library-client.js';
-import {UI_LABELS} from '../custom_components/vestahome/frontend/shared-labels.js';
+import {UI_LABELS} from '../custom_components/vestahome/frontend/board-labels.js';
 import {ColorPatternState,createColorPattern,PATTERN_COLORS} from '../custom_components/vestahome/frontend/color-pattern.js';
 
 // Deliberately small DOM double: tests assert ownership/routing, not rendering
@@ -38,6 +38,23 @@ test('Variant load refuses changed identity revision category lifecycle link sel
     value.workspace.edit=()=>assert.fail('Do not load stale content');await assert.rejects(value.loadSelected(),{code:mode==='generation'?'stale_generation':mode==='session'?'library_session_changed':'stale_revision'});assert.equal(value.library.open,true);assert.equal(value.loaded,undefined);
   }
 }));
+
+
+test('Carousel rename opens a name-only popup without replacing its tile or mutating content',()=>withDocument(async()=>{
+  const {value,row,item}=fixture();item.is_original=false;await value.openLibraryContext(row);
+  const fields=new Map(),popup=node('dialog');for(const selector of ['h2','[data-name-label]','[data-rename-field]','[data-move-field]','[data-library-name]'])fields.set(selector,node());
+  popup.querySelector=selector=>fields.get(selector);value.edit=popup;let shown=null;value.show=dialog=>{shown=dialog;};
+  await value.chooseLibraryContext('edit');
+  assert.equal(shown,popup);assert.equal(value.editMode,'rename');assert.equal(value.editTarget,item);assert.equal(value.editGeneration,'9');
+  assert.equal(fields.get('[data-library-name]').value,item.name);assert.equal(fields.get('[data-move-field]').hidden,true);
+  assert.equal(value.focusAfterElement,fields.get('[data-library-name]'));assert.equal(value.inlineCarousel,undefined);assert.equal(row.isConnected,true);assert.deepEqual(value.events,['preview']);
+}));
+
+test('Duplicate name/category feedback marks the actual name field and focuses correction',()=>{
+  const value=Object.create(LibraryPanel.prototype),dialog=node('dialog'),input=node('input');value.library=node('dialog');dialog.querySelector=()=>input;
+  value.markNameError(dialog,'duplicate_category');assert.equal(input.attributes['aria-invalid'],'true');assert.equal(value.focusAfterElement,input);assert.equal(dialog.dataset.validationError,'duplicate_category');
+  input.removeAttribute('aria-invalid');value.focusAfterElement=null;value.markNameError(dialog,'library_busy');assert.equal(input.attributes['aria-invalid'],undefined);assert.equal(value.focusAfterElement,null);
+});
 
 test('User item load keeps its typed point read and does not request an original variant',()=>withDocument(async()=>{
   const {value,item}=fixture();value.selected={...item,is_original:false,trashed:false};value.client.get=async(id,op)=>{assert.equal(id,item.id);assert.equal(op,'get');return value.selected;};value.client.variant=()=>assert.fail('A user board is not a package variant');value.workspace.edit=operation=>operation();value.workspace.draft={load:message=>value.events.push(message)};
@@ -137,8 +154,8 @@ function fixture(kind='item') {
 }
 
 test('Library menu entries and label case match WPF exactly, with no Saved/All/Deleted menu',()=>{
-  assert.deepEqual(libraryMenuActions('item','original','saved','graphics'),[{action:'delete',label:'Delete'}]);
-  assert.deepEqual(libraryMenuActions('category','category','saved','graphics'),[{action:'edit',label:'Edit'},{action:'delete',label:'Delete'}]);
+  assert.deepEqual(libraryMenuActions('item','original','saved','graphics'),[{action:'delete',label:'delete'}]);
+  assert.deepEqual(libraryMenuActions('category','category','saved','graphics'),[{action:'edit',label:'edit'},{action:'delete',label:'delete'}]);
   for(const [kind,id,view] of [['category','saved','graphics'],['category','','saved'],['item','user','deleted'],['category','category','deleted']])assert.deepEqual(libraryMenuActions(kind,id,'saved',view),[]);
   assert.equal(UI_LABELS.LibraryPreviewLabel,'preview');assert.equal(UI_LABELS.Save,'save');
 });
@@ -148,9 +165,15 @@ test('Context position clamps to the viewport instead of overflowing at the poin
   assert.deepEqual(libraryMenuPosition({x:-100,y:-20},{width:140,height:80},{width:1000,height:700}),{left:12,top:12});
 });
 
+test('Carousel offers name editing only for saved records and no actions for Color field',()=>withDocument(async()=>{
+  const {value,item}=fixture();assert.equal(value.contextActions('item',item.id,'graphics').some(action=>action.action==='edit'),false);
+  item.is_original=false;for(const view of ['graphics','saved'])assert.deepEqual(value.contextActions('item',item.id,view).map(action=>[action.action,action.label]),[['edit','edit'],['delete','delete']]);
+  item.is_original=true;item.id='b34fa6e0-4d76-4fcb-9f82-51dad74b0001';assert.deepEqual(value.contextActions('item',item.id,'graphics'),[]);
+}));
+
 test('Right-click reads/selects the actual original without mutation; Delete uses its dedicated owner',()=>withDocument(async()=>{
   const {value,row,item}=fixture();await value.openLibraryContext(row,{clientX:980,clientY:690});
-  assert.equal(value.selected,item);assert.deepEqual(value.events,['preview']);assert.equal(value.contextMenu.open,true);assert.equal(value.contextChoices.children[0].textContent,'Delete');assert.equal(value.contextTarget.is_original,true);
+  assert.equal(value.selected,item);assert.deepEqual(value.events,['preview']);assert.equal(value.contextMenu.open,true);assert.equal(value.contextChoices.children[0].textContent,'delete');assert.equal(value.contextTarget.is_original,true);
   await value.chooseLibraryContext('delete');assert.deepEqual(value.events.at(-1),{command:'hide_original',args:{identity:'original',revision:'3',generation:'9'}});assert.equal(value.contextMenu.open,false);
 }));
 
@@ -163,7 +186,7 @@ test('Category menu generation probe accepts an actual zero-position cursor thro
     }});client.catalog=catalog;
     value.client.page=(...args)=>client.page(...args);
     await value.openLibraryContext(row);
-    assert.equal(value.contextMenu.open,true);assert.deepEqual(value.contextChoices.children.map(button=>button.textContent),['Edit','Delete','Category up','Category down']);assert.equal(calls.length,1);assert.deepEqual(value.events,[]);
+    assert.equal(value.contextMenu.open,true);assert.deepEqual(value.contextChoices.children.map(button=>button.textContent),['edit','delete','Category up','Category down']);assert.equal(calls.length,1);assert.deepEqual(value.events,[]);
   }
 }));
 
@@ -180,10 +203,10 @@ test('Context category ordering uses the captured identity rather than the selec
   assert.deepEqual(value.events,[{command:'reorder_categories',args:{identities:['category','other','saved'],generation:'9'}}]);assert.equal(value.railFocus,'category');
 }));
 
-test('Context organization refuses an obsolete session before ordering or opening a move dialog',()=>withDocument(async()=>{
+test('Removed item organization actions never order or open a move dialog',()=>withDocument(async()=>{
   for(const action of ['order-up','move-new']){
     const {value,row}=fixture();await value.openLibraryContext(row);value.librarySession++;
-    await assert.rejects(value.chooseLibraryContext(action),{code:'library_session_changed'});assert.deepEqual(value.events,['preview']);
+    assert.equal(value.chooseLibraryContext(action),undefined);assert.deepEqual(value.events,['preview']);
   }
 }));
 

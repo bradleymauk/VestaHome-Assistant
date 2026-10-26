@@ -78,6 +78,7 @@ test('Random color mode reserves swatch geometry without exposing hidden control
 
 test('Reviewed WPF board labels preserve current owner wording, casing and punctuation',()=>{
   assert.deepEqual(BOARD_LABELS,{
+    DeleteTitleCase:'delete',
     LibraryGraphicsTab:'Boards',PreviousGraphics:'Previous boards',NextGraphics:'Next boards',
     ApplyGraphicTooltip:'Select a board to load it into the playground.',DeleteGraphicTooltip:'Move this board to Deleted.',
     RestoreOriginalHeading:'Restore bundled original?',RestoreOriginalAction:'restore original',

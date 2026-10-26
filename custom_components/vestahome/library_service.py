@@ -153,6 +153,7 @@ class LibraryService:
         self._worker = None
         self._state = "new"
         self._shutdown_tasks = None
+        self._gateway_fences = set()
 
     @property
     def history_configured(self):
@@ -178,6 +179,17 @@ class LibraryService:
         self._on_loop()
         if self._shutdown_tasks is None:
             self._shutdown_tasks = frozenset(tasks)
+        self._retire_gateway_fences()
+
+    def watch_gateway_commit(self, fence):
+        """Loop-owned retirement on Library shutdown, never authority by itself."""
+        self._admit()
+        self._gateway_fences.add(fence)
+        return lambda: self._gateway_fences.discard(fence)
+
+    def _retire_gateway_fences(self):
+        for fence in self._gateway_fences:
+            fence.retire()
 
     def _check_shutdown(self):
         if self._shutdown_tasks is not None and asyncio.current_task() not in self._shutdown_tasks:
@@ -308,6 +320,18 @@ class LibraryService:
             self._launch(partial(read_portable, self._repository, identity, request, expected))
         )
 
+    async def async_gateway_mutation(self, identity, binding, request, phase, token, fence):
+        """Explicit writer composition only, sharing the single retained SQL worker."""
+        from .gateway_library_mutations import mutate, validate_inputs
+
+        self._admit()
+        validate_inputs(identity, binding, request, phase, token, fence)
+        return await self._wait(
+            self._launch(
+                partial(mutate, self._repository, identity, binding, request, phase, token, fence)
+            )
+        )
+
     async def async_execute(self, token, command, *args, **kwargs):
         """Execute/replay one token; cancellation is not evidence of rollback."""
         return await self._call(self._repository.execute, token, command, *args, **kwargs)
@@ -431,6 +455,7 @@ class LibraryService:
             return
         self._state = "closing"
         self._shutdown_tasks = frozenset()
+        self._retire_gateway_fences()
         worker = self._worker
         if worker is None:
             self._state = "closed"

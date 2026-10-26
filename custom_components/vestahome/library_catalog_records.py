@@ -1,4 +1,4 @@
-"""Transaction-local schema-five overlay primitives, not runtime command admission.
+"""Transaction-local schema-six overlay primitives, not runtime command admission.
 
 The owner must validate startup, serialize one same-thread transaction, roll back
 on failure, advance generation once when changed and acknowledge only after COMMIT.
@@ -7,6 +7,7 @@ entry point; runtime registration remains a separate admission gate.
 """
 
 from dataclasses import replace
+from datetime import UTC, datetime
 
 from .domain._library_names import SAVED_CATEGORY_ID
 from .domain.catalog_library import CatalogOverlay
@@ -19,9 +20,10 @@ from .library_database import LibraryDatabase, LibraryStorageError, _off_loop
 class CatalogRecords:
     """Point reads and metadata writes over the caller's owned transaction."""
 
-    def __init__(self, records, text):
+    def __init__(self, records, text, *, now=lambda: datetime.now(UTC)):
         _off_loop()
         self.records, self.connection = records, records.connection
+        self.now = now
         if not self.connection.in_transaction:
             raise LibraryStorageError("catalog_transaction_required")
         metadata = LibraryDatabase._metadata(
@@ -122,6 +124,23 @@ class CatalogRecords:
         """Write one fenced overlay; commit and generation belong to the caller."""
         current = self._expected(state.original_id, state.revision, self.records.generation)
         updated = replace(current, revision=current.revision + 1, **changes)
+        if not current.hidden and updated.hidden:
+            if self.catalog.asset(current.original_id).preset_key == "FullColorSolid":
+                raise LibraryError("protected_name")
+            instant = self.now()
+            if not isinstance(instant, datetime) or instant.tzinfo is None:
+                raise LibraryError("invalid_clock")
+            self.connection.execute(
+                "INSERT INTO catalog_deletions VALUES (?,?) ON CONFLICT(id) DO UPDATE SET deleted_utc=excluded.deleted_utc",
+                (
+                    current.original_id,
+                    instant.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+                ),
+            )
+        elif current.hidden and not updated.hidden:
+            self.connection.execute(
+                "DELETE FROM catalog_deletions WHERE id=?", (current.original_id,)
+            )
         result = self.connection.execute(
             "UPDATE catalog_overlays SET revision=?,category_id=?,rank=?,hidden=?,purged=?,replacement_id=? "
             "WHERE id=? AND revision=?",
@@ -144,16 +163,11 @@ class CatalogRecords:
     def hide_original(self, identity, revision, generation):
         """Change visibility only; repeated current hide is an exact no-op."""
         state = self._expected(identity, revision, generation)
+        if self.catalog.asset(identity).preset_key == "FullColorSolid":
+            raise LibraryError("protected_name")
         if state.hidden:
             return state
-        changed = self.connection.execute(
-            "UPDATE catalog_overlays SET hidden=1,revision=revision+1 WHERE id=? AND revision=?",
-            (identity, revision),
-        )
-        if changed.rowcount != 1:
-            raise LibraryError("stale_revision")
-        self.records.changed = True
-        return replace(state, hidden=True, revision=revision + 1)
+        return self.update(state, hidden=True)
 
     def move_original(self, identity, revision, generation, category_id):
         """Move one visible original's category metadata, retaining its logical payload/rank."""
@@ -223,7 +237,7 @@ class CatalogRecords:
                 is not None
             )
             changes = {}
-            if assigned and disposition != "delete":
+            if assigned and (disposition != "delete" or asset.preset_key == "FullColorSolid"):
                 changes["category_id"] = SAVED_CATEGORY_ID
             elif assigned and not state.hidden:
                 changes["hidden"] = True

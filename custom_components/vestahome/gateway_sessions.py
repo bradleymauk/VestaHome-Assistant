@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from contextlib import ExitStack
 from dataclasses import replace
 
 from .gateway_approvals import ApprovalError
@@ -215,3 +216,19 @@ class SessionGrant:
     def check(self):
         self._grant.check()
         self._lease.check()
+
+    @property
+    def receipt_binding(self):
+        self.check()
+        return self._grant.receipt_binding
+
+    def watch_commit(self, fence):
+        self.check()
+        cleanup = ExitStack()
+        try:
+            cleanup.callback(self._grant.watch_commit(fence))
+            cleanup.callback(self._lease.watch_commit(fence))
+            return cleanup.close
+        except BaseException:
+            cleanup.close()
+            raise

@@ -7,6 +7,8 @@ from .domain._library_names import SAVED_CATEGORY_ID
 from .domain.library import LibraryError, _identity
 from .domain.library_names import comparison_key, normalize_name
 from .library_database import LibraryStorageError
+from .library_recent import time_key
+from .library_records import _timestamp
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -18,6 +20,7 @@ class CatalogSummary:
     is_original: bool
     captured_utc: str | None = None
     category_name: str | None = None
+    deleted_utc: str | None = None
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -38,6 +41,7 @@ def items(
     users_only=False,
     include_details=False,
     backwards=False,
+    recent=False,
 ):
     catalog.guard()
     records, connection = catalog.records, catalog.connection
@@ -48,18 +52,26 @@ def items(
         or type(users_only) is not bool
         or type(include_details) is not bool
         or type(backwards) is not bool
+        or type(recent) is not bool
         or (include_details and not (users_only or trashed))
+        or (recent and not (users_only or trashed))
     ):
         raise LibraryError("invalid_page")
     if category_id is not None:
         category_id = _identity(category_id)
         records.category_state(category_id)
     if users_only:
-        scope = ("catalog-user-items", category_id, trashed)
+        scope = (
+            "catalog-user-items-recent" if recent else "catalog-user-items",
+            category_id,
+            trashed,
+        )
         if cursor is not None:
             if type(cursor) is not library_pages.PageCursor or cursor.scope != scope:
                 raise LibraryError("invalid_page_cursor")
-            cursor = replace(cursor, scope=("items", category_id, trashed))
+            cursor = replace(
+                cursor, scope=("items-recent" if recent else "items", category_id, trashed)
+            )
         page = library_pages.page(
             records,
             category_id=category_id,
@@ -68,6 +80,7 @@ def items(
             cursor=cursor,
             include_details=include_details,
             backwards=backwards,
+            recent=recent,
         )
         return CatalogPage(
             page.generation,
@@ -80,13 +93,14 @@ def items(
                     False,
                     entry.captured_utc,
                     entry.category_name,
+                    entry.deleted_utc,
                 )
                 for entry in page.entries
             ),
             replace(page.next_cursor, scope=scope) if page.next_cursor else None,
             replace(page.previous_cursor, scope=scope) if page.previous_cursor else None,
         )
-    scope = ("catalog-items", category_id, trashed)
+    scope = ("catalog-items-recent" if recent else "catalog-items", category_id, trashed)
     collection = connection.execute(
         "SELECT collection_id FROM collection WHERE singleton=1"
     ).fetchone()[0]
@@ -104,18 +118,20 @@ def items(
         if cursor.generation != records.generation:
             raise LibraryError("stale_page")
     sql = (
-        "WITH candidates AS (SELECT id,name,revision,category_id,rank,name_key,0 AS original,deleted_category_name AS archived_category "
+        "WITH candidates AS (SELECT id,name,revision,category_id,rank,name_key,0 AS original,deleted_category_name AS archived_category,deleted_utc "
         "FROM items WHERE trashed=? UNION ALL "
-        "SELECT o.id,a.name,o.revision,o.category_id,o.rank,a.name_key,1,NULL FROM catalog_overlays o "
+        "SELECT o.id,a.name,o.revision,o.category_id,o.rank,a.name_key,1,NULL,(SELECT deleted_utc FROM catalog_deletions WHERE id=o.id) FROM catalog_overlays o "
         "JOIN catalog_assets a ON a.id=o.id WHERE o.hidden=? AND o.purged=0) "
         "SELECT CASE WHEN length(id)=36 THEN id END, "
         "CASE WHEN length(CAST(name AS BLOB))<=320 THEN name END,revision,"
-        "CASE WHEN length(category_id)=36 THEN category_id END,rank,"
+        "CASE WHEN length(category_id)=36 THEN category_id END,"
+        + (time_key("deleted_utc") if recent else "rank")
+        + " AS sort_key,"
         "CASE WHEN length(name_key)<=640 THEN name_key END,original"
     )
     if include_details:
         category_name = "COALESCE(archived_category,(SELECT name FROM categories WHERE id=candidates.category_id))"
-        sql += f",CASE WHEN length(CAST({category_name} AS BLOB))<=320 THEN {category_name} END"
+        sql += f",CASE WHEN length(CAST({category_name} AS BLOB))<=320 THEN {category_name} END,CASE WHEN length(deleted_utc)<=40 THEN deleted_utc END"
     sql += " FROM candidates WHERE 1=1"
     parameters = [int(trashed), int(trashed)]
     if category_id is not None:
@@ -123,12 +139,16 @@ def items(
         parameters.append(category_id)
     if cursor is not None:
         sql += (
-            " AND rank>=? AND (rank>? OR (rank=? AND id<?))"
+            " AND sort_key>=? AND (sort_key>? OR (sort_key=? AND id<?))"
             if backwards
-            else " AND rank<=? AND (rank<? OR (rank=? AND id>?))"
+            else " AND sort_key<=? AND (sort_key<? OR (sort_key=? AND id>?))"
         )
         parameters.extend((cursor.position, cursor.position, cursor.position, cursor.identity))
-    sql += " ORDER BY rank ASC,id DESC LIMIT ?" if backwards else " ORDER BY rank DESC,id LIMIT ?"
+    sql += (
+        " ORDER BY sort_key ASC,id DESC LIMIT ?"
+        if backwards
+        else " ORDER BY sort_key DESC,id LIMIT ?"
+    )
     parameters.append(limit + 1)
     rows = connection.execute(sql, parameters).fetchall()
     selected = rows[:limit]
@@ -150,6 +170,8 @@ def items(
                 raise ValueError()
             if include_details and normalize_name(row[7]) != row[7]:
                 raise ValueError()
+            if include_details and row[8] is not None:
+                _timestamp(row[8])
             entries.append(
                 CatalogSummary(
                     _identity(identity),
@@ -158,6 +180,7 @@ def items(
                     _identity(category),
                     bool(original),
                     category_name=row[7] if include_details else None,
+                    deleted_utc=row[8] if include_details else None,
                 )
             )
     except ValueError, TypeError:

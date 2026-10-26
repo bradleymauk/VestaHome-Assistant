@@ -120,6 +120,7 @@ class SqliteLibrary:
         cursor=None,
         include_details=False,
         backwards=False,
+        recent=False,
     ):
         """Read a stable bounded metadata page, rejecting changed generations."""
         return self._transaction(
@@ -131,6 +132,7 @@ class SqliteLibrary:
                 cursor=cursor,
                 include_details=include_details,
                 backwards=backwards,
+                recent=recent,
             ),
             write=False,
         )

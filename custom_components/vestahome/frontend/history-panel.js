@@ -1,6 +1,6 @@
 import {validateMessage} from './editor.js';
 import {capturedTime} from './library-client.js';
-import {UI_LABELS} from './shared-labels.js';
+import {UI_LABELS} from './board-labels.js';
 import {BOARD_LABELS} from './board-labels.js';
 import {BoardHover} from './board-hover.js';
 import {trashButton} from './library-icons.js';
@@ -103,7 +103,7 @@ export class HistoryPanel {
     this.workspace=workspace;this.metadata=metadata;this.renderer=renderer;this.client=new HistoryClient(workspace.values);this.epoch=0;this.working=false;
     this.button=workspace.shadowRoot.querySelector('[data-history]');this.button.disabled=false;this.button.title=UI_LABELS.History;this.button.setAttribute('aria-label',UI_LABELS.History);this.button.onclick=()=>this.open();
     this.dialog=document.createElement('dialog');this.dialog.className='history-panel';this.dialog.setAttribute('aria-labelledby','history-title');this.dialog.dataset.publishHistory='';
-    this.dialog.innerHTML=`<h2 id="history-title">${UI_LABELS.History}</h2><p>Published and observed boards · newest first · last 30 across all boards. Select to preview; Ctrl toggles and Shift extends the selection.</p><p data-notice role="status" aria-live="polite"></p><div data-entries role="listbox" aria-label="Board History" aria-multiselectable="true"></div><section data-detail hidden><div class="board" data-preview role="img"></div><p>${UI_LABELS.LibraryPreviewLabel}</p></section><footer><span data-count aria-live="polite"></span><button data-refresh>refresh</button><button data-initialize>Initialize History</button><button data-upgrade hidden>Upgrade History</button><button data-check hidden>Check original deletion</button><button data-delete-selected hidden disabled>${UI_LABELS.DeleteTitleCase}</button><button data-close>Close</button><button data-load class="primary" disabled>${UI_LABELS.UseInPlayground}</button></footer>`;
+    this.dialog.innerHTML=`<h2 id="history-title">${UI_LABELS.History}</h2><p>Published and observed boards · newest first · last 30 across all boards. Select to preview; Ctrl toggles and Shift extends the selection.</p><p data-notice role="status" aria-live="polite"></p><div data-entries role="listbox" aria-label="Board History" aria-multiselectable="true"></div><section data-detail hidden><div class="board" data-preview role="img"></div></section><footer><span data-count aria-live="polite"></span><button data-refresh>refresh</button><button data-initialize>Initialize History</button><button data-upgrade hidden>Upgrade History</button><button data-check hidden>Check original deletion</button><button data-delete-selected hidden disabled>${UI_LABELS.DeleteTitleCase}</button><button data-close>Close</button><button data-load class="primary" disabled>${UI_LABELS.UseInPlayground}</button></footer>`;
     workspace.shadowRoot.append(this.dialog);
     this.detail=this.q('[data-detail]');this.previewElement=this.q('[data-preview]');this.q('[data-load]').hidden=true;
     trashButton(this.q('[data-delete-selected]'),BOARD_LABELS.DeleteManageItems);
@@ -134,7 +134,7 @@ export class HistoryPanel {
     this.q('[data-delete-selected]').hidden=!bulkDelete;
     this.q('[data-delete-selected]').disabled=this.working||pending||!bulkDelete;
     this.q('[data-upgrade]').disabled=this.working||pending;this.q('[data-initialize]').disabled=this.working||pending;
-    this.q('[data-check]').hidden=!pending;this.q('[data-count]').textContent=count?`${count} selected`:'';
+    this.q('[data-check]').hidden=!pending;this.q('[data-count]').textContent='';
     for(const row of this.q('[data-entries]').children) {
       row.querySelector('[data-history-select]').setAttribute('aria-selected',String(this.selection?.has(row.dataset.identity)));
       for(const button of row.querySelectorAll('[data-row-action]')) {button.hidden=count>1;button.disabled=this.working||pending||(button.dataset.rowAction==='delete'&&!([2,3].includes(this.scope?.schema_version)));}
@@ -172,13 +172,13 @@ export class HistoryPanel {
   }
   adopt(page) {
     this.scope=page;this.selection=new Set();this.anchor=null;this.clear();
-    this.q('[data-notice]').textContent=this.client.pending?'An original deletion needs its outcome checked.':page.entries.length?'Select a History entry to preview.':'';
+    this.q('[data-notice]').textContent=this.client.pending?'An original deletion needs its outcome checked.':'';
     this.q('[data-initialize]').hidden=true;this.q('[data-upgrade]').hidden=page.schema_version===3;
     this.q('[data-entries]').replaceChildren(...page.entries.map((entry,index)=>{
       const row=document.createElement('div');row.className='history-row';row.dataset.identity=entry.id;row.setAttribute('role','presentation');
       const choice=document.createElement('button');choice.type='button';choice.className='history-select';choice.dataset.historySelect='';choice.tabIndex=index===0?0:-1;choice.setAttribute('role','option');choice.setAttribute('aria-selected','false');choice.setAttribute('aria-keyshortcuts','Delete Control+A Control+Space Shift+ArrowUp Shift+ArrowDown Shift+Home Shift+End');
       const badge=document.createElement('span');badge.className='history-initial';const initial=[...entry.target_name][0].toUpperCase();this.renderer(badge,[this.workspace.values.has(initial)?initial:'Blank'],this.metadata.display);badge.setAttribute('aria-hidden','true');
-      const label=document.createElement('span'),name=document.createElement('strong'),detail=document.createElement('time');label.className='history-label';name.textContent=(entry.source==='observed'?'Observed on ':'Published to ')+entry.target_name;detail.dateTime=entry.published_utc;detail.title=entry.published_utc;detail.textContent=`${entry.source==='playground'?'Playground':entry.source==='observed'?'Observed physical board':'Published physical board'} · ${friendlyDateTime(entry.published_utc)}`;label.append(name,detail);choice.append(badge,label);
+      const label=document.createElement('span'),name=document.createElement('strong'),detail=document.createElement('time');label.className='history-label';name.textContent=(entry.source==='observed'?'Observed on ':'')+entry.target_name;detail.dateTime=entry.published_utc;detail.title=entry.published_utc;detail.textContent=`${entry.source==='playground'?'Playground':entry.source==='observed'?'Observed physical board':'Published physical board'} · ${friendlyDateTime(entry.published_utc)}`;label.append(name,detail);choice.append(badge,label);
       const actions=document.createElement('div');actions.className='history-actions';actions.setAttribute('role','group');actions.setAttribute('aria-label',`${entry.target_name} actions`);row.append(choice,actions);
       for(const [action,text] of [['delete',UI_LABELS.DeleteTitleCase],['load',UI_LABELS.UseInPlayground]]) {
         const button=document.createElement('button');button.type='button';button.dataset.rowAction=action;button.textContent=text;button.setAttribute('aria-label',`${text}: ${entry.target_name}`);

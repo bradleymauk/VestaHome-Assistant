@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {CategorySettingsPanel} from '../custom_components/vestahome/frontend/category-settings-panel.js';
 import {SettingsInformation,diagnosticRows,detailRows,aboutHeaderBits} from '../custom_components/vestahome/frontend/settings-information.js';
-import {UI_LABELS} from '../custom_components/vestahome/frontend/shared-labels.js';
+import {UI_LABELS} from '../custom_components/vestahome/frontend/board-labels.js';
 import {SHARED_LINKS,PACKAGE_INFO} from '../custom_components/vestahome/frontend/settings-resources.js';
 
 const deferred=()=>{let resolve;const promise=new Promise(done=>resolve=done);return {promise,resolve};};
@@ -132,9 +132,9 @@ test('Category rows render unsafe names as text, rename in the same row and omit
     value.draw();let rows=value.q('[data-category-rows]').children;assert.equal(rows.length,1);assert.equal(rows[0].children[1].textContent,'<img src=synthetic>');assert.equal(rows[0].children[2].textContent,'2');assert.equal(rows[0].draggable,true);assert.equal(rows.some(row=>row.dataset.categoryId==='saved'),false);assert.equal(value.page.entries.length,2);
     const [edit,remove]=rows[0].children[3].children;
     assert.match(edit.innerHTML,/viewBox="0 0 24 24" aria-hidden="true"/);assert.match(remove.innerHTML,/viewBox="0 0 24 24" aria-hidden="true"/);
-    assert.equal(edit['aria-label'],UI_LABELS.LibraryCategoryEdit+' — <img src=synthetic>');assert.equal(remove.title,UI_LABELS.DeleteTitleCase+' — <img src=synthetic>');
+    assert.equal(edit['aria-label'],UI_LABELS.LibraryCategoryEdit+' — <img src=synthetic>');assert.equal(remove.title,'delete — <img src=synthetic>');
     assert.doesNotMatch(edit.innerHTML+remove.innerHTML,/<img/);
-    value.editing='a';value.draw();rows=value.q('[data-category-rows]').children;assert.equal(rows.length,1);assert.equal(rows[0].children[1].value,'<img src=synthetic>');
+    value.editing='a';value.draw();rows=value.q('[data-category-rows]').children;assert.equal(rows.length,1);assert.equal(rows[0].children[1].value,'<img src=synthetic>');assert.deepEqual(rows[0].children[3].children.map(button=>button.textContent),['cancel','save']);
   }finally{if(previous)Object.defineProperty(globalThis,'document',previous);else delete globalThis.document;}
 });
 test('Diagnostics admits only fixed status labels and never reads private payloads or echoes arbitrary errors',()=>{

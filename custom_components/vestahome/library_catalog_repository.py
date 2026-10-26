@@ -1,4 +1,4 @@
-"""Schema-five repository selected only by explicit version/installation admission.
+"""Schema-six repository selected only by explicit version/installation admission.
 
 Admit an existing candidate read-only before use. Only SQLite's guarded native
 hot-journal rollback may write during startup. No creation, migration or reset.
@@ -33,10 +33,14 @@ class CatalogRepository:
         self.new_id, self.now = new_id, now
         self._admitted = False
 
-    def _transaction(self, operation, *, write=False, startup=False, recover=False):
+    def _transaction(
+        self, operation, *, write=False, startup=False, recover=False, before_commit=None
+    ):
         _off_loop()
         if not startup and not self._admitted:
             raise LibraryStorageError("catalog_startup_required")
+        if before_commit is not None and not write:
+            raise LibraryError("invalid_operation")
         try:
             with closing(self.database._connect(readonly=not (write or recover))) as connection:
                 connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
@@ -47,13 +51,17 @@ class CatalogRepository:
                     if recover:
                         connection.execute("PRAGMA query_only=ON")
                     records = LibraryRecords(connection, metadata.generation)
-                    result = operation(records if startup else CatalogRecords(records, self.text))
+                    result = operation(
+                        records if startup else CatalogRecords(records, self.text, now=self.now)
+                    )
                     if records.changed:
                         connection.execute(
                             "UPDATE collection SET generation=generation+1 WHERE singleton=1"
                         )
                     if write:
                         self._before_commit(connection)
+                        if before_commit is not None:
+                            before_commit()
                     connection.execute("COMMIT")
                     if write:
                         self._after_commit()
@@ -183,6 +191,7 @@ class CatalogRepository:
         users_only=False,
         include_details=False,
         backwards=False,
+        recent=False,
     ):
         return self._transaction(
             lambda catalog: library_catalog_pages.items(
@@ -194,6 +203,7 @@ class CatalogRepository:
                 users_only=users_only,
                 include_details=include_details,
                 backwards=backwards,
+                recent=recent,
             )
         )
 

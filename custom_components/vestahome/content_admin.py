@@ -10,6 +10,8 @@ import sys
 
 from . import content_backup
 from .domain.library import LibraryError
+from .library_catalog_upgrade import inspect_catalog, maintain_catalog
+from .library_database import LibraryStorageError
 from .schedule_store import ScheduleStore
 
 
@@ -49,6 +51,17 @@ def _parser():
             command.add_argument("--confirm", action="store_true")
         if name not in ("review-schedules", "resume-schedules"):
             command.add_argument("--timeout", type=int, default=30)
+    for name in ("inspect-catalog", "upgrade-catalog", "rollback-catalog"):
+        command = commands.add_parser(name, allow_abbrev=False)
+        command.add_argument("--database", required=True)
+        command.add_argument("--timeout", type=int, default=30)
+        if name != "inspect-catalog":
+            command.add_argument("--backup", required=True)
+            command.add_argument("--collection-id", required=True)
+            command.add_argument("--generation", required=True)
+            command.add_argument("--host-stopped", action="store_true")
+            command.add_argument("--clients-closed", action="store_true")
+            command.add_argument("--confirm", action="store_true")
     return parser
 
 
@@ -72,8 +85,14 @@ def _schedule_review(directory):
 
 
 def _dispatch(args):
-    if args.action != "validate" and not (args.host_stopped and args.clients_closed):
+    if args.action not in ("validate", "inspect-catalog") and not (
+        args.host_stopped and args.clients_closed
+    ):
         raise content_backup.BackupError("content_maintenance_stop_required")
+    if args.action == "inspect-catalog":
+        return inspect_catalog(args.database, timeout=args.timeout)
+    if args.action in ("upgrade-catalog", "rollback-catalog"):
+        return _catalog_change(args)
     if args.action == "validate":
         content_backup.validate_backup(args.bundle, timeout=args.timeout)
         return {"result": "bundle_verified"}
@@ -103,11 +122,30 @@ def _dispatch(args):
     return {"result": "schedule_hold_released", "schedules": _schedule_review(args.directory)}
 
 
+def _catalog_change(args):
+    value = args.generation
+    if not (
+        value.isascii() and value.isdecimal() and len(value) <= 19 and str(int(value)) == value
+    ):
+        raise LibraryError("invalid_catalog_upgrade_request")
+    return maintain_catalog(
+        args.database,
+        args.backup,
+        args.collection_id,
+        int(value),
+        rollback=args.action == "rollback-catalog",
+        host_stopped=args.host_stopped,
+        clients_closed=args.clients_closed,
+        confirm=args.confirm,
+        timeout=args.timeout,
+    )
+
+
 def main(arguments=None):
     """Return a process exit status and constant failures, never raw exceptions."""
     try:
         result = {"ok": True, **_dispatch(_parser().parse_args(arguments))}
-    except LibraryError as error:
+    except (LibraryError, LibraryStorageError) as error:
         result = {"ok": False, "error": error.code}
     except Exception:
         # The operator boundary also redacts OS/parser/owner failures before any

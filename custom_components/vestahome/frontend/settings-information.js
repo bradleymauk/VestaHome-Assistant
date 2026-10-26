@@ -1,4 +1,4 @@
-import {UI_LABELS} from './shared-labels.js';
+import {UI_LABELS} from './board-labels.js';
 import {SHARED_LINKS,PACKAGE_INFO} from './settings-resources.js';
 
 const KNOWN={publish_status:['idle','sending','acknowledged','delivery_uncertain','failed','cancelled_before_dispatch'],readback_status:['idle','pending','matched','different','failed','superseded'],history_status:['idle','pending','saved','failed']};

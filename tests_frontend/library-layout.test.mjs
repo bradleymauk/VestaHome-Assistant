@@ -7,14 +7,20 @@ import {styles} from '../custom_components/vestahome/frontend/styles.js';
 test('Saved focus encloses its row, editors contrast, and Add category advertises drag and drop',()=>shell(async value=>{
   installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
   assert.match(css,/saved-board-row:has\(>\[data-item\]:focus-visible\)\{outline:2px solid/);
-  assert.match(css,/\.deleted-board-origin:has\(\.bundled-row-label\)\{margin-inline-end:50px\}/);
+  assert.match(css,/\.deleted-board-origin:has\(\.bundled-row-label\)\{margin-inline-end:25px\}/);
   assert.match(css,/\.deleted-row-selection:has\(>\[data-item\]:focus\)\{outline:2px solid var\(--primary-color\);outline-offset:-2px\}/);
-  assert.match(css,/\.deleted-row-selection:has\(\.bundled-row-label\)\{margin-inline-end:50px\}/);
+  assert.match(css,/\.deleted-row-selection\{[^}]*grid-template-columns:minmax\(0,1fr\) minmax\(100px,150px\)/);
   assert.match(css,/\.deleted-row-selection>\.deleted-board-origin\{margin-inline-end:0\}/);
   assert.match(css,/saved-inline-editor :is\(input,select\)\{background:var\(--vh-surface-window\);border:1px solid var\(--secondary-text-color\)/);
+  assert.match(css,/saved-board-row\.deleted-board-row\{grid-template-columns:minmax\(0,1fr\) 260px\}/);
   assert.match(css,/library-dragging \[data-add-category\]\{border:2px dotted/);
   assert.match(css,/data-add-category\]\[data-drop-position="move"\].*outline:2px dotted.*background:var\(--vh-surface-selected\)/);
 }));
+
+test('Dropdown category creation leaves no stale separate-button references in Library startup',async()=>{
+  const {readFileSync}=await import('node:fs');const source=readFileSync(new URL('../custom_components/vestahome/frontend/library-panel.js',import.meta.url),'utf8');
+  assert.doesNotMatch(source,/data-save-add-category/);
+});
 
 test('Saved and Deleted pin shared lowercase board wording in a centered collection overlay',()=>shell(async value=>{
   assert.deepEqual(LIBRARY_EMPTY_TEXT,{saved:'no saved boards',deleted:'no deleted boards'});assert.ok(Object.isFrozen(LIBRARY_EMPTY_TEXT));
@@ -97,8 +103,8 @@ test('Busy-control rule outranks the carousel disabled opacity without brighteni
 test('Organization menu retains protected categories and omits ordering without an explicit item scope',()=>{
   assert.deepEqual(libraryOrganizationActions('category','saved','saved','graphics'),[]);assert.deepEqual(libraryOrganizationActions('item','one','saved','deleted'),[]);
   assert.deepEqual(libraryOrganizationActions('category','birthday','saved','graphics').map(choice=>choice.action),['order-up','order-down']);
-  assert.deepEqual(libraryOrganizationActions('item','one','saved','graphics',false).map(choice=>choice.action),['move-new']);
-  assert.deepEqual(libraryOrganizationActions('item','one','saved','graphics',true).map(choice=>choice.action),['move-new','order-up','order-down']);
+  assert.deepEqual(libraryOrganizationActions('item','one','saved','graphics',false),[]);
+  assert.deepEqual(libraryOrganizationActions('item','one','saved','graphics',true),[]);
 });
 test('Empty Graphics preview is a complete independent 132-bit logical board',()=>{
   const first=blankLibraryMessage(),second=blankLibraryMessage();assert.equal(first.rows,6);assert.equal(first.columns,22);assert.equal(first.bits.flat().length,132);assert(first.bits.flat().every(value=>value==='Blank'));
@@ -197,7 +203,7 @@ test('Graphics divider retains a visible grip and full three-column layout below
   const controller=installLibraryLayout(value.root,value.layout,value.sidebar,value.content),css=value.root.children.at(-1).textContent;
   assert.match(css,/grid-template-columns:calc\(var\(--library-rail,170px\) \+ 16px\) 14px minmax\(0,1fr\)/);
   assert.match(css,/data-library-splitter\]\{display:flex/);assert.match(css,/data-library-splitter\]::after\{[^}]*width:4px;height:40px/);
-  assert.doesNotMatch(css,/@media\(max-width:700px\)/);assert.match(controller.splitter.title,/Drag to resize/);
+  assert.doesNotMatch(css,/@media\(max-width:700px\)\{[^}]*data-library-layout/);assert.match(controller.splitter.title,/Drag to resize/);
   value.layout.getBoundingClientRect=()=>({width:570});controller.apply(190);assert.equal(controller.width(),190);
 }));
 

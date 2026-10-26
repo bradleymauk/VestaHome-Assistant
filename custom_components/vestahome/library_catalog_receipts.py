@@ -1,4 +1,4 @@
-"""Explicit schema-five retry admission; no wire registration or private payload receipts."""
+"""Explicit catalog retry admission; no wire registration or private payload receipts."""
 
 import hashlib
 import inspect

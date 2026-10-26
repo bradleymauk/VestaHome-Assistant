@@ -8,7 +8,7 @@ import {BOARD_LABELS} from '../custom_components/vestahome/frontend/board-labels
 test('Deleted groups the name and bundled mark before the original right-hand action group',()=>{
   const source=readFileSync(new URL('../custom_components/vestahome/frontend/library-panel.js',import.meta.url),'utf8');
   assert.match(source,/\.deleted-board-row\{grid-template-columns:minmax\(0,1fr\) auto\}/);
-  assert.match(source,/selection\.append\(button,origin\);row\.append\(selection,actions\)/);
+  assert.match(source,/selection\.append\(button,category\);row\.append\(selection,actions\)/);
 });
 
 // Metadata/command ownership doubles, not native layout or browser focus proof.
@@ -40,7 +40,7 @@ test('Deleted rows use shared WPF type/restore labels and sibling permanent-dele
   assert.equal(UI_LABELS.RestoreMessage,'restore');assert.equal(BOARD_LABELS.PermanentlyDeleteItem,'Permanently delete board');
   for(const original of [false,true]){
     const {value,row,item}=fixture(original);item.category_name=original?'Holidays':'Custom category';const wrapper=value.deletedBoardRow(item,row),type=row.children[1],actions=wrapper.children[1];
-    assert.equal(wrapper.dataset.deletedRow,item.id);assert.equal(type.textContent,item.category_name);assert.equal(row.attributes['aria-describedby'],type.id);assert.equal(row.children[0].textContent,item.name);assert.equal(row.children[0].innerHTML,undefined);
+    assert.equal(wrapper.dataset.deletedRow,item.id);assert.equal(type.textContent,'');assert.equal(wrapper.children[0].children[1].textContent,item.category_name);assert.equal(row.attributes['aria-describedby'],type.id);assert.equal(row.children[0].textContent,item.name);assert.equal(row.children[0].innerHTML,undefined);
     assert.deepEqual(actions.children.map(control=>control.dataset.deletedAction),['purge','restore']);assert.equal(actions.children[1].textContent,'restore');assert.equal(actions.children[0].attributes['aria-label'],'Permanently delete board — '+item.name);assert.ok(row.children.every(child=>child.tag!=='button'));
     const calls=[];value.activateDeletedRow=(source,command)=>calls.push([source,command]);let stopped=0;for(const control of actions.children){control.onclick({stopPropagation(){stopped++;}});control.ondblclick({stopPropagation(){stopped++;}});}assert.deepEqual(calls,[[row,'purge'],[row,'restore']]);assert.equal(stopped,4);
   }
@@ -95,7 +95,7 @@ test('Deleted groups hide for multiple selection and disable all actions while b
 }));
 
 test('Bundled Deleted rows retain their app mark when collapsed and expanded',()=>withDocument(async()=>{
-  const {value,row,item}=fixture(true),wrapper=value.deletedBoardRow(item,row),origin=wrapper.children[0].children[1];
+  const {value,row,item}=fixture(true),wrapper=value.deletedBoardRow(item,row),origin=wrapper.children[0].children[1].children[0];
   assert.equal(origin.className,'deleted-board-origin');assert.equal(origin.children[0].className,'bundled-row-label');
   assert.match(origin.children[0].innerHTML,/<svg.*viewBox="0 0 24 24"/);assert.equal(origin.children[0].children[0].textContent,'bundled');
   value.deletedSelection.clear();value.syncDeletedRowActions();assert.equal(origin.children[0].children[0].textContent,'bundled');

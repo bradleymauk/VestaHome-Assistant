@@ -1,6 +1,6 @@
 // Actual product scheduling UI. Synthetic review may replace transport, never rows.
 import {validateMessage} from './editor.js';
-import {UI_LABELS} from './shared-labels.js';
+import {UI_LABELS} from './board-labels.js';
 import {BOARD_LABELS} from './board-labels.js';
 import {trashButton} from './library-icons.js';
 import {dialogChrome,savedFeedback} from './dialog-chrome.js';
@@ -73,11 +73,24 @@ export class SchedulePanel {
     host.dataset.listState=page.state!=='ready'?'not-enabled':page.entries.length?'populated':'empty';
     if(page.state!=='ready'){host.textContent='Scheduling has not been enabled. Existing or damaged stores will not be overwritten.';return;}
     if(!page.entries.length)host.textContent=BOARD_LABELS.ScheduleEmpty;
-    for(const entry of page.entries){const row=document.createElement('section');row.className='schedule-row';const label=document.createElement('span');const target=this.workspace.capabilities.boards.find(board=>board.entry_id===entry.target_id);label.textContent=`${target?.name||'Unavailable board'} · ${friendlyScheduleTime(entry.local)} · ${entry.zone} · ${entry.repeat} · ${entry.state}${entry.reason?' — '+entry.reason.replaceAll('_',' '):''}`;row.append(label);
+    for(const entry of page.entries){const row=document.createElement('section');row.className='schedule-row';const label=document.createElement('button');label.type='button';label.className='schedule-select';label.setAttribute('aria-expanded','false');label.setAttribute('aria-controls','schedule-preview-'+entry.id);const target=this.workspace.capabilities.boards.find(board=>board.entry_id===entry.target_id);
+      const name=document.createElement('strong'),time=document.createElement('time'),repeat=document.createElement('span'),state=document.createElement('span');name.className='schedule-board-name';name.textContent=target?.name||'Unavailable board';time.className='schedule-time';time.dateTime=entry.local;time.textContent=friendlyScheduleTime(entry.local);time.title=entry.zone;repeat.className='schedule-repeat';repeat.textContent=entry.repeat[0].toUpperCase()+entry.repeat.slice(1);state.className='schedule-state';state.textContent=entry.state[0].toUpperCase()+entry.state.slice(1);label.append(name,time,repeat,state);
+      if(entry.reason){const reason=document.createElement('span');reason.className='schedule-reason';reason.textContent=entry.reason.replaceAll('_',' ');label.append(reason);}label.onclick=()=>this.selectEntry(entry,row,label);row.append(label);
       for(const [action,text] of [['edit',UI_LABELS.LibraryCategoryEdit],['publish_now',UI_LABELS.PublishNow],['delete',UI_LABELS.DeleteTitleCase]]){const button=document.createElement('button');button.textContent=text;if(action==='delete')trashButton(button,`${text}: ${entry.local}`);button.dataset.scheduleMutation='true';button.dataset.scheduleClaimed=String(entry.state==='claimed');button.title=entry.state==='claimed'?'This occurrence is processing; wait and refresh before changing it.':text;button.disabled=entry.state==='claimed'||Boolean(this.client.pending);button.onclick=()=>action==='edit'?this.editEntry(entry):this.ask(action,entry);row.append(button);}host.append(row);}
     this.q('[data-quiet-enabled]').checked=page.quiet.enabled;const periods=this.q('[data-periods]');periods.replaceChildren();for(const [index,period] of page.quiet.periods.entries()){const label=document.createElement('label'),day=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][index];label.textContent=day;label.innerHTML+='<input type="checkbox" data-enabled><input type="time" data-start required><input type="time" data-end required>';label.querySelector('[data-enabled]').checked=period.enabled;label.querySelector('[data-start]').value=period.start;label.querySelector('[data-end]').value=period.end;for(const [key,text] of [['enabled','enabled'],['start','start'],['end','end']])label.querySelector(`[data-${key}]`).setAttribute('aria-label',day+' quiet hours '+text);periods.append(label);}
   }
   scope(op,extra={}){if(this.client.pending)throw fail('schedule_action_pending');require(this.page?.state==='ready');return Object.freeze({op,store_id:this.page.store_id,generation:this.page.generation,request_id:scheduleId(),...extra});}
+  selectEntry(entry,row,choice){
+    if(this.working)return;const scope=this.page,epoch=this.epoch;
+    for(const preview of this.dialog.querySelectorAll('.schedule-inline-preview'))preview.remove();
+    for(const button of this.dialog.querySelectorAll('.schedule-select'))button.setAttribute('aria-expanded','false');
+    return this.run(async()=>{
+      const record=await this.client.request({op:'get',store_id:scope.store_id,generation:scope.generation,id:entry.id});
+      if(epoch!==this.epoch||this.page!==scope||!this.dialog.open||!row.isConnected)return;
+      const preview=document.createElement('div');preview.className='board schedule-inline-preview';preview.id='schedule-preview-'+entry.id;preview.setAttribute('role','img');
+      this.renderer(preview,record.message.bits.flat(),this.workspace.capabilities.display,-1,[],'Scheduled board preview');row.append(preview);choice.setAttribute('aria-expanded','true');
+    }).then(()=>{if(epoch===this.epoch&&this.dialog.open&&choice.isConnected)choice.focus();});
+  }
   async create(){
     if(this.working)return;await this.open();if(this.page?.state!=='ready'||this.client.pending)return;
     const message={version:1,rows:6,columns:22,bits:Array.from({length:6},(_,row)=>this.workspace.draft.cells.slice(row*22,(row+1)*22))};

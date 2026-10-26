@@ -5,7 +5,7 @@ import {applicationPreviewTimeline} from '../custom_components/vestahome/fronten
 import {flapIntervalMilliseconds} from '../custom_components/vestahome/frontend/presentation-settings.js';
 import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
 import {readFileSync} from 'node:fs';
-import {UI_LABELS} from '../custom_components/vestahome/frontend/shared-labels.js';
+import {UI_LABELS} from '../custom_components/vestahome/frontend/board-labels.js';
 
 test('Presentation settings strictly admit a local boolean and WPF 1–5 speed',()=>{
   for(const animationSpeed of [1,4,5])assert.equal(presentationSettings({...DEFAULT_PRESENTATION,animationSpeed}).animationSpeed,animationSpeed);
@@ -69,8 +69,8 @@ test('Settings tabs and panels have complete stable accessible relationships',()
 
 test('Settings uses pinned WPF navigation and appearance names but not incompatible autosave or speed claims',()=>{
   const source=readFileSync(new URL('../custom_components/vestahome/frontend/settings-panel.js',import.meta.url),'utf8');
-  assert.equal(UI_LABELS.SettingsApplication,'Application');assert.equal(UI_LABELS.Boards,'Boards');assert.equal(UI_LABELS.SettingsDescription,'Manage your boards and application preferences.');
-  for(const name of ['SettingsApplication','Boards','UseFlapAnimationLabel','FlapAnimationSpeedLabel','Save','Cancel','Close'])assert.ok(source.includes('UI_LABELS.'+name));
+  assert.equal(UI_LABELS.SettingsApplication,'Application');assert.equal(UI_LABELS.SettingsVestaboards,'Vestaboards');assert.equal(UI_LABELS.SettingsDescription,'Manage your Vestaboards and application preferences.');
+  for(const name of ['SettingsApplication','SettingsVestaboards','UseFlapAnimationLabel','FlapAnimationSpeedLabel','Save','Cancel','Close'])assert.ok(source.includes('UI_LABELS.'+name));
   assert.doesNotMatch(source,/UI_LABELS.SettingsDescription/);
   assert.equal(UI_LABELS.ColorBlack,'Black');assert.equal(UI_LABELS.ColorWhite,'White');
   assert.doesNotMatch(source,/>General</);assert.doesNotMatch(source,/Changes save automatically|Animation speed \(%\)|data-finish/);

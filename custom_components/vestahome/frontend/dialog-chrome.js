@@ -1,4 +1,4 @@
-import {UI_LABELS} from './shared-labels.js';
+import {UI_LABELS} from './board-labels.js';
 
 const saveFeedbacks=new WeakMap();
 // Change only overlaid paint, never the label's measured size or commit outcome.

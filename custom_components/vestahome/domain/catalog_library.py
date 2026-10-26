@@ -194,6 +194,8 @@ class MemoryCatalogLibrary(MemoryLibrary):
     def hide_original(self, identity, revision, generation):
         """Hide an immutable original; a repeated current request is a no-op."""
         state = self._expected_original(identity, revision, generation)
+        if self.catalog.asset(identity).preset_key == "FullColorSolid":
+            raise LibraryError("protected_name")
         if state.hidden:
             return state
         updated = self._put_overlay(state, hidden=True)
@@ -416,7 +418,7 @@ class MemoryCatalogLibrary(MemoryLibrary):
         timestamp = self._timestamp() if members and not keep else None
         overlays, changes = self._overlays.copy(), {}
         for state in originals:
-            if keep:
+            if keep or self.catalog.asset(state.original_id).preset_key == "FullColorSolid":
                 overlays[state.original_id] = replace(
                     state, category_id=SAVED_CATEGORY_ID, revision=state.revision + 1
                 )

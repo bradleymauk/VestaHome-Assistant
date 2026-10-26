@@ -1,7 +1,7 @@
 // The installed Library owns this component. Review varies transport/data only.
 import {TemplateClient,MixedRecoveryClient,templateParameters} from './template-client.js';
 import {blankLibraryMessage} from './library-layout.js';
-import {UI_LABELS} from './shared-labels.js';
+import {UI_LABELS} from './board-labels.js';
 import {BOARD_LABELS} from './board-labels.js';
 import {BoardHover} from './board-hover.js';
 import {LIBRARY_TRASH_ICON,trashButton} from './library-icons.js';

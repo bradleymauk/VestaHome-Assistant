@@ -71,6 +71,11 @@ class LibraryReadSession:
             raise LibraryReadError()
         self._closed = True
 
+    @property
+    def stamp(self):
+        """Pinned transaction metadata only; never establishes authority."""
+        return self._stamp
+
     async def read_library(self, service, request, deliver):
         """Compose authorized delivery with the Library's retained SQL worker.
 

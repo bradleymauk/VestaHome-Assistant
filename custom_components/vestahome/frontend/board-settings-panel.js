@@ -1,4 +1,4 @@
-import {UI_LABELS} from './shared-labels.js';
+import {UI_LABELS} from './board-labels.js';
 import {BoardSettingsClient} from './board-settings-client.js';
 import {editButton,trashButton,roomIcon} from './library-icons.js';
 import {BOARD_TEXT as T} from './board-management-text.js';

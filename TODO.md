@@ -1,5 +1,256 @@
 # VestaHome Assistant work status
 
+## BACK-054 explicit acknowledgment backend (2026-10-26)
+
+Windows now implements the approved local acknowledgment disposition: complete
+live Library review, exact owner-bound one-use review, explicit confirmation,
+fresh unchanged-stamp check and atomic protected persistence. Original evidence
+and operation IDs remain; acknowledgment never means success/rollback or permits
+original execution. New edits need independent fresh proposals and authority.
+Later explicit lookup can add proven committed evidence without erasing the
+acknowledgment. No HA wire/schema/provider/imported-contract changes. Windows
+Release passes 36 Gateway and 43 selected integration tests with zero build/
+analyzer warnings/errors. Extended isolated Windows/Python tooling passes all
+seven cases plus 23 prerequisites; the new case uses actual HA catalog checks
+after acknowledging a typed conflict. No full suite, Debug for this slice,
+installed/live HA/TLS/device/credential access or activation. The prior ENG-009
+intermittent harness hold remains separate. User-facing recovery review and
+other acceptance gates remain before write UI/provider activation.
+
+## BACK-054 terminal-recovery decision approved (2026-10-26)
+
+Owner approved explicit user acknowledgment after a fresh trusted Library read
+and review, retaining the original operation and recovery evidence. A durable
+acknowledgment may release that original's local new-edit block; it cannot imply
+success, rollback, cancellation or permission to retry. The parent
+spec/home-assistant-library-mutations.md owns the policy. Implementation of the
+user-facing acknowledgment/review remains required before activation; unresolved,
+unacknowledged originals stay blocked. No Python transport, receipt schema, imported contract,
+provider or write UI activation changes. Documentation/text validation only.
+
+## HA-003 UI correction pass (2026-10-26)
+
+Carousel rename uses a name-only popup; Saved metadata editing stays inline.
+Duplicate/invalid save/category names receive red field and focus treatment.
+Saved editors omit visible Name/Category headers while keeping accessible names.
+History omits selection instructions, preview captions and selection counts;
+selected/focused rows include actions. Scrollable board lists reserve balanced
+scrollbar space. Settings uses Vestaboards. Local presentation overrides mirror
+owner AppText edits; imported/generated contract snapshots remain unchanged.
+All 150 affected frontend tests pass, as do changed JavaScript syntax and source
+text/diff checks. No full suite, live HA/device/credential access or deployment.
+Companion WPF build has zero warnings/errors and 154 view-model tests pass;
+native smoke exhausted its existing 120-second timeout. The separate native
+Layout scope passes (37 seconds), including popup/category footer, row geometry
+and minimum editor fit; this partial evidence does not clear full native
+acceptance. Local synthetic product UI: http://127.0.0.1:8775/.
+Human review remains for popup keyboard/focus behavior, duplicate field treatment,
+History selected previews, row action focus outlines and scrollbar spacing.
+
+## BACK-054 isolated candidate interoperability (2026-10-26)
+
+Explicit Windows test tooling drives the new stdio peer using the actual HA
+candidate dispatcher and temporary guarded approval/Library SQL stores behind
+synthetic principals/reviewer. Windows exercises its actual pairing-context and
+receipt decoders, Resume/read/cache/history owners. Six cases cover edit payload/
+date preservation, lost execution reply/fresh-Resume original lookup after later
+edits, typed conflict, revoked sessions, catalog/version mismatch and lost Prepare
+acknowledgement without replay. Parent owns process lifetime and disposable paths;
+no production dependency, provider default, imported lock or protocol change.
+All 49 focused peer/client/mutation Python tests and Ruff pass. Windows Release
+and Debug each pass six interoperability cases and 13 focused tests, with zero
+build/analyzer warnings/errors or failed/skipped tests. Three unchanged Debug
+interop repetitions also pass.
+One preliminary normal-edit assertion failure did not recur after adding phase
+diagnostics; its cause remains unproven and stays a diagnostic acceptance hold.
+No full HA gate, full suite/Strict, installed/TLS/WebSocket or restart/restore
+acceptance, UI, live data/device/credential access or deployment. Terminal recovery
+policy remains a parent TODO BRAD decision before write UI activation.
+
+## HA-003 Library board context menu simplification (2026-10-26)
+
+Board context menus offer lowercase edit/delete for saved records/replacements,
+delete only for ordinary bundled originals, and no actions for protected Color
+Field. Move to new category and Item up/down are removed; category ordering
+remains separate. Saved context edit uses the existing inline Saved row editor.
+Updated menu/removed-action regression expectations; frontend tests and visual
+verification were not run. The companion WPF CA1822 fix passed the repository's
+build-only Release workflow with zero warnings/errors; no test suite was run.
+
+## HA-003 Schedule/History/composer presentation follow-up (2026-10-25)
+
+Schedule rows show board name above a 10px-indented date/time, with recurrence
+and state beside the first line. Selecting the summary reads the captured
+message through the existing guarded schedule get request and expands a preview
+inline; it does not edit or publish. History titles omit `Published to ` while
+retaining observed-source wording. Composer alignment buttons are centered
+vertically beside the transition dropdown. Builds, tests and visual verification
+are unrun at the owner's request; earlier evidence is historical.
+
+## HA-003 Library presentation follow-up (2026-10-25)
+
+Source changes add inline carousel name editing for saved boards/replacements,
+pin local `edit` / `Color Field` labels, improve Saved cancel contrast, and align
+Deleted category/origin/actions with a 25px origin-to-trash gap and indented
+`deleted: ` date beneath the name. Imported contract snapshots are unchanged.
+History dates also use Saved's 10px indentation beneath the row title.
+Builds, tests and visual verification remain pending: the owner requested no
+builds or tests in this pass. Earlier validation results below are historical.
+
+## BACK-054 exact-session typed mutation route (2026-10-25)
+
+The existing candidate client carrier routes strict prepare/execute/lookup to
+the original retained Library mutation session after same-socket Resume and read
+admission. Fixed correlated failures contain no private names/upstream text and
+still require fresh delivery authority. The provider guard participates in the
+loop precommit check; Library shutdown retires its registered memory permits.
+Temporary-SQL tests cover committed original lookup/replay, conflicts/mismatch,
+provider replacement, shutdown, cancellation drain and missing Resume. Windows
+now binds its protected bounded history to an exact Resume and application
+credential lifetime. Default provider activation, UI and live/installed acceptance
+remain gated; source contracts/locks and schema are unchanged. Parent TODO.md owns
+priority and terminal recovery/retention decisions. The pinned complete offline
+foundation gate passes all 1,080 tests in 549.923 seconds, including six new route/
+SQL/cancellation/provider cases, with no failures/skips and lint/format/text/
+contracts passing. The explicit 49-case source corpus remains unchanged and
+passes its hash-bound checker. Windows Release/Debug each pass 363 Gateway and
+63 selected integration cases. No live data/HA/device access, deployment, UI,
+commit or push; installed interoperability and full release gates remain separate.
+
+## BACK-054 portable mutation candidate (2026-10-25)
+
+Independent Python/.NET codecs validate bounded original prepare/execute/lookup
+requests and correlated prepared/pending/committed/fixed-failure metadata. The
+explicit hash-bound checker agrees with the parent 49-case original-byte corpus.
+Temporary-SQL tests verify actual reservation and original committed result
+serialization even after later edits. No runtime write decoder routing, provider,
+UI, contract import, schema change, credentials or live HA/device access. Windows
+has restart-validatable recovery metadata; protected storage/retained dispatch and
+carrier integration are the next BACK-054 slices. Parent TODO.md owns priority.
+The pinned complete offline foundation gate passes all 1,074 tests (245.027
+seconds), including five new codec/SQL cases, with no failures/skips and lint,
+format, text and contracts passing. The explicit checker passes all 49 parent
+cases at source SHA-256 2f7ac3c43d570d6abb0e289fc0e23976c56c37ae0dad7eb877111eeab355f09a.
+Windows Release and Debug each pass 338 Gateway tests; its remaining branch/
+aggregate coverage and installed gates stay open. No commit or push.
+
+## BACK-054 host-only online saved edits (2026-10-25)
+
+The explicit mutation owner supports saved rename/move/atomic name-category edit
+through the retained Library worker. GatewayClientConnection requires explicit
+Resume plus its successful original-stamp read for new prepare/execute work.
+Existing receipt rows bind the original proposal/snapshot to the server actor,
+approval epoch and coordinator identity. Reconciliation can retrieve the original
+committed result after later edits; pending lookup never executes. SQL uses a
+bounded fresh loop recheck and one-use precommit permit, retired by principal,
+pairing, coordinator or session invalidation. Cancellation keeps the SQL worker;
+revocation before claim rolls back without poisoning the Library. Tests use
+synthetic principals and temporary SQL only. No UI, wire write decoder, Windows
+writer, provider activation, migration or live HA/device work. Parent
+spec/home-assistant-library-mutations.md owns behavior and remaining gates.
+The pinned full offline foundation gate passes all 1,069 tests (206.450 seconds),
+including 16 new mutation/owner/session cases, with zero failures or skips and
+lint/format/text/contracts passing. No .NET build, installed HA, HACS or device
+validation is claimed. No commit or push.
+Next BACK-054 slice: independent portable mutation codecs/vectors and Windows
+durable original intent/token recovery before enabling the client write carrier.
+
+## HA-003 explicit catalog-five to six upgrade and rollback (2026-10-25)
+
+The package-owned offline content_admin CLI adds inspect-catalog, upgrade-catalog
+and rollback-catalog, with explicit paths, identity/generation pins, stopped-host/
+closed-client declarations and confirmation. Legacy admission pins the exact
+committed schema-five SQL. Upgrade verifies a private native backup including WAL,
+holds its read snapshot/path stamps through source COMMIT, and adds only the new
+empty date table plus one generation increment in a fully validated transaction.
+The inverse proves every prior row unchanged and refuses later edits, receipt
+allocation, Current changes or deletion metadata. Exact lost-reply/crash retries
+reconcile rather than repeating changes. No old deletion times are invented.
+The synthetic tests cover populated records/links/receipts/Current, pending work,
+backup failure/loss, mismatched/stale/corrupt inputs, WAL and seven abrupt-exit
+boundaries. The pinned full offline foundation gate passes all 1,053 tests
+(213.866 seconds), including 18 new maintenance/CLI/crash/WAL/compatibility cases,
+with lint/format/text/contracts and no failures or skips. docs/CATALOG_UPGRADE.md owns the
+operator runbook; ordinary startup still never migrates or resets. No live data,
+credentials, HA/device access, install, commit or push. Installed/Linux upgrade
+acceptance remains separate; parent TODO.md owns the next BACK-054 slice.
+
+## HA-003 / WPF-014 Library review corrections (2026-10-25)
+
+Carousel name editing applies to saved boards/replacements only. Color field has
+no delete button/context actions and direct hide is rejected, including category
+deletion (the original moves to Saved). Delete/overwrite are locally pinned
+lowercase; imported label evidence is unchanged. Settings category editors put
+cancel before right-aligned save. Saved/Deleted metadata use explicit recent
+keyset paging, independent of carousel rank, and share category placement; Deleted
+shows the actual indented deletion time, leaving legacy undated records undated.
+Fresh catalog schema six retains original deletion times transactionally. Ordinary
+startup rejects earlier catalog stores; the explicit maintenance owner above
+upgrades schema five. Legacy
+schema-four stores keep their existing owner. No automatic migration/reset.
+Browser review found and corrected stale references to the retired separate Save
+category-add button. Crash fixtures now decode catalog JSON explicitly as UTF-8,
+including isolated children with a cleared environment. The pinned offline gate
+passes all 1,035 tests (275.020 seconds), including lint/format/text/contracts;
+exact Node 24.19.0 passes all 517 frontend tests, with zero failures/skips.
+Browser review opened the actual page, loaded Library, verified Color field's
+missing delete action, saved two fictional boards in chronological order, opened
+and cancelled carousel rename and inline Saved edit, and archived a test save.
+Deleted showed its actual indented deletion date and separate category. A reload
+retained synthetic saves/deletions; normal HA restart/installed proof is separate.
+
+Current working-tree visual review: http://127.0.0.1:8775/ (product components,
+disposable synthetic Library only). Owner checks: carousel rename/cancel for user
+records, no Color field actions, lowercase delete/overwrite, Saved cancel, category
+cancel/save order with stable counts, newest Saved/Deleted ordering across page
+boundaries/reload, and matching category/deletion-date placement for user and
+bundled rows. Check normal/narrow/minimum sizes, keyboard focus and clipping.
+Parent TODO.md owns WPF badge/dropdown/DPI checks and remaining slice priority.
+No live HA, credentials, devices, install, commit or push.
+
+## BACK-055 explicit Windows pairing controls (2026-10-25)
+
+The existing dedicated client carrier adds bounded read-only proposed installation/
+approval-base inspection. The independent normal HA administrator browser has an
+explicit inspect installation action for comparison with the Windows confirmation;
+neither inspection approves a request, initializes a provider or activates grants.
+Windows now composes protected first-pair identity, original intent/receipt storage,
+independent HA approval plus manual lookup, explicit Resume/unpair/disconnect and
+credential replacement drainage. The pinned foundation gate passes all 1,033
+tests (210.994 seconds), including lint/format/text/contracts, with zero failures
+or skips. Exact Node 24.19.0 frontend validation passes all 515 tests, including
+explicit read-only installation display and stale browser fencing. All nine
+shared inspection cases agree by explicit source/hash. Parent Release/Debug each
+pass 331 Gateway and 101 selected isolated integration tests with zero build/
+analyzer warnings/errors or skips, including the loaded production WPF resource/
+binding check and durable failure/restart/lifetime cases. New Gateway context/
+receipt paths have 100% line/branch coverage in both configurations; aggregate
+parent coverage still holds full Strict/release validation. Both repositories'
+text/diff checks pass. Next BACK-054: shared Library/cache presentation, then
+online edits and BACK-056 ownership presentation.
+No production checkpoint provider/path/migration, imported lock, credential/device
+access, installation, commit or push. Existing parent coverage/installed holds remain.
+
+## BACK-055 retained Library-read transport bridge (2026-10-25)
+
+The existing client command now routes strict read-only page requests through the
+same socket's explicit Resume, live principal/content/coordinator lease and the
+retained Library worker. First-page stamp pinning, exact continuation metadata,
+Library owner/service replacement and post-await revocation checks fence delivery.
+Windows adds the corresponding typed retained request and validated session/cache
+bridge; WPF service exposure requires a current Resume. No default provider,
+write, automatic reconnect, production path, imported lock or capability change.
+The pinned foundation gate passes all 1,027 tests (286.006 seconds), including
+lint, format, text and contract checks, with zero failures or skips. All five
+shared request cases agree by explicit source path/hash. Parent Release/Debug
+each pass 326 Gateway and 78 selected isolated integration tests, with zero build/
+analyzer warnings/errors; new Gateway request/read paths have 100% line/branch
+coverage. Both repositories' text/diff checks pass. No frontend code changed.
+Next: explicit pairing/Resume controls, then shared Library
+presentation and online edits. Parent aggregate Gateway coverage, checkpoint
+independence/migration and installed HA/WSS acceptance remain held. No real key,
+device, commit or push.
+
 ## BACK-055 Windows retained Resume/application service (2026-10-24)
 
 The parent adds an explicit saved-context Resume owner over one retained protected

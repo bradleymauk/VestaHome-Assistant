@@ -465,3 +465,24 @@ class AuthorizationTests(unittest.IsolatedAsyncioTestCase):
         self.registry.close()
         with self.assertRaises(GatewayAuthorizationError):
             self.registry.admit(principal, "client-a", "content")
+
+    async def test_server_receipt_binding_and_generation_changes_retire_commit_fences(self):
+        from custom_components.vestahome.gateway_commit_fence import CommitFence
+
+        principal = await self.approved()
+        row = self.registry._registrations[self.token.id]
+        lease = self.registry.admit(principal, "client-a", "content")
+        self.assertEqual(lease.receipt_binding, ("client-a", "user-a", "token-a", row.epoch))
+        for transition in ("unpair", "close"):
+            fence = CommitFence(lease.check)
+            cleanup = lease.watch_commit(fence)
+            if transition == "unpair":
+                self.registry.unpair("client-a")
+            else:
+                self.registry.close()
+            self.assertFalse(fence._valid)
+            cleanup()
+            self.assertEqual(self.registry._commit_fences, set())
+            if transition != "close":
+                self.registry.resume(principal, row)
+                lease = self.registry.admit(principal, "client-a", "content")

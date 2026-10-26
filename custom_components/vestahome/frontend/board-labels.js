@@ -1,6 +1,14 @@
-// Reviewed against the owner's AppText.Playground.cs edits on 2026-10-22.
+import {UI_LABELS as SHARED_UI_LABELS} from './shared-labels.js';
+// Reviewed against the owner's AppText.Playground.cs edits on 2026-10-26.
 // Local presentation copy only: the authenticated imported snapshot is unchanged.
 export const BOARD_LABELS=Object.freeze({
+  SettingsVestaboards:'Vestaboards',
+  SettingsDescription:'Manage your Vestaboards and application preferences.',
+  OverwriteRecoveryHelp:'The previous contents will be kept in Deleted\nThe existing category and position will stay unchanged.',
+  GraphicDensityTooltip:'Adjust how many board positions the board fills.',
+  LibraryCategoryEdit:'edit',
+  GraphicColorField:'Color Field',
+  DeleteTitleCase:'delete',
   LibraryGraphicsTab:'Boards',
   PreviousGraphics:'Previous boards',
   NextGraphics:'Next boards',
@@ -18,14 +26,16 @@ export const BOARD_LABELS=Object.freeze({
   DeleteManageItemsConfirmationTitle:'Delete permanently?',
   OverwriteExistingBoardHeading:'Overwrite existing board',
   Overwrite:'overwrite',
-  SaveMessageNameExists:'A saved board with this name already exists for this board type. Review it before overwriting.',
+  SaveMessageNameExists:'A saved board with this name already exists',
   PermanentlyDeleteItem:'Permanently delete board',
   NoTemplatesAvailable:'no templates are available',
-  NoGraphicsAvailable:'no boards are available in this category.',
+  NoGraphicsAvailable:'no boards are available in this category',
   NoHistoryMessages:'no board publishes yet',
   NoSavedMessages:'no saved boards',
   NoDeletedItems:'no deleted boards',
 });
+
+export const UI_LABELS=Object.freeze({...SHARED_UI_LABELS,...BOARD_LABELS});
 
 export function permanentBoardDeletePrompt(count) {
   return count===1?'Delete the 1 selected board? It cannot be recovered.':`Delete the ${count} selected boards? They cannot be recovered.`;

@@ -64,7 +64,7 @@ def token(value):
 
 
 def cursor(value):
-    return _cursor(value, ("items", "categories"))
+    return _cursor(value, ("items", "items-recent", "categories"))
 
 
 def _cursor(value, scopes):
@@ -241,6 +241,7 @@ def summary_details(entry):
     return {
         **({"captured_utc": entry.captured_utc} if entry.captured_utc is not None else {}),
         **({"category_name": entry.category_name} if entry.category_name is not None else {}),
+        **({"deleted_utc": entry.deleted_utc} if entry.deleted_utc is not None else {}),
     }
 
 
@@ -264,6 +265,7 @@ def dispatch(repository, payload):
             "include_counts",
             "include_details",
             "backwards",
+            "recent",
         },
     )
     op = request["op"]
@@ -302,7 +304,7 @@ def dispatch(repository, payload):
             {"op"},
             {"limit", "cursor"}
             | (
-                {"category_id", "trashed", "include_details", "backwards"}
+                {"category_id", "trashed", "include_details", "backwards", "recent"}
                 if op == "page_items"
                 else {"include_counts"}
             ),
@@ -319,6 +321,7 @@ def dispatch(repository, payload):
                     trashed=request.get("trashed", False),
                     include_details=request.get("include_details", False),
                     backwards=request.get("backwards", False),
+                    recent=request.get("recent", False),
                 )
             )
         else:

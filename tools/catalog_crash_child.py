@@ -58,7 +58,9 @@ def main():
             library_database.LibraryDatabase._create = create
         library_installation.InstallationRepository(target).validate_startup()
         raise AssertionError("Crash phase not reached")
-    text = (ROOT / "custom_components/vestahome/graphic-catalog-v1.json").read_text()
+    text = (ROOT / "custom_components/vestahome/graphic-catalog-v1.json").read_text(
+        encoding="utf-8"
+    )
     request = json.loads(sys.stdin.read())
     store = CatalogRepository(path, text)
     store.validate_startup()

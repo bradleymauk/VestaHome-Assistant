@@ -12,8 +12,12 @@ from custom_components.vestahome.gateway_client_frame import read_resume
 from custom_components.vestahome.gateway_client_host import COMMAND, async_client
 from custom_components.vestahome.gateway_exchange import MAX_BYTES, read_document
 from custom_components.vestahome.gateway_ledger import _document
+from custom_components.vestahome.gateway_library_request import read_request
 from custom_components.vestahome.gateway_management_host import STATE_KEY, retire_management
 from custom_components.vestahome.gateway_principal import HaPrincipal
+from custom_components.vestahome.library_host import DATA_KEY as LIBRARY_KEY
+from custom_components.vestahome.library_host import LibraryHost
+from custom_components.vestahome.library_installation import InstallationRepository
 from tests import test_gateway_guarded_ledger as guarded
 from tests import test_gateway_management as management
 
@@ -75,6 +79,381 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
             "identityRevision": str(self.identity.revision),
             "request": request,
         }
+
+    async def test_pairing_context_is_read_only_correlated_and_creates_no_approval(self):
+        value = {
+            "version": 1,
+            "kind": "pairing-context-request",
+            "client": "client-a",
+            "challenge": "context-a",
+        }
+        response = json.loads((await self.send(value))[1])
+        self.assertEqual(
+            set(response),
+            {
+                "version",
+                "kind",
+                "client",
+                "challenge",
+                "coordinator",
+                "history",
+                "identityRevision",
+                "registryRevision",
+            },
+        )
+        self.assertEqual(response["kind"], "pairing-context-result")
+        self.assertEqual((response["client"], response["challenge"]), ("client-a", "context-a"))
+        self.assertEqual(response["registryRevision"], "0")
+        self.assertEqual(response["identityRevision"], str(self.identity.revision))
+        self.assertEqual(self.sessions._sessions, {})
+        self.assertFalse(self.ledger.directory.exists())
+
+    async def test_context_lookup_cannot_deliver_after_token_revocation(self):
+        self.entered.clear()
+        self.release.clear()
+        before = len(self.responses)
+        task = asyncio.create_task(
+            self.send(
+                {
+                    "version": 1,
+                    "kind": "pairing-context-request",
+                    "client": "client-a",
+                    "challenge": "context-a",
+                }
+            )
+        )
+        try:
+            await asyncio.wait_for(self.entered.wait(), 5)
+            self.auth.revoke_token(self.token.id)
+        finally:
+            self.release.set()
+            await task
+        self.assertFalse(any(len(value) == 2 for value in self.responses[before:]))
+
+    def test_context_request_rejects_duplicate_unknown_unicode_and_bad_correlation(self):
+        from custom_components.vestahome.gateway_pairing_context import read_request
+
+        value = {
+            "version": 1,
+            "kind": "pairing-context-request",
+            "client": "client-a",
+            "challenge": "context-a",
+        }
+        self.assertIsNotNone(read_request(json.dumps(value).encode()))
+        for changed in (
+            value | {"version": True},
+            value | {"extra": 0},
+            value | {"client": ""},
+            value | {"challenge": "\ud800"},
+        ):
+            self.assertIsNone(read_request(json.dumps(changed).encode()))
+        for data in (
+            b"\xff",
+            b"[]",
+            b" " * 4097,
+            b"[" * 10000,
+            b'{"x":NaN}',
+            json.dumps(value).encode().replace(b'"version":', b'"version":1,"version":'),
+        ):
+            self.assertIsNone(read_request(data))
+
+    def test_context_result_rejects_authority_overrides_and_noncanonical_metadata(self):
+        from custom_components.vestahome.gateway_pairing_context import read_result
+
+        value = {
+            "version": 1,
+            "kind": "pairing-context-result",
+            "client": "client-a",
+            "challenge": "challenge-a",
+            "coordinator": "coordinator-a",
+            "history": "history-a",
+            "identityRevision": "1",
+            "registryRevision": "0",
+        }
+        self.assertIsNotNone(read_result(json.dumps(value).encode(), "client-a", "challenge-a"))
+        for changed in (
+            value | {"version": True},
+            value | {"origin": "https://other.invalid/"},
+            value | {"registryRevision": "9223372036854775808"},
+            value | {"identityRevision": "0"},
+            value | {"history": "coordinator-a"},
+            value | {"client": "other"},
+            value | {"challenge": "\ud800"},
+        ):
+            self.assertIsNone(read_result(json.dumps(changed).encode(), "client-a", "challenge-a"))
+        for data in (
+            b"\xff",
+            b"[]",
+            b" " * 4097,
+            b"[" * 10000,
+            b'{"x":NaN}',
+            json.dumps(value).encode().replace(b'"version":', b'"version":1,"version":'),
+        ):
+            self.assertIsNone(read_result(data, "client-a", "challenge-a"))
+
+    async def attach_library(self):
+        library = LibraryHost(
+            InstallationRepository(self.root / "library" / "library.sqlite3"), self.execute
+        )
+        self.hass.data[LIBRARY_KEY] = library
+        self.addAsyncCleanup(library.service.async_close)
+        await library.async_start()
+        self.assertEqual(library.service.state, "ready")
+        return library
+
+    def library_request(self, stamp=None, page="categories", after=None):
+        return {
+            "version": 1,
+            "kind": "library-read",
+            "request": "11111111-1111-4111-8111-111111111111",
+            "page": page,
+            "after": after,
+            "stamp": stamp,
+        }
+
+    async def test_resumed_connection_reads_real_portable_sql_pages_and_pins_stamp(self):
+        await self.attach_library()
+        await self.send(await self.prepare_resume())
+        holder = next(iter(self.manager.clients))
+        principal = holder.client.principal
+        first = json.loads((await self.send(self.library_request()))[1])
+        self.assertEqual(first["kind"], "categories")
+        self.assertEqual(first["stamp"]["history"], self.identity.history)
+        second = json.loads((await self.send(self.library_request(first["stamp"], "boards")))[1])
+        self.assertEqual(second["stamp"], first["stamp"])
+        self.assertTrue(second["entries"])
+        self.assertIs(holder.client.principal, principal)
+        repeated = json.loads((await self.send(self.library_request(first["stamp"])))[1])
+        self.assertEqual(repeated["stamp"], first["stamp"])
+        self.assertEqual(len(self.manager.clients), 1)
+
+    async def mutation_fixture(self):
+        from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+        from custom_components.vestahome.domain.message import LogicalMessage
+
+        library = await self.attach_library()
+        service = library.service
+        token = await service.async_prepare(
+            "create", "Synthetic original", SAVED_CATEGORY_ID, LogicalMessage.blank()
+        )
+        saved = await service.async_execute(
+            token, "create", "Synthetic original", SAVED_CATEGORY_ID, LogicalMessage.blank()
+        )
+        await self.send(await self.prepare_resume())
+        page = json.loads((await self.send(self.library_request()))[1])
+        request = {
+            "version": 1,
+            "kind": "library-mutation",
+            "request": "33333333-3333-4333-8333-333333333333",
+            "phase": "prepare",
+            "proposal": {
+                "stamp": page["stamp"],
+                "command": "rename",
+                "identity": saved.references[0][0],
+                "revision": "1",
+                "name": "Synthetic renamed",
+                "category": None,
+            },
+            "token": None,
+        }
+        return library, request
+
+    async def test_typed_mutations_use_real_sql_and_reconcile_original_without_replay(self):
+        from custom_components.vestahome.gateway_library_mutation_wire import (
+            read_request,
+            read_response,
+        )
+
+        library, request = await self.mutation_fixture()
+        prepared = json.loads((await self.send(request))[1])
+        self.assertEqual(prepared["status"], "prepared")
+        self.assertIsNotNone(
+            read_response(json.dumps(prepared).encode(), read_request(json.dumps(request).encode()))
+        )
+        request.update(phase="execute", token=prepared["token"])
+        result = json.loads((await self.send(request))[1])
+        self.assertEqual(result["status"], "committed")
+        self.assertEqual(result["result"]["revision"], "2")
+        self.assertEqual(
+            (await library.service.async_get(request["proposal"]["identity"])).name,
+            "Synthetic renamed",
+        )
+        self.assertEqual(json.loads((await self.send(request))[1]), result)
+        request["phase"] = "reconcile"
+        lookup = json.loads((await self.send(request))[1])
+        self.assertEqual(lookup["result"], result["result"])
+
+    async def test_typed_conflict_and_mismatched_receipt_are_fixed_private_safe_failures(self):
+        library, request = await self.mutation_fixture()
+        prepared = json.loads((await self.send(request))[1])
+        token = await library.service.async_prepare(
+            "rename", request["proposal"]["identity"], 1, "Concurrent"
+        )
+        await library.service.async_execute(
+            token, "rename", request["proposal"]["identity"], 1, "Concurrent"
+        )
+        request.update(phase="execute", token=prepared["token"])
+        result = json.loads((await self.send(request))[1])
+        self.assertEqual(
+            (result["status"], result["code"], result["result"]), ("failed", "conflict", None)
+        )
+        request["proposal"]["name"] = "Different proposal"
+        result = json.loads((await self.send(request))[1])
+        self.assertEqual(result["code"], "invalid")
+        self.assertNotIn("Concurrent", json.dumps(result))
+        self.assertEqual(library.service.state, "ready")
+
+    async def test_library_replacement_before_mutation_commit_rolls_back_and_suppresses_delivery(
+        self,
+    ):
+        library, request = await self.mutation_fixture()
+        prepared = json.loads((await self.send(request))[1])
+        request.update(phase="execute", token=prepared["token"])
+        self.entered.clear()
+        self.release.clear()
+        before = len(self.responses)
+        task = asyncio.create_task(self.send(request))
+        try:
+            await asyncio.wait_for(self.entered.wait(), 5)
+            self.hass.data.pop(LIBRARY_KEY)
+        finally:
+            self.release.set()
+            await task
+        self.assertFalse(any(len(value) == 2 for value in self.responses[before:]))
+        self.assertEqual(
+            (await library.service.async_get(request["proposal"]["identity"])).revision, 1
+        )
+        self.assertEqual(library.service.state, "ready")
+
+    async def test_library_shutdown_before_mutation_commit_retires_worker_permit(self):
+        library, request = await self.mutation_fixture()
+        prepared = json.loads((await self.send(request))[1])
+        request.update(phase="execute", token=prepared["token"])
+        self.entered.clear()
+        self.release.clear()
+        task = asyncio.create_task(self.send(request))
+        try:
+            await asyncio.wait_for(self.entered.wait(), 5)
+            library.service.begin_shutdown()
+        finally:
+            self.release.set()
+            await task
+        self.assertEqual(library.service._gateway_fences, set())
+        item = await self.execute(
+            lambda: library.service._repository.repository.get(request["proposal"]["identity"])
+        )
+        self.assertEqual(item.revision, 1)
+
+    async def test_typed_mutation_without_same_socket_resume_never_invokes_worker(self):
+        from unittest.mock import patch
+
+        library, request = await self.mutation_fixture()
+        next(iter(self.manager.clients)).close()
+        with patch.object(library.service, "async_gateway_mutation") as worker:
+            response = await self.send(request)
+            self.assertEqual(response[1], "unconfirmed")
+            worker.assert_not_called()
+
+    async def test_cancelled_typed_mutation_retains_sql_and_rolls_back_without_late_delivery(self):
+        library, request = await self.mutation_fixture()
+        prepared = json.loads((await self.send(request))[1])
+        request.update(phase="execute", token=prepared["token"])
+        self.entered.clear()
+        self.release.clear()
+        before = len(self.responses)
+        task = asyncio.create_task(self.send(request))
+        try:
+            await asyncio.wait_for(self.entered.wait(), 5)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.assertIsNotNone(library.service._worker)
+            self.assertEqual(self.manager.clients, set())
+        finally:
+            self.release.set()
+            async with asyncio.timeout(5):
+                while library.service._worker is not None:
+                    await asyncio.sleep(0.001)
+        self.assertFalse(any(len(value) == 2 for value in self.responses[before:]))
+        self.assertEqual(
+            (await library.service.async_get(request["proposal"]["identity"])).revision, 1
+        )
+
+    async def test_library_read_without_resume_never_invokes_worker(self):
+        library = await self.attach_library()
+        from unittest.mock import patch
+
+        with patch.object(library.service, "async_gateway_portable_read") as read:
+            result = await self.send(self.library_request())
+        self.assertEqual(result[1], "unconfirmed")
+        read.assert_not_called()
+        self.assertEqual(self.manager.clients, set())
+
+    async def test_library_stamp_mismatch_closes_connection_without_empty_success(self):
+        await self.attach_library()
+        await self.send(await self.prepare_resume())
+        first = json.loads((await self.send(self.library_request()))[1])
+        stamp = first["stamp"] | {"generation": str(int(first["stamp"]["generation"]) + 1)}
+        result = await self.send(self.library_request(stamp, "boards"))
+        self.assertEqual(result[1], "unconfirmed")
+        self.assertEqual(self.manager.clients, set())
+        self.assertEqual(self.sessions._sessions, {})
+
+    async def test_library_revocation_during_retained_worker_suppresses_private_reply(self):
+        await self.attach_library()
+        await self.send(await self.prepare_resume())
+        self.entered.clear()
+        self.release.clear()
+        before = len(self.responses)
+        task = asyncio.create_task(self.send(self.library_request()))
+        try:
+            await asyncio.wait_for(self.entered.wait(), 5)
+            self.auth.revoke_token(self.token.id)
+        finally:
+            self.release.set()
+            await task
+        self.assertFalse(any(len(value) == 2 for value in self.responses[before:]))
+        self.assertEqual(self.manager.clients, set())
+
+    async def test_replaced_library_owner_cannot_deliver_a_late_page(self):
+        await self.attach_library()
+        await self.send(await self.prepare_resume())
+        self.entered.clear()
+        self.release.clear()
+        before = len(self.responses)
+        task = asyncio.create_task(self.send(self.library_request()))
+        try:
+            await asyncio.wait_for(self.entered.wait(), 5)
+            self.hass.data.pop(LIBRARY_KEY)
+        finally:
+            self.release.set()
+            await task
+        self.assertFalse(any(len(value) == 2 for value in self.responses[before:]))
+        self.assertEqual(self.manager.clients, set())
+
+    def test_library_request_rejects_mutations_duplicates_malformed_and_unpinned_cursors(self):
+        value = self.library_request()
+        self.assertIsNotNone(read_request(json.dumps(value).encode()))
+        for changed in (
+            value | {"version": True},
+            value | {"extra": 0},
+            value | {"page": "delete"},
+            value | {"request": "00000000-0000-0000-0000-000000000000"},
+            value | {"page": "boards"},
+            value | {"stamp": {}},
+            value | {"after": "11111111-1111-4111-8111-111111111111"},
+            value | {"request": "\ud800"},
+        ):
+            self.assertIsNone(read_request(json.dumps(changed).encode()))
+        for raw in (
+            b"\xff",
+            b"[]",
+            b'{"x":NaN}',
+            b"[" * 10000,
+            b" " * 4097,
+            json.dumps(value).encode().replace(b'"version":', b'"version":1,"version":'),
+        ):
+            self.assertIsNone(read_request(raw))
 
     async def test_default_no_provider_is_fixed_unavailable_and_creates_nothing(self):
         self.hass.data.pop(STATE_KEY)

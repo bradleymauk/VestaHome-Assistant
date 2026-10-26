@@ -4,9 +4,15 @@
 activation. This supersedes the two-store History backup as the operational
 content boundary. TODO.md owns status and installation/release evidence.
 
+For an existing schema-five catalog, use the separate explicit
+[catalog upgrade and exact-generation rollback](CATALOG_UPGRADE.md) before current
+startup or a new coherent four-store backup. That operation creates its own
+verified Library backup and changes no other content store. Ordinary content
+backup/restore does not migrate an older catalog.
+
 ## Consistency and bundle
 
-Participants are library.sqlite3 (legacy schema four or catalog schema five),
+Participants are library.sqlite3 (legacy schema four or current catalog schema six),
 history.sqlite3 (versions one/two/three), templates.sqlite3 and schedules.sqlite3.
 History and scheduling registration files travel with their databases; Library
 and Templates have no separate marker. Optional never-initialized stores remain
@@ -115,12 +121,15 @@ python -B -W error -m custom_components.vestahome.content_admin --help
 ```
 
 Commands are `backup`, `validate`, `restore`, `activate`, `review-schedules` and
-`resume-schedules`. All paths must be supplied explicitly; there is no HA config,
+`resume-schedules`, plus the separate `inspect-catalog`, `upgrade-catalog` and
+`rollback-catalog` workflow linked above. All paths must be supplied explicitly; there is no HA config,
 key, home-directory or default data-path discovery. Inspect each command's help
 for required arguments. Every operation against an installation/staged directory
 requires both `--host-stopped` and `--clients-closed`. These are the operator's
 declarations, NOT process detection, a stop command, or permission to stop HA.
-`validate --bundle` reads only an explicit sealed bundle and needs no such flags.
+`validate --bundle` and `inspect-catalog --database` are read-only and need no
+such flags. Catalog changes additionally require exact collection/generation
+pins, a named backup and `--confirm`; they never start through ordinary setup.
 
 Activation additionally needs `--bundle-id` from the staging result and
 `--confirm`. Schedule review returns only store identity, canonical generation,

@@ -2,7 +2,7 @@ import { Draft, EDIT_TEXT, ROWS, COLUMNS, CELL_COUNT, COLOR_VALUES, TRANSITIONS,
 import {dialogChrome} from './dialog-chrome.js';
 import { BoardSession } from './session.js';
 import { styles } from './styles.js';
-import { UI_LABELS } from './shared-labels.js';
+import { UI_LABELS } from './board-labels.js';
 import { LibraryPanel } from './library-panel.js';
 import { HistoryPanel,historyCaptureWarning } from './history-panel.js';
 import { PlaygroundGuide,help } from './playground-guide.js';

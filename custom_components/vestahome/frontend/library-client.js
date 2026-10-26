@@ -45,6 +45,7 @@ export class LibraryClient {
   }
   status(retry=false) {return this.transport(retry?'retry':'status');}
   async page(op,options={}) {
+    if(options.recent!==undefined&&(typeof options.recent!=='boolean'||op!=='page_items'))throw libraryError('invalid_library_request');
     if(!['page_items','page_categories'].includes(op))throw libraryError('invalid_library_request');
     if(options.backwards!==undefined&&(op!=='page_items'||typeof options.backwards!=='boolean'))throw libraryError('invalid_library_request');
     if(options.users_only!==undefined&&(!this.catalog||typeof options.users_only!=='boolean'))throw libraryError('invalid_library_request');
@@ -55,9 +56,9 @@ export class LibraryClient {
     page.entries.forEach(entry=>{identity(entry);require(name(entry.name)&&(entry.category_id===null||id(entry.category_id)));});
     if(op==='page_items')page.entries.forEach(entry=>require(this.catalog?typeof entry.is_original==='boolean':entry.is_original===undefined));
     if(op==='page_items'&&usersOnly)page.entries.forEach(entry=>require(entry.is_original===false));
-    if(options.include_details)page.entries.forEach(entry=>require((options.trashed===true||capturedTime(entry.captured_utc))&&name(entry.category_name)&&!Object.hasOwn(entry,'message')));
+    if(options.include_details)page.entries.forEach(entry=>require((options.trashed===true||capturedTime(entry.captured_utc))&&(!Object.hasOwn(entry,'deleted_utc')||capturedTime(entry.deleted_utc))&&name(entry.category_name)&&!Object.hasOwn(entry,'message')));
     if(op==='page_categories'&&options.include_counts){require(object(page.counts)&&['active','deleted','saved_active','saved_deleted'].every(key=>count(page.counts[key])));page.entries.forEach(entry=>require(count(entry.active_count)&&count(entry.deleted_count)));}
-    for(const cursor of [page.next_cursor,page.previous_cursor??null])if(cursor!==null){const scope=(this.catalog?(usersOnly?'catalog-user-':'catalog-'):'')+(op==='page_items'?'items':'categories');require(object(cursor)&&id(cursor.collection_id)&&count(cursor.generation)&&cursor.generation===page.generation&&count(cursor.position,op==='page_items')&&id(cursor.identity)&&Array.isArray(cursor.scope)&&cursor.scope.length===3&&cursor.scope[0]===scope&&cursor.scope[1]===(op==='page_items'?(options.category_id??null):null)&&cursor.scope[2]===(op==='page_items'?(options.trashed??false):false));}
+    for(const cursor of [page.next_cursor,page.previous_cursor??null])if(cursor!==null){const scope=(this.catalog?(usersOnly?'catalog-user-':'catalog-'):'')+(op==='page_items'?(options.recent?'items-recent':'items'):'categories');require(object(cursor)&&id(cursor.collection_id)&&count(cursor.generation)&&cursor.generation===page.generation&&count(cursor.position,op==='page_items')&&id(cursor.identity)&&Array.isArray(cursor.scope)&&cursor.scope.length===3&&cursor.scope[0]===scope&&cursor.scope[1]===(op==='page_items'?(options.category_id??null):null)&&cursor.scope[2]===(op==='page_items'?(options.trashed??false):false));}
     return page;
   }
   async get(identity,op='get') {

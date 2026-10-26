@@ -95,6 +95,52 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(GatewayAuthorizationError):
             self.sessions.admit(self.principal, "client-a", "credential", "board-a")
 
+    async def test_host_library_edit_requires_resume_and_fresh_read_then_reconciles_after_resume(
+        self,
+    ):
+        from uuid import uuid4
+
+        from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+        from custom_components.vestahome.domain.message import LogicalMessage
+        from custom_components.vestahome.gateway_library_mutations import LibraryMutationRequest
+        from custom_components.vestahome.gateway_library_portable import PortableReadRequest
+        from custom_components.vestahome.gateway_library_reader import LibraryReadRequest
+        from custom_components.vestahome.gateway_library_request import LibraryRequest
+        from custom_components.vestahome.library_installation import InstallationRepository
+        from custom_components.vestahome.library_service import LibraryService
+
+        service = LibraryService(
+            InstallationRepository(self.root / "library" / "library.sqlite3"), self.execute
+        )
+        self.addAsyncCleanup(service.async_close)
+        await service.async_start()
+        token = await service.async_prepare(
+            "create", "Synthetic save", SAVED_CATEGORY_ID, LogicalMessage.blank()
+        )
+        saved = await service.async_execute(
+            token, "create", "Synthetic save", SAVED_CATEGORY_ID, LogicalMessage.blank()
+        )
+        page = await service.async_gateway_read(self.identity, LibraryReadRequest("categories"))
+        proposal = LibraryMutationRequest(
+            page.stamp, "rename", saved.references[0][0], 1, name="Synthetic rename"
+        )
+        with self.assertRaises(ApprovalError):
+            await self.client.mutate_library(service, proposal, "prepare")
+        await self.resume()
+        with self.assertRaises(ApprovalError):
+            await self.client.mutate_library(service, proposal, "prepare")
+        read = LibraryRequest(PortableReadRequest(str(uuid4()), "categories"), None)
+        await self.client.read_library_page(service, read)
+        token = await self.client.mutate_library(service, proposal, "prepare")
+        result = await self.client.mutate_library(service, proposal, "execute", token)
+        await self.resume()
+        self.assertEqual(
+            await self.client.mutate_library(service, proposal, "reconcile", token), result
+        )
+        self.coordinator.suspend()
+        with self.assertRaises(ApprovalError):
+            await self.client.mutate_library(service, proposal, "reconcile", token)
+
     async def test_reconnect_must_explicitly_resume_and_old_close_cannot_retire_new_session(self):
         await self.resume()
         old_grant = self.admit()

@@ -60,6 +60,7 @@ class PairingAuthority:
         self._registrations = {}
         self.generation = 0
         self.closed = False
+        self._commit_fences = set()
 
     def approve(self, principal, client, scopes, boards):
         """Trusted explicit approval only; authentication alone never calls this."""
@@ -81,7 +82,7 @@ class PairingAuthority:
             raise GatewayAuthorizationError()
         if principal.token_id in self._registrations or len(self._registrations) >= 256:
             raise GatewayAuthorizationError()
-        self.generation += 1
+        self._advance()
         registration = Registration(
             client, principal.user_id, principal.token_id, self.generation, scopes, boards
         )
@@ -95,7 +96,7 @@ class PairingAuthority:
         matches = [key for key, row in self._registrations.items() if row.client == client]
         for key in matches:
             del self._registrations[key]
-        self.generation += 1
+        self._advance()
 
     def resume(self, principal, registration):
         """Trusted host activates a validated durable row after fresh identity proof.
@@ -121,7 +122,7 @@ class PairingAuthority:
             or len(self._registrations) >= 256
         ):
             raise GatewayAuthorizationError()
-        self.generation += 1
+        self._advance()
         self._registrations[registration.token] = registration
 
     def admit(self, principal, asserted_client, scope, board=None, *, receipt=None):
@@ -149,8 +150,13 @@ class PairingAuthority:
         """Close admission synchronously before the host starts draining work."""
         self._check_loop()
         self.closed = True
-        self.generation += 1
+        self._advance()
         self._registrations.clear()
+
+    def _advance(self):
+        for fence in self._commit_fences:
+            fence.retire()
+        self.generation += 1
 
     def _check_loop(self):
         try:
@@ -185,3 +191,16 @@ class AuthorizationLease:
             or owner._registrations.get(row.token) is not row
         ):
             raise GatewayAuthorizationError()
+
+    @property
+    def receipt_binding(self):
+        """Server-owned actor/approval epoch, never caller-supplied authority."""
+        self.check()
+        row = self._registration
+        return row.client, row.user, row.token, row.epoch
+
+    def watch_commit(self, fence):
+        """Retire a memory permit on any registration-generation change."""
+        self.check()
+        self._owner._commit_fences.add(fence)
+        return lambda: self._owner._commit_fences.discard(fence)

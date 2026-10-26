@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {LibraryPanel,libraryCapturedLabel} from '../custom_components/vestahome/frontend/library-panel.js';
-import {UI_LABELS} from '../custom_components/vestahome/frontend/shared-labels.js';
+import {UI_LABELS} from '../custom_components/vestahome/frontend/board-labels.js';
 import {BOARD_LABELS} from '../custom_components/vestahome/frontend/board-labels.js';
 
 // Routing/ownership doubles, not browser layout or native focus evidence.

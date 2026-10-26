@@ -29,7 +29,7 @@ def _rows(connection, sql):
         cursor.close()
 
 
-def validate(records, *, catalog_text=None):
+def validate(records, *, catalog_text=None, catalog_version=None):
     """Validate one coherent read snapshot; no reset, migration or content writes."""
     connection = records.connection
     deadline = time.monotonic() + VALIDATION_SECONDS
@@ -44,13 +44,15 @@ def validate(records, *, catalog_text=None):
         if catalog_text is not None:
             from .library_catalog_schema import CATALOG_SCHEMA_VERSION, catalog_statements
 
-            expected += catalog_statements()
-            version = CATALOG_SCHEMA_VERSION
+            version = CATALOG_SCHEMA_VERSION if catalog_version is None else catalog_version
+            expected += catalog_statements(version=version)
+        elif catalog_version is not None:
+            raise LibraryStorageError("unsupported_library_schema")
         result = _validate(records, check_deadline, expected, version)
         if catalog_text is not None:
             from .library_catalog_schema import validate_catalog_records
 
-            validate_catalog_records(records, catalog_text, check_deadline)
+            validate_catalog_records(records, catalog_text, check_deadline, version=version)
         check_deadline()
         return result
     except ValueError, TypeError, OverflowError, RecursionError, sqlite3.Error:
@@ -157,7 +159,7 @@ def _validate(records, check_deadline, expected, version):
             for identity, revision in outcome.references:
                 sql = "SELECT revision FROM categories WHERE id=? UNION ALL SELECT revision FROM items WHERE id=? UNION ALL SELECT revision FROM markers WHERE id=?"
                 parameters = (identity, identity, identity)
-                if version == 5:
+                if version >= 5:
                     sql += " UNION ALL SELECT revision FROM catalog_overlays WHERE id=?"
                     parameters += (identity,)
                 row = connection.execute(

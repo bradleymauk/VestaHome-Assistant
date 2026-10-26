@@ -1,4 +1,4 @@
-import {UI_LABELS} from './shared-labels.js';
+import {UI_LABELS} from './board-labels.js';
 import {dialogChrome} from './dialog-chrome.js';
 import {EDIT_HISTORY_CAPACITY} from './editor.js';
 

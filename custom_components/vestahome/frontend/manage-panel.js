@@ -1,5 +1,5 @@
 import {dialogChrome} from './dialog-chrome.js';
-import {UI_LABELS} from './shared-labels.js';
+import {UI_LABELS} from './board-labels.js';
 
 // Keep all existing nodes under their panel owner so its scoped handlers and
 // live regions continue to work; only the bordered content surface is nested.

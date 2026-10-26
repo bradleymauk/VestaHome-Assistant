@@ -4,6 +4,7 @@ import asyncio
 
 from .gateway_approvals import ApprovalError
 from .gateway_management import GatewayManagement
+from .gateway_pairing_context import inspect_context
 
 COMMAND = "vestahome/gateway/manage"
 STATE_KEY = "vestahome_gateway_management"
@@ -68,6 +69,7 @@ async def async_manage(hass, connection, message, *, bind):
     action = message.get("action")
     extras = {
         "status": set(),
+        "context": set(),
         "review": {"request", "scopes", "boards"},
         "approve": {"request", "confirmation"},
         "reject": {"request"},
@@ -125,7 +127,12 @@ async def async_manage(hass, connection, message, *, bind):
             manager.check(browser.principal)
 
         check()
-        if action == "status":
+        if action == "context":
+            result = {
+                "state": "context",
+                "context": await inspect_context(manager, browser.principal),
+            }
+        elif action == "status":
             result = manager.status(browser.principal)
         elif action == "review":
             result = await manager.review(

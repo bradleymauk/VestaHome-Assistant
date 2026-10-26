@@ -72,12 +72,13 @@ class CatalogMutationTests(CatalogMutationFixture, unittest.TestCase):
         path = self.fresh()
         for deleted in (False, True):
             if deleted:
-                self.transact(
-                    path,
-                    lambda catalog: catalog.hide_original(
-                        identity, catalog.get(identity).revision, catalog.records.generation
-                    ),
-                )
+                with self.assertRaisesRegex(LibraryError, "protected_name"):
+                    self.transact(
+                        path,
+                        lambda catalog: catalog.hide_original(
+                            identity, catalog.get(identity).revision, catalog.records.generation
+                        ),
+                    )
             before = path.read_bytes()
             with self.assertRaises(LibraryError) as caught:
                 self.act(

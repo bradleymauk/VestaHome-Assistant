@@ -80,6 +80,21 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.owner.is_current(self.owner_key, "wrong", record.history))
         self.assertTrue(self.current(record))
 
+    async def test_content_read_lease_retires_registered_commit_fence_on_suspend(self):
+        from custom_components.vestahome.gateway_commit_fence import CommitFence
+
+        await self.initialize()
+        await self.owner.activate()
+        lease = self.owner.capture_read(self.owner_key)
+        fence = CommitFence(lease.check)
+        cleanup = lease.watch_commit(fence)
+        self.owner.suspend()
+        self.assertFalse(fence._valid)
+        with self.assertRaises(ApprovalError):
+            lease.check()
+        cleanup()
+        self.assertEqual(self.owner._commit_fences, set())
+
     async def test_read_lease_needs_current_owner_and_cannot_survive_reactivation(self):
         with self.assertRaises(ApprovalError):
             self.owner.capture_read(self.owner_key)

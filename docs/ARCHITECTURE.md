@@ -1,5 +1,114 @@
 # Python foundation and boundaries
 
+The owner approved BACK-054 explicit acknowledgment of unconfirmed Library edits
+on 2026-10-26. The parent spec/home-assistant-library-mutations.md owns the policy:
+retain original recovery evidence, require a fresh trusted Library read and user
+review, then durably record explicit acknowledgment before releasing that
+original's local new-edit block. This is not success, rollback, remote cancellation
+or permission to retry. The Windows explicit backend now implements the complete
+live review, one-use owner-bound review, unchanged-stamp confirmation and atomic
+protected acknowledgment. Its private v2 envelope retains the original v1 evidence;
+it is not an HA wire or SQL schema change. Existing receipt/SQL behavior is
+unchanged. User-facing recovery review and other acceptance/activation gates
+remain. The seventh isolated Windows/Python case proves acknowledgment after a
+typed conflict, a separate committed edit and retained no-replay history.
+
+BACK-054 has an opt-in test-only stdio peer in `tests/gateway_interop_peer.py`.
+The explicit Windows `scripts/Invoke-GatewayInterop.ps1` command launches it with
+the HA-pinned Python and synthetic authenticated principals, independent reviewer,
+real guarded temporary approval/Library stores and the actual candidate client
+dispatcher. Windows exercises its own codecs, retained Resume and protected
+read/cache/mutation owners against the Python implementation. Six cases cover
+normal edits, lost replies and original lookup, conflict, revocation and
+compatibility rejection. The parent owns the child process and temporary root;
+the child inherits no user secrets and uses the existing socket-free fixture
+loop. No production assembly imports Python or depends on another checkout.
+The peer's two focused tests cover malformed controls and denied unresumed reads.
+This establishes neither actual HA WebSocket/TLS nor installed/restart/restore
+acceptance and does not configure the default provider, enable a write UI,
+change imported contracts or resolve terminal-operation retention policy.
+
+The BACK-054 candidate mutation wire module independently validates exact bounded
+original request bytes and correlated metadata-only results. It encodes actual
+SQL reservations/original receipts without payload or exception text and checks
+token, identity and revision/generation deltas. The existing candidate client host
+routes it only after exact same-socket Resume/read admission. Fixed failure
+projection rechecks authority and the current Library provider before delivery;
+the precommit loop check includes that provider and Library shutdown retires
+registered write permits before reuse. The explicit hash-bound checker reads the
+parent 49-case source corpus; imported contracts/locks remain unchanged. Windows
+now binds protected bounded history to its exact retained Resume; production
+activation and installed interoperability remain gated.
+Parent spec/home-assistant-library-mutations.md owns exact fields and semantics.
+
+BACK-054 adds an explicit host-only saved-board mutation session alongside the
+read session. It borrows fresh content/coordinator authority after Resume and
+requires the connection's successful read stamp for prepare/execute. Rename,
+category move and atomic edit reuse catalog rules and existing receipt rows;
+fingerprints include the trusted actor/approval epoch and original snapshot.
+Reconciliation checks that same binding even for already committed receipts.
+The existing retained worker owns all SQL and cancellation drain. A one-use
+CommitFence asks the event loop to recheck live owners immediately before COMMIT;
+watchers close the check/claim revocation gap. Authorization denial is a domain
+failure, not a storage failure. Post-claim cancellation may leave a committed
+original result and never triggers replay. The client dispatcher now routes only
+the strict shared metadata candidate, without new command names, grants or
+capabilities; the default production provider remains absent.
+Parent spec/home-assistant-library-mutations.md
+owns this boundary. No new schema, endpoints, grants, UI or device actions.
+
+The 2026-10-25 Library presentation revision uses fresh catalog schema six.
+`catalog_deletions` retains actual UTC deletion times for bundled originals in
+the same transaction as visibility changes; user records retain deleted_utc.
+Catalog schema five is rejected by ordinary startup, without automatic migration
+or reset. The explicit offline `library_catalog_upgrade.py` owner admits its exact
+legacy shape, verifies a native backup and applies only an atomic date-table/
+generation change. Its guarded inverse refuses later edits or receipt allocation;
+no payload is copied over newer content. The existing content_admin CLI owns the
+stopped-host/closed-client confirmations and named paths, with metadata-only output.
+See [the maintenance runbook](CATALOG_UPGRADE.md). Schema-four user-only stores
+retain their existing owner. Installed upgrade acceptance remains a deployment
+gate. Historical schema-five descriptions
+below describe the prior format, not current fresh-store admission.
+Optional exact-Boolean `recent` item reads use date-descending, identity-ascending
+keyset pages and separate `*-items-recent` cursor scopes, preserving ordinary
+carousel rank ordering. Saved uses capture time; Deleted uses deletion time.
+Details add bounded deleted_utc, and category remains a separate Saved/Deleted
+column. Old undated entries remain undated and sort last. No board payload is
+loaded to sort metadata. Color field cannot be hidden or replaced; deleting its
+category moves it to Saved. Carousel name editing applies only to user saves and
+replacements. Settings and Saved editors put cancel before save; labels pin
+lowercase delete/overwrite independently of the unchanged imported snapshot.
+
+BACK-055 pairing controls now use a read-only proposed-context candidate over the
+existing client carrier. Exact original UTF-8 requests/results are bounded to
+4096 bytes; the result carries client/challenge, coordinator/history, positive
+identity revision and nonnegative approval registry revision. It omits origin:
+Windows must use its actual selected protected root and independently confirm
+the proposed installation in the intended HA management browser. Normal-browser
+management action `context` projects the same validated identity/base plus the
+configured origin for explicit comparison. Both paths use a current coordinator
+lease and retained guarded-ledger snapshot with fresh principal/reviewer checks;
+no ledger, private receipt or token values are returned. Inspection never seeds,
+migrates, suspends, approves, resumes or retries anything. Existing Pair/Unpair
+staging and independent review/commit/reconciliation are unchanged. Parent
+spec/home-assistant-client-command-candidate.md owns the framing; the explicit
+checker is tools/check_gateway_pairing_context.py with source path and SHA-256.
+The default production checkpoint provider remains absent pending owner review.
+
+BACK-055's existing dedicated client carrier now accepts strict read-only Library
+request metadata after explicit Resume on that same socket. It borrows the exact
+resumed principal/content/coordinator grant and uses LibraryReadSession with the
+existing retained LibraryService SQL worker. A first null-stamp category request
+pins one transaction stamp; all following pages must match. Library owner/service
+replacement, changed generation, revocation, disconnect and cancellation suppress
+late delivery. The 15-second read waiter never abandons SQL ownership. This adds
+no writes, new command/capability, default provider, installed path or automatic
+Resume. Parent spec/home-assistant-library-read.md owns the candidate request and
+portable response. Windows service composition can explicitly download and cache
+validated pages; Windows pairing controls are described above. Production HA
+provider activation and Library presentation remain separate work.
+
 The generated bundled `Color field` (`FullColorSolid`) name is protected even
 when its original is hidden or purged. Original lookup and both memory/SQL
 mutation owners reject replacement and rename-to-name with `protected_name`;

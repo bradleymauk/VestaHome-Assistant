@@ -661,7 +661,9 @@ execution. It never automatically retries a mutation.
 
 ## Permanent Save and Library
 
-Fresh installations create the catalog-backed schema-five Library. Existing
+Fresh installations create the catalog-backed schema-six Library. Earlier catalog
+formats require an explicit reviewed upgrade and are never reset or silently
+migrated. Existing
 schema-four stores stay user-only, without migration or catalog-name reservation.
 The panel follows its fully admitted owner's explicit capability. Status/retry
 advertises a content-free `catalog` boolean. The client clears it on connection

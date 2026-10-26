@@ -1,5 +1,5 @@
 // Local presentation preferences only. HA owns board connections and credentials.
-import {UI_LABELS} from './shared-labels.js';
+import {UI_LABELS} from './board-labels.js';
 import {dialogChrome,savedFeedback} from './dialog-chrome.js';
 import {BoardSettingsPanel} from './board-settings-panel.js';
 import {CategorySettingsPanel} from './category-settings-panel.js';
@@ -39,7 +39,7 @@ export class SettingsPanel {
     this.dialog=document.createElement('dialog');this.dialog.className='settings-panel';this.dialog.setAttribute('aria-label',UI_LABELS.Settings);
     this.dialog.innerHTML=`<h2>${UI_LABELS.Settings}</h2>
       <div class="settings-layout"><nav role="tablist" aria-label="Settings pages" aria-orientation="vertical">
-        <button role="tab" id="settings-tab-boards" data-page="boards" aria-controls="settings-boards">${UI_LABELS.Boards}</button>
+        <button role="tab" id="settings-tab-boards" data-page="boards" aria-controls="settings-boards">${UI_LABELS.SettingsVestaboards}</button>
         <button role="tab" id="settings-tab-categories" data-page="categories" aria-controls="settings-categories">${UI_LABELS.LibraryCategoriesHeading}</button>
         <button role="tab" id="settings-tab-scheduling" data-page="scheduling" aria-controls="settings-scheduling">Scheduling</button>
         <button role="tab" id="settings-tab-general" data-page="general" aria-controls="settings-general">${UI_LABELS.SettingsApplication}</button>
@@ -68,7 +68,7 @@ export class SettingsPanel {
         <section id="settings-about" role="tabpanel" aria-labelledby="settings-tab-about" hidden><div class="settings-about-content"><div class="settings-about-header"><div class="board settings-about-board" data-about-board role="img" aria-label="ABOUT"></div><p>Compose and preview Vestaboard messages in Home Assistant.</p></div><hr class="settings-about-divider">
           <dl data-about-info class="settings-details"></dl><div data-about-links class="settings-links"></div><p data-about-disclaimer></p></div>
         </section>
-        <section id="settings-boards" role="tabpanel" aria-labelledby="settings-tab-boards" hidden><div class="settings-section-heading"><h3>${UI_LABELS.Boards}</h3><button type="button" data-board-add>add board</button></div><div data-board-settings></div>
+        <section id="settings-boards" role="tabpanel" aria-labelledby="settings-tab-boards" hidden><div class="settings-section-heading"><h3>${UI_LABELS.SettingsVestaboards}</h3><button type="button" data-board-add>add board</button></div><div data-board-settings></div>
           <p class="settings-accessible-help">Automatic reads use Home Assistant listeners with a 30-minute interval. Enable or disable them in the board editor. Manual refresh and post-publish verification remain available. Playground has no polling. Dashboard cards update silently; no HA notifications are sent.</p>
         </section>
         <section id="settings-scheduling" role="tabpanel" aria-labelledby="settings-tab-scheduling" hidden><div class="settings-section-heading"><h3>Scheduling</h3></div><p>Scheduling and quiet-hours settings will be revisited. Existing schedules are unchanged. Review them in Schedule / History; opening Settings does not publish or schedule anything.</p></section>

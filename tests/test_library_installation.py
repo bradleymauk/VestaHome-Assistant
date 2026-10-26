@@ -40,7 +40,7 @@ class InstallationSelectionTests(unittest.TestCase):
         self.assertFalse(self.owner.catalog_supported)
         metadata = self.owner.validate_startup()
         self.assertTrue(self.owner.catalog_supported)
-        self.assertEqual(self.owner.database.header_version(), 5)
+        self.assertEqual(self.owner.database.header_version(), 6)
         page = self.request("page_categories", include_counts=True)
         self.assertEqual(len(page["entries"]), 8)
         self.assertEqual(page["counts"]["active"], "30")

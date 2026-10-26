@@ -140,6 +140,7 @@ def dispatch(repository, payload):
             "users_only",
             "include_details",
             "backwards",
+            "recent",
         },
     )
     op = request["op"]
@@ -214,7 +215,7 @@ def dispatch(repository, payload):
             {"op"},
             {"limit", "cursor", "users_only"}
             | (
-                {"category_id", "trashed", "include_details", "backwards"}
+                {"category_id", "trashed", "include_details", "backwards", "recent"}
                 if op == "page_items"
                 else {"include_counts"}
             ),
@@ -225,8 +226,10 @@ def dispatch(repository, payload):
                 request.get("cursor"),
                 (
                     "catalog-items",
+                    "catalog-items-recent",
                     "catalog-categories",
                     "catalog-user-items",
+                    "catalog-user-items-recent",
                     "catalog-user-categories",
                 ),
             ),
@@ -240,6 +243,7 @@ def dispatch(repository, payload):
                     trashed=request.get("trashed", False),
                     include_details=request.get("include_details", False),
                     backwards=request.get("backwards", False),
+                    recent=request.get("recent", False),
                 )
             )
         else:

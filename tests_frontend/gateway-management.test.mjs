@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {GatewayManagementPanel,managementState} from '../custom_components/vestahome/frontend/gateway-management-panel.js';
+import {GatewayManagementPanel,managementState,pairingContext} from '../custom_components/vestahome/frontend/gateway-management-panel.js';
 
 const pending=()=>({id:'request-a',state:'requested',operation:'pair',client:'client-a',origin:'https://synthetic.invalid',coordinator:'coordinator-a',history:'history-a',scopes:['content'],boards:['board-a'],confirmation:null});
 const page=(change={})=>({state:'ready',pending:{...pending(),...change}});
 const deferred=()=>{let resolve,reject;return {promise:new Promise((yes,no)=>{resolve=yes;reject=no;}),resolve,reject};};
+const context=()=>({state:'context',context:{origin:'https://synthetic.invalid/',coordinator:'coordinator-a',history:'history-a',identityRevision:'1',registryRevision:'0'}});
 function node(){return {textContent:'',checked:false,hidden:false,disabled:false,children:[],replaceChildren(...children){this.children=children;},append(...children){this.children.push(...children);}};}
 async function fixture(action){
   const previous=globalThis.document;globalThis.document={createElement:()=>node()};
@@ -18,6 +19,18 @@ async function fixture(action){
 test('Management starts unavailable and cannot approve or perform automatic setup',()=>fixture(async({panel,q,calls,workspace})=>{
   assert.match(q('[data-gateway-summary]').textContent,/not available yet/);assert.equal(q('[data-gateway-approve]').hidden,true);assert.deepEqual(calls,[]);
   workspace.hass.callWS=async command=>{calls.push(command);return {state:'unavailable',pending:null};};await panel.open();assert.deepEqual(calls,[{type:'vestahome/gateway/manage',action:'status'}]);assert.equal(q('[data-gateway-review]').hidden,true);
+}));
+
+test('Installation inspection is explicit read-only text and cannot approve a request',()=>fixture(async({panel,q,calls,workspace})=>{
+  workspace.hass.callWS=async command=>{calls.push(command);return context();};
+  await panel.inspectInstallation();assert.deepEqual(calls,[{type:'vestahome/gateway/manage',action:'context'}]);
+  assert.equal(q('[data-gateway-installation]').children.length,10);assert.equal(panel.state,null);assert.equal(q('[data-gateway-consent]').checked,false);
+  for(const change of [{identityRevision:'0'},{registryRevision:'01'},{registryRevision:'9223372036854775808'},{coordinator:'history-a'},{extra:0}])assert.throws(()=>pairingContext({state:'context',context:{...context().context,...change}}));
+}));
+
+test('Closed or replaced browser cannot display a late installation inspection',()=>fixture(async({panel,q,workspace})=>{
+  const wait=deferred();workspace.hass.callWS=()=>wait.promise;const read=panel.inspectInstallation();panel.close();wait.resolve(context());await read;
+  assert.equal(q('[data-gateway-installation]').children.length,0);assert.equal(panel.state,null);
 }));
 
 test('Review requires explicit unchecked consent, then a distinct server confirmation before Approve',()=>fixture(async({panel,q,calls,workspace})=>{

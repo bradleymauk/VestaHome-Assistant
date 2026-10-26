@@ -190,9 +190,9 @@ test('History rows use metadata-only bit initials and sibling actions, hidden fo
   const {value,events}=panel();value.q('[data-entries]').replaceChildren=function(...children){this.children=children;};value.client.pending=null;
   value.adopt({...scope,entries:[{...entry,target_name:'<Synthetic>'},entries[1]]});
   const rows=value.q('[data-entries]').children,choice=rows[0].querySelector('[data-history-select]'),actions=rows[0].children[1];
-  assert.equal(choice.tag,'button');assert.equal(choice.attributes.role,'option');assert.equal(choice.children[0].attributes['aria-hidden'],'true');assert.equal(choice.children[1].children[0].textContent,'Published to <Synthetic>');assert.equal(choice.children[1].children[1].dateTime,entry.published_utc);
+  assert.equal(choice.tag,'button');assert.equal(choice.attributes.role,'option');assert.equal(choice.children[0].attributes['aria-hidden'],'true');assert.equal(choice.children[1].children[0].textContent,'<Synthetic>');assert.equal(choice.children[1].children[1].dateTime,entry.published_utc);
   assert.equal(choice.children.some(child=>child.tag==='button'),false);assert.equal(actions.attributes.role,'group');assert.deepEqual(actions.children.map(button=>button.dataset.rowAction),['delete','load']);assert.equal(events.length,2); // One logical bit badge per metadata row, never a board payload read.
-  value.dialog.querySelectorAll=()=>[];value.controls=HistoryPanel.prototype.controls;value.selection=new Set([identity,second]);value.controls();assert(actions.children.every(button=>button.hidden));assert.equal(value.q('[data-load]').disabled,true);assert.equal(value.q('[data-count]').textContent,'2 selected');
+  value.dialog.querySelectorAll=()=>[];value.controls=HistoryPanel.prototype.controls;value.selection=new Set([identity,second]);value.controls();assert(actions.children.every(button=>button.hidden));assert.equal(value.q('[data-load]').disabled,true);assert.equal(value.q('[data-count]').textContent,'');
   value.selection=new Set([identity]);value.controls();assert(actions.children.every(button=>!button.hidden));assert.equal(choice.attributes['aria-selected'],'true');
   value.client.pending={};value.controls();assert(actions.children.every(button=>button.disabled));assert.equal(value.q('[data-check]').hidden,false);
 }));

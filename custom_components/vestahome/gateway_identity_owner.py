@@ -259,6 +259,12 @@ class CoordinatorReadLease:
         if owner.validated_identity != self.identity or owner._generation != self._generation:
             raise ApprovalError()
 
+    def watch_commit(self, fence):
+        """Fence content work across suspension; this lease alone grants no writes."""
+        self.check()
+        self._owner._commit_fences.add(fence)
+        return lambda: self._owner._commit_fences.discard(fence)
+
 
 class CoordinatorCommitLease:
     """Loop-only stopped-generation fence; later maintenance invalidates it."""
