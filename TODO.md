@@ -1,5 +1,14 @@
 # VestaHome Assistant work status
 
+## BACK-079 / HA-003 import footer alignment (2026-10-26)
+
+The product selector places import configuration at footer left on the same row
+as cancel. File input and errors stay in content; file-picker/import admission
+is unchanged. Synthetic production-UI browser measurements confirm both buttons
+are 44px high, share the same footer and have zero vertical center offset.
+All 533 frontend tests pass; source/diff checks pass. No real file import,
+credentials, live HA/device or desktop-idle/native acceptance is involved.
+
 ## BACK-079 / HA-003 configuration import and board schedule deletion (2026-10-26)
 
 The initial product selector offers filtered `.vestahome` import. A strict bounded

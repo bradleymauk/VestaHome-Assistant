@@ -11,7 +11,7 @@ export function configurationFile(values){
   const text=['Vestaboard API key backup','PRIVATE: This file contains an unencrypted enablement token and API key. Keep it in a safe location.','Format: vestahome.board-configuration','Version: 1','',...fields.map(name=>`${name}: ${values[name]}`),''].join('\r\n');
   if(new TextEncoder().encode(text).length>CONFIGURATION_MAX_BYTES)throw Error(T.importFailed);return text;
 }
-export function chooseConfigurationFile(actions,host,submit,{initial=false}={}){
+export function chooseConfigurationFile(actions,host,submit,{initial=false,buttonHost=host,before=null}={}){
   const input=document.createElement('input'),error=document.createElement('p');input.type='file';input.accept=CONFIGURATION_EXTENSION;input.hidden=true;error.className='error';host.append(input,error);
   const generation=actions.generation,dialog=actions.dialog;
   input.onchange=async()=>{
@@ -25,7 +25,7 @@ export function chooseConfigurationFile(actions,host,submit,{initial=false}={}){
     }catch{if(actions.dialog===dialog&&dialog.open)error.textContent=T.importFailed;}
     finally{input.value='';}
   };
-  const button=document.createElement('button');button.type='button';button.className='board-import-configuration';button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h7l2 3h9v11H3Z M12 2v11m-4-4 4 4 4-4"/></svg>';const label=document.createElement('span');label.textContent=T.importConfiguration;button.append(label);button.onclick=()=>input.click();host.append(button);
+  const button=document.createElement('button');button.type='button';button.className='board-import-configuration';button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h7l2 3h9v11H3Z M12 2v11m-4-4 4 4 4-4"/></svg>';const label=document.createElement('span');label.textContent=T.importConfiguration;button.append(label);button.onclick=()=>input.click();if(before)buttonHost.insertBefore(button,before);else buttonHost.append(button);
 }
 export function importConfigurationForm(actions,result,content,submit){
   chooseConfigurationFile(actions,content,submit);

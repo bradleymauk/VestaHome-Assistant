@@ -31,7 +31,7 @@ export class BoardNativeActions {
     const submit=async input=>{if(this.busy)return;this.busy=true;for(const button of dialog.querySelectorAll('button'))button.disabled=true;const generation=this.generation,connection=this.hass.connection,flow=this.flowId;this.clearKey();try{const reply=await this.hass.callApi('POST',`config/config_entries/flow/${flow}`,input);if(this.active(generation,connection)){if(reply.type==='create_entry'||reply.type==='abort'&&['reconfigure_successful','reauth_successful'].includes(reply.reason))await savedFeedback(dialog.querySelector('.primary'));if(this.active(generation,connection))this.show(reply,entry);}}catch{if(this.active(generation,connection)){error.textContent=T.setupFailed;this.panel.client.uncertain=true;this.close();this.panel.report(T.unknown);}}finally{this.busy=false;for(const button of this.dialog?.querySelectorAll('button')||[])button.disabled=button.dataset.setupUnavailable==='true';this.panel.lock();}};
     if(result.type==='menu'){
       if(result.step_id!=='user'||!Array.isArray(result.menu_options)||result.menu_options.length>3||result.menu_options.some(value=>!['board','playground','import_configuration'].includes(value)))throw failed();
-      boardTypeChoices(this,content,submit,result.menu_options);
+      boardTypeChoices(this,content,submit,result.menu_options,footer);
     }else{
       if(!['board','activated','playground','reconfigure','reauth_confirm','import_configuration'].includes(result.step_id))throw failed();
       if(!entry&&boardSetupFields(this,result,{title,content,footer,cancel,submit})){
