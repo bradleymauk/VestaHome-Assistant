@@ -1,5 +1,119 @@
 # VestaHome Assistant work status
 
+## BACK-079 / HA-003 configuration import and board schedule deletion (2026-10-26)
+
+The initial product selector offers filtered `.vestahome` import. A strict bounded
+Format/Version 1 parser checks the eight metadata/credential fields, duplicate
+names and normalized endpoints before reachability; success opens prefilled
+existing-key authentication for explicit final read/Save. No API enablement or
+entry write occurs during import. Exports from both credential modes use the
+same portable format. Both credentials stay transient until ordinary validation.
+Location maps to an existing Area or is shown as unmatched imported metadata.
+Note/Cloud/unknown versions fail explicitly. Plug-zap checks and app-location
+tooltips match 22 pinned WPF strings. Native entry removal deletes all schedule
+states, including missed/uncertain/claimed, through the retained worker; late
+completion cannot recreate removed entries and other targets remain unchanged.
+The native callback follows HA registry deletion; there is no cross-store atomic
+transaction. All 533 frontend and 59 socket-blocked backend/package tests pass
+with zero failures/skips; pinned lint/format/source checks pass. Review tooling
+offers the product import chooser but never certifies a physical connection.
+No live HA/device/production credential use, imported contract refresh or deploy.
+
+## HA-003 / RMAP-001 setup address shorthand and reachability (2026-10-26)
+
+Physical Add accepts mobile-app bare hostnames/IPv4 (HTTP port 7000 by default),
+with strict explicit-origin normalization before network or persistence. Native
+connection editing accepts the same shorthand. Details Next submits a bounded
+DNS/TCP check from the HA server with no API request, credentials or entry write;
+failed/cancelled/obsolete checks cannot advance authentication. Controls lock
+while awaiting the native form; its normalized checked origin must match the
+returned defaults. Back requires another check. Authenticated read verification
+still gates Save. Parent spec/local-api-address-input.md owns shared semantics.
+All 531 frontend tests and 22 socket-blocked setup/configuration tests pass with
+zero failures/skips; pinned lint/format/source/diff checks pass. No live HA,
+device/network scan, production-data access, imported pin change or commit.
+
+## BACK-075 Library opening selection (2026-10-26)
+
+Opening Library selects and previews the first Graphics board after fresh detail
+and collection-generation validation. Empty, failed or obsolete reads leave no
+selection; Playground, publish and other page/tab selection behavior are unchanged.
+All 529 frontend tests pass with zero failures/skips; pinned toolchain, lint,
+format and source/diff checks pass. No live HA/device access or commit.
+
+## HA-003 compact board flow and API option cards (2026-10-26)
+
+Choose an API uses two bordered, vertically centered cards with matching title
+tracks and Cloud API's unavailable note on a separate line. The shared board-flow
+height is reduced from 720px to 620px, still bounded by the viewport. Synthetic
+desktop browser measurements confirm zero content/dialog overflow for Details,
+token-only, existing-key and backup-reminder states, with the same footer position.
+API card centering measures zero vertical offset within the content area. All
+525 frontend tests pass; source/diff checks pass. No WPF/pin changes, live HA,
+real credentials, authentication submission, deployment or commit.
+
+## HA-003 setup sizing, category menu and Guide previews (2026-10-26)
+
+Physical setup keeps one viewport-bounded fixed height with internal content
+scrolling and an anchored footer across credential modes. Both products use
+lowercase next/get local api key, with updated exact WPF source label pins.
+Library category menus omit up/down and reject stale ordering actions. Guide
+rows expose WPF-sized 60x66 logical bit/range samples with shortcut text on hover
+or focus, bounded placement and Escape/scroll/resize/page/close cancellation.
+Preview packaging includes the new module. All 525 frontend tests pass with no
+failures/skips; toolchain/lint/format/source/diff checks pass. Synthetic browser
+review confirms identical 760x672 bounds/position/footer across setup modes,
+Guide sample geometry and Escape dismissal while the Guide remains open. The
+companion WPF cancellation fix passes 57 focused tests with zero build warnings/
+errors and retains issued-key recovery. No live HA/device/real credentials,
+authentication submission, imported contract refresh, deployment or commit.
+
+## HA-003 / HA-002 setup copy and neutral theme parity (2026-10-26)
+
+Authentication help is tooltip-only and pins WPF's common field guidance;
+platform storage/enablement details remain accurate local tooltips. Both products
+use lowercase back/next/validate and save and the same known validation failure copy.
+The key backup reminder appears beneath valid token/key input, independently of
+copy feedback, and clears on navigation. Twenty authentication labels pin the
+reviewed WPF working-tree source hashes (UTF-8/LF); imported contracts stay intact.
+Product surfaces now use WPF's fixed black/gray palette with HA blue accents,
+including the VestaHome Settings tab, under either host theme. Physical board
+finishes and logical bit colors remain independent. Four stale parity assertions
+now match the previously approved Library copy and name-error behavior.
+All 524 frontend tests pass with no failures/skips, as do pinned toolchain,
+lint/format and source/diff checks. Synthetic browser review verifies tooltip,
+reminder, cleared secrets on back, and computed neutral/blue colors. WPF's 52
+focused setup tests pass with zero Release build warnings/errors. No live HA,
+board/real credential access, authentication submission, deployment or commit.
+
+## HA-003 / HA-002 Local API authentication parity (2026-10-26)
+
+Product setup now pins 17 WPF authentication labels to exact committed source
+hashes without changing imported contracts. The token request is an icon above
+its textbox. Existing-key mode retains/requires the token, shows the key field
+and copy/backup icons, and uses Validate and Save; actions require both valid
+current fields. Native setup accepts that pair, validates token input and
+verifies the key without enablement or token persistence. Key-only native callers
+and new-key checkpoint/recovery stay compatible. Synthetic browser review confirms
+layout, checkbox behavior and action gating without authentication submission.
+All 42 affected frontend and 21 socket-blocked backend/contract tests pass.
+No live HA/device/key access, imported pin refresh, deployment or commit.
+
+## BACK-054 / BACK-055 closed-store restore validation (2026-10-26)
+
+Added three guarded-ledger restore regressions, including both directions of
+settled checkpoint/ledger mismatch. Matching closed-store copies retain exact
+Unpair receipts/bytes and need explicit fresh-owner load/activation with no
+runtime grants. Missing known checkpoint state is not initialized. All 85 affected
+socket-blocked checkpoint/identity/management tests pass, as do pinned toolchain,
+Ruff lint/format and text checks. Companion Windows native-protected relocation,
+acknowledgment/capacity and corrupt/missing/misbound history tests pass in the
+53-test focused selection, with zero Release analyzer warnings/errors.
+This is the first backend validation increment for delivery slice 6; no runtime
+fix was required. Production path/restore independence, existing-data adoption,
+whole-host rollback limits and installed acceptance remain open. No full suite,
+UI/native interaction, production data, live HA/devices, pin refresh or commit.
+
 ## HA-003 reviewed UI checkpoint (2026-10-26)
 
 The combined affected frontend check passes all 218 tests with no failures or

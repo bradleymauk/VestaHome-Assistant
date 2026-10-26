@@ -127,3 +127,13 @@ async def async_unload_entry(hass, entry):
     await entry.runtime_data.async_shutdown()
     entry.runtime_data = None
     return True
+
+
+async def async_remove_entry(hass, entry):
+    """Remove every schedule for this entry through the retained private worker."""
+    from functools import partial
+
+    from .library_host import DATA_KEY, async_setup_library
+
+    owner = hass.data.get(DATA_KEY) or await async_setup_library(hass)
+    await owner.service._call(partial(owner.service._schedules.remove_target, entry.entry_id))

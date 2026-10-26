@@ -687,6 +687,17 @@ migration management, trusted approval UI, actual HA dispatch/Resume and install
 TLS/lifecycle acceptance remain separate gates. Content-operation SQL authorization
 is not implemented by the pairing-ledger fence.
 
+Closed-store restore regressions copy the complete temporary identity, ledger
+and checkpoint directories only after their retained owners stop. Fresh owners
+must load the checkpoint and explicitly activate the coordinator; retained Unpair
+receipts and exact store bytes survive, while runtime grants remain inactive.
+A settled checkpoint restored independently of the latest ledger, or a stale
+ledger restored against the latest settled checkpoint, fails exact activation
+without rewriting either store. Missing known checkpoint state fails rather than
+being inferred as first use. These are isolated fresh-owner/closed-folder tests,
+not physical power loss, an installed restore service, a live SQLite backup API
+or evidence that production backups preserve an independent checkpoint history.
+
 ### Connection-bound session dispatch (BACK-055)
 
 `GatewaySessions` composes the guarded ledger, live dedicated principals and
@@ -1634,7 +1645,12 @@ operation. The authoritative shared spec remains VestaHome/spec/local-api.md.
 ## HA-002 manual setup and read-only boundary
 
 The `vestahome` config flow accepts an explicit HTTP origin and either an existing
-Local API key or an emailed enablement token, displayed with password fields.
+Local API key or an emailed enablement token. Its native form uses password fields.
+The product authentication form follows WPF: an existing-key checkbox keeps the
+masked token field visible and requires both the token and the explicitly entered
+key, with a plain key textbox and explicit copy/backup icons. A supplied token/key
+pair validates the token's input shape and verifies only the key; it never repeats
+enablement or persists the token. Key-only native-flow callers remain compatible.
 `board_setup_flow.py` owns the transient details/activation draft. Explicit
 Discover resolves only the entered hostname to IPv4 under the request deadline;
 it neither scans networks nor proves board identity. `provisioning.py` uses the
@@ -1670,9 +1686,11 @@ Reauthentication/reconfiguration now verify changes before saving. Credential
 diagnostics/export redaction still needs review before deployment; no diagnostic
 export is provided here.
 
-The new-key backup UI is an explicit exception to stored-key non-disclosure: it
-offers only the freshly returned enablement key, with password masking and
-user-triggered copy/plaintext-file backup. HA flow machinery/debug exports and
+The setup backup UI is an explicit exception to stored-key non-disclosure: it
+offers only the freshly returned enablement key (masked) or the key explicitly
+entered in the current product setup form, with user-triggered copy/plaintext-file
+backup. Existing-key backup actions require both current fields to validate and
+never retrieve a stored key. HA flow machinery/debug exports and
 browser/OS clipboard/download storage can expose it; it is never put in local
 storage, metadata journals, error text or ordinary logs. Protect backups and clear
 exported plaintext yourself. The popup clears credential fields on navigation,

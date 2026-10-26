@@ -28,6 +28,23 @@ async def async_resolve_origin(origin):
     return "http://" + address + (f":{parsed.port}" if parsed.port is not None else "")
 
 
+async def async_check_origin(origin):
+    """Bound resolution and one TCP connect to the entered host; send no API data."""
+    try:
+        async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
+            resolved = urlsplit(await async_resolve_origin(origin))
+            connection = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                connection.setblocking(False)
+                await asyncio.get_running_loop().sock_connect(
+                    connection, (resolved.hostname, resolved.port or 80)
+                )
+            finally:
+                connection.close()
+    except OSError, TimeoutError:
+        raise CannotConnect() from None
+
+
 def _pairs(items):
     result = {}
     for name, value in items:

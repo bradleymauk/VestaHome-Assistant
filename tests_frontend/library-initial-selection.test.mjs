@@ -1,0 +1,69 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
+
+// Transport/DOM doubles exercise production admission without devices or a draft.
+function fixture() {
+  const first={id:'first',revision:'1',trashed:false,message:{bits:[]}},second={...first,id:'second'};
+  const rows=[first,second].map(item=>({dataset:{item:item.id},setAttribute(name,value){this[name]=value;}}));
+  const events=[],detail={};
+  const value=Object.assign(Object.create(LibraryPanel.prototype),{
+    view:'graphics',galleryReady:true,librarySession:1,selected:null,
+    pageEntries:[first,second],pageScope:{generation:'7',category_id:null,trashed:false},
+    library:{querySelector:()=>detail,querySelectorAll:()=>rows},
+    client:{get:async id=>{events.push(id);return {...first,id};},page:async()=>({generation:'7'})},
+    board:(host,message)=>events.push({host,message}),drawGraphicColors:()=>events.push('colors')
+  });
+  return {value,first,rows,events,detail};
+}
+
+test('Opening selection previews the first verified board and marks its whole card',async()=>{
+  const {value,first,rows,events,detail}=fixture();
+  await value.selectInitialLibraryItem(()=>{});
+  assert.equal(value.selected.id,first.id);
+  assert.deepEqual(rows.map(row=>row['aria-pressed']),['true','false']);
+  assert.deepEqual(events,['first',{host:detail,message:first.message},'colors']);
+});
+
+test('Empty, unavailable and non-Graphics initial pages perform no selection reads',async()=>{
+  for(const mode of ['empty','unavailable','saved','deleted']){
+    const {value,events}=fixture();
+    if(mode==='empty')value.pageEntries=[];
+    if(mode==='unavailable')value.galleryReady=false;
+    if(['saved','deleted'].includes(mode))value.view=mode;
+    await value.selectInitialLibraryItem(()=>{});
+    assert.equal(value.selected,null);assert.deepEqual(events,[]);
+  }
+});
+
+test('Obsolete initial detail, generation or dialog admission never selects a board',async()=>{
+  for(const mode of ['revision','deleted','identity','original','generation','closed','session','scope','view']){
+    const {value,first,rows}=fixture();let valid=()=>{};
+    value.client.get=async()=>{
+      if(mode==='session')value.librarySession++;
+      if(mode==='scope')value.pageScope={...value.pageScope};
+      if(mode==='view')value.view='saved';
+      return {...first,...(mode==='revision'?{revision:'2'}:mode==='deleted'?{trashed:true}:mode==='identity'?{id:'other'}:mode==='original'?{is_original:true}: {})};
+    };
+    if(mode==='generation')value.client.page=async()=>({generation:'8'});
+    if(mode==='closed')valid=()=>{throw Error('closed');};
+    await assert.rejects(value.selectInitialLibraryItem(valid));
+    assert.equal(value.selected,null,mode);assert.ok(rows.every(row=>row['aria-pressed']===undefined),mode);
+  }
+});
+
+test('Opening Library selects only after admission, categories and items succeed',async()=>{
+  const previous=globalThis.Option;globalThis.Option=class {};
+  try{
+    for(const failed of [false,true]){
+      const {value}=fixture(),events=[];
+      value.library.querySelector=()=>({replaceChildren(){},focus(){}});
+      value.show=()=>{};value.run=async(_dialog,operation)=>{try{await operation(()=>{});}catch{events.push('failed');}};
+      value.admitted=async()=>events.push('admitted');value.categories=async()=>events.push('categories');
+      value.items=async()=>{events.push('items');if(failed)throw Error('read failed');};
+      value.selectInitialLibraryItem=async()=>events.push('select');
+      await value.openLibrary();
+      assert.deepEqual(events,['admitted','categories','items',failed?'failed':'select']);
+    }
+  }finally{if(previous===undefined)delete globalThis.Option;else globalThis.Option=previous;}
+});

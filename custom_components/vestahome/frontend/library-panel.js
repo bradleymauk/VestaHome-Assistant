@@ -6,7 +6,7 @@ import {LibraryNames} from './library-names.js';
 import {UI_LABELS as SHARED_UI_LABELS} from './board-labels.js';
 import {BOARD_LABELS,permanentBoardDeletePrompt,savedBoardDeletePrompt} from './board-labels.js';
 import {LIBRARY_TRASH_ICON,LIBRARY_BUNDLED_ICON,bundledMark,trashButton,libraryTrashButtons} from './library-icons.js';
-import {blankLibraryMessage,installLibraryLayout,libraryOrganizationActions,installSaveCategoryAction,installCategoryAddOption,SAVE_CATEGORY_ADD} from './library-layout.js';
+import {blankLibraryMessage,installLibraryLayout,installSaveCategoryAction,installCategoryAddOption,SAVE_CATEGORY_ADD} from './library-layout.js';
 import {ColorPatternState,createColorPattern,PATTERN_COLORS} from './color-pattern.js';
 import {dialogChrome,syncDialogChrome,savedFeedback,dismissRowEditOnOutsidePointer} from './dialog-chrome.js';
 import {friendlyDateTime} from './date-display.js';
@@ -440,7 +440,6 @@ export class LibraryPanel {
   chooseLibraryContext(action) {
     const target=this.contextTarget;this.closeLibraryContext(false);if(!target||!this.contextActions(target.kind,target.id,target.view).some(choice=>choice.action===action))return;
     if(action==='move-new')return this.openNewCategory(target);
-    if(action==='order-up'||action==='order-down')return this.reorder(target.kind,action==='order-up'?-1:1,target);
     if(target.kind==='item')return action==='edit'?(target.view==='saved'?this.beginSavedEdit(target.row):this.editCarouselSaved(target)):this.changeItem('delete',target);
     return action==='edit'?this.beginInlineCategory(target):this.openCategory('remove',target);
   }
@@ -448,7 +447,7 @@ export class LibraryPanel {
     const entry=kind==='item'&&this.pageEntries?.find(item=>item.id===identity);
     if(entry?.is_original&&identity==='b34fa6e0-4d76-4fcb-9f82-51dad74b0001')return [];
     if(kind==='item')return !entry||view==='deleted'?[]:[...(!entry.is_original?[{action:'edit',label:UI_LABELS.LibraryCategoryEdit}]:[]),...libraryMenuActions(kind,identity,this.savedId,view)];
-    return [...libraryMenuActions(kind,identity,this.savedId,view),...libraryOrganizationActions(kind,identity,this.savedId,view)];
+    return libraryMenuActions(kind,identity,this.savedId,view);
   }
   editCarouselSaved(target) {
     return this.run(this.library,async valid=>{
@@ -745,7 +744,16 @@ export class LibraryPanel {
   saveDraft() {this.run(this.save,async valid=>{this.checkCapture();const name=this.names.normalize(q(this.save,'[data-library-name]').value);const review=this.client.catalog?await this.client.originalReview(name,true):null;valid();this.checkCapture();if(review){this.target={review};q(this.overwrite,'[data-existing-name]').textContent=name+' · bundled board / current replacement';q(this.overwrite,'p').textContent=review.target_id?'The previous saved replacement will remain recoverable in Deleted. Its category and position are retained.':'A saved replacement will take the bundled original’s place. The original remains recoverable in Deleted.';this.board(q(this.overwrite,'[data-existing]'),review.message);this.show(this.overwrite);q(this.overwrite,'[data-close]').focus();return;}const existing=await this.client.find(name);valid();this.checkCapture();if(existing){const category=await this.client.get(existing.category_id,'get_category');valid();this.target=existing;q(this.overwrite,'[data-existing-name]').textContent=existing.name+' · '+category.name;q(this.overwrite,'p').textContent=UI_LABELS.OverwriteRecoveryHelp;this.board(q(this.overwrite,'[data-existing]'),existing.message);this.show(this.overwrite);q(this.overwrite,'[data-close]').focus();}else{await this.mutation('create',{name,category_id:q(this.save,'[data-category]').value,message:this.capture.message},valid);this.saved();}});}
   saved() {q(this.workspace.shadowRoot,'[data-notice]').textContent='Saved to the permanent Library. Nothing was published.';this.overwrite.close();this.save.close();}
   board(element,message) {this.renderer(element,message.bits.flat(),this.metadata.display,-1,[],'Saved board preview');element.setAttribute('role','img');}
-  openLibrary() {if(this.working)return;this.librarySession=(this.librarySession||0)+1;this.view='graphics';this.selected=null;this.undo=[];q(this.library,'[data-empty]').textContent='';this.itemCursor=this.itemPrevious=this.itemNext=null;this.galleryReady=false;this.loaded=false;q(this.library,'[data-category]').replaceChildren(new Option('All categories',''),new Option('Saved',this.savedId));this.show(this.library);q(this.library,'[data-view="graphics"]').focus();this.run(this.library,async valid=>{await this.admitted(valid);await this.categories(this.library,null,valid);await this.items(null,valid);});}
+  openLibrary() {if(this.working)return;this.librarySession=(this.librarySession||0)+1;this.view='graphics';this.selected=null;this.undo=[];q(this.library,'[data-empty]').textContent='';this.itemCursor=this.itemPrevious=this.itemNext=null;this.galleryReady=false;this.loaded=false;q(this.library,'[data-category]').replaceChildren(new Option('All categories',''),new Option('Saved',this.savedId));this.show(this.library);q(this.library,'[data-view="graphics"]').focus();return this.run(this.library,async valid=>{await this.admitted(valid);await this.categories(this.library,null,valid);await this.items(null,valid);await this.selectInitialLibraryItem(valid);});}
+  async selectInitialLibraryItem(valid) {
+    const entry=this.pageEntries[0],scope=this.pageScope,session=this.librarySession;
+    if(!entry||this.view!=='graphics'||!this.galleryReady)return;
+    const [item]=await libraryThumbnails(this.client,[entry],scope,valid);valid();
+    if(this.view!=='graphics'||this.pageScope!==scope||this.librarySession!==session)throw libraryError('library_session_changed');
+    this.selected=item;
+    for(const button of this.library.querySelectorAll('[data-item]'))button.setAttribute('aria-pressed',String(button.dataset.item===item.id));
+    this.board(q(this.library,'[data-detail]'),item.message);this.drawGraphicColors();
+  }
   async items(cursor,valid,preferredOffset=0,{backwards=false,expectedGeneration=null}={}) {
     this.library.dataset.libraryLoading='true';this.library.setAttribute('aria-busy','true');
     try {

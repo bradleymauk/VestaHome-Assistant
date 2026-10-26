@@ -23,18 +23,35 @@ schema/vectors are required before BACK-054 can deliver these settings to WPF.
 
 The edit dialog's primary action is pinned as `save board` in WPF and HA. Native
 physical setup presents API selection (Local enabled, Cloud unavailable), board
-details and authentication as separate stages with lowercase `back`/`next`.
+details and authentication as separate stages with `back` and `next`.
 Details include explicit address/hostname discovery, name, Black/White previews,
 native Area and automatic reads. Normal navigation is local; Discover submits
-only the nonsecret draft to the native flow. Authentication accepts either an
-existing key or an emailed enablement token, never both. The latter performs one
+only the nonsecret draft to the native flow. Existing-key authentication requires
+both the emailed token and existing key, verifies communication without enabling
+the API again, and never retains the token. Token-only authentication performs one
 explicit enablement POST, presents only its newly issued key for optional copy
 or plaintext-file backup, and requires backup acknowledgement before verification
 and Save. No stored key is returned. Failed verification retains the new key in
 the transient flow and never repeats enablement. An uncertain enablement aborts
 the flow and blocks further UI writes until explicit Refresh. Cancellation cannot
-undo remote enablement; the authentication page discloses that consequence.
+undo remote enablement; authentication help discloses that consequence.
 Reconfiguration retains its blank-key/retain-stored-key behavior.
+
+Authentication field/choice tooltips, lowercase `back`/`next`/`get local api key`/
+`validate and save`, key
+backup reminder and known validation failure copy match the reviewed WPF source
+hashes in the offline label fixture. The reminder appears beneath the key when
+both required fields are valid and disappears when credentials are cleared or the
+user navigates back. It is independent of copy/export feedback. Known reachability
+and authentication failures use WPF's validation failure copy; uncertain writes
+retain their distinct recovery guidance. Platform-specific storage/enablement
+help remains tooltip-only and never claims Windows protection for HA storage.
+The physical setup form uses one 620px viewport-bounded height across its authentication
+modes. Content scrolls inside that shell; showing the existing key or backup
+reminder does not resize the window or move the footer.
+API selection centers two bordered cards vertically within that shell. Both
+labels share the same title track; Cloud API's unavailable note occupies a
+separate second line with the corresponding Local API track reserved.
 
 HA saves the verified connection, title and initial preference seeds in one native
 config entry. After its first successful runtime read, idempotent initialization
@@ -218,6 +235,32 @@ Unknown saves retain their draft, suppress success and block Save until explicit
 Refresh; Refresh replaces the draft with authoritative settings. Closing Settings
 or changing connection invalidates late replies. Saving remains visibly local to
 HA, never falsely reporting WPF synchronization.
+
+Physical Add accepts the mobile app's bare Local API hostname (or IPv4 address)
+and offers lower-left `import configuration` on the initial selector. The filtered
+`.vestahome` file uses the parent spec/board-configuration-file.md Format/Version
+contract. Strict bounded parsing and duplicate name/normalized-endpoint checks
+precede reachability; success opens prefilled existing-key authentication, with
+an explicit final authenticated read/Save. Files/credentials remain transient.
+Import maps Location to an existing Area by name; unmatched imported locations
+are shown without inventing an HA Area. Note/Cloud and old unversioned files are
+explicitly unsupported, rather than inferred from their keys or addresses.
+
+Deleting an entry invokes the native removal callback and deletes every schedule
+state for that target via the retained worker. Missed/uncertain entries are not
+retained. Late completion cannot recreate a deleted job; other targets and content
+History are unchanged. HA removes the entry before its callback, so registry and
+schedule cleanup are not an atomic transaction; failed storage is never reset.
+
+Physical Add accepts the mobile app's bare Local API hostname (or IPv4 address)
+and adds HTTP port 7000 when no port was entered. Explicit HTTP URLs preserve
+their port semantics. Before authentication, Next submits a credential-free
+`check_address` to the native flow: bounded IPv4 DNS plus one TCP connect from
+the HA server, no API request or identity claim. Details stay open on failure.
+Submitted detail controls lock until the reply; closed/replaced flows cannot
+advance. Every return to Details requires a fresh check. Ordinary read verification
+still gates registration. The parent `spec/local-api-address-input.md` owns the
+cross-platform input and admission rules; no imported contract pin changes.
 
 The loopback review uses these same domain/store/host/codec/UI owners over its
 owned temporary directory and synthetic board metadata. It has no HA imports,

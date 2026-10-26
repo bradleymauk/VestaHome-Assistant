@@ -14,19 +14,20 @@ test('Permanent-delete and overwrite reviews use pinned titles and singular boar
   assert.equal(BOARD_LABELS.DeleteManageItemsConfirmationTitle,'Delete permanently?');
   assert.equal(BOARD_LABELS.OverwriteExistingBoardHeading,'Overwrite existing board');
   assert.equal(BOARD_LABELS.Overwrite,'overwrite');
-  assert.equal(permanentBoardDeletePrompt(1),'Delete the 1 selected board? It cannot be recovered.');
-  assert.equal(permanentBoardDeletePrompt(2),'Delete the 2 selected boards? They cannot be recovered.');
+  assert.equal(permanentBoardDeletePrompt(1),'Delete the 1 selected board?');
+  assert.equal(permanentBoardDeletePrompt(2),'Delete the 2 selected boards?');
   assert.match(styles,/button.delete-button\[data-icon-only="false"\][^}]*white-space:nowrap/);
   assert.match(styles,/dialog\[data-confirmation\][^}]*border-color:var\(--error-color/);
 });
 
 test('Overwrite review stages the parent Save collision error without losing its draft',()=>{
-  const error={textContent:''},save={open:true,dataset:{},querySelector:()=>error};
-  const nodes=new Map(),overwrite={dataset:{},querySelector:key=>{if(!nodes.has(key))nodes.set(key,{textContent:''});return nodes.get(key);},showModal(){this.open=true;}};
-  const panel={save,overwrite,epoch:0,cancelLibraryHover(){},closeLibraryContext(){},closeInlineCategory(){},closeInlineSaved(){},buttons(){}};
+  const input={setAttribute(name,value){this[name]=value;}},error={textContent:''},save={open:true,dataset:{},querySelector:key=>key==='[data-library-name],[data-category-name]'?input:error};
+  const nodes=new Map(),overwrite={dataset:{},querySelectorAll:()=>[],querySelector:key=>{if(!nodes.has(key))nodes.set(key,{textContent:''});return nodes.get(key);},showModal(){this.open=true;}};
+  const panel={save,overwrite,epoch:0,markNameError:LibraryPanel.prototype.markNameError,cancelLibraryHover(){},closeLibraryContext(){},closeInlineCategory(){},closeInlineSaved(){},buttons(){}};
   LibraryPanel.prototype.show.call(panel,overwrite);
   assert.equal(error.textContent,BOARD_LABELS.SaveMessageNameExists);assert.equal(save.open,true);assert.equal(overwrite.open,true);
-  assert.equal(save.dataset.validationError,'duplicate-name');
+  assert.equal(save.dataset.validationError,'duplicate_name');
+  assert.equal(input['aria-invalid'],'true');
   assert.match(styles,/dialog\[data-compact-save\]>\[data-error\]\{min-height:42px/);
   assert.match(styles,/\.durable-library>\[data-error\]\{font-weight:700/);
 });
@@ -78,6 +79,18 @@ test('Random color mode reserves swatch geometry without exposing hidden control
 
 test('Reviewed WPF board labels preserve current owner wording, casing and punctuation',()=>{
   assert.deepEqual(BOARD_LABELS,{
+    EditLibraryBoard:'edit board',
+    SaveMessageRenameCollision:'This name is already used by another saved board',
+    ProtectedLibraryBoardName:'This built-in board name is protected, including while deleted',
+    LibraryCategoryNameExists:'That category already exists',
+    DeleteHistoryConfirmationTitle:'Delete history?',
+    DeleteHistoryConfirmationHelp:'This permanently removes the selected publishes from history',
+    SettingsVestaboards:'Vestaboards',
+    SettingsDescription:'Manage your Vestaboards and application preferences.',
+    OverwriteRecoveryHelp:'The previous contents will be kept in Deleted\nThe existing category and position will stay unchanged.',
+    GraphicDensityTooltip:'Adjust how many board positions the board fills.',
+    LibraryCategoryEdit:'edit',
+    GraphicColorField:'Color Field',
     DeleteTitleCase:'delete',
     LibraryGraphicsTab:'Boards',PreviousGraphics:'Previous boards',NextGraphics:'Next boards',
     ApplyGraphicTooltip:'Select a board to load it into the playground.',DeleteGraphicTooltip:'Move this board to Deleted.',
@@ -92,10 +105,10 @@ test('Reviewed WPF board labels preserve current owner wording, casing and punct
     DeleteManageItemsConfirmationTitle:'Delete permanently?',
     OverwriteExistingBoardHeading:'Overwrite existing board',
     Overwrite:'overwrite',
-    SaveMessageNameExists:'A saved board with this name already exists for this board type. Review it before overwriting.',
+    SaveMessageNameExists:'A saved board with this name already exists',
     PermanentlyDeleteItem:'Permanently delete board',
     NoTemplatesAvailable:'no templates are available',
-    NoGraphicsAvailable:'no boards are available in this category.',
+    NoGraphicsAvailable:'no boards are available in this category',
     NoHistoryMessages:'no board publishes yet',
     NoSavedMessages:'no saved boards',
     NoDeletedItems:'no deleted boards',
@@ -117,7 +130,7 @@ test('Board-only bulk delete actions and confirmations use shared board labels w
   assert.match(library,/purge\.title=BOARD_LABELS.DeleteManageItems/);
   assert.match(library,/setAttribute\('aria-label',BOARD_LABELS.DeleteManageItemsConfirmationTitle\)/);
   assert.match(history,/trashButton\(this\.q\('\[data-delete-selected\]'\),BOARD_LABELS.DeleteManageItems\)/);
-  assert.match(history,/kind==='delete'\?\[BOARD_LABELS.DeleteManageItemsConfirmationTitle/);
+  assert.match(history,/kind==='delete'\?\[UI_LABELS.DeleteHistoryConfirmationTitle,UI_LABELS.DeleteHistoryConfirmationHelp/);
   assert.doesNotMatch(library,/Delete selected items|Permanently delete selected items/);
   assert.match(mixed,/Permanently delete selected items\?/);
 });
@@ -224,9 +237,10 @@ test('All HA dialog action rows share fixed geometry and avoid footer wrapping o
   assert.doesNotMatch(styles,/\.schedule-editor footer[^}]*flex-wrap:wrap|\.history-panel footer[^}]*flex-wrap:wrap/);
 });
 
-test('HA surfaces use theme-derived contrast tiers without recoloring physical boards or semantic actions',()=>{
+test('HA surfaces use WPF neutral tiers with HA blue without recoloring physical boards',()=>{
   for(const tier of ['window','card','inset','action','selected'])assert.ok(styles.includes('--vh-surface-'+tier+':'));
-  assert.match(styles,/--vh-surface-inset:color-mix\(in srgb,var\(--card-background-color/);
+  for(const [name,color]of Object.entries({window:'#111315',card:'#1b1e21',inset:'#262a2e',action:'#3a3f44'}))assert.ok(styles.includes(`--vh-surface-${name}:${color};`));
+  assert.ok(styles.includes('--primary-color:#18bcf2;'));assert.ok(styles.includes('color-scheme:dark;'));
   assert.match(styles,/\.panel,\.card-shell,\.settings-layout nav,\.settings-body,[^}]*background:var\(--vh-surface-card\)/);
   assert.match(styles,/\.transition-controls \[data-play\]\[data-preview-active="true"\]\{background:var\(--error-color/);
   assert.doesNotMatch(styles,/\.board\s*\{[^}]*background:var\(--vh-surface/);

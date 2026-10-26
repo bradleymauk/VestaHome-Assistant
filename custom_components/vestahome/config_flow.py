@@ -11,7 +11,12 @@ from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, Tex
 from .board_setup_flow import BoardSetupFlow
 from .connection import async_verify_connection
 from .const import CONF_ORIGIN, CONF_PLAYGROUND, DEFAULT_ORIGIN, DOMAIN, PLAYGROUND_UNIQUE_ID
-from .domain.configuration import ConnectionDraft, InvalidCredential, InvalidOrigin
+from .domain.configuration import (
+    ConnectionDraft,
+    InvalidCredential,
+    InvalidOrigin,
+    normalize_setup_origin,
+)
 from .errors import LocalApiError
 
 
@@ -21,7 +26,9 @@ class VestaHomeConfigFlow(BoardSetupFlow, ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="user", menu_options=["playground", "board"])
+        return self.async_show_menu(
+            step_id="user", menu_options=["playground", "board", "import_configuration"]
+        )
 
     async def async_step_board(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Physical boards still require a successful complete read before setup."""
@@ -78,7 +85,9 @@ class VestaHomeConfigFlow(BoardSetupFlow, ConfigFlow, domain=DOMAIN):
                 if step == "reconfigure" and key == "":
                     key = original[CONF_API_KEY]
                 draft = ConnectionDraft(
-                    origin if step == "reauth_confirm" else user_input[CONF_ORIGIN],
+                    origin
+                    if step == "reauth_confirm"
+                    else normalize_setup_origin(user_input[CONF_ORIGIN]),
                     key,
                 )
             except InvalidOrigin:

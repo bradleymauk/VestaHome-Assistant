@@ -186,7 +186,7 @@ test('Category menu generation probe accepts an actual zero-position cursor thro
     }});client.catalog=catalog;
     value.client.page=(...args)=>client.page(...args);
     await value.openLibraryContext(row);
-    assert.equal(value.contextMenu.open,true);assert.deepEqual(value.contextChoices.children.map(button=>button.textContent),['edit','delete','Category up','Category down']);assert.equal(calls.length,1);assert.deepEqual(value.events,[]);
+    assert.equal(value.contextMenu.open,true);assert.deepEqual(value.contextChoices.children.map(button=>button.textContent),['edit','delete']);assert.equal(calls.length,1);assert.deepEqual(value.events,[]);
   }
 }));
 
@@ -196,11 +196,12 @@ test('Context dismissal clears private targets/listeners and restores only a sti
   await value.openLibraryContext(row);row.isConnected=false;value.closeLibraryContext();assert.equal(row.focused,1);
 }));
 
-test('Context category ordering uses the captured identity rather than the selected category',()=>withDocument(async()=>{
-  const {value,row,category}=fixture('category');
-  value.client.page=async()=>({generation:'9',entries:[{id:'other',revision:'1'},category,{id:'saved',revision:'1'}],next_cursor:null});
-  await value.openLibraryContext(row);await value.chooseLibraryContext('order-up');
-  assert.deepEqual(value.events,[{command:'reorder_categories',args:{identities:['category','other','saved'],generation:'9'}}]);assert.equal(value.railFocus,'category');
+test('Removed category ordering actions cannot dispatch even from a stale menu',()=>withDocument(async()=>{
+  for(const action of ['order-up','order-down']){
+    const {value,row}=fixture('category');
+    await value.openLibraryContext(row);await value.chooseLibraryContext(action);
+    assert.deepEqual(value.events,[]);
+  }
 }));
 
 test('Removed item organization actions never order or open a move dialog',()=>withDocument(async()=>{

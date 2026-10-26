@@ -24,6 +24,24 @@ are not rendered evidence.
 
 ## Shared setup and Save presentation
 
+Local API authentication uses WPF's reviewed checkbox/header/field/action and
+backup wording. `tests_frontend/fixtures/wpf-board-authentication-labels.json`
+pins 17 labels to WPF commit `c3ddec5c43bbe39343e35d28a2841b84dee87c4a`, the two
+source SHA-256 hashes and each source symbol. Frontend tests compare actual copy
+against that fixture. Pin updates require explicit source review; normal tests
+never access a sibling checkout, and imported contracts/shared-labels stay intact.
+
+The token-request external-link icon sits above the token textbox, at its right
+edge. Selecting `I already have a Local API key` preserves and continues requiring
+the token, reveals the key textbox and copy/save icons, and changes the action
+to `Validate and Save`. Backup and submit actions require both valid current
+fields; the product fields have WPF's 512-character limit. Only the current key
+is copied/downloaded, never a saved credential. Existing-key setup verifies
+communication without repeating enablement. HA-specific storage/security help
+remains accurate; the token is not persisted. Dismissal, Back and submission
+clear secret fields. The existing new-key confirmation/recovery flow stays owned
+by HA's native config flow; no stored key is displayed.
+
 Add Board begins with Vestaboard, Note and Note Array cards matching WPF;
 Note and Note Array remain disabled with `not yet supported`. A separate
 `use playground` action retains the virtual flow. No device support is implied
@@ -45,6 +63,11 @@ letter cells; three-row decorative appearance/Note samples override that track
 count rather than changing the logical board geometry.
 
 ## Library double-click shortcuts (BACK-075)
+
+Opening Library starts on Graphics and selects/previews the first board after
+its detail and collection generation are verified. Empty or failed reads leave
+no selection. This does not load Playground or publish; page/category/tab changes
+retain their existing selection behavior.
 
 Double-clicking an admitted Graphics carousel card or the current Graphics/Saved
 board preview invokes the existing revalidated `use in playground` action.
@@ -121,17 +144,27 @@ and still show the schedule zone. Locale controls month language/date order.
 Wire timestamps, time-element datetime metadata and native date/time inputs
 remain exact, machine-readable values, not formatted display strings.
 
-The central stylesheet derives window, card, inset collection, neutral-action
-and selected surfaces from HA's active background/text/accent colors. It does
-not copy WPF's fixed gray palette; light and dark themes retain their own hue.
-Physical board finishes/colors and primary, destructive and stop-state semantics
-are excluded from the neutral contrast overrides. The hierarchy applies to the
-workspace controls, Settings, Library, Guide and Manage collections/dialogs.
+The central stylesheet uses WPF's fixed dark neutral palette inside the product's
+shadow root: window #111315, card #1B1E21, input/inset #262A2E, neutral action
+#3A3F44, divider #30353A, primary text #F6F1E8 and muted text #A8A29A. Accent,
+focus and selection use HA blue #18BCF2 instead of orange. This remains dark
+under either host HA theme; it does not change HA outside the component.
+Physical board finishes and logical bit colors remain independent. Destructive
+actions retain red. The hierarchy applies to workspace controls, Settings,
+Library, Guide and Manage collections/dialogs.
 
 The Guide centers bit samples within their column, including paired endpoint
 samples. Keyboard-reference rows use 44-pixel tracks and five-pixel vertical cell
 padding to reduce overflow while retaining scrolling when the viewport needs it.
 These are source contracts; actual fit remains an owner visual check.
+
+Guide keyboard-map rows support pointer/focus previews with WPF-sized 60x66
+logical bit samples and the shortcut alongside them, including both range
+endpoints. The preview stays inside the viewport and dismisses on blur, scrolling,
+viewport resize, page change or close. Escape dismisses a visible preview before
+closing the Guide. The same cell renderer paints inline and enlarged samples.
+Library category context menus contain edit/delete only; category movement keeps
+its existing drag and Settings owners.
 
 Managed Schedule and History use the same rounded collection surface. Admitted
 empty lists display their existing empty text centered in the muted treatment;
@@ -145,7 +178,7 @@ empty collection. No refresh initializes, resets or overwrites a store.
 
 The workspace Settings button opens Boards, Categories, the deferred Scheduling
 notice, Application, Diagnostics, VestaHome and About in WPF-applicable order.
-VestaHome uses WPF orange between two dividers; About is last. The VestaHome page
+VestaHome uses HA blue between two dividers; About is last. The VestaHome page
 is informational only, reserving future setup instructions and synced clients.
 [Settings sections](SETTINGS.md) owns category actions, status/privacy and About
 resource provenance. Application offers the persistent WPF flap-animation

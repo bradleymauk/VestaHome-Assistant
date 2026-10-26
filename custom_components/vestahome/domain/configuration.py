@@ -67,6 +67,19 @@ def normalize_origin(value: str) -> str:
     return "http://" + host + (":" + str(port) if port is not None else "")
 
 
+def normalize_setup_origin(value: str) -> str:
+    """Accept the mobile app's bare hostname; keep persisted origins explicit."""
+    if type(value) is not str or len(value) > MAX_ORIGIN_CHARACTERS:
+        raise InvalidOrigin()
+    bare = "://" not in value
+    if bare:
+        value = value.strip(" ")
+        if "/" in value:
+            raise InvalidOrigin()
+        value = "http://" + value + (":7000" if ":" not in value else "")
+    return normalize_origin(value)
+
+
 @dataclass(frozen=True, slots=True, repr=False, eq=False)
 class ConnectionDraft:
     """Validated in-memory inputs, not a verified connection or saved config entry."""

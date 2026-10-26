@@ -2,7 +2,7 @@
 
 HA-003 / SPEC-006 uses WPF as the applicable navigation/wording reference:
 Boards, Categories, the retained Scheduling notice, Application, Diagnostics,
-divider, orange VestaHome, divider, About last. Scheduling remains deferred-review
+divider, HA-blue VestaHome, divider, About last. Scheduling remains deferred-review
 information in WPF's Quiet Hours position, not an implemented Quiet Hours page.
 VestaHome contains BACK-055's independent administrator-browser review panel.
 It defaults to unavailable: setup does not construct a pairing provider or choose

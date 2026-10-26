@@ -305,6 +305,20 @@ class ScheduleStore:
     def _before_commit(self, _connection):
         """Synthetic abrupt-exit seam; never used to interrupt real stores."""
 
+    def remove_target(self, target_id):
+        """Delete all schedule states for a removed board, preserving other targets."""
+        _off_loop()
+        if self.snapshot()["state"] == "uninitialized":
+            return
+
+        def change(value):
+            remaining = [row for row in value["entries"] if row["target_id"] != target_id]
+            if len(remaining) != len(value["entries"]):
+                value["entries"] = remaining
+                value["generation"] += 1
+
+        self._run(change, write=True)
+
     def _after_commit(self):
         """Synthetic lost-reply seam after the complete ledger commit."""
 

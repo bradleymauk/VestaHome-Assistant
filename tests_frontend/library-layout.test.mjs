@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LIBRARY_RAIL,libraryRailWidth,libraryRailPreference,blankLibraryMessage,installLibraryLayout,libraryOrganizationActions,installSaveCategoryAction,installCategoryAddOption,SAVE_CATEGORY_ADD} from '../custom_components/vestahome/frontend/library-layout.js';
+import {LIBRARY_RAIL,libraryRailWidth,libraryRailPreference,blankLibraryMessage,installLibraryLayout,installSaveCategoryAction,installCategoryAddOption,SAVE_CATEGORY_ADD} from '../custom_components/vestahome/frontend/library-layout.js';
 import {LibraryPanel,LIBRARY_EMPTY_TEXT} from '../custom_components/vestahome/frontend/library-panel.js';
 import {styles} from '../custom_components/vestahome/frontend/styles.js';
 
@@ -101,12 +101,6 @@ test('Busy-control rule outranks the carousel disabled opacity without brighteni
   assert.match(css,/\.desktop-library\[data-library-view\] button\[data-library-busy\]:disabled\{opacity:1;cursor:progress\}/);
   assert.doesNotMatch(css,/data-library-loading="true"\] button:disabled/);
 }));
-test('Organization menu retains protected categories and omits ordering without an explicit item scope',()=>{
-  assert.deepEqual(libraryOrganizationActions('category','saved','saved','graphics'),[]);assert.deepEqual(libraryOrganizationActions('item','one','saved','deleted'),[]);
-  assert.deepEqual(libraryOrganizationActions('category','birthday','saved','graphics').map(choice=>choice.action),['order-up','order-down']);
-  assert.deepEqual(libraryOrganizationActions('item','one','saved','graphics',false),[]);
-  assert.deepEqual(libraryOrganizationActions('item','one','saved','graphics',true),[]);
-});
 test('Empty Graphics preview is a complete independent 132-bit logical board',()=>{
   const first=blankLibraryMessage(),second=blankLibraryMessage();assert.equal(first.rows,6);assert.equal(first.columns,22);assert.equal(first.bits.flat().length,132);assert(first.bits.flat().every(value=>value==='Blank'));
   first.bits[0][0]='A';assert.equal(first.bits[1][0],'Blank');assert.equal(second.bits[0][0],'Blank');

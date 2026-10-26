@@ -7,7 +7,7 @@ const failed=()=>new Error(T.setupFailed);
 export class BoardNativeActions {
   constructor(panel){this.panel=panel;this.generation=0;this.busy=false;this.flowId=null;}
   active(generation,connection){return generation===this.generation&&this.panel.settings.dialog.open&&this.panel.workspace.isConnected&&connection===this.panel.workspace.hass?.connection;}
-  close(){this.generation++;this.dialog?.close();this.dialog?.remove();this.dialog=null;this.clearKey();const flow=this.flowId;this.flowId=null;if(flow&&this.hass?.connection===this.panel.workspace.hass?.connection)this.hass.callApi?.('DELETE',`config/config_entries/flow/${flow}`).catch(()=>{});}
+  close(){this.generation++;this.pendingImport=null;this.configurationMetadata=null;this.dialog?.close();this.dialog?.remove();this.dialog=null;this.clearKey();const flow=this.flowId;this.flowId=null;if(flow&&this.hass?.connection===this.panel.workspace.hass?.connection)this.hass.callApi?.('DELETE',`config/config_entries/flow/${flow}`).catch(()=>{});}
   clearKey(){if(this.key)this.key.value='';for(const field of this.secretFields||[])field.value='';this.secretFields=[];this.key=null;}
   async begin(entry=null){
     if(this.busy||!this.panel.canNativeAction())return;
@@ -30,16 +30,16 @@ export class BoardNativeActions {
     const content=document.createElement('div'),error=document.createElement('p'),footer=document.createElement('footer'),cancel=document.createElement('button');error.className='error';error.setAttribute('role','alert');error.textContent=[...new Set(Object.values(result.errors||{}).map(code=>Object.hasOwn(T.setupErrors,code)?T.setupErrors[code]:T.setupFailed))].join(' ');cancel.type='button';cancel.textContent=T.cancel;cancel.dataset.cancel='';cancel.onclick=()=>this.close();footer.append(cancel);dialog.append(content,error,footer);
     const submit=async input=>{if(this.busy)return;this.busy=true;for(const button of dialog.querySelectorAll('button'))button.disabled=true;const generation=this.generation,connection=this.hass.connection,flow=this.flowId;this.clearKey();try{const reply=await this.hass.callApi('POST',`config/config_entries/flow/${flow}`,input);if(this.active(generation,connection)){if(reply.type==='create_entry'||reply.type==='abort'&&['reconfigure_successful','reauth_successful'].includes(reply.reason))await savedFeedback(dialog.querySelector('.primary'));if(this.active(generation,connection))this.show(reply,entry);}}catch{if(this.active(generation,connection)){error.textContent=T.setupFailed;this.panel.client.uncertain=true;this.close();this.panel.report(T.unknown);}}finally{this.busy=false;for(const button of this.dialog?.querySelectorAll('button')||[])button.disabled=button.dataset.setupUnavailable==='true';this.panel.lock();}};
     if(result.type==='menu'){
-      if(result.step_id!=='user'||!Array.isArray(result.menu_options)||result.menu_options.length>2||result.menu_options.some(value=>!['board','playground'].includes(value)))throw failed();
+      if(result.step_id!=='user'||!Array.isArray(result.menu_options)||result.menu_options.length>3||result.menu_options.some(value=>!['board','playground','import_configuration'].includes(value)))throw failed();
       boardTypeChoices(this,content,submit,result.menu_options);
     }else{
-      if(!['board','activated','playground','reconfigure','reauth_confirm'].includes(result.step_id))throw failed();
+      if(!['board','activated','playground','reconfigure','reauth_confirm','import_configuration'].includes(result.step_id))throw failed();
       if(!entry&&boardSetupFields(this,result,{title,content,footer,cancel,submit})){
         dialogChrome(dialog,'[data-cancel]');if(!dialog.open)dialog.showModal();cancel.focus();return;
       }
       const form=document.createElement('form'),values={};
       if(result.step_id!=='playground'){
-        if(result.step_id!=='reauth_confirm'){const label=document.createElement('label'),origin=document.createElement('input');label.textContent=T.origin;origin.type='url';origin.required=true;origin.maxLength=2048;origin.value=Array.isArray(result.data_schema)?result.data_schema.find(row=>row.name==='origin')?.default||'':'';label.append(origin);form.append(label);values.origin=origin;}
+        if(result.step_id!=='reauth_confirm'){const label=document.createElement('label'),origin=document.createElement('input');label.textContent=T.origin;origin.type='text';origin.required=true;origin.maxLength=2048;origin.value=Array.isArray(result.data_schema)?result.data_schema.find(row=>row.name==='origin')?.default||'':'';label.append(origin);form.append(label);values.origin=origin;}
         const label=document.createElement('label'),key=document.createElement('input'),help=document.createElement('p');label.textContent=T.key;key.type='password';key.autocomplete='new-password';key.maxLength=4096;key.required=result.step_id!=='reconfigure';label.append(key);help.textContent=(result.step_id==='reconfigure'?T.optionalKey+' ':'')+T.keyHelp;form.append(label,help);values.api_key=key;this.key=key;
       }
       const save=document.createElement('button');save.type='submit';save.textContent=result.step_id==='playground'?T.confirm:T.verify;save.className='primary';form.onsubmit=event=>{event.preventDefault();if(form.reportValidity())submit(Object.fromEntries(Object.entries(values).map(([key,input])=>[key,input.value])));};footer.append(save);save.onclick=event=>{event.preventDefault();form.requestSubmit();};content.append(form);

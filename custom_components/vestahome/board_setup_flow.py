@@ -1,6 +1,7 @@
 """Transient physical setup draft; HA alone persists the verified entry."""
 
 import asyncio
+from urllib.parse import urlsplit
 
 import probatio
 from homeassistant.helpers import area_registry
@@ -11,10 +12,11 @@ from .domain.configuration import (
     ConnectionDraft,
     InvalidCredential,
     InvalidOrigin,
-    normalize_origin,
+    normalize_setup_origin,
 )
+from .domain.configuration_file import ConfigurationFileError, parse_configuration_file
 from .errors import DeliveryUncertain, LocalApiError
-from .provisioning import async_activate, async_resolve_origin
+from .provisioning import async_activate, async_check_origin, async_resolve_origin
 
 
 class BoardSetupFlow:
@@ -29,7 +31,7 @@ class BoardSetupFlow:
         ):
             raise asyncio.CancelledError()
 
-    def _setup_form(self, errors=None):
+    def _setup_form(self, errors=None, checked_origin=None, imported=None):
         details = getattr(self, "_board_details", {})
         return self.async_show_form(
             step_id="board",
@@ -47,17 +49,69 @@ class BoardSetupFlow:
                     probatio.Optional("area_id", default=details.get("area_id", "")): str,
                     probatio.Optional("polling", default=details.get("polling", True)): bool,
                     probatio.Optional("action", default="verify"): probatio.In(
-                        ["verify", "discover", "back"]
+                        ["verify", "discover", "check_address", "back"]
                     ),
-                    probatio.Optional("api_key"): TextSelector(
-                        TextSelectorConfig(type=TextSelectorType.PASSWORD)
-                    ),
-                    probatio.Optional("enablement_token"): TextSelector(
-                        TextSelectorConfig(type=TextSelectorType.PASSWORD)
-                    ),
+                    probatio.Optional(
+                        "api_key", **({"default": imported["Local API Key"]} if imported else {})
+                    ): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
+                    probatio.Optional(
+                        "enablement_token",
+                        **({"default": imported["Enablement Token"]} if imported else {}),
+                    ): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
                 }
             ),
             errors=errors or {},
+            description_placeholders={
+                "address_checked_origin": checked_origin or "",
+                "import_ready": "true" if imported else "",
+                "import_location": imported["Location"] if imported else "",
+            },
+        )
+
+    def _check_import_unique(self, origin, name):
+        parsed = urlsplit(normalize_setup_origin(origin))
+        for entry in self.hass.config_entries.async_entries(DOMAIN):
+            if entry.title.strip().casefold() == name.strip().casefold():
+                raise ConfigurationFileError()
+            if entry.data.get(CONF_ORIGIN):
+                existing = urlsplit(normalize_setup_origin(entry.data[CONF_ORIGIN]))
+                if (existing.hostname, existing.port or 80) == (parsed.hostname, parsed.port or 80):
+                    raise ConfigurationFileError()
+
+    async def async_step_import_configuration(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            try:
+                imported = parse_configuration_file(user_input.get("configuration_file"))
+                self._check_import_unique(imported["Endpoint"], imported["Name"])
+                await async_check_origin(imported["Endpoint"])
+                self._setup_alive()
+                self._check_import_unique(imported["Endpoint"], imported["Name"])
+                area = next(
+                    (
+                        area.id
+                        for area in area_registry.async_get(self.hass).async_list_areas()
+                        if area.name.casefold() == imported["Location"].casefold()
+                    ),
+                    "",
+                )
+                self._board_details = {
+                    "origin": imported["Endpoint"],
+                    "name": imported["Name"],
+                    "appearance": imported["Color"],
+                    "area_id": area,
+                    "polling": True,
+                }
+                self._importing = True
+                return self._setup_form(checked_origin=imported["Endpoint"], imported=imported)
+            except ConfigurationFileError, InvalidOrigin:
+                errors["base"] = "invalid_configuration_file"
+            except LocalApiError:
+                errors["base"] = "address_unreachable"
+        return self.async_show_form(
+            step_id="import_configuration",
+            data_schema=probatio.Schema({probatio.Required("configuration_file"): str}),
+            errors=errors,
         )
 
     async def _async_board_setup(self, user_input):
@@ -65,7 +119,7 @@ class BoardSetupFlow:
             return self._setup_form()
         errors = {}
         try:
-            origin = normalize_origin(user_input["origin"])
+            origin = normalize_setup_origin(user_input["origin"])
             name = user_input.get("name", "Vestaboard Flagship").strip()
             appearance, area, polling = (
                 user_input.get("appearance", "Black"),
@@ -93,17 +147,29 @@ class BoardSetupFlow:
                 "polling": polling,
             }
             self._async_abort_entries_match({CONF_ORIGIN: origin})
+            if getattr(self, "_importing", False):
+                try:
+                    self._check_import_unique(origin, name)
+                except ConfigurationFileError:
+                    return self._setup_form({"name": "duplicate_configuration"})
+            if user_input.get("action") == "check_address":
+                await async_check_origin(origin)
+                self._setup_alive()
+                return self._setup_form(checked_origin=origin)
             if user_input.get("action") == "discover":
                 resolved = await async_resolve_origin(origin)
                 self._setup_alive()
                 self._board_details["origin"] = resolved
                 return self._setup_form()
             token, key = user_input.get("enablement_token", ""), user_input.get("api_key", "")
-            if token and key:
-                raise InvalidCredential()
             if token:
+                # Existing-key setup validates the entered token but never sends
+                # another one-time enablement request or persists setup history.
+                ConnectionDraft(origin, token)
+            if token and not key:
                 # The returned key stays only in this flow until explicit save.
                 self._generated = await async_activate(self.hass, origin, token)
+                self._generated_token = token
                 self._setup_alive()
                 return await self.async_step_activated()
             draft = ConnectionDraft(origin, key)
@@ -117,7 +183,10 @@ class BoardSetupFlow:
             self._generated = None
             return self.async_abort(reason="activation_uncertain")
         except LocalApiError as error:
-            errors["base"] = error.code
+            if user_input.get("action") == "check_address":
+                errors["origin"] = "address_unreachable"
+            else:
+                errors["base"] = error.code
         return self._setup_form(errors)
 
     async def async_step_activated(self, user_input=None):
@@ -130,6 +199,7 @@ class BoardSetupFlow:
             if user_input.get("action") == "back":
                 if user_input.get("confirm") is True:
                     self._generated = None
+                    self._generated_token = None
                     return self._setup_form()
             elif user_input.get("confirm") is True:
                 try:
@@ -144,7 +214,20 @@ class BoardSetupFlow:
                     probatio.Optional("action", default="verify"): probatio.In(["verify", "back"]),
                 }
             ),
-            description_placeholders={"generated_key": draft.api_key},
+            description_placeholders={
+                "generated_key": draft.api_key,
+                "generated_token": getattr(self, "_generated_token", "") or "",
+                "configuration_name": self._board_details["name"],
+                "configuration_location": getattr(
+                    area_registry.async_get(self.hass).async_get_area(
+                        self._board_details["area_id"]
+                    ),
+                    "name",
+                    "No Area",
+                ),
+                "configuration_color": self._board_details["appearance"],
+                "configuration_endpoint": draft.origin,
+            },
             errors=errors,
         )
 
@@ -155,6 +238,11 @@ class BoardSetupFlow:
         self._async_abort_entries_match({CONF_ORIGIN: draft.origin})
         await async_verify_connection(self.hass, draft)
         self._setup_alive()
+        if getattr(self, "_importing", False):
+            try:
+                self._check_import_unique(draft.origin, self._board_details["name"])
+            except ConfigurationFileError:
+                return self._setup_form({"name": "duplicate_configuration"})
         self._async_abort_entries_match({CONF_ORIGIN: draft.origin})
         details = self._board_details
         area = details["area_id"]
@@ -170,4 +258,5 @@ class BoardSetupFlow:
             },
         )
         self._generated = None
+        self._generated_token = None
         return result

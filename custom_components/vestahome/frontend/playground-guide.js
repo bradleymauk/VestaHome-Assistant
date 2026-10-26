@@ -1,6 +1,7 @@
 import {UI_LABELS} from './board-labels.js';
 import {dialogChrome} from './dialog-chrome.js';
 import {EDIT_HISTORY_CAPACITY} from './editor.js';
+import {guideBit,GuideBitHover} from './guide-bit-hover.js';
 
 export const GUIDE_HISTORY_TEXT=`Ctrl+Z undoes. Ctrl+Y or Ctrl+Shift+Z redoes. Up to ${EDIT_HISTORY_CAPACITY} undo and ${EDIT_HISTORY_CAPACITY} redo states are retained. Enter moves to the first bit of the next row; Enter on the last row stays put.\n\nThis is Playground edit history, separate from published-board History in Manage. Undo and redo do not publish a board.`;
 
@@ -30,7 +31,7 @@ export class PlaygroundGuide {
       ['Copy/Paste',UI_LABELS.PlaygroundGuideClipboardHeading,UI_LABELS.PlaygroundGuideClipboardBody+'\n\nOn an HTTP connection, automatic clipboard access may be unavailable. Use the manual Copy dialog or the browser’s Ctrl+C/Ctrl+V.'],
       [UI_LABELS.History,UI_LABELS.PlaygroundGuideHistoryHeading,GUIDE_HISTORY_TEXT]
     ];
-    const select=index=>{for(const [i,page]of pages.entries())page.hidden=i!==index;for(const [i,tab]of [...tabs.children].entries()){tab.setAttribute('aria-selected',String(i===index));tab.tabIndex=i===index?0:-1;if(i===index)tab.focus();}};
+    const select=index=>{this.bitHover?.cancel();for(const [i,page]of pages.entries())page.hidden=i!==index;for(const [i,tab]of [...tabs.children].entries()){tab.setAttribute('aria-selected',String(i===index));tab.tabIndex=i===index?0:-1;if(i===index)tab.focus();}};
     for(const [index,[label,heading,text]]of definitions.entries()){
       const section=document.createElement('section'),h=document.createElement('h3'),p=document.createElement('p'),tab=document.createElement('button');
       h.textContent=heading;p.textContent=text;p.style.whiteSpace='pre-line';section.append(h,p);section.setAttribute('role','tabpanel');section.id=`guide-page-${index}`;section.setAttribute('aria-labelledby',`guide-tab-${index}`);section.hidden=index!==0;body.append(section);pages.push(section);
@@ -38,9 +39,10 @@ export class PlaygroundGuide {
       tab.onkeydown=event=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(event.key))return;event.preventDefault();select(event.key==='Home'?0:event.key==='End'?3:(index+(['ArrowRight','ArrowDown'].includes(event.key)?1:3))%4);};
     }
     const map=document.createElement('div');map.className='guide-keymap';pages[0].append(map);
+    this.bitHover=new GuideBitHover(this.dialog,workspace);
     for(const entries of guideKeyColumns(workspace.capabilities.glyphs,workspace.values)){
       const table=document.createElement('table'),head=document.createElement('tr');for(const text of [UI_LABELS.PlaygroundGuideBitColumn,UI_LABELS.PlaygroundGuideKeyColumn]){const cell=document.createElement('th');cell.textContent=text;head.append(cell);}table.append(head);
-      for(const entry of entries){const row=document.createElement('tr'),bit=document.createElement('td'),values=document.createElement('span'),shortcut=document.createElement('td');bit.className='guide-bits';values.className='guide-bit-values';for(const value of entry.values){const visual=document.createElement('span');visual.className='cell';visual.textContent=workspace.capabilities.display[value]||'';visual.dataset.color=value;visual.setAttribute('aria-label',value);visual.title=value;values.append(visual);}bit.append(values);shortcut.textContent=entry.key;row.append(bit,shortcut);table.append(row);}map.append(table);
+      for(const entry of entries){const row=document.createElement('tr'),bit=document.createElement('td'),values=document.createElement('span'),shortcut=document.createElement('td');bit.className='guide-bits';values.className='guide-bit-values';for(const value of entry.values)values.append(guideBit(workspace,value));bit.append(values);shortcut.textContent=entry.key;row.append(bit,shortcut);this.bitHover.bind(row,entry);table.append(row);}map.append(table);
     }
     const close=document.createElement('button');close.dataset.guideClose='';close.textContent='Close';close.onclick=()=>this.dialog.close();this.dialog.append(close);workspace.shadowRoot.append(this.dialog);
     button.onclick=()=>{this.dialog.showModal();close.focus();};this.dialog.onclose=()=>{if(workspace.isConnected)button.focus();};
@@ -50,5 +52,5 @@ export class PlaygroundGuide {
     this.observer=new MutationObserver(records=>{for(const record of records){this.describe(record.target);for(const node of record.addedNodes||[]){this.describe(node);for(const child of node.querySelectorAll?.('[title]')||[])this.describe(child);}}});this.connect();
   }
   connect(){this.observer.observe(this.root,{subtree:true,childList:true,attributes:true,attributeFilter:['title','disabled']});for(const node of this.root.querySelectorAll('[title]'))this.describe(node);}
-  close(){this.observer.disconnect();this.dialog.close();}
+  close(){this.observer.disconnect();this.bitHover.cancel();this.dialog.close();}
 }

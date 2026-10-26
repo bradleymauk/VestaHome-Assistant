@@ -57,7 +57,7 @@ class ReviewBoards:
                 "handler": "vestahome",
                 "flow_id": flow,
                 "step_id": "user",
-                "menu_options": ["board", "playground"],
+                "menu_options": ["board", "playground", "import_configuration"],
             }
         prefix = "config/config_entries/flow/"
         if not path.startswith(prefix) or (flow := path[len(prefix) :]) not in self.flows:
@@ -67,6 +67,26 @@ class ReviewBoards:
             return None
         if method != "POST":
             raise BoardSettingsError("invalid_board_settings")
+        if data == {"next_step_id": "import_configuration"} or "configuration_file" in data:
+            # The review can parse a selected synthetic file, never certify hardware.
+            from custom_components.vestahome.domain.configuration_file import (
+                ConfigurationFileError,
+                parse_configuration_file,
+            )
+
+            errors = {}
+            if "configuration_file" in data:
+                try:
+                    parse_configuration_file(data["configuration_file"])
+                    errors["base"] = "address_unreachable"
+                except ConfigurationFileError:
+                    errors["base"] = "invalid_configuration_file"
+            return {
+                "type": "form",
+                "flow_id": flow,
+                "step_id": "import_configuration",
+                "errors": errors,
+            }
         if data == {"next_step_id": "playground"}:
             self.flows.pop(flow)
             return {"type": "abort", "reason": "already_configured"}

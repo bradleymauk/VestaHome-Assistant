@@ -1,0 +1,121 @@
+{
+  "source_revision": "a65a034e5c1fd064aa5c5eb81b95741b3d3adc22",
+  "source_state": "reviewed-commit",
+  "source_hash_format": "UTF-8 with LF line endings",
+  "sources": {
+    "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs": "611d85bea6d1271030191aae896a503678554dc001f416ce85b2668f14c5d490",
+    "src/VestaHome.Wpf/Resources/Text/AppText.cs": "66edcfd61f2245b86ab01d1d9a4c405c3684533c3dd444f8c2040dc9a9e29107"
+  },
+  "labels": {
+    "authentication": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
+      "symbol": "SetupAuthenticationHeading",
+      "value": "Authenticate Local API"
+    },
+    "existingKey": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
+      "symbol": "SetupExistingKeyChoice",
+      "value": "I already have a Local API key"
+    },
+    "token": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
+      "symbol": "SetupEmailedToken",
+      "value": "Emailed enablement token"
+    },
+    "requestToken": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
+      "symbol": "SetupRequestToken",
+      "value": "Request a Local API enablement token"
+    },
+    "enable": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
+      "symbol": "SetupActivate",
+      "value": "get local api key"
+    },
+    "verify": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
+      "symbol": "SetupValidateAndSave",
+      "value": "validate and save"
+    },
+    "newKey": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.cs",
+      "symbol": "ApiKeyLabel",
+      "value": "Local API key"
+    },
+    "key": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.cs",
+      "symbol": "ApiKeyLabel",
+      "value": "Local API key"
+    },
+    "copyKey": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
+      "symbol": "SetupCopyKey",
+      "value": "Copy API key"
+    },
+    "downloadKey": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
+      "symbol": "SetupSaveKey",
+      "value": "Save API key backup"
+    },
+    "keyBackupUnavailable": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
+      "symbol": "SetupKeyBackupAvailabilityHelp",
+      "value": "Enter both the emailed token and Local API key to enable key backup actions."
+    },
+    "activateHelp": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
+      "symbol": "SetupActivateHelp",
+      "value": "Complete the required token and Local API key fields to validate and save the board."
+    },
+    "keyCopied": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
+      "symbol": "SetupKeyCopied",
+      "value": "Copied to clipboard."
+    },
+    "keyCopyFailed": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
+      "symbol": "SetupKeyCopyUnavailable",
+      "value": "The clipboard is unavailable. Try Copy again."
+    },
+    "keySaveFailed": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
+      "symbol": "SetupKeyExportFailed",
+      "value": "The backup could not be saved. The key is retained; choose Save to retry."
+    },
+    "next": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
+      "symbol": "SetupNext",
+      "value": "next"
+    },
+    "back": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
+      "symbol": "SetupBack",
+      "value": "back"
+    },
+    "credentialHelp": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
+      "symbol": "SetupCredentialHelp",
+      "value": "Enter the emailed enablement token. If this board is already enabled, also enter its Local API key."
+    },
+    "keyBackupWarning": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
+      "symbol": "SetupKeyBackupWarning",
+      "value": "Save a backup before exiting if you need this key."
+    },
+    "verificationFailed": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
+      "symbol": "SetupVerificationFailed",
+      "value": "Validation failed. The board and credentials were not saved. Check the connection and try again."
+    },
+    "checkAddress": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
+      "symbol": "SetupDiscoverHelp",
+      "value": "Checks whether the Vestaboard can be reached at this address."
+    },
+    "addressHelp": {
+      "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
+      "symbol": "SetupAddressHelp",
+      "value": "Find the Local API URL in the Vestaboard app under Advanced Settings. You can paste it here as shown."
+    }
+  }
+}

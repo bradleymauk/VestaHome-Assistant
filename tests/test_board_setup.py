@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import urlsplit
 
 from custom_components.vestahome.board_native import apply_initial_settings, setup_appearance
 from custom_components.vestahome.domain.configuration import (
@@ -14,6 +15,11 @@ from custom_components.vestahome.domain.configuration import (
     InvalidCredential,
     InvalidOrigin,
     normalize_origin,
+    normalize_setup_origin,
+)
+from custom_components.vestahome.domain.configuration_file import (
+    ConfigurationFileError,
+    parse_configuration_file,
 )
 from custom_components.vestahome.errors import (
     CannotConnect,
@@ -111,10 +117,15 @@ def flow_fixture(verify=None, activate=None):
         InvalidCredential=InvalidCredential,
         InvalidOrigin=InvalidOrigin,
         normalize_origin=normalize_origin,
+        normalize_setup_origin=normalize_setup_origin,
         LocalApiError=LocalApiError,
         DeliveryUncertain=DeliveryUncertain,
         async_activate=activate,
         async_resolve_origin=resolve,
+        async_check_origin=AsyncMock(),
+        ConfigurationFileError=ConfigurationFileError,
+        parse_configuration_file=parse_configuration_file,
+        urlsplit=urlsplit,
     )
     cls = production_body(ROOT / "board_setup_flow.py", "BoardSetupFlow", namespace)
     flow = cls()
@@ -136,6 +147,41 @@ def flow_fixture(verify=None, activate=None):
 
 class BoardSetupTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
+
+    async def test_existing_token_and_key_verify_without_activation_or_token_persistence(self):
+        flow, _progress, _areas, _resolve, activate, verify = flow_fixture()
+        with patch.dict(
+            "sys.modules",
+            {
+                "custom_components.vestahome.config_flow": SimpleNamespace(
+                    async_verify_connection=verify
+                )
+            },
+        ):
+            result = await flow._async_board_setup(
+                DETAILS | {"enablement_token": "synthetic-token", "api_key": "synthetic-key"}
+            )
+        activate.assert_not_awaited()
+        verify.assert_awaited_once()
+        verified_hass, draft = verify.await_args.args
+        self.assertIs(verified_hass, flow.hass)
+        self.assertEqual(draft.origin, ORIGIN)
+        self.assertEqual(draft.api_key, "synthetic-key")
+        self.assertEqual(result["data"], {"origin": ORIGIN, "api_key": "synthetic-key"})
+        self.assertNotIn("synthetic-token", repr(result))
+        self.assertNotIn("enablement_token", flow._board_details)
+
+    async def test_invalid_token_with_existing_key_never_activates_verifies_or_saves(self):
+        for token in ("unsafe token", "token\nline", 1):
+            with self.subTest(token_type=type(token).__name__):
+                flow, _progress, _areas, _resolve, activate, verify = flow_fixture()
+                result = await flow._async_board_setup(
+                    DETAILS | {"enablement_token": token, "api_key": "synthetic-key"}
+                )
+                self.assertEqual(result["errors"], {"api_key": "invalid_key"})
+                activate.assert_not_awaited()
+                verify.assert_not_awaited()
+                flow.async_create_entry.assert_not_called()
 
     async def test_playground_is_reserved_for_the_virtual_board_before_any_network_work(self):
         flow, _progress, _areas, resolve, activate, verify = flow_fixture()

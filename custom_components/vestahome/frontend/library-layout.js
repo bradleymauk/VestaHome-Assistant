@@ -30,11 +30,6 @@ export function blankLibraryMessage() {
   return {version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))};
 }
 
-export function libraryOrganizationActions(kind,identity,savedId,view) {
-  if(kind!=='category'||view!=='graphics'||!identity||identity===savedId)return [];
-  return [{action:'order-up',label:'Category up'},{action:'order-down',label:'Category down'}];
-}
-
 export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=false,preference=libraryRailPreference(),onResize=()=>{}}={}) {
   root.classList.add('desktop-library');layout.dataset.libraryLayout='';sidebar.dataset.librarySidebar='';content.dataset.libraryContent='';
   const detail=root.querySelector('.library-detail');detail.dataset.libraryDetail='';

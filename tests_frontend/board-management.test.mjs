@@ -4,6 +4,8 @@ import {boardManagementSnapshot,BoardSettingsClient} from '../custom_components/
 import {BoardSettingsPanel,boardIdentityPreview} from '../custom_components/vestahome/frontend/board-settings-panel.js';
 import {BoardNativeActions} from '../custom_components/vestahome/frontend/board-native-actions.js';
 import {BOARD_TEXT as T} from '../custom_components/vestahome/frontend/board-management-text.js';
+import {readFileSync} from 'node:fs';
+import {configurationFile} from '../custom_components/vestahome/frontend/board-configuration-file.js';
 
 const row=(virtual=false)=>({entry_id:virtual?'playground':'physical',name:virtual?'Playground':'Physical',virtual,device_id:virtual?'device-p':'device-a',area_id:null,polling:!virtual,available:true,appearance:'Black'});
 const snapshot=(extra={})=>({version:2,revision:'0',baseline:'a'.repeat(64),preferred_entry_id:null,boards:[row(),row(true)],areas:[{area_id:'living',name:'Living room'}],recovery:null,...extra});
@@ -28,6 +30,7 @@ class Element {
   close(){this.open=false;this.onclose?.();}
   remove(){this.removed=true;}
   focus(){this.focused=true;}
+  click(){this.clicked=true;}
   reportValidity(){return true;}
   requestSubmit(){this.onsubmit?.({preventDefault(){}});}
 }
@@ -124,13 +127,74 @@ test('Reconfigure leaves stored key blank; only explicit input is submitted and 
 }));
 
 test('Physical setup stages full details before explicit authentication and clears secrets on back',()=>dom(async()=>{
-  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const calls=[];panel.workspace.hass.callApi=async(...args)=>{calls.push(args);return {type:'create_entry'};};panel.open=async()=>{};
+  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const calls=[];panel.workspace.hass.callApi=async(...args)=>{calls.push(args);const input=args[2];return input.action==='check_address'?{type:'form',flow_id:'flow-a',step_id:'board',data_schema:Object.entries(input).map(([name,value])=>({name,default:value})),description_placeholders:{address_checked_origin:input.origin}}:{type:'create_entry'};};panel.open=async()=>{};
   const actions=panel.native;actions.hass=panel.workspace.hass;actions.show({type:'form',flow_id:'flow-a',step_id:'board',data_schema:[{name:'origin',default:'http://synthetic.invalid'}]},null);
   const dialog=actions.dialog,buttons=dialog.querySelectorAll('button'),form=dialog.querySelectorAll('form')[0],local=buttons.find(button=>button.textContent===T.localApi),back=buttons.find(button=>button.textContent===T.back);
   assert.equal(T.back,'back');assert.equal(T.next,'next');assert.equal(form.hidden,true);assert.equal(buttons.find(button=>button.dataset.setupUnavailable==='true').disabled,true);local.onclick();assert.equal(form.children[0].hidden,false);assert.equal(form.children[1].hidden,true);assert.deepEqual(calls,[]);
-  const next=buttons.find(button=>button.textContent===T.next),fields=form.querySelectorAll('input'),name=fields.find(field=>field.type==='text'),existing=form.children[1].querySelectorAll('input').find(field=>field.type==='checkbox');name.value='Studio';
-  next.onclick();assert.equal(form.children[0].hidden,true);assert.equal(form.children[1].hidden,false);actions.key.value='throw-away-synthetic';back.onclick();assert.equal(actions.key.value,'');assert.deepEqual(calls,[]);
-  next.onclick();existing.checked=true;existing.onchange();actions.key.value='explicit-synthetic';form.onsubmit({preventDefault(){}});await Promise.resolve();assert.deepEqual(calls[0],['POST','config/config_entries/flow/flow-a',{origin:'http://synthetic.invalid',name:'Studio',appearance:'Black',area_id:'',polling:true,api_key:'explicit-synthetic'}]);assert.equal(actions.key,null);
+  const next=buttons.find(button=>button.textContent===T.next),name=form.querySelectorAll('input').find(field=>field.maxLength===256);name.value='Studio';
+  await next.onclick();assert.equal(actions.setupStage,'authentication');assert.equal(calls[0][2].action,'check_address');assert.equal(calls[0][2].name,'Studio');
+  actions.key.value='throw-away-synthetic';actions.dialog.querySelectorAll('button').find(button=>button.textContent===T.back).onclick();assert.equal(actions.key.value,'');assert.equal(actions.setupStage,'details');
+  await actions.dialog.querySelectorAll('button').find(button=>button.textContent===T.next).onclick();assert.equal(calls.length,2);
+  const current=actions.dialog.querySelectorAll('form')[0],existing=current.children[1].querySelectorAll('input').find(field=>field.type==='checkbox');
+  existing.checked=true;existing.onchange();actions.secretFields[0].value='synthetic-token';actions.key.value='explicit-synthetic';await actions.dialog.querySelectorAll('button').find(button=>button.className==='primary').onclick();assert.deepEqual(calls[2],['POST','config/config_entries/flow/flow-a',{origin:'http://synthetic.invalid',name:'Studio',appearance:'Black',area_id:'',polling:true,enablement_token:'synthetic-token',api_key:'explicit-synthetic'}]);assert.equal(actions.key,null);
+}));
+
+test('Authentication labels retain the exact reviewed WPF source revision and literals',()=>{
+  const pin=JSON.parse(readFileSync(new URL('./fixtures/wpf-board-authentication-labels.json',import.meta.url),'utf8'));
+  assert.match(pin.source_revision,/^[a-f0-9]{40}$/);assert.ok(['reviewed-working-tree','reviewed-commit'].includes(pin.source_state));assert.equal(Object.keys(pin.labels).length,22);
+  for(const [key,{source,symbol,value}]of Object.entries(pin.labels)){assert.ok(Object.hasOwn(pin.sources,source));assert.match(pin.sources[source],/^[a-f0-9]{64}$/);assert.match(symbol,/^(Setup|ApiKey)/);assert.equal(T[key],value,key);}
+  assert.equal(T.setupErrors.cannot_connect,T.verificationFailed);assert.equal(T.setupErrors.invalid_auth,T.verificationFailed);
+});
+
+test('Details Next submits a bare app hostname without secrets and waits for its checked native reply',()=>dom(async()=>{
+  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const wait=deferred(),calls=[];
+  panel.workspace.hass.callApi=async(...args)=>{calls.push(args);return wait.promise;};
+  const actions=panel.native;actions.hass=panel.workspace.hass;actions.setupStage='details';
+  actions.show({type:'form',flow_id:'flow-check',step_id:'board'},null);
+  const form=actions.dialog.querySelectorAll('form')[0],origin=form.querySelectorAll('input').find(field=>field.maxLength===2048);
+  origin.value='vestaboard-7130424b.local';const next=actions.dialog.querySelectorAll('button').find(button=>button.textContent===T.next);
+  const operation=next.onclick();assert.equal(actions.setupStage,'details');assert.equal(origin.disabled,true);await next.onclick();assert.equal(calls.length,1);
+  assert.equal(calls[0][2].origin,'vestaboard-7130424b.local');assert.equal(calls[0][2].action,'check_address');assert.equal(Object.hasOwn(calls[0][2],'api_key'),false);assert.equal(Object.hasOwn(calls[0][2],'enablement_token'),false);
+  wait.resolve({type:'form',flow_id:'flow-check',step_id:'board',data_schema:[{name:'origin',default:'http://vestaboard-7130424b.local:7000'}],description_placeholders:{address_checked_origin:'http://vestaboard-7130424b.local:7000'}});
+  await operation;assert.equal(actions.setupStage,'authentication');assert.equal(actions.key.value,'');
+}));
+
+test('Failed or mismatched address checks retain Details and never offer activation',()=>dom(()=>{
+  for(const invalid of [false,true]){
+    const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const actions=panel.native;actions.hass=panel.workspace.hass;actions.setupStage='details';
+    actions.show({type:'form',flow_id:'flow-check',step_id:'board',data_schema:[{name:'origin',default:'http://board.local:7000'}],
+      ...(invalid?{description_placeholders:{address_checked_origin:'http://other.local:7000'}}:{errors:{origin:'address_unreachable'}})},null);
+    assert.equal(actions.setupStage,'details');const form=actions.dialog.querySelectorAll('form')[0];assert.equal(form.children[1].hidden,true);
+    if(!invalid)assert.ok(actions.dialog.querySelectorAll('p').some(node=>node.textContent===T.setupErrors.address_unreachable));
+  }
+}));
+
+test('Existing-key authentication retains the token, requires both fields and exposes explicit icon backups',()=>dom(async()=>{
+  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const calls=[];panel.workspace.hass.callApi=async(...args)=>{calls.push(args);return {type:'form',flow_id:'flow-auth',step_id:'board'};};
+  const actions=panel.native;actions.hass=panel.workspace.hass;actions.setupStage='authentication';actions.show({type:'form',flow_id:'flow-auth',step_id:'board',data_schema:[{name:'origin',default:'http://synthetic.invalid:7000'}]},null);
+  let buttons=actions.dialog.querySelectorAll('button');
+  const [token,key]=actions.secretFields,save=buttons.find(button=>button.className==='primary');
+  const warning=actions.dialog.querySelectorAll('p').find(node=>Object.hasOwn(node.dataset,'setupBackupWarning'));assert.equal(warning.hidden,true);assert.equal(warning.textContent,T.keyBackupWarning);
+  assert.equal(token.title,T.credentialHelp);assert.equal(key.title,T.credentialHelp);assert.equal(token['aria-description'],T.credentialHelp);
+  assert.equal(actions.dialog.querySelectorAll('p').some(node=>node.textContent===T.activationHelp),false);
+  // Find the choice by its label text rather than the unrelated polling checkbox.
+  const choice=actions.dialog.querySelectorAll('input').find(input=>input.type==='checkbox'&&input.parent.children.some(child=>child.textContent===T.existingKey));
+  token.value='synthetic-token';token.oninput();assert.equal(save.disabled,false);
+  choice.checked=true;choice.onchange();assert.equal(token.value,'synthetic-token');assert.notEqual(token.parent.hidden,true);assert.equal(key.required,true);assert.equal(token.required,true);assert.equal(save.disabled,true);assert.equal(save.textContent,T.verify);
+  const request=token.parent.children.find(child=>Object.hasOwn(child.dataset,'setupTokenRequest'));assert.equal(request['aria-label'],T.requestToken);assert.match(request.innerHTML,/svg/);assert.equal(request.textContent,'');assert.equal(request.target,'_blank');assert.equal(request.rel,'noopener noreferrer');
+  buttons=actions.dialog.querySelectorAll('button');const copy=buttons.find(button=>button['aria-label']===T.copyKey),download=buttons.find(button=>button['aria-label']===T.downloadKey);
+  assert.equal(copy.disabled,true);assert.equal(download.disabled,true);key.value='synthetic-key';key.oninput();assert.equal(save.disabled,false);assert.equal(copy.disabled,false);assert.equal(download.disabled,false);assert.match(copy.innerHTML,/svg/);
+  assert.equal(warning.hidden,false);
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'navigator');let copied;
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{clipboard:{writeText:async value=>{copied=value;}}}});
+  try{await copy.onclick();assert.equal(copied,'synthetic-key');}finally{if(previous)Object.defineProperty(globalThis,'navigator',previous);else delete globalThis.navigator;}
+  const create=URL.createObjectURL,revoke=URL.revokeObjectURL;let file,revoked;
+  URL.createObjectURL=blob=>{file=blob;return 'blob:synthetic';};URL.revokeObjectURL=url=>{revoked=url;};
+  try{download.onclick();const text=await file.text();assert.ok(text.includes('Format: vestahome.board-configuration\r\nVersion: 1'));assert.ok(text.includes('Enablement Token: synthetic-token'));assert.ok(text.includes('Local API Key: synthetic-key'));assert.equal(revoked,'blob:synthetic');}finally{URL.createObjectURL=create;URL.revokeObjectURL=revoke;}
+  key.value='x'.repeat(513);key.oninput();assert.equal(save.disabled,true);assert.equal(copy.disabled,true);key.value='synthetic-key';key.oninput();assert.equal(save.disabled,false);
+  token.value='';token.oninput();assert.equal(save.disabled,true);assert.equal(copy.disabled,true);assert.equal(download.disabled,true);assert.deepEqual(calls,[]);
+  assert.equal(warning.hidden,true);
+  token.value='synthetic-token';choice.checked=false;choice.onchange();assert.equal(key.value,'');assert.equal(token.value,'synthetic-token');assert.equal(key.parent.hidden,true);actions.close();assert.equal(token.value,'');assert.equal(key.value,'');
 }));
 
 test('Newly activated keys require backup acknowledgement and are cleared on close',()=>dom(()=>{
@@ -138,6 +202,28 @@ test('Newly activated keys require backup acknowledgement and are cleared on clo
   actions.show({type:'form',flow_id:'flow-key',step_id:'activated',description_placeholders:{generated_key:'new-synthetic-key'}},null);
   const key=actions.key,save=actions.dialog.querySelectorAll('button').find(button=>button.textContent===T.verify),confirm=actions.dialog.querySelectorAll('input').find(input=>input.type==='checkbox');
   assert.equal(key.readOnly,true);assert.equal(key.type,'password');assert.equal(save.disabled,true);confirm.checked=true;confirm.onchange();assert.equal(save.disabled,false);actions.close();assert.equal(key.value,'');assert.equal(actions.key,null);
+}));
+
+test('Configuration picker filters files and opens only prefilled authentication after native import validation',()=>dom(async()=>{
+  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const calls=[],actions=panel.native;
+  const text=configurationFile({'Name':'Imported','Location':'Living room','Product':'Flagship','Color':'White','API':'Local','Endpoint':'http://board.local:7000','Enablement Token':'synthetic-token','Local API Key':'synthetic-key'});
+  panel.workspace.hass.callApi=async(...args)=>{calls.push(args);return args[2].next_step_id?{type:'form',flow_id:'flow-import',step_id:'import_configuration'}:{type:'form',flow_id:'flow-import',step_id:'board',data_schema:[{name:'origin',default:'http://board.local:7000'},{name:'name',default:'Imported'},{name:'api_key',default:'synthetic-key'},{name:'enablement_token',default:'synthetic-token'}],description_placeholders:{address_checked_origin:'http://board.local:7000',import_ready:'true',import_location:'Living room'}};};
+  actions.hass=panel.workspace.hass;actions.show({type:'menu',flow_id:'flow-import',step_id:'user',menu_options:['board','playground','import_configuration']},null);
+  const file=actions.dialog.querySelectorAll('input').find(node=>node.type==='file');assert.equal(file.accept,'.vestahome');
+  file.files=[{name:'board.vestahome',size:new TextEncoder().encode(text).length,arrayBuffer:async()=>new TextEncoder().encode(text).buffer}];
+  await file.onchange();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls.length,2);assert.equal(calls[1][2].configuration_file,text);assert.equal(actions.setupStage,'authentication');assert.equal(actions.setupExisting,true);
+  assert.deepEqual(actions.secretFields.map(field=>field.value),['synthetic-token','synthetic-key']);assert.equal(actions.pendingImport,null);
+  assert.equal(actions.dialog.querySelectorAll('button').find(button=>button.className==='primary').textContent,T.verify);
+  const fields=actions.secretFields;actions.close();assert.ok(fields.every(field=>field.value===''));
+}));
+
+test('Closed configuration pickers cannot submit a late private file read',()=>dom(async()=>{
+  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const actions=panel.native,calls=[],wait=deferred();
+  panel.workspace.hass.callApi=async(...args)=>calls.push(args);actions.hass=panel.workspace.hass;actions.show({type:'menu',flow_id:'flow-import',step_id:'user',menu_options:['board','playground','import_configuration']},null);
+  const file=actions.dialog.querySelectorAll('input').find(node=>node.type==='file');file.files=[{name:'board.vestahome',size:100,arrayBuffer:()=>wait.promise}];
+  const reading=file.onchange();actions.close();wait.resolve(new TextEncoder().encode('private synthetic file').buffer);await reading;
+  assert.equal(calls.filter(call=>call[0]==='POST').length,0);assert.equal(actions.pendingImport,null);
 }));
 
 test('Uncertain activation aborts the wizard and blocks further changes until refresh',()=>dom(()=>{

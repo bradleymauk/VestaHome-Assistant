@@ -15,6 +15,7 @@
   },
   "config": {
     "step": {
+      "import_configuration": {"title": "Import configuration", "data": {"configuration_file": "Configuration file contents"}},
       "activated": {
         "title": "Save the newly issued Local API key",
         "description": "New key: {generated_key}\n\nSave this key before continuing. This is a newly issued key, not a stored key. Enablement has already changed the board and cannot be undone by cancelling. Verification reads the board before HA configuration is saved.",
@@ -44,7 +45,8 @@
         "description": "Start with a virtual Playground, or connect a physical board. They share the same private saved Library.",
         "menu_options": {
           "playground": "Playground — no board or key required",
-          "board": "Connect a physical Vestaboard Flagship"
+          "board": "Connect a physical Vestaboard Flagship",
+          "import_configuration": "Import configuration"
         }
       },
       "playground": {
@@ -78,6 +80,9 @@
       "invalid_key": "Enter a key without whitespace or control characters.",
       "invalid_auth": "The board rejected the key or enablement token. Check the credential and Local API settings.",
       "cannot_connect": "Unable to reach the board. Check its address, port and network connection.",
+      "address_unreachable": "Unable to reach the board. Check its address, port and network connection.",
+      "invalid_configuration_file": "The configuration file is invalid, unsupported, or uses an existing name or endpoint.",
+      "duplicate_configuration": "A Vestaboard with this name or endpoint is already configured.",
       "invalid_response": "The board returned an unsupported or invalid response.",
       "board_type_mismatch": "This address returned a 3 × 15 Note board. A 6 × 22 Flagship is required."
     },

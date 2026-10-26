@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import shutil
 import sqlite3
 import tempfile
 import time
@@ -613,4 +614,110 @@ class GuardedLedgerTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ApprovalError):
             await self.coordinator.activate()
         self.assertEqual(self.ledger.path.read_bytes(), old_payload)
+        self.assertEqual(self.registry._registrations, {})
+
+    async def _unpair_for_restore(self):
+        await self.coordinator.activate()
+        ledger = await self.execute(self.ledger.load)
+        request = replace(
+            self.request,
+            operation_id="operation-restore-unpair",
+            request=replace(self.request.request, operation="unpair", epoch="1", revision="1"),
+        )
+        review = self.reviews.capture(
+            self.principal,
+            request,
+            scopes=frozenset({"content"}),
+            boards=frozenset({"board-a"}),
+            ledger=ledger,
+        )
+        await self.host.commit(self.reviews, self.principal, review, request)
+        return await self.execute(self.ledger.load)
+
+    async def _restore_closed_stores(self):
+        # This is an explicit closed-folder test copy, never a live SQLite backup
+        # or an independence claim about production backup/restore placement.
+        await self.host.async_stop()
+        await self.coordinator.async_stop()
+        self.reviews.close()
+        restored = self.root / "restored"
+        for name in ("identity", "ledger", "checkpoint"):
+            shutil.copytree(self.root / name, restored / name)
+        self.root = restored
+        self.identities = IdentityStore(self.root / "identity", ORIGIN)
+        self.ledger = LedgerStore(
+            self.root / "ledger", ORIGIN, self.identity.coordinator, self.identity.history
+        )
+        self.checkpoints = self.make_store(first_use=False)
+        self.coordinator = CoordinatorOwner(
+            self.identities,
+            self.ledger.directory,
+            self.execute,
+            self.owner,
+            lambda: self.host.expected(),
+        )
+        self.host = self.make_host()
+
+    async def test_closed_restore_preserves_unpair_receipts_without_resuming_grants(self):
+        await self.commit()
+        ledger = await self._unpair_for_restore()
+        expected = self.host.expected()
+        original = self.ledger.path.read_bytes()
+        checkpoint = self.checkpoints.path.read_bytes()
+        await self._restore_closed_stores()
+        with self.assertRaises(ApprovalError):
+            await self.coordinator.activate()
+        await self.host.read()
+        with self.assertRaises(ApprovalError):
+            self.coordinator.capture_read(self.owner)
+        await self.coordinator.activate()
+        self.assertEqual(await self.execute(self.ledger.load), ledger)
+        self.assertEqual(self.host.expected(), expected)
+        self.assertEqual(len(ledger.receipts), 2)
+        self.assertEqual(self.ledger.path.read_bytes(), original)
+        self.assertEqual(self.checkpoints.path.read_bytes(), checkpoint)
+        with self.assertRaises(GatewayAuthorizationError):
+            self.registry.admit(self.principal, "client-a", "content")
+        self.assertEqual(self.registry._registrations, {})
+
+    async def test_settled_restore_mismatch_never_repairs_or_admits_after_restart(self):
+        await self.commit()
+        older = {
+            "ledger": self.ledger.path.read_bytes(),
+            "checkpoint": self.checkpoints.path.read_bytes(),
+        }
+        await self._unpair_for_restore()
+        latest = {
+            "ledger": self.ledger.path.read_bytes(),
+            "checkpoint": self.checkpoints.path.read_bytes(),
+        }
+        for restored_part in ("ledger", "checkpoint"):
+            with self.subTest(restored_part=restored_part):
+                await self._restore_closed_stores()
+                self.ledger.path.write_bytes(latest["ledger"])
+                self.checkpoints.path.write_bytes(latest["checkpoint"])
+                paths = {"ledger": self.ledger.path, "checkpoint": self.checkpoints.path}
+                paths[restored_part].write_bytes(older[restored_part])
+                await self.host.read()
+                with self.assertRaises(ApprovalError):
+                    await self.coordinator.activate()
+                with self.assertRaises(ApprovalError):
+                    self.coordinator.capture_read(self.owner)
+                for name, path in paths.items():
+                    self.assertEqual(
+                        path.read_bytes(), older[name] if name == restored_part else latest[name]
+                    )
+                self.assertEqual(self.registry._registrations, {})
+
+    async def test_known_checkpoint_missing_after_restore_is_not_first_use(self):
+        await self.commit()
+        ledger = self.ledger.path.read_bytes()
+        await self._restore_closed_stores()
+        self.checkpoints.path.unlink()
+        with self.assertRaises(ApprovalError):
+            await self.host.read()
+        with self.assertRaises(ApprovalError):
+            await self.coordinator.activate()
+        self.assertFalse(self.checkpoints.path.exists())
+        self.assertEqual(self.ledger.path.read_bytes(), ledger)
         self.assertEqual(self.registry._registrations, {})
