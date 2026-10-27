@@ -1,5 +1,23 @@
 # VestaHome Assistant work status
 
+## BACK-054/055 candidate adoption codecs and shared vectors (2026-10-26)
+
+Added independent strict request/response framing in
+`gateway_library_adoption_wire.py` and the explicit parent SHA-256-bound checker.
+All 129 parent candidate cases agree with Windows; all 46 socket-blocked Library
+tests and pinned toolchain/source gates pass with zero failures/skips. Windows
+also passes 280 focused adoption/preflight/planner/recovery tests with zero
+Release warnings/errors. Candidate framing preserves exact original bytes,
+checks bounded ordered creations, shared names/logical messages/exact UTC times
+and complete original-correlated receipts. Imported contracts and locks remain
+unchanged. No router/capability activation, adoption executor, production
+storage, UX, live HA/device access, Linux attempt or push. Parent adoption spec
+owns numeric candidate limits and remaining approval/capacity/recovery gates.
+Next non-UI slice: canonical command construction from the retained reviewed
+apply plan without dispatch, followed by protected original checkpoints and
+atomic transaction fault coverage after the owning policy gates. The owner's
+November Linux harness deferral below is unchanged.
+
 ## BACK-078 Linux harness execution deferred until November 2026 (owner, 2026-10-26)
 
 Owner deferred further Linux/CI harness work until November 2026 after the

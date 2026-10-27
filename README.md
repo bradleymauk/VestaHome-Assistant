@@ -135,6 +135,15 @@ dispatch, including revocation, owner replacement and exact stamp pinning. These
 checks do not establish installed HA/WSS interoperability or enable a default
 pairing/checkpoint provider.
 
+The offline adoption request/response candidate has an independent checker:
+`tools/check_gateway_library_adoption.py --vectors <explicit-parent-file>
+--sha256 <exact-lowercase-SHA256>`, using the pinned Python runtime with `-B -W error`.
+Pass the parent's `spec/test-vectors/home-assistant-library-adoption-v1.json`
+and hash its exact current bytes. Run pinned source checks and socket-blocked
+`test_gateway_library*` tests as well. This does not import or lock the candidate,
+enable adoption or execute the deferred Linux harness. The parent adoption spec
+and architecture document the remaining gates.
+
 BACK-055 confirmed discovery now has a credential-free product-presence HTTP view
 and independent strict decoder. It exposes only constant product/version metadata,
 not pairing or sync. The parent owns the contract. Shared cases can be checked with

@@ -1,5 +1,18 @@
 # Python foundation and boundaries
 
+BACK-054/055 adoption framing is an offline candidate in
+`gateway_library_adoption_wire.py`. Independent strict request/response codecs
+check exact fields, scalar and byte/depth limits, catalog/stamp syntax, ordered
+unique creations, shared canonical names, logical 6x22 messages, microsecond UTC
+capture instants and complete correlated creation receipts. Envelopes retain
+exact original bytes and suppress payloads in repr/errors. This does not create
+a canonical reviewed-plan command, reserve operations, write content, advertise
+adoption, extend the current mutation router or modify imported pins. The parent
+`spec/home-assistant-library-adoption.md` owns candidate numeric limits and the
+remaining review, capacity, transaction, recovery and activation gates. The
+explicit hash-bound checker compares parent bytes without importing them.
+The separate November Linux harness deferral remains in TODO.md.
+
 BACK-078 keeps server-owned display profiles per administrator separate from
 permission/identity decisions. `user_profiles.py` atomically stores editable names;
 the own-profile WebSocket accepts no browser-supplied actor identity and suppresses
