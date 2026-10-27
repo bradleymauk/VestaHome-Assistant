@@ -1,5 +1,33 @@
 # VestaHome Assistant work status
 
+## BACK-078 Linux harness execution deferred until November 2026 (owner, 2026-10-26)
+
+Owner deferred further Linux/CI harness work until November 2026 after the
+runner-startup failure. Keep the existing isolated validation branch and run
+evidence; no automatic retry, new workflow dispatch, environment installation or
+remote publication is authorized by this deferral. Resume at the owner's request
+in November or later, resolve the external runner-startup prerequisite, then run
+the focused harness and inspect actual results. No native HA cases have executed.
+This supersedes the earlier immediate-run authorization and does not defer
+unrelated local, non-UI implementation work. This deferral is recorded locally;
+no additional push or CI run was attempted.
+
+## BACK-078 authorized Linux CI attempt blocked before runner startup (2026-10-26)
+
+Owner explicitly authorized publishing the committed HA checkout to the isolated
+codex/back078-native-attribution branch and running only the native harness.
+Published source: 9912ca6a05353b3fb84da4045ebbd260a10b408f. Remote main remains
+5c48ea45e8cb298d432bff8dc0530cb4029361f6; no PR or deployment was created.
+Focused dispatch: https://github.com/bradleymauk/VestaHome-Assistant/actions/runs/40427093417
+The isolated-ha-runtime job failed before any steps started; see the run's
+authenticated check annotations for its external infrastructure diagnostic.
+There are no executed HA cases or runner logs to assess. Other suites were
+intentionally excluded by the focused selection. No retry or broader workflow
+was dispatched, and no OS settings, live HA, credentials or board were accessed.
+After the infrastructure issue is resolved, rerun the authorized focused job and inspect
+actual case results; this infrastructure failure neither passes nor fails the
+eleven native lifecycle cases. Existing local policy/foundation evidence stands.
+
 ## BACK-078 requested Linux attempt; focused CI ready for publication (2026-10-26)
 
 Owner resumed the native harness run after discussing a November deferral. Local
