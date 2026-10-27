@@ -1,5 +1,26 @@
 # VestaHome Assistant work status
 
+## BACK-054/055 trusted gateway application configuration
+
+Completed optional trusted `vestahome.gateway` configuration over existing
+identity/ledger stores and an independent external guarded checkpoint. Origin
+and checkpoint path are explicit local configuration, never client input or
+discovery authority. Missing/disabled configuration opens no gateway files;
+invalid/missing/foreign/future/inconsistent sets remain unavailable without
+creation, migration, repair or reseeding. Pending checkpoints remain pending.
+The existing coordinator/guarded-ledger/sessions/management owners are composed
+and published suspended, with actual runtime grant retirement installed first.
+Explicit browser checkpoint activation, client Resume and separate adoption
+enablement/negotiation remain necessary. Reload/invalid replacement/disable/stop
+retire old authority and drain actual work before path reuse. Cancelled/late
+workers cannot publish; stop retains its one drain past caller cancellation or
+timeout. All 214 focused plus 93 neighboring socket-blocked tests and source/toolchain gates
+pass. All 11 Windows/Python stdio scenarios and 31 prerequisite Windows tests
+pass with zero Release warnings/errors. No UI, live HA/device/key access,
+deployment, push or deferred Linux run.
+Non-UI provider wiring for prepared stores is complete. First-use preparation/
+review UX and installed acceptance remain delivery work.
+
 ## BACK-054/055 explicit adoption host enablement
 
 Completed the admin-only `vestahome/library/adoption` status/enable/disable

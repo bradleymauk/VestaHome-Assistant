@@ -8,11 +8,13 @@ async def async_setup(hass, config):
     from .board_management_websocket import websocket_board_management
     from .board_settings_host import async_setup_board_settings
     from .board_settings_websocket import websocket_board_settings
+    from .const import DOMAIN
     from .discovery_http import async_schedule_discovery, async_set_discovery_ready
     from .frontend_setup import async_schedule_frontend
     from .gateway_connection_host import begin_setup, finish_setup
     from .gateway_connection_websocket import websocket_connection_check
     from .gateway_management_websocket import setup_gateway_management
+    from .gateway_runtime import async_setup_gateway
     from .history_websocket import websocket_history
     from .library_adoption_websocket import setup_adoption_control
     from .library_host import async_setup_library
@@ -49,6 +51,7 @@ async def async_setup(hass, config):
     async_schedule_frontend(hass)
     setup_schedules(hass, await async_setup_library(hass))
     await async_setup_board_settings(hass)
+    await async_setup_gateway(hass, config.get(DOMAIN, {}))
     async_set_discovery_ready(hass, True)
     finish_setup(hass, connection_state)
     return True

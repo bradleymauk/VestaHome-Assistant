@@ -15,7 +15,8 @@ The existing candidate client carrier can route typed saved-board mutations only
 through an explicitly resumed approved content session and the retained Library
 worker. Windows binds protected operation history to that same connection;
 neither loading history nor setup replays edits. The production provider remains
-unconfigured by default. See the authority and activation boundaries in
+unconfigured by default; optional trusted local configuration is described below.
+See the authority and activation boundaries in
 [the architecture](docs/ARCHITECTURE.md); this does not enable a write UI or waive
 installed interoperability, terminal-recovery policy or release validation.
 
@@ -31,9 +32,36 @@ unchanged. Windows owns explicit history/review lifetimes and drains them before
 connection replacement. The admin-only `vestahome/library/adoption` command now
 offers explicit process-local status/enable/disable of an existing canonical
 receipt set, with fresh normal-browser administrator checks and retained shutdown
-drain. It never creates or repairs receipts. Trusted gateway provider/identity
-configuration, confirmation/recovery UI and installed acceptance remain gates.
+drain. It never creates or repairs receipts. Gateway configuration publishes only
+a suspended provider; explicit activation/Resume, confirmation/recovery UI and
+installed acceptance remain required.
 The offline harness is not installed HA validation.
+
+### Optional trusted gateway configuration
+
+For already prepared identity/ledger stores and an independently prepared guarded
+checkpoint, the local configuration can explicitly enable provider composition:
+
+```yaml
+vestahome:
+  gateway:
+    enabled: true
+    origin: "https://ha.example.invalid/"
+    checkpoint_directory: "/independent/vestahome-checkpoint"
+```
+
+This is not a first-use recipe. Identity/ledger files must already exist under
+`<HA configuration>/vestahome/gateway/identity` and `ledger`; the checkpoint must
+be outside HA's configuration tree and independently maintained. Missing, foreign,
+future or inconsistent stores are unavailable and never created or repaired.
+Omit `gateway`, or use only `gateway: {enabled: false}`, to leave it disabled.
+No token or client-supplied path participates in this configuration. Setup does
+not activate authority, Resume clients or enable adoption. Existing browser
+checkpoint inspection/confirmation, client Resume and adoption enablement remain
+explicit. Reload/stop retire the provider and drain actual work before path reuse.
+Configuration applies at domain setup/startup; no YAML reload service or UI editor
+is added. Board-entry lifecycle does not own this process-wide runtime. This source-tested
+configuration does not establish installed HA acceptance.
 
 Existing catalog schema-five stores have an explicit offline
 [upgrade with verified backup and guarded rollback](docs/CATALOG_UPGRADE.md).

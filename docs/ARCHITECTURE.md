@@ -871,12 +871,49 @@ subscription traversal; private late replies are suppressed. Token/user callback
 retain loop affinity through gateway_ha. Setup replacement and HA stop retire the
 provider/browsers/runtime sessions/coordinator synchronously; old actual guarded
 I/O is still retained by its original host and must drain before path reuse.
-Production composition remains responsible for that host's async stop/drain.
+The optional trusted application composition below owns that host's async stop/drain.
 The product Settings panel is the sole frontend implementation, including local
 synthetic review/tests. UI details live in SETTINGS.md. Retained Windows Resume
 composition, normal-browser isolated HA acceptance, rendered UI checks,
-production checkpoint placement/restore independence and explicit migration remain
-gates before pairing installation. No imported contract/lock is changed.
+first-use preparation/review and installed acceptance remain gates before release.
+
+### Trusted application configuration and runtime (BACK-054/055)
+
+`gateway_runtime.py` composes only already prepared existing stores when trusted
+local `vestahome.gateway` configuration explicitly supplies `enabled:true`, a
+protected HTTPS `origin` and an absolute `checkpoint_directory`. The checkpoint
+must lie outside HA's configuration tree and must not contain that tree. Fixed
+identity/ledger paths are `<configuration>/vestahome/gateway/identity` and `ledger`.
+Missing/disabled configuration opens no gateway files. Validation is exact and
+payload-free, independent of ordinary board setup; no request/header/discovery
+response supplies origin, path, checkpoint, actor or token authority.
+
+The retained executor admits existing identity, ledger and guarded checkpoint with
+first use forbidden. Identity/ledger hashes must match the confirmed checkpoint
+or its pending successor. Pending state is never recovered automatically. Stores
+are never initialized, migrated, reseeded or repaired. Worker-level plain-file,
+schema, reparse and distinct-path checks remain mandatory. External placement
+does not prove physical backup independence or freshness against administrator
+rollback of all independent evidence.
+Gateway identity/ledger directories are not Library content-backup participants;
+restoring content alone never provisions gateway authority. Local configuration
+applies at domain setup/startup, without a new YAML reload service or UI editor.
+
+One owned runtime composes CoordinatorOwner, GuardedLedgerHost, GatewaySessions
+and GatewayManagement, installing real grant retirement before I/O. It publishes
+only a suspended manager: browser checkpoint activation, client Resume and the
+separate adoption enablement/negotiation remain explicit. Reload/invalid change
+retires old browsers/clients/grants/coordinator immediately, then drains workers
+before opening replacement paths. Failed partial construction releases its path
+owners; cancelled setup or replacement cannot revive a late provider. One stop
+observer retains actual cleanup across public cancellation/deadline expiry. Board
+entries do not own this runtime. Existing UI first-use/recovery and installed
+runtime acceptance remain gates; the owner-deferred Linux harness is not resumed.
+
+HA 2026.10.1 component config/setup handling was reviewed on 2026-10-27:
+
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/setup.py
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/config.py
 
 ### Explicit checkpoint inspection, recovery and activation (BACK-055)
 

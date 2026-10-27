@@ -54,6 +54,54 @@ explicit committed parent revision. Import/check never fetches or executes
 upstream code and never silently advances a pin. Default installed provider
 composition stays unconfigured; this contract does not authorize deployment.
 
+## HA trusted gateway configuration
+
+Optional trusted local HA configuration supplies the existing provider through
+`vestahome.gateway`. Absence/null or exactly `{enabled:false}` keeps it disabled
+without opening gateway files. Enabled configuration contains exactly
+`enabled:true`, `origin` and `checkpoint_directory`. The origin must satisfy the
+existing protected HTTPS-root contract; it is never inferred from discovery,
+client requests, forwarding headers, Describe or Local API board addresses.
+The checkpoint path must be absolute and outside, and not an ancestor of, HA's
+configuration directory. Existing worker-level plain-file/reparse and distinct
+path checks still apply. Lexical placement cannot prove an administrator's
+physical backup/storage independence.
+Configuration is applied during domain setup/startup; this slice adds no YAML
+reload service, UI editor or first-use provisioning command.
+
+The application selects fixed identity and ledger directories beneath
+`<HA configuration>/vestahome/gateway/identity` and `ledger`. All three stores
+must already exist and be admitted in their existing formats; the independently
+prepared guarded checkpoint is opened with first use forbidden. A missing,
+partial, foreign, future or inconsistent set leaves the provider unavailable,
+without initialization, migration, reseeding or repair. The observed identity/
+ledger must match either the confirmed checkpoint or its exact pending successor.
+A pending checkpoint remains pending for the existing explicit recovery review.
+Ordinary Local API board setup remains independent of gateway configuration errors.
+
+One process-owned runtime composes CoordinatorOwner, GuardedLedgerHost,
+GatewaySessions and GatewayManagement under a fresh installation-owner object.
+Actual session retirement is installed before guarded I/O. Successful setup
+publishes the manager suspended: no coordinator activation, grant, client Resume,
+pairing replay, token provisioning or adoption enablement occurs. The existing
+normal-browser checkpoint inspection/review/confirmation explicitly activates
+authority; the client then explicitly Resumes its already approved scopes.
+The separate adoption control still requires its own explicit enablement and
+exact-connection version negotiation. No browser/client command accepts these
+trusted configuration fields.
+
+Reconfiguration synchronously retires the old provider, browser/client leases,
+runtime grants and coordinator before draining actual work. Old owners and path
+reservations remain retained until cleanup completes; a new provider cannot reuse
+them while an old worker is active. Invalid replacement configuration still
+retires/drains the previous provider. Concurrent replacements refuse admission;
+cancellation, owner replacement or HA stop cannot publish a late provider.
+One retained stop task survives public cancellation/deadline expiry. Domain
+reload and process shutdown own this runtime; individual board-entry reload or
+removal does not. First-use preparation, destructive recovery, confirmation UX
+and installed acceptance remain separate; configuration never blesses a restored
+checkpoint or waives the November Linux deferral.
+
 ## HA application enablement
 
 The application registers the admin-only `vestahome/library/adoption` control
@@ -97,7 +145,7 @@ admission immediately and retains one drain through optional validation and
 actual SQL cleanup; cancelling the public stop waiter does not abandon it.
 Enablement is process-local, not a new persisted setting or backup participant;
 receipt schema and coherent bundle version are unchanged. This control does not
-construct the separately gated trusted gateway management/identity provider,
+construct the separately configured trusted gateway management/identity provider,
 grant content approval, waive confirmation/recovery UX or authorize deployment,
 installed HA/device access or the November-deferred Linux acceptance run.
 
