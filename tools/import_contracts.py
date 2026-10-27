@@ -28,6 +28,8 @@ PATHS = frozenset(
         "spec/test-vectors/playground-v1.json",
         "spec/test-vectors/composition-invalid-v1.json",
         "spec/library.md",
+        "spec/home-assistant-computers.md",
+        "spec/user-attribution.md",
         "spec/graphic-catalog.md",
         "spec/graphic-catalog-v1.json",
         "spec/color-pattern.md",
@@ -45,6 +47,7 @@ PATHS = frozenset(
         "src/VestaHome.Wpf/Resources/Text/AppText.cs",
         "src/VestaHome.Wpf/Resources/Text/AppText.Playground.cs",
         "src/VestaHome.Wpf/Resources/Text/AppText.Settings.cs",
+        "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
         "src/VestaHome.Wpf/Resources/Text/AppText.About.cs",
         "src/VestaHome.Wpf/Resources/Text/AppText.Diagnostics.cs",
         "src/VestaHome.Wpf/Resources/Text/AppLinks.cs",
@@ -58,6 +61,25 @@ UI_LABELS = ROOT / "custom_components/vestahome/frontend/shared-labels.js"
 UI_RESOURCES = ROOT / "custom_components/vestahome/frontend/settings-resources.js"
 GRAPHIC_CATALOG = ROOT / "custom_components/vestahome/graphic-catalog-v1.json"
 LABEL_NAMES = {
+    "AppText.Setup.cs": (
+        "ImportConfiguration",
+        "ImportConfigurationFailed",
+        "ImportDuplicateName",
+        "ImportDuplicateEndpoint",
+        "ImportErrorClose",
+        "SetupDiscoverHelp",
+        "SetupAddressHelp",
+        "SetupVerificationFailed",
+        "SetupCredentialHelp",
+        "SetupApiHeading",
+        "SetupLocal",
+        "SetupCloud",
+        "NotYetSupported",
+        "SetupDetailsHeading",
+        "SetupAuthenticationHeading",
+        "SetupNext",
+        "SetupBack",
+    ),
     "AppText.cs": (
         "Playground",
         "AlignmentLabel",
@@ -101,6 +123,9 @@ LABEL_NAMES = {
         "TransitionIntervalTooltip",
     ),
     "AppText.Playground.cs": (
+        "PublishActionTooltip",
+        "ScheduleActionTooltip",
+        "RecurrenceTooltip",
         "PublishHeading",
         "LiveBoardHeading",
         "PublishNow",

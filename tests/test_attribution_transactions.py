@@ -28,6 +28,7 @@ from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_repository import SqliteLibrary
 from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.user_profiles import UserProfiles
+from tests.test_user_profiles import seed_profile
 
 _CRASH = """
 import json,os,sys
@@ -124,10 +125,11 @@ class AttributionCases(CatalogStorageFixture):
         restarted = AttributionStore(audit.path)
         self.assertEqual(restarted.resolve(scope, "create", token.nonce), "original-user")
         names = UserProfiles(self.root / "profiles.json")
-        names.request("original-user", "save", "Alex")
-        names.request("original-user", "save", "Sam")
+        seed_profile(names, "original-user", "Alex")
+        seed_profile(names, "original-user", "Sam")
         self.assertEqual(
-            names.resolve_actor(restarted.resolve(scope, "create", token.nonce)), "Sam"
+            names.resolve_actor(restarted.resolve(scope, "create", token.nonce)),
+            "VestaHome Assistant",
         )
 
     def test_budget_corrupt_version_and_missing_sidecar_refuse_content_commit(self):

@@ -51,6 +51,12 @@ class _Client:
 
 
 async def _dispatch(manager, client, payload, library=None, check_current=None):
+    from .gateway_execution_policy import request as policy_request
+    from .gateway_execution_policy import response as policy_response
+
+    execution = policy_request(payload)
+    if execution is not None:
+        return policy_response(manager, client, execution)
     context_request = read_context_request(payload)
     if context_request is not None:
         return await client_context(manager, client.principal, context_request)
@@ -88,7 +94,9 @@ async def _dispatch(manager, client, payload, library=None, check_current=None):
         return await client.read_library_page(library.service, read)
     submission = read_document(payload)
     if submission is not None and submission.kind == "mutation-request":
-        manager.stage(client, payload)
+        identity = manager.stage(client, payload)
+        if manager.computers is not None:
+            await manager.computers.auto_approve(manager, identity)
         # Admission is not approval or proof of rollback. The durable original
         # outcome is obtained only by explicit authorized receipt lookup later.
         return _encode(
@@ -105,6 +113,13 @@ async def _dispatch(manager, client, payload, library=None, check_current=None):
         )
     frame = read_resume(payload)
     if frame is not None and frame.kind == "resume-request":
+        if manager.computers is not None:
+            from .computer_policy import allows
+
+            if not allows(
+                manager.computers.snapshot, client.principal.token_id, client.principal.user_id
+            ):
+                raise ApprovalError()
         lease = manager.host.coordinator.capture_read(manager.owner)
         # The request asserts saved context, not a new trusted origin or identity.
         # Exact comparison in sessions.resume denies any changed incarnation.

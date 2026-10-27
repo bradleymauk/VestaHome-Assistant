@@ -1,5 +1,31 @@
 # VestaHome Assistant work status
 
+## BACK-054 / BACK-055 / BACK-078 consolidated Sharing and author presentation
+
+Implemented implicit Shared Library and normal HA-managed setup/checkpoint,
+per-computer default-on publishing/scheduling, mandatory Library membership and
+default-off standing administrator auto-approval. Known/revoked computer tokens
+cannot regain access through auto-approval. Standard backup hooks arm a restored
+copy, drain/pause real workers and disarm only the live copy. Restore review
+turns auto-approval off and requires fresh computer approval; no uncertain replay.
+Fixed uneditable VestaHome Assistant author, retained author projection, filled/
+tinted badges and WPF-matching dates/previews are implemented. Import failures
+use a lowercase-close modal, duplicate names/addresses are distinguished, both
+credential fields are masked and Playground tooltips name the selected board.
+Authenticated labels and current behavior are pinned to WPF 4e8cc9e.
+
+Validation: 1,298 socket-blocked foundation tests, 538 pinned-Node frontend tests,
+Ruff source/format/provenance checks and the 1k/2k/2.5k storage gate pass. Real-browser
+synthetic checks cover Sharing permissions, confirmation cancel, Recovery status,
+fixed Application identity, import/cancel alignment, invalid-file modal dismissal,
+file-cancel containment and Save-to-Library author/preview tooltip. The disposable
+preview uses product commands/stores with synthetic authentication and board
+transport. Owner visual acceptance, actual HA backup/restore, WPF-to-HA execution
+and the November-deferred pinned Linux/HACS runtime remain separate acceptance.
+This does not implement schedule handoff or combined shared-settings activation.
+Keep commits local. Prior sections below retain their backend-slice evidence.
+
+
 ## BACK-054 / HA-003 shared settings backend
 
 Implemented independent portable version-one appearance/preferred-board/explicit-

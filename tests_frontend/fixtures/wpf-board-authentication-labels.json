@@ -1,10 +1,10 @@
 {
-  "source_revision": "a65a034e5c1fd064aa5c5eb81b95741b3d3adc22",
+  "source_revision": "4e8cc9e5d82a6aeedbb7d97eba4d0202b4365d6d",
   "source_state": "reviewed-commit",
   "source_hash_format": "UTF-8 with LF line endings",
   "sources": {
-    "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs": "611d85bea6d1271030191aae896a503678554dc001f416ce85b2668f14c5d490",
-    "src/VestaHome.Wpf/Resources/Text/AppText.cs": "66edcfd61f2245b86ab01d1d9a4c405c3684533c3dd444f8c2040dc9a9e29107"
+    "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs": "1cb64821232128a45ffa9ad1ad7b2a3aeeaedbeac6d08885a6fafc0dc893f8f9",
+    "src/VestaHome.Wpf/Resources/Text/AppText.cs": "54f489b20e9351c229ee264f500fe51fe3bd1842e9c1d2113f70c15846db10b8"
   },
   "labels": {
     "authentication": {
@@ -105,7 +105,7 @@
     "verificationFailed": {
       "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
       "symbol": "SetupVerificationFailed",
-      "value": "Validation failed. The board and credentials were not saved. Check the connection and try again."
+      "value": "Validation failed. The board and credentials were not saved\nCheck the connection and try again"
     },
     "checkAddress": {
       "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",

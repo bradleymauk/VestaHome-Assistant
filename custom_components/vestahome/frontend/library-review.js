@@ -4,7 +4,7 @@ export function reviewLibraryTransport({origin,token,send=globalThis.fetch}) {
   let allowed=false,queued=0,tail=Promise.resolve();
   try {const url=new URL(origin);allowed=url.protocol==='http:'&&url.hostname==='127.0.0.1'&&!!url.port&&url.origin===origin;}catch{}
   return async command=>{
-    if(!allowed||typeof token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(token)||!['vestahome/library','vestahome/templates','vestahome/history','vestahome/schedules','vestahome/current','vestahome/refresh','vestahome/send','vestahome/board_settings','vestahome/board_management','vestahome/review_native_api','vestahome/profile'].includes(command?.type))throw Object.assign(new Error('library_unavailable'),{code:'library_unavailable'});
+    if(!allowed||typeof token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(token)||!['vestahome/library','vestahome/templates','vestahome/history','vestahome/schedules','vestahome/current','vestahome/refresh','vestahome/send','vestahome/board_settings','vestahome/board_management','vestahome/review_native_api','vestahome/profile','vestahome/computers','vestahome/gateway/manage','vestahome/gateway/provision'].includes(command?.type))throw Object.assign(new Error('library_unavailable'),{code:'library_unavailable'});
     if(command.type==='vestahome/send'&&(typeof command.message!=='string'||command.entry_id!=='demo-living'))throw Object.assign(new Error('library_unavailable'),{code:'library_unavailable'});
     // The disposable review has one driver. Serialize transport admission only;
     // product commands still run once with their actual validation and receipts.

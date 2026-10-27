@@ -86,16 +86,22 @@ class ConfigurationImportTests(unittest.IsolatedAsyncioTestCase):
         verify.assert_not_awaited()
 
     async def test_duplicate_name_or_endpoint_and_unreachable_import_do_not_advance(self):
-        for entry in (
-            SimpleNamespace(title="studio", data={"origin": "http://other.local:7000"}),
-            SimpleNamespace(title="Other", data={"origin": "board.local"}),
+        for entry, code in (
+            (
+                SimpleNamespace(title="studio", data={"origin": "http://other.local:7000"}),
+                "duplicate_configuration_name",
+            ),
+            (
+                SimpleNamespace(title="Other", data={"origin": "board.local"}),
+                "duplicate_configuration_endpoint",
+            ),
         ):
             flow, _progress, activate, _verify = self.flow([entry])
             result = await flow.async_step_import_configuration(
                 {"configuration_file": format_configuration_file(values())}
             )
             self.assertEqual(result["step_id"], "import_configuration")
-            self.assertEqual(result["errors"], {"base": "invalid_configuration_file"})
+            self.assertEqual(result["errors"], {"base": code})
             flow._setup_form.__globals__["async_check_origin"].assert_not_awaited()
             activate.assert_not_awaited()
         flow, _progress, _activate, _verify = self.flow()
@@ -132,7 +138,7 @@ class ConfigurationImportTests(unittest.IsolatedAsyncioTestCase):
                 result = await flow.async_step_import_configuration(
                     {"configuration_file": format_configuration_file(values())}
                 )
-                self.assertEqual(result["errors"], {"base": "invalid_configuration_file"})
+                self.assertEqual(result["errors"], {"base": "duplicate_configuration_name"})
             flow.async_create_entry.assert_not_called()
 
 

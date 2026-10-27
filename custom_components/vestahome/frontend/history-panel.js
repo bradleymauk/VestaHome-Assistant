@@ -6,6 +6,7 @@ import {BoardHover} from './board-hover.js';
 import {trashButton} from './library-icons.js';
 import {dialogChrome} from './dialog-chrome.js';
 import {friendlyDateTime} from './date-display.js';
+import {authorBadge,appendAuthorPreview} from './author-badge.js';
 
 export function historyCaptureWarning(status){
   return status==='failed'?' History save was not confirmed. Open History to review storage; do not republish solely to repair History.':'';
@@ -178,7 +179,7 @@ export class HistoryPanel {
       const row=document.createElement('div');row.className='history-row';row.dataset.identity=entry.id;row.setAttribute('role','presentation');
       const choice=document.createElement('button');choice.type='button';choice.className='history-select';choice.dataset.historySelect='';choice.tabIndex=index===0?0:-1;choice.setAttribute('role','option');choice.setAttribute('aria-selected','false');choice.setAttribute('aria-keyshortcuts','Delete Control+A Control+Space Shift+ArrowUp Shift+ArrowDown Shift+Home Shift+End');
       const badge=document.createElement('span');badge.className='history-initial';const initial=[...entry.target_name][0].toUpperCase();this.renderer(badge,[this.workspace.values.has(initial)?initial:'Blank'],this.metadata.display);badge.setAttribute('aria-hidden','true');
-      const label=document.createElement('span'),name=document.createElement('strong'),detail=document.createElement('time');label.className='history-label';name.textContent=(entry.source==='observed'?'Observed on ':'')+entry.target_name;detail.dateTime=entry.published_utc;detail.title=entry.published_utc;detail.textContent=`${entry.source==='playground'?'Playground':entry.source==='observed'?'Observed physical board':'Published physical board'} · ${friendlyDateTime(entry.published_utc)}`;label.append(name,detail);choice.append(badge,label);
+      const label=document.createElement('span'),name=document.createElement('strong'),detail=document.createElement('time');label.className='history-label';name.textContent=(entry.source==='observed'?'Observed on ':'')+entry.target_name;detail.dateTime=entry.published_utc;detail.title=entry.published_utc;detail.textContent=`${entry.source==='playground'?'Playground':entry.source==='observed'?'Observed physical board':'Published physical board'} · ${friendlyDateTime(entry.published_utc)}`;label.append(name,detail);choice.append(badge,authorBadge(entry.author),label);
       const actions=document.createElement('div');actions.className='history-actions';actions.setAttribute('role','group');actions.setAttribute('aria-label',`${entry.target_name} actions`);row.append(choice,actions);
       for(const [action,text] of [['delete',UI_LABELS.DeleteTitleCase],['load',UI_LABELS.UseInPlayground]]) {
         const button=document.createElement('button');button.type='button';button.dataset.rowAction=action;button.textContent=text;button.setAttribute('aria-label',`${text}: ${entry.target_name}`);
@@ -212,7 +213,7 @@ export class HistoryPanel {
     return this.run(async valid=>{
       const record=await this.client.get(this.scope,selected);valid();this.selected=selected;
       this.preview={record,draftRevision:this.workspace.draft.revision,session:this.workspace.session.generation};
-      this.renderer(this.q('[data-preview]'),record.message.bits.flat(),this.metadata.display,-1,[],'History preview');this.q('[data-detail]').hidden=false;
+      this.renderer(this.q('[data-preview]'),record.message.bits.flat(),this.metadata.display,-1,[],'History preview');appendAuthorPreview(this.q('[data-preview]'),entry,{date:entry.published_utc});this.q('[data-detail]').hidden=false;
       const row=[...this.q('[data-entries]').children].find(row=>row.dataset?.identity===selected.id);if(row)row.append(this.q('[data-detail]'));
     });
   }

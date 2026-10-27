@@ -120,8 +120,13 @@ class ScheduleRuntime:
             return
         target = self.resolve(captured["target_id"])
         manual = request is not None
+        computer_token, computer_actor = None, None
 
         def admission():
+            if computer_token is not None and not manual:
+                owner = getattr(self.service, "computers", None)
+                if owner is None or not owner.allows(computer_token, computer_actor, "scheduling"):
+                    raise ScheduleError("target_unavailable")
             if authority is not None:
                 authority()
             if (
@@ -161,6 +166,11 @@ class ScheduleRuntime:
             )
             if actor is None and getattr(self.service, "legacy_profiles", None) is not None:
                 actor = await self.call(self.service.legacy_profiles.schedule_actor, captured["id"])
+            if audit is not None:
+                computer_token = await self.call(
+                    audit.resolve, self.store.store_id, "schedule_computer", captured["id"]
+                )
+                computer_actor = actor
             actor_context = PUBLICATION_ACTOR.set(
                 PUBLICATION_ACTOR.get() if manual and PUBLICATION_ACTOR.get() is not None else actor
             )

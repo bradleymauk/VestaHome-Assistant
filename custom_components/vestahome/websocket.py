@@ -268,6 +268,9 @@ async def websocket_send(hass, connection, msg):
     options = {key: msg[key] for key in _OPTIONS if key in msg}
     admitted_user = connection.user
     try:
+        from .computer_host import execution_guard
+
+        computer_check = execution_guard(hass, connection, "publishing")
         from .library_host import DATA_KEY
 
         owner = hass.data.get(DATA_KEY)
@@ -282,6 +285,7 @@ async def websocket_send(hass, connection, msg):
         policy_guard = options.get("admission")
 
         def admission():
+            computer_check()
             if (
                 connection.user is not admitted_user
                 or admitted_user is None

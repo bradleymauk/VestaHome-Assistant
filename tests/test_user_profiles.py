@@ -9,6 +9,13 @@ from unittest.mock import patch
 from custom_components.vestahome.user_profiles import ProfileError, UserProfiles, normalize_name
 
 
+def seed_profile(profiles, actor, name):
+    """Synthetic legacy data for persistence/backup compatibility, not a product API."""
+    value = profiles._read()
+    value["names"][actor] = normalize_name(name)
+    profiles._write(value)
+
+
 class UserProfilesTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -17,26 +24,27 @@ class UserProfilesTests(unittest.TestCase):
         self.profiles = UserProfiles(self.path)
 
     def test_rename_resolves_old_actions_without_reattributing_other_actors(self):
-        self.assertEqual(self.profiles.request("one", "read"), {"name": ""})
+        self.assertEqual(self.profiles.request("one", "read"), {"name": "VestaHome Assistant"})
         self.assertFalse(self.path.exists())
-        self.profiles.request("one", "save", "  Alex  ")
+        seed_profile(self.profiles, "one", "  Alex  ")
         self.profiles.record("one", "save", "board:1")
-        self.profiles.request("two", "save", "Taylor")
+        seed_profile(self.profiles, "two", "Taylor")
         self.profiles.record("two", "save", "board:1")
-        self.profiles.request("one", "save", "Sam")
+        with self.assertRaises(ProfileError):
+            self.profiles.request("one", "save", "Sam")
         restarted = UserProfiles(self.path)
-        self.assertEqual(restarted.resolve("save", "board:1"), "Sam")
-        self.assertEqual(restarted.request("two", "read"), {"name": "Taylor"})
+        self.assertEqual(restarted.resolve("save", "board:1"), "VestaHome Assistant")
+        self.assertEqual(restarted.request("two", "read"), {"name": "VestaHome Assistant"})
         self.assertEqual(restarted.resolve("save", "legacy"), "")
 
     def test_failed_replace_preserves_original_and_cleans_temporary(self):
-        self.profiles.request("one", "save", "Alex")
+        seed_profile(self.profiles, "one", "Alex")
         original = self.path.read_bytes()
         with patch(
             "custom_components.vestahome.user_profiles.os.replace", side_effect=OSError("private")
         ):
             with self.assertRaisesRegex(ProfileError, "^profile_unavailable$"):
-                self.profiles.request("one", "save", "Sam")
+                self.profiles.record("one", "edit_board", "new-subject")
         self.assertEqual(self.path.read_bytes(), original)
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
@@ -57,5 +65,5 @@ class UserProfilesTests(unittest.TestCase):
         for document in documents:
             self.path.write_text(document, encoding="utf-8")
             with self.assertRaises(ProfileError):
-                self.profiles.request("one", "save", "Alex")
+                self.profiles.record("one", "edit_board", "new-subject")
             self.assertEqual(self.path.read_text(encoding="utf-8"), document)

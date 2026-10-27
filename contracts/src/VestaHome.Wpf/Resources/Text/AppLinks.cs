@@ -12,6 +12,9 @@ internal static class AppLinks
     // Release notes become public and channel-aware with ENG-006 packaging.
     public static Uri? ReleaseNotesUri => null;
 
+    // The owner has requested a placeholder until the product page is published.
+    public static Uri? HomeAssistantProductPageUri => null;
+
     public static Uri VestaboardWebsiteUri => new("https://www.vestaboard.com/");
 
     public static Uri LocalApiTokenRequestUri => new("https://www.vestaboard.com/local-api");

@@ -6,6 +6,8 @@ import tempfile
 import unicodedata
 from pathlib import Path
 
+ASSISTANT_NAME = "VestaHome Assistant"
+
 
 class ProfileError(ValueError):
     """Fixed failure without submitted names or storage paths."""
@@ -106,20 +108,17 @@ class UserProfiles:
                 Path(temporary).unlink(missing_ok=True)
 
     def request(self, actor, action, name=None):
-        """Read/save only the authenticated actor's own profile."""
-        if type(actor) is not str or not 1 <= len(actor) <= 128 or action not in ("read", "save"):
+        """Read the product identity; personal-name changes are unavailable in HA."""
+        if type(actor) is not str or not 1 <= len(actor) <= 128 or action != "read":
             raise ProfileError()
-        value = self._read()
-        if action == "save":
-            value["names"][actor] = normalize_name(name)
-            self._write(value)
-        return {"name": value["names"].get(actor, "")}
+        return {"name": ASSISTANT_NAME}
 
     def record(self, actor, action, subject):
         """First attribution wins; replay cannot transfer authorship."""
         value = self._read()
-        if actor not in value["names"]:
-            return
+        if type(actor) is not str or not 1 <= len(actor) <= 128:
+            raise ProfileError()
+        value["names"][actor] = ASSISTANT_NAME
         key = action + ":" + subject
         if key not in value["actions"]:
             value["actions"][key] = actor
@@ -128,7 +127,7 @@ class UserProfiles:
     def resolve(self, action, subject):
         """Resolve a historical reference against the current name."""
         value = self._read()
-        return value["names"].get(value["actions"].get(action + ":" + subject), "")
+        return ASSISTANT_NAME if value["actions"].get(action + ":" + subject) else ""
 
     def schedule_actor(self, identity):
         """Preserve an unambiguous previously recorded schedule creator on upgrade."""
@@ -141,4 +140,4 @@ class UserProfiles:
 
     def resolve_actor(self, actor):
         """Resolve committed SQL actor references after a display-name change."""
-        return self._read()["names"].get(actor, "")
+        return ASSISTANT_NAME if actor in self._read()["names"] else ""

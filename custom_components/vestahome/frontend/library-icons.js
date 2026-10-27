@@ -6,7 +6,7 @@ export const LIBRARY_BUNDLED_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><
 
 export function bundledMark({label=false}={}) {
   const mark=document.createElement('span');mark.className=label?'bundled-row-label':'bundled-badge';
-  mark.title='bundled';mark.setAttribute('aria-label',mark.title);mark.innerHTML=LIBRARY_BUNDLED_ICON;
+  mark.setAttribute('aria-label','Bundled board');mark.innerHTML=LIBRARY_BUNDLED_ICON;
   if(label){const text=document.createElement('span');text.textContent='bundled';mark.append(text);}
   return mark;
 }

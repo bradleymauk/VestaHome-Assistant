@@ -19,6 +19,7 @@ from custom_components.vestahome.native_attribution import SCOPE, receipt
 from custom_components.vestahome.native_removals import FILENAME, NativeRemovals
 from custom_components.vestahome.user_profiles import UserProfiles
 from tests.test_content_backup import ContentCases
+from tests.test_user_profiles import seed_profile
 
 
 class AttributionBackupCases:
@@ -29,8 +30,8 @@ class AttributionBackupCases:
         self.populate()
         self.audit = AttributionStore(self.data / backup.ATTRIBUTION_DATABASE)
         self.profiles = UserProfiles(self.data / backup.PROFILES)
-        self.profiles.request("creator", "save", "Original name")
-        self.profiles.request("creator", "save", "Current name")
+        seed_profile(self.profiles, "creator", "Original name")
+        seed_profile(self.profiles, "creator", "Current name")
         self.profiles.record("creator", "legacy_action", "legacy-subject")
         current = self.library.validate_startup().collection_id
         self.audit.record(current, (("create", "record:synthetic:1", "creator"),))
@@ -69,27 +70,28 @@ class AttributionBackupCases:
             NativeRemovals(self.restored / FILENAME).snapshot(),
             NativeRemovals(self.data / FILENAME).snapshot(),
         )
-        self.assertEqual(profiles.resolve_actor("creator"), "Current name")
-        self.assertEqual(profiles.resolve("legacy_action", "legacy-subject"), "Current name")
+        self.assertEqual(profiles.resolve_actor("creator"), "VestaHome Assistant")
+        self.assertEqual(profiles.resolve("legacy_action", "legacy-subject"), "VestaHome Assistant")
         self.assertEqual(profiles.resolve_actor("restoring-user"), "")
         self.assertEqual(
             restored.resolve(self.schedules.snapshot()["store_id"], "schedule_creator", "future"),
             "creator",
         )
         self.assertTrue((self.restored / backup.RESTORE_HOLD).exists())
-        profiles.request("creator", "save", "Renamed after restore")
-        self.assertEqual(profiles.resolve_actor(restored.snapshot()[0][3]), "Renamed after restore")
+        seed_profile(profiles, "creator", "Renamed after restore")
+        self.assertEqual(profiles.resolve_actor(restored.snapshot()[0][3]), "VestaHome Assistant")
 
     def test_profile_only_bundle_does_not_create_actor_store(self):
         profiles = UserProfiles(self.data / backup.PROFILES)
-        profiles.request("admin", "save", "Synthetic")
+        seed_profile(profiles, "admin", "Synthetic")
         expected = backup.backup(self.data, self.destination)
         self.assertIsNone(expected.attribution)
         self.assertIsNotNone(expected.profiles)
         backup.restore_backup(self.destination, self.restored)
         self.assertFalse((self.restored / backup.ATTRIBUTION_DATABASE).exists())
         self.assertEqual(
-            UserProfiles(self.restored / backup.PROFILES).resolve_actor("admin"), "Synthetic"
+            UserProfiles(self.restored / backup.PROFILES).resolve_actor("admin"),
+            "VestaHome Assistant",
         )
 
     def test_corrupt_future_and_unregistered_metadata_refuse_bundle_without_reset(self):
@@ -112,7 +114,7 @@ class AttributionBackupCases:
 
         def changed(_directory, phase):
             if phase == "library.sqlite3":
-                self.profiles.request("creator", "save", "Concurrent change")
+                seed_profile(self.profiles, "creator", "Concurrent change")
 
         with patch.object(backup, "_phase", side_effect=changed):
             with self.assertRaises(backup.BackupError):
@@ -157,7 +159,7 @@ class AttributionBackupCases:
         )
         self.assertTrue(any(row[0] == SCOPE for row in remaining))
         self.assertEqual(backup.validate_backup(self.destination).attribution, before)
-        self.assertEqual(self.profiles.resolve_actor("creator"), "Current name")
+        self.assertEqual(self.profiles.resolve_actor("creator"), "VestaHome Assistant")
         self.assertEqual(retention.plan_retention(self.data).removable, 0)
 
     def test_changed_plan_or_backup_and_commit_failure_never_prune_evidence(self):

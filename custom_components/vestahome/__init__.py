@@ -8,6 +8,9 @@ async def async_setup(hass, config):
     from .board_management_websocket import websocket_board_management
     from .board_settings_host import async_setup_board_settings
     from .board_settings_websocket import websocket_board_settings
+    from .computer_host import KEY as COMPUTER_KEY
+    from .computer_host import Computers
+    from .computer_websocket import websocket_computers
     from .const import DOMAIN
     from .discovery_http import async_schedule_discovery, async_set_discovery_ready
     from .frontend_setup import async_schedule_frontend
@@ -47,11 +50,19 @@ async def async_setup(hass, config):
     websocket_api.async_register_command(hass, websocket_gateway_provision)
     websocket_api.async_register_command(hass, websocket_library)
     websocket_api.async_register_command(hass, websocket_profile)
+    websocket_api.async_register_command(hass, websocket_computers)
     websocket_api.async_register_command(hass, websocket_history)
     websocket_api.async_register_command(hass, websocket_templates)
     websocket_api.async_register_command(hass, websocket_schedules)
     async_schedule_frontend(hass)
-    setup_schedules(hass, await async_setup_library(hass))
+    library = await async_setup_library(hass)
+    setup_schedules(hass, library)
+    computers = hass.data[COMPUTER_KEY] = Computers(hass, library)
+    library.service.computers = computers
+    try:
+        await computers.load()
+    except Exception:
+        pass  # Unreadable policy stays unavailable; never substitute permissive defaults.
     await async_setup_board_settings(hass)
     await async_setup_gateway(hass, config.get(DOMAIN, {}))
     async_set_discovery_ready(hass, True)

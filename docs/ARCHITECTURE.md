@@ -1,5 +1,35 @@
 # Python foundation and boundaries
 
+## Managed computer connections and fixed product author
+
+The current BACK-054/055/078 composition uses `computer_host.py` over a private
+versioned compare-and-save policy, `computer_commands.py` shared by the normal
+HA browser adapter and disposable review driver, and the existing retained
+Library worker/commit fence. Shared Library is mandatory. Publishing/scheduling
+default on independently; standing auto-approval defaults off, checks the live
+granting administrator and never reapproves known revoked computers. Changes
+retire sessions; Windows reads choices afresh on its exact content-approved Resume.
+Native execution checks policy and durable token membership at dispatch.
+Automatic schedules retain their originating computer token ID, never its value.
+
+Normal setup manages fresh identity/ledger/checkpoint stores under HA configuration
+using the trusted configured HTTPS root, activates matching authority and enables
+adoption receipts. Partial/foreign state fails closed. Standard HA backup hooks
+arm a restore marker, retire/drain gateway work and pause/drain Library work.
+Only the live copy is disarmed; restored copies require explicit review, disable
+auto-approval and require fresh computer approvals. Uncertain operations never
+replay. Whole-host snapshots outside those hooks cannot prove freshness.
+Existing explicit external-checkpoint configuration keeps its stricter boundary.
+The imported `spec/home-assistant-computers.md` owns this current composition;
+earlier sections below describe the underlying explicit backend seams.
+
+HA attribution always presents VestaHome Assistant; there is no editable personal
+profile. Stable actor/action references remain in durable storage and coherent
+backup/restore. Product UI reads project known authors from retained creation,
+publish and schedule references; missing references remain unknown. Projection
+does not infer authors from the current viewer, board content or later renames.
+
+
 BACK-054 / HA-003 shared preferences now have a host-only independent
 `domain/shared_settings.py` complete snapshot and session cache. Portable UUIDs
 are separate from native config-entry identities; local settings are not migrated.
@@ -162,7 +192,7 @@ migrates, suspends, approves, resumes or retries anything. Existing Pair/Unpair
 staging and independent review/commit/reconciliation are unchanged. Parent
 spec/home-assistant-client-command-candidate.md owns the framing; the explicit
 checker is tools/check_gateway_pairing_context.py with source path and SHA-256.
-The default production checkpoint provider remains absent pending owner review.
+Normal setup now uses the managed provider described above.
 
 BACK-055's existing dedicated client carrier now accepts strict read-only Library
 request metadata after explicit Resume on that same socket. It borrows the exact

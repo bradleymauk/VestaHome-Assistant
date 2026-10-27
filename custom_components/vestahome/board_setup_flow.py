@@ -19,6 +19,12 @@ from .errors import DeliveryUncertain, LocalApiError
 from .provisioning import async_activate, async_check_origin, async_resolve_origin
 
 
+class ImportedBoardCollision(ConfigurationFileError):
+    def __init__(self, code):
+        super().__init__()
+        self.code = code
+
+
 class BoardSetupFlow:
     """No settings writes, notifications, device sends or automatic activation retries."""
 
@@ -72,11 +78,11 @@ class BoardSetupFlow:
         parsed = urlsplit(normalize_setup_origin(origin))
         for entry in self.hass.config_entries.async_entries(DOMAIN):
             if entry.title.strip().casefold() == name.strip().casefold():
-                raise ConfigurationFileError()
+                raise ImportedBoardCollision("duplicate_configuration_name")
             if entry.data.get(CONF_ORIGIN):
                 existing = urlsplit(normalize_setup_origin(entry.data[CONF_ORIGIN]))
                 if (existing.hostname, existing.port or 80) == (parsed.hostname, parsed.port or 80):
-                    raise ConfigurationFileError()
+                    raise ImportedBoardCollision("duplicate_configuration_endpoint")
 
     async def async_step_import_configuration(self, user_input=None):
         errors = {}
@@ -104,6 +110,8 @@ class BoardSetupFlow:
                 }
                 self._importing = True
                 return self._setup_form(checked_origin=imported["Endpoint"], imported=imported)
+            except ImportedBoardCollision as error:
+                errors["base"] = error.code
             except ConfigurationFileError, InvalidOrigin:
                 errors["base"] = "invalid_configuration_file"
             except LocalApiError:

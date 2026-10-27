@@ -70,7 +70,7 @@ class ContentPathTests(unittest.TestCase):
     def test_every_participating_store_registration_and_schedule_hold_refuses_reparse(self):
         with TemporaryDirectory(prefix="vestahome-content-presence-") as directory:
             root = Path(directory)
-            names = (*backup.DATABASES, *backup.MARKERS.values(), backup.RESTORE_HOLD)
+            names = (*backup.ALL_DATABASES, *backup.MARKERS.values(), backup.RESTORE_HOLD)
             for name in names:
                 (root / name).write_bytes(b"Synthetic metadata only")
             original = Path.lstat

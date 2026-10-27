@@ -1,10 +1,11 @@
 // Authentication labels are pinned to the reviewed WPF source hashes in the offline fixture.
 // HA-specific storage warnings remain local; generated/imported labels are unchanged.
-const verificationFailed='Validation failed. The board and credentials were not saved. Check the connection and try again.';
+import {UI_LABELS as P} from './shared-labels.js';
+const verificationFailed=P.SetupVerificationFailed;
 export const BOARD_TEXT=Object.freeze({
-  importConfiguration:'import configuration',importFailed:'The configuration could not be imported. Check the file version, board details and connection, then try again.',
-  checkAddress:'Checks whether the Vestaboard can be reached at this address.',
-  addressHelp:'Find the Local API URL in the Vestaboard app under Advanced Settings. You can paste it here as shown.',
+  importConfiguration:P.ImportConfiguration,importFailed:P.ImportConfigurationFailed,
+  checkAddress:P.SetupDiscoverHelp,
+  addressHelp:P.SetupAddressHelp,
   tokenRequestUrl:'https://www.vestaboard.com/local-api',
   edit:'Edit board',boardName:'Board name',color:'Color',save:'save board',manualReads:'Automatic reads off',automaticReads:'Automatic reads (30 minutes)',
   editHelp:'Edit board identity and preferences. Connection addresses and credentials remain protected in board setup.',
@@ -31,13 +32,13 @@ export const BOARD_TEXT=Object.freeze({
   keyExportFailed:'The key could not be copied. Save it before continuing.',
   activationHelp:'Enablement changes the board immediately. Cancelling does not undo enablement. Save the new key before leaving. Keys in HA configuration/backups and Local API HTTP traffic are not encrypted.',
   storageHelp:'The token is not retained; keys in HA configuration/backups and Local API HTTP traffic are not encrypted.',
-  credentialHelp:'Enter the emailed enablement token. If this board is already enabled, also enter its Local API key.',
+  credentialHelp:P.SetupCredentialHelp,
   keyBackupWarning:'Save a backup before exiting if you need this key.',
   activationUnknown:'Local API enablement was not confirmed and may have changed the board. Do not repeat it automatically. Check the board and preserve any new key; refresh Boards before starting again.',
   verify:'validate and save',verificationFailed,optionalKey:'Leave the key blank to retain the existing key. Stored keys are never displayed.',
   keyHelp:'Only the explicitly entered key is submitted to Home Assistant’s native configuration flow. It is never stored in this page or the recovery journal.',
   setupFailed:'Connection setup was not confirmed. Check the address and key, or refresh Boards before retrying an uncertain save.',
-  setupErrors:Object.freeze({invalid_configuration_file:"The configuration file is invalid, unsupported, or uses an existing name or endpoint.",duplicate_configuration:"A Vestaboard with this name or endpoint is already configured.",invalid_name:'Enter a board name between 1 and 256 characters.',invalid_area:'The selected Home Assistant Area no longer exists. Choose another location.',invalid_origin:'Enter a valid HTTP board address.',address_unreachable:'Unable to reach the board. Check its address, port and network connection.',invalid_key:'Enter a key or enablement token without whitespace or control characters.',invalid_auth:verificationFailed,cannot_connect:verificationFailed,board_type_mismatch:'This is a Note board. A 6 × 22 Flagship is required.'}),
+  setupErrors:Object.freeze({duplicate_configuration_name:P.ImportDuplicateName,duplicate_configuration_endpoint:P.ImportDuplicateEndpoint,invalid_configuration_file:'The configuration could not be imported. Check the file version, board details and connection, then try again.',duplicate_configuration:'A Vestaboard with this name or address already exists. Edit the existing board in Settings, or change the name in the configuration file.',invalid_name:'Enter a board name between 1 and 256 characters.',invalid_area:'The selected Home Assistant Area no longer exists. Choose another location.',invalid_origin:'Enter a valid HTTP board address.',address_unreachable:'Unable to reach the board. Check its address, port and network connection.',invalid_key:'Enter a key or enablement token without whitespace or control characters.',invalid_auth:verificationFailed,cannot_connect:verificationFailed,board_type_mismatch:'This is a Note board. A 6 × 22 Flagship is required.'}),
   setupDone:'Connection verified and configuration saved in Home Assistant',
   testDone:'Connection read succeeded. Nothing was published.',testFailed:'Connection test failed. Last observed content is retained.',
 });

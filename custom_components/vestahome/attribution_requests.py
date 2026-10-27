@@ -1,12 +1,18 @@
 """Trusted worker context around validated product operations, without new wire fields."""
 
-from .attribution_store import attributed
+from .attribution_store import COMPUTER_ACTOR, attributed
+from .author_presentation import present
 from .library_wire import parse, token
 
 
-def request(call, store, actor, payload, *, schedule=False):
+def request(call, store, actor, payload, *, schedule=False, computer=None, library=None):
+    def project():
+        encoded = call()
+        scope = library.validate_startup().collection_id if library is not None else None
+        return present(encoded, store, scope=scope)
+
     if store is None or actor is None:
-        return call()
+        return project()
     if schedule:
         from .schedule_wire import parse as parse_schedule
 
@@ -23,9 +29,13 @@ def request(call, store, actor, payload, *, schedule=False):
     elif not schedule and op == "execute":
         action, subject, creator = value.get("command"), token(value.get("token")).nonce, None
     else:
-        return call()
+        return project()
     with attributed(store, actor, action, subject, creator=creator):
-        return call()
+        current = COMPUTER_ACTOR.set(computer)
+        try:
+            return project()
+        finally:
+            COMPUTER_ACTOR.reset(current)
 
 
 def history(call, store, record):

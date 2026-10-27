@@ -10,7 +10,7 @@ import {presentationSettings,presentationPreference,PREFERENCE_ERROR} from './pr
 export {DEFAULT_PRESENTATION,presentationSettings,presentationPreference} from './presentation-settings.js';
 
 const APPLY_ERROR='Settings could not be applied. Reopen Settings and try again.';
-const VESTAHOME_NAME='VestaHome';
+const VESTAHOME_NAME='Sharing';
 
 // Rehost existing controls, retaining listeners, live regions and native form ownership.
 export function installSettingsFooter(dialog){

@@ -35,7 +35,9 @@ def _inspect(directory):
         protected.add(schedules["store_id"])
     rows = snapshot.attribution or ()
     candidates = tuple(
-        row for row in rows if row[0] not in protected and row[1] != "schedule_creator"
+        row
+        for row in rows
+        if row[0] not in protected and row[1] not in ("schedule_creator", "schedule_computer")
     )
     check = bundles._budget(30)
     fingerprint = bundles._seal(directory, files, "00000000-0000-0000-0000-000000000001", check)
@@ -121,7 +123,8 @@ def apply_retention(directory, archive, plan, *, confirm=False):
             removed = 0
             for scope in plan.scopes:
                 removed += connection.execute(
-                    "DELETE FROM actions WHERE scope=? AND action!='schedule_creator'", (scope,)
+                    "DELETE FROM actions WHERE scope=? AND action NOT IN ('schedule_creator','schedule_computer')",
+                    (scope,),
                 ).rowcount
             if removed != plan.removable:
                 raise bundles.BackupError("attribution_retention_changed")

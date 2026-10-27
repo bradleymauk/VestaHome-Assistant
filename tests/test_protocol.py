@@ -217,6 +217,8 @@ class ProtocolTests(unittest.TestCase):
                 "board_type_mismatch",
                 "address_unreachable",
                 "duplicate_configuration",
+                "duplicate_configuration_name",
+                "duplicate_configuration_endpoint",
                 "invalid_configuration_file",
                 "invalid_name",
                 "invalid_area",

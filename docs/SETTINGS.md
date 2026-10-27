@@ -1,23 +1,33 @@
 # HA Settings sections and ownership
 
-HA-003 / SPEC-006 uses WPF as the applicable navigation/wording reference:
-Boards, Categories, the retained Scheduling notice, Application, Diagnostics,
-divider, HA-blue VestaHome, divider, About last. Scheduling remains deferred-review
-information in WPF's Quiet Hours position, not an implemented Quiet Hours page.
-VestaHome contains BACK-055's independent administrator-browser review panel.
-It defaults to unavailable: setup does not construct a pairing provider or choose
-checkpoint paths. No client pairing transport, client list or synchronization is
-enabled by opening Settings. The management boundary is described below.
-AI, Templates and Workbench are not enabled by Settings navigation.
+HA-003 / SPEC-006 uses WPF navigation, heading placement, body indentation and
+reviewed wording. Sharing contains Computers, Existing data and Recovery.
+Shared Library is inherent: there is no Library setup wizard or membership toggle.
+Publishing and Schedule execution default on independently for each new computer.
+Auto-approve new computers defaults off and requires a normal administrator browser.
+Revoked or restored computers require fresh approval even when auto-approval is on.
 
-## Gateway management review (BACK-055)
+Application displays the fixed, uneditable VestaHome Assistant identity and badge;
+HA never prompts for a personal name. Known authors use a filled initial and
+unknown authors a tinted V without a tooltip. Legacy attribution stays retained.
 
-`GatewayManagementPanel` uses only `vestahome/gateway/manage` over the current HA
-browser connection. Without a separately installed trusted provider, status is
-the constant unavailable response and all approval actions are hidden. The page
-does not initialize identities, read credentials, enable client commands or select
-production paths. Retained Windows Resume/application composition and production
-checkpoint restore decisions remain separate gates, not hidden defaults in Settings.
+## Computer management and recovery (BACK-054 / BACK-055)
+
+Normal integration setup uses the trusted configured HTTPS HA origin and manages
+fresh gateway/checkpoint storage. Existing complete state is preserved; partial,
+foreign or uncertain state is never reset. Recovery keeps original setup lookup,
+explicit completion, installation inspection and checkpoint review. The separately
+configured external-checkpoint mode remains supported. Opening Settings itself
+never creates authority or resumes a computer.
+
+The [standard HA backup hooks](https://contributors.home-assistant.io/core/integrations/backup/)
+(reviewed 2026-10-27) arm a marker in the snapshot, drain gateway work and
+pause/drain Library work; only the live copy is disarmed afterward. Restored or
+interrupted snapshots block computer access pending explicit review. Review turns
+auto-approval off and requires fresh approval for each computer; uncertain work
+is never replayed. Filesystem/VM snapshots outside the hooks have no claimed restore
+detection. The imported spec/home-assistant-computers.md owns the exact command,
+permission and restore contract.
 
 For an explicitly staged request, the panel shows action, client, protected
 origin, coordinator/history and exact requested scopes/board IDs as text, never

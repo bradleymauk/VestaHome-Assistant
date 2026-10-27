@@ -40,9 +40,9 @@ function fixture(original=false) {
 test('Deleted rows use shared WPF type/restore labels and sibling permanent-delete then restore controls',()=>withDocument(async()=>{
   assert.equal(UI_LABELS.RestoreMessage,'restore');assert.equal(BOARD_LABELS.PermanentlyDeleteItem,'Permanently delete board');
   for(const original of [false,true]){
-    const {value,row,item}=fixture(original);item.category_name=original?'Holidays':'Custom category';const wrapper=value.deletedBoardRow(item,row),type=row.children[1],actions=wrapper.children[1];
+    const {value,row,item}=fixture(original);item.category_name=original?'Holidays':'Custom category';const wrapper=value.deletedBoardRow(item,row),type=row.children[2],actions=wrapper.children[1];
     const buttons=actions.children.filter(control=>control.tag==='button');
-    assert.equal(wrapper.dataset.deletedRow,item.id);assert.equal(type.textContent,'');assert.equal(wrapper.children[0].children[1].textContent,item.category_name);assert.equal(row.attributes['aria-describedby'],type.id);assert.equal(row.children[0].textContent,item.name);assert.equal(row.children[0].innerHTML,undefined);
+    assert.equal(wrapper.dataset.deletedRow,item.id);assert.equal(type.textContent,'');assert.equal(wrapper.children[0].children[1].textContent,item.category_name);assert.equal(row.attributes['aria-describedby'],type.id);assert.equal(row.children[1].textContent,item.name);assert.equal(row.children[1].innerHTML,undefined);
     assert.deepEqual(buttons.map(control=>control.dataset.deletedAction),['purge','restore']);assert.equal(buttons[1].textContent,'restore');assert.equal(buttons[0].attributes['aria-label'],'Permanently delete board — '+item.name);assert.ok(row.children.every(child=>child.tag!=='button'));
     const calls=[];value.activateDeletedRow=(source,command)=>calls.push([source,command]);let stopped=0;for(const control of buttons){control.onclick({stopPropagation(){stopped++;}});control.ondblclick({stopPropagation(){stopped++;}});}assert.deepEqual(calls,[[row,'purge'],[row,'restore']]);assert.equal(stopped,4);
   }

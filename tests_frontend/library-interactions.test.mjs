@@ -4,12 +4,13 @@ import {LibraryPanel,libraryKeyboardTarget,libraryViewportStep,libraryTypeAhead}
 
 // Routing and geometry inputs only; native render/key/pointer evidence is separate.
 const fold=text=>text.toUpperCase();
+async function authorDocument(action){const previous=globalThis.document;globalThis.document={createElement:()=>({setAttribute(){},append(){}})};try{await action();}finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}}
 function fixture(view='saved') {
   const events=[],entries=['Alpine','Apple','Beta','Candle','Delta','Echo'].map((name,index)=>({id:String(index),name,revision:'1',category_id:'category',is_original:false,trashed:view==='deleted',message:{synthetic:name}}));
   const rows=entries.map(entry=>({dataset:{item:entry.id},isConnected:true,disabled:false,hidden:false,focus(){events.push('focus:'+entry.id);},matches:()=>false,closest(selector){return selector.includes('data-item')||selector.includes('data-saved-row')?this:null;},querySelector(){return null;},getBoundingClientRect:()=>({height:40,left:20,right:500,top:50,bottom:90}),setAttribute(){}}));
   const list={clientHeight:160,contains:row=>rows.includes(row)},status={textContent:'',replaceChildren(){}},library={open:true,contains:row=>rows.includes(row),querySelector:key=>key==='[data-items]'?list:key==='[data-item]'?rows[0]:status,querySelectorAll:()=>rows};
   const host={hidden:true,style:{},attributes:{},setAttribute(name,value){this.attributes[name]=value;},getBoundingClientRect:()=>({width:330,height:110})},board={replaceChildren(){events.push('clear-hover');}};
-  const value=Object.assign(Object.create(LibraryPanel.prototype),{workspace:{isConnected:true,shadowRoot:{activeElement:null},ownerDocument:{defaultView:{innerWidth:800,innerHeight:600}}},library,view,epoch:1,librarySession:1,pageEntries:entries,pageScope:{generation:'9',category_id:null,trashed:view==='deleted',users_only:view==='saved'},categoryPage:{generation:'9'},galleryReady:true,galleryOffset:0,savedSelection:new Set(),deletedSelection:new Set(),hoverHost:host,hoverBoard:board,hoverTitle:{},names:{key:fold},undo:[],
+  const value=Object.assign(Object.create(LibraryPanel.prototype),{workspace:{isConnected:true,shadowRoot:{activeElement:null},ownerDocument:{defaultView:{innerWidth:800,innerHeight:600}}},library,view,epoch:1,librarySession:1,pageEntries:entries,pageScope:{generation:'9',category_id:null,trashed:view==='deleted',users_only:view==='saved'},categoryPage:{generation:'9'},galleryReady:true,galleryOffset:0,savedSelection:new Set(),deletedSelection:new Set(),hoverHost:host,hoverBoard:board,hoverTitle:{replaceChildren(){},append(){}},names:{key:fold},undo:[],
     client:{catalog:true,unresolved:false,get:async id=>{events.push('get:'+id);return entries.find(entry=>entry.id===id);},page:async(op,args)=>{events.push({op,args});return {generation:'9'};}}});
   value.run=async(_dialog,operation)=>operation(()=>{});value.buttons=value.clearDrag=value.closeLibraryContext=value.closeInlineSaved=value.drawGraphicColors=()=>{};value.board=(_element,message)=>events.push(message);
   const event=(key,index=0,extra={})=>({key,target:rows[index],timeStamp:100,...extra,preventDefault(){this.defaultPrevented=true;},stopPropagation(){this.stopped=true;}});
@@ -38,16 +39,16 @@ test('List type-ahead reuses pointed selection but Ctrl letters and IME never se
   for(const extra of [{ctrlKey:true},{metaKey:true},{altKey:true},{isComposing:true},{keyCode:229}]){const {value,event,events}=fixture();await value.handleLibraryKey(event('b',0,extra));assert.deepEqual(events,[]);}
 });
 
-test('Hover paints only its separate tooltip after point and generation validation',async()=>{
+test('Hover paints only its separate tooltip after point and generation validation',()=>authorDocument(async()=>{
   for(const view of ['saved','deleted']){const {value,rows,host,events,entries}=fixture(view),selected={id:'selected'};value.selected=selected;await value.requestLibraryHover(rows[0]);assert.equal(host.hidden,false);assert.equal(value.selected,selected);assert.equal(value.savedSelection.size,0);assert.equal(value.deletedSelection.size,0);assert.equal(events.filter(event=>typeof event==='string'&&event.startsWith('get:')).length,1);assert.ok(events.includes(entries[0].message));assert.ok(Number.parseInt(host.style.left)>=12);assert.equal(value.hoverTask,null);value.cancelLibraryHover();assert.equal(host.hidden,true);}
-});
+}));
 
-test('Visible hover owns and releases its viewport callback when resized or cancelled',async()=>{
+test('Visible hover owns and releases its viewport callback when resized or cancelled',()=>authorDocument(async()=>{
   const {value,rows,host}=fixture(),listeners=new Map(),viewport=value.workspace.ownerDocument.defaultView;viewport.addEventListener=(event,callback)=>listeners.set(event,callback);viewport.removeEventListener=(event,callback)=>{if(listeners.get(event)===callback)listeners.delete(event);};
   await value.requestLibraryHover(rows[0]);assert.equal(listeners.size,1);listeners.get('resize')();assert.equal(host.hidden,true);assert.equal(listeners.size,0);assert.equal(value.hoverViewport,null);
-});
+}));
 
-test('Actual Saved and Deleted previews stay outside the complete action row and defer to inline boards',async()=>{
+test('Actual Saved and Deleted previews stay outside the complete action row and defer to inline boards',()=>authorDocument(async()=>{
   for(const view of ['saved','deleted'])for(const mode of ['below','above','no-room','inline','late-inline']){
     const {value,rows,host,events,entries}=fixture(view),viewport=value.workspace.ownerDocument.defaultView;
     let inline=mode==='inline';const group={querySelector:()=>inline?{}:null,getBoundingClientRect:()=>({top:mode==='above'?200:50,bottom:mode==='above'?260:90})};rows[0].closest=()=>group;
@@ -58,7 +59,7 @@ test('Actual Saved and Deleted previews stay outside the complete action row and
     if(mode==='below')assert.equal(host.style.top,'98px');if(mode==='above')assert.equal(host.style.top,'82px');
     if(mode==='inline')assert.equal(events.some(event=>String(event).startsWith('get:')),false);
   }
-});
+}));
 
 test('Late hover reads after leave/session/page/close/drag changes cannot paint, queue or steal selection',async()=>{
   for(const mode of ['leave','session','scope','closed','drag']){const {value,rows,entries,host}=fixture();let release;value.client.get=()=>new Promise(resolve=>{release=resolve;});const task=value.requestLibraryHover(rows[0]);assert.equal(value.requestLibraryHover(rows[1]),undefined);if(mode==='leave')value.cancelLibraryHover();if(mode==='session')value.librarySession++;if(mode==='scope')value.pageScope={...value.pageScope};if(mode==='closed')value.library.open=false;if(mode==='drag')value.drag={};release(entries[0]);await task;assert.equal(host.hidden,true);assert.equal(value.hoverTask,null);}

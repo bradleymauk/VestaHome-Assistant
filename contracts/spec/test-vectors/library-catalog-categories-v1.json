@@ -5,6 +5,7 @@
       "id": "custom-slot-replace-restore",
       "consumers": ["dotnet", "python"],
       "orderedNames": ["Cake", "Balloons", "Candle"],
+      "restoredNames": ["Cake", "Balloons", "Candle", "Candle - revised"],
       "expectedOriginalCategory": "Birthday"
     },
     {

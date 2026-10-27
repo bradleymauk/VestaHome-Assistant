@@ -1,13 +1,14 @@
 import {BOARD_TEXT as T} from './board-management-text.js';
 import {dialogChrome,savedFeedback} from './dialog-chrome.js';
 import {boardSetupFields,boardTypeChoices} from './board-setup-fields.js';
+import {showConfigurationError} from './board-configuration-file.js';
 
 const id=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
 const failed=()=>new Error(T.setupFailed);
 export class BoardNativeActions {
   constructor(panel){this.panel=panel;this.generation=0;this.busy=false;this.flowId=null;}
   active(generation,connection){return generation===this.generation&&this.panel.settings.dialog.open&&this.panel.workspace.isConnected&&connection===this.panel.workspace.hass?.connection;}
-  close(){this.generation++;this.pendingImport=null;this.configurationMetadata=null;this.dialog?.close();this.dialog?.remove();this.dialog=null;this.clearKey();const flow=this.flowId;this.flowId=null;if(flow&&this.hass?.connection===this.panel.workspace.hass?.connection)this.hass.callApi?.('DELETE',`config/config_entries/flow/${flow}`).catch(()=>{});}
+  close(){this.importError?.close();this.generation++;this.pendingImport=null;this.configurationMetadata=null;this.dialog?.close();this.dialog?.remove();this.dialog=null;this.clearKey();const flow=this.flowId;this.flowId=null;if(flow&&this.hass?.connection===this.panel.workspace.hass?.connection)this.hass.callApi?.('DELETE',`config/config_entries/flow/${flow}`).catch(()=>{});}
   clearKey(){if(this.key)this.key.value='';for(const field of this.secretFields||[])field.value='';this.secretFields=[];this.key=null;}
   async begin(entry=null){
     if(this.busy||!this.panel.canNativeAction())return;
@@ -27,7 +28,7 @@ export class BoardNativeActions {
     if(!this.flowId||(result.handler!==undefined&&result.handler!=='vestahome'))throw failed();
     if(!this.dialog){this.dialog=document.createElement('dialog');this.dialog.className='board-connection-dialog';this.panel.workspace.shadowRoot.append(this.dialog);this.dialog.addEventListener('cancel',event=>{if(event.target!==this.dialog)return;event.preventDefault();if(!this.busy)this.close();});}
     const dialog=this.dialog;dialog.dataset.setupTypes=String(result.type==='menu');dialog.replaceChildren();const title=document.createElement('h2');title.textContent=T.setup;dialog.append(title);
-    const content=document.createElement('div'),error=document.createElement('p'),footer=document.createElement('footer'),cancel=document.createElement('button');error.className='error';error.setAttribute('role','alert');error.textContent=[...new Set(Object.values(result.errors||{}).map(code=>Object.hasOwn(T.setupErrors,code)?T.setupErrors[code]:T.setupFailed))].join(' ');cancel.type='button';cancel.textContent=T.cancel;cancel.dataset.cancel='';cancel.onclick=()=>this.close();footer.append(cancel);dialog.append(content,error,footer);
+    const content=document.createElement('div'),error=document.createElement('p'),footer=document.createElement('footer'),cancel=document.createElement('button');error.className='error';error.setAttribute('role','alert');error.textContent=[...new Set(Object.values(result.errors||{}).map(code=>Object.hasOwn(T.setupErrors,code)?T.setupErrors[code]:T.setupFailed))].join(' ');if(result.step_id==='import_configuration'&&error.textContent){const feedback=error.textContent;error.textContent='';queueMicrotask(()=>{if(this.dialog===dialog&&dialog.open)showConfigurationError(this,feedback);});}cancel.type='button';cancel.textContent=T.cancel;cancel.dataset.cancel='';cancel.onclick=()=>this.close();footer.append(cancel);dialog.append(content,error,footer);
     const submit=async input=>{if(this.busy)return;this.busy=true;for(const button of dialog.querySelectorAll('button'))button.disabled=true;const generation=this.generation,connection=this.hass.connection,flow=this.flowId;this.clearKey();try{const reply=await this.hass.callApi('POST',`config/config_entries/flow/${flow}`,input);if(this.active(generation,connection)){if(reply.type==='create_entry'||reply.type==='abort'&&['reconfigure_successful','reauth_successful'].includes(reply.reason))await savedFeedback(dialog.querySelector('.primary'));if(this.active(generation,connection))this.show(reply,entry);}}catch{if(this.active(generation,connection)){error.textContent=T.setupFailed;this.panel.client.uncertain=true;this.close();this.panel.report(T.unknown);}}finally{this.busy=false;for(const button of this.dialog?.querySelectorAll('button')||[])button.disabled=button.dataset.setupUnavailable==='true';this.panel.lock();}};
     if(result.type==='menu'){
       if(result.step_id!=='user'||!Array.isArray(result.menu_options)||result.menu_options.length>3||result.menu_options.some(value=>!['board','playground','import_configuration'].includes(value)))throw failed();

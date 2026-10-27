@@ -54,7 +54,7 @@ test('Saved rows contain sibling selection and Edit/Delete/Playground actions, n
 }));
 
 test('Saved time uses local culture while UTC metadata and category text stay exact and accessible',()=>withDocument(async()=>{
-  const {value,row,item}=fixture();item.category_name='<Birthday>';const wrapper=value.savedBoardRow(item,row),time=row.children[1],category=wrapper.children[0].children[1];
+  const {value,row,item}=fixture();item.category_name='<Birthday>';const wrapper=value.savedBoardRow(item,row),time=row.children[2],category=wrapper.children[0].children[1];
   assert.equal(time.tag,'time');assert.equal(time.dateTime,item.captured_utc);assert.equal(time.title,item.captured_utc);assert.equal(category.textContent,'<Birthday>');assert.equal(category.innerHTML,undefined);assert.equal(row.attributes['aria-describedby'],time.id+' '+category.id);
   for(const locale of ['en-US','en-GB'])assert.equal(libraryCapturedLabel(item.captured_utc,locale),new Intl.DateTimeFormat(locale,{year:'numeric',month:'long',day:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(item.captured_utc)));
   assert.throws(()=>libraryCapturedLabel('2026-02-30T00:00:00Z'),{code:'invalid_library_response'});

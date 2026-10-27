@@ -31,6 +31,7 @@ from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.template_store import TemplateStore
 from custom_components.vestahome.user_profiles import UserProfiles
 from tests import test_gateway_library_adoption as fixture
+from tests.test_user_profiles import seed_profile
 
 
 class AdoptionBackupTests(unittest.IsolatedAsyncioTestCase):
@@ -324,7 +325,7 @@ class AdoptionBackupTests(unittest.IsolatedAsyncioTestCase):
                 self.request.stamp.collection,
                 (("create", "record:" + self.board + ":1", "actor-a"),),
             )
-            profiles.request("actor-a", "save", "Synthetic person")
+            seed_profile(profiles, "actor-a", "Synthetic person")
 
         await self.execute(attribute)
         self.configure_backup_service()
@@ -337,7 +338,7 @@ class AdoptionBackupTests(unittest.IsolatedAsyncioTestCase):
         restored_profiles = UserProfiles(self.restored / bundles.PROFILES)
         self.assertEqual(
             await self.execute(lambda: restored_profiles.resolve_actor("actor-a")),
-            "Synthetic person",
+            "VestaHome Assistant",
         )
 
     async def test_new_pending_receipt_invalidates_an_attribution_retention_archive(self):

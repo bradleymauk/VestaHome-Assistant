@@ -26,6 +26,7 @@ STOP_SECONDS = 60
 class GatewayConfiguration:
     origin: str
     checkpoint_directory: Path
+    managed: bool = False
 
     @classmethod
     def read(cls, domain, configuration_directory):
@@ -42,6 +43,12 @@ class GatewayConfiguration:
             if set(value) != {"enabled"}:
                 raise ApprovalError()
             return None
+        if set(value) == {"enabled", "managed", "origin"} and value["managed"] is True:
+            return cls(
+                protected_root(value["origin"]),
+                Path(configuration_directory) / DOMAIN / "gateway-checkpoint",
+                True,
+            )
         if set(value) != {"enabled", "origin", "checkpoint_directory"}:
             raise ApprovalError()
         origin = protected_root(value["origin"])
@@ -219,6 +226,10 @@ class GatewayRuntime:
                 self.status = "disabled"
                 return True
             directory = Path(self.hass.config.path(DOMAIN, "gateway"))
+            if configuration.managed:
+                from .gateway_managed import prepare
+
+                await prepare(self, configuration, revision)
             stores = await self.hass.async_add_executor_job(
                 lambda: _existing(directory, configuration)
             )
@@ -226,6 +237,17 @@ class GatewayRuntime:
                 return False
             self._provider = _Provider(stores, self.hass.async_add_executor_job)
             await self._provider.open()
+            from .computer_host import KEY
+
+            self._provider.manager.computers = self.hass.data.get(KEY)
+            computers = self._provider.manager.computers
+            if computers is not None:
+                ledger = await self.hass.async_add_executor_job(self._provider.host.ledger.load)
+                computers.tokens = frozenset(row.token for row in ledger.approvals.rows)
+            if configuration.managed:
+                from .gateway_managed import activate
+
+                await activate(self, revision)
             if not self._current(revision):
                 await self._provider.close()
                 return False
@@ -274,4 +296,12 @@ async def async_setup_gateway(hass, domain):
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, runtime.async_stop)
     if type(runtime) is not GatewayRuntime:
         return False
+    if isinstance(domain, Mapping) and "gateway" not in domain:
+        from .gateway_managed import configuration
+
+        try:
+            domain = configuration(hass) or domain
+        except ApprovalError:
+            runtime.status = "unavailable"
+            return False
     return await runtime.configure(domain)

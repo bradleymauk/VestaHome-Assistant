@@ -2,14 +2,14 @@
 
 ## BACK-055 gateway management
 
-Settings / VestaHome now uses the product GatewayManagementPanel for independent
-normal-browser review, separate consent/Review/Approve, exact review correlation
-and no-replay uncertain outcomes. It reports unavailable by default because no
-production gateway provider is constructed. SETTINGS.md owns interaction details;
-ARCHITECTURE.md owns normal-browser identity, server review, commit and lifecycle
-boundaries. This management-only command does not enable the client transport,
-Resume or shared Library synchronization. Fresh browser-rendered/theme/minimum-
-size acceptance and the isolated actual-HA lane remain distinct from offline tests.
+Settings / Sharing uses the product ComputerPanel and GatewayManagementPanel,
+with implicit Shared Library, per-computer publishing/scheduling choices and
+explicit default-off auto-approval. The retained approval workflow still requires
+independent normal-browser consent and original-result reconciliation. Normal
+managed setup replaces the separate Library enablement wizard; setup failures and
+restore review remain explicit in Recovery. SETTINGS.md owns interaction details;
+ARCHITECTURE.md owns authority, commit and lifecycle boundaries. Synthetic browser
+acceptance remains separate from installed HA/Linux acceptance.
 
 GatewayCheckpointPanel is part of that same product component, not a parallel
 preview implementation. It performs no automatic checkpoint I/O. Explicit
@@ -26,10 +26,10 @@ are not rendered evidence.
 
 Local API authentication uses WPF's reviewed checkbox/header/field/action and
 backup wording. `tests_frontend/fixtures/wpf-board-authentication-labels.json`
-pins 17 labels to WPF commit `c3ddec5c43bbe39343e35d28a2841b84dee87c4a`, the two
+pins 22 labels to WPF commit `4e8cc9e`, the two
 source SHA-256 hashes and each source symbol. Frontend tests compare actual copy
 against that fixture. Pin updates require explicit source review; normal tests
-never access a sibling checkout, and imported contracts/shared-labels stay intact.
+never access a sibling checkout, and the authenticated shared-label import advances explicitly.
 
 The token-request external-link icon sits above the token textbox, at its right
 edge. Selecting `I already have a Local API key` preserves and continues requiring

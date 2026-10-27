@@ -22,7 +22,7 @@ async def websocket_profile(hass, connection, msg):
     expected = {"id", "type", "action"} | ({"name"} if action == "save" else set())
     if (
         set(msg) != expected
-        or action not in ("read", "save")
+        or action != "read"
         or owner is None
         or getattr(owner, "profiles", None) is None
         or LEASE in connection.subscriptions

@@ -1,4 +1,11 @@
 import {BOARD_TEXT as T} from './board-management-text.js';
+import {dialogChrome} from './dialog-chrome.js';
+
+export function showConfigurationError(actions,message=T.importFailed){
+  actions.importError?.close();const parent=actions.dialog;if(!parent?.open)return;
+  const dialog=document.createElement('dialog');dialog.className='configuration-import-error';actions.importError=dialog;
+  const title=document.createElement('h2'),text=document.createElement('p'),footer=document.createElement('footer'),close=document.createElement('button');title.textContent=T.importConfiguration;text.textContent=message;text.className='error';text.setAttribute('role','alert');close.type='button';close.textContent='close';close.className='primary';close.onclick=()=>dialog.close();footer.append(close);dialog.append(title,text,footer);actions.panel.workspace.shadowRoot.append(dialog);dialogChrome(dialog);dialog.oncancel=event=>{event.preventDefault();event.stopPropagation();dialog.close();};dialog.onclose=()=>{dialog.remove();if(actions.importError===dialog)actions.importError=null;if(parent.open)parent.querySelector('.board-import-configuration')?.focus();};dialog.showModal();close.focus();
+}
 
 export const CONFIGURATION_EXTENSION='.vestahome';
 export const CONFIGURATION_MAX_BYTES=16384;
@@ -23,7 +30,7 @@ export function chooseConfigurationFile(actions,host,submit,{initial=false,butto
       if(actions.dialog!==dialog||!dialog.open||actions.generation!==generation||actions.busy)return;
       if(initial){actions.pendingImport=text;return submit({next_step_id:'import_configuration'});}
       return submit({configuration_file:text});
-    }catch{if(actions.dialog===dialog&&dialog.open)error.textContent=T.importFailed;}
+    }catch{if(actions.dialog===dialog&&dialog.open)showConfigurationError(actions);}
     finally{input.value='';}
   };
   const button=document.createElement('button');button.type='button';button.className='board-import-configuration';button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h7l2 3h9v11H3Z M12 2v11m-4-4 4 4 4-4"/></svg>';const label=document.createElement('span');label.textContent=T.importConfiguration;button.append(label);button.onclick=()=>input.click();if(before)buttonHost.insertBefore(button,before);else buttonHost.append(button);

@@ -15,6 +15,7 @@ LIMIT = 10000
 _CURRENT = ContextVar("vestahome_attribution", default=None)
 PUBLICATION_ACTOR = ContextVar("vestahome_publication_actor", default=None)
 NATIVE_ACTOR = ContextVar("vestahome_native_actor", default=None)
+COMPUTER_ACTOR = ContextVar("vestahome_schedule_computer", default=None)
 
 
 def _fail():
@@ -76,6 +77,9 @@ def commit(connection, scope, result=None):
             )
         if creator is not None:
             store.write(connection, scope, "schedule_creator", creator, actor)
+            computer = COMPUTER_ACTOR.get()
+            if computer is not None:
+                store.write(connection, scope, "schedule_computer", creator, computer)
 
 
 class AttributionStore:

@@ -52,7 +52,11 @@ async def websocket_schedules(hass, connection, msg):
     connection.subscriptions[LEASE] = lease
     scheduler = owner.scheduler
 
+    def computer_check():
+        return None
+
     def admission():
+        computer_check()
         # Reply fencing alone cannot prevent dispatch after a storage await.
         if (
             not lease.active
@@ -69,6 +73,11 @@ async def websocket_schedules(hass, connection, msg):
         result, failure = None, None
         try:
             request = parse(msg["payload"])
+            from .computer_host import execution_guard
+
+            computer_check = execution_guard(
+                hass, connection, "publishing" if request["op"] == "publish_now" else "scheduling"
+            )
             if request["op"] in ("create", "edit"):
                 fields = definition(request["definition"])
                 board = _loaded_board(hass, fields["target_id"])
@@ -95,7 +104,13 @@ async def websocket_schedules(hass, connection, msg):
                     PUBLICATION_ACTOR.reset(actor_context)
             else:
                 result = await owner.service.async_schedule_request(
-                    msg["payload"], hass.config.time_zone, actor=getattr(user, "id", None)
+                    msg["payload"],
+                    hass.config.time_zone,
+                    actor=getattr(user, "id", None),
+                    computer=connection.refresh_token_id
+                    if hass.auth.async_get_refresh_token(connection.refresh_token_id).token_type
+                    != "normal"
+                    else None,
                 )
                 if request["op"] == "quiet":
                     owner.scheduler.invalidate()

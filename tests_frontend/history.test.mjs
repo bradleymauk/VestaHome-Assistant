@@ -33,7 +33,7 @@ function panel() {
   const events=[],draft=new Draft({A:'A'}),nodes=new Map();
   const value=Object.assign(Object.create(HistoryPanel.prototype),{epoch:1,working:false,scope:{store_id:store,revision:'1',entries:[entry]},selected:entry,metadata:{display:{}},workspace:{isConnected:true,draft,values,session:{generation:1},stopPreview:()=>events.push('stop'),edit:fn=>{events.push('edit');fn();},input:{focus:()=>events.push('focus')}},client:{get:async()=>({...entry,message})},renderer:()=>events.push('preview')});
   value.dialog={open:true,close(){this.open=false;events.push('close');}};
-  value.q=key=>{if(!nodes.has(key))nodes.set(key,{dataset:{},replaceChildren(){},hidden:false,disabled:false,textContent:'',children:[{setAttribute(){}}]});return nodes.get(key);};value.controls=()=>{};
+  value.q=key=>{if(!nodes.has(key))nodes.set(key,{dataset:{},append(){},replaceChildren(){},hidden:false,disabled:false,textContent:'',children:[{setAttribute(){}}]});return nodes.get(key);};value.controls=()=>{};
   return {value,events,draft};
 }
 
@@ -47,18 +47,18 @@ test('An admitted empty History displays its message in the list, retaining pend
   assert.equal(value.q('[data-entries]').dataset.listState,'empty');
   assert.match(value.q('[data-notice]').textContent,/original deletion needs its outcome checked/);
 });
-test('History selection only previews; explicit use is one undoable draft load, never a publish',async()=>{
+test('History selection only previews; explicit use is one undoable draft load, never a publish',()=>historyDocument(async()=>{
   const {value,events,draft}=panel();await value.select(entry);assert.deepEqual(events,['preview']);assert.equal(draft.revision,0);assert.equal(draft.cells[0],'Blank');
   await value.load();assert.deepEqual(events,['preview','stop','edit','close','focus']);assert.equal(draft.cells[0],'A');draft.history();assert.equal(draft.cells[0],'Blank');
-});
+}));
 
-test('History extends only the single selected row; multi-selection clears preview without reading another payload',async()=>{
+test('History extends only the single selected row; multi-selection clears preview without reading another payload',()=>historyDocument(async()=>{
   const {value}=panel(),first={...entry,id:identity},other={...entry,id:second},rows=[first,other].map(item=>({dataset:{identity:item.id},children:[],append(child){this.children.push(child);}})),reads=[];
   value.scope={...scope,entries:[first,other]};value.q('[data-entries]').children=rows;value.client.get=async(_scope,item)=>{reads.push(item.id);return {...item,message};};
   await value.select(first);assert.equal(rows[0].children[0],value.q('[data-detail]'));assert.equal(value.q('[data-detail]').hidden,false);
   await value.select(other,{ctrlKey:true});assert.equal(value.selection.size,2);assert.equal(value.preview,null);assert.equal(value.q('[data-detail]').hidden,true);assert.deepEqual(reads,[identity]);
   await value.select(first,{ctrlKey:true});assert.equal(value.selection.size,1);assert.equal(value.selected.id,second);assert.equal(rows[1].children[0],value.q('[data-detail]'));assert.deepEqual(reads,[identity,second]);
-});
+}));
 test('History transfer rejects a newer draft, target session, stale point or closed dialog',async()=>{
   for(const mode of ['draft','session','point','closed']){
     const {value,events,draft}=panel();await value.select(entry);events.length=0;
@@ -150,9 +150,9 @@ test('History keyboard range navigation and Delete request confirmation rather t
   calls.length=0;value.key({...event,key:'Delete'},entry,0);assert.equal(calls.at(-1)[0],'delete');assert.equal(calls.includes('edit'),false);
   calls.length=0;value.key({...event,key:'Delete',target:{}},entry,0);assert.deepEqual(calls,[]);
 });
-test('Multi-selected History may preview a lead but cannot transfer a subset accidentally',async()=>{
+test('Multi-selected History may preview a lead but cannot transfer a subset accidentally',()=>historyDocument(async()=>{
   const {value,events}=panel();value.scope=scope;await value.select(entry);await value.select(entries[2],{shiftKey:true});assert.equal(value.selection.size,3);events.length=0;await value.load();assert.deepEqual(events,[]);
-});
+}));
 
 // DOM routing doubles only: these do not establish rendered layout/native focus.
 function historyNode(tag='div') {
@@ -190,7 +190,7 @@ test('History rows use metadata-only bit initials and sibling actions, hidden fo
   const {value,events}=panel();value.q('[data-entries]').replaceChildren=function(...children){this.children=children;};value.client.pending=null;
   value.adopt({...scope,entries:[{...entry,target_name:'<Synthetic>'},entries[1]]});
   const rows=value.q('[data-entries]').children,choice=rows[0].querySelector('[data-history-select]'),actions=rows[0].children[1];
-  assert.equal(choice.tag,'button');assert.equal(choice.attributes.role,'option');assert.equal(choice.children[0].attributes['aria-hidden'],'true');assert.equal(choice.children[1].children[0].textContent,'<Synthetic>');assert.equal(choice.children[1].children[1].dateTime,entry.published_utc);
+  assert.equal(choice.tag,'button');assert.equal(choice.attributes.role,'option');assert.equal(choice.children[0].attributes['aria-hidden'],'true');assert.equal(choice.children[2].children[0].textContent,'<Synthetic>');assert.equal(choice.children[2].children[1].dateTime,entry.published_utc);
   assert.equal(choice.children.some(child=>child.tag==='button'),false);assert.equal(actions.attributes.role,'group');assert.deepEqual(actions.children.map(button=>button.dataset.rowAction),['delete','load']);assert.equal(events.length,2); // One logical bit badge per metadata row, never a board payload read.
   value.dialog.querySelectorAll=()=>[];value.controls=HistoryPanel.prototype.controls;value.selection=new Set([identity,second]);value.controls();assert(actions.children.every(button=>button.hidden));assert.equal(value.q('[data-load]').disabled,true);assert.equal(value.q('[data-count]').textContent,'');
   value.selection=new Set([identity]);value.controls();assert(actions.children.every(button=>!button.hidden));assert.equal(choice.attributes['aria-selected'],'true');

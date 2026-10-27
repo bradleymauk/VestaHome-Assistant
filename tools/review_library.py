@@ -84,6 +84,9 @@ class ReviewLibrary:
         if type(value) is dict and value.get("type") in (
             "vestahome/library",
             "vestahome/profile",
+            "vestahome/computers",
+            "vestahome/gateway/manage",
+            "vestahome/gateway/provision",
             "vestahome/templates",
             "vestahome/history",
             "vestahome/schedules",
@@ -94,11 +97,17 @@ class ReviewLibrary:
             "vestahome/board_management",
             "vestahome/review_native_api",
         ):
-            if value["type"] == "vestahome/profile":
-                fields(
-                    value,
-                    {"type", "action"} | ({"name"} if value.get("action") == "save" else set()),
-                )
+            if value["type"] in (
+                "vestahome/computers",
+                "vestahome/gateway/manage",
+                "vestahome/gateway/provision",
+            ):
+                if "id" in value:
+                    raise LibraryError("invalid_library_request")
+            elif value["type"] == "vestahome/profile":
+                fields(value, {"type", "action"})
+                if value["action"] != "read":
+                    raise LibraryError("invalid_library_request")
             elif value["type"] == "vestahome/review_native_api":
                 fields(value, {"type", "method", "path"}, {"data"})
                 if (

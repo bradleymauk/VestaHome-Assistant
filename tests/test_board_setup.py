@@ -127,6 +127,9 @@ def flow_fixture(verify=None, activate=None):
         parse_configuration_file=parse_configuration_file,
         urlsplit=urlsplit,
     )
+    namespace["ImportedBoardCollision"] = production_body(
+        ROOT / "board_setup_flow.py", "ImportedBoardCollision", namespace
+    )
     cls = production_body(ROOT / "board_setup_flow.py", "BoardSetupFlow", namespace)
     flow = cls()
     flow.flow_id = "synthetic-flow"

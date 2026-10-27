@@ -10,6 +10,7 @@ import { SchedulePanel } from './schedule-panel.js';
 import {ManagePanel} from './manage-panel.js';
 import {SettingsPanel} from './settings-panel.js';
 import {friendlyDateTime} from './date-display.js';
+import {authorBadge,ASSISTANT_AUTHOR} from './author-badge.js';
 
 const COLORS = new Set(COLOR_VALUES.filter(value=>value!=='Blank'));
 const STATUS = { idle:'', sending:'Sending…', acknowledged:'Acknowledged · not proof of delivery', delivery_uncertain:'Delivery uncertain · refresh before deciding to send again', failed:'Send failed', cancelled_before_dispatch:'Cancelled before dispatch' };
@@ -223,6 +224,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     };
     this.input.onkeydown = event => this.key(event);
     this.send = this.shadowRoot.querySelector('[data-send]');
+    const badge=authorBadge(ASSISTANT_AUTHOR);badge.classList.add('main-author-badge');this.picker.parentElement.append(badge);
     this.send.onclick = () => {
       if (!this.session.canSend) return;
       if (this.session.state.publish_status==='delivery_uncertain' && !window.confirm('Previous delivery is uncertain. Send this draft as a new attempt?')) return;
@@ -446,6 +448,9 @@ class VestaHomeWorkspace extends VestaHomeView {
     super.update();
     this.renderPreview();
     if(!this.send)return;
+    const target=this.capabilities?.boards.find(board=>board.entry_id===this.entryId)?.name||'Playground';
+    this.send.title=UI_LABELS.PublishActionTooltip.replace('{0}',target);
+    const schedule=this.shadowRoot.querySelector('[data-schedule]');if(schedule)schedule.title=UI_LABELS.ScheduleActionTooltip.replace('{0}',target);
     this.setDisabled(this.send,!this.session.canSend);
     this.setDisabled(this.picker,this.loading||this.session.busy);
   }

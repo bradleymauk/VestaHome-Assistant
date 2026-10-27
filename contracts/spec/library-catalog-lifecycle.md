@@ -10,7 +10,12 @@ The authoritative catalog manifest remains unchanged by every operation here.
 
 All original names are reserved across categories for their device family, even
 when hidden or removed from Deleted. Ordinary create/rename cannot claim one.
-Save matching an original always requires explicit review and confirmation;
+The generated `Color field` original (`FullColorSolid`) is a protected exception:
+create, rename and replacement cannot claim its name, even when hidden or purged.
+Its normal delete/recover visibility controls remain available; its payload and
+identity are never overwritten. This also applies to legacy replacement links.
+
+Save matching any other original requires explicit review and confirmation;
 hidden/purged is not permission to create an unrelated same-named user item.
 Cancel changes no Library content, identity, link or visibility.
 
@@ -49,12 +54,37 @@ if no newer active target conflicts and the original is still hidden. No second
 visible item under a reserved name may be introduced. Once detached, a recovered
 backup is an ordinary user item and uses the collision-safe restored suffix.
 
-Restore original is an explicit revert: reveal the original, detach its link and
-archive the active replacement in one change. An already-deleted replacement
-remains recoverable without another archive copy. Subsequent user recovery keeps
+Restore original reveals the original under its bundled name and detaches its
+link in one atomic change. Keep an active replacement in Saved under the same ID,
+payload, category, capture time and position. Rename it `name - revised`; if that
+name is occupied, use `name - revised 2`, then 3, selecting the first available
+suffix across active user names and reserved catalog names for the same family.
+Compare using library.md's frozen name rules. Shorten the base at Unicode scalar
+boundaries to fit the 80 UTF-16-unit budget. Deleted names do not consume suffixes.
+An already-deleted replacement remains unchanged in Deleted, without renaming or
+another archive copy. Subsequent user recovery keeps
 its ID/content but allocates ` (restored N)` against both active user names and
 every reserved original name. Never overwrite a newer item. Gaps and UTF-16 scalar
 boundaries follow library.md's existing recovery rule.
+
+Both products pin the confirmation heading `Restore bundled original?`, primary
+filled action `restore original`, and shared AppText.RestoreOriginalHelp body.
+List board names without an appended tab/type label. The body explains keeping
+active replacements under unique revised names; omit the publishing disclaimer.
+Names appear as indented bullets in both products. For multi-board confirmations,
+pin `Restore deleted boards?`, the existing `restore all selected` action and
+AppText.RestoreSelectedBoardsHelp: restore the selected boards together, keep
+active replacements under unique revised names without changing their content/
+category/position, restore selected saved boards after originals under unused
+names, never overwrite newer boards, and leave other deleted replacements alone.
+Multi-board bullets distinguish `bundled original` and `saved board`; the
+single-original bullet remains the name alone. Neither confirmation includes
+"nothing is published". Show this review only when at least one selected original
+has an active Saved replacement that will be renamed. No replacement, or one
+already in Deleted, restores directly from the explicit restore action without
+this modal. Revalidate the captured state/generation before mutation; stale or
+unresolved reads must not be treated as absence of a conflict. HA omits routine
+restore-success status messages, retaining failures and uncertain-outcome recovery.
 
 Purging a deleted replacement removes its payload, invalidates stale user undo
 and removes its association, while leaving the original hidden. Purging a hidden

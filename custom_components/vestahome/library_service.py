@@ -104,10 +104,11 @@ def _backup_content(
     return backup(directory, destination, timeout=timeout, require_adoption=adoption is not None)
 
 
-def _history_request(history, payload):
+def _history_request(history, payload, attribution=None):
+    from .author_presentation import present
     from .history_wire import dispatch
 
-    return dispatch(history, payload)
+    return present(dispatch(history, payload), attribution)
 
 
 def _freeze(value):
@@ -187,6 +188,7 @@ class LibraryService:
         self._shutdown_tasks = None
         self._gateway_fences = set()
         self._adoption_fences = set()
+        self.backup_paused = False
 
     @property
     def history_configured(self):
@@ -348,6 +350,8 @@ class LibraryService:
 
     def _admit(self):
         """One shared gate for typed callers and bounded serialized UI requests."""
+        if self.backup_paused:
+            raise LibraryStorageError("library_busy")
         self._on_loop()
         self._check_shutdown()
         if self._state in ("closing", "closed"):
@@ -356,6 +360,18 @@ class LibraryService:
             raise LibraryStorageError("library_busy")
         if self._state != "ready":
             raise LibraryStorageError("library_not_ready")
+
+    async def async_pause_for_backup(self):
+        """Close new SQL admission, retire permits, and drain the actual retained worker."""
+        self._on_loop()
+        self._check_shutdown()
+        if self.backup_paused or self._state != "ready":
+            raise LibraryStorageError("library_not_ready")
+        self.backup_paused = True
+        self._retire_gateway_fences()
+        self.retire_adoption_commits()
+        if self._worker is not None:
+            await self._wait(self._worker)
 
     async def async_request(self, payload, *, actor=None):
         """Parse/hash/dispatch/serialize a bounded UI request on the same worker."""
@@ -368,7 +384,11 @@ class LibraryService:
 
         call = partial(_dispatch, self._repository, payload)
         return await self._wait(
-            self._launch(partial(request, call, self.attribution_store, actor, payload))
+            self._launch(
+                partial(
+                    request, call, self.attribution_store, actor, payload, library=self._repository
+                )
+            )
         )
 
     async def async_prepare(self, command, *args, **kwargs):
@@ -484,7 +504,9 @@ class LibraryService:
         if type(payload) is not str or not 1 <= len(payload) <= 8192:
             raise HistoryError("invalid_history_request")
         return await self._wait(
-            self._launch(partial(_history_request, self._history_owner(), payload))
+            self._launch(
+                partial(_history_request, self._history_owner(), payload, self.attribution_store)
+            )
         )
 
     async def async_history_get(self, identity, revision):
@@ -517,7 +539,7 @@ class LibraryService:
             )
         )
 
-    async def async_schedule_request(self, payload, timezone, *, actor=None):
+    async def async_schedule_request(self, payload, timezone, *, actor=None, computer=None):
         """Strict scheduling codecs and SQL stay on the existing retained worker."""
         from .schedule_wire import dispatch
 
@@ -533,6 +555,7 @@ class LibraryService:
                 actor,
                 payload,
                 schedule=True,
+                computer=computer,
             )
         )
 

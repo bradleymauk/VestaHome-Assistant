@@ -44,7 +44,16 @@ a suspended provider; explicit activation/Resume, confirmation/recovery UI and
 installed acceptance remain required.
 The offline harness is not installed HA validation.
 
-### Optional trusted gateway configuration
+### Managed Sharing and optional external checkpoint
+
+Normal setup derives the trusted HTTPS HA origin and manages fresh gateway and
+checkpoint storage under HA configuration. Shared Library is inherent; Settings /
+Sharing manages computers, independently default-on publishing/scheduling and
+default-off auto-approval. Restored HA backup snapshots require fresh approval;
+uncertain operations never replay. HA uses the fixed author VestaHome Assistant.
+See [Settings](docs/SETTINGS.md) for current UX and backup safeguards.
+
+The explicit external-checkpoint mode below remains available.
 
 For already prepared identity/ledger stores and an independently prepared guarded
 checkpoint, the local configuration can explicitly enable provider composition:
@@ -61,8 +70,9 @@ This YAML does not perform first use. Identity/ledger files must already exist u
 `<HA configuration>/vestahome/gateway/identity` and `ledger`; the checkpoint must
 be outside HA's configuration tree and independently maintained. Missing, foreign,
 future or inconsistent stores are unavailable and never created or repaired.
-Omit `gateway`, or use only `gateway: {enabled: false}`, to leave it disabled.
-No token or client-supplied path participates in this configuration. Setup does
+Use only `gateway: {enabled: false}` to disable the connection provider. Omitting
+`gateway` selects the managed setup above. Shared Library itself stays inherent.
+No token or client-supplied path participates in this configuration. This external mode does
 not activate authority, Resume clients or enable adoption. Existing browser
 checkpoint inspection/confirmation, client Resume and adoption enablement remain
 explicit. Reload/stop retire the provider and drain actual work before path reuse.

@@ -81,7 +81,9 @@
       "invalid_auth": "The board rejected the key or enablement token. Check the credential and Local API settings.",
       "cannot_connect": "Unable to reach the board. Check its address, port and network connection.",
       "address_unreachable": "Unable to reach the board. Check its address, port and network connection.",
-      "invalid_configuration_file": "The configuration file is invalid, unsupported, or uses an existing name or endpoint.",
+      "invalid_configuration_file": "The configuration file is invalid or unsupported.",
+      "duplicate_configuration_name": "A Vestaboard with this name is already configured. Choose a different name.",
+      "duplicate_configuration_endpoint": "A Vestaboard with this Local API address is already configured.",
       "duplicate_configuration": "A Vestaboard with this name or endpoint is already configured.",
       "invalid_response": "The board returned an unsupported or invalid response.",
       "board_type_mismatch": "This address returned a 3 × 15 Note board. A 6 × 22 Flagship is required."

@@ -139,7 +139,7 @@ test('Shared fields, alignment and clipboard validation retain WPF wording',()=>
   assert.equal(UI_LABELS.Category,'Category');assert.equal(UI_LABELS.Recurrence,'Recurrence');
   assert.equal(UI_LABELS.BoardAppearanceLabel,'Board appearance');
   assert.equal(UI_LABELS.SaveMessageNamePlaceholder,'Name');assert.equal(UI_LABELS.AddLibraryCategory,'add category');
-  assert.equal(UI_LABELS.DeletedHeading,'Deleted');assert.equal(UI_LABELS.Overwrite,'Overwrite');
+  assert.equal(UI_LABELS.DeletedHeading,'Deleted');assert.equal(UI_LABELS.Overwrite,'overwrite');
   for(const direction of ['Left','Center','Right','Top','Middle','Bottom'])assert.equal(UI_LABELS['Align'+direction],'Align '+direction.toLowerCase());
   assert.equal(EDIT_TEXT.pasteOverflow,UI_LABELS.SelectionPasteOverflow);assert.equal(EDIT_TEXT.invalidClipboard,UI_LABELS.InvalidClipboardBitValue);
 });

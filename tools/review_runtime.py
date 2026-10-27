@@ -4,6 +4,7 @@ import asyncio
 import json
 import selectors
 import time
+from types import SimpleNamespace
 
 from custom_components.vestahome.board_management import BoardManagement
 from custom_components.vestahome.board_save_journal import BoardSaveJournal
@@ -14,7 +15,8 @@ from custom_components.vestahome.domain.board_settings import parse_request
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.publication import PublishStatus
 from custom_components.vestahome.history_capture import PublishHistory
-from custom_components.vestahome.library_service import LibraryService
+from custom_components.vestahome.library_host import DATA_KEY, LibraryHost
+from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.schedule_runtime import ScheduleRuntime
 from custom_components.vestahome.schedule_wire import parse
 from custom_components.vestahome.transition_options import validate_transition
@@ -43,7 +45,9 @@ class _Loop(asyncio.SelectorEventLoop):
         pass
 
     def _write_to_self(self):
-        raise RuntimeError("Review driver is synchronously owned by one request.")
+        # execute() polls its retained worker every millisecond; callbacks queued
+        # by the product precommit fence are observed without creating a socket.
+        pass
 
 
 class ReviewRuntime:
@@ -58,9 +62,14 @@ class ReviewRuntime:
         from custom_components.vestahome.user_profiles import UserProfiles
 
         self.profiles = UserProfiles(settings_directory.parent / "user-profiles.json")
-        self.service = LibraryService(
-            repository, self.execute, history=history, templates=templates, schedules=schedules
+        self.library = LibraryHost(
+            InstallationRepository(repository.database._path),
+            self.execute,
+            history=history,
+            templates=templates,
+            schedules=schedules,
         )
+        self.service = self.library.service
         from custom_components.vestahome.attribution_store import AttributionStore
 
         self.service.attribution_store = AttributionStore(
@@ -77,6 +86,7 @@ class ReviewRuntime:
             self.service, lambda key: self if key == "demo-living" else None, lambda: "UTC"
         )
         self.loop.run_until_complete(self.service.async_start())
+        self.loop.run_until_complete(self._start_computers(settings_directory.parent))
         self.board_settings = BoardSettingsHost(
             BoardSettingsStore(settings_directory), self.execute
         )
@@ -94,6 +104,44 @@ class ReviewRuntime:
             ),
             self.native_boards,
         )
+
+    async def _start_computers(self, directory):
+        from custom_components.vestahome.computer_host import KEY, Computers
+        from custom_components.vestahome.gateway_managed import configuration
+        from custom_components.vestahome.gateway_runtime import RUNTIME_KEY, GatewayRuntime
+
+        await self.execute(lambda: (directory / "vestahome").mkdir())
+
+        self.hass = SimpleNamespace(
+            data={DATA_KEY: self.library},
+            is_stopping=False,
+            config=SimpleNamespace(
+                path=lambda *parts: str(directory.joinpath(*parts)),
+                external_url="https://synthetic.invalid",
+            ),
+            async_add_executor_job=self.execute,
+        )
+        self.computers = self.hass.data[KEY] = Computers(self.hass, self.library)
+        await self.computers.load()
+        self.gateway = self.hass.data[RUNTIME_KEY] = GatewayRuntime(self.hass)
+        if not await self.gateway.configure(configuration(self.hass)):
+            raise RuntimeError("Synthetic managed setup did not complete.")
+
+        def seed(value):
+            for client in ("Synthetic-desktop", "Synthetic-laptop"):
+                value["computers"][client] = dict(
+                    user="synthetic-user",
+                    token=client,
+                    approved=True,
+                    publishing=True,
+                    scheduling=True,
+                )
+
+        await self.computers.change(0, seed)
+        self.computers.tokens = frozenset(("Synthetic-desktop", "Synthetic-laptop"))
+        from tools.review_computers import ReviewBrowser
+
+        self.browser = ReviewBrowser(self.hass)
 
     async def execute(self, call):
         future = self.worker.submit(call)
@@ -138,6 +186,29 @@ class ReviewRuntime:
         # The clock/wake seam is synthetic; all scheduling decisions are product code.
         await self.scheduler.tick()
         kind = command.get("type")
+        if kind == "vestahome/computers":
+            from custom_components.vestahome.computer_commands import dispatch
+
+            reviewer = await self.browser.bind(
+                self.hass,
+                self.browser.connection,
+                self.computers,
+                lambda owner: owner is self.computers,
+            )
+            try:
+                return await dispatch(self.computers, reviewer, {"id": 1, **command})
+            finally:
+                reviewer.close()
+        if kind == "vestahome/gateway/manage":
+            # The preview supplies no client pairing requests. The normal host
+            # handles its valid status/inspection path with a synthetic browser.
+            from custom_components.vestahome.gateway_management_host import async_manage
+
+            return await self.browser.request(async_manage, command)
+        if kind == "vestahome/gateway/provision":
+            from custom_components.vestahome.gateway_provisioning_control import async_provision
+
+            return await self.browser.request(async_provision, command)
         if kind == "vestahome/profile":
             return await self.service._call(
                 self.profiles.request, "synthetic-user", command.get("action"), command.get("name")
@@ -202,6 +273,7 @@ class ReviewRuntime:
         return await self.current()
 
     def close(self):
+        self.loop.run_until_complete(self.gateway.async_stop())
         self.loop.run_until_complete(self.board_settings.async_stop())
         self.loop.run_until_complete(self.scheduler.close())
         self.loop.run_until_complete(self.capture.async_close())

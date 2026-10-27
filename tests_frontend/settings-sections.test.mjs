@@ -186,7 +186,7 @@ test('Every new Settings label is generated, tabs follow WPF applicable order, a
   assert.deepEqual([...source.matchAll(/data-page="([a-z]+)" aria-controls/g)].map(match=>match[1]),['boards','categories','scheduling','general','diagnostics','vestahome','about']);
   assert.equal((source.match(/class="settings-navigation-divider" role="presentation"/g)||[]).length,2);
   assert.match(source,/data-gateway-management/);
-  const gateway=readFileSync(new URL('../custom_components/vestahome/frontend/gateway-management-panel.js',import.meta.url),'utf8');assert.match(gateway,/Client pairing and synchronization are not available yet/);
+  const gateway=readFileSync(new URL('../custom_components/vestahome/frontend/gateway-management-panel.js',import.meta.url),'utf8');assert.match(gateway,/Computer connections are unavailable/);
   for(const page of ['categories','diagnostics','about'])assert.ok(source.includes(`id="settings-${page}" role="tabpanel" aria-labelledby="settings-tab-${page}"`));
   const info=readFileSync(new URL('../custom_components/vestahome/frontend/settings-information.js',import.meta.url),'utf8');assert.match(info,/noopener noreferrer/);assert.doesNotMatch(info,/privacy\.html|clear.*log|download|fetch\(/i);
 });

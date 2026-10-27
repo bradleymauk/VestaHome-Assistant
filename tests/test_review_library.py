@@ -22,14 +22,14 @@ class ReviewLibraryTests(unittest.TestCase):
 
     def test_profile_preview_uses_product_store_in_disposable_directory(self):
         self.assertEqual(
-            self.review.request({"type": "vestahome/profile", "action": "read"}), {"name": ""}
+            self.review.request({"type": "vestahome/profile", "action": "read"}),
+            {"name": "VestaHome Assistant"},
         )
+        with self.assertRaises(LibraryError):
+            self.review.request({"type": "vestahome/profile", "action": "save", "name": "Alex"})
         self.assertEqual(
-            self.review.request({"type": "vestahome/profile", "action": "save", "name": "Alex"}),
-            {"name": "Alex"},
-        )
-        self.assertEqual(
-            self.review.request({"type": "vestahome/profile", "action": "read"}), {"name": "Alex"}
+            self.review.request({"type": "vestahome/profile", "action": "read"}),
+            {"name": "VestaHome Assistant"},
         )
         self.assertEqual(
             len(
@@ -275,6 +275,14 @@ class ReviewLibraryTests(unittest.TestCase):
             message=json.loads(LogicalMessage.blank().to_json()),
         )
         return self.call("get", identity=result["references"][0]["id"])
+
+    def test_created_author_is_projected_from_real_attribution_on_get_and_metadata_pages(self):
+        self.assertIsNone(self.call("find_name", name="Synthetic author"))
+        created = self.create("Synthetic author")
+        self.assertEqual(created["author"], "VestaHome Assistant")
+        page = self.call("page_items", users_only=True, include_details=True)
+        self.assertEqual(page["entries"][0]["author"], "VestaHome Assistant")
+        self.assertNotIn("message", page["entries"][0])
 
     def test_shipped_catalog_and_user_projection_use_the_product_repository(self):
         self.assertEqual(

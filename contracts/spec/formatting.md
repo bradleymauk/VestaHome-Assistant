@@ -1,9 +1,11 @@
 # Formatting Contract
 
-The .NET implementation consumes `test-vectors/playground-v1.json` directly and
-round-trips its complete messages through portable JSON. Shared negative JSON
-vectors are also consumed by .NET. Home Assistant consumption and broader parity
-evidence remain required under `SPEC-006`; existing vectors are not missing.
+Both implementations must consume `test-vectors/playground-v1.json`, compare
+complete logical messages and round-trip them through portable JSON. Shared
+negative JSON vectors must also be consumed independently. The .NET harness reads
+the authoritative files directly; HA authenticates committed snapshots rather
+than loading .NET code. TODO.md owns SPEC-006 delivery status and remaining
+installed/hardware acceptance; this contract does not maintain a second backlog.
 The same source file includes typed text failures and ordered source-replacement
 warnings. The direct .NET consumer checks stable error codes, nullable UTF-16
 source positions and complete success messages; community exception types alone

@@ -8,15 +8,18 @@ namespace VestaHome.Wpf.Resources.Text;
     Justification = "XAML references centralized application text through x:Static.")]
 public static partial class AppText
 {
-    public const string DeleteTitleCase = "Delete";
+    // HA imports a literal-only subset by file and symbol; keep those exports literal.
+    // The legacy DeleteTitleCase export intentionally carries the approved lowercase copy.
+    public const string DeleteTitleCase = "delete";
     public const string Color = "Color";
     public const string Location = "Location";
     public const string BoardType = "Board type";
     public const string CategoryName = "Category name";
-    public const string Delete = "delete";
+    public const string Delete = DeleteTitleCase;
     public const string Clear = "clear";
     public const string Recurrence = "Recurrence";
     public const string Boards = "Boards";
+    public const string SettingsVestaboards = "Vestaboards";
     public const string About = "About";
     public const string Diagnostics = "Diagnostics";
     public const string History = "History";
@@ -68,6 +71,7 @@ public static partial class AppText
     public const string InvalidClipboardBitValue = "The clipboard does not contain a recognized logical bit value.";
     public const string PortableJsonHeading = "Portable logical JSON";
     public const string PopOutVisualization = "Pop out visualization";
+    public const string VisualizationAlwaysOnTop = "Always on top";
     public const string VisualizationWindowTitle = ApplicationName + " visualization";
     public const string VisualizationSourceTooltip = "The source currently driving this visualization.";
 
@@ -94,8 +98,8 @@ public static partial class AppText
     public const string ReadyTooltip = "The application shell is running.";
     public const string Offline = "Offline";
     public const string Connected = "Connected";
-    public const string ConnectivityCurrentTooltip = "Connected. Displayed board state is current.";
-    public const string ConnectivityOfflineTooltip = "Offline. No current board state is available.";
+    public const string ConnectivityCurrentTooltip = "Connected";
+    public const string ConnectivityOfflineTooltip = "Offline";
     public const string ConnectivityStaleTooltip = "Offline. Displaying the last known board state.";
     public const string ConnectivityPlaygroundTooltip = "Local playground. No physical board connection.";
     public const string ConnectivityErrorPrefix = "Connection needs attention. ";
@@ -172,12 +176,12 @@ public static partial class AppText
     public const string ApiKeyHelp =
         "Stored encrypted for your Windows account inside the application settings file. You may also enter an existing key manually.";
     public const string ToastNotificationsLabel = "Enable toast notifications";
-    public const string RunAtStartupLabel = "Start " + ApplicationName + " when I sign in to Windows";
-    public const string ToastDurationLabel = "Toast duration in seconds (1–30)";
+    public const string RunAtStartupLabel = "Start " + ApplicationName + " with Windows";
+    public const string ToastDurationLabel = "Toast duration (1–30s)";
     public const string UseFlapAnimationLabel = "Use physical flap animation for previews";
     public const string FlapAnimationSpeedLabel = "Flap animation speed (1–5)";
     public const string SaveSettings = "save settings";
-    public const string TestToast = "Test toast";
+    public const string TestToast = "test toast";
     public const string TestToastTitle = ApplicationName + " notification";
     public const string TestToastMessage = "Toast notifications are configured and working.";
 }

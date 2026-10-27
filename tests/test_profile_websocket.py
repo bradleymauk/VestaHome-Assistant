@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from custom_components.vestahome.action_attribution import record_action
 from custom_components.vestahome.user_profiles import UserProfiles
 from tests.test_animation_player import SocketFreeTestLoop
+from tests.test_user_profiles import seed_profile
 
 
 class Lease:
@@ -69,10 +70,12 @@ class ProfileWebsocketTests(unittest.TestCase):
         )
 
     def test_own_name_uses_host_identity_and_rejects_forged_actor(self):
-        self.request(action="save", name="Alex")
-        self.assertEqual(self.results[-1], (1, {"name": "Alex"}))
+        self.request(action="read")
+        self.assertEqual(self.results[-1], (1, {"name": "VestaHome Assistant"}))
         self.request(action="save", name="Forged", actor="other")
-        self.assertEqual(self.profiles.request("trusted-user", "read"), {"name": "Alex"})
+        self.assertEqual(
+            self.profiles.request("trusted-user", "read"), {"name": "VestaHome Assistant"}
+        )
         self.assertEqual(len(self.errors), 1)
 
     def test_disconnected_or_replaced_user_receives_no_late_profile(self):
@@ -89,27 +92,29 @@ class ProfileWebsocketTests(unittest.TestCase):
                     return value
 
                 self.owner.service._call = changed
-                self.request(action="save", name="Alex")
+                self.request(action="read")
                 self.assertEqual(self.results, [])
-        self.assertEqual(self.profiles.request("trusted-user", "read"), {"name": "Alex"})
+        self.assertEqual(
+            self.profiles.request("trusted-user", "read"), {"name": "VestaHome Assistant"}
+        )
 
     def test_worker_failure_has_fixed_error_and_no_success(self):
         async def failed(*_args):
             raise OSError("private synthetic path")
 
         self.owner.service._call = failed
-        self.request(action="save", name="Alex")
+        self.request(action="read")
         self.assertEqual(self.results, [])
         self.assertEqual(
             self.errors, [(1, "profile_unavailable", "Your name could not be loaded or saved.")]
         )
 
     def test_legacy_schedule_actor_resolves_renamed_profile(self):
-        self.profiles.request("trusted-user", "save", "Alex")
+        seed_profile(self.profiles, "trusted-user", "Alex")
         self.profiles.record("trusted-user", "schedule_create", "schedule:1")
-        self.profiles.request("trusted-user", "save", "Sam")
+        seed_profile(self.profiles, "trusted-user", "Sam")
         self.assertEqual(self.profiles.schedule_actor("schedule"), "trusted-user")
-        self.assertEqual(self.profiles.resolve_actor("trusted-user"), "Sam")
+        self.assertEqual(self.profiles.resolve_actor("trusted-user"), "VestaHome Assistant")
 
     def test_native_annotation_failure_keeps_confirmed_configuration_outcome(self):
         async def failed(*_args):

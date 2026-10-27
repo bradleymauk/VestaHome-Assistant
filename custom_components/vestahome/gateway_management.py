@@ -43,6 +43,7 @@ class GatewayManagement:
         self.browsers = set()
         self.clients = set()
         self.checkpoint = CheckpointManagement(self)
+        self.computers = None
 
     def _pairing(self):
         if self.checkpoint.occupied:
@@ -67,12 +68,18 @@ class GatewayManagement:
 
     def stage(self, client, payload):
         self.check()
+        if self.computers is not None and (
+            self.computers.snapshot is None or self.computers.snapshot["restore_pending"]
+        ):
+            raise ApprovalError()
         self._pairing()
         client.check()
         if client.sessions is not self.sessions or self.pending is not None:
             raise ApprovalError()
         submission = read_document(payload)
         if submission is None or submission.kind != "mutation-request":
+            raise ApprovalError()
+        if submission.request.operation == "pair" and "content" not in submission.request.scopes:
             raise ApprovalError()
         lease = self.host.coordinator.capture_read(self.owner)
         if (submission.coordinator, submission.history) != (
@@ -175,6 +182,14 @@ class GatewayManagement:
                 reviewer=reviewer,
             )
             self.check(reviewer)
+            if self.computers is not None and pending.submission.request.operation == "pair":
+                await self.computers.approved(
+                    pending.submission.request.client, pending.client.principal
+                )
+                self.check(reviewer)
+            elif self.computers is not None and pending.submission.request.operation == "unpair":
+                await self.computers.unpaired(pending.client.principal.token_id)
+                self.check(reviewer)
             self._discard()
             return {"state": "committed", "pending": None}
         except BaseException:

@@ -70,7 +70,13 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
                     send_result=lambda *args, replies=replies: replies.append(args),
                     send_error=lambda *args, replies=replies: replies.append(args),
                 )
-                hass = SimpleNamespace(data={"owner": owner})
+                token = SimpleNamespace(token_type="normal", user=user)
+                hass = SimpleNamespace(
+                    data={"owner": owner},
+                    auth=SimpleNamespace(
+                        async_get_refresh_token=lambda _identity, token=token: token
+                    ),
+                )
                 task = asyncio.create_task(
                     adapter(
                         hass,

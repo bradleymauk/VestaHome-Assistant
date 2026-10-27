@@ -1,4 +1,5 @@
 // Read-only previews share one lifetime owner. Readers supply generation fences.
+import {authorBadge} from './author-badge.js';
 export function rowHoverPosition(anchor,bounds,viewport){
   const below=anchor.bottom+8,above=anchor.top-bounds.height-8;
   const top=below+bounds.height<=viewport.height-8?below:above>=8?above:null;
@@ -25,7 +26,7 @@ export class BoardHover {
       if(group?.querySelector('.library-inline-board-preview'))return;
       const result=await read();
       if(epoch!==this.epoch||!this.dialog.open||!row.isConnected||!valid())return;
-      this.caption.textContent=result.name;this.host.setAttribute('aria-label',result.name);this.paint(this.board,result.message);this.host.hidden=false;
+      this.caption.replaceChildren(authorBadge(result.author,{date:result.captured_utc,installed:result.is_original===true}));const date=document.createElement('span');date.textContent=result.is_original===true?'installed':result.captured_utc?new Intl.DateTimeFormat(undefined,{month:'long',day:'numeric',year:'numeric'}).format(new Date(result.captured_utc)):'';this.caption.append(date);this.caption.hidden=!date.textContent&&!result.author;this.host.setAttribute('aria-label',result.name);this.paint(this.board,result.message);this.host.hidden=false;
       const box=row.getBoundingClientRect(),view=row.ownerDocument.defaultView,bounds=this.host.getBoundingClientRect();
       if(group){const anchor=group.getBoundingClientRect(),position=rowHoverPosition({left:box.left,top:anchor.top,bottom:anchor.bottom},bounds,{width:view.innerWidth,height:view.innerHeight});if(!position){this.host.hidden=true;return;}this.host.style.top=position.top+'px';this.host.style.left=position.left+'px';}
       else{this.host.style.left=Math.max(8,Math.min(box.right+8,view.innerWidth-bounds.width-8))+'px';this.host.style.top=Math.max(8,Math.min(box.top,view.innerHeight-bounds.height-8))+'px';}

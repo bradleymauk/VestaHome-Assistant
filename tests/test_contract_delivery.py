@@ -42,12 +42,12 @@ class ContractDeliveryTests(unittest.TestCase):
         generated = import_contracts.generated_ui_labels(contents)
         self.assertEqual(generated, import_contracts.UI_LABELS.read_bytes())
         self.assertIn(b'"Playground": "Playground"', generated)
-        self.assertIn(b'"NoHistoryMessages": "No board publishes yet."', generated)
+        self.assertIn(b'"NoHistoryMessages": "no board publishes yet"', generated)
         self.assertIn(b'"PublishNow": "Publish"', generated)
         self.assertIn(b'"PublishNowOption": "now"', generated)
         self.assertIn(b'"PublishScheduledOption": "schedule"', generated)
-        self.assertIn(b'"DeleteTitleCase": "Delete"', generated)
-        self.assertIn(b'"LibraryCategoryEdit": "Edit"', generated)
+        self.assertIn(b'"DeleteTitleCase": "delete"', generated)
+        self.assertIn(b'"LibraryCategoryEdit": "edit"', generated)
         self.assertIn(b'"LibraryPreviewLabel": "preview"', generated)
         path = "src/VestaHome.Wpf/Resources/Text/AppText.Playground.cs"
         original = contents[path]
@@ -129,7 +129,7 @@ class ContractDeliveryTests(unittest.TestCase):
 
     def test_settings_source_is_authenticated_but_only_reviewed_literal_names_are_generated(self):
         lock = import_contracts.load_lock()
-        self.assertEqual(lock["revision"], "16718752a263b2350880132ae1b265f7d342502f")
+        self.assertEqual(lock["revision"], "4e8cc9e5d82a6aeedbb7d97eba4d0202b4365d6d")
         contents = {
             path: (import_contracts.ROOT / "contracts" / path).read_bytes()
             for path in import_contracts.PATHS
@@ -146,7 +146,7 @@ class ContractDeliveryTests(unittest.TestCase):
         )
         self.assertEqual(labels["SettingsApplication"], "Application")
         self.assertEqual(
-            labels["SettingsDescription"], "Manage your boards and application preferences."
+            labels["SettingsDescription"], "Manage your Vestaboards and application preferences."
         )
         for name in ("SettingsSaveAutomatically", "ApplicationSettingsDescription", "AiApiKeyHelp"):
             self.assertNotIn(name, labels)
