@@ -24,8 +24,9 @@ explicit bounded receipt participant, a live content Resume and the same retaine
 transaction fence. Normal setup leaves that participant unconfigured. Its
 original-outcome lookup never executes adoption, and receipts never age out.
 See [candidate adoption storage](docs/ARCHITECTURE.md#candidate-adoption-storage).
-Coherent participant backup/restore and negotiated contract rollout remain
-activation requirements; the offline harness is not installed HA validation.
+Version-three coherent backup/restore now preserves its originals with content;
+negotiated contract rollout, application composition and installed acceptance
+remain activation requirements. The offline harness is not installed HA validation.
 
 Existing catalog schema-five stores have an explicit offline
 [upgrade with verified backup and guarded rollback](docs/CATALOG_UPGRADE.md).

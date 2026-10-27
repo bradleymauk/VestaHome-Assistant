@@ -18,7 +18,7 @@ from custom_components.vestahome.gateway_library_adoption_wire import (
     read_request,
     read_response,
 )
-from custom_components.vestahome.library_adoption_receipts import AdoptionReceiptStore
+from custom_components.vestahome.library_adoption_receipts import FILENAME, AdoptionReceiptStore
 from custom_components.vestahome.library_database import LibraryStorageError
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_gateway_library_mutations import MutationTests
@@ -32,7 +32,7 @@ class AdoptionTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         await MutationTests.asyncSetUp(self)
-        self.store = AdoptionReceiptStore(self.path.with_name("adoption.sqlite3"))
+        self.store = AdoptionReceiptStore(self.path.with_name(FILENAME))
         self.catalog_repository = await self.execute(lambda: self.repository.repository)
         await self.execute(lambda: self.store.initialize(self.request.stamp.collection))
         catalog = await self.execute(

@@ -14,9 +14,10 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from custom_components.vestahome import content_backup
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.message import LogicalMessage
-from custom_components.vestahome.library_adoption_receipts import AdoptionReceiptStore
+from custom_components.vestahome.library_adoption_receipts import FILENAME, AdoptionReceiptStore
 from custom_components.vestahome.library_host import DATA_KEY as LIBRARY_KEY
 from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
@@ -34,14 +35,15 @@ class Peer:
     async def start(self):
         fixture = self.fixture
         await fixture.asyncSetUp()
+        receipts = AdoptionReceiptStore(fixture.root / "library" / FILENAME)
         self.library = LibraryHost(
             InstallationRepository(fixture.root / "library" / "library.sqlite3"),
             fixture.execute,
+            adoption_receipts=receipts,
         )
         fixture.hass.data[LIBRARY_KEY] = self.library
         await self.library.async_start()
         service = self.library.service
-        receipts = AdoptionReceiptStore(fixture.root / "library" / "adoption.sqlite3")
 
         def initialize_adoption():
             repository = service._repository.repository
@@ -53,7 +55,6 @@ class Peer:
             receipts.initialize(collection)
 
         await fixture.execute(initialize_adoption)
-        self.library.adoption_receipts = receipts
         token = await service.async_prepare(
             "create", "Interop original", SAVED_CATEGORY_ID, LogicalMessage.blank()
         )
@@ -126,6 +127,8 @@ class Peer:
                 token, "rename", self.identity, item.revision, "Concurrent interop edit"
             )
             return {"changed": True}
+        if operation == "adoption-backup-restore":
+            return await self.restore_adoption()
         if operation == "revoke":
             fixture.auth.revoke_token(fixture.token.id)
             return {"revoked": True}
@@ -139,6 +142,35 @@ class Peer:
                 "counts": dict(self.counts),
             }
         raise ValueError("fixture_unknown_operation")
+
+    async def restore_adoption(self):
+        """Explicit stopped-content-host fixture; never restores installed HA."""
+        fixture = self.fixture
+        for callback in tuple(fixture.connection.subscriptions.values()):
+            callback()
+        await asyncio.sleep(0)
+        fixture.connection.subscriptions.clear()
+        await self.library.service.async_close()
+        directory = self.library.service._repository.database._path.parent
+        archive, restored = fixture.root / "content-archive", fixture.root / "restored-library"
+
+        def restore():
+            expected = content_backup.backup(directory, archive, require_adoption=True)
+            identity = content_backup.restore_backup(archive, restored)
+            content_backup.activate_restore(restored, identity, confirm=True)
+            if expected.adoption is None:
+                raise ValueError("fixture_missing_adoption")
+            return json.loads((archive / content_backup.COMPLETE).read_bytes())["version"]
+
+        version = await fixture.execute(restore)
+        self.library = LibraryHost(
+            InstallationRepository(restored / "library.sqlite3"),
+            fixture.execute,
+            adoption_receipts=AdoptionReceiptStore(restored / FILENAME),
+        )
+        fixture.hass.data[LIBRARY_KEY] = self.library
+        await self.library.async_start()
+        return {"restored": self.library.error is None, "version": version}
 
     async def close(self):
         # Library drains before the fixture shuts down its owned worker pool.

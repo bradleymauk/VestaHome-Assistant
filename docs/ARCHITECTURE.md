@@ -1847,11 +1847,20 @@ beside newer receipts; coherent whole-folder rollback cannot be detected by
 ordinary files alone. The parent Windows protected-history owner independently
 checks restored committed outcomes against HA before admitting further adoption.
 
-Normal four-store backups are not coherent backups of this opt-in participant.
-Production activation requires explicit inclusion in coherent backup/restore and
-negotiated candidate contract/pin rollout. Synthetic SQL/process-exit and stdio
-tests exercise the backend without installed HA, sockets, real credentials or
-physical boards. The Linux runtime harness remains deferred by the owner.
+Version-three coherent content bundles include this canonical receipt participant
+and registration, with all database read locks held before copying. Read-only
+cross-admission checks collection/generation, bounded originals/results and
+created-record references. Configured/used owners and an explicit offline
+`--require-adoption` expectation reject loss of both files rather than downgrade
+to a legacy bundle. Valid legacy versions one/two without adoption remain
+readable. Restore uses the existing new-directory pending/activation boundary and
+never executes originals; Windows independently verifies the restored outcome.
+Attribution retention includes adoption in its archive fingerprint and locks.
+See [CONTENT_BACKUP.md](CONTENT_BACKUP.md). Production activation still requires
+negotiated candidate contract/pin rollout, application composition and installed
+acceptance. Synthetic SQL/process-exit and stdio tests do not establish installed
+HA, sockets, real-credential or physical-board acceptance. The Linux runtime
+harness remains deferred by the owner.
 
 ## HA-002 bounded send backend
 

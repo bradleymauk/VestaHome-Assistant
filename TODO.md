@@ -1,5 +1,35 @@
 # VestaHome Assistant work status
 
+## BACK-054/055 coherent adoption backup/restore
+
+Completed version-three content bundles for the canonical adoption receipt
+database/registration alongside Library and existing optional content/attribution
+participants. Legacy versions one/two remain readable without receipt creation.
+Configured/used owners and offline `backup --require-adoption` refuse missing
+participants, including loss of both files. Read-only catalog/receipt admission
+checks bounded originals/results, generations, references and high-water metadata;
+all database read locks remain held through copying and sealing. Pending originals
+and original result bytes survive explicit new-directory restore/activation
+without execution. Attribution retention now fences and locks adoption too.
+
+All 134 socket-blocked Python regressions and pinned source/toolchain gates pass,
+including legacy bundles, missing/mixed/corrupt sets, generation mismatch, names/
+attribution, pending-only and committed outcomes, writer races, cancelled retained
+backup and five actual child-exit boundaries. Windows' pinned Release build has
+zero warnings/errors and 31 prerequisite tests pass. All nine actual candidate
+stdio scenarios pass; the final two now stop the synthetic content host, back up,
+restore/activate its complete version-three bundle and independently recover the
+Windows original with one Execute/copy, including a lost response.
+
+No UI, imported contract/pin change, default provider activation, live HA/device/
+key access, deployment, push or deferred Linux attempt. Receipt schema stays at
+one and Library schema at six; no migration or filename repair is automatic.
+Next bounded non-UI slice: BACK-054/055 negotiated adoption capability/version
+contract and cross-platform pin rollout. Application composition and installed
+acceptance remain gated. Coherent whole-set rollback and administrator resealing
+still require independent continuity evidence; unknown original outcomes stay
+unconfirmed. November's Linux deferral is unchanged.
+
 ## CORE-003 / HA-001 / SPEC-006 physical read envelope compatibility (2026-10-26)
 
 The owner's separately authorized read-only physical diagnostic identified a

@@ -31,7 +31,12 @@ class LibraryHost:
         adoption_receipts=None,
     ):
         self.service = LibraryService(
-            repository, executor, history=history, templates=templates, schedules=schedules
+            repository,
+            executor,
+            history=history,
+            templates=templates,
+            schedules=schedules,
+            adoption_receipts=adoption_receipts,
         )
         self.scheduler = None
         # Explicit candidate composition only; normal HA setup supplies no store.

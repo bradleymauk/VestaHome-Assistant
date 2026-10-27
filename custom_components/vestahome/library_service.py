@@ -65,9 +65,18 @@ def _start_repository(repository):
 
 
 def _backup_content(
-    repository, history, templates, schedules, destination, timeout, attribution=None, profiles=None
+    repository,
+    history,
+    templates,
+    schedules,
+    destination,
+    timeout,
+    attribution=None,
+    profiles=None,
+    adoption=None,
 ):
     from .content_backup import BackupError, backup
+    from .library_adoption_receipts import FILENAME, AdoptionReceiptStore
     from .schedule_store import ScheduleStore
     from .template_store import TemplateStore
 
@@ -84,9 +93,15 @@ def _backup_content(
             attribution is not None and attribution.path != directory / "action-attribution.sqlite3"
         )
         or (profiles is not None and profiles.path != directory / "user-profiles.json")
+        or (
+            adoption is not None
+            and (
+                type(adoption) is not AdoptionReceiptStore or adoption.path != directory / FILENAME
+            )
+        )
     ):
         raise BackupError("invalid_content_backup_owners")
-    return backup(directory, destination, timeout=timeout)
+    return backup(directory, destination, timeout=timeout, require_adoption=adoption is not None)
 
 
 def _history_request(history, payload):
@@ -150,11 +165,21 @@ class LibraryService:
     this owner before ending the event loop/executor. No forced connection close.
     """
 
-    def __init__(self, repository, executor, *, history=None, templates=None, schedules=None):
+    def __init__(
+        self,
+        repository,
+        executor,
+        *,
+        history=None,
+        templates=None,
+        schedules=None,
+        adoption_receipts=None,
+    ):
         self._repository, self._executor = repository, executor
         self._history = history
         self._templates = templates
         self._schedules = schedules
+        self._adoption_receipts = adoption_receipts
         self.attribution_store = None
         self._loop = None
         self._worker = None
@@ -347,9 +372,17 @@ class LibraryService:
     async def async_gateway_adoption(self, identity, binding, store, envelope, fence):
         """Opt-in adoption shares the retained SQL worker and shutdown boundary."""
         from .gateway_library_adoption import adopt, validate_inputs
+        from .library_adoption_receipts import AdoptionReceiptStore
 
         self._admit()
         validate_inputs(identity, binding, envelope, fence)
+        if type(store) is not AdoptionReceiptStore or (
+            self._adoption_receipts is not None and self._adoption_receipts.path != store.path
+        ):
+            raise LibraryError("invalid_library_adoption")
+        # Retain explicit candidate composition so backup cannot silently downgrade
+        # to a legacy bundle if both receipt files later disappear.
+        self._adoption_receipts = store
         return await self._wait(
             self._launch(
                 partial(adopt, self._repository, store, identity, binding, envelope, fence)
@@ -508,6 +541,7 @@ class LibraryService:
                 self._schedules,
                 attribution=self.attribution_store,
                 profiles=getattr(self, "legacy_profiles", None),
+                adoption=self._adoption_receipts,
             ),
             destination,
             timeout,

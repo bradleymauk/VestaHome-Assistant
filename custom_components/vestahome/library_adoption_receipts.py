@@ -17,6 +17,7 @@ from .library_database import LOCK_TIMEOUT_SECONDS, LibraryStorageError, _off_lo
 from .library_receipts import OperationToken
 
 APPLICATION_ID = 0x56484144
+FILENAME = "adoption-receipts.sqlite3"
 MAX_OPERATIONS = 256
 MAX_RECEIPT_BYTES = 8192
 SCHEMA = (
@@ -40,7 +41,7 @@ class AdoptionReceiptStore:
     def __init__(self, path):
         self.path = Path(path)
         self.marker = self.path.with_suffix(".registered")
-        if not self.path.is_absolute():
+        if not self.path.is_absolute() or self.path.name != FILENAME:
             _fail()
 
     def _plain(self, path):

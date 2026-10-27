@@ -20,6 +20,9 @@ from .attribution_store import AttributionStore
 from .domain.library import LibraryError
 from .domain.scheduling import ScheduleError
 from .history_installation import HistoryInstallation
+from .library_adoption_receipts import FILENAME as ADOPTION_DATABASE
+from .library_adoption_receipts import AdoptionReceiptStore
+from .library_adoption_snapshot import snapshot as adoption_snapshot
 from .library_database import _off_loop
 from .library_installation import InstallationRepository
 from .native_removals import FILENAME as REMOVALS
@@ -36,12 +39,14 @@ DATABASES = (
     "schedules.sqlite3",
 )
 ATTRIBUTION_DATABASE = "action-attribution.sqlite3"
-ALL_DATABASES = (*DATABASES, ATTRIBUTION_DATABASE)
+ATTRIBUTED_DATABASES = (*DATABASES, ATTRIBUTION_DATABASE)
+ALL_DATABASES = (*ATTRIBUTED_DATABASES, ADOPTION_DATABASE)
 PROFILES = "user-profiles.json"
 MARKERS = {
     "history.sqlite3": "history.sqlite3.registered",
     "schedules.sqlite3": "schedules.registered",
     "action-attribution.sqlite3": "action-attribution.registered",
+    ADOPTION_DATABASE: "adoption-receipts.registered",
 }
 COMPLETE = "content-backup.json"
 PENDING = ".content-restore-pending"
@@ -64,6 +69,7 @@ class ContentSnapshot:
     attribution: object = None
     profiles: str | None = None
     removals: str | None = None
+    adoption: object = None
 
 
 def _encode(value):
@@ -134,6 +140,13 @@ def _small(path, limit):
 
 
 def _presence(directory):
+    # The earlier private candidate accepted this fixture name; never omit an
+    # unreviewed participant or silently rename it into the canonical bundle.
+    if any(
+        (directory / name).exists() or (directory / name).is_symlink()
+        for name in ("adoption.sqlite3", "adoption.registered")
+    ):
+        raise BackupError("content_store_missing")
     files = []
     for name in ALL_DATABASES:
         path = directory / name
@@ -169,7 +182,7 @@ def _presence(directory):
     return tuple(sorted(files))
 
 
-def _admit(directory, files):
+def _admit(directory, files, check=None):
     # Existence is checked first: InstallationRepository must never infer first use.
     if _presence(directory) != files:
         raise BackupError("content_store_changed")
@@ -192,6 +205,9 @@ def _admit(directory, files):
         _encode(NativeRemovals(directory / REMOVALS).snapshot()).decode()
         if REMOVALS in files
         else None,
+        adoption_snapshot(library, AdoptionReceiptStore(directory / ADOPTION_DATABASE), check=check)
+        if ADOPTION_DATABASE in files
+        else None,
     )
 
 
@@ -213,13 +229,16 @@ def _stamp(path):
 
 def _seal(directory, files, identity, check):
     attributed = ATTRIBUTION_DATABASE in files or PROFILES in files or REMOVALS in files
+    adopted = ADOPTION_DATABASE in files
     return _encode(
         {
-            "version": 2 if attributed else 1,
+            "version": 3 if adopted else 2 if attributed else 1,
             "id": identity,
             "stores": {
                 name: "ready" if name in files else "uninitialized"
-                for name in (ALL_DATABASES if attributed else DATABASES)
+                for name in (
+                    ALL_DATABASES if adopted else ATTRIBUTED_DATABASES if attributed else DATABASES
+                )
             },
             "files": {name: _digest(directory / name, check) for name in files},
         }
@@ -244,7 +263,7 @@ def _validate(directory, check, *, restored=False):
     content, identity = _completion(directory)
     files = _presence(directory)
     extra = {PENDING if (directory / PENDING).exists() else ACTIVATED} if restored else set()
-    if {p.name for p in islice(directory.iterdir(), 18)} != {*files, COMPLETE, *extra}:
+    if {p.name for p in islice(directory.iterdir(), 20)} != {*files, COMPLETE, *extra}:
         raise BackupError("content_backup_incomplete")
     if content != _seal(directory, files, identity, check):
         raise BackupError("content_backup_incomplete")
@@ -252,7 +271,7 @@ def _validate(directory, check, *, restored=False):
         marker = directory / next(iter(extra))
         if _small(marker, 37) != (identity + "\n").encode():
             raise BackupError("invalid_content_restore")
-    result = _admit(directory, files)
+    result = _admit(directory, files, check)
     if content != _seal(directory, files, identity, check):
         raise BackupError("content_backup_incomplete")
     return result, files, identity
@@ -279,7 +298,7 @@ def _phase(_directory, _name):
     """Private abrupt-process-exit seam, never a production callback."""
 
 
-def backup(directory, destination, *, timeout=30):
+def backup(directory, destination, *, timeout=30, require_adoption=False):
     """Hold all existing DELETE read snapshots until every native copy is sealed.
 
     Call only on the retained worker. Missing optional stores remain missing;
@@ -287,14 +306,18 @@ def backup(directory, destination, *, timeout=30):
     """
     _off_loop()
     check, directory, destination = _budget(timeout), _path(directory), _path(destination)
-    return _safe(lambda: _backup(directory, destination, check))
+    if type(require_adoption) is not bool:
+        raise BackupError("invalid_content_backup_owners")
+    return _safe(lambda: _backup(directory, destination, check, require_adoption))
 
 
-def _backup(directory, destination, check):
+def _backup(directory, destination, check, require_adoption=False):
     if (directory / PENDING).exists() or (directory / PENDING).is_symlink():
         raise BackupError("content_restore_pending")
     files = _presence(directory)
-    _admit(directory, files)  # Existing guarded SQLite rollback, before read locks.
+    if require_adoption and ADOPTION_DATABASE not in files:
+        raise BackupError("content_store_missing")
+    _admit(directory, files, check)  # Existing guarded SQLite rollback, before read locks.
     stamps = {name: _stamp(directory / name) for name in files}
     with ExitStack() as stack:
         sources = {}
@@ -318,7 +341,7 @@ def _backup(directory, destination, check):
             connection.execute("SELECT count(*) FROM sqlite_schema").fetchone()
             sources[name] = connection
             check()
-        expected = _admit(directory, files)
+        expected = _admit(directory, files, check)
         markers = {
             name: _small(directory / name, 2_000_000 if name in (PROFILES, REMOVALS) else 128)
             for name in files
@@ -352,7 +375,7 @@ def _backup(directory, destination, check):
             raise BackupError("content_store_changed")
         if any(_stamp(directory / name) != value for name, value in stamps.items()):
             raise BackupError("content_store_changed")
-        if _admit(destination, files) != expected:
+        if _admit(destination, files, check) != expected:
             raise BackupError("content_backup_incomplete")
         _write(destination / COMPLETE, _seal(destination, files, str(uuid4()), check))
         _sync(destination)
@@ -393,7 +416,10 @@ def _restore(source, destination, check):
             os.fsync(output.fileno())
         _phase(destination, name)
     # Verify against the ORIGINAL seal before adding any restore-specific policy.
-    if seal != _seal(destination, files, identity, check) or _admit(destination, files) != expected:
+    if (
+        seal != _seal(destination, files, identity, check)
+        or _admit(destination, files, check) != expected
+    ):
         raise BackupError("content_backup_incomplete")
     if _small(source / COMPLETE, 4096) != seal or _validate(source, check)[0] != expected:
         raise BackupError("content_store_changed")

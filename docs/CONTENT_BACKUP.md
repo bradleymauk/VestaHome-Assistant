@@ -1,12 +1,12 @@
 # Coherent content backup and offline restore (HA-003)
 
-`content_backup.py` owns content/attribution bundles, staged restore and offline
+`content_backup.py` owns content/attribution/adoption bundles, staged restore and offline
 activation. This supersedes the two-store History backup as the operational
 content boundary. TODO.md owns status and installation/release evidence.
 
 For an existing schema-five catalog, use the separate explicit
 [catalog upgrade and exact-generation rollback](CATALOG_UPGRADE.md) before current
-startup or a new coherent four-store backup. That operation creates its own
+startup or a new coherent content backup. That operation creates its own
 verified Library backup and changes no other content store. Ordinary content
 backup/restore does not migrate an older catalog.
 
@@ -21,6 +21,27 @@ restoration neither creates HA users nor assigns their actions to the operator.
 Version-one four-store bundles remain valid. Backing up absent attribution files
 does not initialize them. These private bundles contain names; protect them like
 the rest of the installation data. They contain no native config-entry keys.
+
+Version-three bundles add the optional candidate `adoption-receipts.sqlite3` and
+`adoption-receipts.registered` participant. The manifest explicitly records all
+six database slots, including uninitialized optional stores. Versions one/two
+without adoption remain readable and do not create a receipt store. A configured
+or previously used adoption participant is required by service-owned backup even
+if both files disappear; the offline `backup --require-adoption` option expresses
+that independent expectation without configuration discovery. The earlier
+unshipped `adoption.sqlite3`/`adoption.registered` prototype names are refused,
+not silently omitted or renamed. Candidate adoption now requires the canonical
+basename; neither backup nor startup performs a filename/schema migration.
+
+Read-only adoption admission checks the collection and generation against the
+catalog in one attached transaction, schema/integrity, at most 256 contiguous
+originals, nonces/fingerprints, bounded complete result fields and live or retired
+record references. The receipt high-water must equal its greatest committed
+result generation and cannot exceed the Library generation. Pending originals
+stay pending and later edits do not replace original outcomes. A receipt snapshot
+is not authorization, an original proposal or proof that a coherently rolled-back
+history is current. Parent behavior belongs to
+`spec/home-assistant-library-adoption.md` in VestaHome.
 History and scheduling registration files travel with their databases; Library
 and Templates have no separate marker. Optional never-initialized stores remain
 absent and are explicitly recorded as uninitialized. A missing registered file,
@@ -36,7 +57,11 @@ browser command accepts paths. Backup failure does not disable healthy Library.
 Existing guarded native journal recovery runs before locking. All present
 databases then retain simultaneous DELETE-mode read snapshots through native
 SQLite copies, full production admission and sealing. Library/History publication
-and Library/Templates recovery cannot commit between copies. Source identities,
+and Library/Templates recovery cannot commit between copies.
+Adoption receipt read locks are held too: Prepare changes its original ledger
+without advancing Library generation, so guarding only content databases is
+insufficient. Pending and committed originals, fingerprint/token metadata and
+original result bytes are copied unchanged. Source identities,
 modification stamps, registrations and absent/present participation are rechecked.
 WAL/other journal modes are refused, not retuned. A retained schedule claim is a
 valid snapshot: provider acknowledgement and schedule finalization are separate
@@ -89,6 +114,11 @@ swap, in-place overwrite, journal repair, Samba copy or restart is performed.
    shutdown and closed clients. Do not reuse old pending requests, cursors,
    observations or sessions. Restored identities/receipts remain unchanged and
    must be admitted by the new host. Data rollback does not undo physical sends.
+   Windows protected adoption history is separate from this server bundle; its
+   restored/uncertain originals require a fresh Resume and explicit original
+   outcome lookup/verification. Neither restore nor activation sends adoption,
+   resets an original, infers rollback from missing/pending evidence or grants
+   permission to retry it.
 5. Restored scheduling acquires a durable `.schedules-restore-hold`. Automatic
    and manual schedule claims refuse execution, including future jobs. Other
    content use and schedule review/edit/delete remain available. Startup can
@@ -138,6 +168,13 @@ declarations, NOT process detection, a stop command, or permission to stop HA.
 such flags. Catalog changes additionally require exact collection/generation
 pins, a named backup and `--confirm`; they never start through ordinary setup.
 
+For a known adoption-enabled installation, include `--require-adoption` on
+`backup`. The default discovers only canonical content participation, never HA
+configuration. Without an independent expectation, wholly missing optional files
+cannot reveal whether that participant existed before. A sealed version-three
+bundle always rejects missing or mixed receipt/Library files, including before a
+restore target is created.
+
 Activation additionally needs `--bundle-id` from the staging result and
 `--confirm`. Schedule review returns only store identity, canonical generation,
 execution-hold status and state counts, never targets, dates or message content.
@@ -183,6 +220,11 @@ using the package-owned `content_admin` commands. `review-attribution --director
 token. Create and verify a fresh matching `backup` bundle, then apply with
 `retain-attribution --directory <data> --bundle <verified-bundle> --plan-token
 <reviewed-token> --host-stopped --clients-closed --confirm`.
+
+Adoption participation is included in this archive fingerprint and its read lock
+is retained during the metadata-only write. A new pending adoption original
+invalidates an older plan/archive even when Library generation stays unchanged.
+Attribution retention never prunes adoption receipts.
 
 The plan protects current Library/History/schedule store identities, all native
 board receipts and every schedule creator reference. It can remove only actor

@@ -84,7 +84,7 @@ def apply_retention(directory, archive, plan, *, confirm=False):
         with ExitStack() as stack:
             # Keep all content generations stable while the metadata-only write
             # commits. This also refuses concurrent content/actor transactions.
-            for name in bundles.DATABASES[:4]:
+            for name in (*bundles.DATABASES, bundles.ADOPTION_DATABASE):
                 if not (directory / name).exists():
                     continue
                 lock = stack.enter_context(

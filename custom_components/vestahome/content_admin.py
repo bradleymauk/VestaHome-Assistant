@@ -38,6 +38,8 @@ def _parser():
             command.add_argument("--bundle", required=True)
         if name in ("backup", "restore"):
             command.add_argument("--destination", required=True)
+        if name == "backup":
+            command.add_argument("--require-adoption", action="store_true")
         if name in ("backup", "activate", "review-schedules", "resume-schedules"):
             command.add_argument("--directory", required=True)
         if name != "validate":
@@ -120,7 +122,12 @@ def _dispatch(args):
         content_backup.validate_backup(args.bundle, timeout=args.timeout)
         return {"result": "bundle_verified"}
     if args.action == "backup":
-        content_backup.backup(args.directory, args.destination, timeout=args.timeout)
+        content_backup.backup(
+            args.directory,
+            args.destination,
+            timeout=args.timeout,
+            require_adoption=args.require_adoption,
+        )
         return {"result": "backup_verified"}
     if args.action == "restore":
         identity = content_backup.restore_backup(
