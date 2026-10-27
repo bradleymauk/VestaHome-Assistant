@@ -42,6 +42,7 @@ class GatewayClientConnection:
         self._library_service = None
         self._mutation = None
         self._resumed_client = None
+        self._adoption = None
 
     def check(self):
         if self._closed:
@@ -83,6 +84,7 @@ class GatewayClientConnection:
                         self._library.close()
                         self._library = None
                     self._resumed_client = request.client
+                    self._adoption = None
                     if self._mutation is not None:
                         self._mutation.close()
                         self._mutation = None
@@ -185,7 +187,7 @@ class GatewayClientConnection:
 
         self.check()
         value, stamp, _ = inspect(envelope)
-        if self._busy or self._resumed_client is None:
+        if self._busy or self._resumed_client is None or self._adoption != (service, store):
             raise ApprovalError()
         if value["phase"] != "reconcile":
             if (
@@ -227,6 +229,7 @@ class GatewayClientConnection:
         self.sessions._check_loop()
         if not self._closed:
             self._closed = True
+            self._adoption = None
             if self._mutation is not None:
                 self._mutation.close()
             if self._library is not None:
@@ -235,6 +238,38 @@ class GatewayClientConnection:
                 self.sessions.release(self.principal)
             finally:
                 self.principal.close()
+
+    async def negotiate_adoption(self, service, store, request, check_current):
+        """Retain compatibility only for the exact live principal/connection/owners."""
+        from .gateway_adoption_negotiation import response
+        from .library_adoption_receipts import AdoptionReceiptStore
+
+        self.check()
+        if self._busy or self._resumed_client is None:
+            raise ApprovalError()
+        self._busy, self._adoption = True, None
+        try:
+            if self._mutation is not None:
+                self._mutation.close()
+            self._mutation = LibraryMutationSession(
+                self.principal,
+                self.sessions,
+                self.sessions.host.coordinator,
+                self.sessions.owner,
+                self._resumed_client,
+            )
+            self._mutation._check()
+            check_current()
+            payload, status = response(
+                request, configured=service is not None and type(store) is AdoptionReceiptStore
+            )
+            self._mutation._check()
+            check_current()
+            if status == "supported":
+                self._adoption = (service, store)
+            return payload
+        finally:
+            self._busy = False
 
 
 def _mutation_failure(code):

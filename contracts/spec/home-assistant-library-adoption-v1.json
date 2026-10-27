@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "capability": "adopt_saved_copies",
+  "version": 1,
+  "wire": {
+    "requestKind": "library-adoption",
+    "resultKind": "library-adoption-result",
+    "phases": ["prepare", "execute", "reconcile"]
+  },
+  "limits": {
+    "maximumRequestBytes": 262144,
+    "maximumResponseBytes": 262144,
+    "maximumDepth": 8,
+    "maximumCategories": 16,
+    "maximumBoards": 32,
+    "maximumReceipts": 256,
+    "maximumReceiptBytes": 8192
+  },
+  "logicalMessage": {"version": 1, "rows": 6, "columns": 22},
+  "semantics": {
+    "atomicWholeSelection": true,
+    "ordering": "append-source-order-before-saved-sentinel",
+    "captureTime": "source-utc-microseconds",
+    "receipt": "complete-original-revision-one-stable-result",
+    "recovery": "explicit-lookup-never-resend",
+    "minimumBackupVersion": 3
+  }
+}

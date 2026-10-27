@@ -3,6 +3,7 @@
 import asyncio
 import json
 
+from .gateway_adoption_negotiation import read_request as read_adoption_negotiation
 from .gateway_approvals import ApprovalError
 from .gateway_client_connection import GatewayClientConnection
 from .gateway_client_frame import read_resume
@@ -54,6 +55,17 @@ async def _dispatch(manager, client, payload, library=None, check_current=None):
     if context_request is not None:
         return await client_context(manager, client.principal, context_request)
     mutation = read_mutation_request(payload)
+    negotiation = read_adoption_negotiation(payload)
+    if negotiation is not None:
+        if check_current is None:
+            raise ApprovalError()
+        configured = type(library) is LibraryHost
+        return await client.negotiate_adoption(
+            library.service if configured else None,
+            library.adoption_receipts if configured else None,
+            negotiation,
+            check_current,
+        )
     adoption = read_adoption_request(payload)
     if adoption is not None:
         if (
@@ -172,8 +184,13 @@ async def async_client(hass, connection, message, *, bind):
             read_library_request(payload) is not None
             or read_mutation_request(payload) is not None
             or read_adoption_request(payload) is not None
+            or read_adoption_negotiation(payload) is not None
         )
         else None
+    )
+    negotiated_store = library.adoption_receipts if type(library) is LibraryHost else None
+    adoption_frame = (
+        read_adoption_request(payload) is not None or read_adoption_negotiation(payload) is not None
     )
     if holder is not None and (type(holder) is not _Client or holder.manager is not manager):
         if type(holder) is not _Client:
@@ -209,6 +226,12 @@ async def async_client(hass, connection, message, *, bind):
             ):
                 raise ApprovalError()
             holder.client.check()
+            if (
+                adoption_frame
+                and type(library) is LibraryHost
+                and library.adoption_receipts is not negotiated_store
+            ):
+                raise ApprovalError()
 
         check()
         result = await _dispatch(manager, holder.client, payload, library, check)

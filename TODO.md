@@ -1,5 +1,22 @@
 # VestaHome Assistant work status
 
+## BACK-054/055 negotiated adoption contract and additive pin
+
+Completed bounded version/digest negotiation on the exact resumed content
+connection and retained service/receipt owner. Unsupported or incompatible peers
+cannot Prepare, Execute or look up adoption originals; Library reads and ordinary
+edits remain available. Replacing an owner requires explicit renegotiation.
+The separate authenticated adoption pin imports the committed descriptor, owning
+specification, 133 operation vectors and 18 negotiation vectors. Existing
+`contracts.lock.json` and WPF resource pins are unchanged. Offline pin checks and
+independent codecs run in foundation validation. All 151 socket-blocked focused
+Python tests and source/toolchain gates pass; Windows' 495 focused tests and
+zero-warning Release build pass. All 11 isolated Windows/Python stdio scenarios
+pass, including unsupported/mismatched peers and restored original recovery.
+Production remains unconfigured. Next bounded
+slice: application-owned adoption composition and recovery lifecycle without UI.
+Installed acceptance and November's deferred Linux runtime harness remain gated.
+
 ## BACK-054/055 coherent adoption backup/restore
 
 Completed version-three content bundles for the canonical adoption receipt
@@ -24,8 +41,8 @@ Windows original with one Execute/copy, including a lost response.
 No UI, imported contract/pin change, default provider activation, live HA/device/
 key access, deployment, push or deferred Linux attempt. Receipt schema stays at
 one and Library schema at six; no migration or filename repair is automatic.
-Next bounded non-UI slice: BACK-054/055 negotiated adoption capability/version
-contract and cross-platform pin rollout. Application composition and installed
+Negotiated adoption capability/version and pin rollout is completed above.
+Application composition and installed
 acceptance remain gated. Coherent whole-set rollback and administrator resealing
 still require independent continuity evidence; unknown original outcomes stay
 unconfirmed. November's Linux deferral is unchanged.

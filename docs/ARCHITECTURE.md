@@ -1817,7 +1817,12 @@ Additional references checked 2026-10-15:
 
 The explicitly configured `LibraryHost.adoption_receipts` participant enables
 only the candidate route; normal setup passes no participant and advertises no
-adoption capability. `gateway_library_adoption` independently checks the complete
+adoption capability. A bounded correlated negotiation must select version one
+and the exact descriptor digest on the same resumed content connection before
+Prepare, Execute or original receipt lookup. Negotiation retains the exact
+service/receipt owners and live mutation authority; replacement or Resume clears
+compatibility. Unsupported/incompatible refusal preserves ordinary reads/edits.
+`gateway_library_adoption` independently checks the complete
 parent candidate contract, reserved namespace, target category revisions, catalog,
 collection and generation. Trusted host identity and registration/client/actor/
 approval binding participate in the operation fingerprint. The existing retained
@@ -1856,8 +1861,12 @@ to a legacy bundle. Valid legacy versions one/two without adoption remain
 readable. Restore uses the existing new-directory pending/activation boundary and
 never executes originals; Windows independently verifies the restored outcome.
 Attribution retention includes adoption in its archive fingerprint and locks.
+The additive `adoption-contracts.lock.json` authenticates the committed descriptor,
+owning specification and both shared vector corpora; generated version/digest
+metadata stays independent of the ordinary `contracts.lock.json` and WPF pins.
+The ordinary offline contract check also verifies this additive snapshot.
 See [CONTENT_BACKUP.md](CONTENT_BACKUP.md). Production activation still requires
-negotiated candidate contract/pin rollout, application composition and installed
+application composition and installed
 acceptance. Synthetic SQL/process-exit and stdio tests do not establish installed
 HA, sockets, real-credential or physical-board acceptance. The Linux runtime
 harness remains deferred by the owner.

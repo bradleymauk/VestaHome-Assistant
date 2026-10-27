@@ -36,6 +36,7 @@ class Peer:
         fixture = self.fixture
         await fixture.asyncSetUp()
         receipts = AdoptionReceiptStore(fixture.root / "library" / FILENAME)
+        self.adoption_store = receipts
         self.library = LibraryHost(
             InstallationRepository(fixture.root / "library" / "library.sqlite3"),
             fixture.execute,
@@ -129,6 +130,12 @@ class Peer:
             return {"changed": True}
         if operation == "adoption-backup-restore":
             return await self.restore_adoption()
+        if operation == "adoption-support":
+            enabled = value["enabled"]
+            if type(enabled) is not bool:
+                raise ValueError("fixture_invalid_support")
+            self.library.adoption_receipts = self.adoption_store if enabled else None
+            return {"configured": enabled}
         if operation == "revoke":
             fixture.auth.revoke_token(fixture.token.id)
             return {"revoked": True}
@@ -169,6 +176,7 @@ class Peer:
             adoption_receipts=AdoptionReceiptStore(restored / FILENAME),
         )
         fixture.hass.data[LIBRARY_KEY] = self.library
+        self.adoption_store = self.library.adoption_receipts
         await self.library.async_start()
         return {"restored": self.library.error is None, "version": version}
 

@@ -350,6 +350,10 @@ def import_or_check(source=None):
         UI_LABELS.write_bytes(ui_labels)
         UI_RESOURCES.write_bytes(ui_resources)
         GRAPHIC_CATALOG.write_bytes(catalog)
+    # Adoption advances independently so ordinary label/resource pins stay fixed.
+    from tools.import_adoption_contracts import import_or_check as adoption_contracts
+
+    adoption_contracts(source)
 
 
 def generated_library_names(contents):
