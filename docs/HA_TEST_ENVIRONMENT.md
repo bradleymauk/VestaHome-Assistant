@@ -60,6 +60,30 @@ Native fixture API review, 2026-10-26:
 - https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/config_entries.py
 - https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/helpers/http.py
 
+## Focused GitHub Actions dispatch
+
+The existing validation.yml workflow accepts the boolean manual input
+`native_attribution=true`. This selects the same pinned Ubuntu/Python/HA
+bootstrap and the eleven-case runner above, and omits the unrelated foundation,
+frontend, HTTP and browser lanes for that manual run. Default push/PR/manual
+validation retains all existing gates. The focused result is not a full CI pass.
+Permissions remain contents:read; Actions and dependency/artifact pins are unchanged.
+The concurrency key separates focused and ordinary runs of the same ref.
+
+The selected ref must already contain the committed harness and workflow input.
+The workflow itself already exists on the default branch, so a published isolated
+validation branch can be selected without changing main. Publishing local commits
+requires the repository owner's explicit push authorization; neither preparing
+this input nor committing it publishes source or starts a runner.
+
+```sh
+gh workflow run validation.yml --repo bradleymauk/VestaHome-Assistant --ref codex/back078-native-attribution -f native_attribution=true
+```
+
+Use that command only after the named ref exists and run authorization is current.
+The Ubuntu runner installs the existing reviewed test graph; it does not touch the
+developer laptop's OS or any configured Home Assistant instance.
+
 ## Dependency admission
 
 requirements-ha.in defines exact HA/harness and source-exception versions.

@@ -1,5 +1,20 @@
 # VestaHome Assistant work status
 
+## BACK-078 requested Linux attempt; focused CI ready for publication (2026-10-26)
+
+Owner resumed the native harness run after discussing a November deferral. Local
+WSL is still uninstalled and Docker/Podman are unavailable. The remote main ref
+does not contain the native harness (16 local commits ahead at inspection), so
+dispatching that old source would not test it. The existing workflow now has a
+manual boolean native-attribution selection that retains pinned Linux/bootstrap/
+runtime/no-skip isolation and excludes unrelated suites from the requested run.
+Repository/workflow access was verified read-only. Publishing the local commits
+to an isolated validation branch needs explicit push authorization under AGENTS.md.
+No push, CI dispatch, environment installation or actual-HA test execution has
+occurred. docs/HA_TEST_ENVIRONMENT.md owns the exact focused dispatch procedure.
+All 21 focused environment/validation/scale-policy regressions pass with no
+failures/skips; pinned lint/format/text checks pass. This does not run the HA cases.
+
 ## BACK-078 native lifecycle harness authored; Linux execution pending (2026-10-26)
 
 Adds eleven focused cases over actual pinned HA flow/config-entry/user/registry

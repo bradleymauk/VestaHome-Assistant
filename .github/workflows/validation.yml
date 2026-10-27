@@ -5,16 +5,22 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      native_attribution:
+        description: Run only the isolated BACK-078 native attribution harness
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: foundation-${{ github.workflow }}-${{ github.ref }}
+  group: foundation-${{ github.workflow }}-${{ github.ref }}-${{ inputs.native_attribution || false }}
   cancel-in-progress: true
 
 jobs:
   offline-frontend:
+    if: github.event_name != 'workflow_dispatch' || inputs.native_attribution != true
     strategy:
       fail-fast: false
       matrix:
@@ -36,6 +42,7 @@ jobs:
         run: python -B -W error tools/validate_frontend.py
 
   offline-foundation:
+    if: github.event_name != 'workflow_dispatch' || inputs.native_attribution != true
     strategy:
       fail-fast: false
       matrix:
@@ -77,14 +84,22 @@ jobs:
       - name: Prepare isolated reviewed Linux environment
         run: python -B -W error tools/bootstrap_ha.py
       - name: Run required isolated HA health checks
+        if: github.event_name != 'workflow_dispatch' || inputs.native_attribution != true
         run: artifacts/ha-env/bin/python -B -W error tools/run_ha_tests.py
+      - name: Run focused native attribution lifecycle harness
+        if: github.event_name == 'workflow_dispatch' && inputs.native_attribution == true
+        run: artifacts/ha-env/bin/python -B -W error tools/run_ha_tests.py --native-attribution
       - name: Install reviewed optional HA frontend assets
+        if: github.event_name != 'workflow_dispatch' || inputs.native_attribution != true
         run: python -B -W error tools/bootstrap_ha_frontend.py
       - name: Run separate disposable HA HTTP frontend checks
+        if: github.event_name != 'workflow_dispatch' || inputs.native_attribution != true
         run: artifacts/ha-env/bin/python -B -W error tools/run_ha_frontend_tests.py
       - name: Prepare reviewed optional browser tooling and binary
+        if: github.event_name != 'workflow_dispatch' || inputs.native_attribution != true
         run: python -B -W error tools/bootstrap_ha_browser.py
       - name: Run browser checks in private loopback-only network namespace
+        if: github.event_name != 'workflow_dispatch' || inputs.native_attribution != true
         shell: bash
         run: |
           mkdir -p artifacts/browser-home

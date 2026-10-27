@@ -8,9 +8,40 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tools import bootstrap_ha, review_ha_lock, run_ha_tests
+from tools.validate import ROOT, parse_workflow
 
 
 class HaEnvironmentPolicyTests(unittest.TestCase):
+    def test_manual_native_ci_selection_is_narrow_and_preserves_default_gates(self):
+        workflow = parse_workflow(
+            (ROOT / ".github/workflows/validation.yml").read_text(encoding="utf-8")
+        )
+        selection = workflow["on"]["workflow_dispatch"]["inputs"]["native_attribution"]
+        self.assertEqual(selection["type"], "boolean")
+        self.assertEqual(selection["default"], "false")
+        self.assertEqual(workflow["on"]["push"]["branches"], ["main"])
+        normal = "github.event_name != 'workflow_dispatch' || inputs.native_attribution != true"
+        focused = "github.event_name == 'workflow_dispatch' && inputs.native_attribution == true"
+        for name in ("offline-foundation", "offline-frontend"):
+            self.assertEqual(workflow["jobs"][name]["if"], normal)
+        runtime = workflow["jobs"]["isolated-ha-runtime"]
+        self.assertEqual(runtime["runs-on"], "ubuntu-24.04")
+        commands = {step.get("run"): step for step in runtime["steps"] if "run" in step}
+        self.assertNotIn("if", commands["python -B -W error tools/bootstrap_ha.py"])
+        self.assertEqual(
+            commands["artifacts/ha-env/bin/python -B -W error tools/run_ha_tests.py"]["if"], normal
+        )
+        self.assertEqual(
+            commands[
+                "artifacts/ha-env/bin/python -B -W error tools/run_ha_tests.py --native-attribution"
+            ]["if"],
+            focused,
+        )
+        for step in runtime["steps"]:
+            if "frontend" in step.get("run", "") or "browser" in step.get("run", ""):
+                self.assertEqual(step["if"], normal)
+        self.assertEqual(workflow["permissions"], {"contents": "read"})
+
     def test_native_attribution_selection_keeps_fixed_path_and_isolation_guards(self):
         for arguments, selected in (
             ([], "tests_ha"),
