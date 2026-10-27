@@ -1,5 +1,25 @@
 # VestaHome Assistant work status
 
+## BACK-054/055 explicit adoption host enablement
+
+Completed the admin-only `vestahome/library/adoption` status/enable/disable
+adapter with exact fields, explicit confirmation and fresh normal-browser
+administrator authority. Existing canonical receipts are read-only cross-admitted
+through the process Library worker, never initialized or repaired. Enablement
+is process-local; domain reload, retry and shutdown retire it. Board entries do
+not own this participant. Disable retires only adoption commit permits and
+preserves receipts plus coherent backup expectations. Actual validation/SQL work
+remains retained across cancellation; late/revoked/foreign-owner results cannot
+revive enablement. Before-claim disable rolls back; after-commit disable suppresses
+delivery and preserves original lookup after fresh enablement/negotiation.
+All 197 focused plus 62 neighboring socket-blocked Python regressions and source/toolchain
+gates pass. All 11 isolated Windows/Python stdio scenarios and 31 prerequisite
+Windows tests pass with zero Release warnings/errors. No UI, real HA/device/key
+access, deployment, push or deferred Linux
+attempt. This control does not configure the independently gated trusted gateway
+management/identity provider. Confirmation/recovery UX, explicit trusted provider
+configuration and installed acceptance remain delivery requirements.
+
 ## BACK-054/055 Windows application composition contract follow-through
 
 The parent Windows connection service now owns explicit adoption history/review

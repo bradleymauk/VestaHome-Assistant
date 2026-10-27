@@ -186,6 +186,7 @@ class LibraryService:
         self._state = "new"
         self._shutdown_tasks = None
         self._gateway_fences = set()
+        self._adoption_fences = set()
 
     @property
     def history_configured(self):
@@ -222,6 +223,47 @@ class LibraryService:
     def _retire_gateway_fences(self):
         for fence in self._gateway_fences:
             fence.retire()
+
+    def watch_adoption_commit(self, fence):
+        """Retain adoption-specific revocation without closing ordinary edit grants."""
+        remove = self.watch_gateway_commit(fence)
+        self._adoption_fences.add(fence)
+
+        def cleanup():
+            self._adoption_fences.discard(fence)
+            remove()
+
+        return cleanup
+
+    def retire_adoption_commits(self):
+        """Disable fences immediately; an already claimed COMMIT remains uncertain."""
+        self._on_loop()
+        for fence in self._adoption_fences:
+            fence.retire()
+
+    async def async_validate_adoption(self, store):
+        """Read-only admission through the retained worker; never initialize receipts."""
+        from .library_adoption_receipts import FILENAME, AdoptionReceiptStore
+        from .library_adoption_snapshot import snapshot
+
+        self._admit()
+        if type(store) is not AdoptionReceiptStore or store.path != (
+            self._repository.database._path.parent / FILENAME
+        ):
+            raise LibraryError("adoption_unavailable")
+        # Preserve the independent expectation for backup even if validation,
+        # delivery or later disable fails and both participant files disappear.
+        self._adoption_receipts = store
+
+        def validate():
+            try:
+                snapshot(self._repository, store)
+            except Exception:
+                # An unavailable optional participant must not poison ordinary
+                # Library reads/edits or disclose filesystem/SQL metadata.
+                raise LibraryError("adoption_unavailable") from None
+
+        await self._wait(self._launch(validate))
 
     def _check_shutdown(self):
         if self._shutdown_tasks is not None and asyncio.current_task() not in self._shutdown_tasks:

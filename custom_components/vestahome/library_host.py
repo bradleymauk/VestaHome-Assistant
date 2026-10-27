@@ -39,15 +39,23 @@ class LibraryHost:
             adoption_receipts=adoption_receipts,
         )
         self.scheduler = None
-        # Explicit candidate composition only; normal HA setup supplies no store.
+        # Normal setup remains disabled. Explicit admin enablement admits an
+        # existing canonical store; disabled receipts remain owned for backup.
         self.adoption_receipts = adoption_receipts
+        from .library_adoption_host import AdoptionControl
+
+        self.adoption = AdoptionControl(self)
         self.profiles = None
         self.error = None
         self.history_error = None
         self._stop_task = None
+        self._started = False
 
     async def async_start(self):
         """A Library admission failure must not disable unrelated board features."""
+        if self._started:
+            self.adoption.disable()
+        self._started = True
         try:
             await self.service.async_start()
         except LibraryStorageError as error:
@@ -66,6 +74,7 @@ class LibraryHost:
     async def async_stop(self, _event):
         """Stop admission and wait within HA's pinned integration-stop budget."""
         if self._stop_task is None:
+            self.adoption.disable()
             tasks = self.scheduler.begin_close() if self.scheduler is not None else ()
             self.service.begin_shutdown(tasks)
             self._stop_task = asyncio.create_task(self._drain(tasks), name="vestahome-stop")
@@ -92,7 +101,10 @@ class LibraryHost:
             self._shutdown_incomplete()
         finally:
             try:
-                await self.service.async_close(timeout=SHUTDOWN_SECONDS)
+                try:
+                    await self.adoption.drain()
+                finally:
+                    await self.service.async_close(timeout=SHUTDOWN_SECONDS)
             except LibraryStorageError:
                 self._shutdown_incomplete()
 

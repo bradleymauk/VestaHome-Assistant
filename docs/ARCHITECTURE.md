@@ -1816,8 +1816,27 @@ Additional references checked 2026-10-15:
 ## Candidate adoption storage
 
 The explicitly configured `LibraryHost.adoption_receipts` participant enables
-only the candidate route; normal setup passes no participant and advertises no
-adoption capability. A bounded correlated negotiation must select version one
+only the candidate route; normal setup leaves it disabled. The admin-only
+`vestahome/library/adoption` command offers status/enable/disable with exact
+fields and `confirmed:true` for changes. Every action binds a fresh normal-browser
+administrator reviewer; dedicated-client grants cannot enable it. Existing
+canonical receipts are read-only cross-admitted on the retained Library worker,
+with no initialization, migration, repair or path/actor inputs. Invalid optional
+receipts leave ordinary reads/edits available. Only a fresh, still-authorized
+validation publishes the exposed receipt owner. Cancelled/revoked/replaced
+callers and late results never restore admission.
+
+Enablement is process-local and resets on domain reload, Library retry or stop.
+Board-entry reload/removal does not own it. Disable immediately withdraws the
+exposed owner and retires adoption-only commit permits, while retaining receipt
+storage and coherent backup expectations. Before claim execution rolls back;
+after claim an original may have committed and requires explicit lookup after
+re-enable/negotiation. Shutdown retains pending validation through actual SQL
+drain after caller cancellation. No new file, backup participant or schema is
+introduced. The separately gated gateway management/identity provider remains
+unconfigured by this control.
+
+A bounded correlated negotiation must select version one
 and the exact descriptor digest on the same resumed content connection before
 Prepare, Execute or original receipt lookup. Negotiation retains the exact
 service/receipt owners and live mutation authority; replacement or Resume clears
@@ -1866,7 +1885,8 @@ owning specification and both shared vector corpora; generated version/digest
 metadata stays independent of the ordinary `contracts.lock.json` and WPF pins.
 The ordinary offline contract check also verifies this additive snapshot.
 See [CONTENT_BACKUP.md](CONTENT_BACKUP.md). Production activation still requires
-explicit host configuration, confirmation/recovery UI and installed acceptance.
+trusted gateway provider/identity configuration, confirmation/recovery UI and
+installed acceptance.
 The Windows application owns its offline history/live review and drains them
 before credential, Resume or pairing replacement; this requires no Python
 runtime activation. Synthetic SQL/process-exit and stdio tests do not establish installed

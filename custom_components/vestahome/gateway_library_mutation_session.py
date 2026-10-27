@@ -82,7 +82,12 @@ class LibraryMutationSession:
                     cleanup.callback(self._principal.watch_commit(fence))
                     cleanup.callback(self._authorization.watch_commit(fence))
                     cleanup.callback(self._identity.watch_commit(fence))
-                    cleanup.callback(service.watch_gateway_commit(fence))
+                    watch = (
+                        service.watch_adoption_commit
+                        if callback == "async_gateway_adoption"
+                        else service.watch_gateway_commit
+                    )
+                    cleanup.callback(watch(fence))
                 result = await getattr(service, callback)(
                     self._identity.identity, self._binding, *arguments, fence
                 )

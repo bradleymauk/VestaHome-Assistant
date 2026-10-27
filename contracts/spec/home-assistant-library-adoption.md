@@ -54,6 +54,55 @@ explicit committed parent revision. Import/check never fetches or executes
 upstream code and never silently advances a pin. Default installed provider
 composition stays unconfigured; this contract does not authorize deployment.
 
+## HA application enablement
+
+The application registers the admin-only `vestahome/library/adoption` control
+command. Its exact fields are `id`, `type` and `action`; `action` is `status`,
+`enable` or `disable`. Mutating actions additionally require `confirmed:true`.
+No request may supply a path, store, actor, installation identity or credential.
+All actions bind a fresh live normal-browser administrator reviewer, with the
+existing disconnect, token revocation, active-user, expiry and owner checks.
+Dedicated long-lived clients cannot enable adoption with their content grant.
+The result contains only `enabled` and `changing` booleans; failures are fixed
+payload-free classifications.
+
+Normal setup and process restart leave adoption disabled. Explicit enablement
+requires a ready process-owned Library and an already initialized canonical
+`adoption-receipts.sqlite3`/`adoption-receipts.registered` pair in its private
+directory. The existing read-only cross-admission runs on the retained serialized
+Library worker. It validates the complete receipt schema, collection, generation,
+originals and created-record references against the current Library. This command
+never initializes, migrates, repairs or resets either participant. Missing,
+foreign, future, partial or corrupt sets remain unchanged and disabled without
+poisoning ordinary Library reads/edits. Existing explicit offline participant
+initialization is a separate prerequisite, not an automatic setup fallback.
+
+Successful enablement publishes a fresh receipt-owner instance only after the
+administrator and current host are rechecked. Concurrent enables are refused;
+caller cancellation, revocation, replacement, disable or stop cannot revive a
+late result. Actual validation remains owned and drained after caller cancellation.
+The configured receipt expectation remains retained for coherent backup even
+after disable or failed validation, including loss of both receipt files.
+
+Disable immediately withdraws the exposed receipt owner and retires only adoption
+commit permits; ordinary edit grants remain intact. Retirement before claim denies
+COMMIT. After a permit has been claimed, COMMIT may already be inevitable: late
+disable suppresses delivery but preserves the complete original outcome for
+explicit lookup after re-enable and fresh negotiation. Neither case retries or
+replays an original. Re-enable never reuses an earlier negotiated receipt owner.
+
+Domain reload, Library retry and integration stop retire enablement. Board-entry
+reload/removal does not own this process-wide participant. Shutdown fences
+admission immediately and retains one drain through optional validation and
+actual SQL cleanup; cancelling the public stop waiter does not abandon it.
+Enablement is process-local, not a new persisted setting or backup participant;
+receipt schema and coherent bundle version are unchanged. This control does not
+construct the separately gated trusted gateway management/identity provider,
+grant content approval, waive confirmation/recovery UX or authorize deployment,
+installed HA/device access or the November-deferred Linux acceptance run.
+
+## Operation execution
+
 One reviewed apply plan becomes one original operation, one bounded transaction
 and one generation advance. It contains only explicit new categories and new
 independent saved-board copies. Keep-local and map-existing choices create no

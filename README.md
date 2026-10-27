@@ -21,16 +21,19 @@ installed interoperability, terminal-recovery policy or release validation.
 
 Whole-selection saved-copy adoption also has an opt-in backend. It requires an
 explicit bounded receipt participant, a live content Resume and the same retained
-transaction fence. Normal setup leaves that participant unconfigured. Its
+transaction fence. Normal setup leaves that participant disabled. Its
 original-outcome lookup never executes adoption, and receipts never age out.
 See [candidate adoption storage](docs/ARCHITECTURE.md#candidate-adoption-storage).
 Version-three coherent backup/restore now preserves its originals with content;
 the candidate negotiates a separately pinned version/digest on each resumed
 connection before any adoption exchange. Ordinary contract/resource pins remain
 unchanged. Windows owns explicit history/review lifetimes and drains them before
-connection replacement. Explicit host activation, confirmation/recovery UI and
-installed acceptance remain requirements. The offline harness is not installed
-HA validation.
+connection replacement. The admin-only `vestahome/library/adoption` command now
+offers explicit process-local status/enable/disable of an existing canonical
+receipt set, with fresh normal-browser administrator checks and retained shutdown
+drain. It never creates or repairs receipts. Trusted gateway provider/identity
+configuration, confirmation/recovery UI and installed acceptance remain gates.
+The offline harness is not installed HA validation.
 
 Existing catalog schema-five stores have an explicit offline
 [upgrade with verified backup and guarded rollback](docs/CATALOG_UPGRADE.md).

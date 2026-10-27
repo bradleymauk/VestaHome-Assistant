@@ -14,6 +14,7 @@ async def async_setup(hass, config):
     from .gateway_connection_websocket import websocket_connection_check
     from .gateway_management_websocket import setup_gateway_management
     from .history_websocket import websocket_history
+    from .library_adoption_websocket import setup_adoption_control
     from .library_host import async_setup_library
     from .library_websocket import websocket_library
     from .profile_websocket import websocket_profile
@@ -28,6 +29,7 @@ async def async_setup(hass, config):
     )
 
     connection_state = begin_setup(hass)
+    setup_adoption_control(hass)
     setup_gateway_management(hass)
     async_schedule_discovery(hass)
     async_set_discovery_ready(hass, False)
