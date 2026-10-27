@@ -524,12 +524,24 @@ application-owned. The generic transport validates only bounded, correlated
 framing and has no Core dependency. Windows and Python independently validate
 complete logical proposals and original receipts.
 
+The Windows connection service retains explicitly created history and live review
+owners under that selected application-data root. Offline inventory construction
+and loading never Resume, negotiate, resend or create a missing first-use store.
+Live review requires explicit compatible negotiation on the retained connection;
+selection changes and re-negotiation invalidate earlier choice reviews. Before
+credential replacement, explicit retirement or shutdown, the service fences new
+admission, cancels and drains actual review/history work, and only then releases
+Resume/pairing and credential storage. Pairing operations that can replace Resume
+also drain borrowed Library owners first. Caller cancellation cannot abandon that
+drain. Originals remain protected on disk; reopening them never confirms or
+replays them. Choosing this placement at startup does not load or activate it.
+
 Synthetic stdio interoperability exercises the actual candidate dispatcher,
 review builder, protected history, HA transaction, lost reply, restart and
 explicit original lookup/verification, while proving one Execute and one copy.
 This is backend evidence; it is not installed HA, device or Linux validation.
-Production activation still requires negotiated contract/pin rollout, application
-composition and the existing release gates.
+Production activation still requires explicit host configuration, user-facing
+confirmation/recovery wiring and the existing release gates.
 No live access or November-deferred Linux attempt is authorized by this work.
 
 ## Coherent adoption backup and offline restore

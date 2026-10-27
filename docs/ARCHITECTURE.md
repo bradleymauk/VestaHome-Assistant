@@ -1866,8 +1866,10 @@ owning specification and both shared vector corpora; generated version/digest
 metadata stays independent of the ordinary `contracts.lock.json` and WPF pins.
 The ordinary offline contract check also verifies this additive snapshot.
 See [CONTENT_BACKUP.md](CONTENT_BACKUP.md). Production activation still requires
-application composition and installed
-acceptance. Synthetic SQL/process-exit and stdio tests do not establish installed
+explicit host configuration, confirmation/recovery UI and installed acceptance.
+The Windows application owns its offline history/live review and drains them
+before credential, Resume or pairing replacement; this requires no Python
+runtime activation. Synthetic SQL/process-exit and stdio tests do not establish installed
 HA, sockets, real-credential or physical-board acceptance. The Linux runtime
 harness remains deferred by the owner.
 

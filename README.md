@@ -27,8 +27,10 @@ See [candidate adoption storage](docs/ARCHITECTURE.md#candidate-adoption-storage
 Version-three coherent backup/restore now preserves its originals with content;
 the candidate negotiates a separately pinned version/digest on each resumed
 connection before any adoption exchange. Ordinary contract/resource pins remain
-unchanged. Application composition and installed acceptance remain activation
-requirements. The offline harness is not installed HA validation.
+unchanged. Windows owns explicit history/review lifetimes and drains them before
+connection replacement. Explicit host activation, confirmation/recovery UI and
+installed acceptance remain requirements. The offline harness is not installed
+HA validation.
 
 Existing catalog schema-five stores have an explicit offline
 [upgrade with verified backup and guarded rollback](docs/CATALOG_UPGRADE.md).

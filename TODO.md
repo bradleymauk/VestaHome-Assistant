@@ -1,5 +1,20 @@
 # VestaHome Assistant work status
 
+## BACK-054/055 Windows application composition contract follow-through
+
+The parent Windows connection service now owns explicit adoption history/review
+lifetimes and drains them before credential, Resume or pairing replacement.
+Offline reopening never confirms or replays an original. The additive adoption
+snapshot follows the committed application-lifecycle specification; descriptor,
+wire version, both vector corpora, generated metadata and ordinary/WPF pins stay
+unchanged. No independent Python runtime change or normal host activation is
+needed for this Windows ownership slice. Next adoption work is explicit
+confirmation/recovery UX and host activation review, then installed acceptance.
+Both authenticated pin checks, all 151 focused socket-blocked Python tests and
+pinned source/toolchain gates pass after refresh. Parent Release/Debug each pass
+527 focused tests with zero warnings/errors; all 11 stdio scenarios pass.
+November's Linux runtime deferral is unchanged.
+
 ## BACK-054/055 negotiated adoption contract and additive pin
 
 Completed bounded version/digest negotiation on the exact resumed content
@@ -13,8 +28,8 @@ independent codecs run in foundation validation. All 151 socket-blocked focused
 Python tests and source/toolchain gates pass; Windows' 495 focused tests and
 zero-warning Release build pass. All 11 isolated Windows/Python stdio scenarios
 pass, including unsupported/mismatched peers and restored original recovery.
-Production remains unconfigured. Next bounded
-slice: application-owned adoption composition and recovery lifecycle without UI.
+Production remains unconfigured. Windows application-owned adoption composition
+and recovery lifecycle are completed above.
 Installed acceptance and November's deferred Linux runtime harness remain gated.
 
 ## BACK-054/055 coherent adoption backup/restore
