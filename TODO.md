@@ -1,5 +1,23 @@
 # VestaHome Assistant work status
 
+## CORE-003 / HA-001 / SPEC-006 physical read envelope compatibility (2026-10-26)
+
+The owner's separately authorized read-only physical diagnostic identified a
+valid Flagship matrix inside a single `message` member, served as text/plain.
+The independent decoder now accepts this exact envelope and the documented bare
+matrix, with unchanged native-value/geometry admission and actionable Note-size
+mismatch. Duplicate/escaped-alias members, extra fields, nested/string layouts
+and Cloud/outgoing envelopes remain invalid. Both implementations run every
+existing pinned synthetic layout recipe in both forms. No pin change or private
+device-response fixture is introduced. Corrected the existing exact error-label
+test expectation to include already implemented reachability/import failures.
+All 19 socket-blocked protocol/message tests and pinned toolchain/source gates
+pass. Windows passes 37 focused Core Local API tests with zero Release warnings/
+errors; its rebuilt production provider also decoded the owner's physical board
+through a read-only GET. HA has not been installed or tested against that device.
+No stored-key decryption, publication, enablement or configuration write occurred;
+the owner supplied the plaintext key file specifically for this diagnostic.
+
 ## BACK-054/055 explicit atomic adoption backend (2026-10-26)
 
 Implemented the owner's approved execution policies through the existing trusted

@@ -39,19 +39,25 @@ class ProtocolTests(unittest.TestCase):
         }
         first_cells = {"blank": 0, "null": None, "boolean": True}
         for case in cases:
-            with self.subTest(recipe=case["id"]):
-                payload = matrix(rows=case["rows"], columns=case["columns"])
-                payload[0][0] = first_cells[case["firstCell"]]
-                encoded = json.dumps(payload).encode("ascii")
-                if not case["expectedErrorCode"]:
-                    self.assertEqual(decode_message(encoded), LogicalMessage.blank())
-                    continue
-                error_type, code = errors[case["expectedErrorCode"]]
-                with self.assertRaises(error_type) as caught:
-                    decode_message(encoded)
-                self.assertIs(type(caught.exception), error_type)
-                self.assertEqual(caught.exception.code, code)
-                self.assertEqual(str(caught.exception), code)
+            for wrapped in (False, True):
+                self.check_layout_recipe(case, wrapped, errors, first_cells)
+
+    def check_layout_recipe(self, case, wrapped, errors, first_cells):
+        with self.subTest(recipe=case["id"], wrapped=wrapped):
+            payload = matrix(rows=case["rows"], columns=case["columns"])
+            payload[0][0] = first_cells[case["firstCell"]]
+            if wrapped:
+                payload = {"message": payload}
+            encoded = json.dumps(payload).encode("ascii")
+            if not case["expectedErrorCode"]:
+                self.assertEqual(decode_message(encoded), LogicalMessage.blank())
+                return
+            error_type, code = errors[case["expectedErrorCode"]]
+            with self.assertRaises(error_type) as caught:
+                decode_message(encoded)
+            self.assertIs(type(caught.exception), error_type)
+            self.assertEqual(caught.exception.code, code)
+            self.assertEqual(str(caught.exception), code)
 
     def test_all_supported_logical_values_encode_against_authenticated_contract(self):
         contract = json.loads(
@@ -65,6 +71,24 @@ class ProtocolTests(unittest.TestCase):
                     self.assertEqual(json.loads(payload), matrix(value["nativeCode"]))
                     self.assertEqual(decode_message(payload), message)
                     self.assertLess(len(payload), 1024)
+
+    def test_unrecognized_or_ambiguous_envelopes_never_become_content(self):
+        cases = (
+            "{}",
+            '{"message":null}',
+            '{"message":"private response"}',
+            '{"message":{"message":$matrix}}',
+            '{"Message":$matrix}',
+            '{"characters":$matrix}',
+            '{"message":$matrix,"extra":0}',
+            '{"message":$matrix,"message":$matrix}',
+            '{"message":$matrix,"mess\\u0061ge":$matrix}',
+            '{"currentMessage":{"layout":$matrix}}',
+        )
+        for envelope in cases:
+            with self.subTest(envelope=envelope), self.assertRaises(LocalApiError) as caught:
+                decode_message(envelope.replace("$matrix", json.dumps(matrix())).encode())
+            self.assertEqual(str(caught.exception), "invalid_response")
 
     def test_publish_rejects_unsupported_logical_values_and_non_messages(self):
         for value in ("Heart", "Filled"):
@@ -191,6 +215,9 @@ class ProtocolTests(unittest.TestCase):
                 "cannot_connect",
                 "invalid_response",
                 "board_type_mismatch",
+                "address_unreachable",
+                "duplicate_configuration",
+                "invalid_configuration_file",
                 "invalid_name",
                 "invalid_area",
                 "delivery_uncertain",

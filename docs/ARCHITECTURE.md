@@ -1,5 +1,17 @@
 # Python foundation and boundaries
 
+The Local API decoder accepts the documented bare matrix and an observed physical
+Flagship response containing exactly one `message` member whose value is the
+matrix. Both pass identical strict geometry/code checks. Duplicate members,
+escaped aliases, extra fields, nested/string layouts, outgoing `characters` and
+Cloud API envelopes remain invalid. JSON bodies are decoded independently of
+media type; the observed firmware returns `text/plain`. The parent
+`spec/local-api-current-message.md` records official-documentation review and
+the separately authorized 2026-10-26 read-only physical observation, preserving
+structure only. Both consumers exercise every pinned synthetic layout recipe in
+bare and enveloped form; no real key/message enters fixtures or logs. Publication,
+enablement, logical values and authenticated imported pins are unchanged.
+
 BACK-054/055 adoption framing is an offline candidate in
 `gateway_library_adoption_wire.py`. Independent strict request/response codecs
 check exact fields, scalar and byte/depth limits, catalog/stamp syntax, ordered

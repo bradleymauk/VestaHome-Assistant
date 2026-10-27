@@ -5,7 +5,7 @@ from types import MappingProxyType
 
 from ._native_values import NATIVE_VALUES
 from .const import MAX_RESPONSE_BYTES
-from .domain.message import LogicalMessage
+from .domain.message import LogicalMessage, _reject_constant, _unique_object
 from .errors import BoardTypeMismatch, InvalidPublishMessage, LocalApiError
 from .transition_options import validate_transition
 
@@ -37,7 +37,12 @@ def decode_message(payload: bytes) -> LogicalMessage:
     try:
         if len(payload) > MAX_RESPONSE_BYTES:
             raise ValueError()
-        matrix = json.loads(payload)
+        matrix = json.loads(
+            payload, object_pairs_hook=_unique_object, parse_constant=_reject_constant
+        )
+        # Verified physical firmware can wrap reads; keep Cloud/error objects rejected.
+        if type(matrix) is dict and set(matrix) == {"message"}:
+            matrix = matrix["message"]
         if type(matrix) is not list or len(matrix) not in (3, 6):
             raise ValueError()
         width = 15 if len(matrix) == 3 else 22
