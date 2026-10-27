@@ -23,6 +23,43 @@ Build subprocesses get a minimal environment and private HOME/cache. No global
 environment, registry, system Python or HA settings are changed. CI permissions
 remain read-only; installation and test steps have bounded deadlines.
 
+## Native attribution lifecycle selection (BACK-078)
+
+After the existing reviewed Linux environment has been bootstrapped, run:
+
+```sh
+artifacts/ha-env/bin/python -B -W error tools/run_ha_tests.py --native-attribution
+```
+
+This selects only tests_ha/test_native_attribution.py; the default command still
+runs all tests_ha. The selector does not install anything, accept paths or forward
+pytest flags. Exact Linux/Python/dependency admission, fatal warnings, no-skip
+results, private temporary directories, denied external sockets/DNS and denied
+file logging are unchanged. No new dependency or runtime pin is introduced.
+
+The eleven authored cases use actual HA 2026.10.1 users, flow/config-entry
+managers, reload/removal callbacks, device registry, admin command dispatch and
+the HA executor over temporary product stores. Provider reads return synthetic
+logical boards; publication, enablement and reachability probes are tripwires.
+Coverage includes physical/virtual create, absent/nonadmin/forged flow actors,
+serialized entry receipts, reload and Library-worker reopening, reconfigure/reauth,
+post-registry removal plus future-schedule cleanup, failed metadata projection,
+original-actor recovery by another administrator and corrupt-store reload refusal.
+
+Trusted HTTP request context and memory WebSocket clients are synthetic transport
+boundaries. This does not exercise real HTTP authentication/login, a whole HA
+process/config-store restart, a browser or an installed owner deployment. Reopening
+the private worker is not evidence of HA native persistence across power loss.
+Execution requires the supported Linux host; Windows source/policy/foundation
+checks must never be reported as these eleven HA cases passing. No WSL, system
+packages, live HA instance or credential provisioning is authorized by selection.
+
+Native fixture API review, 2026-10-26:
+
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/auth/__init__.py
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/config_entries.py
+- https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/helpers/http.py
+
 ## Dependency admission
 
 requirements-ha.in defines exact HA/harness and source-exception versions.

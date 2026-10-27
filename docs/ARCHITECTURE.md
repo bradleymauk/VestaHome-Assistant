@@ -23,6 +23,10 @@ The parent `spec/user-attribution.md` owns version/budget/recovery behavior and
 native persistence boundaries. Physical
 ACK and local persistence remain separate; attribution never authorizes a resend.
 No new UX, synchronization authority or installed/device acceptance is introduced.
+The focused native lifecycle fixture uses real pinned HA managers/users/registries
+and temporary product stores, with only transport/provider seams synthesized.
+Its selection and runtime/evidence boundaries are documented in HA_TEST_ENVIRONMENT.md;
+Windows foundation checks do not substitute for executing that Linux fixture.
 
 The owner approved BACK-054 explicit acknowledgment of unconfirmed Library edits
 on 2026-10-26. The parent spec/home-assistant-library-mutations.md owns the policy:

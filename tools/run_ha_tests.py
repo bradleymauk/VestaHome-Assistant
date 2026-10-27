@@ -1,5 +1,6 @@
 """Run actual HA fixtures in an isolated Linux environment without external I/O."""
 
+import argparse
 import importlib.metadata
 import json
 import logging
@@ -102,7 +103,18 @@ def run_required_tests(configuration, tests, temporary):
         )
 
 
-def main():
+def parse_arguments(arguments=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument(
+        "--native-attribution",
+        action="store_true",
+        help="Run only the BACK-078 native lifecycle fixture; all isolation and no-skip checks still apply.",
+    )
+    return parser.parse_args(arguments)
+
+
+def main(arguments=None):
+    options = parse_arguments(arguments)
     check_environment()
     configure_upstream_warning_filter()
     root = ROOT / "artifacts/ha-tests"
@@ -111,7 +123,8 @@ def main():
     # A private Unix socketpair is required by asyncio's event-loop self-pipe.
     # No network socket, DNS, bind/connect or external Unix service is admitted.
     sys.addaudithook(deny_network)
-    return run_required_tests("pytest-ha.ini", "tests_ha", temporary)
+    tests = "tests_ha/test_native_attribution.py" if options.native_attribution else "tests_ha"
+    return run_required_tests("pytest-ha.ini", tests, temporary)
 
 
 if __name__ == "__main__":

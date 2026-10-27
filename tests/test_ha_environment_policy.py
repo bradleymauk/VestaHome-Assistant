@@ -1,14 +1,50 @@
 """Offline admission checks for Linux environment tooling; no HA imports."""
 
 import socket
+import tempfile
 import unittest
 import warnings
+from pathlib import Path
 from unittest.mock import patch
 
 from tools import bootstrap_ha, review_ha_lock, run_ha_tests
 
 
 class HaEnvironmentPolicyTests(unittest.TestCase):
+    def test_native_attribution_selection_keeps_fixed_path_and_isolation_guards(self):
+        for arguments, selected in (
+            ([], "tests_ha"),
+            (["--native-attribution"], "tests_ha/test_native_attribution.py"),
+        ):
+            with self.subTest(arguments=arguments), tempfile.TemporaryDirectory() as temporary:
+                with (
+                    patch.object(run_ha_tests, "ROOT", Path(temporary)),
+                    patch.object(run_ha_tests, "check_environment") as environment,
+                    patch.object(
+                        run_ha_tests, "configure_upstream_warning_filter"
+                    ) as warnings_check,
+                    patch.object(run_ha_tests.sys, "addaudithook") as audit,
+                    patch.object(run_ha_tests, "run_required_tests", return_value=0) as required,
+                ):
+                    self.assertEqual(run_ha_tests.main(arguments), 0)
+                    environment.assert_called_once_with()
+                    warnings_check.assert_called_once_with()
+                    audit.assert_called_once_with(run_ha_tests.deny_network)
+                    configuration, tests, directory = required.call_args.args
+                    self.assertEqual((configuration, tests), ("pytest-ha.ini", selected))
+                    self.assertTrue(
+                        directory.is_relative_to(Path(temporary) / "artifacts/ha-tests")
+                    )
+
+    def test_native_selection_does_not_bypass_wrong_platform_or_run_partial_tests(self):
+        with patch.object(
+            run_ha_tests, "check_environment", side_effect=ValueError("Pinned Linux required")
+        ):
+            with patch.object(run_ha_tests, "run_required_tests") as required:
+                with self.assertRaises(ValueError):
+                    run_ha_tests.main(["--native-attribution"])
+                required.assert_not_called()
+
     def test_upstream_warning_exception_does_not_hide_other_warnings(self):
         with patch.object(
             run_ha_tests.importlib.metadata,

@@ -1,5 +1,21 @@
 # VestaHome Assistant work status
 
+## BACK-078 native lifecycle harness authored; Linux execution pending (2026-10-26)
+
+Adds eleven focused cases over actual pinned HA flow/config-entry/user/registry
+and admin-dispatch owners with real temporary product persistence. Provider-only
+fakes/tripwires prevent board writes, enablement and address probes. Cases cover
+create/reload/serialized actor receipts, reconfigure/reauth, native post-removal
+cleanup, metadata failure and original-author recovery, unknown/nonadmin actors
+and corrupt-store refusal before provider reads. A fixed --native-attribution
+selection keeps the existing Linux/dependency/socket/warning/no-skip gates.
+All 86 selected foundation actor/recovery/storage/runner-policy tests pass with
+no failures/skips; pinned source checks pass. These are not the eleven native
+HA cases: they are authored but unexecuted here because this Windows host has no
+installed WSL/Linux runtime. No WSL/dependency installation, CI dispatch, live HA,
+device, credential access or UX change. docs/HA_TEST_ENVIRONMENT.md records the
+exact Linux command and transport/worker-reopen versus whole-host restart limits.
+
 ## BACK-078 native attribution, portable backup and retention (2026-10-26)
 
 Native create/reconfigure retains the authenticated HTTP administrator in entry
@@ -14,7 +30,8 @@ old four-store bundles remain valid. Offline exact-plan retention requires a
 matching verified backup and protects current scopes/native stamps/creators.
 No UX, native registry restore, provider activation or live HA/device use.
 The parent spec/user-attribution.md owns guarantees; parent TODO.md owns remaining
-Windows retention, broader aging decisions and installed HA lifecycle acceptance.
+broader aging decisions and installed HA lifecycle acceptance; Windows retention
+is implemented in the parent repository.
 Verification: 184 selected socket-blocked backend/recovery/backup/package tests
 and all 541 frontend checks pass, with no failures or skips; pinned lint/format/
 text checks pass. No installed HA lifecycle or device acceptance is claimed.
