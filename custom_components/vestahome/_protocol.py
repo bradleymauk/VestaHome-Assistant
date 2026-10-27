@@ -9,7 +9,9 @@ from .domain.message import LogicalMessage, _reject_constant, _unique_object
 from .errors import BoardTypeMismatch, InvalidPublishMessage, LocalApiError
 from .transition_options import validate_transition
 
-_LOCAL_CODES = MappingProxyType({name: code for code, name in NATIVE_VALUES.items()})
+_LOCAL_CODES = MappingProxyType(
+    {name: code for code, name in NATIVE_VALUES.items()} | {"Heart": 62}
+)
 
 
 def encode_message(

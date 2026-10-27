@@ -41,7 +41,7 @@ export class GatewayManagementPanel {
     this.q('[data-gateway-approve]').disabled=!ready;this.q('[data-gateway-reject]').disabled=!ready;
     this.q('[data-gateway-approve]').textContent=pending?.operation==='unpair'?'approve unpair':'approve pairing';
     this.q('[data-gateway-consent-label]').hidden=!pending||pending.state!=='requested';this.q('[data-gateway-consent]').disabled=!ready;
-    this.checkpoint.lock();
+    this.checkpoint.lock();this.computers?.lock();
   }
   draw(){
     const pending=this.state?.pending,details=this.q('[data-gateway-details]');details.replaceChildren();

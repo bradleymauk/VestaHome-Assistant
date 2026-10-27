@@ -4,6 +4,15 @@ VestaHome Assistant owns its Shared Library inherently. There is no separate
 Library enablement wizard or per-computer Library switch. Each approved computer
 uses Shared Library; disconnect retains cached read-only viewing.
 
+The HA settings page is named VestaHome, with the WPF brand-orange title/tab.
+Titles/subtitles remain outside the scrolling body on every settings page in
+both products. Computer membership is implicit; no Shared Library required label.
+One bottom-right save applies auto-approval and edited computer execution choices
+in a single compare-and-save revision. Invalid, stale or revoked rows reject the
+whole batch; no partial change is persisted. Approval/revocation remain explicit
+confirmed actions. Saving unrelated execution choices does not renew standing
+auto-approval authority.
+
 Publishing and Schedule execution default to yes for new approvals and are
 editable independently per computer. Revocation blocks new admitted requests;
 already dispatched physical writes cannot be undone. Auto-approve new computers
@@ -29,6 +38,8 @@ guarantee. Uncertain edits, copies, approvals, and physical writes never replay.
 
 The browser-only administrator command `vestahome/computers` accepts exact action
 fields: status; auto (revision/enabled); edit (revision/client/publishing/scheduling);
+save (revision/auto_approve/computers, each changed row containing exactly client,
+publishing and scheduling, at most 256 unique approved clients);
 revoke (revision/client); approve (revision/client/confirmed); restore-review
 (revision/confirmed); retry-setup (confirmed, no paths). Revisions are canonical nonnegative decimal strings. Changes
 are compare-and-save and fenced against the granting browser at commit. Status

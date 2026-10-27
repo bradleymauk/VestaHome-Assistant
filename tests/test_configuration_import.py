@@ -30,19 +30,28 @@ def values():
         "Endpoint": "http://board.local:7000",
         "Enablement Token": "synthetic-token",
         "Local API Key": "synthetic-key",
+        "Bit": "Heart",
     }
 
 
 class ConfigurationImportTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
 
+    def test_bit_variant_roundtrip_and_legacy_default(self):
+        text = format_configuration_file({**values(), "Bit": "Degree"})
+        self.assertEqual(parse_configuration_file(text)["Bit"], "Degree")
+        legacy = text.replace("Version: 2", "Version: 1").replace("Bit: Degree\r\n", "")
+        self.assertNotIn("Bit", parse_configuration_file(legacy))
+        with self.assertRaises(ConfigurationFileError):
+            parse_configuration_file(text.replace("Bit: Degree", "Bit: Unknown"))
+
     def test_versioned_roundtrip_and_rejected_versions_fields_and_products(self):
         text = format_configuration_file(values())
-        self.assertIn("Format: vestahome.board-configuration\r\nVersion: 1", text)
+        self.assertIn("Format: vestahome.board-configuration\r\nVersion: 2", text)
         self.assertEqual(parse_configuration_file(text), values())
         self.assertEqual(parse_configuration_file(text.replace("\r\n", "\n")), values())
         for old, new in (
-            ("Version: 1", "Version: 2"),
+            ("Version: 2", "Version: 3"),
             ("Product: Flagship", "Product: Note"),
             ("API: Local", "API: Cloud"),
             ("Name: Studio", "Location: Studio"),

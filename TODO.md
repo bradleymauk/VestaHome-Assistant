@@ -1,5 +1,27 @@
 # VestaHome Assistant work status
 
+## WPF-014 Flagship Heart/Degree
+
+Per-board special-bit configuration, default Heart, is implemented in the native
+save journal, setup/import and product editor. Both aliases share a physical slot
+without rewriting layouts. Rendering uses red Heart on either finish, including
+detached previews/guide; shortcuts and the context menu follow the active variant.
+Version-2 private backups preserve the selection; legacy v1 defaults to Heart.
+Pinned source is 3b63597; 1,303 Python and 543 frontend tests pass without failures
+or skips, as do synthetic 1k/2k/2.5k storage-scale checks. Actual-browser checks
+confirm variant save/reopen, single guide entry, context-menu choices, red Heart
+on either finish, equal 62px board/bit previews, and immediate draft-finish changes.
+Black/White samples retain their own finish. The HA popup omits its visible
+heading/Cancel button; Escape/outside dismissal remains. Owner review is pending.
+
+The BACK-054/055 settings follow-up uses an orange VestaHome title/tab, fixed
+page title/subtitle rows and one bottom-right atomic computer-settings save.
+Batch tests reject invalid/stale rows without partial writes. Browser review
+confirms a single Save outside the scroller and no Shared Library required label.
+VestaHome's sub-tabs stay with the fixed title/subtitle. Color/Bit groups use
+group semantics instead of implicit labels; hovering White/Degree no longer
+highlights Black/Heart. Actual-browser checks confirm both behaviors.
+
 ## BACK-054 / BACK-055 / BACK-078 consolidated Sharing and author presentation
 
 Implemented implicit Shared Library and normal HA-managed setup/checkpoint,

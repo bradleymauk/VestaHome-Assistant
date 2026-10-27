@@ -17,10 +17,11 @@ class NativeBoardSettings:
     device_id: str | None
     area_id: str | None
     polling: bool
+    special_bit: str = "Heart"
 
     @classmethod
     def from_document(cls, value):
-        if type(value) is not dict or set(value) != {
+        if type(value) is not dict or set(value) - {"special_bit"} != {
             "entry_id",
             "name",
             "virtual",
@@ -37,6 +38,7 @@ class NativeBoardSettings:
             or any(ord(character) < 32 for character in value["name"])
             or type(value["virtual"]) is not bool
             or type(value["polling"]) is not bool
+            or value.get("special_bit", "Heart") not in ("Heart", "Degree")
             or (value["device_id"] is None and value["area_id"] is not None)
         ):
             raise BoardSettingsError("invalid_board_settings")
@@ -53,6 +55,7 @@ class NativeBoardSettings:
             "device_id": self.device_id,
             "area_id": self.area_id,
             "polling": self.polling,
+            **({"special_bit": self.special_bit} if self.special_bit != "Heart" else {}),
         }
 
     def accepts_intermediate(self, current, proposed):
@@ -64,6 +67,7 @@ class NativeBoardSettings:
             and current.name in (self.name, proposed.name)
             and current.area_id in (self.area_id, proposed.area_id)
             and current.polling in (self.polling, proposed.polling)
+            and current.special_bit in (self.special_bit, proposed.special_bit)
         )
 
 

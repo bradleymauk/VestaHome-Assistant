@@ -25,10 +25,10 @@ never establish compatibility with that error contract.
 
 - Lowercase letters normalize to uppercase without a warning.
 - `*` and `°` both produce the logical Degree value in plain text and direct
-  bit editing; the board renders `°`.
-- In direct bit editing, Shift+H produces the logical Heart value on Note and
-  Note Array. Flagship retains ordinary letter-H input because it does not
-  support Heart.
+  bit editing; the board renders its configured Heart or Degree variant.
+- In direct bit editing, Shift+H produces logical Heart on Heart-configured
+  Flagship boards and on Note/Note Array. Degree-configured Flagship retains H.
+  See `special-bit.md`; portable layouts retain their original logical values.
 - CRLF and CR normalize to LF. LF creates an explicit row boundary.
 - Tabs normalize to spaces. Leading and trailing whitespace on each explicit
   line is removed.

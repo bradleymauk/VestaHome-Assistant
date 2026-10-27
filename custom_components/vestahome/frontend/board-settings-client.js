@@ -1,26 +1,27 @@
 // HA-owned metadata only: never browser storage, board I/O or a sync protocol.
 const identity=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
 const exact=(value,keys)=>value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===[...keys].sort().join(',');
+const withBit=(row,keys)=>exact(row,keys)||exact(row,[...keys,'special_bit'])&&['Heart','Degree'].includes(row.special_bit);
 const codes=new Set(['settings_unavailable','settings_busy','settings_closed','invalid_board_settings','stale_board_settings','board_settings_changed','board_settings_limit','unauthorized']);
 const failure=code=>Object.assign(new Error('Board settings were not confirmed. Reload before saving again.'),{code:codes.has(code)?code:'settings_unavailable'});
 export function boardSettingsSnapshot(value){
   if(!exact(value,['version','revision','preferred_entry_id','boards'])||value.version!==1||typeof value.revision!=='string'||!/^(0|[1-9][0-9]{0,18})$/.test(value.revision)||BigInt(value.revision)>9223372036854775807n||(value.preferred_entry_id!==null&&!identity(value.preferred_entry_id))||!Array.isArray(value.boards)||value.boards.length>256)throw failure('invalid_board_settings');
   const seen=new Set();
   const boards=value.boards.map(row=>{
-    if(!exact(row,['entry_id','name','virtual','available','appearance'])||!identity(row.entry_id)||seen.has(row.entry_id)||typeof row.name!=='string'||[...row.name].length>256||typeof row.virtual!=='boolean'||typeof row.available!=='boolean'||(row.appearance!==null&&!['Black','White'].includes(row.appearance)))throw failure('invalid_board_settings');
+    if(!withBit(row,['entry_id','name','virtual','available','appearance'])||!identity(row.entry_id)||seen.has(row.entry_id)||typeof row.name!=='string'||[...row.name].length>256||typeof row.virtual!=='boolean'||typeof row.available!=='boolean'||(row.appearance!==null&&!['Black','White'].includes(row.appearance)))throw failure('invalid_board_settings');
     seen.add(row.entry_id);return Object.freeze({...row});
   });
   return Object.freeze({...value,boards:Object.freeze(boards)});
 }
 export function boardManagementSnapshot(value){
   if(!exact(value,['version','revision','preferred_entry_id','boards','areas','baseline','recovery'])||value.version!==2||!Array.isArray(value.boards)||!Array.isArray(value.areas)||value.areas.length>1024||typeof value.baseline!=='string'||!/^[a-f0-9]{64}$/.test(value.baseline))throw failure('invalid_board_settings');
-  const native=row=>{if(!exact(row,['entry_id','name','virtual','device_id','area_id','polling','available','appearance'])||typeof row.polling!=='boolean'||(row.device_id!==null&&!identity(row.device_id))||(row.area_id!==null&&!identity(row.area_id))||(row.device_id===null&&row.area_id!==null))throw failure('invalid_board_settings');return Object.freeze({...row});};
+  const native=row=>{if(!withBit(row,['entry_id','name','virtual','device_id','area_id','polling','available','appearance'])||typeof row.polling!=='boolean'||(row.device_id!==null&&!identity(row.device_id))||(row.area_id!==null&&!identity(row.area_id))||(row.device_id===null&&row.area_id!==null))throw failure('invalid_board_settings');return Object.freeze({...row});};
   const base=boardSettingsSnapshot({version:1,revision:value.revision,preferred_entry_id:value.preferred_entry_id,boards:value.boards.map(row=>({entry_id:row.entry_id,name:row.name,virtual:row.virtual,available:row.available,appearance:row.appearance}))});
   const seen=new Set(),areas=value.areas.map(row=>{if(!exact(row,['area_id','name'])||!identity(row.area_id)||seen.has(row.area_id)||typeof row.name!=='string'||[...row.name].length>256)throw failure('invalid_board_settings');seen.add(row.area_id);return Object.freeze({...row});});
   let recovery=null;
   if(value.recovery!==null){
     const review=value.recovery;if(!exact(review,['can_finish','requested'])||typeof review.can_finish!=='boolean'||!exact(review.requested,['preferred_entry_id','boards'])||!Array.isArray(review.requested.boards)||review.requested.boards.length>256||(review.requested.preferred_entry_id!==null&&!identity(review.requested.preferred_entry_id)))throw failure('invalid_board_settings');
-    const ids=new Set(),boards=review.requested.boards.map(row=>{if(!exact(row,['entry_id','name','virtual','device_id','area_id','polling','appearance']))throw failure('invalid_board_settings');const admitted=native({...row,available:false});if(!identity(row.entry_id)||ids.has(row.entry_id)||typeof row.name!=='string'||[...row.name].length>256||typeof row.virtual!=='boolean'||!['Black','White'].includes(row.appearance))throw failure('invalid_board_settings');ids.add(row.entry_id);return admitted;});
+    const ids=new Set(),boards=review.requested.boards.map(row=>{if(!withBit(row,['entry_id','name','virtual','device_id','area_id','polling','appearance']))throw failure('invalid_board_settings');const admitted=native({...row,available:false});if(!identity(row.entry_id)||ids.has(row.entry_id)||typeof row.name!=='string'||[...row.name].length>256||typeof row.virtual!=='boolean'||!['Black','White'].includes(row.appearance))throw failure('invalid_board_settings');ids.add(row.entry_id);return admitted;});
     recovery=Object.freeze({can_finish:review.can_finish,requested:Object.freeze({...review.requested,boards:Object.freeze(boards)})});
   }
   return Object.freeze({...base,version:2,boards:Object.freeze(value.boards.map(native)),areas:Object.freeze(areas),baseline:value.baseline,recovery});

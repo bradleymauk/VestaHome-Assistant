@@ -62,6 +62,7 @@
           "enablement_token": "Emailed enablement token",
           "name": "Board name",
           "appearance": "Color",
+          "special_bit": "Bit",
           "area_id": "Home Assistant Area ID (optional)",
           "polling": "Enable automatic reads (30 minutes)",
           "action": "Action"

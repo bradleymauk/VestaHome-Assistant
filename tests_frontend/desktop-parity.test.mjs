@@ -282,7 +282,10 @@ test('Guide uses WPF summary and canonical punctuation columns, not aliases or u
   const glyphs={A:'A',Z:'Z',0:'Zero',9:'Nine',' ':'Blank','!':'ExclamationMark','*':'Degree','°':'Degree','ſ':'S'},values=new Set(['Red','Blue','Heart']);
   const columns=guideKeyColumns(glyphs,values);assert.equal(columns.length,3);assert.deepEqual(columns[0].map(entry=>entry.key),['A – Z','0 – 9','Shift + R','Shift + B']);
   assert.deepEqual(columns.slice(1).flat().map(entry=>entry.key),['!','*','Space']);
-  assert.equal(guideKeyColumns(glyphs,values,{supportsHeart:true})[0].at(-1).key,'Shift + H');
+  const heart=guideKeyColumns(glyphs,values,{supportsHeart:true});
+  assert.equal(heart[0].at(-1).key,'Shift + H');
+  assert.equal(heart.flat().filter(entry=>entry.values.includes('Heart')).length,1);
+  assert.equal(heart[2].some(entry=>entry.values.includes('Degree')),false);
 });
 
 test('Add category while saving retains the captured board and name and selects the new category',async()=>{

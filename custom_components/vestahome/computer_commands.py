@@ -7,6 +7,7 @@ async def dispatch(owner, reviewer, message):
         "status": set(),
         "auto": {"revision", "enabled"},
         "edit": {"revision", "client", "publishing", "scheduling"},
+        "save": {"revision", "auto_approve", "computers"},
         "revoke": {"revision", "client"},
         "restore-review": {"revision", "confirmed"},
     }
@@ -35,7 +36,36 @@ async def dispatch(owner, reviewer, message):
         tokens = owner.tokens
 
         def update(value):
-            if action == "auto":
+            if action == "save":
+                rows = message["computers"]
+                if (
+                    type(message["auto_approve"]) is not bool
+                    or value["restore_pending"]
+                    or type(rows) is not list
+                    or len(rows) > 256
+                ):
+                    raise ValueError()
+                seen = set()
+                for proposed in rows:
+                    if (
+                        type(proposed) is not dict
+                        or set(proposed) != {"client", "publishing", "scheduling"}
+                        or type(proposed["client"]) is not str
+                        or proposed["client"] in seen
+                        or any(
+                            type(proposed[key]) is not bool for key in ("publishing", "scheduling")
+                        )
+                    ):
+                        raise ValueError()
+                    seen.add(proposed["client"])
+                    row = value["computers"].get(proposed["client"])
+                    if row is None or not row["approved"]:
+                        raise ValueError()
+                    row.update(publishing=proposed["publishing"], scheduling=proposed["scheduling"])
+                if value["auto_approve"] != message["auto_approve"]:
+                    value["auto_approve"] = message["auto_approve"]
+                    value["approver_user"], value["approver_token"] = reviewer_user, reviewer_token
+            elif action == "auto":
                 if type(message["enabled"]) is not bool or value["restore_pending"]:
                     raise ValueError()
                 value["auto_approve"] = message["enabled"]

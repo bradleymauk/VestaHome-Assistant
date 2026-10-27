@@ -18,6 +18,8 @@ PATHS = frozenset(
         "spec/message.schema.json",
         "spec/bit-values.json",
         "spec/formatting.md",
+        "spec/special-bit.md",
+        "spec/board-configuration-file.md",
         "spec/playground-editing.md",
         "spec/test-vectors/playground-editing-v1.json",
         "spec/errors.md",
@@ -47,6 +49,7 @@ PATHS = frozenset(
         "src/VestaHome.Wpf/Resources/Text/AppText.cs",
         "src/VestaHome.Wpf/Resources/Text/AppText.Playground.cs",
         "src/VestaHome.Wpf/Resources/Text/AppText.Settings.cs",
+        "src/VestaHome.Wpf/Resources/Text/AppText.SpecialBit.cs",
         "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
         "src/VestaHome.Wpf/Resources/Text/AppText.About.cs",
         "src/VestaHome.Wpf/Resources/Text/AppText.Diagnostics.cs",
@@ -61,6 +64,7 @@ UI_LABELS = ROOT / "custom_components/vestahome/frontend/shared-labels.js"
 UI_RESOURCES = ROOT / "custom_components/vestahome/frontend/settings-resources.js"
 GRAPHIC_CATALOG = ROOT / "custom_components/vestahome/graphic-catalog-v1.json"
 LABEL_NAMES = {
+    "AppText.SpecialBit.cs": ("SpecialBitLabel", "SpecialBitHelp"),
     "AppText.Setup.cs": (
         "ImportConfiguration",
         "ImportConfigurationFailed",
@@ -426,6 +430,16 @@ def generated_native_values(contents):
         if "Flagship" not in value.get("devices", ["Flagship"]):
             continue
         code, name = value["nativeCode"], value["name"]
+        if value.get("canonicalAlias") is not None:
+            if (
+                name != "Heart"
+                or value["canonicalAlias"] != "Degree"
+                or code != 62
+                or vbml_mapping.get(code) != "Degree"
+                or value["localApiSupported"] is not True
+            ):
+                raise ValueError("Invalid physical symbol alias.")
+            continue
         if type(code) is not int or code in vbml_mapping or not name.isidentifier():
             raise ValueError("Invalid private native mapping.")
         vbml_mapping[code] = name

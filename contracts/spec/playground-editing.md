@@ -18,7 +18,8 @@ Library/Publish History retention. Owner decisions recorded 2026-10-18:
   and reports unsupported input/overflow rather than truncating it.
 - Shift+R/O/Y/G/B/V/W/K fills Red/Orange/Yellow/Green/Blue/Violet/White/Black;
   a single bit advances, a range retains selection. Heart requires target support;
-  Shift+H is ordinary H on Flagship. CapsLock alone does not select colors.
+  Shift+H is ordinary H on Degree-configured Flagship and Heart on the default
+  Heart-configured Flagship. See `special-bit.md`. CapsLock alone does not select colors.
 - Copy one bit as its logical name; paste a trimmed case-insensitive logical name
   across the selection. Copy ranges as version/rows/columns/bits JSON; paste at the
   active corner, reject overflow atomically, then select the pasted rectangle.

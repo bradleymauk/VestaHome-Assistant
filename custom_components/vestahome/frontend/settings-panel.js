@@ -10,7 +10,18 @@ import {presentationSettings,presentationPreference,PREFERENCE_ERROR} from './pr
 export {DEFAULT_PRESENTATION,presentationSettings,presentationPreference} from './presentation-settings.js';
 
 const APPLY_ERROR='Settings could not be applied. Reopen Settings and try again.';
-const VESTAHOME_NAME='Sharing';
+const VESTAHOME_NAME='VestaHome';
+
+// Keep page identity outside the independently scrolling content, retaining the
+// actual controls and their listeners rather than reconstructing page markup.
+export function installSettingsHeaders(dialog){
+  for(const section of dialog.querySelectorAll('.settings-body>section')){
+    const heading=section.querySelector('.settings-section-heading,.settings-about-header'),subtitle=section.querySelector('.settings-subtitle'),tabs=section.querySelector('.sharing-tabs');
+    const header=document.createElement('div'),body=document.createElement('div');header.className='settings-page-header';body.className='settings-page-content';
+    if(heading)header.append(heading);if(subtitle)header.append(subtitle);if(tabs)header.append(tabs);
+    body.append(...section.childNodes);section.append(header,body);
+  }
+}
 
 // Rehost existing controls, retaining listeners, live regions and native form ownership.
 export function installSettingsFooter(dialog){
@@ -82,7 +93,7 @@ export class SettingsPanel {
     for(const button of this.dialog.querySelectorAll('[data-speed-step]'))button.onclick=()=>{const input=this.q('[data-speed]');if(input.disabled)return;input.stepUp(Number(button.dataset.speedStep));this.clearFeedback();};
     for(const button of this.dialog.querySelectorAll('[data-page]')){button.onclick=()=>this.page(button.dataset.page);button.onkeydown=event=>this.navigate(event,button);}
     this.dialog.oncancel=event=>{event.preventDefault();this.dialog.close();};this.dialog.onclose=()=>{this.boards.close();this.categories.close();this.information.close();this.gateway.close();this.clearFeedback();this.q('[data-speed]').value='';this.q('[data-enabled]').checked=this.current.animationEnabled;if(workspace.isConnected)this.button.focus();};
-    dialogChrome(this.dialog);this.footer=installSettingsFooter(this.dialog);this.q('[data-speed]').title=this.q('#settings-animation-help').textContent;this.apply(this.current);this.profile=new ProfilePanel(this);
+    dialogChrome(this.dialog);this.footer=installSettingsFooter(this.dialog);this.q('[data-speed]').title=this.q('#settings-animation-help').textContent;this.apply(this.current);this.profile=new ProfilePanel(this);installSettingsHeaders(this.dialog);
   }
   q(selector){return this.dialog.querySelector(selector);}
   page(name){
@@ -91,7 +102,7 @@ export class SettingsPanel {
     if(this.pageName==='vestahome'&&name!=='vestahome')this.gateway?.close();
     const changed=this.pageName!==name;this.pageName=name;this.footer?.show(name);
     for(const button of this.dialog.querySelectorAll('[data-page]')){const active=button.dataset.page===name;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;this.q('#settings-'+button.dataset.page).hidden=!active;}
-    if(changed){const body=this.q('.settings-body');if(body)body.scrollTop=0;}
+    if(changed){const body=this.q('.settings-body');if(body)body.scrollTop=0;const content=this.q('#settings-'+name)?.querySelector?.('.settings-page-content');if(content)content.scrollTop=0;}
     if(changed&&this.dialog.open){if(name==='categories')this.categories?.open();if(name==='diagnostics')this.information?.open();if(name==='vestahome')this.gateway?.open();}
   }
   navigate(event,button){const pages=[...this.dialog.querySelectorAll('[data-page]')].map(tab=>tab.dataset.page),index=pages.indexOf(button.dataset.page);const next=event.key==='Home'?0:event.key==='End'?pages.length-1:event.key==='ArrowDown'||event.key==='ArrowRight'?(index+1)%pages.length:event.key==='ArrowUp'||event.key==='ArrowLeft'?(index+pages.length-1)%pages.length:-1;if(next<0)return;event.preventDefault();this.page(pages[next]);this.q(`[data-page="${pages[next]}"]`).focus();}

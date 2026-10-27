@@ -1,5 +1,17 @@
 # Python foundation and boundaries
 
+Flagship special-bit selection is native config-entry metadata, journaled with
+other board edits. Missing legacy metadata defaults Heart. The private decoder
+keeps canonical Degree for the shared physical slot; outbound logical Heart is an
+alias. Frontend rendering applies each board's Heart/Degree setting, including
+detached previews, without mutating logical Library or schedule data. See the
+pinned spec/special-bit.md and board-configuration-file.md for version-2 backups.
+Choice previews follow the unsaved Color immediately. Explicit Black/White
+thumbnails override the surrounding workspace finish; both groups share preview
+height. Groups use labelled group containers rather than HTML labels around
+multiple buttons, avoiding implicit hover/activation of the first control.
+Settings identity and internal VestaHome tabs sit outside scrolling content.
+
 ## Managed computer connections and fixed product author
 
 The current BACK-054/055/078 composition uses `computer_host.py` over a private

@@ -15,7 +15,8 @@ export function configurationFile(values){
   for(const name of fields){const value=values[name];if(typeof value!=='string'||!value||/[\x00-\x1f\x7f-\x9f]/.test(value)||value.trim()!==value)throw Error(T.importFailed);}
   if(values.Name.length>100||values.Location.length>100||values.Product!=='Flagship'||values.API!=='Local'||!['Black','White'].includes(values.Color))throw Error(T.importFailed);
   for(const name of ['Enablement Token','Local API Key'])if(!/^[\x21-\x7e]{1,512}$/.test(values[name]))throw Error(T.importFailed);
-  const text=['Vestaboard API key backup','PRIVATE: This file contains an unencrypted enablement token and API key. Keep it in a safe location.','Format: vestahome.board-configuration','Version: 1','',...fields.map(name=>`${name}: ${values[name]}`),''].join('\r\n');
+  const bit=values.Bit??'Heart';if(!['Heart','Degree'].includes(bit))throw Error(T.importFailed);
+  const text=['Vestaboard API key backup','PRIVATE: This file contains an unencrypted enablement token and API key. Keep it in a safe location.','Format: vestahome.board-configuration','Version: 2','',...fields.map(name=>`${name}: ${values[name]}`),`Bit: ${bit}`,''].join('\r\n');
   if(new TextEncoder().encode(text).length>CONFIGURATION_MAX_BYTES)throw Error(T.importFailed);return text;
 }
 export function chooseConfigurationFile(actions,host,submit,{initial=false,buttonHost=host,before=null}={}){

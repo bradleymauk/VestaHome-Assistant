@@ -343,7 +343,12 @@ class BoardSetupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["data"], {"origin": ORIGIN, "api_key": "new-synthetic-key"})
         self.assertEqual(
             result["options"],
-            {"setup_appearance": "White", "initial_area_id": "studio", "initial_polling": False},
+            {
+                "setup_appearance": "White",
+                "special_bit": "Heart",
+                "initial_area_id": "studio",
+                "initial_polling": False,
+            },
         )
         self.assertIsNone(flow._generated)
         activate.assert_awaited_once()

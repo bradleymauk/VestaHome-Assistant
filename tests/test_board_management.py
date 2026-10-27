@@ -151,6 +151,16 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.devices.writes, [])
         self.assertEqual(await self.owner.read(), state)
 
+    async def test_special_bit_edit_is_native_metadata_and_can_return_to_heart(self):
+        change = await self.edit()
+        change["native_after"][0]["special_bit"] = "Degree"
+        saved = await self.request("save", change)
+        self.assertEqual(saved["boards"][0]["special_bit"], "Degree")
+        self.assertEqual(self.entries.entry.options["special_bit"], "Degree")
+        old = self.native.capture()[0]
+        self.native.apply(old, replace(old, special_bit="Heart"))
+        self.assertEqual(self.native.capture()[0].special_bit, "Heart")
+
     async def test_invalid_native_field_or_changed_membership_is_refused_before_prepare(self):
         for change in ("unknown", "virtual", "device", "area", "missing", "secret"):
             request = await self.edit()

@@ -101,6 +101,11 @@ def websocket_capabilities(hass, connection, msg):
                         else {}
                     ),
                     **({"virtual": True} if entry.data.get(CONF_PLAYGROUND) is True else {}),
+                    **(
+                        {"special_bit": "Degree"}
+                        if getattr(entry, "options", {}).get("special_bit") == "Degree"
+                        else {}
+                    ),
                 }
                 for entry in entries
                 if _loaded_board(hass, entry.entry_id)

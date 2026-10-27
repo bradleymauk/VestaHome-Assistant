@@ -72,7 +72,7 @@
     { "name": "White", "nativeCode": 69, "localApiSupported": true },
     { "name": "Black", "nativeCode": 70, "localApiSupported": true },
     { "name": "Filled", "nativeCode": 71, "localApiSupported": false },
-    { "name": "Heart", "nativeCode": 62, "localApiSupported": false, "devices": ["Note", "NoteArray"] }
+    { "name": "Heart", "nativeCode": 62, "localApiSupported": true, "canonicalAlias": "Degree", "devices": ["Flagship", "Note", "NoteArray"] }
   ],
   "undefinedNativeCodes": [43, 45, 51, 57, 58, 61]
 }

@@ -9,14 +9,51 @@ for(const name of ['HTMLElement','customElements','window'])saved.set(name,Objec
 globalThis.HTMLElement=class {};
 globalThis.customElements={get:name=>registry.get(name),define:(name,value)=>registry.set(name,value)};
 globalThis.window={};
-let Workspace;
-try {await import('../custom_components/vestahome/frontend/index.js');Workspace=registry.get('vestahome-workspace');}
+let Workspace,renderBoard;
+try {({renderBoard}=await import('../custom_components/vestahome/frontend/index.js'));Workspace=registry.get('vestahome-workspace');}
 finally {for(const [name,descriptor] of saved){if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}}
 function workspace(){
   const w=Object.create(Workspace.prototype);w.draft=new Draft({A:'A',R:'R',' ':'Blank'});w.capabilities={display:{}};w.shadowRoot={querySelector:()=>null};
   w.error={textContent:''};w.copyNotice={textContent:''};w.edit=fn=>{try{fn();w.error.textContent='';}catch(error){w.error.textContent=error.message;}};return w;
 }
 function key(w,value,modifiers={}){let prevented=false;w.key({key:value,...modifiers,preventDefault(){prevented=true;}});return prevented;}
+
+test('Detached previews use the explicit board variant and style Heart as a red glyph, not a red face',()=>{
+  const original=globalThis.document;globalThis.document={createElement:()=>({dataset:{}})};
+  try{
+    for(const variant of ['Heart','Degree']){
+      const element={replaceChildren(...children){this.children=children;},setAttribute(){}};
+      renderBoard(element,['Heart','Degree'],{},-1,[],'Preview',variant);
+      assert.deepEqual(element.children.map(cell=>cell.textContent),Array(2).fill(variant==='Heart'?'♥':'°'));
+      assert.deepEqual(element.children.map(cell=>cell.dataset.color),Array(2).fill(variant==='Heart'?'Heart':undefined));
+    }
+  }finally{if(original===undefined)delete globalThis.document;else globalThis.document=original;}
+});
+
+test('Playground context menu removes Blank and offers a working Heart only for Heart boards',()=>{
+  const names=['document','innerWidth','innerHeight'],saved=names.map(name=>Object.getOwnPropertyDescriptor(globalThis,name));
+  const rect=()=>({left:0,bottom:40,width:200,height:200});
+  const node=tag=>({tag,children:[],dataset:{},style:{},append(...children){this.children.push(...children);},setAttribute(){},focus(){},close(){this.open=false;},showModal(){this.open=true;},getBoundingClientRect:rect,querySelectorAll(){return this.children.flatMap(child=>[...(child.tag==='button'&&child.dataset.bitChoice?[child]:[]),...child.querySelectorAll()]);}});
+  globalThis.document={createElement:node};globalThis.innerWidth=1200;globalThis.innerHeight=800;
+  try{
+    for(const variant of ['Heart','Degree']){
+      const w=workspace();w.entryId='synthetic';w.capabilities.boards=[{entry_id:'synthetic',special_bit:variant}];w.shadowRoot.append=()=>{};w.preview={children:[{getBoundingClientRect:rect}]};
+      w.buildColorPicker();w.openColors();
+      assert.equal(w.colorDialog.children.some(child=>child.tag==='h2'||child.tag==='button'),false);
+      const choices=w.colorDialog.querySelectorAll(),heart=choices.find(choice=>choice.dataset.bitChoice==='Heart');
+      assert.equal(choices.some(choice=>choice.dataset.bitChoice==='Blank'),false);
+      assert.equal(heart.hidden,variant!=='Heart');heart.onclick();
+      assert.equal(w.draft.cells[0],variant==='Heart'?'Heart':'Blank');
+    }
+  }finally{names.forEach((name,index)=>{if(saved[index])Object.defineProperty(globalThis,name,saved[index]);else delete globalThis[name];});}
+});
+
+test('Flagship Shift+H uses the selected physical special bit without changing H on Degree boards',()=>{
+  for(const [variant,expected] of [['Heart','Heart'],['Degree','H']]){
+    const w=workspace();w.draft=new Draft({H:'H'});w.entryId='synthetic';w.capabilities.boards=[{entry_id:'synthetic',special_bit:variant}];
+    if(!key(w,'H',{shiftKey:true}))w.draft.type('H');assert.equal(w.draft.cells[0],expected);
+  }
+});
 
 test('Per-board appearance overrides the legacy fallback without changing the board or active target',()=>{
   const w=workspace(),before=w.draft.snapshot();let finish='Black';

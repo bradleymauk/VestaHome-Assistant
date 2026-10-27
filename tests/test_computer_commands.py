@@ -61,6 +61,33 @@ class ComputerCommandTests(unittest.TestCase):
         self.assertFalse(state["restore_pending"])
         self.assertTrue(all(not row["approved"] for row in state["computers"]))
 
+    def test_one_save_atomically_applies_auto_approval_and_all_changed_computers(self):
+        state = self.call()
+        changes = [
+            dict(client=row["client"], publishing=False, scheduling=False)
+            for row in state["computers"]
+        ]
+        saved = self.call("save", revision=state["revision"], auto_approve=True, computers=changes)
+        self.assertEqual(int(saved["revision"]), int(state["revision"]) + 1)
+        self.assertTrue(saved["auto_approve"])
+        self.assertTrue(
+            all(not row["publishing"] and not row["scheduling"] for row in saved["computers"])
+        )
+        self.assertEqual(self.call(), saved)
+
+    def test_batch_rejects_duplicate_invalid_or_stale_rows_without_partial_persistence(self):
+        state = self.call()
+        first = dict(client=state["computers"][0]["client"], publishing=False, scheduling=False)
+        for rows in (
+            [first, first],
+            [first, dict(client="missing", publishing=True, scheduling=True)],
+            [{**first, "shared_library": False}],
+            [{**first, "publishing": 1}],
+        ):
+            with self.subTest(rows=rows), self.assertRaises((ValueError, LibraryError)):
+                self.call("save", revision=state["revision"], auto_approve=True, computers=rows)
+            self.assertEqual(self.call(), state)
+
 
 class ExecutionPolicyCodecTests(unittest.TestCase):
     def test_exact_request_rejects_duplicates_foreign_shape_and_noncanonical_uuid(self):

@@ -136,7 +136,7 @@ test('Physical setup stages full details before explicit authentication and clea
   actions.key.value='throw-away-synthetic';actions.dialog.querySelectorAll('button').find(button=>button.textContent===T.back).onclick();assert.equal(actions.key.value,'');assert.equal(actions.setupStage,'details');
   await actions.dialog.querySelectorAll('button').find(button=>button.textContent===T.next).onclick();assert.equal(calls.length,2);
   const current=actions.dialog.querySelectorAll('form')[0],existing=current.children[1].querySelectorAll('input').find(field=>field.type==='checkbox');
-  existing.checked=true;existing.onchange();actions.secretFields[0].value='synthetic-token';actions.key.value='explicit-synthetic';await actions.dialog.querySelectorAll('button').find(button=>button.className==='primary').onclick();assert.deepEqual(calls[2],['POST','config/config_entries/flow/flow-a',{origin:'http://synthetic.invalid',name:'Studio',appearance:'Black',area_id:'',polling:true,enablement_token:'synthetic-token',api_key:'explicit-synthetic'}]);assert.equal(actions.key,null);
+  existing.checked=true;existing.onchange();actions.secretFields[0].value='synthetic-token';actions.key.value='explicit-synthetic';await actions.dialog.querySelectorAll('button').find(button=>button.className==='primary').onclick();assert.deepEqual(calls[2],['POST','config/config_entries/flow/flow-a',{origin:'http://synthetic.invalid',name:'Studio',appearance:'Black',special_bit:'Heart',area_id:'',polling:true,enablement_token:'synthetic-token',api_key:'explicit-synthetic'}]);assert.equal(actions.key,null);
 }));
 
 test('Authentication labels retain the exact reviewed WPF source revision and literals',()=>{
@@ -190,7 +190,7 @@ test('Existing-key authentication retains the token, requires both fields and ex
   try{await copy.onclick();assert.equal(copied,'synthetic-key');}finally{if(previous)Object.defineProperty(globalThis,'navigator',previous);else delete globalThis.navigator;}
   const create=URL.createObjectURL,revoke=URL.revokeObjectURL;let file,revoked;
   URL.createObjectURL=blob=>{file=blob;return 'blob:synthetic';};URL.revokeObjectURL=url=>{revoked=url;};
-  try{download.onclick();const text=await file.text();assert.ok(text.includes('Format: vestahome.board-configuration\r\nVersion: 1'));assert.ok(text.includes('Enablement Token: synthetic-token'));assert.ok(text.includes('Local API Key: synthetic-key'));assert.equal(revoked,'blob:synthetic');}finally{URL.createObjectURL=create;URL.revokeObjectURL=revoke;}
+  try{download.onclick();const text=await file.text();assert.ok(text.includes('Format: vestahome.board-configuration\r\nVersion: 2'));assert.ok(text.includes('Enablement Token: synthetic-token'));assert.ok(text.includes('Local API Key: synthetic-key'));assert.equal(revoked,'blob:synthetic');}finally{URL.createObjectURL=create;URL.revokeObjectURL=revoke;}
   key.value='x'.repeat(513);key.oninput();assert.equal(save.disabled,true);assert.equal(copy.disabled,true);key.value='synthetic-key';key.oninput();assert.equal(save.disabled,false);
   token.value='';token.oninput();assert.equal(save.disabled,true);assert.equal(copy.disabled,true);assert.equal(download.disabled,true);assert.deepEqual(calls,[]);
   assert.equal(warning.hidden,true);

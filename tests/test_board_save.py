@@ -26,6 +26,21 @@ def intent():
 
 
 class DomainTests(unittest.TestCase):
+    def test_special_bit_survives_journal_roundtrip_and_defaults_legacy_to_heart(self):
+        value = intent()
+        updated = replace(
+            value, native_after=(replace(value.native_after[0], special_bit="Degree"),)
+        )
+        self.assertEqual(BoardSaveIntent.from_document(updated.document()), updated)
+        self.assertEqual(value.native_before[0].special_bit, "Heart")
+        self.assertTrue(updated.accepts(updated.before, updated.native_before))
+        self.assertTrue(updated.accepts(updated.after, updated.native_after))
+        for invalid in ("Unknown", "", None, 0):
+            document = updated.document()
+            document["native_after"][0]["special_bit"] = invalid
+            with self.subTest(invalid=invalid), self.assertRaises(BoardSettingsError):
+                BoardSaveIntent.from_document(document)
+
     def test_roundtrip_and_secret_free_exact_field_admission(self):
         value = intent()
         self.assertEqual(BoardSaveIntent.from_document(value.document()), value)

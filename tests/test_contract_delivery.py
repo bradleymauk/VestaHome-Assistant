@@ -129,7 +129,7 @@ class ContractDeliveryTests(unittest.TestCase):
 
     def test_settings_source_is_authenticated_but_only_reviewed_literal_names_are_generated(self):
         lock = import_contracts.load_lock()
-        self.assertEqual(lock["revision"], "4e8cc9e5d82a6aeedbb7d97eba4d0202b4365d6d")
+        self.assertEqual(lock["revision"], "3b63597ddca8fd1274f2482d9bba3e6695414512")
         contents = {
             path: (import_contracts.ROOT / "contracts" / path).read_bytes()
             for path in import_contracts.PATHS
@@ -145,6 +145,8 @@ class ContractDeliveryTests(unittest.TestCase):
             .removesuffix(");\n")
         )
         self.assertEqual(labels["SettingsApplication"], "Application")
+        self.assertEqual(labels["SpecialBitLabel"], "Bit")
+        self.assertIn("Shift+H", labels["SpecialBitHelp"])
         self.assertEqual(
             labels["SettingsDescription"], "Manage your Vestaboards and application preferences."
         )

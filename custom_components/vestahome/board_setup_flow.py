@@ -53,6 +53,9 @@ class BoardSetupFlow:
                         "appearance", default=details.get("appearance", "Black")
                     ): probatio.In(["Black", "White"]),
                     probatio.Optional("area_id", default=details.get("area_id", "")): str,
+                    probatio.Optional(
+                        "special_bit", default=details.get("special_bit", "Heart")
+                    ): probatio.In(["Heart", "Degree"]),
                     probatio.Optional("polling", default=details.get("polling", True)): bool,
                     probatio.Optional("action", default="verify"): probatio.In(
                         ["verify", "discover", "check_address", "back"]
@@ -105,6 +108,7 @@ class BoardSetupFlow:
                     "origin": imported["Endpoint"],
                     "name": imported["Name"],
                     "appearance": imported["Color"],
+                    "special_bit": imported.get("Bit", "Heart"),
                     "area_id": area,
                     "polling": True,
                 }
@@ -141,7 +145,12 @@ class BoardSetupFlow:
                 or name.casefold() == "playground"
             ):
                 errors["name"] = "invalid_name"
-            if appearance not in ("Black", "White") or type(polling) is not bool:
+            special_bit = user_input.get("special_bit", "Heart")
+            if (
+                appearance not in ("Black", "White")
+                or type(polling) is not bool
+                or special_bit not in ("Heart", "Degree")
+            ):
                 errors["base"] = "invalid_response"
             if area and area_registry.async_get(self.hass).async_get_area(area) is None:
                 errors["area_id"] = "invalid_area"
@@ -151,6 +160,7 @@ class BoardSetupFlow:
                 "origin": origin,
                 "name": name,
                 "appearance": appearance,
+                "special_bit": special_bit,
                 "area_id": area,
                 "polling": polling,
             }
@@ -234,6 +244,7 @@ class BoardSetupFlow:
                     "No Area",
                 ),
                 "configuration_color": self._board_details["appearance"],
+                "configuration_bit": self._board_details.get("special_bit", "Heart"),
                 "configuration_endpoint": draft.origin,
             },
             errors=errors,
@@ -261,6 +272,7 @@ class BoardSetupFlow:
             data={CONF_ORIGIN: draft.origin, "api_key": draft.api_key},
             options={
                 "setup_appearance": details["appearance"],
+                "special_bit": details.get("special_bit", "Heart"),
                 "initial_area_id": area or None,
                 "initial_polling": details["polling"],
             },

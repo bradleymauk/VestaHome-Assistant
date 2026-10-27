@@ -38,7 +38,7 @@ def label(value):
 
 
 def parse_configuration_file(text):
-    """Only the exact version-one Flagship/Local shape is currently supported."""
+    """Read legacy v1 and bit-aware v2 Flagship/Local files without guessing hardware."""
     if type(text) is not str or len(text) > MAX_FILE_BYTES:
         raise ConfigurationFileError()
     try:
@@ -48,10 +48,12 @@ def parse_configuration_file(text):
         raise ConfigurationFileError() from None
     lines = text.replace("\r\n", "\n").split("\n")
     if (
-        len(lines) != 14
+        len(lines) not in (14, 15)
         or lines[0] != HEADING
         or not lines[1].startswith("PRIVATE: ")
-        or lines[2:5] != ["Format: vestahome.board-configuration", "Version: 1", ""]
+        or lines[2] != "Format: vestahome.board-configuration"
+        or (lines[3], len(lines)) not in (("Version: 1", 14), ("Version: 2", 15))
+        or lines[4] != ""
         or lines[-1] != ""
     ):
         raise ConfigurationFileError()
@@ -61,6 +63,10 @@ def parse_configuration_file(text):
         if not line.startswith(prefix):
             raise ConfigurationFileError()
         values[name] = line[len(prefix) :]
+    if len(lines) == 15:
+        if lines[13] not in ("Bit: Heart", "Bit: Degree"):
+            raise ConfigurationFileError()
+        values["Bit"] = lines[13][5:]
     if (
         values["Product"] != "Flagship"
         or values["API"] != "Local"
@@ -86,9 +92,10 @@ def format_configuration_file(values):
             HEADING,
             WARNING,
             "Format: vestahome.board-configuration",
-            "Version: 1",
+            "Version: 2",
             "",
             *(name + ": " + values[name] for name in FIELDS),
+            "Bit: " + values.get("Bit", "Heart"),
             "",
         ]
     )

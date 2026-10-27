@@ -12,7 +12,7 @@ export function help(control,text) {
 export function guideKeyColumns(glyphs,values,{supportsHeart=false}={}) {
   const summary=[{key:'A – Z',values:[glyphs.A,glyphs.Z]},{key:'0 – 9',values:[glyphs['0'],glyphs['9']]}];
   for(const [key,value]of Object.entries({R:'Red',O:'Orange',Y:'Yellow',G:'Green',B:'Blue',V:'Violet',W:'White',K:'Black',...(supportsHeart?{H:'Heart'}:{})}))if(values.has(value))summary.push({key:'Shift + '+key,values:[value]});
-  const column=keys=>keys.filter(key=>glyphs[key]).map(key=>({key:key===' '?'Space':key,values:[glyphs[key]]}));
+  const column=keys=>keys.filter(key=>glyphs[key]&&!(key==='*'&&supportsHeart)).map(key=>({key:key===' '?'Space':key,values:[glyphs[key]]}));
   return [summary,column(['!','@','#','$','(',')','-','+','&','=',';']),column([':',"'",'"','%',',','.','/','?','*',' '])];
 }
 
@@ -40,12 +40,14 @@ export class PlaygroundGuide {
     }
     const map=document.createElement('div');map.className='guide-keymap';pages[0].append(map);
     this.bitHover=new GuideBitHover(this.dialog,workspace);
-    for(const entries of guideKeyColumns(workspace.capabilities.glyphs,workspace.values)){
+    const renderKeys=()=>{map.replaceChildren();
+    for(const entries of guideKeyColumns(workspace.capabilities.glyphs,workspace.values,{supportsHeart:workspace.specialBit!=='Degree'})){
       const table=document.createElement('table'),head=document.createElement('tr');for(const text of [UI_LABELS.PlaygroundGuideBitColumn,UI_LABELS.PlaygroundGuideKeyColumn]){const cell=document.createElement('th');cell.textContent=text;head.append(cell);}table.append(head);
       for(const entry of entries){const row=document.createElement('tr'),bit=document.createElement('td'),values=document.createElement('span'),shortcut=document.createElement('td');bit.className='guide-bits';values.className='guide-bit-values';for(const value of entry.values)values.append(guideBit(workspace,value));bit.append(values);shortcut.textContent=entry.key;row.append(bit,shortcut);this.bitHover.bind(row,entry);table.append(row);}map.append(table);
     }
+    };renderKeys();
     const close=document.createElement('button');close.dataset.guideClose='';close.textContent='Close';close.onclick=()=>this.dialog.close();this.dialog.append(close);workspace.shadowRoot.append(this.dialog);
-    button.onclick=()=>{this.dialog.showModal();close.focus();};this.dialog.onclose=()=>{if(workspace.isConnected)button.focus();};
+    button.onclick=()=>{renderKeys();this.dialog.showModal();close.focus();};this.dialog.onclose=()=>{if(workspace.isConnected)button.focus();};
     this.root=workspace.shadowRoot;
     dialogChrome(this.dialog,'[data-guide-close]');
     this.describe=node=>{if(!node?.matches?.('button,input,select,a'))return;let text=node.title;if(!text)return;if(node.disabled){const reason=node.matches('[data-step-size],[data-step-delay]')?'Choose a non-Classic transition to set its timing.':node.matches('[data-load]')?'Select an available graphic first.':node.matches('[data-send]')?'Wait for an available target and any current publication to finish.':node.matches('[data-delete],[data-restore],[data-purge]')?'Select an applicable item and resolve any pending operation first.':'';if(reason)text+=' '+reason;}if(node.getAttribute('aria-description')!==text)node.setAttribute('aria-description',text);};

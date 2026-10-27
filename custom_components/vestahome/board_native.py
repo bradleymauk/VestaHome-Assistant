@@ -118,6 +118,7 @@ class NativeBoards:
                     device.id if device else None,
                     device.area_id if device else None,
                     not entry.pref_disable_polling,
+                    getattr(entry, "options", {}).get("special_bit", "Heart"),
                 ).document()
             )
         return native_boards(rows)
@@ -166,9 +167,20 @@ class NativeBoards:
         entry = self.hass.config_entries.async_get_entry(new.entry_id)
         if entry is None or entry.domain != DOMAIN:
             raise BoardSettingsError("board_settings_changed")
-        if current.name != new.name or current.polling != new.polling:
+        if (
+            current.name != new.name
+            or current.polling != new.polling
+            or current.special_bit != new.special_bit
+        ):
             self.hass.config_entries.async_update_entry(
-                entry, title=new.name, pref_disable_polling=not new.polling
+                entry,
+                title=new.name,
+                pref_disable_polling=not new.polling,
+                **(
+                    {"options": {**getattr(entry, "options", {}), "special_bit": new.special_bit}}
+                    if current.special_bit != new.special_bit
+                    else {}
+                ),
             )
             if self._fence is not None:
                 self._fence[entry.entry_id] = (entry, getattr(entry, "modified_at", None))

@@ -33,6 +33,7 @@ MODULES = (
     "settings-panel.js",
     "profile-panel.js",
     "author-badge.js",
+    "special-bit.js",
     "computer-panel.js",
     "gateway-management-panel.js",
     "gateway-checkpoint-panel.js",

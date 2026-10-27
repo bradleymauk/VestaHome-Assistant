@@ -17,6 +17,7 @@ def typing_metadata():
         glyphs[char] = value
         display.setdefault(value, char)
     display["Degree"] = "°"
+    display["Heart"] = "♥"
     return {
         "glyphs": glyphs,
         "display": display,

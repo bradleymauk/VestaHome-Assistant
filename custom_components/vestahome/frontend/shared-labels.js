@@ -1,5 +1,7 @@
 // Generated from pinned WPF AppText labels; do not edit manually.
 export const UI_LABELS = Object.freeze({
+  "SpecialBitLabel": "Bit",
+  "SpecialBitHelp": "Vestaboards shipped after Spring 2026 have a Heart instead of the Degree bit. Choose the bit fitted to your board. Use Shift+H to type a Heart.",
   "ImportConfiguration": "import configuration",
   "ImportConfigurationFailed": "The configuration could not be imported. Check the file version, board details and connection, then try again.",
   "ImportDuplicateName": "A Vestaboard with this name already exists. Change its name in the configuration file before importing.",

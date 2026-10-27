@@ -69,7 +69,11 @@ class ProtocolTests(unittest.TestCase):
                     message = LogicalMessage(tuple((value["name"],) * 22 for _ in range(6)))
                     payload = encode_message(message)
                     self.assertEqual(json.loads(payload), matrix(value["nativeCode"]))
-                    self.assertEqual(decode_message(payload), message)
+                    canonical = value.get("canonicalAlias", value["name"])
+                    self.assertEqual(
+                        decode_message(payload),
+                        LogicalMessage(tuple((canonical,) * 22 for _ in range(6))),
+                    )
                     self.assertLess(len(payload), 1024)
 
     def test_unrecognized_or_ambiguous_envelopes_never_become_content(self):
@@ -91,7 +95,9 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(str(caught.exception), "invalid_response")
 
     def test_publish_rejects_unsupported_logical_values_and_non_messages(self):
-        for value in ("Heart", "Filled"):
+        heart = LogicalMessage(tuple(("Heart",) * 22 for _ in range(6)))
+        self.assertEqual(json.loads(encode_message(heart)), [[62] * 22 for _ in range(6)])
+        for value in ("Filled",):
             with self.subTest(value=value), self.assertRaises(InvalidPublishMessage):
                 encode_message(LogicalMessage(tuple((value,) * 22 for _ in range(6))))
         for value in (None, [], [[0] * 22 for _ in range(6)], "private-message"):
@@ -151,7 +157,12 @@ class ProtocolTests(unittest.TestCase):
                 with self.subTest(value=value["name"]):
                     result = decode_message(json.dumps(matrix(value["nativeCode"])).encode())
                     self.assertEqual(
-                        result, LogicalMessage(tuple((value["name"],) * 22 for _ in range(6)))
+                        result,
+                        LogicalMessage(
+                            tuple(
+                                (value.get("canonicalAlias", value["name"]),) * 22 for _ in range(6)
+                            )
+                        ),
                     )
 
     def test_private_mapping_is_generated_and_not_mutable(self):

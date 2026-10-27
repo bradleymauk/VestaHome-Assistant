@@ -29,6 +29,11 @@ def configured_boards(hass):
             "virtual": entry.data.get(CONF_PLAYGROUND) is True,
             "available": entry.state is ConfigEntryState.LOADED,
             "appearance": setup_appearance(entry),
+            **(
+                {"special_bit": "Degree"}
+                if getattr(entry, "options", {}).get("special_bit") == "Degree"
+                else {}
+            ),
         }
         for entry in entries
     ]

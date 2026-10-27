@@ -15,8 +15,9 @@ The Python planner locally bounds target groups to 132 and total flap changes to
 budgets are not firmware limits. The in-memory Python player validates before
 supersession, invalidates late waits, starts from the last rendered state and
 drains owned tasks on close. It is not yet attached to an HA entity/service.
-Legacy logical Heart preview aliasing is not Flagship capability admission;
-physical-provider validation must still reject unsupported logical glyphs.
+Heart and Degree share one physical slot; the board-specific selection in
+`special-bit.md` controls its rendered glyph, including intermediate frames.
+Physical-provider validation still rejects unsupported Filled values.
 
 Local API strategy names were rechecked against the endpoint source below on
 2026-10-15. No board was contacted; physical timing/direction remain unverified.
