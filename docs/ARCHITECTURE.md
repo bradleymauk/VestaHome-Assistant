@@ -915,6 +915,35 @@ HA 2026.10.1 component config/setup handling was reviewed on 2026-10-27:
 - https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/setup.py
 - https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/config.py
 
+### First-use provisioning backend (BACK-054/055)
+
+`gateway_provisioning_control.py` exposes only exact status/review/confirm/reconcile
+actions to a freshly bound normal-browser administrator. Local runtime configuration
+supplies canonical paths and protected origin; requests supply no path, actor,
+credential, identity or checkpoint authority. Review requires explicit new-installation
+and independent-checkpoint assertions, reads only and creates a 30-second one-use
+confirmation bound to the same connection/user/token and unchanged target context.
+
+The retained Library worker admits a wholly absent gateway/checkpoint namespace
+and adoption files/sidecars, claims its administrator/owner/shutdown-fenced permit,
+then reserves the root and writes bounded `provisioning.json` before existing
+identity, explicit empty-ledger, independent checkpoint-seed and create-only receipt
+initializers. `provisioned.json` is flushed last after complete validation. Neither
+configuration nor startup invokes provisioning. Once claimed, actual creation may
+finish despite a lost/cancelled request; private success is suppressed and the
+original can be explicitly queried. No authority, client grant, Resume or adoption
+capability is activated.
+
+Partial/foreign/restored state blocks new first use. Completion recovery can only
+seal a complete unchanged empty original set, never create missing participants.
+Journaled roots require a valid matching completion before runtime admission;
+legacy pre-provisioned sets keep their previous behavior. Reconfiguration and stop
+retire reviews/permits and await actual provisioning before path reuse. The receipt
+expectation remains with the Library backup owner after a failed attempt. Marker
+hashes do not protect against administrator rewrite/removal, coherent rollback or
+untested power loss. Existing schemas, receipt budgets and backup version stay fixed.
+The owner has deferred UX; this backend adds no frontend or installed acceptance.
+
 ### Explicit checkpoint inspection, recovery and activation (BACK-055)
 
 CheckpointManagement belongs to the configured GatewayManagement owner and

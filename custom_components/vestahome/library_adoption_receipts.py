@@ -53,16 +53,26 @@ class AdoptionReceiptStore:
             ):
                 _fail()
 
-    def initialize(self, collection):
+    def initialize(self, collection, *, new_only=False):
         """Reserve a new participant or validate an existing one, never reset it."""
         from .domain.library import _identity
 
         _off_loop()
+        if type(new_only) is not bool:
+            _fail()
         _identity(collection)
         self._plain(self.path)
         self._plain(self.marker)
         try:
+            if new_only and any(
+                (self.path.with_name(self.path.name + suffix)).exists()
+                or (self.path.with_name(self.path.name + suffix)).is_symlink()
+                for suffix in ("-journal", "-wal", "-shm")
+            ):
+                _fail()
             if self.path.exists():
+                if new_only:
+                    _fail()
                 if (
                     self.marker.stat().st_size != 21
                     or self.marker.read_bytes() != b"adoption-receipts-v1\n"

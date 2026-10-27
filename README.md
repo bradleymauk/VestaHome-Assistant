@@ -50,7 +50,7 @@ vestahome:
     checkpoint_directory: "/independent/vestahome-checkpoint"
 ```
 
-This is not a first-use recipe. Identity/ledger files must already exist under
+This YAML does not perform first use. Identity/ledger files must already exist under
 `<HA configuration>/vestahome/gateway/identity` and `ledger`; the checkpoint must
 be outside HA's configuration tree and independently maintained. Missing, foreign,
 future or inconsistent stores are unavailable and never created or repaired.
@@ -62,6 +62,16 @@ explicit. Reload/stop retire the provider and drain actual work before path reus
 Configuration applies at domain setup/startup; no YAML reload service or UI editor
 is added. Board-entry lifecycle does not own this process-wide runtime. This source-tested
 configuration does not establish installed HA acceptance.
+
+The backend-only `vestahome/gateway/provision` command now supplies explicit
+first-use review/confirmation for wholly absent stores, using that trusted
+configuration and a fresh normal-browser administrator. It creates an empty
+identity/ledger, independently seeded checkpoint and adoption receipts, with an
+original-operation record before creation and completion last. Existing/partial
+state is never reset. Original status and explicitly confirmed completion recovery
+do not recreate missing stores. Setup, activation, pairing approval, Resume and
+adoption enablement remain separate; the UX bundle is deferred. See the pinned
+`spec/home-assistant-library-adoption.md` for exact fields and recovery rules.
 
 Existing catalog schema-five stores have an explicit offline
 [upgrade with verified backup and guarded rollback](docs/CATALOG_UPGRADE.md).

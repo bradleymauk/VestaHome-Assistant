@@ -1,5 +1,24 @@
 # VestaHome Assistant work status
 
+## BACK-054/055 first-use provisioning backend
+
+Implemented admin-only status/review/confirm/reconcile over trusted runtime
+configuration and the retained Library worker. Fresh normal-browser authority,
+explicit first-use/independent-checkpoint assertions, short-lived browser-bound
+confirmation and whole-namespace freshness precede creation. Original intent is
+durable before creating empty identity/ledger, independent checkpoint and
+create-only receipts; completion is last. Existing/partial/foreign/restored state
+is never reset. Original lookup handles lost replies; explicit recovery can only
+seal a fully matching empty original set and cannot recreate missing stores.
+Cancellation/stop/reconfiguration retain actual work and prevent late grants or
+path reuse. Provisioning does not activate, approve, Resume or enable adoption.
+All 230 focused plus 93 neighboring socket-blocked Python tests pass, including
+six actual process-exit boundaries. Pinned source/toolchain checks, all 11
+Windows/Python stdio scenarios and 31 Windows prerequisite tests pass; Release
+analyzer build has zero warnings/errors.
+UX remains owner-deferred; keep all commits local. No installed HA/device/key
+access, deployment, push or November-deferred Linux execution is authorized.
+
 ## BACK-054/055 trusted gateway application configuration
 
 Completed optional trusted `vestahome.gateway` configuration over existing

@@ -14,6 +14,7 @@ async def async_setup(hass, config):
     from .gateway_connection_host import begin_setup, finish_setup
     from .gateway_connection_websocket import websocket_connection_check
     from .gateway_management_websocket import setup_gateway_management
+    from .gateway_provisioning_websocket import websocket_gateway_provision
     from .gateway_runtime import async_setup_gateway
     from .history_websocket import websocket_history
     from .library_adoption_websocket import setup_adoption_control
@@ -43,6 +44,7 @@ async def async_setup(hass, config):
     websocket_api.async_register_command(hass, websocket_capabilities)
     websocket_api.async_register_command(hass, websocket_refresh)
     websocket_api.async_register_command(hass, websocket_connection_check)
+    websocket_api.async_register_command(hass, websocket_gateway_provision)
     websocket_api.async_register_command(hass, websocket_library)
     websocket_api.async_register_command(hass, websocket_profile)
     websocket_api.async_register_command(hass, websocket_history)

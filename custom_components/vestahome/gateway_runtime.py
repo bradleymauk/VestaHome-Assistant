@@ -66,6 +66,9 @@ class GatewayConfiguration:
 
 def _existing(directory, configuration):
     """Only the retained executor opens files; never infer first use from absence."""
+    from .gateway_provisioning_store import require_complete
+
+    require_complete(directory, configuration)
     identities = IdentityStore(directory / "identity", configuration.origin)
     identity = identities.load()
     if identity is None:
@@ -147,9 +150,14 @@ class GatewayRuntime:
         self._task = self._stop = None
         self._provider = None
         self._closed = False
+        self.configuration = None
+        from .gateway_provisioning import ProvisioningOwner
+
+        self.provisioning = ProvisioningOwner(self)
 
     def retire(self):
         self._revision += 1
+        self.provisioning.retire()
         if self._provider is not None:
             manager = self._provider.manager
             if manager is not None and self.hass.data.get(STATE_KEY) is manager:
@@ -181,6 +189,7 @@ class GatewayRuntime:
             configuration = GatewayConfiguration.read(domain, self.hass.config.path())
         except Exception:
             configuration, valid = None, False
+        self.configuration = configuration
         revision = self._revision
         task = self._task = asyncio.create_task(
             self._configure(configuration, revision, valid), name="vestahome-gateway-configure"
@@ -200,6 +209,7 @@ class GatewayRuntime:
 
     async def _configure(self, configuration, revision, valid):
         try:
+            await self.provisioning.drain()
             if self._provider is not None:
                 await self._provider.close()
                 self._provider = None
@@ -246,6 +256,7 @@ class GatewayRuntime:
         try:
             if self._task is not None:
                 await asyncio.shield(self._task)
+            await self.provisioning.drain()
             if self._provider is not None:
                 await self._provider.close()
             self.status = "closed"

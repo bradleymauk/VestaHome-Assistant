@@ -102,6 +102,72 @@ removal does not. First-use preparation, destructive recovery, confirmation UX
 and installed acceptance remain separate; configuration never blesses a restored
 checkpoint or waives the November Linux deferral.
 
+## Explicit first-use provisioning backend
+
+The admin-only `vestahome/gateway/provision` backend is separate from startup,
+provider configuration and the deferred UX. It uses only the already validated
+trusted local gateway configuration and current process-owned Library. Requests
+cannot supply a path, origin, actor, credential, store, digest or expected identity.
+All actions bind a fresh normal-browser administrator reviewer; dedicated-client
+content grants cannot provision an installation.
+
+Exact actions are:
+
+- `status`: no extra fields, or one canonical nonempty UUID `operation` for original
+  lookup. Results contain only `state` and `operation`. States are `fresh`,
+  `existing`, `incomplete`, `complete` or `unknown`; unknown never proves rollback.
+- `review`: requires both `new_installation:true` and `independent_checkpoint:true`.
+  These are the administrator's explicit independent first-use assertions;
+  filesystem absence alone is not treated as proof of freshness. Read-only review
+  returns `state:review`, a fresh operation UUID, one confirmation UUID and the
+  configured HTTPS origin. It creates no files and expires after 30 seconds.
+- `confirm`: requires that exact `operation`, `confirmation` and `confirmed:true`.
+  The review is one-use, bound to the same live connection/user/token ID, unchanged
+  target Library collection/configuration and owner generation. Another browser,
+  expired/revoked reviewer, stale context or repeated confirmation cannot create
+  another identity or reset any original.
+- `reconcile`: requires an original `operation` and `confirmed:true`. Only a fully
+  matching initial store set may receive its missing completion record. It never
+  creates a missing participant or repairs malformed metadata; complete originals
+  return their original completion, not a new provisioning operation.
+
+Fresh admission requires absence of the whole gateway directory, independently
+configured checkpoint directory, adoption database/registration and journal/WAL/SHM
+remnants. Existing, partial, foreign or restored participants block new first use.
+One retained Library worker rechecks collection and namespace before claiming an
+administrator/host/shutdown-fenced permit. No HA identity API runs on that worker.
+Retirement before claim creates nothing. After claim the fixed creation may be
+inevitable; caller cancellation/revocation suppresses success but does not abandon
+actual work or imply rollback.
+
+The worker exclusively reserves the gateway directory and durably writes
+`provisioning.json` before creating identity, physical empty ledger, independent
+seeded checkpoint and create-only adoption receipts. It uses existing store
+primitives, not migrations or replacement files. The empty ledger has no approvals
+or receipts; the checkpoint binds its exact revision-one identity/generation-zero
+hash. The adoption participant is scoped to the current Library and contains no
+originals. No Library content, physical board, publication or schedule is changed.
+
+Private intent/completion records are bounded duplicate-free version-one JSON
+(4096 bytes each), binding operation, trusted context and originating administrator
+ID. Files use exclusive creation and flush; POSIX directory synchronization is
+attempted as well. `provisioned.json` is written last after complete cross-admission.
+Startup refuses a journaled set without a valid matching completion. Existing
+pre-provisioned legacy sets without these records retain their prior admission.
+These files do not establish provenance against administrator rewriting/removal,
+coherent rollback or untested hardware power loss; independent checkpoint checks
+remain mandatory.
+
+Interrupted setup preserves its exact original and partial files. New confirmation
+never reruns it. Explicit completion recovery requires the original intent, exact
+empty identity/ledger/checkpoint and zero-receipt participant; missing, modified,
+later-used or malformed sets remain blocked without reset. Lost successful replies
+are settled by explicit original status, including after restart. The configured
+receipt expectation stays retained for coherent backup even after a failed attempt.
+Runtime replacement/stop retires review/permits and drains provisioning before
+opening replacement authority paths. No provider activation, pairing approval,
+Resume or adoption enablement is part of provisioning.
+
 ## HA application enablement
 
 The application registers the admin-only `vestahome/library/adoption` control

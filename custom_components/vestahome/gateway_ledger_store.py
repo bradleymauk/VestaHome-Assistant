@@ -1,6 +1,10 @@
 """Unregistered new-format ledger: approval and receipt share one SQLite CAS."""
 
-from .gateway_approval_store import ApprovalStore
+import os
+import sqlite3
+from contextlib import closing
+
+from .gateway_approval_store import ApprovalStore, _off_loop
 from .gateway_approvals import ApprovalError
 from .gateway_ledger import LedgerState
 
@@ -16,6 +20,27 @@ class LedgerStore(ApprovalStore):
     def __init__(self, directory, origin, coordinator, history):
         super().__init__(directory, origin, coordinator)
         self._initial = LedgerState(origin, coordinator, history)
+
+    def initialize(self):
+        """Explicit fresh empty-ledger creation after a successful absent read."""
+        _off_loop()
+        if self._observed or self._loaded != self._initial or self._known != self._initial:
+            raise ApprovalError()
+        try:
+            if self._exists():
+                raise ApprovalError()
+            self.directory.mkdir(mode=0o700)
+            self._observed = True
+            descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            os.close(descriptor)
+            with closing(self._connect()) as connection:
+                connection.execute("BEGIN IMMEDIATE")
+                self._initialize(connection)
+                self._commit(connection)
+            self._loaded = self._known = self._initial
+            return self._initial
+        except OSError, sqlite3.Error, ValueError:
+            raise ApprovalError() from None
 
     def _read(self, connection):
         state = super()._read(connection)
