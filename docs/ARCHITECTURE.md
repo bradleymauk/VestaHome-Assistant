@@ -1801,6 +1801,46 @@ Additional references checked 2026-10-15:
 
 - https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/helpers/update_coordinator.py
 
+## Candidate adoption storage
+
+The explicitly configured `LibraryHost.adoption_receipts` participant enables
+only the candidate route; normal setup passes no participant and advertises no
+adoption capability. `gateway_library_adoption` independently checks the complete
+parent candidate contract, reserved namespace, target category revisions, catalog,
+collection and generation. Trusted host identity and registration/client/actor/
+approval binding participate in the operation fingerprint. The existing retained
+mutation session, serialized worker and precommit fence govern adoption too.
+
+`AdoptionReceiptStore` is an explicitly initialized private version-one SQLite
+participant, separate from the aging ordinary-edit receipt table. It must share
+the Library directory, use disk-backed DELETE journals and EXTRA synchronization,
+and participate through SQLite's rollback super-journal. Main schema six is
+unchanged. Content, generation, receipt and configured attribution commit in the
+same transaction. Failure before commit rolls back all participants; failure
+after commit is uncertain delivery and requires original lookup.
+
+At most 256 originals reserve a logical 8192-byte result budget each. Pending and
+committed evidence is retained without eviction; full capacity rejects new
+Prepare but permits completion of an existing reservation. Source capture times
+remain original; receipts have a separate stable commit timestamp. New user
+categories append before the final Saved sentinel. Board copies append using
+lower descending ranks; exhausted rank space rejects the whole selection without
+renumbering existing records. No auto-rename, overwrite or partial application is
+available.
+
+Explicit reconciliation is read-only and returns the original complete result
+even after later content edits. Missing, mismatched or pending evidence never
+proves rollback. A participant generation high-water rejects a Library rollback
+beside newer receipts; coherent whole-folder rollback cannot be detected by
+ordinary files alone. The parent Windows protected-history owner independently
+checks restored committed outcomes against HA before admitting further adoption.
+
+Normal four-store backups are not coherent backups of this opt-in participant.
+Production activation requires explicit inclusion in coherent backup/restore and
+negotiated candidate contract/pin rollout. Synthetic SQL/process-exit and stdio
+tests exercise the backend without installed HA, sockets, real credentials or
+physical boards. The Linux runtime harness remains deferred by the owner.
+
 ## HA-002 bounded send backend
 
 `async_send_message` accepts an immutable logical message and optional transition

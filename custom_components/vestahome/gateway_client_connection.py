@@ -178,6 +178,51 @@ class GatewayClientConnection:
         check_current()
         return encode_response(request, outcome, failure=failure)
 
+    async def adopt_library_portable(self, service, store, envelope, check_current):
+        """Explicit candidate route; loading recovery never calls this method."""
+        from .gateway_library_adoption import inspect
+        from .gateway_library_adoption_wire import encode_response as encode_adoption
+
+        self.check()
+        value, stamp, _ = inspect(envelope)
+        if self._busy or self._resumed_client is None:
+            raise ApprovalError()
+        if value["phase"] != "reconcile":
+            if (
+                self._library is None
+                or self._library_service is not service
+                or self._library.stamp != stamp
+            ):
+                raise ApprovalError()
+            self._library._check()
+        self._busy = True
+        try:
+            if self._mutation is None:
+                self._mutation = LibraryMutationSession(
+                    self.principal,
+                    self.sessions,
+                    self.sessions.host.coordinator,
+                    self.sessions.owner,
+                    self._resumed_client,
+                )
+            try:
+                async with asyncio.timeout(15):
+                    outcome = await self._mutation.perform_adoption(
+                        service,
+                        store,
+                        envelope,
+                        check_current=check_current,
+                    )
+                failure = None
+            except (LibraryError, LibraryStorageError) as error:
+                outcome, failure = None, _mutation_failure(error.code)
+            self.check()
+            self._mutation._check()
+            check_current()
+            return encode_adoption(envelope, outcome, failure=failure)
+        finally:
+            self._busy = False
+
     def close(self):
         self.sessions._check_loop()
         if not self._closed:

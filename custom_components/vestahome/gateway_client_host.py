@@ -9,6 +9,7 @@ from .gateway_client_frame import read_resume
 from .gateway_exchange import MAX_BYTES, read_document
 from .gateway_identity import CoordinatorIdentity
 from .gateway_ledger import _document
+from .gateway_library_adoption_wire import read_request as read_adoption_request
 from .gateway_library_mutation_wire import read_request as read_mutation_request
 from .gateway_library_request import read_request as read_library_request
 from .gateway_management import GatewayManagement
@@ -53,6 +54,17 @@ async def _dispatch(manager, client, payload, library=None, check_current=None):
     if context_request is not None:
         return await client_context(manager, client.principal, context_request)
     mutation = read_mutation_request(payload)
+    adoption = read_adoption_request(payload)
+    if adoption is not None:
+        if (
+            type(library) is not LibraryHost
+            or library.adoption_receipts is None
+            or check_current is None
+        ):
+            raise ApprovalError()
+        return await client.adopt_library_portable(
+            library.service, library.adoption_receipts, adoption, check_current
+        )
     if mutation is not None:
         if type(library) is not LibraryHost or check_current is None:
             raise ApprovalError()
@@ -156,7 +168,11 @@ async def async_client(hass, connection, message, *, bind):
     holder = connection.subscriptions.get(_CLIENT_KEY)
     library = (
         hass.data.get(LIBRARY_KEY)
-        if (read_library_request(payload) is not None or read_mutation_request(payload) is not None)
+        if (
+            read_library_request(payload) is not None
+            or read_mutation_request(payload) is not None
+            or read_adoption_request(payload) is not None
+        )
         else None
     )
     if holder is not None and (type(holder) is not _Client or holder.manager is not manager):

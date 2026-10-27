@@ -20,11 +20,22 @@ _LOGGER = logging.getLogger(__name__)
 class LibraryHost:
     """Retain the service through failures, board removal and shutdown drain."""
 
-    def __init__(self, repository, executor, *, history=None, templates=None, schedules=None):
+    def __init__(
+        self,
+        repository,
+        executor,
+        *,
+        history=None,
+        templates=None,
+        schedules=None,
+        adoption_receipts=None,
+    ):
         self.service = LibraryService(
             repository, executor, history=history, templates=templates, schedules=schedules
         )
         self.scheduler = None
+        # Explicit candidate composition only; normal HA setup supplies no store.
+        self.adoption_receipts = adoption_receipts
         self.profiles = None
         self.error = None
         self.history_error = None

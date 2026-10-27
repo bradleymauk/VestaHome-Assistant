@@ -1,5 +1,32 @@
 # VestaHome Assistant work status
 
+## BACK-054/055 explicit atomic adoption backend (2026-10-26)
+
+Implemented the owner's approved execution policies through the existing trusted
+content Resume, retained SQL worker and precommit fence. Whole-plan adoption
+checks catalog/generation, names, IDs and destination revisions; appends copies
+in source order; preserves capture instants; and commits the complete original
+receipt atomically with content. A separate explicit version-one SQLite receipt
+participant retains up to 256 originals without aging or eviction. Normal setup
+does not configure it or advertise adoption. Original lookup is read-only and
+bound to the trusted registration/client/actor/approval context, even after edits.
+
+All 129 relevant socket-blocked Python regressions and pinned source/toolchain
+checks pass, including two actual process-exit boundaries, lost reply, older
+Library restore beside newer receipts, actor-epoch mismatch and precommit
+revocation. All 133 parent candidate vectors agree; imported contracts remain
+unchanged. Windows passes 485 focused tests with zero Release warnings/errors;
+nine actual candidate stdio scenarios include protected history, lost execution
+reply, restart and original lookup/verification with exactly one Execute/copy.
+No failures/skips, UI, live HA/device access, push or Linux attempt.
+
+Next bounded non-UI slice: BACK-054/055 coherent backup/restore inclusion for the
+adoption receipt participant and rejection of mixed/missing participant sets.
+Then negotiated contract rollout and application composition/acceptance remain
+activation gates. Ordinary files cannot detect coherent whole-folder rollback;
+unknown original outcomes must stay unconfirmed. The November Linux harness
+deferral below is unchanged.
+
 ## BACK-054/055 candidate adoption codecs and shared vectors (2026-10-26)
 
 Added independent strict request/response framing in

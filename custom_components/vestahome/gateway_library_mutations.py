@@ -72,6 +72,14 @@ class LibraryMutationRequest:
 
 
 def validate_inputs(identity, binding, request, phase, token, fence):
+    if type(request) is not LibraryMutationRequest:
+        raise LibraryError("invalid_library_mutation")
+    request.__post_init__()
+    validate_context(identity, binding, request.stamp, phase, token, fence)
+
+
+def validate_context(identity, binding, stamp, phase, token, fence):
+    """Shared trusted-host binding and precommit-fence admission, never wire authority."""
     if (
         type(identity) is not CoordinatorIdentity
         or type(binding) is not tuple
@@ -79,7 +87,7 @@ def validate_inputs(identity, binding, request, phase, token, fence):
         or any(type(part) is not str or not 1 <= len(part) <= 128 for part in binding[:3])
         or type(binding[3]) is not int
         or not 1 <= binding[3] <= 2**63 - 1
-        or type(request) is not LibraryMutationRequest
+        or type(stamp) is not SnapshotStamp
         or phase not in ("prepare", "execute", "reconcile")
         or type(phase) is not str
         or (phase == "prepare" and token is not None)
@@ -88,14 +96,13 @@ def validate_inputs(identity, binding, request, phase, token, fence):
         or (phase == "reconcile" and fence is not None)
     ):
         raise LibraryError("invalid_library_mutation")
-    request.__post_init__()
     try:
         identity.__post_init__()
         for part in binding[:3]:
             actor_identity(part)
     except ApprovalError, GatewayAuthorizationError:
         raise LibraryError("invalid_library_mutation") from None
-    if (request.stamp.coordinator, request.stamp.history) != (
+    if (stamp.coordinator, stamp.history) != (
         identity.coordinator,
         identity.history,
     ):

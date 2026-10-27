@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from . import (
     attribution_store,
+    library_adoption_receipts,
     library_catalog_pages,
     library_catalog_receipts,
     library_playground,
@@ -51,6 +52,7 @@ class CatalogRepository:
             with closing(self.database._connect(readonly=not (write or recover))) as connection:
                 if write:
                     attribution_store.prepare(connection)
+                library_adoption_receipts.prepare(connection, write=write)
                 connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 try:
                     metadata = self.database._metadata(

@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.library_adoption_receipts import AdoptionReceiptStore
 from custom_components.vestahome.library_host import DATA_KEY as LIBRARY_KEY
 from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
@@ -40,6 +41,19 @@ class Peer:
         fixture.hass.data[LIBRARY_KEY] = self.library
         await self.library.async_start()
         service = self.library.service
+        receipts = AdoptionReceiptStore(fixture.root / "library" / "adoption.sqlite3")
+
+        def initialize_adoption():
+            repository = service._repository.repository
+            collection = repository._transaction(
+                lambda catalog: catalog.connection.execute(
+                    "SELECT collection_id FROM collection"
+                ).fetchone()[0]
+            )
+            receipts.initialize(collection)
+
+        await fixture.execute(initialize_adoption)
+        self.library.adoption_receipts = receipts
         token = await service.async_prepare(
             "create", "Interop original", SAVED_CATEGORY_ID, LogicalMessage.blank()
         )

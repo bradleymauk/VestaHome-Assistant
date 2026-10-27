@@ -1,4 +1,4 @@
-"""Offline candidate adoption codecs. No command routing or write capability."""
+"""Strict candidate adoption codecs; parsing alone grants no write authority."""
 
 import json
 import re
@@ -225,3 +225,37 @@ def read_response(data, original):
         return AdoptionEnvelope(data)
     except ValueError, TypeError, UnicodeError, RecursionError, KeyError:
         return None
+
+
+def encode_response(original, outcome, *, failure=None):
+    """Project only checked original metadata; never expose storage/parser details."""
+    value = _document(original.encode())
+    _request(value)
+    phase = value["phase"]
+    token, result = value["token"], None
+    status = "failed" if failure else "pending"
+    if failure:
+        token = None
+    elif phase == "prepare":
+        status = "prepared"
+        token = {
+            "collection": outcome.collection_id,
+            "sequence": str(outcome.sequence),
+            "nonce": outcome.nonce,
+        }
+    elif outcome is not None:
+        status, result = "committed", _document(outcome.payload)
+    response = {
+        "version": 1,
+        "kind": "library-adoption-result",
+        "request": value["request"],
+        "phase": phase,
+        "status": status,
+        "token": token,
+        "result": result,
+        "code": failure,
+    }
+    payload = json.dumps(response, separators=(",", ":")).encode()
+    if read_response(payload, original) is None:
+        raise ValueError()
+    return payload

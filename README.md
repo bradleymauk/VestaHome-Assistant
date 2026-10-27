@@ -19,6 +19,14 @@ unconfigured by default. See the authority and activation boundaries in
 [the architecture](docs/ARCHITECTURE.md); this does not enable a write UI or waive
 installed interoperability, terminal-recovery policy or release validation.
 
+Whole-selection saved-copy adoption also has an opt-in backend. It requires an
+explicit bounded receipt participant, a live content Resume and the same retained
+transaction fence. Normal setup leaves that participant unconfigured. Its
+original-outcome lookup never executes adoption, and receipts never age out.
+See [candidate adoption storage](docs/ARCHITECTURE.md#candidate-adoption-storage).
+Coherent participant backup/restore and negotiated contract rollout remain
+activation requirements; the offline harness is not installed HA validation.
+
 Existing catalog schema-five stores have an explicit offline
 [upgrade with verified backup and guarded rollback](docs/CATALOG_UPGRADE.md).
 Startup never migrates them automatically; existing schema-four user-only stores

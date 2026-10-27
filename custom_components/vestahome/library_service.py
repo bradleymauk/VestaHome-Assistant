@@ -344,6 +344,18 @@ class LibraryService:
             )
         )
 
+    async def async_gateway_adoption(self, identity, binding, store, envelope, fence):
+        """Opt-in adoption shares the retained SQL worker and shutdown boundary."""
+        from .gateway_library_adoption import adopt, validate_inputs
+
+        self._admit()
+        validate_inputs(identity, binding, envelope, fence)
+        return await self._wait(
+            self._launch(
+                partial(adopt, self._repository, store, identity, binding, envelope, fence)
+            )
+        )
+
     async def async_execute(self, token, command, *args, **kwargs):
         """Execute/replay one token; cancellation is not evidence of rollback."""
         return await self._call(self._repository.execute, token, command, *args, **kwargs)

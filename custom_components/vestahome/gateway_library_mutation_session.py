@@ -42,6 +42,20 @@ class LibraryMutationSession:
 
     async def perform(self, service, request, phase, token=None, *, check_current=None):
         """One explicit prepare/execute/lookup; never retry or infer an outcome."""
+        return await self._perform(
+            service, "async_gateway_mutation", (request, phase, token), phase, check_current
+        )
+
+    async def perform_adoption(self, service, store, envelope, *, check_current=None):
+        """Use the same live authority and commit fence for explicit whole-plan adoption."""
+        from .gateway_library_adoption import inspect
+
+        value, _, _ = inspect(envelope)
+        return await self._perform(
+            service, "async_gateway_adoption", (store, envelope), value["phase"], check_current
+        )
+
+    async def _perform(self, service, callback, arguments, phase, check_current):
         self._check()
         if check_current is not None:
             check_current()
@@ -69,8 +83,8 @@ class LibraryMutationSession:
                     cleanup.callback(self._authorization.watch_commit(fence))
                     cleanup.callback(self._identity.watch_commit(fence))
                     cleanup.callback(service.watch_gateway_commit(fence))
-                result = await service.async_gateway_mutation(
-                    self._identity.identity, self._binding, request, phase, token, fence
+                result = await getattr(service, callback)(
+                    self._identity.identity, self._binding, *arguments, fence
                 )
                 self._check()
                 if check_current is not None:
