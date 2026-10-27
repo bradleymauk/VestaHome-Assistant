@@ -30,6 +30,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ContentCases:
+    def test_content_only_bundle_refuses_to_omit_shared_settings_participant(self):
+        (self.data / "shared-settings").mkdir()
+        with self.assertRaisesRegex(backup.BackupError, "shared_settings_separate_backup_required"):
+            backup.backup(self.data, self.destination)
+        self.assertFalse(self.destination.exists())
+
     def setUp(self):
         temporary = TemporaryDirectory(prefix="vestahome-content-backup-")
         self.addCleanup(temporary.cleanup)

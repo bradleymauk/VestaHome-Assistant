@@ -140,6 +140,13 @@ def _small(path, limit):
 
 
 def _presence(directory):
+    # Shared preferences have an independent participant/backup contract. Until
+    # combined activation is implemented, a content-only bundle must not omit it.
+    if any(
+        (directory / name).exists() or (directory / name).is_symlink()
+        for name in ("shared-settings", "shared-settings.sqlite3", "shared-settings.registered")
+    ):
+        raise BackupError("shared_settings_separate_backup_required")
     # The earlier private candidate accepted this fixture name; never omit an
     # unreviewed participant or silently rename it into the canonical bundle.
     if any(

@@ -1,5 +1,25 @@
 # VestaHome Assistant work status
 
+## BACK-054 / HA-003 shared settings backend
+
+Implemented independent portable version-one appearance/preferred-board/explicit-
+zone quiet-hours snapshot and session cache; local config-entry preferences are
+not reinterpreted. The opt-in private SQLite participant performs whole-setting
+revision CAS and actor-bound original receipts in one host-fenced commit. Exact
+replay, original lookup, unavailable-reference retention, retained worker cancel/
+stop and fresh-directory standalone backup/restore are implemented. Two actual
+child exits cover pre/post-COMMIT; the real worker uses the existing CommitFence.
+Original-byte cross-platform evidence has 39 admission and 13 update/reference
+cases. Content-only bundles refuse a present settings participant to avoid omission.
+All 114 socket-blocked settings/backup/scheduling tests pass, including actual
+SQLite child exits and real-thread CommitFence integration. Both consumers pass
+all 52 shared cases; pinned source/toolchain and existing contract checks are
+clean. Windows' 33 focused tests pass with zero Release analyzer warnings/errors.
+No runtime endpoint/capability, portable board-registry composition, local migration,
+combined bundle activation or schedule handoff is enabled. Those are remaining
+delivery work; UX and installed Linux acceptance remain owner-deferred. Existing
+ordinary/adoption/resource contract pins remain unchanged. Keep commits local.
+
 ## BACK-054/055 first-use provisioning backend
 
 Implemented admin-only status/review/confirm/reconcile over trusted runtime

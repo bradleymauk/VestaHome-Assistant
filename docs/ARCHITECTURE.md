@@ -1,5 +1,20 @@
 # Python foundation and boundaries
 
+BACK-054 / HA-003 shared preferences now have a host-only independent
+`domain/shared_settings.py` complete snapshot and session cache. Portable UUIDs
+are separate from native config-entry identities; local settings are not migrated.
+`shared_settings_store.py` explicitly creates only a fresh private participant,
+atomically commits complete revision-CAS settings and actor-bound original receipts,
+and claims the existing host commit fence before COMMIT. Receipts are bounded and
+never aged/evicted. The retained `shared_settings_host.py` serializes off-loop work,
+fences cancellation/stop and suppresses revoked late results. Standalone SQLite
+backup/restore preserves the complete original chain into fresh directories.
+Existing content bundles fail closed if the reserved shared-settings participant
+is present, until combined backup/activation is implemented. No runtime endpoint,
+permission grant, local preference migration or schedule ownership change is
+registered. The parent spec/shared-settings.md and original-byte shared vectors
+own the candidate; ordinary imported contract/resource pins remain unchanged.
+
 The Local API decoder accepts the documented bare matrix and an observed physical
 Flagship response containing exactly one `message` member whose value is the
 matrix. Both pass identical strict geometry/code checks. Duplicate members,

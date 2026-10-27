@@ -11,6 +11,13 @@ editors and AI remain deferred; no live installation or full desktop parity is i
 
 This is a development foundation, **not a HACS release or ready for live use**.
 
+Portable shared preferences have an opt-in host-only backend with complete
+revision-checked snapshots, retained original outcomes and standalone backup/restore.
+It does not change local settings, register a WebSocket endpoint or transfer schedule
+ownership. Content-only bundles refuse a present shared-settings participant until
+combined backup/activation is supported. See the shared-settings boundary in
+[the architecture](docs/ARCHITECTURE.md).
+
 The existing candidate client carrier can route typed saved-board mutations only
 through an explicitly resumed approved content session and the retained Library
 worker. Windows binds protected operation history to that same connection;
