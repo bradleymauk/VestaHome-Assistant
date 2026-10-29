@@ -221,6 +221,7 @@ class ProtocolTests(unittest.TestCase):
             set(strings["config"]["error"]),
             {
                 "invalid_origin",
+                "invalid_board_id",
                 "invalid_key",
                 "invalid_auth",
                 "cannot_connect",
@@ -229,6 +230,7 @@ class ProtocolTests(unittest.TestCase):
                 "address_unreachable",
                 "duplicate_configuration",
                 "duplicate_configuration_name",
+                "duplicate_configuration_board_id",
                 "duplicate_configuration_endpoint",
                 "invalid_configuration_file",
                 "invalid_name",

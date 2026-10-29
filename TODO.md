@@ -1,5 +1,241 @@
 # VestaHome Assistant work status
 
+## Current reconciliation — 2026-10-29
+
+Parent VestaHome TODO.md owns joint priorities and the next HA-003 / WPF-014
+parity bundle. This repository retains platform evidence and installed holds.
+Slice 4 presentation parity is implemented: upper-right edit Board ID, footer
+Success/Error feedback with stale-result rejection, address/Location/plug alignment,
+address/plug/Name keyboard order, Primary/Secondary captions, lowercase actions
+and seven button families with HA-blue actions. Existing shared form/helpers are
+reused. Focused synthetic Add/Edit browser review covered normal and 480-pixel
+widths, input defaults, uppercase ID, tab order, icon overlap and error clearing.
+The full owner visual checklist and connected use cases remain open.
+
+Owner screenshot follow-up now aligns board action layout/accent Add, neutral
+selected rows, selected edit/default/Restore treatment, white trash glyphs,
+stable category edit/error geometry, solid category drag previews, filled Add
+drop targets, Saved/Deleted spacing and physical-color swatch focus. The parent
+HA-003/WPF-014 slice also owns the requested integration UX redesign around
+roles/groups and reviewed actions; private/settings/schedule activation and live
+acceptance remain separate from this visual follow-up.
+Follow-up validation: 569 pinned frontend tests pass with no failures/skips.
+Synthetic browser checks verify stable 70-pixel inline edit rows, unchanged
+duplicate-category modal dimensions, red physical-color focus and Saved selected
+edit/author presentation. This is not installed HA or hardware acceptance.
+
+The role/privacy, identity/linking/replacement/recovery and connected-scheduling
+backends exist through retained composition. Existing role-bound content now
+reopens on normal startup, and the HA Computers screen offers reviewed role,
+link, replacement, approval/revocation and restore controls with original lookup.
+Missing/corrupt policy never initializes authority or selects legacy controls.
+Fresh reviewed enrollment now creates User groups and preserves an exact existing
+identity's group/role. Dispatch observes role/revocation changes immediately.
+WPF Resume reads the collection binding and opens live role presentation; its
+Debug fixture covers fictional roles/groups and private visibility decisions.
+Private views, role-bound standing auto-approval and schedule/settings activation
+remain in the consolidated UX slice. Do not repeat completed preparatory backends or
+reopen fixed BACK-064/065 as new safety defects. Private UX, roles-only controls
+and confirmed blocked-Quiet-Hours actions follow the newer parent contracts.
+
+Previous evidence and package versions below are dated checkpoints. The original
+TODO is preserved in docs/archive/checkpoints/2026-10-28-before-documentation-reconciliation.md.
+It retains earlier authorizations, failures, totals and superseded ordering.
+No installed HA/Green deployment, hardware proof, CI resumption or packaging is
+implied. DPAPI-backed suites and locally stored HA keys remain prohibited.
+
+## Dated implementation evidence
+
+BACK-054/055/078/083 controller UX, 2026-10-29: focused retained-worker/browser-
+principal tests cover metadata-only status, restored holds, token denial,
+connection-close suppression and unchanged missing/corrupt startup participants.
+Frontend regressions cover review-before-commit, unsafe/stale revisions, exact
+connection replacement, actor-bound original lookup, absent originals/no resend,
+restore review and refusal to downgrade to legacy switches. This is offline
+evidence; no browser visual or installed HA acceptance is implied for these new
+role controls. Fresh reviewed enrollment has isolated worker/store coverage.
+
+Current reconciliation verification: 568 frontend and 1,425 network-blocked
+offline tests pass with no failures/skips. The reviewed authentication fixture
+now records working-tree text and matches effective contract hashes. The import
+tests model both Git and reviewed-text inputs, retaining invalid-catalog/no-write
+assertions and fail-closed hash/path checks. Parent native/source selection passes
+32 tests with a zero-warning Release build; no product App startup, protected
+stores, DPAPI, live HA or hardware were used. This does not establish installed
+runtime, owner visual or full Windows release acceptance.
+
+## WPF-014 / HA-003 dead-resource cleanup, 2026-10-28
+
+HA's AppText snapshots follow the parent's reviewed cleanup through explicit
+textResourceOverrides hash pins. The original Git revision and protocol/resource
+baseline remain unchanged; imports never auto-refresh hashes. All nine WPF-unused
+HA label exports remain, including three active consumers and six retained
+contract exports after automatic review rejected retirement. Regeneration and
+offline contract drift checks pass, as do importer lint/format checks. Parent
+Release analyzer build passes with zero warnings/errors. This pass remains
+build/source-only with no app launch, automated test suites or DPAPI access.
+
+## SPEC-006 / BACK-084 release version mapping, 2026-10-28
+
+Manifest and generated package display metadata now declare 1.0.0 for the initial
+release, paired with VestaHome 1.0.0. Parent spec/release-compatibility-v1.json is
+the canonical app/config/Library/settings/backup registry. The parent joint
+source gate passes both checkouts; acceptance remains pending. Internal formats
+were not renumbered or migrated. The authenticated metadata generator retains
+the existing contract pin. Future guided recovery is parent BACK-084.
+Validation: authenticated generated metadata check, frontend 549 and offline
+1,406 tests pass. Parent joint map/rejection gate and zero-warning Release build
+with 25 audited native checks pass. No live HA, devices, DPAPI, commit or push.
+
+## WPF-014 / HA-003 semantic theme cleanup, 2026-10-28
+
+Canonical --vh-text-* names have one owner; legacy text-variable aliases and
+literal application action foregrounds are removed. Existing Library/category
+captions share the field error helper; domain settings messages are centralized.
+Physical board/Heart colors and the orange VestaHome exception remain distinct.
+Frontend gate: 549 passed, including caption clearing and default action contrast.
+Offline gate: 1,406 passed. Browser Add/Edit, orange brand exception and rendered
+Library caption error/clear checks pass with no browser errors. Native verification
+and manual acceptance are tracked by the parent TODO. New synthetic
+review server: http://127.0.0.1:8770/. No real HA/hardware, credentials or DPAPI tests.
+
+## BACK-079 / HA-003 reusable forms and text theme, 2026-10-28
+
+Add/Edit share board-details-editor.js, field errors share field-validation.js,
+and text-theme.js implements the parent semantic text contract. VestaHome stays
+orange in HA; WPF's VestaHome Assistant stays blue. Frontend gate: 547 passed;
+offline backend: 1,406 passed. Synthetic preview: http://127.0.0.1:8769/.
+Fresh-browser Add/physical Edit review verifies bold error captions, unclipped
+plug geometry and no browser errors. Screenshot review corrected location icon
+padding. Minimum-size/manual/installed acceptance remains pending. No real HA,
+hardware, credentials or DPAPI tests. Parent TODO owns remaining slices.
+
+## BACK-054 / BACK-056 / HA-003 connected scheduling, 2026-10-28
+
+Explicit non-UI composition reuses normal ScheduleStore/ScheduleRuntime and the
+retained Library worker. Roles, linked ownership/private placeholders, actor-bound
+originals, blocked-window approval, claim/dispatch policy fences and blind
+reauthorization are implemented. Backups require coherent authority/settings;
+restore and uncertainty do not replay. Parent spec/connected-scheduling-v2.md owns
+the contract; parent TODO.md owns prioritized completion/activation. Offline
+backend gate: 1,406 tests passed. Frontend gate: 543 passed, including uppercase
+Board ID; no live HA/hardware or credentials. Consolidated connected UX and
+installed/end-to-end acceptance remain separate slices.
+
+## BACK-054 / BACK-055 / BACK-078 / BACK-083 identity integration, 2026-10-28
+
+Parent TODO.md owns delivery/evidence. Reviewed HA-only role/approval/link/replace
+operations now commit direct group aliases and actor-bound audit/originals in
+one role CAS image. Replacement recovers an already-revoked lost source while
+keeping it revoked. Ownership, creator/attribution and content IDs stay intact;
+common role and naming resolve aliases. Version-five content bundles include
+canonical role authority; restored copies require review and fresh approvals,
+with auto-approval off and no replay. Native browser and resumed client routing
+reuse retained workers/fences; credential receive additionally rechecks Admin.
+Metadata-only change waiting complements Windows' exact-Resume bounded idle
+refresh/invalidation adapter. Explicit composition remains separate from setup,
+UX, global preference application and connected schedule execution. No installed
+stores, real keys, DPAPI, devices, live HA, commit or push. The final pinned
+offline gate passes all 1,391 tests without failures/skips, including 50 connected
+cases and 12 identity/recovery cases. The 1k/2k/2.5k storage scale gate passes.
+An earlier full run failed while seeding a temporary role file; the common
+Library fixture now seeds one complete authority image, preserving separate
+enrollment/approval/transition assertions without adding a production retry.
+Parent spec/connected-identity-integration-v2.md owns this contract and the
+polling/activation limits; the parent records the 486 Gateway and 16 audited
+DPAPI-free application tests and zero-warning/error WPF build.
+
+## BACK-054 / BACK-055 / BACK-083 guarded Library backend, 2026-10-28
+
+Parent TODO.md owns delivery/evidence. Fresh schema-seven ownership/privacy,
+group naming, guarded native/browser-client v2 operations, exact warnings,
+actor-bound originals, attached attribution and standard-backup role holds are
+implemented on the existing retained Library/SQL owners. No legacy migrations,
+installed-store reset, DPAPI or UI work. Core/Python share 624 role decisions and
+18 ownership metadata cases. Everyone views Quiet Hours; Admin/Assistant alone
+edit. Blocked-window override confirmation is Admin/Assistant-only; schedule
+creation records approval without approval elsewhere, with execution/badges
+remaining in the schedule and consolidated UX slices. The pinned offline gate
+passes all 1,379 tests without failures/skips. Independent parent-byte conformance
+passes 624 role decisions, 624 unavailable-policy denials and 18 ownership cases.
+The synthetic 1k/2k/2.5k Library storage scale gate also passes.
+Parent `spec/connected-library-v2.md` owns the new API/storage behavior; normal
+setup activation and installed proof are not implied by explicit composition.
+
+## BACK-054 / BACK-055 / BACK-083 role/privacy backend, 2026-10-28
+
+Parent VestaHome/TODO.md owns priority/status. Independent role/action and UX
+projection rules now cover User/Owner/Admin and the userless HA controller.
+The explicit version-two ConnectedRoleStore reuses existing atomic computer CAS
+persistence for stable groups and exact enrollment bindings; new computers are
+pending User, roles are group-wide, and restore/revoke/unknown access denies.
+No v1 files are upgraded or reset, and normal runtime composition is unchanged.
+The parent connected-access-policy-v1 specification and 616 decision vectors
+own this initial portion. The subsequent entry above supplies guarded Library
+persistence and host operations; linking/live events and UX remain subsequent.
+The owner accepts VestaHome receiving/caching private data and filtering ordinary
+UX locally. HA still enforces write permissions. No DPAPI, live HA or device use.
+Final pinned offline validation passes all 1,352 tests and the 1k/2k/2.5k storage
+scale gate. The explicit parent-byte checker passes 616 role decisions plus 616
+unavailable-policy denials. An initial full run had one existing profile-file
+write failure; isolation and the final full rerun pass without a profile-code
+change. No whole-product runtime activation or installed HA proof is implied.
+
+## BACK-054 / BACK-055 explicit native application, 2026-10-28
+
+Parent VestaHome/TODO.md owns delivery/evidence. Explicit Library application now
+reads frozen durable profile/private images and reuses native board management,
+its journal and config-entry persistence/reload. Caller cancellation stays retained;
+backup refuses overlap; shutdown retires admission and drains actual work. Partial
+application blocks provider setup on restart; key removal leaves an unloaded board.
+Area/polling remain local, and transport receipt never auto-applies anything.
+Consolidated activation UX and installed/device acceptance remain distinct.
+
+## BACK-054 / BACK-055 private provisioning, 2026-10-28
+
+VestaHome/TODO.md remains the delivery and validation authority. Explicit bindings,
+current credential/removal and original receipts now share one private transaction.
+Library composition loads the existing participant and shares its stable registry
+with profile and credential transport; stop/standard backup retain and drain it.
+Pure configuration projection does not apply preferences, register execution or
+contact a board. Standard HA storage is not encrypted; content bundles exclude it.
+Normal product activation remains separate. The standing owner prohibition means
+DPAPI-backed suites must never run, including with synthetic data. Windows tests
+use a disposable synthetic protector and the explicit provisioning-only harness.
+Unmigrated suites remain blocked; this is not a temporary permission hold and must
+not be bypassed through direct executables or CI. No production key, installed HA,
+device, commit or push.
+
+## BACK-054 / BACK-055 shared profile/settings recovery, 2026-10-27
+
+The owning delivery state/order remains in VestaHome/TODO.md. Version-two profiles
+now use exact gateway context, explicit Heart/Degree and portable IDs. The existing
+approved client carrier routes complete read/update/original lookup through the
+retained settings owner, both content/profile scopes and explicit per-board native
+bindings. Empty profile sets cannot upgrade content-only permission. Content bundle
+four includes settings and originals in the coherent snapshot; standard HA backup
+pauses/drains a composed settings worker. Fresh restore still requires activation.
+The twelfth isolated Windows/Python case exercises profiles, lost replies and
+combined restore. Native board assignments are supplied explicitly; default setup,
+durable binding persistence, protected credential provisioning and automatic native
+application remain separate. No new UX, installed HA, key access, device, commit
+or push. Parent spec/shared-board-profiles.md and docs/ARCHITECTURE.md own behavior.
+
+## ENG-005 / ENG-009 consolidated isolated acceptance, 2026-10-27
+
+The owning delivery order and acceptance status remain in VestaHome/TODO.md.
+The pinned offline gate passes 1,305 tests; the frontend gate passes 543 tests.
+The Windows/Python peer now uses a controlled Library clock with an equal-time
+edit regression. All 11 scenarios pass in three final Release and three final
+Debug runs. Actual browser review covers fixed VestaHome tabs/one save, Bit/finish/
+guide/hover and four protocol failure surfaces including bare/wrapped Note reads.
+The review-only REST seam uses the production decoder, preserves nonsecret Back
+details and never registers a physical board, retains keys or contacts a device.
+Normal/narrow-size screenshots were inspected. Local product review is
+http://127.0.0.1:8779/ over disposable synthetic stores; latest owner visual
+confirmation remains separate. Pinned Linux/installed HA stays deferred until
+November, with no push, deployment or real credentials/device use in this pass.
+
 ## WPF-014 Flagship Heart/Degree
 
 Per-board special-bit configuration, default Heart, is implemented in the native
@@ -1685,13 +1921,14 @@ presentation-only change does not affect discovery or synchronization.
   board/sync authority. Animation enabled and WPF 1–5 speed remain local. HA uses
   explicit Save/Cancel and native polling at the fixed 30-minute interval, not
   synced. Applicable navigation follows WPF's order and includes Categories,
-  Diagnostics and About. Quiet-hours/scheduling review and AI remain deferred.
+  Diagnostics and About. Quiet Hours/scheduling now follow the parent consolidated UX slice. AI remains deferred.
   Parent SETTINGS_SYNC_INVENTORY.md owns the shared/local decision contract.
 
 - Owner reprioritization (2026-10-20): hide catalog Templates and defer their
   functionality; retain stores/compilers and four-store backup integrity. HA
-  Settings is authorized now. Computer/native desktop, HA Green and physical
-  board are unavailable; do not run native/live acceptance. Packaging/release is
+  Settings is authorized. Historical device-unavailability notes are not current
+  access grants: follow the latest explicit desktop/test authorization, with live
+  HA/device access still separately gated. Packaging/release is
   last; physical-board acceptance is immediately before it, with remaining
   ENG-005/ENG-009 quality evidence before physical proof. Existing AI, Workbench,
   heartbeat and hosted CI deferrals remain; availability is not authorization.
@@ -1747,7 +1984,7 @@ the earlier carousel checkpoint is not completion of this expansion.
 
 - Implemented: balanced Library divider spacing; smoother, failure-fenced
   tab/category rendering; hidden Saved-filter defect; preview 25% faster and
-  Escape cancellation. Animation speed will eventually be a local Settings
+  Escape cancellation. Animation speed is a local Settings
   preference, explicitly excluded from cross-application sync.
 - Implemented HA dialog/surface parity: compact move/new-category dialog, WPF
   titles/case/unlabelled category input, rounded borders/backgrounds, bundled
@@ -1771,7 +2008,13 @@ the earlier carousel checkpoint is not completion of this expansion.
   without a Current board heading or adjacent observed-status label. Retain
   accessible board naming and the separate read-health feedback.
 
-## Current checkpoint
+<a id="current-checkpoint"></a>
+
+## Historical source/package checkpoint
+
+The following source/package narrative is a dated checkpoint, not the current
+1.0.0 release mapping or a claim that the latest worktree is packaged/deployed.
+See the parent TODO for active implementation and acceptance boundaries.
 
 ENG-005 / ENG-009 crash-fixture isolation (2026-10-21): owner approved replacing
 the incidental artifact rename with fixed distinct destinations for the Library
@@ -2554,57 +2797,17 @@ procedure and approval/backup/rollback boundaries.
 
 ## Prioritized next work
 
-Owner order updated 2026-10-20. Computer/native desktop, HA Green and physical
-board are unavailable. Earlier checkpoint recommendations do not override this.
+The parent VestaHome TODO's Current delivery slices owns the joint order. The
+previous October 20 list is preserved in the archived TODO snapshot; BACK-064/065
+are fixed offline and are not new P1 implementation slices.
 
-1. **BACK-064 / HA-003 / ENG-009 — P1 manual-publication authority:** propagate
-   user/connection/owner checks through the claim wait to final scheduled manual
-   dispatch. Fix with synthetic barrier regressions; no hardware needed.
-2. **BACK-065 / HA-003 / ENG-009 — P1 shutdown admission/deadline:** reject new
-   external work on shutdown even if scheduler drain fails, while preserving
-   admitted SQL/claim completion. Verify one end-to-end deadline and retained
-   ownership using fakes/temporary stores.
-3. **BACK-066 / BACK-067 / BACK-068 — P2 regression and UI consistency:** repair
-   browser fixture/token/case/region drift, Settings X/accessibility, then the
-   duplicate Schedule preview rule. Author/execute offline checks now; installed
-   browser/computed geometry/screen-reader proof awaits an authorized host/desktop.
-4. **BACK-069 / HA-003 / ENG-009 — P3 consistency cleanup:** align active docs
-   and feature availability, intentionally retained versus unreachable Template
-   UI, shared/local wording/style ownership and reduced-motion guidance. The
-   initial codebase review is completed with findings, not a future first step.
-   Do not erase historical evidence or remove retained stores/compilers/backups.
-5. **HA-003 / HA-002 / SPEC-006 — Remaining software functionality:** after the
-   review findings, the initial
-   Settings surface is implemented, not full WPF Settings parity. Application's
-   persistent local toggle/1–5 speed and Save/Cancel are implemented, as are
-   per-board appearance/preferred-board options with HA-owned persistence.
-   Categories/Diagnostics/About and applicable navigation/compatible shared
-   wording/link imports are implemented in the current checkpoint. Remaining
-   Settings runtime/accessibility evidence belongs to step 7. Retain native
-   polling control and fixed 30-minute interval; do not add a custom interval.
-   Scheduling/quiet-hours presentation is for the owner's later review.
-   Standalone scheduling exists; paired scheduling/sync remains separate.
-6. **BACK-055 / BACK-054 / BACK-056 / RMAP-006 — Gated cross-product work:** only
-   after the necessary independent HA foundation/contract gates and explicit
-   scope approval. Templates/BACK-062, AI and Advanced Workbench remain deferred.
-   HA-001 heartbeat remediation and hosted CI remain deferred too; neither may be
-   silently bypassed to admit a pilot. Mobile is optional, lowest-priority future
-   scope and never a release prerequisite.
-7. **HA-003 / ENG-005 / ENG-009 — Final software/runtime quality evidence:**
-   run authored installed/auth/browser/fault/upgrade tests on a supported isolated
-   Linux host when authorized; complete desktop accessibility/keyboard/drag/
-   geometry and long-session checks when a computer is available. Owner local
-   visual review is complete for now except scheduling and newly changed Settings.
-   After HA-001 gate resolution and explicit target/version/backup/rollback/restart
-   approval, run a Green Playground persistence/restart pilot. Green is unavailable
-   now. Four-store backup/restore's stopped-host workflow remains required.
-8. **RMAP-001 / SPEC-005 / HA-002 — Physical-board acceptance:** immediately
-   before packaging/release, only with available hardware and separately supplied/
-   authorized credentials. No implicit resend and no fake-only physical pass.
-9. **RMAP-006 / HA-001–003 — HACS packaging and release:** last, after applicable
-   quality, installed-runtime and physical acceptance. Require explicit release/
-   commit/install authority and exact source/package evidence; no packaging or
-   deployment is authorized by this priority list.
+Next is consolidated connected UX (BACK-054/055/056/083, HA-003/WPF-014), including
+the parent's ha-wpf-parity-bundle. Normal role/group/private/Quiet Hours/scheduling
+setup and views must use the existing explicit backends. Bundle recent WPF
+form/text/button parity into that work rather than making another prerequisite.
+Then complete consolidated software/visual acceptance; installed Linux/HA/browser
+proof remains for November owner resumption, followed by a separately authorized
+physical pilot. Release/HACS packaging stays gated and separately resumed.
 
 ## Installed acceptance checklist
 

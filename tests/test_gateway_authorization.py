@@ -4,6 +4,7 @@ import asyncio
 import unittest
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from custom_components.vestahome.gateway_authorization import (
     SCOPES,
@@ -122,6 +123,28 @@ class AuthorizationTests(unittest.IsolatedAsyncioTestCase):
         for client in ("client-b", "Client-a", "", None, []):
             with self.subTest(client=client), self.assertRaises(GatewayAuthorizationError):
                 self.registry.admit(principal, client, "content")
+
+    async def test_empty_profile_set_cannot_upgrade_content_scope_to_settings_access(self):
+        from custom_components.vestahome.gateway_shared_settings import SharedSettingsGateway
+
+        principal = await self.bind()
+        self.registry.approve(principal, "client-a", frozenset({"content"}), frozenset())
+        lease = self.registry.admit(principal, "client-a", "content")
+        self.assertEqual(lease.scopes, frozenset({"content"}))
+        host, bindings = Mock(), Mock()
+        client = SimpleNamespace(
+            check=lambda: principal.check_owner(self.owner),
+            principal=principal,
+            sessions=SimpleNamespace(admit=self.registry.admit),
+            _resumed_client="client-a",
+        )
+        with self.assertRaises(GatewayAuthorizationError):
+            await SharedSettingsGateway(host, bindings, ()).exchange(client, {}, lambda: None)
+        host.read.assert_not_called()
+        bindings.assert_not_called()
+        self.registry.unpair("client-a")
+        with self.assertRaises(GatewayAuthorizationError):
+            _ = lease.scopes
 
     async def test_same_user_second_token_does_not_inherit_grants(self):
         await self.approved()

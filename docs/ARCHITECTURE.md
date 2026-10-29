@@ -1,11 +1,69 @@
 # Python foundation and boundaries
 
+The initial integration release is 1.0.0, paired with VestaHome 1.0.0 in the
+parent spec/release-compatibility-v1.json registry. Native schema identifiers stay
+independent. The explicit joint metadata gate must run before publication; its
+pending-acceptance status does not replace installed/runtime evidence or existing
+capability, permission and restore checks. Parent BACK-084 owns future guided
+Library recovery; no native data format or recovery behavior changes here.
+
+Fresh connected content now uses schema seven and the role-bound v2 Library
+boundary in the parent's `spec/connected-library-v2.md`. It reuses existing
+catalog records/mutations, SQLite transactions/receipts and the normal retained
+Library worker. Ownership/privacy/creator/lineage are atomic with content and
+attribution; names are group-scoped. Native browser controller and exact resumed
+client adapters supply trusted authority, with precommit/delivery fencing and
+actor-bound original lookup. Older unguarded writes are rejected on this schema.
+Fresh normal HA startup exclusively creates schema-seven content and empty role
+authority in a new private directory. Existing connected stores require their
+canonical role policy; absent/corrupt policy never selects legacy access or
+initializes replacement authority. Existing/default stores are never silently
+migrated or reset. Standalone/older-format behavior remains separate. Reviewed
+pairing creates a new User group, preserving an exact existing enrollment's group
+and role. Immutable validated role snapshots make synchronous dispatch unavailable
+during writes and current immediately afterward, without on-loop file I/O. The normal
+HA administrator Computers screen selects role mode from the admitted host and
+uses the same retained review/commit/original operations for roles, linking,
+replacement, approval and restore review. Private/settings/schedule view activation
+remains separate. Role-bound standing auto-approval remains off until its UX work.
+All approved roles can read Quiet Hours. Only Admin/controller may edit them;
+complete settings updates and the narrow v2 API enforce this at commit. The
+decision kernel separately requires Admin/controller confirmation for a blocked
+Quiet Hours override. Schedule approval persistence/execution and alert badges
+remain in the schedule/UX slices; there is no approval elsewhere after creation.
+Standard backup holds restored role copies. Content bundle five now joins
+canonical role authority to schema-seven content, preserving direct ownership
+aliases and reviewed management originals. Offline restore keeps records but
+requires role review and fresh approval of every computer, with auto-approval
+disabled. The HA-only management adapter reviews and atomically commits linking,
+replacement, role changes and approval/revocation on the retained Library owner.
+Replacement can recover a lost source that was already revoked without restoring
+its access. Names/creator/attribution/record IDs are never rewritten. The parent
+spec/connected-identity-integration-v2.md owns these contracts and live invalidation.
+
+The connected role/privacy backend has an independent pure decision model in
+`domain/connected_access.py` and an explicitly composed `ConnectedRoleStore`.
+The latter reuses existing worker-owned computer-policy CAS persistence with a
+version-two marker and stable group roles instead of execution switches. It has
+no default production path or automatic v1 upgrade. The trusted host supplies
+serialized work and a live management precommit fence; exact current enrollment
+resolution denies pending/revoked/restored access. It does not activate the new
+model on existing Library/gateway commands. Parent
+`spec/connected-access-policy-v1.md` owns the decision/storage boundary.
+The owner permits VestaHome clients to receive/cache private records and filter
+ordinary UX locally; server mutation rights remain enforced independently.
+The schema-seven composition above supplies Library ownership/privacy enforcement.
+Live client metadata refresh/invalidation and reviewed linking/recovery now have
+explicit adapters. Fresh enrollment, client/private UI and connected schedule execution
+remain subsequent work in the parent TODO.md; construction grants no authority.
+
 Flagship special-bit selection is native config-entry metadata, journaled with
 other board edits. Missing legacy metadata defaults Heart. The private decoder
 keeps canonical Degree for the shared physical slot; outbound logical Heart is an
 alias. Frontend rendering applies each board's Heart/Degree setting, including
 detached previews, without mutating logical Library or schedule data. See the
-pinned spec/special-bit.md and board-configuration-file.md for version-2 backups.
+pinned spec/special-bit.md and board-configuration-file.md for fresh version-one
+backups with required Board ID and Bit; earlier development formats are refused.
 Choice previews follow the unsaved Color immediately. Explicit Black/White
 thumbnails override the surrounding workspace finish; both groups share preview
 height. Groups use labelled group containers rather than HTML labels around
@@ -42,20 +100,46 @@ publish and schedule references; missing references remain unknown. Projection
 does not infer authors from the current viewer, board content or later renames.
 
 
-BACK-054 / HA-003 shared preferences now have a host-only independent
-`domain/shared_settings.py` complete snapshot and session cache. Portable UUIDs
-are separate from native config-entry identities; local settings are not migrated.
+BACK-054 / HA-003 shared preferences use independent `domain/shared_settings.py`
+complete snapshots and a read-only disconnected cache. Version two adds complete
+Flagship Local profiles with explicit Heart/Degree and exact opaque gateway
+coordinator/history IDs; version one's UUID context remains unchanged. Portable
+board UUIDs are separate from native config-entry IDs; local settings are not migrated.
 `shared_settings_store.py` explicitly creates only a fresh private participant,
 atomically commits complete revision-CAS settings and actor-bound original receipts,
 and claims the existing host commit fence before COMMIT. Receipts are bounded and
 never aged/evicted. The retained `shared_settings_host.py` serializes off-loop work,
 fences cancellation/stop and suppresses revoked late results. Standalone SQLite
 backup/restore preserves the complete original chain into fresh directories.
-Existing content bundles fail closed if the reserved shared-settings participant
-is present, until combined backup/activation is implemented. No runtime endpoint,
-permission grant, local preference migration or schedule ownership change is
-registered. The parent spec/shared-settings.md and original-byte shared vectors
-own the candidate; ordinary imported contract/resource pins remain unchanged.
+The existing approved client carrier can route complete read/update/original
+lookup to an explicitly composed participant. Both content and board-profile
+scope are mandatory, including empty sets; every referenced board additionally
+uses its explicit trusted portable/native binding and current per-board grant.
+Exact participant/binding/coordinator/connection checks fence delivery and commit.
+Library shutdown and standard HA backup drain the separate retained worker.
+Content bundle four holds its SQLite read snapshot alongside content, validates
+collection identity and every original, and retains pending restore/activation
+and schedule holds. Partial/misplaced participants remain whole-backup errors.
+Normal setup assigns/initializes none of these portable profiles. The separate
+private provisioning aggregate now persists immutable explicit native bindings,
+current key/removal and actor-bound originals in one guarded SQLite transaction.
+Its dedicated carrier requires content/profile/credential scopes and current
+per-native-board grants; original lookup returns metadata only. Explicit Library
+composition loads an existing private store and shares its stable registry with
+settings. Standard HA backup and shutdown pause/drain this retained participant.
+Storage is not encrypted at rest; platform backups may contain credentials.
+Content bundles and metadata recovery exclude the keys, native assignments and
+fingerprints. Pure native projection honors finish/Heart/Degree and never falls
+back to an old local key. Explicit Library-owned native application now freezes
+both participants, retains cancellation/shutdown drain, unloads the exact entry,
+and uses the existing metadata journal plus native config-entry update/reload.
+An incomplete-application option blocks provider setup on restart. Credential
+removal leaves the board unloaded; no prior key or automatic repair is used.
+Area/polling remain local. Standard backup refuses overlapping application.
+Transport does not automatically apply profiles. Activation UX, global preferences
+and schedule handoff remain separate. Parent spec/shared-settings.md
+and shared-board-profiles.md plus original-byte vectors own this boundary;
+ordinary imported contract/resource pins remain unchanged.
 
 The Local API decoder accepts the documented bare matrix and an observed physical
 Flagship response containing exactly one `message` member whose value is the
@@ -128,9 +212,10 @@ The explicit Windows `scripts/Invoke-GatewayInterop.ps1` command launches it wit
 the HA-pinned Python and synthetic authenticated principals, independent reviewer,
 real guarded temporary approval/Library stores and the actual candidate client
 dispatcher. Windows exercises its own codecs, retained Resume and protected
-read/cache/mutation owners against the Python implementation. Six cases cover
-normal edits, lost replies and original lookup, conflict, revocation and
-compatibility rejection. The parent owns the child process and temporary root;
+read/cache/mutation owners against the Python implementation. Twelve cases cover
+normal edits, lost replies and original lookup, conflict, revocation, compatibility,
+reviewed adoption and complete profile/settings recovery through combined restore.
+The parent owns the child process and temporary root;
 the child inherits no user secrets and uses the existing socket-free fixture
 loop. No production assembly imports Python or depends on another checkout.
 The peer's two focused tests cover malformed controls and denied unresumed reads.

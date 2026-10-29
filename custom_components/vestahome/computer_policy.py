@@ -60,6 +60,10 @@ def validate(value):
 class ComputerPolicyStore:
     """Worker-owned CAS; unreadable or missing registered state never grants access."""
 
+    initial = staticmethod(initial)
+    validate = staticmethod(validate)
+    marker_bytes = b"computers-v1\n"
+
     def __init__(self, path):
         self.path = Path(path)
         self.marker = self.path.with_suffix(".registered")
@@ -75,11 +79,13 @@ class ComputerPolicyStore:
         if not self.path.exists():
             if self.observed or self.marker.exists():
                 raise ApprovalError()
-            return initial()
+            return self.initial()
         self.observed = True
-        if self.path.stat().st_size > 262144 or self.marker.read_bytes() != b"computers-v1\n":
+        if self.path.stat().st_size > 262144 or self.marker.read_bytes() != self.marker_bytes:
             raise ApprovalError()
-        return validate(json.loads(self.path.read_text(encoding="utf-8"), object_pairs_hook=_pairs))
+        return self.validate(
+            json.loads(self.path.read_text(encoding="utf-8"), object_pairs_hook=_pairs)
+        )
 
     def change(self, expected, mutate, before_commit=None):
         current = self.read()
@@ -88,7 +94,7 @@ class ComputerPolicyStore:
         value = json.loads(json.dumps(current))
         mutate(value)
         value["revision"] += 1
-        data = json.dumps(validate(value), sort_keys=True, separators=(",", ":")).encode()
+        data = json.dumps(self.validate(value), sort_keys=True, separators=(",", ":")).encode()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary = tempfile.mkstemp(prefix=".computers-", dir=self.path.parent)
         try:
@@ -102,7 +108,7 @@ class ComputerPolicyStore:
                 before_commit()
             if not self.marker.exists():
                 with self.marker.open("xb") as marker:
-                    marker.write(b"computers-v1\n")
+                    marker.write(self.marker_bytes)
                     marker.flush()
                     os.fsync(marker.fileno())
             os.replace(temporary, self.path)
@@ -126,4 +132,9 @@ def allows(snapshot, token, user, capability=None):
         for row in snapshot["computers"].values()
         if row["token"] == token and row["user"] == user and row["approved"]
     ]
-    return len(rows) == 1 and rows[0]["approved"] and (capability is None or rows[0][capability])
+    if len(rows) != 1 or capability not in {None, "publishing", "scheduling"}:
+        return False
+    if snapshot["version"] == 2:
+        group = snapshot["aliases"].get(rows[0]["group"], rows[0]["group"])
+        return snapshot["groups"].get(group) in {"User", "Owner", "Admin"}
+    return snapshot["version"] == 1 and (capability is None or rows[0][capability])

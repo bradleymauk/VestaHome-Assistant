@@ -24,10 +24,14 @@ MAX_BYTES = 4096
 
 def library_collection(repository):
     _off_loop()
-    return repository.repository._transaction(
+    from .library_catalog_repository import CatalogRepository
+
+    # Metadata-only installation admission, never an unguarded content mutation.
+    return CatalogRepository._transaction(
+        repository.repository,
         lambda catalog: catalog.connection.execute(
             "SELECT collection_id FROM collection"
-        ).fetchone()[0]
+        ).fetchone()[0],
     )
 
 

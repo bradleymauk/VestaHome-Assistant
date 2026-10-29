@@ -7,7 +7,7 @@ import probatio
 from homeassistant.helpers import area_registry
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
 
-from .const import CONF_ORIGIN, DEFAULT_ORIGIN, DOMAIN
+from .const import CONF_ORIGIN, DOMAIN
 from .domain.configuration import (
     ConnectionDraft,
     InvalidCredential,
@@ -15,6 +15,7 @@ from .domain.configuration import (
     normalize_setup_origin,
 )
 from .domain.configuration_file import ConfigurationFileError, parse_configuration_file
+from .domain.hardware_identity import board_identity, identity_key
 from .errors import DeliveryUncertain, LocalApiError
 from .provisioning import async_activate, async_check_origin, async_resolve_origin
 
@@ -43,9 +44,8 @@ class BoardSetupFlow:
             step_id="board",
             data_schema=probatio.Schema(
                 {
-                    probatio.Required(
-                        "origin", default=details.get("origin", DEFAULT_ORIGIN)
-                    ): TextSelector(),
+                    probatio.Required("board_id", default=details.get("board_id", "")): str,
+                    probatio.Required("origin", default=details.get("origin", "")): TextSelector(),
                     probatio.Optional(
                         "name", default=details.get("name", "Vestaboard Flagship")
                     ): str,
@@ -57,6 +57,9 @@ class BoardSetupFlow:
                         "special_bit", default=details.get("special_bit", "Heart")
                     ): probatio.In(["Heart", "Degree"]),
                     probatio.Optional("polling", default=details.get("polling", True)): bool,
+                    probatio.Optional(
+                        "subscribe_to_updates", default=details.get("subscribe_to_updates", True)
+                    ): bool,
                     probatio.Optional("action", default="verify"): probatio.In(
                         ["verify", "discover", "check_address", "back"]
                     ),
@@ -77,9 +80,11 @@ class BoardSetupFlow:
             },
         )
 
-    def _check_import_unique(self, origin, name):
+    def _check_import_unique(self, origin, name, board_id):
         parsed = urlsplit(normalize_setup_origin(origin))
         for entry in self.hass.config_entries.async_entries(DOMAIN):
+            if identity_key(entry.data.get("board_id", "")) == identity_key(board_id):
+                raise ImportedBoardCollision("duplicate_configuration_board_id")
             if entry.title.strip().casefold() == name.strip().casefold():
                 raise ImportedBoardCollision("duplicate_configuration_name")
             if entry.data.get(CONF_ORIGIN):
@@ -92,10 +97,14 @@ class BoardSetupFlow:
         if user_input is not None:
             try:
                 imported = parse_configuration_file(user_input.get("configuration_file"))
-                self._check_import_unique(imported["Endpoint"], imported["Name"])
+                self._check_import_unique(
+                    imported["Endpoint"], imported["Name"], imported["Board ID"]
+                )
                 await async_check_origin(imported["Endpoint"])
                 self._setup_alive()
-                self._check_import_unique(imported["Endpoint"], imported["Name"])
+                self._check_import_unique(
+                    imported["Endpoint"], imported["Name"], imported["Board ID"]
+                )
                 area = next(
                     (
                         area.id
@@ -105,6 +114,7 @@ class BoardSetupFlow:
                     "",
                 )
                 self._board_details = {
+                    "board_id": imported["Board ID"],
                     "origin": imported["Endpoint"],
                     "name": imported["Name"],
                     "appearance": imported["Color"],
@@ -132,6 +142,10 @@ class BoardSetupFlow:
         errors = {}
         try:
             origin = normalize_setup_origin(user_input["origin"])
+            try:
+                hardware_id = board_identity(user_input.get("board_id"))
+            except ValueError:
+                return self._setup_form({"board_id": "invalid_board_id"})
             name = user_input.get("name", "Vestaboard Flagship").strip()
             appearance, area, polling = (
                 user_input.get("appearance", "Black"),
@@ -149,6 +163,7 @@ class BoardSetupFlow:
             if (
                 appearance not in ("Black", "White")
                 or type(polling) is not bool
+                or type(user_input.get("subscribe_to_updates", True)) is not bool
                 or special_bit not in ("Heart", "Degree")
             ):
                 errors["base"] = "invalid_response"
@@ -157,19 +172,20 @@ class BoardSetupFlow:
             if errors:
                 return self._setup_form(errors)
             self._board_details = {
+                "board_id": hardware_id,
                 "origin": origin,
                 "name": name,
                 "appearance": appearance,
                 "special_bit": special_bit,
                 "area_id": area,
                 "polling": polling,
+                "subscribe_to_updates": user_input.get("subscribe_to_updates", True),
             }
             self._async_abort_entries_match({CONF_ORIGIN: origin})
-            if getattr(self, "_importing", False):
-                try:
-                    self._check_import_unique(origin, name)
-                except ConfigurationFileError:
-                    return self._setup_form({"name": "duplicate_configuration"})
+            try:
+                self._check_import_unique(origin, name, hardware_id)
+            except ImportedBoardCollision as error:
+                return self._setup_form({"base": error.code})
             if user_input.get("action") == "check_address":
                 await async_check_origin(origin)
                 self._setup_alive()
@@ -236,6 +252,7 @@ class BoardSetupFlow:
                 "generated_key": draft.api_key,
                 "generated_token": getattr(self, "_generated_token", "") or "",
                 "configuration_name": self._board_details["name"],
+                "configuration_board_id": self._board_details["board_id"],
                 "configuration_location": getattr(
                     area_registry.async_get(self.hass).async_get_area(
                         self._board_details["area_id"]
@@ -257,24 +274,33 @@ class BoardSetupFlow:
         self._async_abort_entries_match({CONF_ORIGIN: draft.origin})
         await async_verify_connection(self.hass, draft)
         self._setup_alive()
-        if getattr(self, "_importing", False):
-            try:
-                self._check_import_unique(draft.origin, self._board_details["name"])
-            except ConfigurationFileError:
-                return self._setup_form({"name": "duplicate_configuration"})
+        try:
+            self._check_import_unique(
+                draft.origin, self._board_details["name"], self._board_details["board_id"]
+            )
+        except ImportedBoardCollision as error:
+            return self._setup_form({"base": error.code})
         self._async_abort_entries_match({CONF_ORIGIN: draft.origin})
         details = self._board_details
+        await self.async_set_unique_id(identity_key(details["board_id"]))
+        self._setup_alive()
+        self._abort_if_unique_id_configured()
         area = details["area_id"]
         if area and area_registry.async_get(self.hass).async_get_area(area) is None:
             return self._setup_form({"area_id": "invalid_area"})
         result = self.async_create_entry(
             title=details["name"],
-            data={CONF_ORIGIN: draft.origin, "api_key": draft.api_key},
+            data={
+                CONF_ORIGIN: draft.origin,
+                "api_key": draft.api_key,
+                "board_id": details["board_id"],
+            },
             options={
                 "setup_appearance": details["appearance"],
                 "special_bit": details.get("special_bit", "Heart"),
                 "initial_area_id": area or None,
                 "initial_polling": details["polling"],
+                "subscribe_to_updates": details.get("subscribe_to_updates", True),
             },
         )
         self._generated = None

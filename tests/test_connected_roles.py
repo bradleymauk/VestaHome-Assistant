@@ -1,0 +1,212 @@
+"""Synthetic role authority, presentation and durable group policy; no HA/device."""
+
+import json
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+from custom_components.vestahome.computer_policy import ComputerPolicyStore
+from custom_components.vestahome.connected_role_store import ConnectedRoleStore
+from custom_components.vestahome.domain.connected_access import (
+    ACTIONS,
+    COLOR_FIELD,
+    Principal,
+    Resource,
+    evaluate,
+)
+from custom_components.vestahome.gateway_approvals import ApprovalError
+
+GROUP = "11111111-1111-4111-8111-111111111111"
+OTHER = "22222222-2222-4222-8222-222222222222"
+
+
+def live():
+    """Synthetic trusted host fence; production callers check current authority."""
+
+
+class RoleDecisionTests(unittest.TestCase):
+    def test_privacy_is_presentation_and_never_grants_foreign_mutation(self):
+        resource = Resource("LibraryItem", OTHER, private=True)
+        for role in ("User", "Owner", "Admin"):
+            principal = Principal(GROUP, role)
+            for action in ACTIONS:
+                self.assertEqual(evaluate(principal, action, resource), "Denied")
+            job = replace(resource, kind="Schedule")
+            self.assertEqual(evaluate(principal, "View", job), "Redacted")
+            self.assertEqual(
+                evaluate(principal, "CancelSchedule", job),
+                "Allowed" if role == "Admin" else "Denied",
+            )
+        controller = Principal(None, controller=True)
+        self.assertEqual(evaluate(controller, "View", resource), "Denied")
+        self.assertEqual(
+            evaluate(controller, "View", replace(resource, kind="Schedule")), "Redacted"
+        )
+
+    def test_color_field_overrides_all_computer_roles_and_controller(self):
+        resource = Resource("CatalogOriginal", catalog_asset=COLOR_FIELD)
+        principals = [Principal(GROUP, role) for role in ("User", "Owner", "Admin")]
+        principals.append(Principal(None, controller=True))
+        for principal in principals:
+            for action in ACTIONS:
+                expected = "Allowed" if action in {"View", "Publish", "Schedule"} else "Denied"
+                self.assertEqual(evaluate(principal, action, resource), expected)
+
+    def test_display_changes_are_not_policy_inputs_and_unknown_authority_denies(self):
+        resource = Resource("LibraryItem", GROUP)
+        principal = Principal(GROUP, "User")
+        self.assertEqual(evaluate(principal, "Delete", resource), "Allowed")
+        self.assertNotIn(GROUP, repr(principal))
+        for invalid in (
+            None,
+            {},
+            Principal(None),
+            Principal(GROUP, "Superuser"),
+            Principal(GROUP, available=False),
+            Principal(GROUP, controller=True),
+            Principal(GROUP, available=1),
+            Principal([], "Admin"),
+        ):
+            self.assertEqual(evaluate(invalid, "Publish", resource), "Denied")
+        self.assertEqual(evaluate(principal, [], resource), "Denied")
+        self.assertEqual(evaluate(principal, "View", Resource("Unknown")), "Denied")
+        self.assertEqual(
+            evaluate(principal, "View", Resource("LibraryItem", private=True)), "Denied"
+        )
+
+    def test_warned_overwrite_never_grants_ownership_or_privacy_change(self):
+        peer = Resource("LibraryItem", OTHER)
+        owner = Principal(GROUP, "Owner")
+        self.assertEqual(evaluate(owner, "Overwrite", peer), "ConfirmationRequired")
+        for action in ("Rename", "Recategorize", "Delete", "SetPrivacy", "Restore", "Purge"):
+            self.assertEqual(evaluate(owner, action, peer), "Denied")
+        for role in ("User", "Owner", "Admin"):
+            principal = Principal(GROUP, role)
+            self.assertEqual(evaluate(principal, "Publish", peer), "Allowed")
+            self.assertEqual(evaluate(principal, "Schedule", peer), "Allowed")
+            self.assertEqual(
+                evaluate(principal, "ManageComputers", Resource("SharedSettings")), "Denied"
+            )
+
+    def test_archived_privacy_release_requires_creating_group_even_for_admin(self):
+        archived = Resource("LibraryItem", GROUP, private=True, deleted=True)
+        self.assertEqual(evaluate(Principal(GROUP), "SetPrivacy", archived), "Allowed")
+        self.assertEqual(evaluate(Principal(OTHER, "Admin"), "SetPrivacy", archived), "Denied")
+        self.assertEqual(
+            evaluate(Principal(None, controller=True), "SetPrivacy", archived), "Denied"
+        )
+
+
+class ConnectedRoleStoreTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.path = Path(temporary.name) / "roles.json"
+        self.store = ConnectedRoleStore(self.path)
+
+    def enroll(self, client="desktop", user="user", token="token"):
+        return self.store.enroll(
+            self.store.read()["revision"], client, user, token, before_commit=live
+        )
+
+    def approve(self, client="desktop"):
+        return self.store.set_approval(
+            self.store.read()["revision"], client, True, before_commit=live
+        )
+
+    def test_fresh_enrollment_is_pending_user_with_no_execution_switches(self):
+        self.assertFalse(self.store.read()["auto_approve"])
+        self.assertFalse(self.path.exists())
+        value = self.enroll()
+        group = value["computers"]["desktop"]["group"]
+        self.assertEqual(value["groups"], {group: "User"})
+        self.assertEqual(set(value["computers"]["desktop"]), {"user", "token", "approved", "group"})
+        with self.assertRaises(ApprovalError):
+            self.store.resolve("desktop", "user", "token")
+        self.approve()
+        self.assertEqual(self.store.resolve("desktop", "user", "token"), Principal(group))
+
+    def test_reopen_role_change_and_revocation_preserve_identity(self):
+        value = self.enroll()
+        group = value["computers"]["desktop"]["group"]
+        value = self.approve()
+        self.store.set_role(value["revision"], group, "Admin", before_commit=live)
+        self.store = ConnectedRoleStore(self.path)
+        self.assertEqual(self.store.resolve("desktop", "user", "token"), Principal(group, "Admin"))
+        value = self.store.read()
+        self.store.set_approval(value["revision"], "desktop", False, before_commit=live)
+        with self.assertRaises(ApprovalError):
+            self.store.resolve("desktop", "user", "token")
+        self.assertEqual(self.store.read()["groups"][group], "Admin")
+
+    def test_group_role_is_shared_by_members_without_per_computer_override(self):
+        self.enroll()
+        self.approve()
+        self.enroll("laptop", "second_user", "second_token")
+        self.approve("laptop")
+        value = self.store.read()
+        group = value["computers"]["desktop"]["group"]
+        # A fixture establishes already-linked membership. The reviewed production
+        # link/migration flow, record lineage and warnings remain a separate slice.
+        self.store.change(
+            value["revision"], lambda data: data["computers"]["laptop"].update(group=group), live
+        )
+        value = self.store.read()
+        self.store.set_role(value["revision"], group, "Owner", before_commit=live)
+        self.assertEqual(self.store.resolve("desktop", "user", "token").role, "Owner")
+        self.assertEqual(self.store.resolve("laptop", "second_user", "second_token").role, "Owner")
+
+    def test_stale_review_spoofed_binding_restore_and_missing_file_fail_closed(self):
+        self.enroll()
+        value = self.approve()
+        before = self.path.read_bytes()
+        with self.assertRaises(ApprovalError):
+            self.store.set_role(
+                0, value["computers"]["desktop"]["group"], "Admin", before_commit=live
+            )
+        self.assertEqual(self.path.read_bytes(), before)
+        for user, token in (("wrong", "token"), ("user", "wrong")):
+            with self.assertRaises(ApprovalError):
+                self.store.resolve("desktop", user, token)
+        self.store.change(value["revision"], lambda data: data.update(restore_pending=True), live)
+        with self.assertRaises(ApprovalError):
+            self.store.resolve("desktop", "user", "token")
+        self.path.unlink()
+        with self.assertRaises(ApprovalError):
+            ConnectedRoleStore(self.path).read()
+
+    def test_revoked_management_fence_and_invalid_policy_leave_original_unchanged(self):
+        value = self.enroll()
+        before = self.path.read_bytes()
+
+        def revoked():
+            raise ApprovalError()
+
+        with self.assertRaises(ApprovalError):
+            self.store.set_approval(value["revision"], "desktop", True, before_commit=revoked)
+        for mutate in (
+            lambda data: data["computers"]["desktop"].update(publishing=False),
+            lambda data: data["groups"].update(
+                {data["computers"]["desktop"]["group"]: "Superuser"}
+            ),
+        ):
+            with self.assertRaises(ApprovalError):
+                self.store.change(value["revision"], mutate, live)
+        with self.assertRaises(ApprovalError):
+            self.store.change(True, lambda data: None, live)
+        with self.assertRaises(ApprovalError):
+            self.store.change(value["revision"], lambda data: None)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_v1_or_damaged_registered_files_are_not_migrated_or_reset(self):
+        old = ComputerPolicyStore(self.path)
+        old.change(0, lambda data: None)
+        before = self.path.read_bytes()
+        with self.assertRaises(ApprovalError):
+            self.store.read()
+        self.assertEqual(self.path.read_bytes(), before)
+        self.path.with_suffix(".registered").write_bytes(b"computers-v2\n")
+        self.path.write_text(json.dumps({"version": 2}))
+        with self.assertRaises(ApprovalError):
+            self.store.read()

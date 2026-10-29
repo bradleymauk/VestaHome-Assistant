@@ -22,7 +22,8 @@ from tools.review_runtime import ReviewRuntime
 class ReviewLibrary:
     """Own exactly one temporary store for this explicitly started review server."""
 
-    def __init__(self):
+    def __init__(self, *, physical_board=False):
+        self._physical_board = physical_board
         self.token = token_urlsafe(32)
         self._directory = None
         self._worker = None
@@ -45,6 +46,8 @@ class ReviewLibrary:
                 self._worker,
                 settings_directory=Path(self._directory.name) / "board-settings",
             )
+            if self._physical_board:
+                self._runtime.native_boards.add_physical()
         except BaseException:
             self.__exit__(None, None, None)
             raise

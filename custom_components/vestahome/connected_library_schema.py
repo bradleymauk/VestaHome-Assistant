@@ -1,0 +1,97 @@
+"""Fresh schema-seven extension; no automatic upgrade/reset of existing Library."""
+
+from .domain.connected_access import COLOR_FIELD, group_identity
+from .domain.connected_ownership import Ownership
+from .library_catalog_schema import initialize_catalog_candidate
+from .library_database import LibraryStorageError
+from .library_records import _timestamp
+
+SCHEMA_VERSION = 7
+
+
+def scoped_name_index():
+    # Uniqueness is checked in the owning IMMEDIATE transaction over stable
+    # ownership. A global unique index cannot represent lossless link collisions.
+    return "CREATE INDEX active_item_names ON items(device_type,name_key) WHERE trashed=0"
+
+
+def connected_statements():
+    return (
+        "CREATE TABLE item_ownership (id TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE, "
+        "owner_group TEXT,creator_computer TEXT,private INTEGER NOT NULL CHECK(private IN (0,1)),"
+        "lineage TEXT NOT NULL,CHECK((owner_group IS NULL AND creator_computer IS NULL AND private=0) "
+        "OR (owner_group IS NOT NULL AND creator_computer IS NOT NULL))) STRICT",
+        "CREATE INDEX ownership_groups ON item_ownership(owner_group,private,id)",
+        "CREATE INDEX ownership_lineage ON item_ownership(lineage,id)",
+        "CREATE TABLE connected_operations (sequence INTEGER PRIMARY KEY REFERENCES receipts(sequence) ON DELETE CASCADE,"
+        "actor BLOB NOT NULL CHECK(length(actor)=32),policy_revision INTEGER NOT NULL CHECK(policy_revision>=0),"
+        "generation INTEGER NOT NULL CHECK(generation>=0),warning INTEGER NOT NULL CHECK(warning IN (0,1))) STRICT",
+    )
+
+
+def initialize(connection, text, collection_id):
+    """Only an empty, explicitly owned transaction; caller owns rollback/commit."""
+    initialize_catalog_candidate(connection, text, collection_id)
+    connection.execute("DROP INDEX active_item_names")
+    connection.execute(scoped_name_index())
+    for statement in connected_statements():
+        connection.execute(statement)
+    connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+
+def validate_connected(records, check_deadline):
+    connection = records.connection
+
+    def require(condition):
+        if not condition:
+            raise LibraryStorageError("invalid_library_store")
+
+    require(
+        connection.execute(
+            "SELECT 1 FROM items i LEFT JOIN item_ownership o ON o.id=i.id WHERE o.id IS NULL LIMIT 1"
+        ).fetchone()
+        is None
+    )
+    for identity, owner, creator, private, lineage in connection.execute(
+        "SELECT * FROM item_ownership"
+    ):
+        check_deadline()
+        require(group_identity(identity) and group_identity(lineage) and private in (0, 1))
+        if owner is not None:
+            require(group_identity(owner))
+        else:
+            require(creator is None and private == 0)
+        Ownership(owner, creator, bool(private), lineage)
+    require(
+        connection.execute(
+            "SELECT 1 FROM item_ownership a JOIN item_ownership b ON a.lineage=b.lineage "
+            "WHERE a.owner_group IS NOT b.owner_group OR a.creator_computer IS NOT b.creator_computer LIMIT 1"
+        ).fetchone()
+        is None
+    )
+    require(
+        connection.execute(
+            "SELECT 1 FROM receipts r LEFT JOIN connected_operations o ON o.sequence=r.sequence "
+            "WHERE o.sequence IS NULL LIMIT 1"
+        ).fetchone()
+        is None
+    )
+    for _sequence, actor, revision, generation, warning in connection.execute(
+        "SELECT * FROM connected_operations"
+    ):
+        check_deadline()
+        require(
+            type(actor) is bytes
+            and len(actor) == 32
+            and revision >= 0
+            and generation >= 0
+            and warning in (0, 1)
+        )
+    row = connection.execute(
+        "SELECT o.category_id,o.hidden,o.purged,o.replacement_id,a.category_id "
+        "FROM catalog_overlays o JOIN catalog_assets a ON a.id=o.id WHERE o.id=?",
+        (COLOR_FIELD,),
+    ).fetchone()
+    require(row is not None and row[0] == row[4] and row[1:4] == (0, 0, None))
+    for (timestamp,) in connection.execute("SELECT deleted_utc FROM catalog_deletions"):
+        _timestamp(timestamp)

@@ -6,6 +6,7 @@ import {flapIntervalMilliseconds} from '../custom_components/vestahome/frontend/
 import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
 import {readFileSync} from 'node:fs';
 import {UI_LABELS} from '../custom_components/vestahome/frontend/board-labels.js';
+import {SETTINGS_TEXT} from '../custom_components/vestahome/frontend/settings-text.js';
 
 test('Presentation settings strictly admit a local boolean and WPF 1–5 speed',()=>{
   for(const animationSpeed of [1,4,5])assert.equal(presentationSettings({...DEFAULT_PRESENTATION,animationSpeed}).animationSpeed,animationSpeed);
@@ -62,8 +63,10 @@ test('Settings tabs and panels have complete stable accessible relationships',()
     assert.ok(source.includes(`role="tab" id="settings-tab-${page}" data-page="${page}" aria-controls="settings-${page}"`));
     assert.ok(source.includes(`id="settings-${page}" role="tabpanel" aria-labelledby="settings-tab-${page}"`));
   }
-  assert.match(source,/Automatic Live board animations respect reduced-motion/);
-  assert.match(source,/Enable or disable them in the board editor/);
+  assert.ok(source.includes('${S.help1IsSlowest5IsFastestTurning}'));
+  assert.match(SETTINGS_TEXT.help1IsSlowest5IsFastestTurning,/Automatic Live board animations respect reduced-motion/);
+  assert.ok(source.includes('${S.automaticReadsUseHomeAssistantListenersWith}'));
+  assert.match(SETTINGS_TEXT.automaticReadsUseHomeAssistantListenersWith,/Enable or disable them in the board editor/);
   assert.match(source,/oninput=\(\)=>\{this.clearFeedback\(\);this.syncEnabled\(\);\}/);
 });
 

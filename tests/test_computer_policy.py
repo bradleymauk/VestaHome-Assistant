@@ -108,13 +108,31 @@ class ComputerBackupTests(unittest.IsolatedAsyncioTestCase):
         owner = Computers(
             hass, SimpleNamespace(service=SimpleNamespace(_call=call, async_pause_for_backup=pause))
         )
+        from unittest.mock import AsyncMock, Mock
+
+        participant = SimpleNamespace(
+            host=SimpleNamespace(pause_for_backup=AsyncMock(), resume_after_backup=Mock())
+        )
+        owner.library.shared_settings = participant
+        private = SimpleNamespace(
+            host=SimpleNamespace(pause_for_backup=AsyncMock(), resume_after_backup=Mock())
+        )
+        owner.library.board_provisioning = private
+        application = SimpleNamespace(begin_backup=Mock(), end_backup=Mock())
+        owner.library.board_configuration = application
         hass.data[KEY] = owner
         await owner.load()
         await owner.change(0, approve)
         await backup.async_pre_backup(hass)
+        participant.host.pause_for_backup.assert_awaited_once()
+        private.host.pause_for_backup.assert_awaited_once()
+        application.begin_backup.assert_called_once()
         captured = owner.store.path.read_bytes()
         self.assertTrue(json.loads(captured)["restore_pending"])
         await backup.async_post_backup(hass)
+        participant.host.resume_after_backup.assert_called_once()
+        private.host.resume_after_backup.assert_called_once()
+        application.end_backup.assert_called_once()
         self.assertFalse(owner.snapshot["restore_pending"])
         self.assertTrue(allows(owner.snapshot, "token", "user", "publishing"))
         # Restore the actual captured bytes, not a synthetic flag injected into cache.

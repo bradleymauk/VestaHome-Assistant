@@ -1,5 +1,25 @@
 # HA-003 frontend implementation and validation boundary
 
+## Shared board form and semantic text
+
+board-details-editor.js composes Add/Edit/Playground fields; hosts retain
+authentication, persistence, immutable ID display and modal actions.
+field-validation.js centralizes safe messages, aria-invalid/description and
+bold red external labels. Correcting a field clears only that field's error.
+text-theme.js owns shared semantic roles from the parent
+spec/semantic-text-theme.md. HA headings use blue; the VestaHome settings
+heading is explicitly orange. Physical bit colors remain independent.
+
+All product text CSS consumes the canonical --vh-text-* variables directly;
+text-theme.js is their only definition owner. The old primary/secondary/error
+text-variable names are removed. Filled primary/error actions use OnAccent text;
+the darker success-feedback fill uses Primary text, with measured contrast tests.
+field-validation.js also handles existing implicit and for/id captions, allowing
+Library/category validation to share bold-red captions without inserting wrappers.
+settings-text.js owns computer/settings/diagnostics/board-settings messages;
+common Save/Cancel/refresh actions retain pinned labels. Distinct authenticated
+WPF snapshots are not regenerated as part of this local presentation refactor.
+
 ## BACK-055 gateway management
 
 Settings / Sharing uses the product ComputerPanel and GatewayManagementPanel,
@@ -26,9 +46,11 @@ are not rendered evidence.
 
 Local API authentication uses WPF's reviewed checkbox/header/field/action and
 backup wording. `tests_frontend/fixtures/wpf-board-authentication-labels.json`
-pins 22 labels to WPF commit `4e8cc9e`, the two
-source SHA-256 hashes and each source symbol. Frontend tests compare actual copy
-against that fixture. Pin updates require explicit source review; normal tests
+pins 22 labels to an explicitly reviewed WPF source revision/state, two
+LF-normalized source SHA-256 hashes and each source symbol. The fixture now tracks
+reviewed working-tree text without claiming it is committed. Frontend tests
+compare actual copy and effective contracts.lock.json text hashes against that
+fixture. Pin updates require explicit source review; normal tests
 never access a sibling checkout, and the authenticated shared-label import advances explicitly.
 
 The token-request external-link icon sits above the token textbox, at its right
@@ -1426,6 +1448,13 @@ For disconnected browser review only, run `python -B tools/frontend_review.py` w
 the pinned private Python. It binds loopback and serves only known source/review
 paths; its fake HA object has synthetic boards and counts demo sends without I/O.
 Stop that task-owned server after review. It does not load HA or configuration.
+The Add Board review seam accepts synthetic address checks without network I/O.
+Use `http://note-bare.synthetic.invalid` or `http://note-wrapped.synthetic.invalid`
+to feed a valid Note-sized response through the real decoder and show the product
+mismatch error. `http://malformed.synthetic.invalid` and
+`http://invalid-code.synthetic.invalid` exercise distinct malformed responses.
+These paths retain nonsecret details for Back, clear secrets as the product form
+does, never register a physical board, and never retain entered credentials.
 
 Pure JS tests cover atomic editing/overflow, geometry, history, snapshot binding,
 stale replies, disconnect/reconnect, duplicate admission and cleanup. HA tests
@@ -1811,3 +1840,15 @@ hover, selection and keyboard focus belong to the complete row. Saved inline
 editing allocates one quarter of the flexible field width to category (half its
 previous share), with the mobile single-column fallback retained. The category
 picker Add entry uses centered block text, avoiding native option flex alignment.
+
+The 2026-10-29 owner parity follow-up uses neutral selected collection surfaces,
+selected-row edit/default/Restore borders and white trash glyphs. Board cards
+group delete/edit/default with a text Test connection action below; Add is accent.
+Category inline editing keeps the same 70-pixel row and distinct Cancel/Save
+families. Both category drag sources use a solid disposable drag image, removed
+after browser capture; Add-category drop targets fill with accent. Category-name
+errors reserve 44 pixels before validation. Saved/Deleted remove the inherited
+button gap between name/date and keep the paging strip inside the list border.
+HA Colors/Density/random/solid captions use Primary; swatch focus/selection reads
+the same physical-color token as its bit. These are presentation changes over
+existing clients/receipts, not an integration backend or role/private UX redesign.

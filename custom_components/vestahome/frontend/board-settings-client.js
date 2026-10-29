@@ -1,7 +1,7 @@
 // HA-owned metadata only: never browser storage, board I/O or a sync protocol.
 const identity=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
 const exact=(value,keys)=>value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===[...keys].sort().join(',');
-const withBit=(row,keys)=>exact(row,keys)||exact(row,[...keys,'special_bit'])&&['Heart','Degree'].includes(row.special_bit);
+const withBit=(row,keys)=>{if(!row||typeof row!=='object'||Array.isArray(row))return false;const optional=['special_bit','board_id','origin','subscribe_to_updates'];return exact(row,[...keys,...optional.filter(key=>Object.hasOwn(row,key))])&&(!Object.hasOwn(row,'special_bit')||['Heart','Degree'].includes(row.special_bit))&&(!Object.hasOwn(row,'board_id')||typeof row.board_id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(row.board_id))&&(!Object.hasOwn(row,'origin')||typeof row.origin==='string'&&row.origin.length<=2048)&&(!Object.hasOwn(row,'subscribe_to_updates')||typeof row.subscribe_to_updates==='boolean');};
 const codes=new Set(['settings_unavailable','settings_busy','settings_closed','invalid_board_settings','stale_board_settings','board_settings_changed','board_settings_limit','unauthorized']);
 const failure=code=>Object.assign(new Error('Board settings were not confirmed. Reload before saving again.'),{code:codes.has(code)?code:'settings_unavailable'});
 export function boardSettingsSnapshot(value){

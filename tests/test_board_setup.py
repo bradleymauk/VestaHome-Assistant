@@ -21,6 +21,7 @@ from custom_components.vestahome.domain.configuration_file import (
     ConfigurationFileError,
     parse_configuration_file,
 )
+from custom_components.vestahome.domain.hardware_identity import board_identity, identity_key
 from custom_components.vestahome.errors import (
     CannotConnect,
     DeliveryUncertain,
@@ -33,6 +34,7 @@ from tests.test_schedule_authority import production_body
 ROOT = Path(__file__).parents[1] / "custom_components/vestahome"
 ORIGIN = "http://synthetic.invalid:7000"
 DETAILS = {
+    "board_id": "synthetic-board-id",
     "origin": ORIGIN,
     "name": "Studio",
     "appearance": "White",
@@ -125,6 +127,8 @@ def flow_fixture(verify=None, activate=None):
         async_check_origin=AsyncMock(),
         ConfigurationFileError=ConfigurationFileError,
         parse_configuration_file=parse_configuration_file,
+        board_identity=board_identity,
+        identity_key=identity_key,
         urlsplit=urlsplit,
     )
     namespace["ImportedBoardCollision"] = production_body(
@@ -144,6 +148,9 @@ def flow_fixture(verify=None, activate=None):
     )
     flow.async_abort = lambda **values: {"type": "abort", **values}
     flow._async_abort_entries_match = MagicMock()
+    flow.async_set_unique_id = AsyncMock()
+    flow._abort_if_unique_id_configured = MagicMock()
+    flow.hass.config_entries.async_entries = lambda _domain: []
     verifier = verify or AsyncMock(return_value=None)
     return flow, progress, areas, resolve, activate, verifier
 
@@ -170,7 +177,10 @@ class BoardSetupTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(verified_hass, flow.hass)
         self.assertEqual(draft.origin, ORIGIN)
         self.assertEqual(draft.api_key, "synthetic-key")
-        self.assertEqual(result["data"], {"origin": ORIGIN, "api_key": "synthetic-key"})
+        self.assertEqual(
+            result["data"],
+            {"origin": ORIGIN, "api_key": "synthetic-key", "board_id": DETAILS["board_id"]},
+        )
         self.assertNotIn("synthetic-token", repr(result))
         self.assertNotIn("enablement_token", flow._board_details)
 
@@ -208,6 +218,7 @@ class BoardSetupTests(unittest.IsolatedAsyncioTestCase):
                 "setup_appearance": "White",
                 "initial_area_id": "studio",
                 "initial_polling": False,
+                "subscribe_to_updates": True,
             },
         )
         devices = SimpleNamespace(
@@ -241,7 +252,9 @@ class BoardSetupTests(unittest.IsolatedAsyncioTestCase):
         ):
             apply_initial_settings(hass, entry)
             self.assertTrue(entry.pref_disable_polling)
-            self.assertEqual(entry.options, {"setup_appearance": "White"})
+            self.assertEqual(
+                entry.options, {"setup_appearance": "White", "subscribe_to_updates": True}
+            )
             devices.async_update_device.assert_called_once_with("device", area_id="studio")
             self.assertEqual(setup_appearance(entry), "White")
             apply_initial_settings(hass, entry)
@@ -340,7 +353,10 @@ class BoardSetupTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(flow._generated.api_key, "new-synthetic-key")
             result = await flow.async_step_activated({"confirm": True})
         self.assertEqual(result["title"], "Studio")
-        self.assertEqual(result["data"], {"origin": ORIGIN, "api_key": "new-synthetic-key"})
+        self.assertEqual(
+            result["data"],
+            {"origin": ORIGIN, "api_key": "new-synthetic-key", "board_id": DETAILS["board_id"]},
+        )
         self.assertEqual(
             result["options"],
             {
@@ -348,6 +364,7 @@ class BoardSetupTests(unittest.IsolatedAsyncioTestCase):
                 "special_bit": "Heart",
                 "initial_area_id": "studio",
                 "initial_polling": False,
+                "subscribe_to_updates": True,
             },
         )
         self.assertIsNone(flow._generated)

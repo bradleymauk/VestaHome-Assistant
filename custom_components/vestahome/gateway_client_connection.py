@@ -127,6 +127,21 @@ class GatewayClientConnection:
         finally:
             self._busy = False
 
+    async def exchange_shared_settings(self, participant, request, check_current):
+        """Serialize settings against every other use of the exact resumed socket."""
+        self.check()
+        if self._busy or self._resumed_client is None:
+            raise ApprovalError()
+        self._busy = True
+        try:
+            async with asyncio.timeout(15):
+                result = await participant.exchange(self, request, check_current)
+            self.check()
+            check_current()
+            return result
+        finally:
+            self._busy = False
+
     async def mutate_library(self, service, request, phase, token=None, *, check_current=None):
         """Host-only saved edits; no network decoder or automatic replay is installed."""
         self.check()

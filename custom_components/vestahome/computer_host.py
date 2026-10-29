@@ -3,6 +3,7 @@
 import asyncio
 import time
 from functools import partial
+from uuid import uuid4
 
 from .computer_policy import ComputerPolicyStore, allows
 from .gateway_approvals import ApprovalError
@@ -24,14 +25,40 @@ def policy_call(method, *args):
 class Computers:
     def __init__(self, hass, library):
         self.hass, self.library = hass, library
-        self.store = ComputerPolicyStore(hass.config.path("vestahome", "computers.json"))
+        connected = getattr(library, "connected_library", None)
+        self.role_bound = getattr(library, "connected_required", False) or connected is not None
+        if self.role_bound:
+            from .connected_role_store import ConnectedRoleStore
+
+            self.store = (
+                connected.authority.store
+                if connected is not None
+                else ConnectedRoleStore(
+                    library.service._repository.database._path.with_name("roles.json")
+                )
+            )
+        else:
+            self.store = ComputerPolicyStore(hass.config.path("vestahome", "computers.json"))
         self.snapshot = None
         self.work = None
         self.backup_snapshot = None
         self.tokens = frozenset()
 
+    @property
+    def snapshot(self):
+        return self.store.snapshot if self.role_bound else self._snapshot
+
+    @snapshot.setter
+    def snapshot(self, value):
+        self._snapshot = value
+
     async def load(self):
-        self.snapshot = await self.library.service._call(partial(policy_call, self.store.read))
+        def read():
+            if self.role_bound and not self.store.path.is_file():
+                raise ApprovalError()
+            return self.store.read()
+
+        self.snapshot = await self.library.service._call(partial(policy_call, read))
 
     def manager(self):
         return self.hass.data.get("vestahome_gateway_management")
@@ -131,6 +158,26 @@ class Computers:
 
         def update(document):
             previous = document["computers"].get(client)
+            if self.role_bound:
+                if previous is not None and (previous["user"], previous["token"]) != (
+                    principal.user_id,
+                    principal.token_id,
+                ):
+                    raise ApprovalError()
+                if any(
+                    key != client and row["token"] == principal.token_id
+                    for key, row in document["computers"].items()
+                ):
+                    raise ApprovalError()
+                if previous is None:
+                    group = str(uuid4())
+                    document["groups"][group] = "User"
+                    document["computers"][client] = dict(
+                        user=principal.user_id, token=principal.token_id, group=group, approved=True
+                    )
+                else:
+                    previous["approved"] = True
+                return
             for row in document["computers"].values():
                 if row["token"] == principal.token_id:
                     row["approved"] = False
@@ -146,6 +193,8 @@ class Computers:
         self.tokens = self.tokens | {principal.token_id}
 
     async def auto_approve(self, manager, identity):
+        if self.role_bound:
+            return  # New role-bound computers require explicit HA pairing review.
         value = self.snapshot
         pending = manager._request(identity)
         request = pending.submission.request

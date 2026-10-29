@@ -144,8 +144,19 @@ class GraphicCatalogTests(unittest.TestCase):
                     run.side_effect = [
                         type("Result", (), {"returncode": 0, "stdout": contents[path]})()
                         for path in sorted(import_contracts.PATHS)
+                        if path not in lock.get("textResourceOverrides", {})
                     ]
-                    with patch.object(Path, "write_bytes") as write:
+                    with (
+                        patch.object(
+                            Path,
+                            "read_bytes",
+                            autospec=True,
+                            side_effect=lambda path: contents[
+                                path.relative_to(Path("synthetic").resolve()).as_posix()
+                            ],
+                        ),
+                        patch.object(Path, "write_bytes") as write,
+                    ):
                         with self.assertRaises(CatalogFormatError):
                             import_contracts.import_or_check(Path("synthetic"))
                         write.assert_not_called()

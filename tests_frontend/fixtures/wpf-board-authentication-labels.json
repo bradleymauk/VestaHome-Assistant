@@ -1,10 +1,10 @@
 {
-  "source_revision": "4e8cc9e5d82a6aeedbb7d97eba4d0202b4365d6d",
-  "source_state": "reviewed-commit",
+  "source_revision": "4c3b950c0cf9746c2a5ddd3a72fef09b3de1398d",
+  "source_state": "reviewed-working-tree",
   "source_hash_format": "UTF-8 with LF line endings",
   "sources": {
-    "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs": "1cb64821232128a45ffa9ad1ad7b2a3aeeaedbeac6d08885a6fafc0dc893f8f9",
-    "src/VestaHome.Wpf/Resources/Text/AppText.cs": "54f489b20e9351c229ee264f500fe51fe3bd1842e9c1d2113f70c15846db10b8"
+    "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs": "543da954fe2e2dbeec4cd6f3a2cebb492cf36065a5ca0b75f1b6abd7fe7eef8e",
+    "src/VestaHome.Wpf/Resources/Text/AppText.cs": "b97e8e63e36fa104fe059945e6a1dc344566841bed8a397da28b5de24490b955"
   },
   "labels": {
     "authentication": {
@@ -115,7 +115,7 @@
     "addressHelp": {
       "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
       "symbol": "SetupAddressHelp",
-      "value": "Find the Local API URL in the Vestaboard app under Advanced Settings. You can paste it here as shown."
+      "value": "Wi-Fi: use the board's IP address. Ethernet: use its IP address or .local hostname. Find network details in the Vestaboard app's Advanced Settings. A successful check confirms connectivity, not the entered Board ID."
     }
   }
 }

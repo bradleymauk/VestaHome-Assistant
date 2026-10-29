@@ -46,8 +46,6 @@ class VestaHomeConfigFlow(BoardSetupFlow, ConfigFlow, domain=DOMAIN):
         """Physical boards still require a successful complete read before setup."""
         # Preserve explicit existing-key clients; the full editor submits its
         # metadata draft together with authentication, not separate writes.
-        if user_input is not None and set(user_input) <= {CONF_ORIGIN, CONF_API_KEY}:
-            return await self._async_connection_step("board", user_input)
         return await self._async_board_setup(user_input)
 
     async def async_step_playground(self, user_input=None):

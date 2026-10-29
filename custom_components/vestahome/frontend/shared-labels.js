@@ -8,7 +8,7 @@ export const UI_LABELS = Object.freeze({
   "ImportDuplicateEndpoint": "This Vestaboard address is already configured. Edit the existing board in Settings instead.",
   "ImportErrorClose": "close",
   "SetupDiscoverHelp": "Checks whether the Vestaboard can be reached at this address.",
-  "SetupAddressHelp": "Find the Local API URL in the Vestaboard app under Advanced Settings. You can paste it here as shown.",
+  "SetupAddressHelp": "Wi-Fi: use the board's IP address. Ethernet: use its IP address or .local hostname. Find network details in the Vestaboard app's Advanced Settings. A successful check confirms connectivity, not the entered Board ID.",
   "SetupVerificationFailed": "Validation failed. The board and credentials were not saved\nCheck the connection and try again",
   "SetupCredentialHelp": "Enter the emailed enablement token. If this board is already enabled, also enter its Local API key.",
   "SetupApiHeading": "Choose an API",

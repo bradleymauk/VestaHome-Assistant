@@ -193,6 +193,12 @@ class AuthorizationLease:
             raise GatewayAuthorizationError()
 
     @property
+    def scopes(self):
+        """Current immutable grant metadata; individual board checks remain mandatory."""
+        self.check()
+        return self._registration.scopes
+
+    @property
     def receipt_binding(self):
         """Server-owned actor/approval epoch, never caller-supplied authority."""
         self.check()

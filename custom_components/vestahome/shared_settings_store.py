@@ -26,7 +26,7 @@ class SharedSettingsStore:
         self.directory = Path(directory)
         if not self.directory.is_absolute() or type(context) is not tuple or len(context) != 3:
             raise SharedSettingsError()
-        self.context = tuple(identity(part) for part in context)
+        self.context = (actor(context[0]), actor(context[1]), identity(context[2]))
         self.path = self.directory / FILENAME
 
     def _parents(self):
@@ -72,8 +72,10 @@ class SharedSettingsStore:
         ):
             raise SharedSettingsError()
         value = initial.document()
+        from .domain.shared_board_profiles import profiles
+
         if value["quiet_hours"]["time_zone"] not in zones or any(
-            row["board"] not in available for row in value["appearances"]
+            board not in available for board in profiles(value)
         ):
             raise SharedSettingsError("unknown_shared_board")
         try:
@@ -143,6 +145,7 @@ class SharedSettingsStore:
                 or after.context != self.context
                 or before.revision != revision - 1
                 or after.revision != revision
+                or before.document()["version"] > after.document()["version"]
                 or before.values() == after.values()
                 or previous is not None
                 and before != previous
@@ -171,6 +174,19 @@ class SharedSettingsStore:
 
     def read(self):
         return self._run(lambda _connection, current: current)
+
+    def snapshot(self):
+        """Admit complete settings and every original within one read transaction."""
+        return self._run(
+            lambda connection, current: (
+                current.export(),
+                tuple(
+                    connection.execute(
+                        "SELECT operation,actor,revision,expected,proposed FROM receipts ORDER BY revision"
+                    )
+                ),
+            )
+        )
 
     def lookup(self, operation, trusted_actor):
         identity(operation)

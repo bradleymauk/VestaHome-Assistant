@@ -46,6 +46,18 @@ def validate(records, *, catalog_text=None, catalog_version=None):
 
             version = CATALOG_SCHEMA_VERSION if catalog_version is None else catalog_version
             expected += catalog_statements(version=version)
+            if version == 7:
+                from .connected_library_schema import connected_statements, scoped_name_index
+
+                expected = (
+                    tuple(
+                        scoped_name_index()
+                        if statement.startswith("CREATE UNIQUE INDEX active_item_names ")
+                        else statement
+                        for statement in expected
+                    )
+                    + connected_statements()
+                )
         elif catalog_version is not None:
             raise LibraryStorageError("unsupported_library_schema")
         result = _validate(records, check_deadline, expected, version)
@@ -53,6 +65,10 @@ def validate(records, *, catalog_text=None, catalog_version=None):
             from .library_catalog_schema import validate_catalog_records
 
             validate_catalog_records(records, catalog_text, check_deadline, version=version)
+            if version == 7:
+                from .connected_library_schema import validate_connected
+
+                validate_connected(records, check_deadline)
         check_deadline()
         return result
     except ValueError, TypeError, OverflowError, RecursionError, sqlite3.Error:

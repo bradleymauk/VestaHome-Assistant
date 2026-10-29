@@ -13,9 +13,25 @@ class ReviewBoards:
         )
         self.flows = {}
         self.sequence = 0
+        self.details = {}
 
     def capture(self):
         return self.rows
+
+    def add_physical(self):
+        """Opt-in fictional hardware metadata for the product address editor."""
+        self.rows += (
+            NativeBoardSettings(
+                "demo-physical",
+                "Synthetic Vestaboard",
+                False,
+                "demo-physical-device",
+                "demo-area",
+                True,
+                board_id="synthetic-board-id",
+                origin="http://192.0.2.10:7000",
+            ),
+        )
 
     def areas(self):
         return [
@@ -24,7 +40,7 @@ class ReviewBoards:
         ]
 
     def available(self, entry_id):
-        return entry_id == "demo-living"
+        return any(row.entry_id == entry_id for row in self.rows)
 
     def validate(self, rows):
         if any(
@@ -36,9 +52,10 @@ class ReviewBoards:
 
     def apply(self, old, new):
         self.validate((new,))
-        if len(self.rows) != 1 or not old.accepts_intermediate(self.rows[0], new):
+        current = next((row for row in self.rows if row.entry_id == old.entry_id), None)
+        if current is None or not old.accepts_intermediate(current, new):
             raise BoardSettingsError("board_settings_changed")
-        self.rows = (new,)
+        self.rows = tuple(new if row.entry_id == new.entry_id else row for row in self.rows)
 
     async def reload(self, entry_id):
         return None
@@ -64,6 +81,7 @@ class ReviewBoards:
             raise BoardSettingsError("settings_unavailable")
         if method == "DELETE":
             self.flows.pop(flow)
+            self.details.pop(flow, None)
             return None
         if method != "POST":
             raise BoardSettingsError("invalid_board_settings")
@@ -91,12 +109,55 @@ class ReviewBoards:
             self.flows.pop(flow)
             return {"type": "abort", "reason": "already_configured"}
         self.flows[flow] = "board"
-        # No fake physical verification success, key retention or I/O in review.
+        details = self.details.setdefault(flow, {"origin": ""})
+        details.update(
+            {
+                key: data[key]
+                for key in ("origin", "name", "appearance", "special_bit", "area_id")
+                if key in data
+            }
+        )
+        errors = {} if data == {"next_step_id": "board"} else {"base": "cannot_connect"}
+        checked = data.get("action") == "check_address"
+        if checked:
+            errors = {}
+        elif data.get("api_key"):
+            errors = {"base": self._synthetic_read_error(details["origin"])}
+        # Real product form/decoder, synthetic REST boundary. Never certify a
+        # physical board, retain entered credentials, or perform network I/O.
         return {
             "type": "form",
             "handler": "vestahome",
             "flow_id": flow,
             "step_id": "board",
-            "data_schema": [{"name": "origin", "default": "http://synthetic.invalid"}],
-            "errors": {} if data == {"next_step_id": "board"} else {"base": "cannot_connect"},
+            "data_schema": [{"name": key, "default": value} for key, value in details.items()],
+            "description_placeholders": {
+                "address_checked_origin": details["origin"] if checked else ""
+            },
+            "errors": errors,
         }
+
+    @staticmethod
+    def _synthetic_read_error(origin):
+        import json
+
+        from custom_components.vestahome._protocol import decode_message
+        from custom_components.vestahome.errors import LocalApiError
+
+        matrix = [[0] * 15 for _ in range(3)]
+        if origin == "http://note-bare.synthetic.invalid":
+            payload = matrix
+        elif origin == "http://note-wrapped.synthetic.invalid":
+            payload = {"message": matrix}
+        elif origin == "http://malformed.synthetic.invalid":
+            payload = [[0] * 14 for _ in range(3)]
+        elif origin == "http://invalid-code.synthetic.invalid":
+            matrix[0][0] = 999
+            payload = matrix
+        else:
+            return "cannot_connect"
+        try:
+            decode_message(json.dumps(payload).encode())
+        except LocalApiError as error:
+            return error.code
+        raise AssertionError("Synthetic mismatch response must fail closed")

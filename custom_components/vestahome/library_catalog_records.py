@@ -20,14 +20,16 @@ from .library_database import LibraryDatabase, LibraryStorageError, _off_loop
 class CatalogRecords:
     """Point reads and metadata writes over the caller's owned transaction."""
 
-    def __init__(self, records, text, *, now=lambda: datetime.now(UTC)):
+    def __init__(
+        self, records, text, *, now=lambda: datetime.now(UTC), schema_version=CATALOG_SCHEMA_VERSION
+    ):
         _off_loop()
         self.records, self.connection = records, records.connection
         self.now = now
         if not self.connection.in_transaction:
             raise LibraryStorageError("catalog_transaction_required")
         metadata = LibraryDatabase._metadata(
-            self.connection, integrity=False, expected_version=CATALOG_SCHEMA_VERSION
+            self.connection, integrity=False, expected_version=schema_version
         )
         if records.generation != metadata.generation:
             raise LibraryError("stale_generation")

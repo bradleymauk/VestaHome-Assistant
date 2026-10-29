@@ -17,7 +17,7 @@ test('Permanent-delete and overwrite reviews use pinned titles and singular boar
   assert.equal(permanentBoardDeletePrompt(1),'Delete the 1 selected board?');
   assert.equal(permanentBoardDeletePrompt(2),'Delete the 2 selected boards?');
   assert.match(styles,/button.delete-button\[data-icon-only="false"\][^}]*white-space:nowrap/);
-  assert.match(styles,/dialog\[data-confirmation\][^}]*border-color:var\(--error-color/);
+  assert.match(styles,/dialog\[data-confirmation\][^}]*border-color:var\(--vh-text-error/);
 });
 
 test('Overwrite review stages the parent Save collision error without losing its draft',()=>{
@@ -54,7 +54,7 @@ test('A cancelled collision is validation, not a storage retry, while unresolved
 test('Compact actions share 36 px geometry and Library tabs have their own contrasting surface',()=>{
   assert.match(styles,/\.saved-board-actions button,\.history-actions button,\.settings-category-actions button\{[^}]*height:36px;min-height:36px;max-height:36px/);
   const layout=readFileSync(new URL('../custom_components/vestahome/frontend/library-layout.js',import.meta.url),'utf8');
-  assert.match(layout,/library-tabs>\[data-view\]\[aria-pressed="true"\][^}]*border-bottom-color:var\(--primary-color/);
+  assert.match(layout,/library-tabs>\[data-view\]\[aria-pressed="true"\][^}]*border-bottom-color:var\(--vh-text-accent/);
   assert.match(layout,/data-library-layout\]\{[^}]*background:var\(--vh-surface-card\)/);
 });
 
@@ -161,7 +161,7 @@ test('Shared WPF strings and Guide/inline-preview geometry have one production o
   assert.match(styles,/--inline-board-preview-width:640px/);
   assert.match(styles,/\.history-panel \[data-detail\]>\.board,\.schedule-editor \.board\{width:min\(100%,var\(--inline-board-preview-width\)\);margin:8px auto/);
   assert.match(styles,/\.guide-tabs button\{[^}]*justify-content:flex-start;text-align:left/);
-  assert.match(styles,/\.guide-tabs \[aria-selected="true"\]\{border-color:var\(--primary-color\)/);
+  assert.match(styles,/\.guide-tabs \[aria-selected="true"\]\{border-color:var\(--vh-text-accent\)/);
   assert.doesNotMatch(styles,/\.guide-tabs \[aria-selected="true"\]\{border-bottom/);
 });
 
@@ -213,7 +213,7 @@ test('Managed Schedule and History use the same centered card treatment and rese
   assert.doesNotMatch(styles,/\.manage-panel \[data-managed-panel\]\{border:1px solid/);
   assert.equal(BOARD_LABELS.NoHistoryMessages,'no board publishes yet');
   assert.match(styles,/\.manage-panel :is\(\[data-rows\],\[data-entries\]\)\{border:1px solid/);
-  assert.match(styles,/\.manage-panel \[data-list-state="empty"\],\.manage-panel \[data-list-state="not-enabled"\]\{display:flex;align-items:center;justify-content:center;text-align:center;color:var\(--secondary-text-color\)/);
+  assert.match(styles,/\.manage-panel \[data-list-state="empty"\],\.manage-panel \[data-list-state="not-enabled"\]\{display:flex;align-items:center;justify-content:center;text-align:center;color:var\(--vh-text-secondary\)/);
   assert.match(styles,/\.manage-panel footer :is\(\[data-status\],\[data-notice\]\)\{flex:1 1 180px;min-width:0;max-height:44px/);
 });
 
@@ -240,9 +240,9 @@ test('All HA dialog action rows share fixed geometry and avoid footer wrapping o
 test('HA surfaces use WPF neutral tiers with HA blue without recoloring physical boards',()=>{
   for(const tier of ['window','card','inset','action','selected'])assert.ok(styles.includes('--vh-surface-'+tier+':'));
   for(const [name,color]of Object.entries({window:'#111315',card:'#1b1e21',inset:'#262a2e',action:'#3a3f44'}))assert.ok(styles.includes(`--vh-surface-${name}:${color};`));
-  assert.ok(styles.includes('--primary-color:#18bcf2;'));assert.ok(styles.includes('color-scheme:dark;'));
+  assert.ok(styles.includes('--vh-accent-color:#18bcf2;'));assert.ok(styles.includes('--vh-text-accent:var(--vh-accent-color);'));assert.ok(styles.includes('color-scheme:dark;'));
   assert.match(styles,/\.panel,\.card-shell,\.settings-layout nav,\.settings-body,[^}]*background:var\(--vh-surface-card\)/);
-  assert.match(styles,/\.transition-controls \[data-play\]\[data-preview-active="true"\]\{background:var\(--error-color/);
+  assert.match(styles,/\.transition-controls \[data-play\]\[data-preview-active="true"\]\{background:var\(--vh-text-error/);
   assert.doesNotMatch(styles,/\.board\s*\{[^}]*background:var\(--vh-surface/);
 });
 
@@ -271,7 +271,7 @@ test('Guide History describes actual editor history rather than listing context-
 test('Transition preview reserves button bounds and uses a red stop state with decorative icons',()=>{
   const source=readFileSync(new URL('../custom_components/vestahome/frontend/index.js',import.meta.url),'utf8');
   assert.match(styles,/\[data-play\]\{width:100%;height:44px;/);
-  assert.match(styles,/\[data-play\]\[data-preview-active="true"\]\{background:var\(--error-color,#db4437\);color:#fff;/);
+  assert.match(styles,/\[data-play\]\[data-preview-active="true"\]\{background:var\(--vh-text-error\);color:var\(--vh-text-on-accent\);/);
   assert.match(source,/aria-hidden="true"><path data-preview-play/);
   assert.match(source,/data-preview-stop/);
   assert.match(source,/dataset\.previewActive=String\(active\)/);

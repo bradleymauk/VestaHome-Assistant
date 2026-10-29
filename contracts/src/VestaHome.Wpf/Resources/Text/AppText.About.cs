@@ -20,7 +20,6 @@ public static partial class AppText
     public const string AboutSupportLabel = "Support";
     public const string AboutSupportLink = "Contact support";
     public const string AboutSupportHelp = "Opens an email draft. No logs or settings are attached automatically.";
-    public const string AboutLogLabel = "Log";
     public const string AboutOpenLogLink = "Open active log";
     public const string AboutReadmeLabel = "README";
     public const string AboutReadmeLink = "Open README";

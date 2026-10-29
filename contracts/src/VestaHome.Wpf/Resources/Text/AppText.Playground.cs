@@ -8,12 +8,7 @@ public static partial class AppText
     public const string AllLibraryCategories = "All categories";
     public const string LibraryCategoryResize = "Drag left or right to resize categories";
     public const string PlaygroundHeading = ApplicationName + " playground";
-    public const string PlaygroundDescription =
-        "Create and preview messages locally without configuring a board or signing in. A board is required only when you connect, refresh, or send.";
     public const string PlaygroundInitialDraft = "VESTAHOME PLAYGROUND";
-    public const string PlaygroundDraftLabel = "Draft text";
-    public const string PlaygroundInputModeLabel = "Input mode";
-    public const string PlaygroundDraftHelp = "Text wraps into six rows of 22 bits. Preview updates only when you choose Apply preview.";
     public const string PlaygroundBoardLabel = "Editable Vestaboard preview";
     public const string LiveBoardHeading = "Live board";
     public const string NoBoardConfigured = "No board configured";
@@ -28,11 +23,7 @@ public static partial class AppText
     public const string GraphicButton = "Library";
     public const string ClearPlaygroundTooltip = "Clear the playground board.";
     public const string OpenLibraryTooltip = "Open the board library.";
-    public const string OpenAiComposerTooltip = "Open AI Composer.";
     public const string AdvancedEditorButton = "Advanced";
-    public const string AdvancedEditorTooltip = "Open the advanced board workbench.";
-    public const string AdvancedEditorHeading = "Advanced editor";
-    public const string AdvancedEditorDescription = "Build and validate a logical board without publishing it.";
     public const string AdvancedEditorText = "Text";
     public const string AdvancedEditorVbml = "VBML";
     public const string AdvancedEditorTemplate = "Template";
@@ -96,9 +87,6 @@ public static partial class AppText
     public const string StartupMissedScheduleAlertHeading = "Scheduled publish missed";
     public const string StartupMissedScheduleIgnore = "ignore";
     public const string StartupMissedScheduleReview = "go to schedule";
-    public const string SchedulerUnavailableHeading = "Scheduling is coming next";
-    public const string SchedulerUnavailableDescription =
-        "Scheduled delivery will use saved boards and templates. Delivery timing, recurrence, conflict handling, and pause controls are not enabled yet.";
     public const string LibraryGraphicsTab = "Boards";
     public const string LibraryTemplatesTab = "Templates";
     public const string LibraryAiTab = "AI Composer";
@@ -118,13 +106,11 @@ public static partial class AppText
     public const string AiComposerSavedModelHelp = "Discovered models, lowest cost first; access is not confirmed until used. Selecting a model saves it as the new default. Refresh the catalog in model setup.";
     public const string AiUnavailableSuffix = " (unavailable)";
     public const string AiComposerPreviewEmpty = "no board generated yet";
-    public const string AiComposerPrivacyHelp = "Only your prompt and composition context are sent when you generate. Review before using in playground; nothing is published automatically.";
     public const string AiComposerAlternativesLabel = "Generated alternatives";
     public const string AiComposerNoAlternatives = "No alternatives yet";
     public static string FormatAiAlternativePosition(int position, int count) =>
         string.Format(System.Globalization.CultureInfo.CurrentCulture, "{0} of {1}", position, count);
     public const string AiComposerRevisionPreviewLabel = "Revision preview";
-    public const string AiComposerRevisionPreviewHelp = "Selecting a revision only previews it. Revert makes it the current board; nothing is published.";
     public const string AiComposerDeleteSetupHelp = "Remove the saved AI provider, model and API key from this app. Boards and saved content are retained.";
     public const string AiComposerPreviousAlternative = "Previous generated alternative";
     public const string AiComposerNextAlternative = "Next generated alternative";
@@ -132,7 +118,6 @@ public static partial class AppText
     public const string AiComposerPromptPlaceholder = "Example: Welcome the team to the fall kickoff";
     public const string AiComposerYou = "You";
     public const string AiComposerAssistant = LibraryAiTab;
-    public const string AiComposerNewComposition = "new composition";
     public const string AiComposerResetComposition = "Reset composition";
     public const string AiOrganizationVerification = "Organization verification is required for this model. Verify your organization in OpenAI settings; access may take up to 15 minutes to update.";
     public const string AiModelDiscoveryCaveat = "Discovered models are candidates, not confirmed access.";
@@ -199,12 +184,9 @@ public static partial class AppText
     public const string AiComposerAssistedRequestLabel = "What should the board show?";
     public const string AiComposerCreatePrompt = "generate prompt";
     public const string AiComposerCreatePromptTooltip = "Describe the board to enable prompt generation.";
-    public const string AiComposerGeneratedPromptLabel = "Prompt to send to the AI chat";
-    public const string AiComposerCopyPrompt = "copy prompt";
     public const string AiComposerExternalResponseLabel = "Response from the AI chat";
     public const string AiComposerCreatePreview = "create board preview";
     public const string AiComposerCreatePreviewTooltip = "Paste a complete chatbot response to create a board preview.";
-    public const string AiComposerPromptReady = "Prompt ready. Copy it into an AI chat.";
     public const string AiComposerPromptCopied = "Prompt copied. Paste it into an AI chat, then copy the complete response.";
     public const string AiComposerResponseImported = "The response is valid. Review the board before using it in the playground.";
     public const string AiComposerClipboardFailed = "The clipboard is unavailable. Copy or paste the text manually.";
@@ -212,7 +194,6 @@ public static partial class AppText
     public const string AiComposerImportedBoard = "Imported board";
     public const string SaveMessageNameLabel = "Save current board as";
     public const string SaveMessageNamePlaceholder = "Name";
-    public const string SaveMessageTooltip = "Enter a name to save the current board.";
     public const string SaveBoardHeading = "Save board";
     public const string LibraryPreviewLabel = "preview";
     public const string SaveCurrentBoardHelp = "Save the current board to the selected category.";
@@ -279,10 +260,6 @@ public static partial class AppText
     public const string PermanentlyDeleteItem = "Permanently delete board";
     public const string NoHistoryMessages = "no board publishes yet";
     public const string NoDeletedItems = "no deleted boards";
-    public const string SearchMessages = "Search saved boards and history";
-    public const string SearchGraphics = "Search boards in this category";
-    public const string GraphicConfiguratorHeading = "Flagship board";
-    public const string GraphicDesignLabel = "Design";
     public const string ApplyGraphicTooltip = "Select a board to load it into the playground.";
     public const string DeleteGraphicTooltip = "Move this board to Deleted.";
     public const string DeleteTemplateTooltip = "Move this template to Deleted.";
@@ -294,8 +271,6 @@ public static partial class AppText
     public const string BoardSelectorBusyTooltip = "A board selection change is in progress.";
     public const string BoardSelectorChooseTooltip = "Select a board or the local Playground.";
     public const string BoardSelectorLocalOnlyTooltip = "Only the local Playground is available. Use add board to configure a physical board.";
-    public const string GraphicCategoryFullColor = "Full color";
-    public const string GraphicCategoryScattered = "Scattered colors";
     public const string GraphicColorField = "Color Field";
     public const string DeletedDatePrefix = "deleted: ";
     public const string GraphicColorMode = "Colors";

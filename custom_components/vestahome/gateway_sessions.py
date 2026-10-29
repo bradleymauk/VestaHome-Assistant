@@ -218,6 +218,11 @@ class SessionGrant:
         self._lease.check()
 
     @property
+    def scopes(self):
+        self.check()
+        return self._grant.scopes
+
+    @property
     def receipt_binding(self):
         self.check()
         return self._grant.receipt_binding

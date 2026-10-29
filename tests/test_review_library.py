@@ -13,12 +13,45 @@ from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.library_mutations import LibraryMutations
 from custom_components.vestahome.domain.message import LogicalMessage
 from tools.frontend_review import ReviewHandler
+from tools.review_boards import ReviewBoards
 from tools.review_library import ReviewLibrary
 
 
 class ReviewLibraryTests(unittest.TestCase):
     def setUp(self):
         self.review = self.enterContext(ReviewLibrary())
+
+    def test_board_mismatch_review_decodes_real_envelopes_without_registration_or_credentials(self):
+        boards = ReviewBoards()
+        before = boards.capture()
+        for host, expected in (
+            ("note-bare", "board_type_mismatch"),
+            ("note-wrapped", "board_type_mismatch"),
+            ("malformed", "invalid_response"),
+            ("invalid-code", "invalid_response"),
+        ):
+            with self.subTest(host=host):
+                flow = boards.api("POST", "config/config_entries/flow", {"handler": "vestahome"})
+                path = "config/config_entries/flow/" + flow["flow_id"]
+                details = {
+                    "origin": f"http://{host}.synthetic.invalid",
+                    "name": "Synthetic mismatch",
+                }
+                checked = boards.api("POST", path, {**details, "action": "check_address"})
+                self.assertEqual(checked["errors"], {})
+                self.assertEqual(
+                    checked["description_placeholders"]["address_checked_origin"], details["origin"]
+                )
+                failed = boards.api("POST", path, {**details, "api_key": "synthetic-secret"})
+                self.assertEqual(failed["type"], "form")
+                self.assertEqual(failed["errors"], {"base": expected})
+                self.assertEqual(
+                    {row["name"]: row["default"] for row in failed["data_schema"]}, details
+                )
+                self.assertEqual(boards.capture(), before)
+                self.assertNotIn("synthetic-secret", repr(boards.__dict__))
+                boards.api("DELETE", path, {})
+                self.assertNotIn(flow["flow_id"], boards.details)
 
     def test_profile_preview_uses_product_store_in_disposable_directory(self):
         self.assertEqual(

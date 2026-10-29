@@ -11,12 +11,13 @@ export const CONFIGURATION_EXTENSION='.vestahome';
 export const CONFIGURATION_MAX_BYTES=16384;
 export const PLUG_ZAP_PATH='M13 2 10 7h4l-3 5 M8 8l-3 3 M11 11l-3 3 M5 11l-2 2c-2 2 0 5 2 5l3-3 M3 18l-2 2 M8 8l4 4-4 4-4-4Z';
 export function configurationFile(values){
-  const fields=['Name','Location','Product','Color','API','Endpoint','Enablement Token','Local API Key'];
+  const fields=['Name','Board ID','Location','Product','Color','API','Endpoint','Enablement Token','Local API Key'];
   for(const name of fields){const value=values[name];if(typeof value!=='string'||!value||/[\x00-\x1f\x7f-\x9f]/.test(value)||value.trim()!==value)throw Error(T.importFailed);}
   if(values.Name.length>100||values.Location.length>100||values.Product!=='Flagship'||values.API!=='Local'||!['Black','White'].includes(values.Color))throw Error(T.importFailed);
+  if(!/^[A-Za-z0-9_-]{1,128}$/.test(values['Board ID']))throw Error(T.importFailed);
   for(const name of ['Enablement Token','Local API Key'])if(!/^[\x21-\x7e]{1,512}$/.test(values[name]))throw Error(T.importFailed);
   const bit=values.Bit??'Heart';if(!['Heart','Degree'].includes(bit))throw Error(T.importFailed);
-  const text=['Vestaboard API key backup','PRIVATE: This file contains an unencrypted enablement token and API key. Keep it in a safe location.','Format: vestahome.board-configuration','Version: 2','',...fields.map(name=>`${name}: ${values[name]}`),`Bit: ${bit}`,''].join('\r\n');
+  const text=['Vestaboard API key backup','PRIVATE: This file contains an unencrypted enablement token and API key. Keep it in a safe location.','Format: vestahome.board-configuration','Version: 1','',...fields.map(name=>`${name}: ${values[name]}`),`Bit: ${bit}`,''].join('\r\n');
   if(new TextEncoder().encode(text).length>CONFIGURATION_MAX_BYTES)throw Error(T.importFailed);return text;
 }
 export function chooseConfigurationFile(actions,host,submit,{initial=false,buttonHost=host,before=null}={}){

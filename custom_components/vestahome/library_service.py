@@ -33,6 +33,10 @@ class _Outcome:
 def _dispatch(repository, payload):
     if isinstance(repository, InstallationRepository):
         repository = repository.repository
+    from .connected_library_repository import ConnectedLibraryRepository
+
+    if type(repository) is ConnectedLibraryRepository:
+        raise LibraryError("unsupported_connected_library")
     if isinstance(repository, CatalogRepository):
         from .library_catalog_wire import dispatch
     else:

@@ -35,6 +35,11 @@ from .library_validation import validate
 class CatalogRepository:
     """Same-thread per-operation transactions with explicit startup admission."""
 
+    schema_version = CATALOG_SCHEMA_VERSION
+
+    def _records(self, connection, generation):
+        return LibraryRecords(connection, generation)
+
     def __init__(self, path, text, *, new_id=uuid4, now=lambda: datetime.now(UTC)):
         self.database, self.text = LibraryDatabase(path), text
         self.new_id, self.now = new_id, now
@@ -56,13 +61,17 @@ class CatalogRepository:
                 connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 try:
                     metadata = self.database._metadata(
-                        connection, integrity=False, expected_version=CATALOG_SCHEMA_VERSION
+                        connection, integrity=False, expected_version=self.schema_version
                     )
                     if recover:
                         connection.execute("PRAGMA query_only=ON")
-                    records = LibraryRecords(connection, metadata.generation)
+                    records = self._records(connection, metadata.generation)
                     result = operation(
-                        records if startup else CatalogRecords(records, self.text, now=self.now)
+                        records
+                        if startup
+                        else CatalogRecords(
+                            records, self.text, now=self.now, schema_version=self.schema_version
+                        )
                     )
                     if records.changed:
                         connection.execute(
@@ -88,7 +97,7 @@ class CatalogRepository:
                 and not recover
                 and getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_READONLY_ROLLBACK
             ):
-                self.database._admit_journal_recovery(expected_version=CATALOG_SCHEMA_VERSION)
+                self.database._admit_journal_recovery(expected_version=self.schema_version)
                 return self._transaction(operation, startup=True, recover=True)
             raise LibraryStorageError("library_unavailable") from None
         except OSError:
@@ -103,16 +112,23 @@ class CatalogRepository:
     def validate_startup(self):
         self._admitted = False
         metadata = self._transaction(
-            lambda records: validate(records, catalog_text=self.text), startup=True
+            lambda records: validate(
+                records, catalog_text=self.text, catalog_version=self.schema_version
+            ),
+            startup=True,
         )
         self._admitted = True
         return metadata
 
     def _validate_connection(self, connection):
         metadata = self.database._metadata(
-            connection, integrity=False, expected_version=CATALOG_SCHEMA_VERSION
+            connection, integrity=False, expected_version=self.schema_version
         )
-        return validate(LibraryRecords(connection, metadata.generation), catalog_text=self.text)
+        return validate(
+            self._records(connection, metadata.generation),
+            catalog_text=self.text,
+            catalog_version=self.schema_version,
+        )
 
     def backup(self, destination, *, timeout=BACKUP_TIMEOUT_SECONDS):
         """Verify an exclusively reserved copy; never replace source or destination."""
@@ -122,7 +138,7 @@ class CatalogRepository:
         return self.database._backup(
             destination,
             timeout=timeout,
-            expected_version=CATALOG_SCHEMA_VERSION,
+            expected_version=self.schema_version,
             validator=self._validate_connection,
         )
 

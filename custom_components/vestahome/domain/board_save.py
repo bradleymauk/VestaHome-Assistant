@@ -5,11 +5,13 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from .board_settings import MAX_BOARDS, BoardSettings, BoardSettingsError, identity
+from .configuration import normalize_setup_origin
+from .hardware_identity import board_identity
 
 
 @dataclass(frozen=True, repr=False)
 class NativeBoardSettings:
-    """Only editable native metadata; never config-entry data/options or credentials."""
+    """Public native metadata and address; never credentials or arbitrary entry data."""
 
     entry_id: str
     name: str
@@ -18,10 +20,18 @@ class NativeBoardSettings:
     area_id: str | None
     polling: bool
     special_bit: str = "Heart"
+    board_id: str = ""
+    origin: str = ""
+    subscribe_to_updates: bool = True
 
     @classmethod
     def from_document(cls, value):
-        if type(value) is not dict or set(value) - {"special_bit"} != {
+        if type(value) is not dict or set(value) - {
+            "special_bit",
+            "board_id",
+            "origin",
+            "subscribe_to_updates",
+        } != {
             "entry_id",
             "name",
             "virtual",
@@ -30,6 +40,21 @@ class NativeBoardSettings:
             "polling",
         }:
             raise BoardSettingsError("invalid_board_settings")
+        try:
+            if (
+                type(value.get("board_id", "")) is not str
+                or type(value.get("origin", "")) is not str
+            ):
+                raise ValueError()
+            if value.get("board_id"):
+                if board_identity(value["board_id"]) != value["board_id"]:
+                    raise ValueError()
+            if value.get("origin"):
+                value = value | {"origin": normalize_setup_origin(value["origin"])}
+            if type(value.get("subscribe_to_updates", True)) is not bool:
+                raise ValueError()
+        except ValueError:
+            raise BoardSettingsError("invalid_board_settings") from None
         identity(value["entry_id"])
         if (
             type(value["name"]) is not str
@@ -56,6 +81,9 @@ class NativeBoardSettings:
             "area_id": self.area_id,
             "polling": self.polling,
             **({"special_bit": self.special_bit} if self.special_bit != "Heart" else {}),
+            **({"board_id": self.board_id} if self.board_id else {}),
+            **({"origin": self.origin} if self.origin else {}),
+            **({"subscribe_to_updates": False} if not self.subscribe_to_updates else {}),
         }
 
     def accepts_intermediate(self, current, proposed):
@@ -64,6 +92,10 @@ class NativeBoardSettings:
             current.entry_id == self.entry_id == proposed.entry_id
             and current.virtual == self.virtual == proposed.virtual
             and current.device_id == self.device_id == proposed.device_id
+            and current.board_id == self.board_id == proposed.board_id
+            and current.origin in (self.origin, proposed.origin)
+            and current.subscribe_to_updates
+            in (self.subscribe_to_updates, proposed.subscribe_to_updates)
             and current.name in (self.name, proposed.name)
             and current.area_id in (self.area_id, proposed.area_id)
             and current.polling in (self.polling, proposed.polling)
@@ -83,7 +115,7 @@ def native_boards(value):
 
 @dataclass(frozen=True, repr=False)
 class BoardSaveIntent:
-    """Complete before/after images; no commands, keys, endpoints or board content."""
+    """Complete public before/after settings; no commands, keys or board content."""
 
     before: BoardSettings
     after: BoardSettings

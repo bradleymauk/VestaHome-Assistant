@@ -13,6 +13,36 @@ unknown authors a tinted V without a tooltip. Legacy attribution stays retained.
 
 ## Computer management and recovery (BACK-054 / BACK-055)
 
+Field captions use the shared `setting-name` (SettingName) presentation style
+and primary white text, including board setup, checkboxes and Color/Bit captions.
+Help and secondary status text remain muted. Physical setup expands within the
+viewport to 900px × 720px rather than compressing its fields; smaller windows
+retain overflow access. Inputs/selects align with the Degree option's right edge,
+and the plug-zap button has clearance above it.
+Address caption rows reserve the full 36px button height and center the 20px SVG,
+so neither the button nor the glyph is clipped in Create or Edit. The loopback
+review server's optional `--physical-board` adds fictional physical metadata to
+the normal product editor. Review Synthetic Vestaboard for URL/plug/Board ID;
+Synthetic Playground deliberately has no physical address or credentials.
+
+Physical-board setup now requires the manufacturer Board ID copied from the
+Vestaboard app (Settings → Current Vestaboard → ID below the name). Board ID and
+Name are independently unique without case. Board ID remains immutable; the
+native entry/entity IDs remain stable when editing Name or Local API address.
+Create places Board ID before address in equal columns; Edit places Name beside
+address, with the read-only Board ID at the lower left. Monitoring/subscription
+share one row. Wi-Fi requires an IP address; `.local` is Ethernet-only per
+owner-supplied Vestaboard support guidance (2026-10-28).
+
+The plug action checks reachability. Saving a changed address performs a fresh
+authenticated read with the current key and preserves old settings on failure.
+That read does not prove the manually copied Board ID matches the hardware.
+Fresh `.vestahome` Version 1 files require Board ID immediately after Name and
+retain Bit; earlier development formats/stores have no migration requirement.
+Version-two shared profiles require `board_id`; journals/recovery preserve it
+with the internal identity. See the owning main-repository spec/board-identity.md
+and spec/board-configuration-file.md. Installed stores are not reset by this work.
+
 Normal integration setup uses the trusted configured HTTPS HA origin and manages
 fresh gateway/checkpoint storage. Existing complete state is preserved; partial,
 foreign or uncertain state is never reset. Recovery keeps original setup lookup,

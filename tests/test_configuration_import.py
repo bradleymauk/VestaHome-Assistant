@@ -23,6 +23,7 @@ from tests.test_scheduling import NOW, definition, request
 def values():
     return {
         "Name": "Studio",
+        "Board ID": "synthetic-board-id",
         "Location": "Living room",
         "Product": "Flagship",
         "Color": "White",
@@ -37,21 +38,22 @@ def values():
 class ConfigurationImportTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
 
-    def test_bit_variant_roundtrip_and_legacy_default(self):
+    def test_bit_variant_roundtrip_and_missing_bit_rejection(self):
         text = format_configuration_file({**values(), "Bit": "Degree"})
         self.assertEqual(parse_configuration_file(text)["Bit"], "Degree")
-        legacy = text.replace("Version: 2", "Version: 1").replace("Bit: Degree\r\n", "")
-        self.assertNotIn("Bit", parse_configuration_file(legacy))
+        missing = text.replace("Bit: Degree\r\n", "")
+        with self.assertRaises(ConfigurationFileError):
+            parse_configuration_file(missing)
         with self.assertRaises(ConfigurationFileError):
             parse_configuration_file(text.replace("Bit: Degree", "Bit: Unknown"))
 
     def test_versioned_roundtrip_and_rejected_versions_fields_and_products(self):
         text = format_configuration_file(values())
-        self.assertIn("Format: vestahome.board-configuration\r\nVersion: 2", text)
+        self.assertIn("Format: vestahome.board-configuration\r\nVersion: 1", text)
         self.assertEqual(parse_configuration_file(text), values())
         self.assertEqual(parse_configuration_file(text.replace("\r\n", "\n")), values())
         for old, new in (
-            ("Version: 2", "Version: 3"),
+            ("Version: 1", "Version: 2"),
             ("Product: Flagship", "Product: Note"),
             ("API: Local", "API: Cloud"),
             ("Name: Studio", "Location: Studio"),

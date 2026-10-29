@@ -101,6 +101,8 @@ def public(value):
 
 def dispatch(store, payload, timezone, *, now=None):
     request = parse(payload)
+    if "connected" in store.snapshot():
+        raise ScheduleError("connected_policy_required")
     op = request["op"]
     if op == "initialize":
         value = store.initialize()

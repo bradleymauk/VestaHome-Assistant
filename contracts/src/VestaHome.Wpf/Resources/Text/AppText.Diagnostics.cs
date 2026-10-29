@@ -9,7 +9,6 @@ public static partial class AppText
     public const string DiagnosticsLogPathLabel = "Active log file";
     public const string DiagnosticsOpenFolder = "open log folder";
     public const string DiagnosticsRefresh = "refresh";
-    public const string DiagnosticsReady = "Diagnostics are ready.";
     public const string DiagnosticsRefreshed = "Diagnostic status refreshed.";
     public const string DiagnosticsFolderOpened = "The diagnostic log folder was opened.";
     public const string DiagnosticsLogNotCreated = "The log file has not been created yet.";

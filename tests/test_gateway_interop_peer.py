@@ -48,3 +48,20 @@ class InteropPeerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["name"], "Interop original")
         self.assertEqual(saved["revision"], 1)
         self.assertNotIn("token", self.ready)
+
+    async def test_edit_capture_uses_controlled_clock_even_when_time_does_not_advance(self):
+        service = self.peer.library.service
+        original = self.peer.original
+        for name, advance in (("Same clock", False), ("Advanced clock", True)):
+            if advance:
+                self.assertEqual(
+                    await self.peer.command({"op": "advance-library-clock"}), {"advanced": True}
+                )
+            item = await service.async_get(self.peer.identity)
+            args = (item.id, item.revision, name, item.category_id)
+            token = await service.async_prepare("edit", *args)
+            await service.async_execute(token, "edit", *args)
+            saved = await service.async_get(item.id)
+            self.assertEqual(saved.revision, item.revision + 1)
+            self.assertEqual(saved.message, original.message)
+            self.assertEqual(saved.captured_utc == original.captured_utc, not advance)

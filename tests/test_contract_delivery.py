@@ -1,5 +1,6 @@
 """Offline provenance and drift controls using synthetic data."""
 
+import hashlib
 import json
 import unittest
 from pathlib import Path
@@ -9,6 +10,40 @@ from tools import import_contracts
 
 
 class ContractDeliveryTests(unittest.TestCase):
+    def test_text_overrides_are_bounded_to_reviewed_text_sources_and_valid_hashes(self):
+        original = import_contracts.load_lock()
+        for overrides in (
+            None,
+            [],
+            {"spec/message.schema.json": "a" * 64},
+            {"../outside/AppText.cs": "a" * 64},
+            {"src/VestaHome.Wpf/Resources/Text/AppText.cs": "invalid"},
+            {"src/VestaHome.Wpf/Resources/Text/AppText.cs": 1},
+        ):
+            with self.subTest(overrides=overrides):
+                document = json.dumps(original | {"textResourceOverrides": overrides})
+                with patch.object(Path, "read_text", return_value=document):
+                    with self.assertRaises(ValueError):
+                        import_contracts.load_lock()
+
+    def test_reviewed_text_hash_does_not_repin_the_git_or_protocol_baseline(self):
+        lock = import_contracts.load_lock()
+        contents = {
+            path: (import_contracts.ROOT / "contracts" / path).read_bytes()
+            for path in import_contracts.PATHS
+        }
+        path = "src/VestaHome.Wpf/Resources/Text/AppText.Settings.cs"
+        changed = contents[path] + b"\n"
+        reviewed = lock | {
+            "textResourceOverrides": lock.get("textResourceOverrides", {})
+            | {path: hashlib.sha256(changed).hexdigest()}
+        }
+        import_contracts.authenticate(contents | {path: changed}, reviewed)
+        with self.assertRaises(ValueError):
+            import_contracts.authenticate(contents | {path: changed + b" "}, reviewed)
+        self.assertEqual(lock["revision"], reviewed["revision"])
+        self.assertEqual(lock["files"], reviewed["files"])
+
     def test_settings_links_and_package_metadata_are_authenticated_bounded_and_exact(self):
         contents = {
             path: (import_contracts.ROOT / "contracts" / path).read_bytes()

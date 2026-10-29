@@ -18,7 +18,7 @@ from .domain.board_settings import BoardSettingsError, parse_request
 @websocket_api.async_response
 async def websocket_board_management(hass, connection, msg):
     action = msg.get("action")
-    if action not in ("read", "save", "finish", "keep_current") or set(msg) != (
+    if action not in ("read", "save", "finish", "keep_current", "check_address") or set(msg) != (
         {"id", "type", "action"} | ({"settings"} if action != "read" else set())
     ):
         _error(connection, msg["id"], "invalid_board_settings")

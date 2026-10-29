@@ -3,8 +3,11 @@
 import asyncio
 import json
 
+from .connected_library_authority import ServerActor
+from .connected_library_wire import is_request as is_connected_library_request
 from .gateway_adoption_negotiation import read_request as read_adoption_negotiation
 from .gateway_approvals import ApprovalError
+from .gateway_board_provisioning import request as read_credential_request
 from .gateway_client_connection import GatewayClientConnection
 from .gateway_client_frame import read_resume
 from .gateway_exchange import MAX_BYTES, read_document
@@ -19,6 +22,7 @@ from .gateway_pairing_context import client_context
 from .gateway_pairing_context import read_request as read_context_request
 from .gateway_reconciliation import read_document as receipt_document
 from .gateway_sessions import _encode
+from .gateway_shared_settings import request as read_settings_request
 from .library_host import DATA_KEY as LIBRARY_KEY
 from .library_host import LibraryHost
 
@@ -53,6 +57,74 @@ class _Client:
 async def _dispatch(manager, client, payload, library=None, check_current=None):
     from .gateway_execution_policy import request as policy_request
     from .gateway_execution_policy import response as policy_response
+
+    if is_connected_library_request(payload):
+        if (
+            type(library) is not LibraryHost
+            or library.connected_library is None
+            or check_current is None
+        ):
+            raise ApprovalError()
+        grant = client.sessions.admit(client.principal, client._resumed_client, "content")
+
+        def connected_current():
+            client.check()
+            grant.check()
+            check_current()
+
+        connected_current()
+        actor = ServerActor(
+            client._resumed_client, client.principal.user_id, client.principal.token_id
+        )
+        result = await library.connected_library.request(
+            actor, payload.decode("utf-8"), connected_current
+        )
+        connected_current()
+        return result.encode("utf-8")
+
+    credential = read_credential_request(payload)
+    if credential is not None:
+        if (
+            type(library) is not LibraryHost
+            or library.board_provisioning is None
+            or check_current is None
+        ):
+            raise ApprovalError()
+        participant = library.board_provisioning
+
+        def credential_current():
+            check_current()
+            if library.board_provisioning is not participant:
+                raise ApprovalError()
+
+        effective = participant
+        if library.connected_library is not None:
+            from .connected_settings_policy import ConnectedCredentialGateway
+
+            effective = ConnectedCredentialGateway(participant, library.connected_library)
+        return await client.exchange_shared_settings(effective, credential, credential_current)
+
+    settings = read_settings_request(payload)
+    if settings is not None:
+        if (
+            type(library) is not LibraryHost
+            or library.shared_settings is None
+            or check_current is None
+        ):
+            raise ApprovalError()
+        participant = library.shared_settings
+
+        def settings_current():
+            check_current()
+            if library.shared_settings is not participant:
+                raise ApprovalError()
+
+        effective = participant
+        if library.connected_library is not None:
+            from .connected_settings_policy import ConnectedSettingsGateway
+
+            effective = ConnectedSettingsGateway(participant, library.connected_library)
+        return await client.exchange_shared_settings(effective, settings, settings_current)
 
     execution = policy_request(payload)
     if execution is not None:
@@ -200,6 +272,9 @@ async def async_client(hass, connection, message, *, bind):
             or read_mutation_request(payload) is not None
             or read_adoption_request(payload) is not None
             or read_adoption_negotiation(payload) is not None
+            or read_settings_request(payload) is not None
+            or read_credential_request(payload) is not None
+            or is_connected_library_request(payload)
         )
         else None
     )

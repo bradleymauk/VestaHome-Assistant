@@ -17,6 +17,7 @@ from test_history_repository import capture
 from test_scheduling import NOW, definition, request
 
 from custom_components.vestahome import content_backup as backup
+from custom_components.vestahome.board_provisioning_store import BoardProvisioningStore
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.scheduling import ScheduleError
 from custom_components.vestahome.history_installation import HistoryInstallation
@@ -24,16 +25,78 @@ from custom_components.vestahome.history_publication import publish_playground
 from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_repository import SqliteLibrary
 from custom_components.vestahome.schedule_store import RESTORE_HOLD, ScheduleStore
+from custom_components.vestahome.shared_settings_store import SharedSettingsStore
 from custom_components.vestahome.template_store import TemplateStore
+from tests.test_shared_settings import BOARD, BOARDS, ZONES, Permit, next_state, profile_state
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class ContentCases:
-    def test_content_only_bundle_refuses_to_omit_shared_settings_participant(self):
+    def test_content_bundle_refuses_partial_shared_settings_participant(self):
         (self.data / "shared-settings").mkdir()
-        with self.assertRaisesRegex(backup.BackupError, "shared_settings_separate_backup_required"):
+        with self.assertRaises(backup.BackupError):
             backup.backup(self.data, self.destination)
+        self.assertFalse(self.destination.exists())
+
+    def test_profiles_receipts_and_content_restore_together_without_credentials(self):
+        before = profile_state(collection=self.library.validate_startup().collection_id)
+        settings = SharedSettingsStore(self.data / "shared-settings", before.context)
+        settings.initialize(before, BOARDS, ZONES)
+        operation = "55555555-5555-4555-8555-555555555555"
+        after = next_state(before)
+        settings.update(operation, "synthetic-admin", before, after, BOARDS, ZONES, Permit())
+        # A neighboring protected facility is never a participant in this bundle.
+        (self.data / "credentials.private").write_bytes(b"synthetic-secret-only")
+        private = BoardProvisioningStore(self.data / "board-provisioning", before.context)
+        private.initialize(Permit())
+        private.bind(BOARD, "native-a", frozenset({"native-a"}), Permit())
+        private.receive(
+            operation,
+            "synthetic-admin",
+            BOARD,
+            "local_api_key",
+            "1",
+            "synthetic-private-key",
+            Permit(),
+        )
+        expected = self.seal()
+        self.assertIsNotNone(expected.settings)
+        self.assertFalse((self.destination / "credentials.private").exists())
+        self.assertFalse((self.destination / "board-provisioning").exists())
+        self.assertEqual(
+            json.loads((self.destination / backup.COMPLETE).read_bytes())["version"], 4
+        )
+        identity = backup.restore_backup(self.destination, self.restored)
+        self.assertTrue((self.restored / backup.PENDING).exists())
+        backup.activate_restore(self.restored, identity, confirm=True)
+        restored = SharedSettingsStore(self.restored / "shared-settings", before.context)
+        self.assertEqual(restored.snapshot(), settings.snapshot())
+        self.assertEqual(restored.lookup(operation, "synthetic-admin"), after)
+        self.assertFalse((self.restored / "board-provisioning").exists())
+        self.assertEqual(
+            private.read().resolve("native-a", "local_api_key"), "synthetic-private-key"
+        )
+        self.assertEqual(backup.validate_backup(self.destination), expected)
+        # Corrupting even an original receipt invalidates the complete bundle.
+        with closing(
+            sqlite3.connect(self.destination / "shared-settings/shared-settings.sqlite3")
+        ) as db:
+            db.execute("UPDATE receipts SET actor='changed'")
+            db.commit()
+        with self.assertRaises(backup.BackupError):
+            backup.validate_backup(self.destination)
+
+    def test_foreign_collection_or_extra_settings_files_refuse_whole_backup(self):
+        before = profile_state()
+        settings = SharedSettingsStore(self.data / "shared-settings", before.context)
+        settings.initialize(before, BOARDS, ZONES)
+        with self.assertRaises(backup.BackupError):
+            self.seal()
+        self.assertFalse(self.destination.exists())
+        (settings.directory / "unexpected").write_bytes(b"synthetic")
+        with self.assertRaises(backup.BackupError):
+            self.seal()
         self.assertFalse(self.destination.exists())
 
     def setUp(self):

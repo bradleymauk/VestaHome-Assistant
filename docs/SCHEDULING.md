@@ -1,5 +1,19 @@
 # Standalone HA scheduling
 
+## Explicit connected integration
+
+`ConnectedScheduleHost` composes the existing retained worker, ledger and executor;
+it is not enabled by normal setup. The parent repository's
+`spec/connected-scheduling-v2.md` owns the cross-platform behavior. Strict v2
+requests include collection and derive authority from the trusted actor. Group
+ownership, private placeholders, actor-bound originals, Admin/HA confirmation for
+blocked Quiet Hours, durable definition approval and blind reauthorization are
+stored with the existing ledger. Role/settings/binding changes fence dispatch.
+Revoked creators remain held until explicit reauthorization; uncertain claims
+never automatically replay. Coherent backup validates schedule authority/settings
+participants, and restore retains schedule review plus fresh computer approval.
+The ordinary browser schedule UI and connected activation remain a later slice.
+
 HA-003 implements standalone HA-owned scheduling, governed by VestaHome's
 `spec/scheduling.md`. This is not Windows/HA content sync, ownership handoff or
 the future shared occurrence/retry protocol. TODO.md owns delivery and acceptance.

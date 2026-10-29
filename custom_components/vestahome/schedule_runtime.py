@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from functools import partial
 
 from .attribution_store import PUBLICATION_ACTOR
+from .domain.connected_scheduling import approved
 from .domain.message import LogicalMessage
 from .domain.scheduling import ScheduleError, instant, is_quiet
 from .errors import DeliveryUncertain, LocalApiError, OperationBusy
@@ -31,6 +32,10 @@ class ScheduleRuntime:
     @property
     def store(self):
         return self.service._schedules
+
+    @property
+    def connected(self):
+        return getattr(self.service, "connected_schedules", None)
 
     def invalidate(self):
         self.epoch += 1
@@ -81,6 +86,10 @@ class ScheduleRuntime:
             if value["state"] != "ready":
                 self.startup = False
                 return
+            if ("connected" in value) != (self.connected is not None):
+                # No legacy executor may adopt an HA-owned ledger, including after restore.
+                self.startup = False
+                return
             startup = self.startup
             for entry in value["entries"]:
                 if self.closed:
@@ -107,33 +116,48 @@ class ScheduleRuntime:
             self.running = False
             self.manual_task = None
 
-    async def execute(self, entry, *, startup=False, request=None, authority=None):
+    async def execute(
+        self, entry, *, startup=False, request=None, authority=None, manual_access=None
+    ):
         epoch = self.epoch
+        execution = (
+            await self.connected.execution(entry, access=manual_access)
+            if self.connected is not None
+            else None
+        )
+        if self.connected is not None and execution is None:
+            return
         captured, quiet = await self.call(
             self.store.claim,
             entry["id"],
             entry["revision"],
             manual=request is not None,
             request=request,
+            **(
+                {"authorize": execution.authorize, "before_commit": execution.worker_check}
+                if execution is not None
+                else {}
+            ),
         )
         if captured is None:
             return
-        target = self.resolve(captured["target_id"])
+        native = execution.native if execution is not None else captured["target_id"]
+        target = self.resolve(native)
+        if execution is not None:
+            quiet = execution.quiet
         manual = request is not None
         computer_token, computer_actor = None, None
 
         def admission():
+            if execution is not None:
+                execution.check()
             if computer_token is not None and not manual:
                 owner = getattr(self.service, "computers", None)
                 if owner is None or not owner.allows(computer_token, computer_actor, "scheduling"):
                     raise ScheduleError("target_unavailable")
             if authority is not None:
                 authority()
-            if (
-                self.closed
-                or epoch != self.epoch
-                or self.resolve(captured["target_id"]) is not target
-            ):
+            if self.closed or epoch != self.epoch or self.resolve(native) is not target:
                 raise ScheduleError("target_unavailable")
             due, now = instant(captured["local"], captured["zone"]), self.clock()
             if due is None and not manual:
@@ -148,6 +172,7 @@ class ScheduleRuntime:
                     and is_quiet(quiet, due, captured["zone"])
                 )
                 and not (manual and request["override_quiet"])
+                and not (execution is not None and approved(captured))
             ):
                 raise ScheduleError("quiet_hours")
 
@@ -166,7 +191,7 @@ class ScheduleRuntime:
             )
             if actor is None and getattr(self.service, "legacy_profiles", None) is not None:
                 actor = await self.call(self.service.legacy_profiles.schedule_actor, captured["id"])
-            if audit is not None:
+            if audit is not None and execution is None:
                 computer_token = await self.call(
                     audit.resolve, self.store.store_id, "schedule_computer", captured["id"]
                 )
@@ -212,17 +237,32 @@ class ScheduleRuntime:
             outcome = "delivery_uncertain"
         await self.call(self.store.finish, captured, outcome, self.clock())
 
-    async def manual(self, payload, *, admission=None):
+    async def manual(self, payload, *, admission=None, connected_access=None):
+        if self.connected is not None and connected_access is None:
+            raise ScheduleError("connected_policy_required")
         request = parse(payload)
+        if connected_access is not None:
+            if self.connected is None:
+                raise ScheduleError("connected_policy_required")
+            request["actor"] = connected_access.actor.digest.hex()
         if request["op"] != "publish_now" or self.closed or self.running:
             raise ScheduleError("schedule_running")
         self.running = True
         self.manual_task = asyncio.current_task()
         try:
+            entry = {"id": request["id"], "revision": request["revision"]}
+            if connected_access is not None:
+                snapshot = await self.call(self.store.snapshot)
+                entry = next(
+                    (row for row in snapshot["entries"] if row["id"] == request["id"]), None
+                )
+                if entry is None or entry["revision"] != request["revision"]:
+                    raise ScheduleError("stale_schedules")
             await self.execute(
-                {"id": request["id"], "revision": request["revision"]},
+                entry,
                 request=request,
                 authority=admission,
+                manual_access=connected_access,
             )
             state = await self.call(self.store.snapshot)
             receipt = next(

@@ -30,6 +30,7 @@ class LibraryHost:
         schedules=None,
         adoption_receipts=None,
     ):
+        self._executor = executor
         self.service = LibraryService(
             repository,
             executor,
@@ -46,10 +47,109 @@ class LibraryHost:
 
         self.adoption = AdoptionControl(self)
         self.profiles = None
+        # Explicit existing-participant composition only; startup never invents
+        # portable board assignments or initializes a missing settings store.
+        self.shared_settings = None
+        self.connected_library = None
+        self.connected_required = False
+        self.connected_schedules = None
+        self.board_provisioning = None
+        from .shared_board_application import SharedBoardApplication
+
+        self.board_configuration = SharedBoardApplication(self)
         self.error = None
         self.history_error = None
         self._stop_task = None
         self._started = False
+
+    async def async_attach_connected_library(self, store, admission):
+        """Attach existing schema-seven content and group policy; never create/upgrade."""
+        from functools import partial
+
+        from .connected_library_host import ConnectedLibraryHost, attach
+        from .domain.library import LibraryError
+
+        admission()
+        if self._stop_task is not None or self.connected_library is not None:
+            raise LibraryError("connected_unauthorized")
+        repository, authority = await self.service._call(partial(attach, self.service, store))
+        admission()
+        if self._stop_task is not None or self.connected_library is not None:
+            raise LibraryError("connected_unauthorized")
+        self.connected_library = ConnectedLibraryHost(self, repository, authority)
+
+    async def async_attach_existing_connected(self, admission):
+        """Normal startup reopens existing role-bound content without creating policy."""
+        from .connected_library_repository import ConnectedLibraryRepository
+        from .connected_role_store import ConnectedRoleStore
+
+        def select():
+            repository = self.service._repository
+            if type(repository) is InstallationRepository:
+                repository = repository.repository
+            if type(repository) is not ConnectedLibraryRepository:
+                return None
+            return ConnectedRoleStore(repository.database._path.with_name("roles.json"))
+
+        admission()
+        store = await self.service._call(select)
+        admission()
+        self.connected_required = store is not None
+        if store is not None:
+            await self.async_attach_connected_library(store, admission)
+
+    async def async_attach_connected_schedules(self, admission):
+        """Reuse the one executor; never transfer local definitions or initialize a ledger implicitly."""
+        from .connected_schedule_host import ConnectedScheduleHost
+        from .domain.scheduling import ScheduleError
+
+        admission()
+        if (
+            self.connected_schedules is not None
+            or self.connected_library is None
+            or self.shared_settings is None
+            or self.board_provisioning is None
+            or self.scheduler is None
+            or self.scheduler.running
+            or self._stop_task is not None
+        ):
+            raise ScheduleError("schedules_unavailable")
+        self.connected_schedules = ConnectedScheduleHost(self)
+        self.service.connected_schedules = self.connected_schedules
+
+    async def async_attach_board_provisioning(self, store, available_native, admission):
+        """Explicit trusted composition of an existing private participant; never initialize or infer bindings."""
+        from .board_provisioning_host import BoardProvisioningHost
+        from .domain.shared_settings import SharedSettingsError
+        from .gateway_board_provisioning import BoardProvisioningGateway
+
+        settings = self.shared_settings
+        if (
+            self._stop_task is not None
+            or self.board_provisioning is not None
+            or settings is None
+            or settings.host.store.context != store.context
+        ):
+            raise SharedSettingsError("board_provisioning_unavailable")
+        host = BoardProvisioningHost(store, self._executor)
+        try:
+            await host.load_bindings(frozenset(available_native), admission)
+            admission()
+            if (
+                self._stop_task is not None
+                or self.shared_settings is not settings
+                or self.board_provisioning is not None
+            ):
+                raise SharedSettingsError("board_provisioning_unavailable")
+            settings.bindings = host.current_bindings
+            self.board_provisioning = BoardProvisioningGateway(host)
+        except BaseException:
+            await host.stop()
+            raise
+
+    async def async_apply_shared_board(self, hass, target, admission):
+        """Explicit trusted entry; caller supplies fresh principal/per-board admission."""
+        return await self.board_configuration.apply(hass, target, admission)
 
     async def async_start(self):
         """A Library admission failure must not disable unrelated board features."""
@@ -74,7 +174,12 @@ class LibraryHost:
     async def async_stop(self, _event):
         """Stop admission and wait within HA's pinned integration-stop budget."""
         if self._stop_task is None:
+            self.board_configuration.begin_close()
             self.adoption.disable()
+            if self.shared_settings is not None:
+                self.shared_settings.host.begin_close()
+            if self.board_provisioning is not None:
+                self.board_provisioning.host.begin_close()
             tasks = self.scheduler.begin_close() if self.scheduler is not None else ()
             self.service.begin_shutdown(tasks)
             self._stop_task = asyncio.create_task(self._drain(tasks), name="vestahome-stop")
@@ -93,6 +198,7 @@ class LibraryHost:
         # One retained drain survives the public deadline/caller cancellation.
         # Scheduler owners must settle claims before Library closes its SQL gate.
         try:
+            await self.board_configuration.stop()
             if self.scheduler is not None:
                 await self.scheduler.wait_closed(tasks)
         except Exception:
@@ -104,7 +210,15 @@ class LibraryHost:
                 try:
                     await self.adoption.drain()
                 finally:
-                    await self.service.async_close(timeout=SHUTDOWN_SECONDS)
+                    try:
+                        if self.shared_settings is not None:
+                            await self.shared_settings.host.stop()
+                    finally:
+                        try:
+                            if self.board_provisioning is not None:
+                                await self.board_provisioning.host.stop()
+                        finally:
+                            await self.service.async_close(timeout=SHUTDOWN_SECONDS)
             except LibraryStorageError:
                 self._shutdown_incomplete()
 
@@ -115,7 +229,9 @@ async def async_setup_library(hass):
 
     if DATA_KEY in hass.data:
         return hass.data[DATA_KEY]
-    repository = InstallationRepository(hass.config.path(DOMAIN, "library.sqlite3"))
+    repository = InstallationRepository(
+        hass.config.path(DOMAIN, "library.sqlite3"), connected_fresh=True
+    )
     owner = LibraryHost(
         repository,
         hass.async_add_executor_job,
@@ -138,6 +254,18 @@ async def async_setup_library(hass):
     owner.native_removals = NativeRemovals(hass.config.path(DOMAIN, FILENAME))
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, owner.async_stop)
     await owner.async_start()
+    if owner.error is None:
+        from .domain.library import LibraryError
+
+        def current():
+            if hass.data.get(DATA_KEY) is not owner or hass.is_stopping is not False:
+                raise LibraryError("connected_unauthorized")
+
+        try:
+            await owner.async_attach_existing_connected(current)
+        except LibraryError, LibraryStorageError:
+            owner.error = "connected_unauthorized"
+            _LOGGER.error("Connected Library access is unavailable; existing data is unchanged.")
     if owner.error is None:
         try:
             await owner.service._call(

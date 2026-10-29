@@ -14,6 +14,9 @@ explicitly authorized. Preserve user changes.
 - Keep credentials and private messages out of logs, repr and errors.
 - Test with fakes/synthetic input only. Do not access real HA, devices, credentials,
   production configuration or logs without explicit integration-test permission.
+- DPAPI-backed Windows tests/suites must never run, even with synthetic data.
+  Use injected disposable protectors and the explicitly DPAPI-free interop path;
+  never bypass this standing prohibition through scripts, direct executables or CI.
 - Never access, search for, decrypt or use a locally stored Home Assistant key.
   For separately authorized live work, use only a key the owner explicitly
   supplies for that task; permission for live testing does not waive this rule.

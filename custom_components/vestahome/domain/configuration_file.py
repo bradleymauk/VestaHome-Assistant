@@ -1,12 +1,14 @@
 """Versioned user-selected private configuration. No I/O, logging or activation."""
 
 from .configuration import InvalidOrigin, normalize_setup_origin
+from .hardware_identity import board_identity
 
 MAX_FILE_BYTES = 16384
 HEADING = "Vestaboard API key backup"
 WARNING = "PRIVATE: This file contains an unencrypted enablement token and API key. Keep it in a safe location."
 FIELDS = (
     "Name",
+    "Board ID",
     "Location",
     "Product",
     "Color",
@@ -14,6 +16,7 @@ FIELDS = (
     "Endpoint",
     "Enablement Token",
     "Local API Key",
+    "Bit",
 )
 
 
@@ -38,7 +41,7 @@ def label(value):
 
 
 def parse_configuration_file(text):
-    """Read legacy v1 and bit-aware v2 Flagship/Local files without guessing hardware."""
+    """Read the fresh v1 layout with required copied Board ID and Bit."""
     if type(text) is not str or len(text) > MAX_FILE_BYTES:
         raise ConfigurationFileError()
     try:
@@ -48,29 +51,31 @@ def parse_configuration_file(text):
         raise ConfigurationFileError() from None
     lines = text.replace("\r\n", "\n").split("\n")
     if (
-        len(lines) not in (14, 15)
+        len(lines) != 16
         or lines[0] != HEADING
         or not lines[1].startswith("PRIVATE: ")
         or lines[2] != "Format: vestahome.board-configuration"
-        or (lines[3], len(lines)) not in (("Version: 1", 14), ("Version: 2", 15))
+        or lines[3] != "Version: 1"
         or lines[4] != ""
         or lines[-1] != ""
     ):
         raise ConfigurationFileError()
     values = {}
-    for name, line in zip(FIELDS, lines[5:13], strict=True):
+    for name, line in zip(FIELDS, lines[5:15], strict=True):
         prefix = name + ": "
         if not line.startswith(prefix):
             raise ConfigurationFileError()
         values[name] = line[len(prefix) :]
-    if len(lines) == 15:
-        if lines[13] not in ("Bit: Heart", "Bit: Degree"):
+    try:
+        if board_identity(values["Board ID"]) != values["Board ID"]:
             raise ConfigurationFileError()
-        values["Bit"] = lines[13][5:]
+    except ValueError:
+        raise ConfigurationFileError() from None
     if (
         values["Product"] != "Flagship"
         or values["API"] != "Local"
         or values["Color"] not in ("Black", "White")
+        or values["Bit"] not in ("Heart", "Degree")
         or not label(values["Name"])
         or values["Name"].casefold() == "playground"
         or not label(values["Location"])
@@ -92,10 +97,9 @@ def format_configuration_file(values):
             HEADING,
             WARNING,
             "Format: vestahome.board-configuration",
-            "Version: 2",
+            "Version: 1",
             "",
             *(name + ": " + values[name] for name in FIELDS),
-            "Bit: " + values.get("Bit", "Heart"),
             "",
         ]
     )

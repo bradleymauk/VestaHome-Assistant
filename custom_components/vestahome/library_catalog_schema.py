@@ -19,7 +19,7 @@ CATALOG_ID = "vestahome-flagship-graphics"
 
 def catalog_statements(*, version=CATALOG_SCHEMA_VERSION):
     """Exact candidate extension; original payloads are deliberately not columns."""
-    if type(version) is not int or version not in (5, CATALOG_SCHEMA_VERSION):
+    if type(version) is not int or version not in (5, CATALOG_SCHEMA_VERSION, 7):
         raise LibraryStorageError("unsupported_library_schema")
     statements = (
         "CREATE TABLE catalog_state (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
@@ -37,7 +37,7 @@ def catalog_statements(*, version=CATALOG_SCHEMA_VERSION):
         "CREATE INDEX catalog_category_order ON catalog_overlays(category_id,hidden,rank DESC,id)",
         "CREATE TABLE catalog_deletions (id TEXT PRIMARY KEY REFERENCES catalog_assets(id), deleted_utc TEXT NOT NULL) STRICT",
     )
-    return statements if version == CATALOG_SCHEMA_VERSION else statements[:-1]
+    return statements if version >= CATALOG_SCHEMA_VERSION else statements[:-1]
 
 
 def baseline(text):
@@ -116,7 +116,7 @@ def validate_catalog_records(records, text, check_deadline, *, version=CATALOG_S
     connection = records.connection
     from .library_records import _timestamp
 
-    if version == CATALOG_SCHEMA_VERSION:
+    if version >= CATALOG_SCHEMA_VERSION:
         for identity, timestamp in connection.execute(
             "SELECT id,deleted_utc FROM catalog_deletions"
         ):

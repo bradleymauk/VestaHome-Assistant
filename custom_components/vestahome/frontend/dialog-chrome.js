@@ -16,6 +16,7 @@ export function dialogChrome(dialog,selector='[data-close]') {
   if(!original||!title)return;
   const header=document.createElement('div');header.className='dialog-titlebar';
   title.before(header);header.append(title);
+  const metadata=dialog.querySelector(':scope > [data-dialog-header-meta]');if(metadata)header.append(metadata);
   const move=original.textContent.trim().toLowerCase()==='close',close=move?original:document.createElement('button');
   if(original.textContent.trim().toLowerCase()==='cancel')original.textContent=UI_LABELS.Cancel;
   close.hidden=false;close.type='button';close.dataset.dialogDismiss='';close.title=UI_LABELS.Close;close.setAttribute('aria-label',UI_LABELS.Close);

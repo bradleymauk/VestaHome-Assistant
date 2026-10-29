@@ -157,7 +157,7 @@ class ScheduleStore:
 
     @staticmethod
     def _validate(value):
-        if type(value) is not dict or set(value) != {
+        if type(value) is not dict or set(value) - {"connected"} != {
             "store_id",
             "generation",
             "entries",
@@ -166,6 +166,10 @@ class ScheduleStore:
         }:
             raise ScheduleError("invalid_schedule_store")
         identity(value["store_id"])
+        if "connected" in value:
+            from .domain.connected_scheduling import validate_context
+
+            validate_context(value["connected"])
         if type(value["generation"]) is not int or not 0 <= value["generation"] < 2**63:
             raise ScheduleError("invalid_schedule_store")
         quiet_policy(value["quiet"])
@@ -177,7 +181,9 @@ class ScheduleStore:
         ):
             raise ScheduleError("invalid_schedule_store")
         for entry in entries:
-            if type(entry) is not dict or set(entry) != {
+            if type(entry) is not dict or set(entry) - (
+                {"ownership"} if "connected" in value else set()
+            ) != {
                 "id",
                 "revision",
                 "series_id",
@@ -192,6 +198,10 @@ class ScheduleStore:
                 "claim",
             }:
                 raise ScheduleError("invalid_schedule_store")
+            if "connected" in value:
+                from .domain.connected_scheduling import validate_ownership
+
+                validate_ownership(entry.get("ownership"))
             identity(entry["id"])
             identity(entry["series_id"])
             definition(
@@ -230,7 +240,15 @@ class ScheduleStore:
         if len({receipt["id"] for receipt in receipts}) != len(receipts):
             raise ScheduleError("invalid_schedule_store")
         for receipt in receipts:
-            if type(receipt) is not dict or set(receipt) != {"id", "fingerprint", "outcome"}:
+            if type(receipt) is not dict or set(receipt) != {"id", "fingerprint", "outcome"} | (
+                {"actor"} if "connected" in value else set()
+            ):
+                raise ScheduleError("invalid_schedule_store")
+            if "connected" in value and (
+                type(receipt["actor"]) is not str
+                or len(receipt["actor"]) != 64
+                or any(c not in "0123456789abcdef" for c in receipt["actor"])
+            ):
                 raise ScheduleError("invalid_schedule_store")
             if receipt["outcome"] not in (
                 "committed",
@@ -252,7 +270,7 @@ class ScheduleStore:
             if type(receipt["fingerprint"]) is not str or len(receipt["fingerprint"]) != 64:
                 raise ScheduleError("invalid_schedule_store")
 
-    def _run(self, operation, *, write=False, recovery=False):
+    def _run(self, operation, *, write=False, recovery=False, before_commit=None):
         _off_loop()
         try:
             with closing(self._connect(readonly=not write and not recovery)) as connection:
@@ -268,6 +286,8 @@ class ScheduleStore:
                     if value["generation"] != original_generation:
                         attribution_store.commit(connection, value["store_id"])
                     self._before_commit(connection)
+                    if before_commit is not None:
+                        before_commit()
                 connection.execute("COMMIT")
                 if write:
                     self._after_commit()
@@ -328,12 +348,16 @@ class ScheduleStore:
     def _after_commit(self):
         """Synthetic lost-reply seam after the complete ledger commit."""
 
-    def mutate(self, request, now, timezone):
+    def mutate(self, request, now, timezone, *, authorize=None, decorate=None, before_commit=None):
         """Generation fence and original operation ID cover every browser mutation."""
         identity(request["request_id"])
         fingerprint = hashlib.sha256(encode(request).encode()).hexdigest()
 
         def change(value):
+            if "connected" in value and authorize is None:
+                raise ScheduleError("connected_policy_required")
+            if authorize is not None:
+                authorize(value)
             for receipt in value["receipts"]:
                 if receipt["id"] == request["request_id"]:
                     if receipt["fingerprint"] != fingerprint:
@@ -398,22 +422,40 @@ class ScheduleStore:
                         claim=None,
                         revision=entry["revision"] + 1,
                     )
+                    if decorate is not None:
+                        decorate(entry)
             value["generation"] += 1
             value["receipts"] = [
                 *value["receipts"],
-                {"id": request["request_id"], "fingerprint": fingerprint, "outcome": "committed"},
+                {
+                    "id": request["request_id"],
+                    "fingerprint": fingerprint,
+                    "outcome": "committed",
+                    **({"actor": request["actor"]} if "connected" in value else {}),
+                },
             ][-256:]
             return {"state": "ready", **value}
 
-        return self._run(change, write=True)
+        return self._run(change, write=True, before_commit=before_commit)
 
-    def claim(self, identity_value, revision, *, manual=False, request=None):
+    def claim(
+        self,
+        identity_value,
+        revision,
+        *,
+        manual=False,
+        request=None,
+        authorize=None,
+        before_commit=None,
+    ):
         _off_loop()
         hold = self.path.parent / RESTORE_HOLD
         if hold.exists() or hold.is_symlink():
             raise ScheduleError("schedules_restore_review_required")
 
         def change(value):
+            if "connected" in value and authorize is None:
+                raise ScheduleError("connected_policy_required")
             if request is not None:
                 fingerprint = hashlib.sha256(encode(request).encode()).hexdigest()
                 receipt = next(
@@ -432,6 +474,8 @@ class ScheduleStore:
             )
             if entry is None or entry["revision"] != revision or entry["state"] == "claimed":
                 raise ScheduleError("stale_schedules")
+            if authorize is not None:
+                authorize(value, entry)
             if not manual and entry["state"] != "active":
                 raise ScheduleError("stale_schedules")
             previous_state, previous_reason = entry["state"], entry["reason"]
@@ -443,7 +487,12 @@ class ScheduleStore:
             if request is not None:
                 value["receipts"] = [
                     *value["receipts"],
-                    {"id": request["request_id"], "fingerprint": fingerprint, "outcome": "pending"},
+                    {
+                        "id": request["request_id"],
+                        "fingerprint": fingerprint,
+                        "outcome": "pending",
+                        **({"actor": request["actor"]} if "connected" in value else {}),
+                    },
                 ][-256:]
             value["generation"] += 1
             return {
@@ -452,7 +501,7 @@ class ScheduleStore:
                 "previous_reason": previous_reason,
             }, value["quiet"]
 
-        return self._run(change, write=True)
+        return self._run(change, write=True, before_commit=before_commit)
 
     def finish(self, captured, outcome, now):
         def change(value):

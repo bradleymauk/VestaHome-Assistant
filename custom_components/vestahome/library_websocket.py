@@ -14,6 +14,10 @@ COMMAND = f"{DOMAIN}/library"
 _LEASE = "vestahome_library_request"
 _ERRORS = frozenset(
     {
+        "connected_unauthorized",
+        "connected_policy_changed",
+        "connected_confirmation_required",
+        "unsupported_connected_library",
         "invalid_library_request",
         "invalid_operation",
         "operation_too_large",
@@ -133,11 +137,17 @@ async def websocket_library(hass, connection, msg):
                     "catalog": owner.service.catalog_supported,
                 }
             else:
-                result = {
-                    "payload": await owner.service.async_request(
+                if getattr(owner, "connected_library", None) is not None:
+                    from .connected_library_browser import request as connected_request
+
+                    payload = await connected_request(
+                        hass, connection, owner, msg.get("payload"), lease
+                    )
+                else:
+                    payload = await owner.service.async_request(
                         msg.get("payload"), actor=getattr(user, "id", None)
                     )
-                }
+                result = {"payload": payload}
         except (LibraryError, LibraryStorageError) as error:
             failure = _code(error.code)
         except asyncio.CancelledError:

@@ -1,5 +1,14 @@
 # VestaHome Assistant
 
+Reviewed uncommitted WPF text can be pinned in contracts.lock.json through
+textResourceOverrides (AppText sources only, SHA-256 of LF-normalized UTF-8).
+The original revision/files baseline remains unchanged. The existing explicit
+tools/import_contracts.py --source command reads only these reviewed text paths
+from the source checkout and verifies every hash before writing snapshots or
+generated labels. --check verifies the resulting checked-in evidence offline.
+Overrides must be retired into a future reviewed commit pin; importing never
+updates hashes automatically and this does not permit a protocol baseline refresh.
+
 Independent Python/Home Assistant implementation for Vestaboard Flagship,
 governed by VestaHome's shared logical contracts. It does not load .NET code.
 
@@ -11,11 +20,33 @@ editors and AI remain deferred; no live installation or full desktop parity is i
 
 This is a development foundation, **not a HACS release or ready for live use**.
 
-Portable shared preferences have an opt-in host-only backend with complete
-revision-checked snapshots, retained original outcomes and standalone backup/restore.
-It does not change local settings, register a WebSocket endpoint or transfer schedule
-ownership. Content-only bundles refuse a present shared-settings participant until
-combined backup/activation is supported. See the shared-settings boundary in
+The fresh role-bound Library backend uses schema seven with atomic ownership,
+privacy and archive lineage; group-scoped names; and guarded v2 browser/client
+operations on the normal retained worker. Core and Python share strict ownership
+metadata vectors. Read-only clients may receive private data, while server writes
+enforce current role and ownership. Everyone can view Quiet Hours; only Admin or
+the HA controller can edit them. Explicit composition never upgrades/resets an
+existing store. Fresh setup exclusively creates schema-seven content and empty
+role authority in a new directory; existing connected stores always require their
+canonical policy. Reviewed enrollment creates a User group and reconnect preserves
+its role. The HA
+Computers screen supports reviewed role/link/replacement/approval and restore
+review with original-outcome lookup. Private Library views and
+schedule activation remain in the owning TODO.md. See the parent's
+spec/connected-library-v2.md and spec/connected-identity-integration-v2.md.
+
+Portable shared preferences have an explicitly composed backend with complete
+versioned profiles, revision-checked updates and retained original outcomes.
+The approved client carrier binds settings to the exact resumed principal and
+per-board profile permissions. Combined content bundle four preserves settings
+and originals through explicit restore/activation. An explicitly composed private
+participant now persists native bindings, receives credentials/removals and returns
+metadata-only original receipts on the exact approved carrier. It is not encrypted
+at rest; ordinary HA backups may contain board credentials. Content bundles exclude
+this facility. Explicit native application now reuses the board metadata journal
+and config-entry owner with restart holds and retained drain. Activation UX,
+automatic global preference application and schedule handoff remain separate.
+See the shared-settings boundary in
 [the architecture](docs/ARCHITECTURE.md).
 
 The existing candidate client carrier can route typed saved-board mutations only

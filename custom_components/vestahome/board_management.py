@@ -99,6 +99,25 @@ class BoardManagement:
             return await self._dispatch(action, request, admission)
 
     async def _dispatch(self, action, request, admission):
+        if action == "check_address":
+            from .provisioning import async_check_origin
+
+            if type(request) is not dict or set(request) != {"entry_id", "origin"}:
+                raise BoardSettingsError("invalid_board_settings")
+            entry = next(
+                (
+                    row
+                    for row in self.native.capture()
+                    if row.entry_id == request["entry_id"] and not row.virtual
+                ),
+                None,
+            )
+            if entry is None:
+                raise BoardSettingsError("board_settings_changed")
+            await async_check_origin(request["origin"])
+            admission()
+            self.native.check_fence()
+            return await self.snapshot(admission)
         if action == "save":
             if type(request) is not dict or set(request) != {
                 "revision",

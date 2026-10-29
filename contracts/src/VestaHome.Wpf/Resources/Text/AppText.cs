@@ -13,7 +13,6 @@ public static partial class AppText
     public const string DeleteTitleCase = "delete";
     public const string Color = "Color";
     public const string Location = "Location";
-    public const string BoardType = "Board type";
     public const string CategoryName = "Category name";
     public const string Delete = DeleteTitleCase;
     public const string Clear = "clear";
@@ -40,17 +39,12 @@ public static partial class AppText
     public const string Close = "Close";
     public const string ProductVestaboard = "Vestaboard";
     public const string ProductFlagship = "Flagship";
-    public const string WorkspaceColorLabel = "Board color";
     public const string WorkspaceBoardLabel = "Board";
-    public const string ShowCurrentBoardLabel = "Current board (read-only)";
     public const string CurrentBoardNotLoaded = "Current board has not been refreshed yet.";
     public const string ProductNote = "Note";
     public const string ProductNoteArray = "Note Array";
     public const string ProductUnavailable = "Setup is not available yet.";
     public const string UsePlayground = "use playground";
-    public const string TemplateDataLabel = "Template data (JSON object)";
-    public const string HorizontalAlignmentLabel = "Horizontal alignment";
-    public const string VerticalAlignmentLabel = "Vertical alignment";
     public const string AlignmentLabel = "Alignment";
     public const string AlignLeft = "Align left";
     public const string AlignCenter = "Align center";
@@ -58,22 +52,11 @@ public static partial class AppText
     public const string AlignTop = "Align top";
     public const string AlignMiddle = "Align middle";
     public const string AlignBottom = "Align bottom";
-    public const string UnsupportedCharactersLabel = "Unsupported characters";
-    public const string PortableJsonLabel = "Portable logical message JSON";
-    public const string ApplyPreview = "Apply preview";
     public const string ClearPlayground = "Clear";
-    public const string VisualEditorHeading = "Visual bit editor";
-    public const string SelectedBitValueLabel = "Selected bit value";
-    public const string ApplyBitValue = "Apply bit value";
-    public const string CopyBitValue = "Copy bit";
-    public const string PasteBitValue = "Paste bit";
     public const string ClipboardUnavailable = "The Windows clipboard is currently unavailable.";
     public const string InvalidClipboardBitValue = "The clipboard does not contain a recognized logical bit value.";
-    public const string PortableJsonHeading = "Portable logical JSON";
     public const string PopOutVisualization = "Pop out visualization";
     public const string VisualizationAlwaysOnTop = "Always on top";
-    public const string VisualizationWindowTitle = ApplicationName + " visualization";
-    public const string VisualizationSourceTooltip = "The source currently driving this visualization.";
 
     public static string FormatBitCopied(string value) => $"Copied {value} from the selected bit.";
 
@@ -91,11 +74,8 @@ public static partial class AppText
         $"Preview updated with {count} unsupported character replacement{(count == 1 ? string.Empty : "s")}.";
 
     public static string FormatSelectedBitPosition(int row, int column) => $"Selected: row {row}, column {column}";
-    public const string SetUpBoard = "Set up a board";
     public const string BoardAppearanceLabel = "Board appearance";
-    public const string BoardAppearanceHelp = "Choose the physical Black or White Vestaboard finish used by the Playground preview.";
     public const string Ready = "Ready";
-    public const string ReadyTooltip = "The application shell is running.";
     public const string Offline = "Offline";
     public const string Connected = "Connected";
     public const string ConnectivityCurrentTooltip = "Connected";
@@ -126,28 +106,19 @@ public static partial class AppText
     public const string BoardSetupHeading = "Set up your Vestaboard";
     public const string BoardSetupDescription =
         "Name your board, choose its appearance, and enable the Local API with your emailed token. You can also save an existing API key.";
-    public const string LocalApiAddressLabel = "Vestaboard Local API address";
-    public const string LocalApiAddressHelp =
-        "The default is http://vestaboard.local:7000. A board IP address or numbered mDNS name can also be used.";
-    public const string BoardSelectorLabel = "Configured board";
+    public const string LocalApiAddressLabel = "Local API address";
     public const string AddBoard = "add board";
     public const string DefaultBoardName = "My Vestaboard";
-    public const string BoardNameLabel = "Board name";
-    public const string ProviderKindLabel = "API type";
-    public const string SyncGroupLabel = "Synchronization group (optional)";
-    public const string SyncGroupHelp = "Boards with the same group can be targeted together when synchronized sending is implemented.";
+    public const string BoardNameLabel = "Name";
     public const string NewBoardReady = "Enter the new board details, then authenticate or save an existing key.";
     public const string BoardProviderNotAvailable = "That board and API combination is planned but is not implemented yet.";
     public const string TestConnection = "test connection";
-    public const string CurrentBoardLabel = "Current board state";
-    public const string TransitionEnabledLabel = "Use transition";
     public const string TransitionStrategyLabel = "Transition";
     public const string TransitionTypeLabel = "Type";
     public const string TransitionsHeading = "Transitions";
     public const string PreviewTransition = "Preview transition";
     public const string PreviewTransitionTooltip = "Preview transition in the playground";
     public const string StopTransitionPreview = "Stop / reset";
-    public const string TransitionTimingHeading = "Optional timing";
     public const string TransitionIntervalLabel = "Step delay (ms)";
     public const string TransitionIntervalTooltip =
         "Time the physical board waits between transition steps. Use Device default to let the board choose the timing; a larger value makes the transition slower.";
@@ -168,19 +139,15 @@ public static partial class AppText
     public const string TransitionDiagonal = "Diagonal";
     public const string TransitionDiagonalDescription = "Reveal the message diagonally.";
     public const string TransitionRandomDescription = "Reveal bits in a randomized order.";
-    public const string InitialSetupRequired = "Set up your first board to continue.";
 
     public static string FormatBoardMessage(string boardName, object deviceType, object providerKind, string message) =>
         $"{boardName} ({deviceType} / {providerKind}): {message}";
     public const string ApiKeyLabel = "Local API key";
-    public const string ApiKeyHelp =
-        "Stored encrypted for your Windows account inside the application settings file. You may also enter an existing key manually.";
     public const string ToastNotificationsLabel = "Enable toast notifications";
     public const string RunAtStartupLabel = "Start " + ApplicationName + " with Windows";
     public const string ToastDurationLabel = "Toast duration (1–30s)";
     public const string UseFlapAnimationLabel = "Use physical flap animation for previews";
     public const string FlapAnimationSpeedLabel = "Flap animation speed (1–5)";
-    public const string SaveSettings = "save settings";
     public const string TestToast = "test toast";
     public const string TestToastTitle = ApplicationName + " notification";
     public const string TestToastMessage = "Toast notifications are configured and working.";

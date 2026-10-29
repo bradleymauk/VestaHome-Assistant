@@ -1,3 +1,4 @@
+import {SETTINGS_TEXT as S} from './settings-text.js';
 // Local presentation preferences only. HA owns board connections and credentials.
 import {UI_LABELS} from './board-labels.js';
 import {ProfilePanel} from './profile-panel.js';
@@ -9,8 +10,8 @@ import {GatewayManagementPanel} from './gateway-management-panel.js';
 import {presentationSettings,presentationPreference,PREFERENCE_ERROR} from './presentation-settings.js';
 export {DEFAULT_PRESENTATION,presentationSettings,presentationPreference} from './presentation-settings.js';
 
-const APPLY_ERROR='Settings could not be applied. Reopen Settings and try again.';
-const VESTAHOME_NAME='VestaHome';
+const APPLY_ERROR=S.settingsCouldNotBeAppliedReopenSettings;
+const VESTAHOME_NAME=S.vestahome;
 
 // Keep page identity outside the independently scrolling content, retaining the
 // actual controls and their listeners rather than reconstructing page markup.
@@ -53,7 +54,7 @@ export class SettingsPanel {
       <div class="settings-layout"><nav role="tablist" aria-label="Settings pages" aria-orientation="vertical">
         <button role="tab" id="settings-tab-boards" data-page="boards" aria-controls="settings-boards">${UI_LABELS.SettingsVestaboards}</button>
         <button role="tab" id="settings-tab-categories" data-page="categories" aria-controls="settings-categories">${UI_LABELS.LibraryCategoriesHeading}</button>
-        <button role="tab" id="settings-tab-scheduling" data-page="scheduling" aria-controls="settings-scheduling">Scheduling</button>
+        <button role="tab" id="settings-tab-scheduling" data-page="scheduling" aria-controls="settings-scheduling">${S.scheduling}</button>
         <button role="tab" id="settings-tab-general" data-page="general" aria-controls="settings-general">${UI_LABELS.SettingsApplication}</button>
         <button role="tab" id="settings-tab-diagnostics" data-page="diagnostics" aria-controls="settings-diagnostics">${UI_LABELS.Diagnostics}</button>
         <hr class="settings-navigation-divider" role="presentation">
@@ -67,23 +68,23 @@ export class SettingsPanel {
             <span class="integer-stepper settings-speed"><input id="settings-animation-speed" data-speed type="number" inputmode="numeric" min="1" max="5" step="1" required aria-describedby="settings-animation-help">
               <span class="integer-stepper-buttons"><button type="button" data-speed-step="1" aria-label="Increase ${UI_LABELS.FlapAnimationSpeedLabel}">▲</button><button type="button" data-speed-step="-1" aria-label="Decrease ${UI_LABELS.FlapAnimationSpeedLabel}">▼</button></span>
             </span>
-            <p id="settings-animation-help" class="settings-accessible-help">1 is slowest; 5 is fastest. Turning flap animation off keeps transition preview available without cycling through intermediate tiles. Automatic Live board animations respect reduced-motion preferences. Explicit Preview remains available. Board appearance belongs to each board, not Application settings.</p></div>
+            <p id="settings-animation-help" class="settings-accessible-help">${S.help1IsSlowest5IsFastestTurning}</p></div>
             <p data-error class="error" role="alert"></p><footer><button type="button" data-cancel>${UI_LABELS.Cancel}</button><button data-save class="primary" type="submit">${UI_LABELS.Save}</button></footer>
           </form>
         </section>
         <section id="settings-categories" role="tabpanel" aria-labelledby="settings-tab-categories" hidden><div class="settings-section-heading"><h3>${UI_LABELS.LibraryCategoriesHeading}</h3><div data-category-toolbar></div></div><div data-category-settings></div></section>
         <section id="settings-diagnostics" role="tabpanel" aria-labelledby="settings-tab-diagnostics" hidden><div class="settings-section-heading"><h3>${UI_LABELS.DiagnosticsHeading}</h3></div>
-          <div class="settings-diagnostics-content"><p class="settings-subtitle">Read-only status from this frontend session and the HA-owned Library. No messages, drafts, board names, addresses, keys, raw errors or log files are displayed or exported. Refresh does not read or publish to a physical board.</p>
+          <div class="settings-diagnostics-content"><p class="settings-subtitle">${S.readOnlyStatusFromThisFrontendSession}</p>
           <dl data-diagnostics-rows class="settings-details"></dl><button data-diagnostics-refresh>${UI_LABELS.DiagnosticsRefresh}</button><p data-diagnostics-status role="status"></p>
-          <a href="/config/integrations/integration/vestahome">Manage integration in Home Assistant</a></div>
+          <a href="/config/integrations/integration/vestahome">${S.manageIntegrationInHomeAssistant}</a></div>
         </section>
-        <section id="settings-about" role="tabpanel" aria-labelledby="settings-tab-about" hidden><div class="settings-about-content"><div class="settings-about-header"><div class="board settings-about-board" data-about-board role="img" aria-label="ABOUT"></div><p>Compose and preview Vestaboard messages in Home Assistant.</p></div><hr class="settings-about-divider">
+        <section id="settings-about" role="tabpanel" aria-labelledby="settings-tab-about" hidden><div class="settings-about-content"><div class="settings-about-header"><div class="board settings-about-board" data-about-board role="img" aria-label="ABOUT"></div><p>${S.composeAndPreviewVestaboardMessagesInHome}</p></div><hr class="settings-about-divider">
           <dl data-about-info class="settings-details"></dl><div data-about-links class="settings-links"></div><p data-about-disclaimer></p></div>
         </section>
-        <section id="settings-boards" role="tabpanel" aria-labelledby="settings-tab-boards" hidden><div class="settings-section-heading"><h3>${UI_LABELS.SettingsVestaboards}</h3><button type="button" data-board-add>add board</button></div><div data-board-settings></div>
-          <p class="settings-accessible-help">Automatic reads use Home Assistant listeners with a 30-minute interval. Enable or disable them in the board editor. Manual refresh and post-publish verification remain available. Playground has no polling. Dashboard cards update silently; no HA notifications are sent.</p>
+        <section id="settings-boards" role="tabpanel" aria-labelledby="settings-tab-boards" hidden><div class="settings-section-heading"><h3>${UI_LABELS.SettingsVestaboards}</h3><button type="button" data-board-add>${S.addBoard}</button></div><div data-board-settings></div>
+          <p class="settings-accessible-help">${S.automaticReadsUseHomeAssistantListenersWith}</p>
         </section>
-        <section id="settings-scheduling" role="tabpanel" aria-labelledby="settings-tab-scheduling" hidden><div class="settings-section-heading"><h3>Scheduling</h3></div><p>Scheduling and quiet-hours settings will be revisited. Existing schedules are unchanged. Review them in Schedule / History; opening Settings does not publish or schedule anything.</p></section>
+        <section id="settings-scheduling" role="tabpanel" aria-labelledby="settings-tab-scheduling" hidden><div class="settings-section-heading"><h3>${S.scheduling}</h3></div><p>${S.schedulingAndQuietHoursSettingsWillBe}</p></section>
         <section id="settings-vestahome" role="tabpanel" aria-labelledby="settings-tab-vestahome" hidden><div class="settings-section-heading"><h3>${VESTAHOME_NAME}</h3></div><div data-gateway-management></div></section>
       </div></div><p data-status role="status"></p><button data-close hidden>${UI_LABELS.Close}</button>`;
     workspace.shadowRoot.append(this.dialog);this.boards=new BoardSettingsPanel(this);this.categories=new CategorySettingsPanel(this);this.information=new SettingsInformation(this);this.gateway=new GatewayManagementPanel(this);this.button.onclick=()=>this.open();
@@ -120,7 +121,7 @@ export class SettingsPanel {
     this.clearFeedback();let value;
     try{value=presentationSettings({...this.current,animationEnabled:this.q('[data-enabled]').checked,animationSpeed:Number(this.q('[data-speed]').value)});}
     catch{this.q('[data-error]').textContent=PREFERENCE_ERROR;return;}
-    try{this.apply(value);const stored=this.preference.write(value);this.q('[data-status]').textContent=stored?'':'Applied for this session only. Browser storage is unavailable; these preferences will not survive reload.';if(stored)savedFeedback(this.q('[data-save]'));}
+    try{this.apply(value);const stored=this.preference.write(value);this.q('[data-status]').textContent=stored?'':S.appliedForThisSessionOnlyBrowserStorage;if(stored)savedFeedback(this.q('[data-save]'));}
     catch{this.q('[data-error]').textContent=APPLY_ERROR;}
   }
   close(){this.dialog.close();}

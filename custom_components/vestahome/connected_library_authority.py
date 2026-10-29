@@ -1,0 +1,99 @@
+"""Worker-side role capture bound to a server-established session, never JSON."""
+
+import hashlib
+import json
+from dataclasses import dataclass
+
+from .connected_role_store import ConnectedRoleStore, canonical
+from .domain.connected_access import Principal
+from .domain.library import LibraryError
+from .gateway_authorization import _identity
+from .library_database import _off_loop
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ServerActor:
+    """Only a trusted HA adapter supplies these authenticated security identities."""
+
+    client: str | None
+    user: str
+    token: str
+    controller: bool = False
+
+    def __post_init__(self):
+        if type(self.controller) is not bool or (self.client is None) != self.controller:
+            raise LibraryError("connected_unauthorized")
+        for value in (self.user, self.token, *(() if self.controller else (self.client,))):
+            _identity(value)
+
+    @property
+    def digest(self):
+        return hashlib.sha256(
+            json.dumps(
+                [self.client, self.user, self.token, self.controller], separators=(",", ":")
+            ).encode()
+        ).digest()
+
+
+class ConnectedAuthority:
+    """The existing Library worker serializes this store with content operations."""
+
+    def __init__(self, store):
+        if type(store) is not ConnectedRoleStore:
+            raise LibraryError("connected_unauthorized")
+        self.store = store
+
+    def capture(self, actor, *, restore_review=False):
+        _off_loop()
+        if type(actor) is not ServerActor:
+            raise LibraryError("connected_unauthorized")
+        actor.__post_init__()
+        try:
+            if not self.store.path.is_file():
+                raise ValueError()
+            value = self.store.read()
+            if value["restore_pending"] and not (restore_review and actor.controller):
+                raise ValueError()
+            if actor.controller:
+                principal = Principal(None, controller=True)
+            else:
+                row = value["computers"].get(actor.client)
+                if (
+                    row is None
+                    or not row["approved"]
+                    or (row["user"], row["token"]) != (actor.user, actor.token)
+                ):
+                    raise ValueError()
+                group = canonical(value, row["group"])
+                principal = Principal(group, value["groups"][group])
+            return AccessContext(
+                self,
+                actor,
+                value["revision"],
+                principal,
+                tuple(sorted(value["aliases"].items())),
+                restore_review,
+            )
+        except Exception:
+            raise LibraryError("connected_unauthorized") from None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class AccessContext:
+    authority: ConnectedAuthority
+    actor: ServerActor
+    revision: int
+    principal: Principal
+    aliases: tuple = ()
+    restore_review: bool = False
+
+    def owner(self, group):
+        return dict(self.aliases).get(group, group)
+
+    def owners(self, group):
+        return (group, *(old for old, target in self.aliases if target == group))
+
+    def check(self):
+        fresh = self.authority.capture(self.actor, restore_review=self.restore_review)
+        if fresh.revision != self.revision or fresh.principal != self.principal:
+            raise LibraryError("connected_policy_changed")

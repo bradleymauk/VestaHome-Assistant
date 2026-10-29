@@ -7,7 +7,7 @@ export const SHARED_LINKS = Object.freeze({
   "SupportEmail": "brad.mauk@outlook.com"
 });
 export const PACKAGE_INFO = Object.freeze({
-  "version": "0.0.1",
+  "version": "1.0.0",
   "documentation": "https://github.com/bradleymauk/VestaHome-Assistant",
   "issue_tracker": "https://github.com/bradleymauk/VestaHome-Assistant/issues"
 });

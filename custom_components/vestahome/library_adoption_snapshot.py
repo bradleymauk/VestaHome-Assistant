@@ -106,10 +106,14 @@ def snapshot(repository, store, *, check=None):
     _off_loop()
     if type(repository) is InstallationRepository:
         repository = repository.repository
-    if type(repository) is not CatalogRepository:
+    from .connected_library_repository import ConnectedLibraryRepository
+
+    if type(repository) not in {CatalogRepository, ConnectedLibraryRepository}:
         _fail()
     try:
         with store.participating():
-            return repository._transaction(lambda catalog: _read(catalog, check))
+            # Offline coherent read admission only; this never executes a mutation
+            # or grants an actor access through the connected command boundary.
+            return CatalogRepository._transaction(repository, lambda catalog: _read(catalog, check))
     except ValueError, TypeError, KeyError, UnicodeError, RecursionError:
         _fail()

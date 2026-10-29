@@ -16,7 +16,9 @@ from itertools import islice
 from pathlib import Path
 from uuid import UUID, uuid4
 
+from . import connected_role_backup, shared_settings_backup
 from .attribution_store import AttributionStore
+from .board_settings_store import _plain
 from .domain.library import LibraryError
 from .domain.scheduling import ScheduleError
 from .history_installation import HistoryInstallation
@@ -40,13 +42,14 @@ DATABASES = (
 )
 ATTRIBUTION_DATABASE = "action-attribution.sqlite3"
 ATTRIBUTED_DATABASES = (*DATABASES, ATTRIBUTION_DATABASE)
-ALL_DATABASES = (*ATTRIBUTED_DATABASES, ADOPTION_DATABASE)
+ALL_DATABASES = (*ATTRIBUTED_DATABASES, ADOPTION_DATABASE, shared_settings_backup.DATABASE)
 PROFILES = "user-profiles.json"
 MARKERS = {
     "history.sqlite3": "history.sqlite3.registered",
     "schedules.sqlite3": "schedules.registered",
     "action-attribution.sqlite3": "action-attribution.registered",
     ADOPTION_DATABASE: "adoption-receipts.registered",
+    shared_settings_backup.DATABASE: shared_settings_backup.REGISTRATION,
 }
 COMPLETE = "content-backup.json"
 PENDING = ".content-restore-pending"
@@ -70,6 +73,8 @@ class ContentSnapshot:
     profiles: str | None = None
     removals: str | None = None
     adoption: object = None
+    settings: object = None
+    roles: str | None = None
 
 
 def _encode(value):
@@ -140,13 +145,7 @@ def _small(path, limit):
 
 
 def _presence(directory):
-    # Shared preferences have an independent participant/backup contract. Until
-    # combined activation is implemented, a content-only bundle must not omit it.
-    if any(
-        (directory / name).exists() or (directory / name).is_symlink()
-        for name in ("shared-settings", "shared-settings.sqlite3", "shared-settings.registered")
-    ):
-        raise BackupError("shared_settings_separate_backup_required")
+    shared_settings_backup.presence(directory, _plain, _regular)
     # The earlier private candidate accepted this fixture name; never omit an
     # unreviewed participant or silently rename it into the canonical bundle.
     if any(
@@ -155,6 +154,7 @@ def _presence(directory):
     ):
         raise BackupError("content_store_missing")
     files = []
+    files.extend(connected_role_backup.presence(directory, _regular))
     for name in ALL_DATABASES:
         path = directory / name
         exists = path.exists() or path.is_symlink()
@@ -195,15 +195,36 @@ def _admit(directory, files, check=None):
         raise BackupError("content_store_changed")
     library = InstallationRepository(directory / DATABASES[0])
     metadata = library.validate_startup()
+    connected = getattr(library.repository, "schema_version", None) == 7
+    roles = connected_role_backup.FILENAME in files
+    if connected != roles:
+        raise BackupError("connected_policy_backup_required")
+    if connected:
+        from .library_catalog_repository import CatalogRepository
+        from .library_playground import read
+
+        current = CatalogRepository._transaction(library.repository, read, startup=True)
+    else:
+        current = library.get_playground()
     history = None
     if DATABASES[1] in files:
         owner = HistoryInstallation(directory / DATABASES[1])
         history = owner.validate_startup()
     templates = TemplateStore(directory / DATABASES[2]).snapshot()
     schedules = ScheduleStore(directory / DATABASES[3]).snapshot()
+    settings = (
+        shared_settings_backup.snapshot(directory, metadata.collection_id)
+        if shared_settings_backup.DATABASE in files
+        else None
+    )
+    authority = connected_role_backup.snapshot(directory) if connected else None
+    if "connected" in schedules:
+        from .domain.connected_scheduling import validate_participants
+
+        validate_participants(schedules, metadata.collection_id, settings, authority)
     return ContentSnapshot(
         metadata,
-        library.get_playground(),
+        current,
         history,
         _encode(templates).decode(),
         _encode(schedules).decode(),
@@ -215,6 +236,8 @@ def _admit(directory, files, check=None):
         adoption_snapshot(library, AdoptionReceiptStore(directory / ADOPTION_DATABASE), check=check)
         if ADOPTION_DATABASE in files
         else None,
+        settings,
+        authority,
     )
 
 
@@ -237,14 +260,22 @@ def _stamp(path):
 def _seal(directory, files, identity, check):
     attributed = ATTRIBUTION_DATABASE in files or PROFILES in files or REMOVALS in files
     adopted = ADOPTION_DATABASE in files
+    settings = shared_settings_backup.DATABASE in files
+    roles = connected_role_backup.FILENAME in files
     return _encode(
         {
-            "version": 3 if adopted else 2 if attributed else 1,
+            "version": 5 if roles else 4 if settings else 3 if adopted else 2 if attributed else 1,
             "id": identity,
             "stores": {
                 name: "ready" if name in files else "uninitialized"
                 for name in (
-                    ALL_DATABASES if adopted else ATTRIBUTED_DATABASES if attributed else DATABASES
+                    ALL_DATABASES
+                    if settings or roles
+                    else (*ATTRIBUTED_DATABASES, ADOPTION_DATABASE)
+                    if adopted
+                    else ATTRIBUTED_DATABASES
+                    if attributed
+                    else DATABASES
                 )
             },
             "files": {name: _digest(directory / name, check) for name in files},
@@ -270,7 +301,8 @@ def _validate(directory, check, *, restored=False):
     content, identity = _completion(directory)
     files = _presence(directory)
     extra = {PENDING if (directory / PENDING).exists() else ACTIVATED} if restored else set()
-    if {p.name for p in islice(directory.iterdir(), 20)} != {*files, COMPLETE, *extra}:
+    roots = {name.split("/", 1)[0] for name in files}
+    if {p.name for p in islice(directory.iterdir(), 20)} != {*roots, COMPLETE, *extra}:
         raise BackupError("content_backup_incomplete")
     if content != _seal(directory, files, identity, check):
         raise BackupError("content_backup_incomplete")
@@ -350,7 +382,10 @@ def _backup(directory, destination, check, require_adoption=False):
             check()
         expected = _admit(directory, files, check)
         markers = {
-            name: _small(directory / name, 2_000_000 if name in (PROFILES, REMOVALS) else 128)
+            name: _small(
+                directory / name,
+                2_000_000 if name in (PROFILES, REMOVALS, connected_role_backup.FILENAME) else 128,
+            )
             for name in files
             if name not in ALL_DATABASES
         }
@@ -360,6 +395,8 @@ def _backup(directory, destination, check, require_adoption=False):
         except FileExistsError:
             raise BackupError("content_backup_exists") from None
         _sync(destination.parent)
+        if shared_settings_backup.DATABASE in files:
+            (destination / shared_settings_backup.DIRECTORY).mkdir(mode=0o700)
         for name, source in sources.items():
             target = destination / name
             _write(target, b"")
@@ -375,8 +412,14 @@ def _backup(directory, destination, check, require_adoption=False):
             check()
         for name, value in markers.items():
             _write(destination / name, value)
+        if shared_settings_backup.DATABASE in files:
+            _sync(destination / shared_settings_backup.DIRECTORY)
         if _presence(directory) != files or any(
-            _small(directory / name, 2_000_000 if name in (PROFILES, REMOVALS) else 128) != value
+            _small(
+                directory / name,
+                2_000_000 if name in (PROFILES, REMOVALS, connected_role_backup.FILENAME) else 128,
+            )
+            != value
             for name, value in markers.items()
         ):
             raise BackupError("content_store_changed")
@@ -413,6 +456,8 @@ def _restore(source, destination, check):
     _write(destination / PENDING, (identity + "\n").encode())
     _sync(destination)
     _sync(destination.parent)
+    if shared_settings_backup.DATABASE in files:
+        (destination / shared_settings_backup.DIRECTORY).mkdir(mode=0o700)
     for name in files:
         descriptor = os.open(destination / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(descriptor, "wb") as output, (source / name).open("rb") as original:
@@ -422,6 +467,8 @@ def _restore(source, destination, check):
             output.flush()
             os.fsync(output.fileno())
         _phase(destination, name)
+    if shared_settings_backup.DATABASE in files:
+        _sync(destination / shared_settings_backup.DIRECTORY)
     # Verify against the ORIGINAL seal before adding any restore-specific policy.
     if (
         seal != _seal(destination, files, identity, check)
@@ -433,6 +480,8 @@ def _restore(source, destination, check):
     if DATABASES[3] in files and RESTORE_HOLD not in files:
         _write(destination / RESTORE_HOLD, b"Review restored schedules before resuming.\n")
         files = tuple(sorted((*files, RESTORE_HOLD)))
+    if connected_role_backup.FILENAME in files:
+        connected_role_backup.hold_restored(destination)
     _write(destination / COMPLETE, _seal(destination, files, identity, check))
     _sync(destination)
     _phase(destination, "complete")

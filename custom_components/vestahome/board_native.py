@@ -1,10 +1,11 @@
-"""HA native metadata authority; no credential, discovery or publish path."""
+"""HA native board settings and authenticated verification of changed addresses."""
 
 from contextlib import contextmanager
 
 from .const import CONF_PLAYGROUND, DOMAIN
 from .domain.board_save import NativeBoardSettings, native_boards
 from .domain.board_settings import MAX_BOARDS, BoardSettingsError, identity
+from .domain.hardware_identity import identity_key
 
 
 def setup_appearance(entry):
@@ -119,6 +120,9 @@ class NativeBoards:
                     device.area_id if device else None,
                     not entry.pref_disable_polling,
                     getattr(entry, "options", {}).get("special_bit", "Heart"),
+                    entry.data.get("board_id", ""),
+                    entry.data.get("origin", ""),
+                    getattr(entry, "options", {}).get("subscribe_to_updates", True),
                 ).document()
             )
         return native_boards(rows)
@@ -149,6 +153,16 @@ class NativeBoards:
     def validate(self, rows):
         proposed = {row.entry_id: row for row in self.capture()}
         proposed.update({row.entry_id: row for row in rows})
+        physical = [row for row in proposed.values() if not row.virtual]
+        names = [row.name.strip().casefold() for row in physical]
+        board_ids = [identity_key(row.board_id) for row in physical if row.board_id]
+        origins = [row.origin for row in physical if row.origin]
+        if (
+            len(set(names)) != len(names)
+            or len(set(board_ids)) != len(board_ids)
+            or len(set(origins)) != len(origins)
+        ):
+            raise BoardSettingsError("invalid_board_settings")
         if any(
             not row.virtual and row.name.strip().casefold() == "playground"
             for row in proposed.values()
@@ -171,14 +185,28 @@ class NativeBoards:
             current.name != new.name
             or current.polling != new.polling
             or current.special_bit != new.special_bit
+            or current.origin != new.origin
+            or current.subscribe_to_updates != new.subscribe_to_updates
         ):
             self.hass.config_entries.async_update_entry(
                 entry,
                 title=new.name,
                 pref_disable_polling=not new.polling,
                 **(
-                    {"options": {**getattr(entry, "options", {}), "special_bit": new.special_bit}}
+                    {"data": {**entry.data, "origin": new.origin}}
+                    if current.origin != new.origin
+                    else {}
+                ),
+                **(
+                    {
+                        "options": {
+                            **getattr(entry, "options", {}),
+                            "special_bit": new.special_bit,
+                            "subscribe_to_updates": new.subscribe_to_updates,
+                        }
+                    }
                     if current.special_bit != new.special_bit
+                    or current.subscribe_to_updates != new.subscribe_to_updates
                     else {}
                 ),
             )
@@ -191,6 +219,27 @@ class NativeBoards:
             raise BoardSettingsError("board_settings_changed")
         if current.area_id != new.area_id:
             self.devices.async_update_device(new.device_id, area_id=new.area_id)
+
+    async def verify_changes(self, before, after, admission):
+        for old, new in zip(before, after, strict=True):
+            if old.origin == new.origin:
+                continue
+            from .connection import async_verify_connection
+            from .domain.configuration import ConnectionDraft
+            from .provisioning import async_check_origin
+
+            self.check_fence()
+            entry = self.hass.config_entries.async_get_entry(new.entry_id)
+            image = dict(entry.data)
+            await async_check_origin(new.origin)
+            await async_verify_connection(self.hass, ConnectionDraft(new.origin, image["api_key"]))
+            admission()
+            self.check_fence()
+            if (
+                self.hass.config_entries.async_get_entry(new.entry_id) is not entry
+                or entry.data != image
+            ):
+                raise BoardSettingsError("board_settings_changed")
 
     async def reload(self, entry_id):
         self.check_fence()

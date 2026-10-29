@@ -286,12 +286,22 @@ def generated_ui_labels(contents):
 
 def load_lock():
     lock = json.loads((ROOT / "contracts.lock.json").read_text(encoding="utf-8"))
+    overrides = lock.get("textResourceOverrides", {})
     if (
         lock["schemaVersion"] != 1
         or lock["repository"] != SOURCE
         or not re.fullmatch(r"[a-f0-9]{40}", lock["revision"])
         or set(lock["files"]) != PATHS
         or any(not re.fullmatch(r"[a-f0-9]{64}", value) for value in lock["files"].values())
+        or not isinstance(overrides, dict)
+        or any(
+            path not in PATHS
+            or not path.startswith("src/VestaHome.Wpf/Resources/Text/AppText")
+            or not path.endswith(".cs")
+            or not isinstance(digest, str)
+            or not re.fullmatch(r"[a-f0-9]{64}", digest)
+            for path, digest in overrides.items()
+        )
     ):
         raise ValueError("Invalid contract lock.")
     return lock
@@ -300,8 +310,9 @@ def load_lock():
 def authenticate(contents, lock):
     if set(contents) != PATHS:
         raise ValueError("Incomplete contract baseline.")
+    expected = lock["files"] | lock.get("textResourceOverrides", {})
     for path, data in contents.items():
-        if hashlib.sha256(data).hexdigest() != lock["files"][path]:
+        if hashlib.sha256(data).hexdigest() != expected[path]:
             raise ValueError("Contract hash mismatch; baseline is not updated automatically.")
 
 
@@ -333,6 +344,16 @@ def import_or_check(source=None):
     for path in sorted(PATHS):
         if source is None:
             data = (ROOT / "contracts" / path).read_bytes()
+        elif path in lock.get("textResourceOverrides", {}):
+            # Reviewed uncommitted text is pinned by hash, independently of the
+            # unchanged Git baseline. Never accept an automatic source refresh.
+            candidate = (source / path).resolve()
+            if not candidate.is_relative_to(source.resolve()):
+                raise ValueError("Text resource source escaped the checkout.")
+            try:
+                data = candidate.read_bytes().replace(b"\r\n", b"\n")
+            except OSError:
+                raise ValueError("Reviewed text resource is unavailable.") from None
         else:
             result = subprocess.run(
                 ["git", "-C", str(source), "show", lock["revision"] + ":" + path],

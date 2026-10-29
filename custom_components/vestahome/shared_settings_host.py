@@ -12,6 +12,8 @@ class SharedSettingsHost:
     def __init__(self, store, execute):
         self.store, self.execute = store, execute
         self.closed = False
+        self.execution_epoch = 0
+        self.paused = False
         self._pending = None
         self._fence = None
         self._loop = None
@@ -25,7 +27,7 @@ class SharedSettingsHost:
 
     async def _run(self, call, admission, fence=None):
         self._check_loop()
-        if self.closed or self._pending is not None and not self._pending.done():
+        if self.closed or self.paused or self._pending is not None and not self._pending.done():
             raise SharedSettingsError("shared_settings_busy")
         admission()
         self._fence = fence
@@ -42,7 +44,7 @@ class SharedSettingsHost:
         self._pending = asyncio.create_task(retained(), name="vestahome-shared-settings")
         try:
             result, error = await asyncio.shield(self._pending)
-            if self.closed:
+            if self.closed or self.paused:
                 raise SharedSettingsError("shared_settings_closed")
             admission()
             if error:
@@ -59,6 +61,7 @@ class SharedSettingsHost:
     async def update(
         self, operation, trusted_actor, expected, proposed, available, zones, fence, admission
     ):
+        self.execution_epoch += 1
         # Capture caller-owned sets before the worker; HA APIs never run off-loop.
         return await self._run(
             partial(
@@ -81,10 +84,29 @@ class SharedSettingsHost:
     async def backup(self, destination, admission):
         return await self._run(partial(self.store.backup, destination), admission)
 
-    async def stop(self):
+    async def pause_for_backup(self):
+        """Retire admission and drain the actual worker before HA copies configuration."""
+        self._check_loop()
+        self.paused = True
+        if self._fence is not None:
+            self._fence.retire()
+        if self._pending is not None:
+            await asyncio.shield(self._pending)
+
+    def resume_after_backup(self):
+        self._check_loop()
+        if self.closed:
+            raise SharedSettingsError("shared_settings_closed")
+        self.paused = False
+
+    def begin_close(self):
+        """Retire worker commit admission synchronously before retained drain."""
         self._check_loop()
         self.closed = True
         if self._fence is not None:
             self._fence.retire()
+
+    async def stop(self):
+        self.begin_close()
         if self._pending is not None:
             await asyncio.shield(self._pending)

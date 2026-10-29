@@ -131,6 +131,10 @@ class CombinedBoardSave:
             return state
 
         await check()
+        verify = getattr(self.native, "verify_changes", None)
+        if verify is not None:
+            await verify(intent.native_before, intent.native_after, admission)
+            await check()
         for old, new in zip(intent.native_before, intent.native_after, strict=True):
             await check()
             # The adapter must recheck the same old/new field fence immediately
@@ -140,7 +144,7 @@ class CombinedBoardSave:
         await self.execute(lambda: self.store.save(state, intent.after))
         for old, new in zip(intent.native_before, intent.native_after, strict=True):
             await check()
-            if old.polling != new.polling:
+            if old.polling != new.polling or old.origin != new.origin:
                 await self.native.reload(new.entry_id)
         state = await check()
         if state != intent.after or tuple(self.native.capture()) != intent.native_after:

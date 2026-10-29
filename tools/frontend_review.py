@@ -115,11 +115,12 @@ class ReviewHandler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--physical-board", action="store_true")
     options = parser.parse_args()
     if not 1024 <= options.port <= 65535:
         parser.error("Use a local port between 1024 and 65535.")
     with (
-        ReviewLibrary() as library,
+        ReviewLibrary(physical_board=options.physical_board) as library,
         ThreadingHTTPServer(("127.0.0.1", options.port), ReviewHandler) as server,
     ):
         server.review_library = library

@@ -1,3 +1,4 @@
+import {DIAGNOSTIC_TEXT as D} from './settings-text.js';
 import {UI_LABELS} from './board-labels.js';
 import {SHARED_LINKS,PACKAGE_INFO} from './settings-resources.js';
 
@@ -8,18 +9,18 @@ export function aboutHeaderBits(glyphs){
   for(const [index,letter] of [...'ABOUT'].entries())cells[20+index]=glyphs[letter]||'Blank';
   return cells;
 }
-export function diagnosticRows(workspace,libraryState='Not checked'){
+export function diagnosticRows(workspace,libraryState=D.notChecked){
   const state=workspace.session?.state;
   return [
-    ['Frontend package',PACKAGE_INFO.version],
-    ['HA command connection',workspace.hass?.connection?.connected===false?'Disconnected':workspace.hass?.connection?'Connected':'Unavailable'],
-    ['Current-board subscription',workspace.session?.ready===true?'Ready':'Not ready'],
-    ['Read status',state?.read_success===true?'Last read succeeded':state?.read_success===false?'Last read failed':'Not observed'],
-    ['Observation',state?.stale===true?'Stale':state?.stale===false?'Current':'Not observed'],
-    ...Object.entries(KNOWN).map(([key,values])=>[({publish_status:'Publication',readback_status:'Readback',history_status:'History capture'})[key],values.includes(state?.[key])?state[key]:'Unavailable']),
-    ['Library',libraryState],
-    ['Unresolved Library operation',workspace.libraryPanel?.client.unresolved?'Yes — check the original outcome in Library or Categories':'No'],
-    ['Board settings',workspace.boardSettings?'Read in this session':'Not read in this session'],
+    [D.frontendPackage,PACKAGE_INFO.version],
+    [D.haCommandConnection,workspace.hass?.connection?.connected===false?D.disconnected:workspace.hass?.connection?D.connected:D.unavailable],
+    [D.currentBoardSubscription,workspace.session?.ready===true?D.ready:D.notReady],
+    [D.readStatus,state?.read_success===true?D.lastReadSucceeded:state?.read_success===false?D.lastReadFailed:D.notObserved],
+    [D.observation,state?.stale===true?D.stale:state?.stale===false?D.current:D.notObserved],
+    ...Object.entries(KNOWN).map(([key,values])=>[({publish_status:D.publication,readback_status:D.readback,history_status:D.historyCapture})[key],values.includes(state?.[key])?state[key]:D.unavailable]),
+    [D.library,libraryState],
+    [D.unresolvedLibraryOperation,workspace.libraryPanel?.client.unresolved?D.yesCheckTheOriginalOutcomeInLibrary:D.no],
+    [D.boardSettings,workspace.boardSettings?D.readInThisSession:D.notReadInThisSession],
   ];
 }
 export function detailRows(host,rows){
@@ -32,10 +33,10 @@ export class SettingsInformation {
     this.workspace.libraryPanel.renderer(settings.q('[data-about-board]'),aboutHeaderBits(this.workspace.capabilities.glyphs),this.workspace.capabilities.display);
     settings.q('[data-about-board]').setAttribute('aria-label','ABOUT');
     const about=settings.q('[data-about-info]');
-    detailRows(about,[[UI_LABELS.AboutDistributionLabel,UI_LABELS.AboutDistributionDevelopment],[UI_LABELS.AboutVersionLabel,PACKAGE_INFO.version+' (frontend package)'],[UI_LABELS.AboutUpdateSourceLabel,'Home Assistant integration management; HACS release is not available yet.'],[UI_LABELS.AboutUpdateStatusLabel,UI_LABELS.AboutUpdateStatusPending],[UI_LABELS.AboutPrivacyLabel,UI_LABELS.AboutLinkNotPublished],[UI_LABELS.AboutReleaseNotesLabel,UI_LABELS.AboutLinkNotPublished]]);
+    detailRows(about,[[UI_LABELS.AboutDistributionLabel,UI_LABELS.AboutDistributionDevelopment],[UI_LABELS.AboutVersionLabel,PACKAGE_INFO.version+' (frontend package)'],[UI_LABELS.AboutUpdateSourceLabel,D.homeAssistantIntegrationManagementHACSReleaseIs],[UI_LABELS.AboutUpdateStatusLabel,UI_LABELS.AboutUpdateStatusPending],[UI_LABELS.AboutPrivacyLabel,UI_LABELS.AboutLinkNotPublished],[UI_LABELS.AboutReleaseNotesLabel,UI_LABELS.AboutLinkNotPublished]]);
     const links=settings.q('[data-about-links]');
     external(links,UI_LABELS.AboutReadmeLink,PACKAGE_INFO.documentation);
-    external(links,'Report an issue',PACKAGE_INFO.issue_tracker);
+    external(links,D.reportAnIssue,PACKAGE_INFO.issue_tracker);
     external(links,UI_LABELS.AboutSupportLink,'mailto:'+SHARED_LINKS.SupportEmail,UI_LABELS.AboutSupportHelp);
     external(links,UI_LABELS.AboutOfficialWebsiteLink,SHARED_LINKS.VestaboardWebsiteUri);
     settings.q('[data-about-disclaimer]').textContent=UI_LABELS.AboutVestaboardDisclaimer;
@@ -49,10 +50,10 @@ export class SettingsInformation {
     const active=()=>generation===this.generation&&this.settings.dialog.open&&this.settings.pageName==='diagnostics'&&this.workspace.isConnected&&connection===this.workspace.hass?.connection;
     const status=this.settings.q('[data-diagnostics-status]'),button=this.settings.q('[data-diagnostics-refresh]'),library=this.workspace.libraryPanel;
     this.draw();status.textContent='';
-    if(library.working||library.client.busy){status.textContent='A Library operation is finishing. Refresh diagnostics when it completes.';return;}
+    if(library.working||library.client.busy){status.textContent=D.aLibraryOperationIsFinishingRefreshDiagnostics;return;}
     this.busy=true;button.disabled=true;
-    try{const result=await library.client.status();if(active()){this.draw(['new','starting','ready','failed','closing','closed'].includes(result.state)?result.state:'Unavailable');status.textContent='';}}
-    catch{if(active()){this.draw('Unavailable');status.textContent='Library diagnostic status could not be read. No settings or board content were changed.';}}
+    try{const result=await library.client.status();if(active()){this.draw(['new','starting','ready','failed','closing','closed'].includes(result.state)?result.state:D.unavailable);status.textContent='';}}
+    catch{if(active()){this.draw(D.unavailable);status.textContent=D.libraryDiagnosticStatusCouldNotBeRead;}}
     finally{this.busy=false;button.disabled=false;}
   }
 }

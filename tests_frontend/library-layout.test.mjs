@@ -1,8 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LIBRARY_RAIL,libraryRailWidth,libraryRailPreference,blankLibraryMessage,installLibraryLayout,installSaveCategoryAction,installCategoryAddOption,SAVE_CATEGORY_ADD} from '../custom_components/vestahome/frontend/library-layout.js';
+import {LIBRARY_RAIL,libraryRailWidth,libraryRailPreference,blankLibraryMessage,installLibraryLayout,installSaveCategoryAction,installCategoryAddOption,SAVE_CATEGORY_ADD,categoryDragPreview} from '../custom_components/vestahome/frontend/library-layout.js';
 import {LibraryPanel,LIBRARY_EMPTY_TEXT} from '../custom_components/vestahome/frontend/library-panel.js';
 import {styles} from '../custom_components/vestahome/frontend/styles.js';
+
+test('Category drag image is a disposable visual copy without a live category identity',()=>{
+  const previous=globalThis.requestAnimationFrame,classes=new Set(['category-dragging']),removed=[];let cleanup,captured,appended;
+  const preview={style:{},removeAttribute:name=>removed.push(name),setAttribute(){},classList:{add:name=>classes.add(name),remove:name=>classes.delete(name)},remove(){this.removed=true;}};
+  const row={cloneNode:()=>preview,getBoundingClientRect:()=>({width:170,height:44}),parentElement:{append:value=>appended=value}};
+  globalThis.requestAnimationFrame=callback=>{cleanup=callback;};
+  try{
+    categoryDragPreview(row,{dataTransfer:{setDragImage:(...args)=>captured=args}});
+    assert.equal(appended,preview);assert.deepEqual(captured,[preview,24,20]);assert.deepEqual(removed,['data-category-id','id']);assert.ok(classes.has('category-drag-preview'));assert.ok(!classes.has('category-dragging'));assert.notEqual(preview.removed,true);cleanup();assert.equal(preview.removed,true);
+    categoryDragPreview({cloneNode:()=>assert.fail('Unsupported drag image must not clone a row')},{dataTransfer:{}});
+  }finally{if(previous===undefined)delete globalThis.requestAnimationFrame;else globalThis.requestAnimationFrame=previous;}
+});
 
 test('Saved focus encloses its row, editors contrast, and Add category advertises drag and drop',()=>shell(async value=>{
   installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
@@ -12,10 +24,10 @@ test('Saved focus encloses its row, editors contrast, and Add category advertise
   assert.match(styles,/\.durable-library \.saved-board-row:is\(:focus-within,:has\(\[data-item\]\[aria-pressed="true"\]\)\)/);
   assert.match(css,/\.deleted-row-selection\{[^}]*grid-template-columns:minmax\(0,1fr\) minmax\(100px,150px\)/);
   assert.match(css,/\.deleted-row-selection>\.deleted-board-origin\{margin-inline-end:0\}/);
-  assert.match(css,/saved-inline-editor :is\(input,select\)\{background:var\(--vh-surface-window\);border:1px solid var\(--secondary-text-color\)/);
+  assert.match(css,/saved-inline-editor :is\(input,select\)\{background:var\(--vh-surface-window\);border:1px solid var\(--vh-text-secondary\)/);
   assert.match(css,/saved-board-row\.deleted-board-row\{grid-template-columns:minmax\(0,1fr\) 260px\}/);
   assert.match(css,/library-dragging \[data-add-category\]\{border:2px dotted/);
-  assert.match(css,/data-add-category\]\[data-drop-position="move"\].*outline:2px dotted.*background:var\(--vh-surface-selected\)/);
+  assert.match(css,/data-add-category\]\[data-drop-position="move"\].*outline:2px dotted.*background:var\(--vh-text-accent\)/);
 }));
 
 test('Dropdown category creation leaves no stale separate-button references in Library startup',async()=>{
@@ -27,8 +39,8 @@ test('Saved and Deleted pin shared lowercase board wording in a centered collect
   assert.deepEqual(LIBRARY_EMPTY_TEXT,{saved:'no saved boards',deleted:'no deleted boards'});assert.ok(Object.isFrozen(LIBRARY_EMPTY_TEXT));
   installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
   assert.match(css,/\[data-library-content\]\{display:grid;grid-template-rows:auto minmax\(0,1fr\) auto;overflow:hidden/);
-  assert.match(css,/\[data-items\]\{grid-row:2;grid-column:1;border:1px solid var\(--divider-color\);border-radius:6px/);
-  assert.match(css,/\[data-empty\]\{grid-row:2;grid-column:1;display:grid;place-items:center;text-align:center;color:var\(--secondary-text-color\);margin:0/);
+  assert.match(css,/\[data-items\]\{grid-row:2 \/ span 2;grid-column:1;border:1px solid var\(--divider-color\);border-radius:6px/);
+  assert.match(css,/\[data-empty\]\{grid-row:2;grid-column:1;display:grid;place-items:center;text-align:center;color:var\(--vh-text-secondary\);margin:0/);
   assert.match(css,/\[data-empty\]:empty\{display:none\}/);
 }));
 
@@ -37,7 +49,7 @@ test('Library category rail and idle rows are unshaded while hover and selection
   assert.match(css,/\[data-library-sidebar\],\.desktop-library \[data-category-rail\]\{background:transparent\}/);
   assert.match(css,/\[data-library-sidebar\] \[data-category-id\]\{background:transparent;border-color:transparent\}/);
   assert.match(css,/\[data-category-id\]:hover:not\(:disabled\)\{background:var\(--vh-surface-action\)/);
-  assert.match(css,/\[data-category-id\]\[aria-pressed="true"\]\{background:var\(--vh-surface-selected\);border-color:var\(--primary-color\)/);
+  assert.match(css,/\[data-category-id\]\[aria-pressed="true"\]\{background:var\(--vh-surface-selected\);border-color:var\(--vh-text-accent\)/);
 }));
 
 test('Save category shares the divider and add footer without a separate action button',()=>{

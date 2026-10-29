@@ -9,20 +9,30 @@ import asyncio
 import base64
 import json
 import sys
+import traceback
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from custom_components.vestahome import content_backup
+from custom_components.vestahome.board_provisioning_store import BoardProvisioningStore
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.domain.shared_settings import SharedSettings
+from custom_components.vestahome.gateway_client_host import _dispatch
+from custom_components.vestahome.gateway_shared_settings import BoardBindings, SharedSettingsGateway
 from custom_components.vestahome.library_adoption_receipts import FILENAME, AdoptionReceiptStore
 from custom_components.vestahome.library_host import DATA_KEY as LIBRARY_KEY
 from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
+from custom_components.vestahome.shared_settings_host import SharedSettingsHost
+from custom_components.vestahome.shared_settings_store import SharedSettingsStore
 from tests.test_gateway_client_host import ClientTransportTests
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
+from tests.test_shared_settings import BOARD, BOARDS, ZONES, Permit, profile_state
 
 MAX_FRAME = 768 * 1024
 
@@ -31,6 +41,8 @@ class Peer:
     def __init__(self):
         self.fixture = ClientTransportTests()
         self.counts = {}
+        self.settings_binding = None
+        self.provisioning_enabled = False
 
     async def start(self):
         fixture = self.fixture
@@ -48,6 +60,9 @@ class Peer:
 
         def initialize_adoption():
             repository = service._repository.repository
+            # Capture-time assertions must not depend on host clock resolution
+            # or elapsed scheduling time between the cross-process commands.
+            repository.now = lambda: datetime(2026, 10, 1, tzinfo=UTC)
             collection = repository._transaction(
                 lambda catalog: catalog.connection.execute(
                     "SELECT collection_id FROM collection"
@@ -82,11 +97,34 @@ class Peer:
                 raise ValueError("fixture_frame_limit")
             request = json.loads(raw)
             key = request.get("phase", request.get("kind", "invalid"))
+            if request.get("kind") == "shared-settings-request":
+                key = "settings-" + request["command"]
+            if request.get("kind") == "board-credential-request":
+                key = "credential-" + request["command"]
             self.counts[key] = self.counts.get(key, 0) + 1
             fixture.responses.clear()
-            result = await fixture.send(raw=raw.decode("utf-8"))
+            failure = None
+
+            async def observed(*args, **kwargs):
+                nonlocal failure
+                try:
+                    return await _dispatch(*args, **kwargs)
+                except Exception as error:
+                    final = traceback.extract_tb(error.__traceback__)[-1]
+                    failure = f"{type(error).__name__}:{final.name}:{final.lineno}"
+                    raise
+
+            if request.get("kind") == "shared-settings-request":
+                with patch("custom_components.vestahome.gateway_client_host._dispatch", observed):
+                    result = await fixture.send(raw=raw.decode("utf-8"))
+            else:
+                result = await fixture.send(raw=raw.decode("utf-8"))
             if result is None or len(result) != 2 or not isinstance(result[1], str):
-                return {"error": "unconfirmed"}
+                return (
+                    {"error": "unconfirmed", "failure": failure}
+                    if failure
+                    else {"error": "unconfirmed"}
+                )
             return {"payload": base64.b64encode(result[1].encode()).decode("ascii")}
         if operation == "approve":
             pending = fixture.manager.pending
@@ -95,7 +133,11 @@ class Peer:
             review = await fixture.manager.review(
                 fixture.reviewer,
                 pending.identity,
-                scopes=frozenset({"content"}),
+                scopes=frozenset({"content", "board-profile", "credential"})
+                if self.provisioning_enabled
+                else frozenset({"content", "board-profile"})
+                if self.settings_binding is not None
+                else frozenset({"content"}),
                 boards=frozenset({"board-a"}),
             )
             await fixture.manager.approve(
@@ -128,8 +170,70 @@ class Peer:
                 token, "rename", self.identity, item.revision, "Concurrent interop edit"
             )
             return {"changed": True}
+        if operation == "advance-library-clock":
+
+            def advance_clock():
+                self.library.service._repository.repository.now = lambda: datetime(
+                    2026, 10, 2, tzinfo=UTC
+                )
+
+            await fixture.execute(advance_clock)
+            return {"advanced": True}
         if operation == "adoption-backup-restore":
             return await self.restore_adoption()
+        if operation == "settings-setup":
+            if self.library.shared_settings is not None:
+                raise ValueError("fixture_settings_already_initialized")
+
+            def initialize_settings():
+                collection = self.library.service._repository.validate_startup().collection_id
+                document = profile_state(collection=collection).document()
+                document.update(
+                    coordinator=fixture.identity.coordinator, history=fixture.identity.history
+                )
+                snapshot = SharedSettings(json.dumps(document).encode())
+                store = SharedSettingsStore(
+                    fixture.root / "library/shared-settings", snapshot.context
+                )
+                store.initialize(snapshot, BOARDS, ZONES)
+                return store
+
+            store = await fixture.execute(initialize_settings)
+            self.settings_binding = BoardBindings({BOARD: "board-a"}, BOARDS)
+            self.library.shared_settings = SharedSettingsGateway(
+                SharedSettingsHost(store, fixture.execute), lambda: self.settings_binding, ZONES
+            )
+            return {"collection": store.context[2], "board": BOARD}
+        if operation == "provisioning-setup":
+            settings = self.library.shared_settings
+            store = BoardProvisioningStore(
+                fixture.root / "board-provisioning", settings.host.store.context
+            )
+
+            def initialize_provisioning():
+                store.initialize(Permit())
+                store.bind(BOARD, "board-a", frozenset({"board-a"}), Permit())
+
+            await fixture.execute(initialize_provisioning)
+            await self.library.async_attach_board_provisioning(
+                store, frozenset({"board-a"}), lambda: None
+            )
+            self.provisioning_enabled = True
+            return {"ready": True}
+        if operation == "provisioning-reopen":
+            participant = self.library.board_provisioning
+            await participant.host.stop()
+            self.library.board_provisioning = None
+            store = BoardProvisioningStore(
+                participant.host.store.directory, participant.host.store.context
+            )
+            await self.library.async_attach_board_provisioning(
+                store, frozenset({"board-a"}), lambda: None
+            )
+            return {
+                "bound": dict(self.library.board_provisioning.host.current_bindings().native)
+                == {BOARD: "board-a"}
+            }
         if operation == "adoption-support":
             enabled = value["enabled"]
             if type(enabled) is not bool:
@@ -157,7 +261,8 @@ class Peer:
             callback()
         await asyncio.sleep(0)
         fixture.connection.subscriptions.clear()
-        await self.library.service.async_close()
+        settings = self.library.shared_settings
+        await self.library.async_stop(None)
         directory = self.library.service._repository.database._path.parent
         archive, restored = fixture.root / "content-archive", fixture.root / "restored-library"
 
@@ -178,13 +283,22 @@ class Peer:
         fixture.hass.data[LIBRARY_KEY] = self.library
         self.adoption_store = self.library.adoption_receipts
         await self.library.async_start()
+        if settings is not None:
+            self.library.shared_settings = SharedSettingsGateway(
+                SharedSettingsHost(
+                    SharedSettingsStore(restored / "shared-settings", settings.host.store.context),
+                    fixture.execute,
+                ),
+                lambda: self.settings_binding,
+                ZONES,
+            )
         return {"restored": self.library.error is None, "version": version}
 
     async def close(self):
         # Library drains before the fixture shuts down its owned worker pool.
         try:
             if hasattr(self, "library"):
-                await self.library.service.async_close()
+                await self.library.async_stop(None)
         finally:
             await self.fixture.asyncTearDown()
 

@@ -28,8 +28,10 @@ test('Saved row focus includes its category, edit mode suppresses group outlines
 test('Board editing uses a bounded vertical modal and two accessible appearance previews',()=>{
   const panel=source('board-settings-panel.js');
   assert.match(panel,/editor=document.createElement\('dialog'\)/);
-  assert.match(panel,/choice.setAttribute\('aria-pressed',String\(input.value===value\)\)/);
-  assert.match(panel,/choice.append\(this.thumbnail\(value,null,name,true\)\)/);
+  const fields=source('board-details-editor.js');
+  assert.match(panel,/boardDetailsEditor\(/);
+  assert.match(fields,/button.setAttribute\('aria-pressed',String\(fields.appearance.value===finish\)\)/);
+  assert.match(fields,/button.append\(thumbnail\(finish\)\)/);
   assert.match(styles,/dialog\.settings-board-editor\[open\]\{[^}]*flex-direction:column;align-items:stretch/);
   assert.match(styles,/\.settings-board-editor-fields\{[^}]*grid-template-columns:minmax\(0,1fr\)/);
 });
@@ -39,8 +41,8 @@ test('Adjacent filled action families retain their own fill through the unfocuse
   const rule=rules.find(value=>value.includes('.settings-board-editor button:not(.primary):not(.delete-button)')&&value.includes('border:1px solid var(--vh-surface-action);background:var(--vh-surface-action);'));
   assert.ok(rule);
   for(const family of ['dialog footer','.saved-board-actions','.history-actions','.settings-category-actions','.settings-footer-actions','.settings-board-actions','.settings-board-editor','.settings-section-heading','.board-action-rail','.action-rail','.library-actions','.alignment-controls','.transition-controls'])assert.ok(rule.includes(family),family);
-  assert.match(styles,/button\.primary\{border:1px solid var\(--primary-color,#03a9f4\);\}/);
-  assert.match(source('library-layout.js'),/saved-inline-editor,\.carousel-inline-editor\) \[data-inline-cancel\]\{background:var\(--vh-surface-window\);border:1px solid var\(--secondary-text-color\)/);
+  assert.match(styles,/button\.primary\{border:1px solid var\(--vh-text-accent\);\}/);
+  assert.match(source('library-layout.js'),/saved-inline-editor,\.carousel-inline-editor\) \[data-inline-cancel\]\{background:var\(--vh-surface-window\);border:1px solid var\(--vh-text-secondary\)/);
 });
 
 test('Destructive controls have a full-height default and compact action rows explicitly override it',()=>{
@@ -68,6 +70,6 @@ test('Alignment glyphs fit WPF geometry bounds rather than a padded icon canvas'
 
 test('Schedule tabs use the Library pill, inset selection and underline treatment',()=>{
   assert.match(styles,/\.manage-panel \.manage-tabs\{[^}]*min-height:44px;[^}]*background:var\(--vh-surface-card\);border:1px solid var\(--divider-color\);border-radius:24px;gap:0;padding:0 12px/);
-  assert.match(styles,/\.manage-panel \.manage-tabs>button\{border:0;border-radius:0;color:var\(--primary-text-color\);border-bottom:3px solid transparent/);
-  assert.match(styles,/\.manage-panel \.manage-tabs>button\[aria-selected="true"\]\{background:var\(--vh-surface-inset\);border-bottom-color:var\(--primary-color\)/);
+  assert.match(styles,/\.manage-panel \.manage-tabs>button\{border:0;border-radius:0;color:var\(--vh-text-primary\);border-bottom:3px solid transparent/);
+  assert.match(styles,/\.manage-panel \.manage-tabs>button\[aria-selected="true"\]\{background:var\(--vh-surface-inset\);border-bottom-color:var\(--vh-text-accent\)/);
 });

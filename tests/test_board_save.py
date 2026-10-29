@@ -44,7 +44,7 @@ class DomainTests(unittest.TestCase):
     def test_roundtrip_and_secret_free_exact_field_admission(self):
         value = intent()
         self.assertEqual(BoardSaveIntent.from_document(value.document()), value)
-        for key in ("api_key", "origin", "data", "options", "message"):
+        for key in ("api_key", "data", "options", "message"):
             document = value.document()
             document["native_after"][0][key] = "synthetic-private"
             with self.subTest(key=key), self.assertRaises(BoardSettingsError):

@@ -64,6 +64,28 @@ def next_state(before, **changes):
     return SharedSettings(json.dumps(value).encode())
 
 
+def profile_state(before=None, *, collection=None):
+    value = (before or initial()).document()
+    value["version"] = 2
+    value.pop("appearances", None)
+    value["boards"] = [
+        {
+            "board": BOARD,
+            "board_id": "hardware-44444444-4444-4444-8444-444444444444",
+            "name": "Synthetic board",
+            "location": "Living room",
+            "device_type": "Flagship",
+            "provider": "Local",
+            "endpoint": "http://board.synthetic.invalid:7000",
+            "appearance": "Black",
+            "special_bit": "Heart",
+        }
+    ]
+    if collection is not None:
+        value["collection"] = collection
+    return SharedSettings(json.dumps(value).encode())
+
+
 class Permit:
     def __init__(self):
         self.valid = True
@@ -79,6 +101,25 @@ class Permit:
 
 
 class DomainTests(unittest.TestCase):
+    def test_profile_cache_refuses_fork_and_later_version_one_downgrade(self):
+        before = profile_state()
+        cache = SharedSettingsCache(before.context, lambda: True)
+        cache.refresh(before.export())
+        degree = next_state(before).document()
+        degree["boards"][0]["special_bit"] = "Degree"
+        after = SharedSettings(json.dumps(degree).encode())
+        cache.refresh(after.export())
+        with self.assertRaises(SharedSettingsError):
+            cache.refresh(next_state(initial(), revision="3").export())
+        self.assertEqual(cache.current, after)
+        self.assertTrue(cache.offline)
+        cache.refresh(after.export())
+        fork = after.document()
+        fork["boards"][0]["special_bit"] = "Heart"
+        with self.assertRaises(SharedSettingsError):
+            cache.refresh(json.dumps(fork).encode())
+        self.assertEqual(cache.current, after)
+
     def test_immutable_copies_and_complete_update(self):
         before = initial()
         detached = before.document()
@@ -256,6 +297,41 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.read(), after)
         self.assertEqual(self.store.lookup(operation, "admin-a"), after)
 
+    def test_explicit_profile_upgrade_rotation_originals_and_restore(self):
+        upgrade = profile_state(next_state(self.before))
+        operation = str(uuid4())
+        self.store.update(operation, "admin-a", self.before, upgrade, BOARDS, ZONES, Permit())
+        changed = next_state(upgrade).document()
+        changed["boards"][0]["special_bit"] = "Degree"
+        degree = SharedSettings(json.dumps(changed).encode())
+        rejected = str(uuid4())
+        with self.assertRaises(SharedSettingsError):
+            self.store.update(rejected, "admin-a", upgrade, degree, frozenset(), ZONES, Permit())
+        self.assertIsNone(self.store.lookup(rejected, "admin-a"))
+        self.store.update(str(uuid4()), "admin-a", upgrade, degree, BOARDS, ZONES, Permit())
+        restored = self.store.backup(self.root / "profiles-backup").restore(
+            self.root / "profiles-restored"
+        )
+        self.assertEqual(restored.snapshot(), self.store.snapshot())
+        self.assertEqual(restored.read(), degree)
+        self.assertEqual(restored.lookup(operation, "admin-a"), upgrade)
+        self.assertEqual(
+            restored.update(operation, "admin-a", self.before, upgrade, BOARDS, ZONES, Permit()),
+            upgrade,
+        )
+        self.assertEqual(restored.read(), degree)
+        with self.assertRaises(SharedSettingsError):
+            restored.update(
+                str(uuid4()),
+                "admin-a",
+                degree,
+                next_state(initial(), revision="4"),
+                BOARDS,
+                ZONES,
+                Permit(),
+            )
+        self.assertEqual(restored.read(), degree)
+
     def test_missing_partial_wrong_schema_and_foreign_context_are_not_first_use(self):
         absent = SharedSettingsStore(self.root / "absent", CONTEXT)
         with self.assertRaises(SharedSettingsError):
@@ -345,6 +421,40 @@ class StoreTests(unittest.TestCase):
 
 class HostTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
+
+    async def test_backup_pause_drains_retained_worker_and_blocks_admission_until_explicit_resume(
+        self,
+    ):
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        class Store:
+            def read(self):
+                return initial()
+
+        async def execute(call):
+            entered.set()
+            await release.wait()
+            return call()
+
+        owner = SharedSettingsHost(Store(), execute)
+        task = asyncio.create_task(owner.read(lambda: None))
+        await entered.wait()
+        paused = asyncio.create_task(owner.pause_for_backup())
+        await asyncio.sleep(0)
+        self.assertFalse(paused.done())
+        with self.assertRaises(SharedSettingsError):
+            await owner.read(lambda: None)
+        release.set()
+        await paused
+        with self.assertRaises(SharedSettingsError):
+            await task
+        with self.assertRaises(SharedSettingsError):
+            await owner.read(lambda: None)
+        owner.resume_after_backup()
+        self.assertEqual(await owner.read(lambda: None), initial())
+        await owner.stop()
+        with self.assertRaises(SharedSettingsError):
+            owner.resume_after_backup()
 
     async def test_cancelled_write_remains_owned_and_stop_retires_before_claim(self):
         entered, release = asyncio.Event(), asyncio.Event()

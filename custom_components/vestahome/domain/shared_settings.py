@@ -5,6 +5,8 @@ import re
 from dataclasses import dataclass
 from uuid import UUID
 
+from .hardware_identity import identity_key
+
 MAX_BYTES = 65536
 MAX_REVISION = 2**63 - 1
 
@@ -66,12 +68,21 @@ def _parse_integer(text):
 
 
 def _validate(value):
+    if (
+        type(value) is not dict
+        or type(value.get("version")) is not int
+        or value["version"] not in (1, 2)
+    ):
+        raise SharedSettingsError()
+    version = value["version"]
     _exact(
-        value, "version coordinator history collection revision appearances preferred quiet_hours"
+        value,
+        "version coordinator history collection revision preferred quiet_hours "
+        + ("appearances" if version == 1 else "boards"),
     )
-    _integer(value["version"], 1, 1)
-    for key in ("coordinator", "history", "collection"):
-        identity(value[key])
+    for key in ("coordinator", "history"):
+        (identity if version == 1 else actor)(value[key])
+    identity(value["collection"])
     revision = value["revision"]
     if (
         type(revision) is not str
@@ -79,7 +90,17 @@ def _validate(value):
         or int(revision) > MAX_REVISION
     ):
         raise SharedSettingsError()
-    rows = value["appearances"]
+    rows = value["appearances"] if version == 1 else value["boards"]
+    if version == 2:
+        from .shared_board_profiles import validate_profiles
+
+        validate_profiles(rows)
+    else:
+        _validate_appearances(rows)
+    _validate_preferences(value, rows)
+
+
+def _validate_appearances(rows):
     if type(rows) is not list or len(rows) > 256:
         raise SharedSettingsError()
     previous = ""
@@ -93,6 +114,9 @@ def _validate(value):
         ):
             raise SharedSettingsError()
         previous = board
+
+
+def _validate_preferences(value, rows):
     preferred = value["preferred"]
     if preferred is not None:
         identity(preferred)
@@ -140,6 +164,8 @@ class SharedSettings:
             canonical = json.dumps(
                 value, sort_keys=True, separators=(",", ":"), allow_nan=False
             ).encode("ascii")
+            if len(canonical) > MAX_BYTES:
+                raise SharedSettingsError()
         except ValueError, TypeError, UnicodeError, RecursionError:
             raise SharedSettingsError() from None
         object.__setattr__(self, "_bytes", canonical)
@@ -174,15 +200,24 @@ class SharedSettings:
         before, after = self.document(), proposed.document()
         if (
             self.context != proposed.context
+            or before["version"] > after["version"]
             or self.revision == MAX_REVISION
             or proposed.revision != self.revision + 1
             or after["quiet_hours"]["time_zone"] not in zones
             or self.values() == proposed.values()
         ):
             raise SharedSettingsError("stale_shared_settings")
-        previous = {row["board"]: row["appearance"] for row in before["appearances"]}
-        for row in after["appearances"]:
-            if row["board"] not in available and previous.get(row["board"]) != row["appearance"]:
+        from .shared_board_profiles import profiles
+
+        previous = profiles(before)
+        for board, row in profiles(after).items():
+            if (
+                before["version"] == after["version"] == 2
+                and board in previous
+                and identity_key(previous[board]["board_id"]) != identity_key(row["board_id"])
+            ):
+                raise SharedSettingsError("invalid_shared_settings")
+            if board not in available and previous.get(board) != row:
                 raise SharedSettingsError("unknown_shared_board")
         if (
             after["preferred"] is not None
@@ -198,7 +233,7 @@ class SharedSettingsCache:
     def __init__(self, context, is_current):
         if type(context) is not tuple or len(context) != 3 or not callable(is_current):
             raise SharedSettingsError()
-        self.context = tuple(identity(part) for part in context)
+        self.context = (actor(context[0]), actor(context[1]), identity(context[2]))
         self.is_current = is_current
         self.current = None
         self.offline = True
@@ -222,7 +257,8 @@ class SharedSettingsCache:
             proposed.context != self.context
             or self.current is not None
             and (
-                proposed.revision < self.current.revision
+                proposed.document()["version"] < self.current.document()["version"]
+                or proposed.revision < self.current.revision
                 or proposed.revision == self.current.revision
                 and proposed != self.current
             )

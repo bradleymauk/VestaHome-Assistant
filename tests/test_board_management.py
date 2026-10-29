@@ -21,10 +21,14 @@ from tests.test_schedule_authority import production_body
 
 
 class SecretFreeData:
-    def get(self, key):
-        if key != "playground":
-            raise AssertionError("Board editing must not inspect credentials or endpoints")
-        return False
+    def get(self, key, default=None):
+        # Addresses and manufacturer IDs are editable public metadata. Browsing
+        # must still never inspect the credential value.
+        if key == "playground":
+            return False
+        if key in {"board_id", "origin"}:
+            return default
+        raise AssertionError("Board metadata reads must not inspect credentials")
 
 
 class Entries:

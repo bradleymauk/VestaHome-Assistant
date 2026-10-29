@@ -72,6 +72,7 @@ class ContentPathTests(unittest.TestCase):
             root = Path(directory)
             names = (*backup.ALL_DATABASES, *backup.MARKERS.values(), backup.RESTORE_HOLD)
             for name in names:
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_bytes(b"Synthetic metadata only")
             original = Path.lstat
             for name in names:

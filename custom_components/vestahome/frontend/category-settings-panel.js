@@ -1,3 +1,4 @@
+import {setFieldError} from './field-validation.js';
 // Settings presentation over the existing Library client, receipts and store.
 import {BOARD_LABELS} from './board-labels.js';
 import {UI_LABELS} from './board-labels.js';
@@ -5,7 +6,7 @@ import {libraryError} from './library-client.js';
 import {libraryOrder,moveLibraryIdentity,insertLibraryIdentity} from './library-panel.js';
 import {dialogChrome,savedFeedback,dismissRowEditOnOutsidePointer} from './dialog-chrome.js';
 import {editButton,trashButton} from './library-icons.js';
-import {SAVE_CATEGORY_ADD} from './library-layout.js';
+import {SAVE_CATEGORY_ADD,categoryDragPreview} from './library-layout.js';
 
 const COMMANDS=new Set(['add_category','rename_category','delete_category','reorder_categories']);
 const ERRORS={duplicate_category:UI_LABELS.LibraryCategoryNameExists,invalid_library_name:'Enter a category name containing 1–80 UTF-16 units after trimming.',protected_category:'Saved stays last and cannot be renamed or removed.',stale_generation:'The Library changed. Refresh before continuing.',stale_revision:'This category changed. Refresh before continuing.',stale_page:'The Library changed. Refresh before continuing.',category_not_empty:'The category changed. Refresh and review removal again.',operation_too_large:'The complete order exceeds the existing request budget. Nothing was reordered.',unauthorized:'Administrator access is required.'};
@@ -48,7 +49,7 @@ export class CategorySettingsPanel {
     this.q('[data-category-refresh]').onclick=()=>this.open();
     this.q('[data-category-outcome]').onclick=()=>this.outcome(false);this.q('[data-category-retry]').onclick=()=>this.outcome(true);
     this.host.onkeydown=event=>{if(event.key==='Escape'&&this.drag){event.preventDefault();event.stopPropagation();this.clearDrag();}else if(event.key==='Escape'&&(this.editing||this.removing)){event.preventDefault();event.stopPropagation();this.editing=this.removing=null;this.draw();}};
-    this.create.querySelector('input').oninput=()=>{this.create.querySelector('input').removeAttribute('aria-invalid');this.create.querySelector('[data-create-error]').textContent='';};
+    this.create.querySelector('input').oninput=()=>{setFieldError(this.create.querySelector('input'));this.create.querySelector('[data-create-error]').textContent='';};
     dismissRowEditOnOutsidePointer(this.settings.dialog,{
       row:()=>[...this.host.querySelectorAll('[data-category-id]')].find(row=>row.dataset.categoryId===this.editing),
       blocked:()=>!this.active()||this.locked()||this.create.open,
@@ -91,7 +92,7 @@ export class CategorySettingsPanel {
   markNameError(){
     const row=[...this.host.querySelectorAll('[data-category-id]')].find(row=>row.dataset.categoryId===this.editing);
     const input=this.create.open?this.create.querySelector('input'):row?.querySelector('input');
-    if(input){input.setAttribute('aria-invalid','true');this.errorInput=input;}
+    if(input){setFieldError(input,this.q('[data-category-error]').textContent||ERRORS.invalid_library_name);this.errorInput=input;}
   }
   async read(_cursor,valid,{quiet=false}={}){
     // Adopt one coherent metadata list, without replacing focused rows as each
@@ -127,12 +128,12 @@ export class CategorySettingsPanel {
       const actions=document.createElement('div');actions.className='settings-category-actions';
       const button=(label,call)=>{const value=document.createElement('button');value.type='button';value.textContent=label;value.onclick=call;actions.append(value);return value;};
       const protectedRow=entry.id===this.library.savedId;
-      if(this.editing===entry.id){const input=document.createElement('input');input.value=entry.name;input.maxLength=80;input.setAttribute('aria-label',UI_LABELS.CategoryName);input.oninput=()=>{input.removeAttribute('aria-invalid');this.q('[data-category-error]').textContent='';};input.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();this.rename(entry,input.value);}};row.append(input);button(UI_LABELS.Cancel,()=>{this.editing=null;this.draw();});button(UI_LABELS.Save,()=>this.rename(entry,input.value));}
+      if(this.editing===entry.id){const input=document.createElement('input');input.value=entry.name;input.maxLength=80;input.setAttribute('aria-label',UI_LABELS.CategoryName);input.oninput=()=>{setFieldError(input);this.q('[data-category-error]').textContent='';};input.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();this.rename(entry,input.value);}};row.append(input);const cancel=button(UI_LABELS.Cancel,()=>{this.editing=null;this.draw();});cancel.dataset.buttonFamily='Secondary';cancel.dataset.inlineCancel='';const save=button(UI_LABELS.Save,()=>this.rename(entry,input.value));save.className='primary';save.dataset.buttonFamily='Primary';}
       else{row.append(name);editButton(button(UI_LABELS.LibraryCategoryEdit,()=>{if(this.locked())return;this.editing=entry.id;this.removing=null;this.draw();this.q('input')?.focus();}),UI_LABELS.LibraryCategoryEdit+' — '+entry.name);trashButton(button(BOARD_LABELS.DeleteTitleCase,()=>{if(this.locked())return;this.removing=entry.id;this.editing=null;this.draw();}),BOARD_LABELS.DeleteTitleCase+' — '+entry.name);}
       if(protectedRow)for(const control of actions.children)control.dataset.protected='';
       row.append(count,actions);
       row.draggable=!protectedRow&&!this.locked()&&this.editing!==entry.id&&this.removing!==entry.id;row.title=protectedRow?'Saved stays last.':UI_LABELS.LibraryCategoryDragHelp;
-      row.ondragstart=event=>{if(!row.draggable||event.target?.closest?.('button,input,select,textarea,a')){event.preventDefault();return;}this.clearDrag();this.drag={id:entry.id,generation:this.page.generation};row.classList.add('category-dragging');if(event.dataTransfer){event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain','category');}};
+      row.ondragstart=event=>{if(!row.draggable||event.target?.closest?.('button,input,select,textarea,a')){event.preventDefault();return;}this.clearDrag();this.drag={id:entry.id,generation:this.page.generation};row.classList.add('category-dragging');if(event.dataTransfer){event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain','category');categoryDragPreview(row,event);}};
       row.ondragover=event=>{this.clearDropMarkers();const position=this.locked()?null:categoryDropPosition(row,event,this.drag,entry.id,this.library.savedId,this.page?.generation);if(position){event.preventDefault();row.dataset.categoryDrop=position;if(event.dataTransfer)event.dataTransfer.dropEffect='move';}};
       row.ondragleave=event=>{if(!row.contains(event.relatedTarget))delete row.dataset.categoryDrop;};
       row.ondrop=event=>{event.preventDefault();const source=this.drag,position=this.locked()?null:categoryDropPosition(row,event,source,entry.id,this.library.savedId,this.page?.generation);this.clearDrag();if(position)this.reorder({id:source.id},null,{target:entry.id,after:position==='after',generation:source.generation});};row.ondragend=()=>this.clearDrag();

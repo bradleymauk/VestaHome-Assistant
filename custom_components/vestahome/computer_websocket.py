@@ -16,6 +16,18 @@ COMMAND = "vestahome/computers"
 @websocket_api.require_admin
 @websocket_api.async_response
 async def websocket_computers(hass, connection, message):
+    from .library_host import DATA_KEY
+
+    library = hass.data.get(DATA_KEY)
+    if (
+        getattr(library, "connected_required", False)
+        or getattr(library, "connected_library", None) is not None
+    ):
+        from .connected_computer_control import async_status
+
+        # Capability selection uses the admitted host, never caller role fields.
+        await async_status(hass, connection, message, library)
+        return
     owner, reviewer = hass.data.get(KEY), None
 
     def current(candidate):

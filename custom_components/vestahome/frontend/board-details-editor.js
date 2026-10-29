@@ -1,0 +1,89 @@
+import {BOARD_TEXT as T} from './board-management-text.js';
+import {UI_LABELS} from './board-labels.js';
+import {PLUG_ZAP_PATH} from './board-configuration-file.js';
+import {specialBitChoices,choiceField} from './special-bit.js';
+import {roomIcon} from './library-icons.js';
+import {validatedField,setFieldError} from './field-validation.js';
+import {buttonFamily} from './button-families.js';
+
+export const setBoardFieldError=setFieldError;
+
+export function boardDetailField(labelText,control){
+  const label=validatedField(labelText,control);
+  label.className+=` board-detail-field${control.type==='checkbox'?' board-setup-check':''}`;
+  return label;
+}
+
+export function validateBoardDetails(fields,{adding=false,physical=true}={}){
+  let valid=true;
+  const check=(control,condition,message)=>{setBoardFieldError(control,condition?'':message);valid=condition&&valid;};
+  const name=fields.name.value.trim();check(fields.name,Boolean(name)&&[...name].length<=256&&!/[\x00-\x1f\x7f]/u.test(name),T.setupErrors.invalid_name);
+  if(adding){fields.boardId.value=fields.boardId.value.trim().toUpperCase();check(fields.boardId,/^[A-Z0-9_-]{1,128}$/.test(fields.boardId.value),T.setupErrors.invalid_board_id);}
+  if(physical&&fields.origin.required)check(fields.origin,Boolean(fields.origin.value.trim()),T.setupErrors.invalid_origin);
+  return valid;
+}
+
+export function applyBoardDetailsErrors(fields,values={}){
+  for(const [key,control]of Object.entries({board_id:fields.boardId,origin:fields.origin,name:fields.name,area_id:fields.area}))
+    if(control&&values[key])setBoardFieldError(control,T.setupErrors[values[key]]||T.setupFailed);
+}
+
+export function boardDetailsEditor({fields,adding=false,physical=true,thumbnail,checkAddress,areas=[]}){
+  const root=document.createElement('div');root.className='board-details-fields';root.dataset.mode=adding?'add':'edit';
+  const field=(label,control)=>boardDetailField(label,control);
+  fields.name.required=true;fields.name.maxLength=256;
+  const name=field(T.boardName,fields.name);
+  name.dataset.boardField='name';
+  if(physical){
+    const columns=document.createElement('div');columns.className='board-identity-columns';
+    const address=field(T.origin,fields.origin),button=document.createElement('button');
+    address.dataset.boardField='address';
+    fields.origin.maxLength=2048;fields.origin.required=adding||Boolean(fields.origin.value);fields.origin.title=T.networkAddressHelp;
+    buttonFamily(button,'Icon');button.type='button';button.title=T.checkAddress;button.setAttribute('aria-label',T.checkAddress);button.dataset.setupDiscover='';button.dataset.boardRowAction='';
+    button.innerHTML=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PLUG_ZAP_PATH}"/></svg>`;button.onclick=checkAddress;address.append(button);
+    if(adding){
+      const id=field(T.boardId,fields.boardId);fields.boardId.required=true;fields.boardId.maxLength=128;fields.boardId.pattern='[A-Za-z0-9_-]{1,128}';fields.boardId.title=T.boardIdHelp;
+      fields.boardId.addEventListener('input',()=>{fields.boardId.value=fields.boardId.value.toUpperCase();});columns.append(id,address);root.append(columns,name);
+    }else{columns.append(address,name);root.append(columns);}
+  }else root.append(name);
+  const colors=document.createElement('div');colors.className='settings-board-colors';colors.setAttribute('role','group');colors.setAttribute('aria-label',T.color);
+  const bits=specialBitChoices(fields.bit.value,value=>{if(!fields.appearance.disabled)fields.bit.value=value;},fields.appearance.value);
+  for(const finish of ['Black','White']){
+    const button=document.createElement('button');button.type='button';button.dataset.boardRowAction='';button.dataset.appearance=finish;button.setAttribute('aria-label',finish);button.setAttribute('aria-pressed',String(fields.appearance.value===finish));button.append(thumbnail(finish));
+    button.onclick=()=>{if(fields.appearance.disabled)return;fields.appearance.value=finish;bits.dataset.finish=finish;for(const choice of colors.children)choice.setAttribute('aria-pressed',String(choice===button));};colors.append(button);
+  }
+  fields.appearance.hidden=true;const color=choiceField(T.color,colors),bit=choiceField(UI_LABELS.SpecialBitLabel,bits),pair=document.createElement('div');pair.className='board-color-bit';color.append(fields.appearance);pair.append(color,bit);root.append(pair);
+  const area=field(T.area,fields.area),icon=document.createElement('span');area.dataset.boardField='location';icon.className='board-setup-area-icon';icon.setAttribute('aria-hidden','true');area.append(icon);
+  const drawArea=()=>{icon.innerHTML=roomIcon(areas.find(row=>row.area_id===fields.area.value)?.name||'');};root.addEventListener('change',event=>{if(event.target===fields.area)drawArea();});drawArea();root.append(area);
+  if(physical){const preferences=document.createElement('div');preferences.className='board-monitoring-row';preferences.append(field(T.polling,fields.polling),field(T.subscribe,fields.subscribe));root.append(preferences);}
+  return root;
+}
+
+export const boardDetailsStyles=`
+  .board-details-fields{--board-field-inset:30px;--board-field-end:12px;--board-field-gap:18px;--board-caption-height:36px;--board-header-action-size:36px;display:grid;gap:var(--board-field-gap);min-width:0;padding-inline-end:var(--board-field-end);}
+  .board-details-fields label.board-detail-field{position:relative;display:grid;gap:8px;min-width:0;margin:0;color:var(--vh-text-primary);}
+  .board-details-fields .board-detail-field>:is(input:not([type="checkbox"]),select){box-sizing:border-box;width:calc(100% - var(--board-field-inset));max-width:none;margin:0 0 0 var(--board-field-inset);}
+  .board-details-fields .board-detail-field>.field-error{margin-inline-start:var(--board-field-inset);}
+  .board-details-fields .board-identity-columns{gap:16px;}
+  .board-details-fields .board-identity-columns>label{grid-template-rows:var(--board-caption-height) auto;}
+  .board-details-fields[data-mode="edit"] [data-board-field="name"]{grid-column:1;grid-row:1;}
+  .board-details-fields[data-mode="edit"] [data-board-field="address"]{grid-column:2;grid-row:1;}
+  .board-details-fields .board-choice-field{margin:0;}
+  .board-details-fields .board-choice-field>.settings-board-colors{width:calc(100% - var(--board-field-inset));margin:0 0 0 var(--board-field-inset);}
+  .board-details-fields .settings-board-colors{gap:12px;}
+  .board-details-fields .settings-board-colors button,.board-details-fields .special-bit-choices button{padding:6px;}
+  .board-details-fields .board-detail-field>button[data-setup-discover]{position:absolute;display:flex;align-items:center;justify-content:center;box-sizing:border-box;right:0;top:calc(var(--board-caption-height) + 8px - var(--board-header-action-size)/2);width:var(--board-header-action-size);height:var(--board-header-action-size);min-width:var(--board-header-action-size);min-height:var(--board-header-action-size);padding:6px;overflow:visible;transform:none;}
+  .board-details-fields [data-setup-discover] svg{display:block;flex:none;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;}
+  .board-details-fields .board-detail-field:has([data-setup-discover])>input{width:calc(100% - var(--board-field-inset));margin-inline-end:0;}
+  .board-details-fields .board-setup-area-icon{left:40px;top:36px;bottom:auto;}
+  .board-details-fields .board-detail-field>select{padding-inline-start:42px;}
+  .board-details-fields .board-monitoring-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;}
+  .board-details-fields .board-monitoring-row>label.board-detail-field{display:flex;flex-wrap:wrap;gap:8px;margin:0 var(--board-field-inset);}
+  .board-details-fields .board-monitoring-row .field-error{flex-basis:100%;margin:0;}
+  @media(max-width:600px){
+    .board-details-fields .board-identity-columns,.board-details-fields .board-color-bit,.board-details-fields .board-monitoring-row{grid-template-columns:minmax(0,1fr);}
+    .board-details-fields[data-mode="edit"] [data-board-field="name"],.board-details-fields[data-mode="edit"] [data-board-field="address"]{grid-column:1;grid-row:auto;}
+    .board-details-fields .special-bit-choices{width:160px;max-width:calc(100% - var(--board-field-inset));margin-inline-start:var(--board-field-inset);}
+    .board-details-fields .settings-board-colors button{min-width:0;}
+  }
+`;

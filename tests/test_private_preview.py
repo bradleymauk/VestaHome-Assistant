@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import re
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -29,6 +30,16 @@ def synthetic_sources():
 
 
 class PrivatePreviewTests(unittest.TestCase):
+    def test_review_allowlist_contains_the_complete_product_module_graph(self):
+        assets = builder.ROOT / "custom_components/vestahome/frontend"
+        admitted = set(builder.MODULES)
+        self.assertEqual(len(admitted), len(builder.MODULES))
+        for name in admitted:
+            source = (assets / name).read_text(encoding="utf-8")
+            for child in re.findall(r"(?:from\s*|import\s*)['\"]\./([^'\"]+\.js)['\"]", source):
+                with self.subTest(parent=name, child=child):
+                    self.assertIn(child, admitted)
+
     def test_management_and_checkpoint_modules_are_in_the_versioned_product_graph(self):
         sources = synthetic_sources()
         prefix = "custom_components/vestahome/frontend/"

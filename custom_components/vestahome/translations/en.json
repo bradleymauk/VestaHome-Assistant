@@ -25,11 +25,11 @@
         "title": "Edit board connection",
         "description": "Verify a read before saving. Leave the key empty to keep the saved key; enter a replacement to change it. Failed verification leaves the saved connection unchanged. The address does not prove the physical board or finish. HA configuration/backups may contain the key; HTTP traffic is not encrypted.",
         "data": {
-          "origin": "Board address",
+          "origin": "Local API address",
           "api_key": "Replacement Local API key"
         },
         "data_description": {
-          "origin": "Include http:// and the port.",
+          "origin": "Wi-Fi: use the board IP address. Ethernet: use an IP address or .local hostname.",
           "api_key": "Optional. Leave empty to keep the existing key."
         }
       },
@@ -57,24 +57,28 @@
         "title": "Connect a Vestaboard Flagship",
         "description": "Enter board details, then an existing Local API key or an emailed enablement token (never both). Discover resolves only the entered hostname. Enablement changes the board immediately and returns a new key for backup. Verification reads a complete Flagship before HA configuration is saved. HA configuration/backups may contain the key; HTTP traffic is not encrypted. Cards update silently.",
         "data": {
-          "origin": "Board address",
+          "origin": "Local API address",
           "api_key": "Local API key",
           "enablement_token": "Emailed enablement token",
-          "name": "Board name",
+          "name": "Name",
+          "board_id": "Board ID",
           "appearance": "Color",
           "special_bit": "Bit",
           "area_id": "Home Assistant Area ID (optional)",
-          "polling": "Enable automatic reads (30 minutes)",
+          "polling": "Enable monitoring",
+          "subscribe_to_updates": "Subscribe to updates",
           "action": "Action"
         },
         "data_description": {
-          "origin": "Include http:// and the port, for example http://vestaboard.local:7000.",
+          "board_id": "In the Vestaboard app, open Settings, then Current Vestaboard. Copy the Board ID below the board name.",
+          "origin": "Wi-Fi: use the board IP address. Ethernet: use an IP address or .local hostname. Verification confirms address/key access, not the entered Board ID.",
           "api_key": "The API key from Local API enablement, not the enablement token."
         }
       }
     },
     "error": {
-      "invalid_name": "Enter a board name between 1 and 256 characters.",
+      "invalid_name": "Enter a name between 1 and 256 characters.",
+      "invalid_board_id": "Enter the Board ID copied from the Vestaboard app.",
       "invalid_area": "The selected Home Assistant Area no longer exists.",
       "delivery_uncertain": "Enablement was not confirmed. Do not repeat it automatically. Check the board and retain any returned key before trying again.",
       "invalid_origin": "Enter an HTTP hostname or IPv4 address with no credentials or path.",
@@ -85,6 +89,7 @@
       "invalid_configuration_file": "The configuration file is invalid or unsupported.",
       "duplicate_configuration_name": "A Vestaboard with this name is already configured. Choose a different name.",
       "duplicate_configuration_endpoint": "A Vestaboard with this Local API address is already configured.",
+      "duplicate_configuration_board_id": "This Board ID is already configured. Edit the existing board to update its address.",
       "duplicate_configuration": "A Vestaboard with this name or endpoint is already configured.",
       "invalid_response": "The board returned an unsupported or invalid response.",
       "board_type_mismatch": "This address returned a 3 × 15 Note board. A 6 × 22 Flagship is required."

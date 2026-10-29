@@ -11,15 +11,15 @@ test('Category Edit and Delete use accessible compact icon controls with neutral
   assert.equal(edit.innerHTML,LIBRARY_EDIT_ICON);assert.ok(edit.classes.has('edit-button'));assert.ok(remove.classes.has('delete-button'));
   assert.equal(edit.attributes['aria-label'],edit.title);assert.equal(remove.attributes['aria-label'],remove.title);
   assert.equal(edit.onclick,call);assert.equal(remove.onclick,call);
-  assert.match(styles,/\.settings-category-actions :is\(\.edit-button,\.delete-button\)\{width:36px;height:36px;min-width:36px;min-height:36px;/);
-  assert.match(styles,/\.settings-category-actions \.edit-button\{color:var\(--primary-text-color\);/);
-  assert.match(styles,/button.delete-button[^}]*background:var\(--error-color/);
+  assert.match(styles,/\.settings-category-actions :is\(\.edit-button,\.delete-button\)\{width:46px;height:36px;min-width:46px;min-height:36px;/);
+  assert.match(styles,/\.settings-category-actions \.edit-button\{color:var\(--vh-text-primary\);/);
+  assert.match(styles,/button.delete-button[^}]*background:var\(--vh-text-error/);
 });
 test('Delete glyph matches WPF DeleteGeometry with a red silhouette and accessible contextual name',()=>{
   assert.equal(LIBRARY_TRASH_PATH,'M5 7L19 7M9 7L9 4 15 4 15 7M7 7L8 21 16 21 17 7M10 11L10 17M14 11L14 17');
   const control=button('Delete');trashButton(control,'Delete: synthetic board');assert.equal(control.innerHTML,LIBRARY_TRASH_ICON);assert.equal(control.attributes['aria-label'],'Delete: synthetic board');assert.equal(control.title,'Delete: synthetic board');assert(control.classes.has('delete-button'));
   assert.equal(control.attributes['data-icon-only'],'true');
-  assert.match(styles,/button.delete-button[^}]*background:var\(--error-color/);assert.match(styles,/dialog footer button:not\(.primary\)[^}]*border:1px solid/);
+  assert.match(styles,/button.delete-button[^}]*background:var\(--vh-text-error/);assert.match(styles,/dialog footer button:not\(.primary\)[^}]*border:1px solid/);
   for(const selector of ['dialog footer button','.history-actions button','.saved-board-actions button'])assert(styles.includes(selector+':not(.primary):not(.delete-button)'));
   assert(styles.includes('.schedule-panel [data-schedule-mutation]:not(.delete-button)'));
 });

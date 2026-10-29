@@ -83,6 +83,9 @@ async def async_setup_entry(hass, entry):
     from .entity import PLATFORMS
     from .native_attribution import project
 
+    if getattr(entry, "options", {}).get("shared_configuration_pending") is not None:
+        raise ConfigEntryError("Shared board configuration requires explicit recovery.")
+
     await project(hass, entry)
 
     if entry.data.get(CONF_PLAYGROUND) is True:

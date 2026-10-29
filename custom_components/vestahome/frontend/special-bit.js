@@ -5,7 +5,7 @@ export function specialBitValue(value,variant='Heart'){
   return ['Heart','Degree'].includes(value)?variant:value;
 }
 export function choiceField(label,control){
-  const root=document.createElement('div'),caption=document.createElement('span');root.className='board-choice-field';root.setAttribute('role','group');root.setAttribute('aria-label',label);caption.textContent=label;root.append(caption,control);return root;
+  const root=document.createElement('div'),caption=document.createElement('span');root.className='board-choice-field';root.setAttribute('role','group');root.setAttribute('aria-label',label);caption.className='setting-name';caption.textContent=label;root.append(caption,control);return root;
 }
 export function specialBitChoices(value,change,appearance='Black'){
   const root=document.createElement('div');root.className='special-bit-choices';root.dataset.finish=appearance;root.setAttribute('role','group');root.setAttribute('aria-label','Bit');root.title=SPECIAL_BIT_HELP;

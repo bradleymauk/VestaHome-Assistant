@@ -30,9 +30,10 @@ class InstallationRepository:
     remains on the existing serialized worker. Only the capability is read on-loop.
     """
 
-    def __init__(self, path):
+    def __init__(self, path, *, connected_fresh=False):
         self.database = LibraryDatabase(path)
         self._repository = None
+        self.connected_fresh = connected_fresh
 
     @property
     def catalog_supported(self):
@@ -47,6 +48,21 @@ class InstallationRepository:
 
     def _create_catalog(self):
         text = packaged_catalog()
+        if self.connected_fresh:
+            from .connected_library_repository import ConnectedLibraryRepository
+            from .connected_library_schema import initialize
+            from .connected_role_store import ConnectedRoleStore
+
+            roles = ConnectedRoleStore(self.database._path.with_name("roles.json"))
+            if any(path.exists() or path.is_symlink() for path in (roles.path, roles.marker)):
+                raise LibraryStorageError("invalid_library_store")
+            candidate = ConnectedLibraryRepository(self.database._path, text)
+
+            def create(connection, identity):
+                initialize(connection, text, identity)
+                roles.change(0, lambda _value: None, lambda: None)
+
+            return self.database._create(create, candidate._validate_connection)
         candidate = CatalogRepository(self.database._path, text)
         return self.database._create(
             lambda connection, identity: initialize_catalog_candidate(connection, text, identity),
@@ -62,6 +78,10 @@ class InstallationRepository:
             selected = SqliteLibrary(self.database._path)
         elif version == CATALOG_SCHEMA_VERSION:
             selected = CatalogRepository(self.database._path, packaged_catalog())
+        elif version == 7:
+            from .connected_library_repository import ConnectedLibraryRepository
+
+            selected = ConnectedLibraryRepository(self.database._path, packaged_catalog())
         else:
             raise LibraryStorageError("unsupported_library_schema")
         metadata = selected.validate_startup()
