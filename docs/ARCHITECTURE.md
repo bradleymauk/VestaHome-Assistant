@@ -16,8 +16,8 @@ commit. A failed commit or changed policy rolls back both stores. Exact retained
 original replay does not advance Current. No alternate database, provider call,
 schema migration or permissive restore fallback is introduced.
 
-Physical setup captures its native creator before verification awaits and writes
-the same retained attribution receipt used by reload/reauth. Duplicate endpoint
+The existing config-flow entry wrapper remains the sole native creator-receipt
+owner; the physical setup body does not capture a parallel receipt. Duplicate endpoint
 admission is repeated immediately after verification, before generic import-name
 checks. Explicit setup/save/recovery revalidates a failed retained Library worker
 before projecting the original receipt; closing/closed owners never reopen here.

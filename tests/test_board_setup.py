@@ -158,32 +158,6 @@ def flow_fixture(verify=None, activate=None):
 class BoardSetupTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
 
-    def setUp(self):
-        self.enterContext(
-            patch("custom_components.vestahome.native_attribution.request_actor", return_value=None)
-        )
-
-    async def test_verified_setup_retains_the_original_request_actor(self):
-        flow, _progress, _areas, _resolve, _activate, verify = flow_fixture()
-        with (
-            patch.dict(
-                "sys.modules",
-                {
-                    "custom_components.vestahome.config_flow": SimpleNamespace(
-                        async_verify_connection=verify
-                    )
-                },
-            ),
-            patch(
-                "custom_components.vestahome.native_attribution.request_actor",
-                return_value="original_admin",
-            ) as actor,
-        ):
-            verify.side_effect = lambda *_args: setattr(actor, "return_value", "later_admin")
-            result = await flow._async_board_setup(DETAILS | {"api_key": "synthetic-key"})
-        stamp = result["options"]["native_attribution"]
-        self.assertEqual((stamp["actor"], stamp["action"]), ("original_admin", "create_board"))
-
     async def test_existing_token_and_key_verify_without_activation_or_token_persistence(self):
         flow, _progress, _areas, _resolve, activate, verify = flow_fixture()
         with patch.dict(
