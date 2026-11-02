@@ -1,5 +1,22 @@
 # VestaHome Assistant work status
 
+2026-11-02: BACK-066/HA-003 native/backend reconciliation is complete offline.
+Final source 88583f3 / hosted run 41546299446 passes 293 native HA and seven HTTP
+frontend tests. Local foundation passes 1,742; hosted Linux foundation/scale and
+both frontend jobs pass. Windows foundation is still running under its measured
+20-minute job budget; individual test deadlines are unchanged. Native Current
+uses existing Assistant authority and atomic Current/History rollback; endpoint
+race checking, explicit failed-worker recovery and single-worker removal cleanup
+preserve original attribution and unconditional schedule cancellation. Existing
+config-flow creation remains the sole creator-receipt owner. Actual late ACKs
+stay acknowledged; uncertain delivery never replays. Full browser acceptance is
+still open: its first Library case uses an obsolete category selector; timeout
+teardown has also reported incomplete Library shutdown, cause unresolved. Next
+three: current browser fixtures/role-bound seeding (1–2 days), timeout/disconnect
+ownership diagnosis (0.5–1 day), then dependent multi-engine checks (1–2 days).
+Main TODO owns priorities and workbook. No live HA/device/owner credentials;
+paused Rotation UX and release/merge/deployment gates remain unchanged.
+
 2026-11-02: Draft PR #1 / review/backend-readiness-2026-11-02 provides disposable
 Linux HA CI. Initial run 41540533481 at 8e96dbd has 224 runtime tests passing,
 64 failing and six setup errors; downstream HTTP/browser checks did not execute.
