@@ -1,5 +1,17 @@
 # VestaHome Assistant work status
 
+2026-11-02: Draft PR #1 / review/backend-readiness-2026-11-02 provides disposable
+Linux HA CI. Initial run 41540533481 at 8e96dbd has 224 runtime tests passing,
+64 failing and six setup errors; downstream HTTP/browser checks did not execute.
+Frontend checks pass 686 cases on both operating systems; Linux foundation passes
+1,737 and its synthetic scale gate. Windows foundation exceeded the ten-minute
+job budget and was cancelled before scale; it is not a pass. Diagnose execution
+cost/job sizing separately from test deadlines. Parent BACK-066/HA-003 owns three
+ready offline slices: verified fixture drift; Playground storage/native authority;
+publication cancellation/ACK/shutdown. Failures include confirmed stale expectations
+and unresolved behavior; do not weaken assertions, warning/no-skip or isolation
+gates to make CI pass. No live owner HA, device or credentials are needed.
+
 2026-11-02: Owner authorized a checkpoint review branch and CI for the accumulated
 backend/rotation/metadata/LAN work. Existing unpublished history is preserved;
 candidate/history credential-marker checks report no findings and local ignored
