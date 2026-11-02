@@ -171,18 +171,20 @@ async def async_remove_entry(hass, entry):
     from functools import partial
 
     from .library_host import DATA_KEY, async_setup_library
-    from .native_attribution import project, receipt, request_actor
+    from .native_attribution import receipt, request_actor
 
     actor = request_actor()
     owner = hass.data.get(DATA_KEY) or await async_setup_library(hass)
     stamp = receipt(actor, "delete_board")
-    try:
-        if stamp is not None:
-            stamp = await owner.service._call(
-                partial(owner.native_removals.prepare, entry.entry_id, stamp)
-            )
-            await project(hass, entry, stamp)
-    finally:
-        # HA already removed its entry before invoking this hook. Attribution
-        # failure must never leave future publishes for a removed target.
-        await owner.service._call(partial(owner.service._schedules.remove_target, entry.entry_id))
+    # HA has removed the native entry already. Retain the receipt, attribution
+    # attempt and unconditional schedule cleanup under one admitted worker so a
+    # metadata failure cannot close its gate between those effects.
+    await owner.service._call(
+        partial(
+            owner.native_removals.remove,
+            entry.entry_id,
+            stamp,
+            owner.service.attribution_store,
+            owner.service._schedules,
+        )
+    )

@@ -16,6 +16,25 @@ commit. A failed commit or changed policy rolls back both stores. Exact retained
 original replay does not advance Current. No alternate database, provider call,
 schema migration or permissive restore fallback is introduced.
 
+Physical setup captures its native creator before verification awaits and writes
+the same retained attribution receipt used by reload/reauth. Duplicate endpoint
+admission is repeated immediately after verification, before generic import-name
+checks. Explicit setup/save/recovery revalidates a failed retained Library worker
+before projecting the original receipt; closing/closed owners never reopen here.
+The operation's original actor remains separate from the current recovery admin.
+Native removal retains its original receipt and attempts attribution plus
+unconditional future-schedule cleanup inside one admitted worker call. A failed
+metadata write cannot close service admission between attribution and cleanup.
+The failed state and retained receipt still require explicit recovery/reopen;
+cleanup never publishes, retries or reassigns the original actor.
+
+Native command fixtures use real temporary HA users and normal refresh tokens.
+The pinned upstream request contract still uses hass_user; the fixture handles
+only aiohttp's known first-use assignment warning at that synchronous boundary.
+All product warnings remain fatal. Windows foundation CI has a bounded twenty-
+minute job budget after the 1,737-case run demonstrably exhausted ten minutes;
+individual test deadlines, required cases and no-skip rules are unchanged.
+
 Native shutdown treats an observed typed provider error as an operation outcome,
 not proof that cleanup failed. Unexpected child/History/base-stop failures still
 retain the incomplete-shutdown error. An actual ACK remains acknowledged even

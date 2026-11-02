@@ -90,6 +90,28 @@ class NativeRemovals:
                 Path(temporary).unlink(missing_ok=True)
         return stamp
 
+    def remove(self, entry_id, stamp, attribution, schedules):
+        """Complete target cleanup before the shared worker reports any failure."""
+        _off_loop()
+        identity(entry_id)
+        try:
+            if stamp is not None:
+                retained = self.prepare(entry_id, stamp)
+                attribution.record(
+                    SCOPE,
+                    (
+                        (
+                            retained["action"],
+                            entry_id + ":" + retained["operation"],
+                            retained["actor"],
+                        ),
+                    ),
+                )
+        finally:
+            # The caller's service gate may close on attribution failure. Keep
+            # both effects inside this one admitted worker, not a second call.
+            schedules.remove_target(entry_id)
+
     def recover(self, attribution, schedules):
         """Replay metadata and target cleanup only; never publish or enable a board."""
         entries = self.snapshot()["entries"]
