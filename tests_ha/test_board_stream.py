@@ -67,6 +67,7 @@ async def test_cached_get_is_complete_private_and_does_not_read_or_send(hass, lo
         "last_observed_at",
         "publish_status",
         "readback_status",
+        "history_status",
     }
     assert "synthetic-private-key" not in str(result)
     assert "synthetic.invalid" not in str(result)

@@ -162,8 +162,8 @@ async def test_failed_or_cancelled_platform_setup_drains_runtime(hass, cancel):
     failure = asyncio.CancelledError() if cancel else RuntimeError("synthetic platform failure")
     created = []
 
-    def create(*args):
-        coordinator = BoardCoordinator(*args)
+    def create(*args, **kwargs):
+        coordinator = BoardCoordinator(*args, **kwargs)
         created.append(coordinator)
         return coordinator
 

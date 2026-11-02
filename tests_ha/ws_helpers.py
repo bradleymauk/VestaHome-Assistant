@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 from homeassistant.components.websocket_api.connection import ActiveConnection
@@ -20,12 +19,19 @@ class Responses(list):
         self.received.set()
 
 
-def connection(hass, *, admin=True):
+def connection(hass, *, admin=True, user=None):
     responses = Responses()
 
     def receive(data):
         responses.append(json.loads(data) if isinstance(data, (str, bytes)) else data)
 
-    user = SimpleNamespace(is_admin=admin, name="Synthetic user", id="synthetic-user")
-    client = ActiveConnection(Mock(), hass, receive, user, None, None)
+    # Actual disposable HA auth, without a socket or JWT. Reviewer checks remain.
+    principals = hass.data["vestahome_test_principals"]
+    if user is None:
+        user, token = principals[admin]
+    else:
+        token = next(
+            value for value in user.refresh_tokens.values() if value.token_type == "normal"
+        )
+    client = ActiveConnection(Mock(), hass, receive, user, token, None)
     return client, responses

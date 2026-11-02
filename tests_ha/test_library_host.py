@@ -1,6 +1,7 @@
 """Real isolated HA startup/stop ownership without board entries or live data."""
 
 import asyncio
+import json
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,10 +11,40 @@ import pytest
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 
 from custom_components.vestahome import async_setup, async_unload_entry
+from custom_components.vestahome.connected_library_authority import ServerActor
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_host import DATA_KEY, async_setup_library
+
+
+async def connected(owner, op, **values):
+    """Trusted test adapter supplies a controller, never a browser actor field."""
+    actor = ServerActor(None, "synthetic_admin", "synthetic_browser", True)
+    return json.loads(
+        await owner.connected_library.request(
+            actor, json.dumps({"version": 2, "op": op, **values}), lambda: None
+        )
+    )["result"]
+
+
+async def create(owner):
+    policy = await connected(owner, "policy")
+    descriptor = {
+        "collection": policy["collection"],
+        "generation": policy["generation"],
+        "command": "create",
+        "arguments": {
+            "name": "Synthetic candle",
+            "category_id": SAVED_CATEGORY_ID,
+            "message": json.loads(LogicalMessage.blank().to_json()),
+        },
+    }
+    prepared = await connected(owner, "prepare", **descriptor)
+    result = await connected(
+        owner, "execute", token=prepared["token"], confirmed=False, **descriptor
+    )
+    return prepared["token"], result
 
 
 async def test_domain_setup_owns_one_library_and_normal_stop_closes_admission(hass):
@@ -21,15 +52,13 @@ async def test_domain_setup_owns_one_library_and_normal_stop_closes_admission(ha
     owner = hass.data[DATA_KEY]
     assert owner.service.state == "ready"
     assert owner.service.catalog_supported
-    page = await owner.service.async_page_items()
-    assert len(page.entries) == 30 and all(entry.is_original for entry in page.entries)
+    page = await connected(owner, "items")
+    assert len(page["entries"]) == 30 and all(entry["is_original"] for entry in page["entries"])
     assert owner.error is None
-    args = ("create", "Synthetic candle", SAVED_CATEGORY_ID, LogicalMessage.blank())
-    token = await owner.service.async_prepare(*args)
-    result = await owner.service.async_execute(token, *args)
+    token, result = await create(owner)
     assert await async_setup(hass, {})
     assert hass.data[DATA_KEY] is owner
-    assert await owner.service.async_reconcile(token) == result
+    assert await connected(owner, "reconcile", token=token) == result
     assert not hass.config_entries.async_entries("vestahome")
     hass.bus.async_fire_internal(EVENT_HOMEASSISTANT_STOP)
     await hass.async_block_till_done()
@@ -54,9 +83,7 @@ async def test_existing_empty_directory_fails_closed_without_disabling_setup(has
 
 async def test_board_entry_removal_does_not_close_or_delete_domain_library(hass):
     owner = await async_setup_library(hass)
-    args = ("create", "Synthetic candle", SAVED_CATEGORY_ID, LogicalMessage.blank())
-    token = await owner.service.async_prepare(*args)
-    result = await owner.service.async_execute(token, *args)
+    token, result = await create(owner)
     coordinator = SimpleNamespace(async_shutdown=AsyncMock())
     entry = SimpleNamespace(runtime_data=coordinator, data={})
     with patch.object(hass.config_entries, "async_unload_platforms", return_value=True):
@@ -64,7 +91,7 @@ async def test_board_entry_removal_does_not_close_or_delete_domain_library(hass)
     coordinator.async_shutdown.assert_awaited_once()
     assert entry.runtime_data is None
     assert owner.service.state == "ready"
-    assert await owner.service.async_reconcile(token) == result
+    assert await connected(owner, "reconcile", token=token) == result
     await owner.async_stop(None)
 
 

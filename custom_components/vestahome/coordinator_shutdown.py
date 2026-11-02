@@ -2,6 +2,8 @@
 
 import asyncio
 
+from .errors import LocalApiError
+
 
 class CoordinatorShutdownError(RuntimeError):
     """Redacted incomplete-cleanup outcome; never a publication retry instruction."""
@@ -55,7 +57,8 @@ class CoordinatorShutdown:
         if self.tasks:
             results = await asyncio.gather(*self.tasks, return_exceptions=True)
             self.failed |= any(
-                isinstance(result, BaseException) and not isinstance(result, asyncio.CancelledError)
+                isinstance(result, BaseException)
+                and not isinstance(result, (asyncio.CancelledError, LocalApiError))
                 for result in results
             )
         # Provider completion is not completion of the enclosing observation or

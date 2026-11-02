@@ -108,7 +108,19 @@ class InstallationRepository:
         return self.repository.page_categories(**options)
 
     def get_playground(self):
+        from .connected_library_repository import ConnectedLibraryRepository
+
+        if type(self.repository) is ConnectedLibraryRepository:
+            from .native_playground_storage import read
+
+            return read(self.repository)
         return self.repository.get_playground()
 
     def publish_playground(self, message, revision):
+        from .connected_library_repository import ConnectedLibraryRepository
+
+        if type(self.repository) is ConnectedLibraryRepository:
+            from .native_playground_storage import publish
+
+            return publish(self.repository, message, revision)
         return self.repository.publish_playground(message, revision)

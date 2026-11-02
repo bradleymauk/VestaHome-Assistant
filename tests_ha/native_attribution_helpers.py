@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import pytest
 from aiohttp.test_utils import make_mocked_request
+from aiohttp.web_exceptions import NotAppKeyWarning
 from homeassistant.auth.const import GROUP_ID_ADMIN
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
@@ -32,7 +33,10 @@ def requesting(user):
     request = None
     if user is not None:
         request = make_mocked_request("POST", "/api/config/config_entries/flow")
-        request["hass_user"] = user
+        # HA 2026.10.1 uses this string key. Expect only aiohttp's warning from
+        # this synthetic assignment; keep all other warnings fatal.
+        with pytest.warns(NotAppKeyWarning, match="RequestKey"):
+            request["hass_user"] = user
     token = current_request.set(request)
     try:
         yield
@@ -73,8 +77,7 @@ class NativeLifecycle:
         return entry
 
     async def command(self, user, action="read", settings=None):
-        client, responses = connection(self.hass)
-        client.user = user
+        client, responses = connection(self.hass, user=user)
         command = {"id": 1, "type": "vestahome/board_management", "action": action}
         if settings is not None:
             command["settings"] = json.dumps(settings)
@@ -116,6 +119,8 @@ async def native(hass):
     creator = await hass.auth.async_create_user("Synthetic creator", group_ids=[GROUP_ID_ADMIN])
     reviewer = await hass.auth.async_create_user("Synthetic reviewer", group_ids=[GROUP_ID_ADMIN])
     nonadmin = await hass.auth.async_create_user("Synthetic viewer", group_ids=[])
+    for user in (creator, reviewer, nonadmin):
+        await hass.auth.async_create_refresh_token(user, client_id="https://synthetic.invalid/")
     assert creator.is_admin and reviewer.is_admin and not nonadmin.is_admin
     with (
         patch(

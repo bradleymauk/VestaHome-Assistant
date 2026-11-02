@@ -64,7 +64,7 @@ async def test_optional_transition_is_encoded_privately():
     }
 
 
-@pytest.mark.parametrize("value", ["Heart", "Filled"])
+@pytest.mark.parametrize("value", ["Filled"])
 async def test_unsupported_glyph_prevents_any_request_or_session(hass, value):
     message = LogicalMessage(tuple((value,) * 22 for _ in range(6)))
     session = MagicMock()

@@ -26,7 +26,7 @@ VERIFY = "custom_components.vestahome.config_flow.async_verify_connection"
 async def begin_board(hass, data=None):
     menu = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     assert menu["type"] is FlowResultType.MENU
-    assert menu["menu_options"] == ["playground", "board"]
+    assert menu["menu_options"] == ["playground", "board", "import_configuration"]
     result = await hass.config_entries.flow.async_configure(
         menu["flow_id"], {"next_step_id": "board"}
     )

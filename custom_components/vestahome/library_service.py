@@ -81,7 +81,13 @@ def _publish_with_history(repository, history, record, current_revision, history
         repository = repository.repository
     if isinstance(history, HistoryInstallation):
         history = history.repository
-    return publish_with_history(history, repository, record, current_revision, history_revision)
+    from .connected_library_repository import ConnectedLibraryRepository
+    from .native_playground_storage import access
+
+    current = access(repository) if type(repository) is ConnectedLibraryRepository else None
+    return publish_with_history(
+        history, repository, record, current_revision, history_revision, access=current
+    )
 
 
 def _backup_history(repository, history, destination, timeout):

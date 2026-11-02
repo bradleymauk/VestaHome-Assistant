@@ -64,30 +64,36 @@ async def test_fresh_catalog_status_and_original_review_use_registered_admin_bou
     try:
         client, responses = connection(hass)
         status = await call(hass, client, responses, action="status")
-        assert status["result"] == {"state": "ready", "error": None, "catalog": True}
+        assert status["result"] == {
+            "state": "ready",
+            "error": None,
+            "catalog": True,
+            "connected": True,
+        }
+
+        async def connected(op, **values):
+            return decoded(
+                await call(hass, client, responses, payload={"version": 2, "op": op, **values})
+            )["result"]
+
         page = decoded(
-            await call(hass, client, responses, payload={"op": "page_items", "limit": 1})
-        )
+            await call(hass, client, responses, payload={"version": 2, "op": "items", "limit": 1})
+        )["result"]
         assert page["entries"][0]["is_original"]
         assert page["next_cursor"]["scope"][0] == "catalog-items"
-        review = decoded(
-            await call(hass, client, responses, payload={"op": "find_original", "name": "Candle"})
-        )
+        review = await connected("find_original", name="Candle")
+        policy = await connected("policy")
         descriptor = {
             "command": "replace_original",
+            "collection": policy["collection"],
+            "generation": policy["generation"],
             "arguments": {
                 "review": review,
                 "message": json.loads(LogicalMessage.blank().to_json()),
             },
         }
-        token = decoded(
-            await call(hass, client, responses, payload={"op": "prepare", **descriptor})
-        )
-        result = decoded(
-            await call(
-                hass, client, responses, payload={"op": "execute", "token": token, **descriptor}
-            )
-        )
+        prepared = await connected("prepare", **descriptor)
+        result = await connected("execute", token=prepared["token"], confirmed=True, **descriptor)
         assert result["status"] == "committed"
         denied, replies = connection(hass, admin=False)
         assert (await call(hass, denied, replies, action="status"))["error"][

@@ -229,7 +229,7 @@ async def test_invalid_replacement_does_not_cancel_pending_verification(loaded):
         await coordinator.async_publish(TARGET)
         await reached(waiting)
         task = coordinator._verification_task
-        unsupported = LogicalMessage(tuple(("Heart",) * 22 for _ in range(6)))
+        unsupported = LogicalMessage(tuple(("Filled",) * 22 for _ in range(6)))
         with pytest.raises(InvalidPublishMessage):
             await coordinator.async_publish(unsupported)
         assert coordinator._verification_task is task
@@ -240,7 +240,7 @@ async def test_invalid_replacement_does_not_cancel_pending_verification(loaded):
 
 @pytest.mark.parametrize("shutdown", [False, True])
 @pytest.mark.parametrize("late_failure", [None, InvalidAuth()])
-async def test_cancelled_send_rejects_late_acknowledgement_and_drains(
+async def test_cancelled_send_preserves_actual_ack_or_uncertainty_and_drains(
     loaded, shutdown, late_failure
 ):
     coordinator, _ = loaded
@@ -271,7 +271,9 @@ async def test_cancelled_send_rejects_late_acknowledgement_and_drains(
                 await stopping
             with pytest.raises(asyncio.CancelledError):
                 await publication
-            assert coordinator.publish_status is PublishStatus.UNCERTAIN
+            assert coordinator.publish_status is (
+                PublishStatus.ACKNOWLEDGED if late_failure is None else PublishStatus.UNCERTAIN
+            )
             assert coordinator.data == BLANK
             assert coordinator._verification_task is None
             assert post.await_count == 1

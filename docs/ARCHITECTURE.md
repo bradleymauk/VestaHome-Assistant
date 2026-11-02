@@ -1,5 +1,26 @@
 # Python foundation and boundaries
 
+## Native virtual Current on connected storage (BACK-066 / HA-003)
+
+Fresh native HA uses schema-seven role-bound content. InstallationRepository's
+virtual Current methods route through native_playground_storage on the existing
+serialized worker. Only this internal virtual-target boundary captures the fixed
+Assistant service actor against existing roles.json; missing, corrupt or
+restore-pending policy still denies. Legacy connected content entry points stay
+unavailable without AccessContext, and browser/computer content mutations retain
+their authenticated adapters and current-role checks.
+
+Atomic virtual Current/History publication accepts this exact native authority,
+validates both stores and rechecks policy before the attached rollback-journal
+commit. A failed commit or changed policy rolls back both stores. Exact retained
+original replay does not advance Current. No alternate database, provider call,
+schema migration or permissive restore fallback is introduced.
+
+Native shutdown treats an observed typed provider error as an operation outcome,
+not proof that cleanup failed. Unexpected child/History/base-stop failures still
+retain the incomplete-shutdown error. An actual ACK remains acknowledged even
+when its caller cancelled; failed/unknown sends retain uncertainty and never retry.
+
 ## Rotation source eligibility (BACK-120)
 
 The independent domain source policy excludes the canonical bundled Color Field

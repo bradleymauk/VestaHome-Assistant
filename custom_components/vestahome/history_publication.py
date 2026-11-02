@@ -8,6 +8,8 @@ import stat
 from datetime import datetime
 
 from . import library_playground
+from .connected_library_authority import AccessContext
+from .connected_library_repository import ConnectedLibraryRepository
 from .domain.history import HistoryError, HistoryRecord
 from .history_repository import HistoryRepository, _off_loop
 from .library_catalog_repository import CatalogRepository
@@ -16,9 +18,12 @@ from .library_database import APPLICATION_ID as LIBRARY_APPLICATION_ID
 from .library_database import SCHEMA_VERSION as LIBRARY_SCHEMA_VERSION
 from .library_records import LibraryRecords
 from .library_repository import SqliteLibrary
+from .publication_author import ASSISTANT_ACTOR
 
 
-def publish_playground(history, library, record, current_revision, history_revision):
+def publish_playground(
+    history, library, record, current_revision, history_revision, *, access=None
+):
     """Commit both stores or neither; exact retained retry never republishes."""
     _off_loop()
     if (
@@ -29,8 +34,21 @@ def publish_playground(history, library, record, current_revision, history_revis
         or not 0 <= current_revision < 2**63 - 1
         or type(history_revision) is not int
         or not 0 <= history_revision < 2**63 - 1
-        or type(library) not in (SqliteLibrary, CatalogRepository)
+        or type(library) not in (SqliteLibrary, CatalogRepository, ConnectedLibraryRepository)
     ):
+        raise HistoryError("invalid_history_publication")
+    connected = type(library) is ConnectedLibraryRepository
+    if connected:
+        if (
+            type(access) is not AccessContext
+            or not access.actor.controller
+            or access.actor.user != ASSISTANT_ACTOR
+            or access.actor.token != ASSISTANT_ACTOR
+            or access.authority.store.path != library.database._path.with_name("roles.json")
+        ):
+            raise HistoryError("invalid_history_publication")
+        access.check()
+    elif access is not None:
         raise HistoryError("invalid_history_publication")
     path = library.database._path
     if path.parent != history._path.parent or path == history._path:
@@ -46,7 +64,11 @@ def publish_playground(history, library, record, current_revision, history_revis
     # then rechecks collection identity and schema before touching Current.
     metadata = library.validate_startup()
     version = (
-        CATALOG_SCHEMA_VERSION if type(library) is CatalogRepository else LIBRARY_SCHEMA_VERSION
+        library.schema_version
+        if connected
+        else (
+            CATALOG_SCHEMA_VERSION if type(library) is CatalogRepository else LIBRARY_SCHEMA_VERSION
+        )
     )
 
     def attach(connection):
@@ -96,4 +118,9 @@ def publish_playground(history, library, record, current_revision, history_revis
             lambda: datetime.fromisoformat(record.summary.published_utc),
         )
 
-    return history._run(commit, write=True, prepare=attach)
+    result = history._run(
+        commit, write=True, prepare=attach, before_commit=access.check if connected else None
+    )
+    if connected:
+        access.check()
+    return result

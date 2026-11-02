@@ -8,6 +8,7 @@ from custom_components.vestahome.coordinator_shutdown import (
     CoordinatorShutdown,
     CoordinatorShutdownError,
 )
+from custom_components.vestahome.errors import InvalidAuth
 from tests.test_animation_player import SocketFreeTestLoop
 
 
@@ -27,6 +28,26 @@ class CoordinatorShutdownTests(unittest.IsolatedAsyncioTestCase):
             _close_presentations=lambda: None,
             _invalidate_readback=lambda: None,
         )
+
+    async def test_observed_provider_failure_is_not_an_incomplete_cleanup(self):
+        owner = self.owner()
+        entered = asyncio.Event()
+
+        async def provider():
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                raise InvalidAuth() from None
+
+        async def base():
+            return None
+
+        owner._send_task = asyncio.create_task(provider())
+        await entered.wait()
+        await CoordinatorShutdown(owner, base).close()
+        self.assertTrue(owner._closing)
+        self.assertIsInstance(owner._send_task.exception(), InvalidAuth)
 
     async def test_base_failure_still_cancels_io_and_closes_history_once(self):
         owner = self.owner()

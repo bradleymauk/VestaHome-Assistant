@@ -48,7 +48,10 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    # The 1,737-case Windows run reached the previous ten-minute job cap while
+    # still making progress. Preserve test deadlines/no-skip rules; allow a
+    # bounded larger runner budget for Windows disk/process overhead only.
+    timeout-minutes: ${{ matrix.os == 'windows-2025' && 20 || 10 }}
     env:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
