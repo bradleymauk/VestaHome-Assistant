@@ -2,9 +2,9 @@
 
 2026-11-02: BACK-066/HA-003 native/backend reconciliation is complete offline.
 Final source 88583f3 / hosted run 41546299446 passes 293 native HA and seven HTTP
-frontend tests. Local foundation passes 1,742; hosted Linux foundation/scale and
-both frontend jobs pass. Windows foundation is still running under its measured
-20-minute job budget; individual test deadlines are unchanged. Native Current
+frontend tests. Local foundation passes 1,742; hosted foundation/scale and frontend
+jobs pass on both Linux and Windows. The measured Windows 20-minute job budget
+is sufficient; individual test deadlines are unchanged. Native Current
 uses existing Assistant authority and atomic Current/History rollback; endpoint
 race checking, explicit failed-worker recovery and single-worker removal cleanup
 preserve original attribution and unconditional schedule cancellation. Existing
