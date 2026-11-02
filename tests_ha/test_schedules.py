@@ -97,7 +97,7 @@ async def test_schedule_reply_fences_connection_admin_and_owner(hass, mode):
     owner = hass.data[DATA_KEY]
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def held(*_args):
+    async def held(*_args, **_kwargs):
         entered.set()
         await release.wait()
         return '{"state":"uninitialized"}'

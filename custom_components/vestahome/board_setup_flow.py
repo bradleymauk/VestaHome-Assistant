@@ -269,7 +269,9 @@ class BoardSetupFlow:
 
     async def _async_finish_setup(self, draft):
         from .config_flow import async_verify_connection
+        from .native_attribution import options, request_actor
 
+        actor = request_actor()
         self._setup_alive()
         self._async_abort_entries_match({CONF_ORIGIN: draft.origin})
         await async_verify_connection(self.hass, draft)
@@ -295,13 +297,17 @@ class BoardSetupFlow:
                 "api_key": draft.api_key,
                 "board_id": details["board_id"],
             },
-            options={
-                "setup_appearance": details["appearance"],
-                "special_bit": details.get("special_bit", "Heart"),
-                "initial_area_id": area or None,
-                "initial_polling": details["polling"],
-                "subscribe_to_updates": details.get("subscribe_to_updates", True),
-            },
+            options=options(
+                {
+                    "setup_appearance": details["appearance"],
+                    "special_bit": details.get("special_bit", "Heart"),
+                    "initial_area_id": area or None,
+                    "initial_polling": details["polling"],
+                    "subscribe_to_updates": details.get("subscribe_to_updates", True),
+                },
+                actor,
+                "create_board",
+            ),
         )
         self._generated = None
         self._generated_token = None

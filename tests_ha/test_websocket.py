@@ -107,9 +107,11 @@ async def test_invalid_transition_does_not_disturb_current(hass, loaded, options
 
 async def test_flagship_incompatible_logical_value_is_rejected(hass, loaded):
     client, responses = connection(hass)
-    heart = LogicalMessage(tuple(("Heart",) * 22 for _ in range(6)))
+    unsupported = LogicalMessage(tuple(("Filled",) * 22 for _ in range(6)))
     with patch(SEND) as send:
-        result = await dispatch(hass, client, responses, request(loaded, message=heart.to_json()))
+        result = await dispatch(
+            hass, client, responses, request(loaded, message=unsupported.to_json())
+        )
     assert result["error"]["code"] == "invalid_publish_message"
     send.assert_not_called()
 

@@ -20,6 +20,7 @@ from custom_components.vestahome.websocket import (
     SEND_COMMAND,
     _snapshot,
 )
+from tests_ha.test_library_host import connected
 from tests_ha.test_websocket import dispatch
 from tests_ha.ws_helpers import connection
 
@@ -123,8 +124,8 @@ async def test_virtual_publish_refresh_reload_never_contacts_a_provider(hass, pl
         assert refreshed["result"]["readback_status"] == "idle"
         assert refreshed["result"]["playground_transition"] is None
         owner = hass.data[DATA_KEY]
-        items = (await owner.service.async_page_items()).entries
-        assert len(items) == 30 and all(item.is_original for item in items)
+        items = (await connected(owner, "items"))["entries"]
+        assert len(items) == 30 and all(item["is_original"] for item in items)
         assert await hass.config_entries.async_reload(playground.entry_id)
         assert playground.runtime_data.data == target
         assert playground.runtime_data.visual_transition is None

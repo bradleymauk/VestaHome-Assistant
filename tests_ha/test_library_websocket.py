@@ -4,6 +4,7 @@ import asyncio
 import json
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -54,6 +55,7 @@ async def library(hass):
         InstallationLibrary(Path(hass.config.path("vestahome", "library.sqlite3"))).validate_startup
     )
     assert await async_setup(hass, {})
+    await hass.async_block_till_done()
     yield hass.data[DATA_KEY]
     await hass.data[DATA_KEY].service.async_close()
 
@@ -94,7 +96,7 @@ async def test_fresh_catalog_status_and_original_review_use_registered_admin_bou
         }
         prepared = await connected("prepare", **descriptor)
         result = await connected("execute", token=prepared["token"], confirmed=True, **descriptor)
-        assert result["status"] == "committed"
+        assert result["affected"] == 1 and result["references"]
         denied, replies = connection(hass, admin=False)
         assert (await call(hass, denied, replies, action="status"))["error"][
             "code"
@@ -268,7 +270,7 @@ async def test_inflight_commit_is_owned_but_private_reply_is_fenced(hass, librar
             if change == "disconnect":
                 client.async_handle_close()
             elif change == "revoke":
-                client.user.is_admin = False
+                client.user = SimpleNamespace(is_admin=False)
             else:
                 hass.data[DATA_KEY] = object()
         finally:

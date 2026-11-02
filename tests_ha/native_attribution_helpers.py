@@ -1,6 +1,7 @@
 """Real HA managers/executors with synthetic principals and provider boundaries."""
 
 import json
+import warnings
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -24,7 +25,11 @@ from tests_ha.test_websocket import dispatch
 from tests_ha.ws_helpers import connection
 
 DOMAIN = "vestahome"
-DATA = {"origin": "http://synthetic.invalid:7000", "api_key": "synthetic-private-key"}
+DATA = {
+    "origin": "http://synthetic.invalid:7000",
+    "api_key": "synthetic-private-key",
+    "board_id": "synthetic_board_id",
+}
 
 
 @contextmanager
@@ -35,8 +40,14 @@ def requesting(user):
         request = make_mocked_request("POST", "/api/config/config_entries/flow")
         # HA 2026.10.1 uses this string key. Expect only aiohttp's warning from
         # this synthetic assignment; keep all other warnings fatal.
-        with pytest.warns(NotAppKeyWarning, match="RequestKey"):
+        # aiohttp warns only on the first use of a string key in the process.
+        with warnings.catch_warnings(record=True) as emitted:
+            warnings.simplefilter("always", NotAppKeyWarning)
             request["hass_user"] = user
+        assert all(
+            type(value.message) is NotAppKeyWarning and "RequestKey" in str(value.message)
+            for value in emitted
+        )
     token = current_request.set(request)
     try:
         yield

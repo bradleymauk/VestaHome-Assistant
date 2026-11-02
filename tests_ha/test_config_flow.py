@@ -19,7 +19,11 @@ from custom_components.vestahome.errors import (
 )
 
 DOMAIN = "vestahome"
-DATA = {"origin": "http://synthetic.invalid:7000", "api_key": "synthetic-private-key"}
+DATA = {
+    "origin": "http://synthetic.invalid:7000",
+    "api_key": "synthetic-private-key",
+    "board_id": "synthetic_board_id",
+}
 VERIFY = "custom_components.vestahome.config_flow.async_verify_connection"
 
 
@@ -56,7 +60,7 @@ async def test_verified_entry_saves_normalized_address_only_after_success(hass):
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == DATA
-    assert result["result"].unique_id is None
+    assert result["result"].unique_id == DATA["board_id"]
     assert verify.await_args.args[1].origin == DATA["origin"]
 
 
@@ -178,6 +182,8 @@ async def test_full_setup_creates_one_verified_named_entry_with_initial_preferen
         "setup_appearance": "White",
         "initial_area_id": area.id,
         "initial_polling": False,
+        "special_bit": "Heart",
+        "subscribe_to_updates": True,
     }
     verify.assert_awaited_once()
 
@@ -195,7 +201,12 @@ async def test_activation_requires_key_backup_and_read_without_repeating_enablem
     ):
         result = await begin_board(
             hass,
-            {"origin": DATA["origin"], "name": "Studio", "enablement_token": "synthetic-token"},
+            {
+                "origin": DATA["origin"],
+                "board_id": DATA["board_id"],
+                "name": "Studio",
+                "enablement_token": "synthetic-token",
+            },
         )
         assert result["step_id"] == "activated"
         assert not hass.config_entries.async_entries(DOMAIN)
