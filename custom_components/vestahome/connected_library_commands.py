@@ -50,6 +50,15 @@ class ConnectedCommands:
 
     def item(self, identity, action, revision=None):
         resource = self.records.resource(self.catalog, identity)
+        if (
+            action == "Overwrite"
+            and resource.kind == "CatalogOriginal"
+            and resource.deleted
+            and self.commands.review_original(identity).target_id is not None
+        ):
+            # A live saved replacement hides its immutable original. Reviewing
+            # another replacement still requires the original's warned rights.
+            resource = replace(resource, deleted=False)
         self.require(action, resource)
         if resource.kind == "LibraryItem":
             item = self.records.item(identity)
@@ -61,9 +70,18 @@ class ConnectedCommands:
         return resource
 
     def admit(self, command, arguments):
+        if type(command) is str and command.startswith("rotation_"):
+            from .rotation_commands import RotationCommands
+
+            return RotationCommands(self).admit(command, arguments)
         principal = self.context.principal
         self.records.name_owner = principal.group
-        if command == "create":
+        if command == "set_tags":
+            identity = arguments["identity"]
+            resource = self.item(identity, "Overwrite", arguments["revision"])
+            if resource.kind != "LibraryItem" or resource.catalog_asset is not None:
+                raise LibraryError("connected_unauthorized")
+        elif command == "create":
             self.require(
                 "Create", Resource("LibraryItem", principal.group, arguments.get("private", False))
             )
@@ -143,6 +161,10 @@ class ConnectedCommands:
             self.item(identity, action)
 
     def execute(self, command, arguments):
+        if command.startswith("rotation_"):
+            from .rotation_commands import RotationCommands
+
+            return RotationCommands(self).execute(command, arguments)
         args = dict(arguments)
         private = args.pop("private", None) if command in {"create", "copy"} else None
         previous = None
@@ -160,6 +182,9 @@ class ConnectedCommands:
                 message, inherited = source.message, self.records.ownership(source.id)[2]
             private = bool(inherited) if private is None else private
             result = self.commands.create(message=message, **args)
+            if identity not in self.catalog._ranks:
+                result = replace(result, tags=source.tags)
+                self.records.write_item(result)
         elif command == "restore":
             result = self._restore_item(args["identity"], args["revision"])
         elif command == "restore_original":

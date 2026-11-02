@@ -1,6 +1,19 @@
 import {UI_LABELS as SHARED_UI_LABELS} from './shared-labels.js';
 // Reviewed against the owner's AppText.Playground.cs edits on 2026-10-26.
 // Local presentation copy only: the authenticated imported snapshot is unchanged.
+export const ROTATION_LABELS=Object.freeze({
+  RotationScheduleTitle:'Schedule rotation',
+  ShowDeletedRotations:'show deleted rotations',
+  RestoreRotation:'restore rotation',
+  PurgeRotation:'delete permanently',
+  RotationCategoryName:'Category name',
+  RotationCategoryParent:'Parent rotation category',
+  SaveRotationCategory:'save category',
+  RemoveRotationCategory:'remove category',
+  RotationSchedulePreview:'Captured rotation',
+  RotationHistoryPublished:'Published rotation',
+  RotationLimit:'A rotation supports up to 120 boards and 240 KiB of captured content. Remove boards to continue.',
+});
 export const BOARD_LABELS=Object.freeze({
   EditLibraryBoard:'edit board',
   SaveMessageRenameCollision:'This name is already used by another saved board',

@@ -5,6 +5,14 @@ integration. No public release, upload, live installation or restart is authoriz
 by preparing this package. The upstream closed-WebSocket heartbeat issue remains
 an open deployment gate; browser/device/hardware evidence is incomplete.
 
+For current owned Library review without installation, use the pinned runtime:
+`-B -W error tools/frontend_review.py --port 8790 --physical-board --owned-library`.
+It serves the production Library/editor over schema-seven storage and the normal
+controller adapter. Public/private peer records and all edits are disposable;
+private records stay hidden. There is no current-board provider or publication
+in this mode. Stopping the server removes its temporary files. This does not
+establish installed HA or multi-computer acceptance.
+
 ## Version and package identity
 
 Do not confuse these three review surfaces:

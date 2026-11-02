@@ -1,22 +1,33 @@
 """One standalone executor; reserve before sending and never replay an uncertain run."""
 
 import asyncio
-import json
 from datetime import UTC, datetime
 from functools import partial
 
 from .attribution_store import PUBLICATION_ACTOR
-from .domain.connected_scheduling import approved
-from .domain.message import LogicalMessage
+from .domain.connected_scheduling import approved, quiet_from_shared
+from .domain.publication_content import decode
+from .domain.rotations import BoardRotation
 from .domain.scheduling import ScheduleError, instant, is_quiet
 from .errors import DeliveryUncertain, LocalApiError, OperationBusy
+from .rotation_run_records import RotationConflict
 from .schedule_wire import encode, parse, public
 
 
 class ScheduleRuntime:
     """Injected clock/target seams let tests run without HA, sockets or real time."""
 
-    def __init__(self, service, resolve, timezone, *, clock=lambda: datetime.now(UTC)):
+    def __init__(
+        self,
+        service,
+        resolve,
+        timezone,
+        *,
+        clock=lambda: datetime.now(UTC),
+        shared_settings=None,
+        prepare_shared_settings=None,
+        start_rotation=None,
+    ):
         self.service, self.resolve, self.timezone, self.clock = service, resolve, timezone, clock
         self.epoch = 0
         self.closed = False
@@ -25,6 +36,11 @@ class ScheduleRuntime:
         self.startup = True
         self.wake = asyncio.Event()
         self.manual_task = None
+        self.shared_settings = shared_settings
+        self.prepare_shared_settings = prepare_shared_settings
+        self.composing = False
+        self.start_rotation = start_rotation
+        self.rotation_tick = None
 
     async def call(self, method, *args, **kwargs):
         return await self.service._call(partial(method, *args, **kwargs))
@@ -47,11 +63,36 @@ class ScheduleRuntime:
     async def publication_guard(self, identity, *, override=False):
         """Manual Publish uses the same policy and one-request override as schedules."""
         target, epoch, timezone = self.resolve(identity), self.epoch, self.timezone()
-        value = await self.call(self.store.snapshot)
-        policy = value.get("quiet")
+
+        def settings_owner():
+            if self.shared_settings is not None:
+                return self.shared_settings()
+            return self.connected.settings if self.connected is not None else None
+
+        if settings_owner() is None and self.prepare_shared_settings is not None:
+            await self.prepare_shared_settings()
+        shared = settings_owner()
+        policy_epoch = shared.host.execution_epoch if shared is not None else None
+        if shared is not None:
+            value = (await shared.host.read(lambda: None)).document()["quiet_hours"]
+            policy, timezone = quiet_from_shared(value), value["time_zone"]
+        else:
+            value = await self.call(self.store.snapshot)
+            policy = value.get("quiet")
 
         def admit():
             if self.closed or self.resolve(identity) is not target or epoch != self.epoch:
+                raise ScheduleError("target_unavailable")
+            if (
+                settings_owner() is not shared
+                or shared is not None
+                and (
+                    shared.host.closed
+                    or shared.host.paused
+                    or shared.host.execution_epoch != policy_epoch
+                    or self.service.backup_paused
+                )
+            ):
                 raise ScheduleError("target_unavailable")
             if (
                 policy is not None
@@ -77,11 +118,15 @@ class ScheduleRuntime:
                 pass
 
     async def tick(self):
-        if self.closed or self.running:
+        if self.closed or self.running or self.composing:
             return
         self.running = True
         self.manual_task = asyncio.current_task()
         try:
+            if self.rotation_tick is not None:
+                await self.rotation_tick()
+            if self.connected is not None:
+                await self.connected.reconcile_rotation_sources()
             value = await self.call(self.store.snapshot)
             if value["state"] != "ready":
                 self.startup = False
@@ -113,8 +158,7 @@ class ScheduleRuntime:
                 await self.execute(entry, startup=startup)
             self.startup = False
         finally:
-            self.running = False
-            self.manual_task = None
+            await self._finish_pass()
 
     async def execute(
         self, entry, *, startup=False, request=None, authority=None, manual_access=None
@@ -199,15 +243,37 @@ class ScheduleRuntime:
             actor_context = PUBLICATION_ACTOR.set(
                 PUBLICATION_ACTOR.get() if manual and PUBLICATION_ACTOR.get() is not None else actor
             )
+            from .publication_scope import PUBLICATION_SCOPE, PublicationScope
+
+            scope = PUBLICATION_SCOPE.set(
+                PublicationScope(execution.access, scheduled=not manual, preflight=admission)
+                if execution is not None
+                else None
+            )
             try:
-                await target.async_publish(
-                    LogicalMessage.from_json(json.dumps(captured["message"])),
-                    admission=admission,
-                    **captured["options"],
-                )
+                content = decode(captured["message"])
+                if type(content) is BoardRotation:
+                    if not content.sources_eligible:
+                        raise ScheduleError("rotation_source")
+                    if not content.has_required_occurrences:
+                        raise ScheduleError("rotation_minimum")
+                    if self.start_rotation is None:
+                        raise ScheduleError("target_unavailable")
+                    await self.start_rotation(
+                        captured,
+                        content,
+                        admission=admission,
+                        scheduled=not manual,
+                        execution=execution,
+                    )
+                else:
+                    await target.async_publish(content, admission=admission, **captured["options"])
             finally:
+                PUBLICATION_SCOPE.reset(scope)
                 PUBLICATION_ACTOR.reset(actor_context)
             outcome = "published"
+        except RotationConflict:
+            outcome = "blocked" if manual else "rotation_conflict"
         except ScheduleError as error:
             outcome = (
                 error.code
@@ -219,6 +285,9 @@ class ScheduleRuntime:
                     "late",
                     "quiet_hours",
                     "blocked",
+                    "rotation_empty",
+                    "rotation_minimum",
+                    "rotation_source",
                 )
                 else "failed"
             )
@@ -245,7 +314,7 @@ class ScheduleRuntime:
             if self.connected is None:
                 raise ScheduleError("connected_policy_required")
             request["actor"] = connected_access.actor.digest.hex()
-        if request["op"] != "publish_now" or self.closed or self.running:
+        if request["op"] != "publish_now" or self.closed or self.running or self.composing:
             raise ScheduleError("schedule_running")
         self.running = True
         self.manual_task = asyncio.current_task()
@@ -276,7 +345,22 @@ class ScheduleRuntime:
                 }
             )
         finally:
-            self.running = False
+            await self._finish_pass()
+
+    async def _finish_pass(self):
+        # Keep the initiating task retained through asynchronous metadata loading.
+        # Closing can drain it; another clock/manual pass cannot overwrite it.
+        self.running = False
+        self.composing = True
+        try:
+            if (
+                not self.closed
+                and self.connected is None
+                and self.prepare_shared_settings is not None
+            ):
+                await self.prepare_shared_settings()
+        finally:
+            self.composing = False
             self.manual_task = None
 
     def begin_close(self):

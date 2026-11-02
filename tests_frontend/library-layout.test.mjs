@@ -1,19 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LIBRARY_RAIL,libraryRailWidth,libraryRailPreference,blankLibraryMessage,installLibraryLayout,installSaveCategoryAction,installCategoryAddOption,SAVE_CATEGORY_ADD,categoryDragPreview} from '../custom_components/vestahome/frontend/library-layout.js';
+import {LIBRARY_RAIL,libraryRailWidth,libraryRailPreference,blankLibraryMessage,installLibraryLayout,installSaveCategoryAction,installCategoryAddOption,SAVE_CATEGORY_ADD,libraryDragPreview} from '../custom_components/vestahome/frontend/library-layout.js';
 import {LibraryPanel,LIBRARY_EMPTY_TEXT} from '../custom_components/vestahome/frontend/library-panel.js';
 import {styles} from '../custom_components/vestahome/frontend/styles.js';
 
-test('Category drag image is a disposable visual copy without a live category identity',()=>{
-  const previous=globalThis.requestAnimationFrame,classes=new Set(['category-dragging']),removed=[];let cleanup,captured,appended;
-  const preview={style:{},removeAttribute:name=>removed.push(name),setAttribute(){},classList:{add:name=>classes.add(name),remove:name=>classes.delete(name)},remove(){this.removed=true;}};
-  const row={cloneNode:()=>preview,getBoundingClientRect:()=>({width:170,height:44}),parentElement:{append:value=>appended=value}};
-  globalThis.requestAnimationFrame=callback=>{cleanup=callback;};
-  try{
-    categoryDragPreview(row,{dataTransfer:{setDragImage:(...args)=>captured=args}});
-    assert.equal(appended,preview);assert.deepEqual(captured,[preview,24,20]);assert.deepEqual(removed,['data-category-id','id']);assert.ok(classes.has('category-drag-preview'));assert.ok(!classes.has('category-dragging'));assert.notEqual(preview.removed,true);cleanup();assert.equal(preview.removed,true);
-    categoryDragPreview({cloneNode:()=>assert.fail('Unsupported drag image must not clone a row')},{dataTransfer:{}});
-  }finally{if(previous===undefined)delete globalThis.requestAnimationFrame;else globalThis.requestAnimationFrame=previous;}
+test('Opaque drag visual follows the pointer and removes its listeners on every exit path',()=>{
+  for(const exit of ['drop','dragend','Escape','dispose']){
+    const classes=new Set(['category-dragging']),removed=[],listeners=new Map(),image={};let captured,appended;
+    const document={defaultView:{innerWidth:400,innerHeight:300},createElement:tag=>{assert.equal(tag,'canvas');return image;},addEventListener:(type,handler)=>listeners.set(type,handler),removeEventListener:(type,handler)=>{assert.equal(listeners.get(type),handler);listeners.delete(type);}};
+    const preview={style:{},querySelectorAll:()=>[],getBoundingClientRect:()=>({width:170,height:44}),removeAttribute:name=>removed.push(name),setAttribute(){},classList:{add:name=>classes.add(name),remove:name=>classes.delete(name)},remove(){this.removed=true;}};
+    const row={ownerDocument:document,cloneNode:()=>preview,getBoundingClientRect:()=>({width:170,height:44}),parentElement:{append:value=>appended=value}};
+    const cleanup=libraryDragPreview(row,{clientX:100,clientY:60,dataTransfer:{setDragImage:(...args)=>captured=args}});
+    assert.equal(appended,preview);assert.deepEqual(captured,[image,0,0]);assert.equal(image.width,1);assert.equal(image.height,1);assert.deepEqual(removed,['data-category-id','data-item','id','tabindex']);assert.ok(classes.has('library-drag-preview'));assert.ok(!classes.has('category-dragging'));assert.equal(preview.inert,true);assert.equal(preview.style.left,'116px');assert.notEqual(preview.removed,true);
+    listeners.get('dragover')({clientX:390,clientY:290});assert.equal(preview.style.left,'222px');assert.equal(preview.style.top,'248px');
+    if(exit==='dispose')cleanup();else if(exit==='Escape')listeners.get('keydown')({key:'Escape'});else listeners.get(exit)();
+    assert.equal(preview.removed,true);assert.equal(listeners.size,0);cleanup();
+  }
+  libraryDragPreview({cloneNode:()=>assert.fail('Unsupported drag image must not clone a row')},{dataTransfer:{}});
 });
 
 test('Saved focus encloses its row, editors contrast, and Add category advertises drag and drop',()=>shell(async value=>{

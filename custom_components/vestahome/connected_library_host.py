@@ -6,7 +6,16 @@ from functools import partial
 
 from .connected_library_authority import ConnectedAuthority, ServerActor
 from .connected_library_repository import ConnectedLibraryRepository
-from .connected_library_wire import ManagementRequest, QuietRequest, ScheduleRequest, dispatch
+from .connected_library_wire import (
+    BoardSettingsRequest,
+    HistoryRequest,
+    ManagementRequest,
+    MergeRequest,
+    PublicationRequest,
+    QuietRequest,
+    ScheduleRequest,
+    dispatch,
+)
 from .connected_management_host import ConnectedManagement
 from .connected_settings_policy import RoleFence
 from .domain.library import LibraryError
@@ -14,6 +23,7 @@ from .domain.shared_settings import SharedSettings, SharedSettingsError
 from .gateway_commit_fence import CommitFence
 from .library_installation import InstallationRepository
 from .library_receipts import REQUEST_BYTES
+from .rotation_publication import RotationPublicationRequest
 
 
 def attach(service, store):
@@ -39,6 +49,17 @@ class ConnectedLibraryHost:
         self.backup_participants = ()
         self.management = ConnectedManagement(self)
         self._worker_gate = asyncio.Lock()
+        from .connected_publication import ConnectedPublication
+
+        self.publications = ConnectedPublication(self)
+        library.service.history_author = self.history_author
+
+    def history_author(self, actor):
+        """History calls this on its retained worker; names grant no authority."""
+        from .publication_author import resolve
+
+        self._current()
+        return resolve(actor, self.authority.store.read())
 
     async def _call(self, call):
         """Serialize connected read/change phases without holding a worker while waiting."""
@@ -123,9 +144,12 @@ class ConnectedLibraryHost:
             raise LibraryError("connected_unauthorized")
         if type(payload) is not str or not 1 <= len(payload) <= REQUEST_BYTES:
             raise LibraryError("invalid_library_request")
+        checks = []
 
         def current():
             admission()
+            for check in checks:
+                check()
             if library.connected_library is not self or library._stop_task is not None:
                 raise LibraryError("connected_unauthorized")
 
@@ -144,7 +168,63 @@ class ConnectedLibraryHost:
                     service.attribution_store,
                 )
             )
-            if type(result) is QuietRequest:
+            if (
+                type(result) is str
+                and library.connected_rotations is not None
+                and json.loads(payload)["op"] == "policy"
+            ):
+                document = json.loads(result)
+                document["result"]["rotation_execution"] = 1
+                result = json.dumps(document, separators=(",", ":"))
+            if type(result) is MergeRequest:
+                from .owned_merge_host import request as merge_request
+
+                result = await merge_request(self, result, current, fence)
+            elif type(result) is HistoryRequest:
+                from .connected_history import read
+
+                result = await self._call(partial(read, self, result, current))
+            elif type(result) is BoardSettingsRequest:
+                settings = getattr(library, "connected_board_settings", None)
+                if settings is None:
+                    raise LibraryError("shared_settings_unavailable")
+                result = json.dumps(
+                    dict(
+                        version=2,
+                        result=await settings.request(
+                            result.access,
+                            result.request,
+                            current,
+                            fence,
+                            checks.append,
+                        ),
+                    ),
+                    separators=(",", ":"),
+                )
+            elif type(result) is RotationPublicationRequest:
+                rotations = library.connected_rotations
+                if rotations is None:
+                    raise LibraryError("rotation_execution_unavailable")
+                result = json.dumps(
+                    dict(
+                        version=2,
+                        result=await rotations.publications.request(
+                            result.access, result.request, current, fence
+                        ),
+                    ),
+                    separators=(",", ":"),
+                )
+            elif type(result) is PublicationRequest:
+                result = json.dumps(
+                    dict(
+                        version=2,
+                        result=await self.publications.request(
+                            result.access, result.request, current
+                        ),
+                    ),
+                    separators=(",", ":"),
+                )
+            elif type(result) is QuietRequest:
                 result = await self._quiet(result, current, fence)
             elif type(result) is ScheduleRequest:
                 scheduler = library.connected_schedules
@@ -171,11 +251,25 @@ class ConnectedLibraryHost:
 
     async def _quiet(self, quiet, admission, fence):
         service = self.library.service
+        policy = await service._call(partial(self.repository.query, quiet.access, {"op": "policy"}))
         participant = self.library.shared_settings
+        if participant is None:
+            loader = getattr(self.library, "connected_board_settings", None)
+            if loader is not None:
+
+                def loading():
+                    admission()
+                    if service.backup_paused or self.library.board_configuration.backup_held:
+                        raise LibraryError("quiet_hours_unavailable")
+
+                async with loader.gate:
+                    loading()
+                    participant = await loader.open(
+                        (*loader.context(), policy["collection"]), loading
+                    )
         if participant is None:
             raise LibraryError("quiet_hours_unavailable")
         current = await participant.host.read(admission)
-        policy = await service._call(partial(self.repository.query, quiet.access, {"op": "policy"}))
         if (
             current.context[2] != policy["collection"]
             or self.library.shared_settings is not participant

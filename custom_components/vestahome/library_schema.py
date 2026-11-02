@@ -45,9 +45,15 @@ def schema_statements():
 
 def create_schema(connection, identity):
     """Create record-oriented tables inside the caller's explicit transaction."""
-    for statement in schema_statements():
+    from .library_tag_records import schema_statements as tag_schema
+
+    for statement in schema_statements() + tag_schema():
         connection.execute(statement)
     connection.execute("INSERT INTO collection VALUES (1, ?, 0, 0, 1, 0)", (identity,))
+    connection.execute("INSERT INTO library_metadata_schema VALUES(1,1)")
+    from .rotation_records import initialize as initialize_rotations
+
+    initialize_rotations(connection)
     connection.execute(
         "INSERT INTO playground VALUES (1, ?, 0, NULL)", (LogicalMessage.blank().to_json(),)
     )

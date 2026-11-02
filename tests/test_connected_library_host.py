@@ -136,6 +136,27 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         result = await _dispatch(None, client, b'{"version":2,"op":"policy"}', self.library, live)
         self.assertEqual(json.loads(result)["result"]["role"], "User")
         self.assertIn("grant", checked)
+        for op, fields in (
+            (
+                "customization_initialize",
+                dict(
+                    operation=str(uuid4()),
+                    profile=dict(name="Alex", accent="#F59E0B", preview="Realistic"),
+                ),
+            ),
+            ("customization_update", dict(operation=str(uuid4()), field="name", value="Sam")),
+        ):
+            await _dispatch(
+                None,
+                client,
+                json.dumps(dict(version=2, op=op, **fields)).encode(),
+                self.library,
+                live,
+            )
+        rendered = await _dispatch(
+            None, client, b'{"version":2,"op":"customization_get"}', self.library, live
+        )
+        self.assertEqual(json.loads(rendered)["result"]["profile"]["name"], "Sam")
         with self.assertRaises(LibraryError):
             await _dispatch(
                 None, client, b'{"version":2,"op":"policy","role":"Admin"}', self.library, live

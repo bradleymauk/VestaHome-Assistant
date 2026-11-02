@@ -25,6 +25,109 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
     worker = host_tests.ConnectedLibraryHostTests.worker
     send = host_tests.ConnectedLibraryHostTests.send
 
+    async def test_linked_customizations_use_selected_primary_and_independent_accepted_updates(
+        self,
+    ):
+        async def initialize(actor, name, accent, preview):
+            return await self.send(
+                actor,
+                "customization_initialize",
+                operation=str(uuid4()),
+                profile=dict(name=name, accent=accent, preview=preview),
+            )
+
+        await initialize("alice", "Alex", "#F59E0B", "Realistic")
+        await initialize("bob", "Jordan", "#3B82F6", "Simple")
+        historical = await self.worker(
+            partial(self.create, "alice", "Historical private board", True)
+        )
+        source = (await self.send("alice", "customization_get"))["group"]
+        with self.assertRaises(LibraryError):
+            await self.send(
+                "controller", "computer_review", kind="link", source="alice", target="bob"
+            )
+        await self.manage("link", "alice", "bob", primary=source)
+        current = await self.send("bob", "customization_get")
+        self.assertEqual(
+            current["profile"], dict(name="Alex", accent="#F59E0B", preview="Realistic")
+        )
+        operation = str(uuid4())
+        receipt = await self.send(
+            "bob", "customization_update", operation=operation, field="accent", value="#A855F7"
+        )
+        self.assertEqual(
+            receipt, await self.send("bob", "customization_original", operation=operation)
+        )
+        self.assertEqual(
+            receipt,
+            await self.send(
+                "bob", "customization_update", operation=operation, field="accent", value="#A855F7"
+            ),
+        )
+        await self.send(
+            "alice", "customization_update", operation=str(uuid4()), field="name", value="Sam"
+        )
+        await self.send(
+            "bob", "customization_update", operation=str(uuid4()), field="preview", value="Simple"
+        )
+        await initialize("alice", "Stale", "#EF4444", "Realistic")
+        for actor in ("alice", "bob"):
+            self.assertEqual(
+                (await self.send(actor, "customization_get"))["profile"],
+                dict(name="Sam", accent="#A855F7", preview="Simple"),
+            )
+        with self.assertRaises(LibraryError):
+            await self.send("alice", "customization_original", operation=operation)
+        rows = (await self.send("controller", "computer_status"))["group_customizations"]
+        self.assertEqual(rows[current["group"]], dict(name="Sam", accent="#A855F7"))
+        rendered = await self.send("bob", "get", identity=historical["id"], presentation=True)
+        self.assertEqual((rendered["author"], rendered["author_accent"]), ("Sam", "#A855F7"))
+        for key in ("id", "revision", "captured_utc", "ownership", "message"):
+            self.assertEqual(rendered[key], historical[key])
+        profiles = (await self.send("bob", "customization_get"))["profiles"]
+        self.assertEqual(profiles[source], profiles[current["group"]])
+        reopened = await self.worker(lambda: ConnectedRoleStore(self.roles.path).read())
+        self.assertEqual(reopened["customizations"][current["group"]]["preview"], "Simple")
+
+    async def test_customization_requests_cannot_supply_authority_or_unvalidated_fields(self):
+        for actor, op, values in (
+            ("controller", "customization_get", {}),
+            ("alice", "customization_get", {"group": str(uuid4())}),
+            (
+                "alice",
+                "customization_initialize",
+                {
+                    "operation": str(uuid4()),
+                    "profile": dict(name="Alex", accent="url(unsafe)", preview="Realistic"),
+                },
+            ),
+            (
+                "alice",
+                "customization_update",
+                {"operation": str(uuid4()), "field": "role", "value": "Admin"},
+            ),
+        ):
+            with self.assertRaises(LibraryError):
+                await self.send(actor, op, **values)
+
+    async def test_presentation_commit_cannot_change_any_authority_field(self):
+        before = await self.worker(self.roles.read)
+        epoch = self.roles.execution_epoch
+
+        def attempt():
+            self.roles.change_presentation(
+                before["revision"],
+                lambda value: value["groups"].update(
+                    {value["computers"]["alice"]["group"]: "Admin"}
+                ),
+                live,
+            )
+
+        with self.assertRaises(ApprovalError):
+            await self.worker(attempt)
+        self.assertEqual(before, await self.worker(self.roles.read))
+        self.assertEqual(epoch, self.roles.execution_epoch)
+
     async def manage(self, kind, source, target, **values):
         review = await self.send(
             "controller", "computer_review", kind=kind, source=source, target=target, **values
@@ -39,15 +142,38 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         await self.worker(partial(self.create, "alice", "Private name", True))
         await self.manage("link", "alice", "bob")
         value = await self.send("controller", "computer_status")
-        self.assertEqual(set(value), {"revision", "restore_pending", "computers"})
+        self.assertEqual(set(value), {"revision", "auto_approve", "restore_pending", "computers"})
+        self.assertFalse(value["auto_approve"])
         rows = {row["client"]: row for row in value["computers"]}
         self.assertEqual(rows["alice"]["group"], rows["bob"]["group"])
         self.assertEqual(rows["bob"]["role"], "User")
         for row in rows.values():
-            self.assertEqual(set(row), {"client", "approved", "group", "role"})
+            self.assertEqual(set(row), {"client", "approved", "group", "role", "app_version"})
         for actor in ("alice", "owner", "admin"):
             with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
                 await self.send(actor, "computer_status")
+
+    async def test_version_report_is_bound_to_current_computer_and_survives_reopen(self):
+        before = (await self.send("alice", "policy"))["policy_revision"]
+        reply = await self.send("alice", "client_version", app_version="1.2.3")
+        self.assertGreater(int(reply["policy_revision"]), int(before))
+        repeated = await self.send("alice", "client_version", app_version="1.2.3")
+        self.assertEqual(reply, repeated)
+        rows = {
+            row["client"]: row
+            for row in (await self.send("controller", "computer_status"))["computers"]
+        }
+        self.assertEqual(rows["alice"]["app_version"], "1.2.3")
+        self.assertIsNone(rows["bob"]["app_version"])
+        reopened = ConnectedRoleStore(self.roles.path)
+        self.assertEqual((await self.worker(reopened.read))["client_versions"], {"alice": "1.2.3"})
+        for actor, fields in (
+            ("controller", {}),
+            ("alice", {"client": "bob"}),
+            ("alice", {"app_version": "<unsafe>"}),
+        ):
+            with self.assertRaises(LibraryError):
+                await self.send(actor, "client_version", **({"app_version": "1.2.3"} | fields))
 
     async def test_controller_can_inspect_restore_hold_without_releasing_or_approving_it(self):
         def hold():
@@ -254,6 +380,36 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             "controller", "computer_commit", operation=operation, review=review, confirmed=True
         )
         self.assertEqual(repeated, result)
+
+    async def test_failed_revoked_replacement_keeps_policy_and_retires_the_worker(self):
+        import errno
+        from unittest.mock import patch
+
+        from custom_components.vestahome.library_database import LibraryStorageError
+
+        await self.manage("revoke", "alice", "alice")
+        review = await self.send(
+            "controller", "computer_review", kind="replace", source="alice", target="bob"
+        )
+        before = await self.worker(self.roles.path.read_bytes)
+        with patch(
+            "custom_components.vestahome.computer_policy.os.replace",
+            side_effect=PermissionError(errno.EACCES, "PRIVATE"),
+        ) as replace:
+            with self.assertLogs(level="ERROR") as logs:
+                with self.assertRaises(LibraryStorageError):
+                    await self.send(
+                        "controller",
+                        "computer_commit",
+                        operation=str(uuid4()),
+                        review=review,
+                        confirmed=True,
+                    )
+        self.assertEqual(replace.call_count, 1)
+        self.assertEqual(before, await self.worker(self.roles.path.read_bytes))
+        self.assertEqual(self.library.service.state, "failed")
+        self.assertIn("stage=replace code=13", "".join(logs.output))
+        self.assertNotIn("PRIVATE", "".join(logs.output))
 
     async def test_replacement_can_recover_records_of_an_already_revoked_lost_computer(self):
         board = await self.worker(partial(self.create, "alice", "Lost computer private", True))

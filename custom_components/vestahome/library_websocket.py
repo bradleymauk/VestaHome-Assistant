@@ -118,6 +118,12 @@ async def websocket_library(hass, connection, msg):
                 "state": owner.service.state,
                 "error": _code(owner.error) if owner.error else None,
                 "catalog": owner.service.catalog_supported,
+                **(
+                    {"connected": True}
+                    if getattr(owner, "connected_required", False)
+                    or getattr(owner, "connected_library", None) is not None
+                    else {}
+                ),
             },
         )
         return
@@ -135,6 +141,12 @@ async def websocket_library(hass, connection, msg):
                     "state": owner.service.state,
                     "error": _code(owner.error) if owner.error else None,
                     "catalog": owner.service.catalog_supported,
+                    **(
+                        {"connected": True}
+                        if getattr(owner, "connected_required", False)
+                        or getattr(owner, "connected_library", None) is not None
+                        else {}
+                    ),
                 }
             else:
                 if getattr(owner, "connected_library", None) is not None:
@@ -144,8 +156,10 @@ async def websocket_library(hass, connection, msg):
                         hass, connection, owner, msg.get("payload"), lease
                     )
                 else:
+                    from .publication_author import ASSISTANT_ACTOR
+
                     payload = await owner.service.async_request(
-                        msg.get("payload"), actor=getattr(user, "id", None)
+                        msg.get("payload"), actor=ASSISTANT_ACTOR
                     )
                 result = {"payload": payload}
         except (LibraryError, LibraryStorageError) as error:

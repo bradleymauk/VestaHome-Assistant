@@ -32,7 +32,11 @@ def rehearse():
         for path in sorted(source.rglob("*")):
             if "__pycache__" in path.parts or not path.is_file():
                 continue
-            if path.is_symlink() or path.suffix not in (".py", ".js", ".json"):
+            if path.is_symlink() or (
+                path.suffix not in (".py", ".js", ".json")
+                and path.relative_to(source).as_posix()
+                not in ("UNICODE-LICENSE.txt", "services.yaml")
+            ):
                 raise ValueError("Unexpected product snapshot input.")
             relative = path.relative_to(ROOT)
             target = package / relative

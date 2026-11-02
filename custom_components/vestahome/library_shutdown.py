@@ -1,0 +1,100 @@
+"""One retained shutdown: isolate faults without releasing live operation owners."""
+
+import asyncio
+
+
+class LibraryShutdown:
+    def __init__(self, owner, budget):
+        self.owner = owner
+        self.budget = budget
+        self.failed = False
+        self.participants = []
+        self.scheduler = ()
+        self.publications = ()
+        self.rotations = ()
+        self.configuration = None
+        self.adoption = None
+
+    def begin(self):
+        owner = self.owner
+        # Publish completion before callbacks; no caller cancellation owns this task.
+        owner._stop_task = asyncio.create_task(self.drain(), name="vestahome-stop")
+        self.configuration = getattr(owner.board_configuration, "pending", None)
+        self.adoption = getattr(owner.adoption, "_task", None)
+        self.call(owner.board_configuration.begin_close)
+        self.call(owner.adoption.disable)
+        for participant in (owner.shared_settings, owner.board_provisioning):
+            if participant is not None:
+                host = participant.host
+                self.participants.append((host, getattr(host, "_pending", None)))
+                self.call(host.begin_close)
+        if owner.connected_library is not None:
+            publisher = owner.connected_library.publications
+            self.publications = self.call(getattr(publisher, "begin_close", lambda: ())) or ()
+        if owner.scheduler is not None:
+            captured = (
+                getattr(owner.scheduler, "task", None),
+                getattr(owner.scheduler, "manual_task", None),
+            )
+            returned = self.call(owner.scheduler.begin_close) or ()
+            self.scheduler = tuple(
+                task for task in set(captured) | set(returned) if isinstance(task, asyncio.Future)
+            )
+        rotations = getattr(owner, "connected_rotations", None)
+        if rotations is not None:
+            self.rotations = self.call(rotations.begin_close) or ()
+        self.call(lambda: owner.service.begin_shutdown((*self.scheduler, *self.rotations)))
+
+    def call(self, action):
+        try:
+            return action()
+        except Exception, asyncio.CancelledError:
+            self.failed = True
+            return None
+
+    async def attempt(self, action):
+        try:
+            await action()
+        except Exception, asyncio.CancelledError:
+            self.failed = True
+
+    async def settle(self, tasks, *, allow_cancelled=False):
+        tasks = tuple(task for task in tasks if isinstance(task, asyncio.Future))
+        if tasks:
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            self.failed |= any(
+                isinstance(result, BaseException)
+                and not (allow_cancelled and isinstance(result, asyncio.CancelledError))
+                for result in results
+            )
+
+    async def drain(self):
+        owner = self.owner
+        await self.attempt(owner.board_configuration.stop)
+        await self.settle((self.configuration,))
+        if owner.connected_library is not None:
+            await self.attempt(owner.connected_library.publications.close)
+        await self.settle(self.publications)
+        if owner.scheduler is not None:
+            await self.attempt(lambda: owner.scheduler.wait_closed(self.scheduler))
+        await self.settle(self.scheduler)
+        rotations = getattr(owner, "connected_rotations", None)
+        if rotations is not None:
+            await self.attempt(rotations.close)
+        await self.settle(self.rotations, allow_cancelled=True)
+        await self.attempt(owner.adoption.drain)
+        await self.settle((self.adoption,))
+        for participant, pending in self.participants:
+            await self.attempt(participant.stop)
+            await self.settle((pending,))
+        # Includes late ACK capture tasks from publishers admitted before stop.
+        # New external work remains fenced while their final writes settle.
+        try:
+            await owner.service.drain_publication_history()
+        except Exception, asyncio.CancelledError:
+            # Failure to prove settlement never releases storage ownership.
+            owner._shutdown_incomplete()
+            return
+        await self.attempt(lambda: owner.service.async_close(timeout=self.budget))
+        if self.failed:
+            owner._shutdown_incomplete()

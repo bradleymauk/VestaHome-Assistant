@@ -42,13 +42,18 @@ class SharedBoardApplicationTests(unittest.IsolatedAsyncioTestCase):
             None,
         )
 
-    async def apply(self, proposed=None, check=lambda: None):
+    async def apply(self, proposed=None, check=lambda: None, *, metadata_only=False):
         with patch.dict(
             sys.modules, {"homeassistant.const": SimpleNamespace(CONF_API_KEY="api_key")}
         ):
             return await self.owner.run_management(
                 lambda: apply_entry(
-                    self.native.hass, self.manager, "board-a", proposed or self.proposed, check
+                    self.native.hass,
+                    self.manager,
+                    "board-a",
+                    proposed or self.proposed,
+                    check,
+                    metadata_only=metadata_only,
                 ),
                 check,
             )
@@ -75,6 +80,18 @@ class SharedBoardApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.entries.entry.data["api_key"], "")
         self.assertEqual(self.entries.unloads, ["board-a"])
         self.assertEqual(self.entries.reloads, [])
+
+    async def test_metadata_only_application_preserves_local_credentials_and_options(self):
+        self.entries.entry.data["enablement_token"] = "synthetic-local-enablement"
+        self.assertEqual(await self.apply(metadata_only=True), "applied")
+        entry = self.entries.entry
+        self.assertEqual(entry.data["api_key"], "old-key")
+        self.assertEqual(entry.data["enablement_token"], "synthetic-local-enablement")
+        self.assertEqual(entry.data["origin"], self.proposed.endpoint)
+        self.assertEqual(entry.options["shared_location"], self.proposed.location)
+        self.assertFalse(entry.pref_disable_polling)
+        self.assertEqual(self.devices.writes, [])
+        self.assertEqual(self.entries.reloads, ["board-a"])
 
     async def test_failure_after_hold_requires_explicit_recovery_and_never_reloads(self):
         original = self.entries.async_update_entry

@@ -120,7 +120,7 @@ class GatewayRuntimeTests(unittest.IsolatedAsyncioTestCase):
             {"enabled": False, "origin": "private"},
             {"enabled": True},
             {**self.settings["gateway"], "token": "private"},
-            {**self.settings["gateway"], "origin": "http://synthetic.invalid/"},
+            {**self.settings["gateway"], "origin": "http://8.8.8.8/"},
             {**self.settings["gateway"], "checkpoint_directory": "relative"},
             {**self.settings["gateway"], "checkpoint_directory": str(self.config_root / "check")},
             {**self.settings["gateway"], "checkpoint_directory": str(self.root)},

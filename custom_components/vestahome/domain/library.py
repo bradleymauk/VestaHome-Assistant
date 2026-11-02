@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from ._library_names import SAVED_CATEGORY_ID
+from .hashtags import HashtagSet
 from .library_names import comparison_key, normalize_name, restored_name
 from .message import LogicalMessage
 
@@ -41,6 +42,7 @@ class LibraryItem:
     deleted_utc: str | None = None
     device_type: str = "Flagship"
     deleted_category_name: str | None = None
+    tags: HashtagSet = HashtagSet()
 
 
 def _identity(value):

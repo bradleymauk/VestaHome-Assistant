@@ -1,6 +1,329 @@
 # VestaHome Assistant work status
 
-## Current reconciliation — 2026-10-29
+2026-11-02: Owner authorized a checkpoint review branch and CI for the accumulated
+backend/rotation/metadata/LAN work. Existing unpublished history is preserved;
+candidate/history credential-marker checks report no findings and local ignored
+configuration/artifacts are excluded. Pinned offline evidence is 1,737 foundation
+tests plus 686 frontend tests; imported contract, lint and format checks pass.
+The existing Linux HA/runtime/browser CI uses disposable fixtures, never the
+owner's live HA or physical board. Hosted results are pending. Parent ENG-005/
+HA-003 owns final acceptance; no merge, release or deployment is authorized.
+
+2026-11-01: The authorized policy/retention/portable-host pass adds fixed-stage
+numeric policy I/O diagnostics, closes failed-stream descriptors and preserves
+primary failures across temporary cleanup. Permission-fault replacement remains
+fail-closed with one attempt. Original intermittent errno-13 cause is unresolved.
+Target leases preserve holders/waiters and release idle keys; durable identities
+remain stored. Parent VestaHome TODO owns measurements, tests and the refreshed
+Excel backlog; hardening-full.log retains the full offline gate evidence.
+
+2026-11-01: The authorized workflow/reuse/portability follow-through fixes late
+rotation-to-schedule draft installation and shares integer input presentation
+across rotation, transition and Settings callers. Parent VestaHome TODO owns
+scope, validation and the refreshed workbook. Preserve followthrough-full.log:
+one revoked-computer replacement failed with OS errno 13/library_unavailable.
+Three exact diagnostic cases and the instrumented full gate pass; that does not
+establish its cause. Keep followthrough-storage-diagnostic.log and
+followthrough-instrumented-full.log; no timeout/assertion/admission was relaxed.
+
+2026-11-01: BACK-123 offline publish actions are implemented through the normal
+coordinator ACK owner, per-target native options, registry discovery and Settings
+UI. The native action-publication bridge preserves admission and suppresses
+causal follow-up actions. Parent VestaHome TODO owns final evidence, remaining
+acceptance and the Excel inventory; installed HA and physical-board behavior
+are not claimed by the offline gate.
+
+2026-11-01: The next offline pass expands fixed safe worker-failure categories
+and verifies that an injected retained-worker fault is observed and closes
+admission. Further exact restore/reapproval repetitions do not reproduce the old
+failure. Its cause remains unresolved and awaits recurrence evidence; do not
+recommend unchanged reruns as a fix. The parent TODO owns all final native/HA/
+frontend evidence, remaining slices and the refreshed Excel snapshot.
+
+2026-11-01: The subsequent ten-item offline pass adds shared saved-metadata/query
+vectors, explicit timestamp/identity/type admission and safe unexpected-worker
+diagnostics. The parent VestaHome TODO owns complete validation evidence and
+remaining work; the original intermittent restore/approval cause remains open.
+Passing reruns do not diagnose it. No installed HA or physical board is claimed.
+
+2026-11-01: The authorized six offline review/follow-through passes add actual
+rotation lifecycle/folder consumers, clear stale private management state and
+index category navigation. The parent TODO owns the 114 focused native / 675
+frontend / 1,666 full-gate evidence, measured scale results and the unresolved
+first-run synthetic restore/approval storage error. Thirty isolated diagnostic
+repetitions and an instrumented unchanged full gate pass; that does not identify
+the original cause. Preserve six-pass-ha-full.log, six-pass-restore-diagnostic.log
+and six-pass-ha-diagnostic-full.log. No assertion, deadline or role check was
+weakened. Installed HA and physical-device acceptance remain separate.
+
+2026-11-01: The four-pass rotation finish fixes normal execution composition,
+standalone native identity first use and later gateway identity retention,
+pre-admission duplicate operations, shared frontend controls/navigation and
+actual source-drag/reorder behavior. Runtime/private-source races, lifecycle,
+schedule capture and fake-provider browser publication use production owners.
+The parent repository TODO.md owns final gate evidence and remaining functional
+parity/installed acceptance; these changes do not claim live-device completion.
+
+2026-11-01: The authorized BACK-119/120/121 follow-up implements mixed History
+ordering/visibility, bounded acknowledged-run pages (also in connected WPF),
+generation-fenced pending-source retirement, initial target-wait admission and
+metadata-only restart hold discovery. Normal capture stores and run evidence
+retain their owners; controller deletion never grants clients mutation rights.
+Source retirement shares the existing Missed retention rule at full capacity.
+Mixed list SQL projects metadata without decoding complete run definitions.
+Parent repository TODO.md owns final evidence, remaining acceptance and the next
+three priorities; do not duplicate backlog state here. Offline implementation
+does not close installed HA/HACS/device or native desktop acceptance.
+
+2026-11-01: BACK-119/120 typed private rotation scheduling and BACK-120/111
+Library editor/acknowledged-run History increments are implemented. Scheduling
+borrows the existing ledger, journal, clock and authority; sources are rechecked
+before commit. Native HA schedules use the fixed Assistant identity, never a
+linked user's identity. The actual browser review verified source capture,
+save/reload and the shared Schedule editor with timing and carousel, and fixed
+clipping, thumbnail sizing, selector collisions and post-save source retirement.
+Parent TODO owns current totals and remaining unified History ordering/retention,
+large-run paging, pending schedule membership, category paging and native/installed
+acceptance. Evidence is in rotation-scheduling-final-validation.log and
+rotation-frontend-validation.log beneath artifacts; the private review was stopped.
+
+Previous execution checkpoint (2026-10-31):
+
+BACK-119/120/121 execution increment: the actual connected host now borrows the
+Library worker, existing scheduler clock and current server authority/native
+bindings. All publishers share target arbitration; independent targets progress
+without waiting for another board's transition, with parent-owned child drains.
+Source retirement, bounded execution payload archival, permanent originals and
+revision-bound acknowledgement use the same store owner. The previous full
+pinned socket-denied gate now passes 1,622 cases with no failures or skips,
+including independent-target execution, fixed Assistant identity and the actual
+prepare/execute/original/acknowledge carrier. This
+does not complete the parent four-slice pass. Executable connected
+schedule carriers, actual frontend/History consumers and pending
+schedule source pruning remain open in the parent TODO. Existing metadata
+capability must not be reported as execution support.
+
+The separately negotiated immediate rotation publication backend now passes
+eleven actual carrier cases and three independently imported shared-vector cases.
+It reuses existing authority/Quiet Hours review and durable run originals;
+legacy permits cannot consume rotation requests. Current native carrier writer/
+capability checks pass three shared-vector tests. Native application/service/UI
+activation now passes twenty-four publication-owner/view cases, including a
+connection-change guard during uncertainty review. Connected
+scheduling remains open and is explicitly false; parent TODO owns the remaining
+frontend, History and cross-platform acceptance work.
+
+BACK-122/120/103 metadata transport increment is verified offline: separate
+format-two owned merge preserves board/rotation tags, remaps source/category
+origins, retains privacy and retirement identities, reuses canonical origins
+without overwriting newer shared edits, and never publishes. Metadata capabilities
+advertise saved definitions; this does not activate rotation playback. The full
+pinned socket-denied gate passes 1,584 tests with no failures/skips. Parent TODO.md
+owns sequencing, the remaining native/carrier size-bound review and bounded
+original retention. Rotation frontend/runtime and installed HA remain separate.
+
+Board rotations are authorized under parent BACK-114–121. The independent domain
+and shared timing/deletion vectors are the initial BACK-115 foundation. Reusable
+frontend components, editor/navigation, owned persistence/deletion transactions,
+execution/connected capabilities and History/Schedule are subsequent slices, not
+enabled by this domain addition. Parent TODO.md owns priorities and findings.
+
+BACK-111 bounded ownership extraction and post-extraction review are complete.
+The review corrected retained private confirmation captures on close/reset;
+client originals remain independent. All 647 frontend cases pass, including
+500 repeated actual-panel retirement cycles. FRONTEND.md records the final
+owner/callback/retirement matrix. Parent TODO owns final full-gate totals and
+remaining priorities; installed-browser/native acceptance remains BACK-066.
+
+BACK-111 drag/recovery increments: LibraryDrag owns the installed gesture,
+source, image cleanup and marks; cleanup retires state before external callbacks.
+LibraryRecovery owns confirmation captures, bulk/single recovery commands,
+undo validation and original-result refresh. Existing panel callback/focus seams
+and the client's retained originals remain. Both modules are packaged. All 645
+frontend cases pass, including stale gesture and failing-cleanup regressions.
+Parent TODO owns the final offline gate evidence and priorities. Native browser
+and installed acceptance remain separate; backend/wire contracts are unchanged.
+
+BACK-111 navigation/rail increment: LibraryNavigation owns bounded paging,
+carousel commands and deferred page selection. LibraryCategoryRail owns retained
+category DOM and fenced callbacks. Old page/view, detached or disabled callbacks
+cannot navigate; row identity and current handlers remain stable. Both actual
+modules are packaged, and all 643 frontend cases pass. Parent TODO owns final
+offline evidence, next priorities and remaining drag/recovery scope. Native
+browser focus/rendering and installed HA acceptance remain separate.
+
+BACK-111 nested-modal increment: LibraryDialogLifecycle now owns common modal
+opening/retirement, busy dismissal, clearing and focus return. Domain references,
+operation epochs, parent relationships and original-outcome commands remain with
+the panel. Six regressions cover duplicate/late close, nested draft preservation,
+suppressed focus, busy dismissal and failed presentation. Parent TODO owns current
+validation counts, remaining paging/rail/controller scope and next priorities.
+No backend, protocol pin, runtime dependency or installed acceptance changes.
+
+BACK-111 inline-row increment: LibraryInlineEditors and
+LibrarySelectionContinuation now own draft/input/DOM retirement and exact
+selection continuations. Retired callbacks cannot act on replacement drafts;
+closed drafts clear their fields. Existing fresh-read/original recovery and
+nested Add category behavior remain. Parent TODO owns validation totals,
+remaining nested-dialog scope and the next three priorities. This changes no
+backend, imported contract, dependency or installed-runtime acceptance.
+
+BACK-111 context-menu increment: LibraryContextMenu now owns transient menu
+presentation, focus return, keyboard/dismissal and resize cleanup. The panel
+retains fresh point/generation admission, selection and durable action owners.
+Two focused regressions cover stale detached buttons/resize callbacks after
+replacement and presentation-failure cleanup. All frontend cases pass; parent
+TODO owns current counts, remaining scope and the next three prioritized slices.
+No backend, protocol/imported contract, dependency or installed-HA change is
+implied. Native focus/rendering acceptance remains separate.
+
+## Current reconciliation — 2026-10-30
+
+2026-10-31 follow-through: BACK-112's native coordinator owner passes eight
+injected lifetime cases; the next BACK-111 hover ownership increment passes all
+629 frontend cases. The complete pinned offline gate passes all 1,540 tests in
+about 369 seconds with no failures/skips (artifacts/back-112-three-slices-offline.log).
+No deadline, fixture or quality gate was weakened. Normal read/send/ACK semantics,
+logical rendering and authority are unchanged. Parent desktop validation passes
+114 distinct focused cases, with zero analyzer-build warnings/errors.
+The parent also moves publication orchestration/receipt/target/authority into its
+plain-net10.0 application project for BACK-090. Parent TODO owns current status,
+remaining scope and estimates; installed HA/macOS/device proof stays separate.
+
+BACK-110's Library shutdown fix, BACK-068's offline geometry pass and the first
+BACK-111 lifecycle extraction are implemented. Twenty-nine focused shutdown/
+History tests and all 628 frontend cases pass. The complete pinned offline gate
+passes all 1,532 tests without failures/skips in about 376 seconds. Evidence:
+artifacts/back-110-three-slices-offline.log, back-110-focused.log and
+back-111-frontend.log. No deadline, test, dependency or gate was weakened.
+Normal and constrained actual-component checks found/fixed collapsed Saved/
+History titles and a clipped Saved author badge. LibraryPolicyWatch now owns
+policy timer/reply retirement; broader Library extraction remains open. The
+native coordinator superclass-failure ordering found during audit is BACK-112.
+No installed HA, dependency, imported contract or real-device change is implied.
+Architecture/FRONTEND own behavior; parent TODO owns active status and estimates.
+
+ENG-009 / HA-003: the bounded architecture/lifetime/frontend review is recorded
+in docs/REVIEW-2026-10-30.md. An inert socket-free reproduction confirms that an
+early board-configuration drain failure can skip publication/schedule drains
+before SQL close. That dated finding is superseded by the Library-host fix above;
+parent BACK-112 separately owns native coordinator cleanup ordering. BACK-068 and
+BACK-111 own focused CSS/Library controller follow-through. No protocol/imported
+contract, runtime dependency or HA installation changed. Parent TODO owns active
+status, estimates and the remaining installed/long-session acceptance gates.
+Final evidence: all 1,525 pinned Python offline tests and 625 frontend tests pass,
+with no failures/skips (artifacts/back-108-ha-review-isolated.log and
+back-108-ha-review-frontend.log). The first full run overlapped Windows validation
+and hit one five-second executor timeout in a crash-child subcase; the complete
+isolated rerun passes without changing any deadline, fixture or gate. The first
+result remains in artifacts/back-108-ha-review-offline.log. Parent Windows final
+evidence is 122 focused checks, zero analyzer-build warnings/errors. BACK-110
+must also test final History/receipt admission while stop fences new work.
+
+BACK-103's bounded content and private physical schedule slices are implemented
+and verified offline. Current board/Saved/Deleted, categories and permitted pinned
+catalog metadata retain server-bound origins and atomic outcomes. Active category
+name collisions reuse the canonical category; distinct board-name collisions use
+the incoming author suffix. History import preserves known provenance and capture
+ordering, reports retention and never publishes. Schedule imports use the existing
+single executor, private defaults, frozen shared clocks and typed originals;
+origins survive deletion, backup and reopen. Windows persists/drains its local
+fence before dispatch and acknowledges before resolving its original.
+
+The complete pinned offline gate passes 1,525 tests with no failures/skips, and
+the 1k/2k/2.5k synthetic storage gate passes. Evidence:
+artifacts/back-103-three-slices-offline.log and
+artifacts/back-103-three-slices-storage.log. New schedule fixtures use the existing
+socket-free loop and bounded owned worker under the enforced network prohibition.
+Parent TODO owns priorities, provider/portability preparation and remaining
+installed acceptance. No installed HA/device, DPAPI, Cloud API or macOS proof is
+claimed. Unsupported formats/targets/authority stay held with local copies;
+this unreleased product needs no new obsolete-development-format converters.
+
+BACK-085: the approved-computer carrier has read-only History list/point projection
+for WPF. Eight new synthetic cases cover actual temporary History/attribution,
+all approved roles, current publisher Name/Accent without rewriting captures,
+foreign/spoofed/stale requests, access loss, absent mappings and missing-store
+refusal. The full pinned offline gate passes all 1,497 tests with no skips or
+failures (`artifacts/connected-history-offline.log`). WPF's eight History checks
+and fourteen publication/recovery regressions pass separately. Parent TODO owns
+the delivery status and remaining reviews; no installed HA/device test was run.
+
+BACK-054 additional-board registration is implemented and locally validated.
+Admin/controller reviews from HA/WPF add a configured HA board through one atomic
+settings/private-binding/receipt transaction. Backup/shutdown share a retained
+operation across both participants. Existing profiles, preferences, credentials,
+customizations and schedules are preserved. Thirty-two focused recovery/preview
+cases and all 625 frontend checks pass; normal/480-pixel browser review covers
+cancel/confirm, the retained original board, zero sends and a clean console.
+The full offline gate passes all 1,489 tests. Eight WPF registration checks, six
+existing-settings checks, ten publication regressions and 498 Gateway tests pass
+with zero .NET build warnings/errors. `artifacts/shared-board-registration-*.log`
+holds the evidence. Parent TODO owns next work; installed/device acceptance
+remains separate, and no DPAPI tests were used.
+
+BACK-054/056/083 connected physical Publish is implemented and locally validated.
+Windows routes through HA without direct fallback; reads may remain direct.
+One-use permits, retained actor-bound originals, current policy/binding admission
+and original-publisher History projection are covered by fake-provider tests.
+The original actor resolves its current linked-group Name/Accent without History
+rewrites. The full offline gate passes all 1,478 tests; Windows publication and
+scheduling checks pass 10/22 cases and Gateway passes 498. Frontend validation
+passes all 619 checks. No Cloud provider or installed/device acceptance
+is claimed. Parent TODO owns the final status and next work.
+
+BACK-054/056/083 shared Quiet Hours are locally validated. The weekly settings
+editor uses role-bound reads/reviewed CAS updates and original-only recovery.
+Schedule approval has a captured-board popup, exact policy recheck and accessible
+conflict/approved badges, including generic private placeholders and policy-only
+refresh. Native manual Publish reads fresh shared settings independently of the
+executor, reopens only existing state after normal startup and retires policy
+guards on updates/replacement/backup. Unset standalone policy stays local;
+unreadable or partial shared paths never fall back. All 619 frontend checks, 60
+focused policy/runtime/service checks and seven path/reopening cases pass. Product
+browser checks cover normal/480-pixel save/cancel, approval, private alerts, zero
+sends and a clean console. The initial full 1,465-test gate passed; the expanded
+final backend run passed all 1,468 tests. `artifacts/shared-quiet-hours-*.log` holds the
+evidence. Parent TODO owns completion/next work; no live HA, devices, production
+data or DPAPI tests were used.
+
+BACK-054/056/083 existing-profile shared board settings are implemented and locally validated. Normal controller
+initialization and existing-profile editing use the role-bound v2 carrier,
+revision CAS, frozen review and actor-bound original lookup. Native metadata-only
+application preserves local keys/preferences through the existing retained
+config-entry owner. Thirty-four focused backend/native/review checks and all 611
+frontend tests pass; product browser review covers normal/480-pixel save/cancel,
+normalized addresses and a clean console. The initial 1,464-test offline run had
+two errors: a cancellation test double now accepts/asserts the new metadata-only
+argument; an unconfirmed computer-policy write has not reproduced in 100 isolated
+socket-denied repetitions. Twelve focused regressions pass. The full recheck passes
+all 1,464 tests without failures/skips, including pinned lint/format, contracts and
+text policy. The earlier policy-write cause remains unreproduced; no speculative
+retry was added. Evidence is in `artifacts/shared-board-settings-*.log`. Parent TODO
+owns completion/next work. No installed HA, physical device, production data or
+DPAPI tests were used. Adding physical boards after initial shared setup remains
+outside the existing-profile editor.
+
+BACK-054/055/083 / HA-003 standing computer auto-approval now uses the role-bound
+Users overview with separate enable/disable confirmation and exact policy CAS.
+Private normal-browser administrator consent feeds the retained gateway's guarded
+pairing and a second live check before fresh User enrollment. Existing/revoked
+computer IDs, reused tokens, lost authority and restore holds cannot qualify.
+Ledger/enrollment uncertainty never replays. Actor-bound metadata originals allow
+lookup after lost browser replies without re-enabling a disabled grant; receipt
+capacity reserves a disabling slot. Presentation writers cannot replace consent.
+All 15 isolated consent cases, 21 connected-management cases and 602 frontend
+tests pass. Actual product UI review covers enable/disable/cancel, stored state,
+normal/480-pixel layout, clean final console and zero simulated sends. The first
+full offline run's sole failure was its old exact status-field assertion; it now
+requires the new Boolean while retaining all security/content exclusions.
+The final socket-denied offline gate passes all 1,458 tests without failures/skips;
+pinned lint/format, imported contracts and text-policy checks pass. Evidence:
+`artifacts/standing-auto-approval-offline.log`,
+`artifacts/standing-auto-approval-offline-final.log` and
+`artifacts/standing-auto-approval-frontend-final.log`. Installed HA, physical
+devices, production data and DPAPI are outside this pass. Parent TODO owns next
+work: shared settings and Quiet Hours activation, then consolidated acceptance.
 
 Parent VestaHome TODO.md owns joint priorities and the next HA-003 / WPF-014
 parity bundle. This repository retains platform evidence and installed holds.
@@ -17,12 +340,39 @@ selected rows, selected edit/default/Restore treatment, white trash glyphs,
 stable category edit/error geometry, solid category drag previews, filled Add
 drop targets, Saved/Deleted spacing and physical-color swatch focus. The parent
 HA-003/WPF-014 slice also owns the requested integration UX redesign around
-roles/groups and reviewed actions; private/settings/schedule activation and live
+the owner-selected Grouped overview, now implemented for admitted role-bound
+content with computer summaries, on-demand details, common-role information and
+collapsed technical identities. Existing reviewed controls remain in the details
+page; private/settings/schedule activation and live
 acceptance remain separate from this visual follow-up.
+The owner follow-up adds contrasting groups, shared user badge/name headings,
+indented summaries/guidance, a fixed identity/icon-Back header, aligned role/link
+controls and right-aligned revoke. Group presentation now comes from the retained
+customization participant. BACK-081 Name/Accent field updates, primary-user merge,
+actor-bound originals and historical Library presentation are implemented; the
+WPF client publishes explicit edits and monitors accepted state on its exact Resume.
+The primary user seeds linked presentation; the latest HA-accepted per-setting
+update from any member must reach every linked computer and HA without restart.
+The 8773 disposable preview includes fictional shared identities. Empty technical
+pairing-request wording is hidden; role-bound automatic approval remains separate.
 Follow-up validation: 569 pinned frontend tests pass with no failures/skips.
 Synthetic browser checks verify stable 70-pixel inline edit rows, unchanged
 duplicate-category modal dimensions, red physical-color focus and Saved selected
 edit/author presentation. This is not installed HA or hardware acceptance.
+
+The next screenshot follow-up makes Test connection explicitly Secondary,
+replaces browser-translucent drag images with retained opaque pointer previews,
+and hides Color Field swatches when other boards are selected. Drag cleanup and
+Color Field transitions have focused regressions; all 569 frontend tests pass; the parent WPF carousel now
+reserves its scrollbar slot and uses one focus/selection border. HA carousel
+arrows now use centered vector chevrons instead of baseline-positioned text.
+
+Grouped overview validation: 571 pinned frontend tests and 24 socket-denied
+review/computer-command tests pass. The optional `--connected-computers` preview
+uses production management with synthetic roles/groups. Browser checks cover
+overview/details, role confirmation, lower-role/private-access link review and
+480-pixel details without horizontal overflow. Full installed/authentication,
+role enrollment and owner visual acceptance remain open.
 
 The role/privacy, identity/linking/replacement/recovery and connected-scheduling
 backends exist through retained composition. Existing role-bound content now
@@ -38,6 +388,26 @@ remain in the consolidated UX slice. Do not repeat completed preparatory backend
 reopen fixed BACK-064/065 as new safety defects. Private UX, roles-only controls
 and confirmed blocked-Quiet-Hours actions follow the newer parent contracts.
 
+The Library privacy read pass adds optional `presentation: true` to version-two
+item/category queries. Visibility is applied before pagination and counts,
+including linked aliases, private content and role-restricted Deleted entries.
+Full-snapshot reads remain unchanged. WPF and HA's production Library readers
+now consume these pages. HA selects owned reads from explicit host status,
+retains existing Saved/Deleted/variant presentation and invalidates visible
+content on its scoped policy read. Both surfaces now activate prepared v2 writes;
+WPF adds normal connected create/copy/payload overwrite with explicit privacy and
+exact overwrite review. HA reuses its actual Library editors with a separate
+in-memory writer, explicit warnings and lookup-only uncertain-outcome recovery.
+The optional `--owned-library` review uses real schema-seven/controller services
+over disposable peer public/private data, with no current-board provider or sends.
+Browser review verifies create/copy, hidden private rows and confirmed bundled
+replacement. Validation passes all 1,437 pinned socket-denied tests and 584 frontend
+tests, without failures/skips. The journal investigation also passes 200 isolated
+repetitions and a full diagnostic gate; the original OS cause is unreproduced.
+A deterministic completion-write failure regression proves retained original
+actor/intent and explicit idempotent recovery. No speculative retry was added.
+Installed runtime and complete privacy-slice acceptance remain separate.
+
 Previous evidence and package versions below are dated checkpoints. The original
 TODO is preserved in docs/archive/checkpoints/2026-10-28-before-documentation-reconciliation.md.
 It retains earlier authorizations, failures, totals and superseded ordering.
@@ -45,6 +415,52 @@ No installed HA/Green deployment, hardware proof, CI resumption or packaging is
 implied. DPAPI-backed suites and locally stored HA keys remain prohibited.
 
 ## Dated implementation evidence
+
+BACK-054/056/083 schedule activation and local transfer, 2026-10-29: missing or
+unconnected Schedule ledgers report strict metadata-only status. HA exposes a
+separate confirmed enable action bound to the reviewed store/generation; Windows
+cannot initialize. Missing first use atomically seals collection/executor/zone
+with the shared policy. Existing entries or receipts cannot be reset, and an
+interrupted first commit retains partial files for recovery. Windows now reviews
+local jobs and persists an exact-ledger execution fence before drain/one submit;
+its existing Debug simulator includes a memory-only local transfer scenario.
+The full socket-denied gate passes 1,443 tests and frontend passes 598, with no
+failures/skips. Browser review verifies missing-status/confirmation/empty-ready
+states, no publication and clean console. The disposable product review supports
+`--owned-library --uninitialized-schedules` without alternate UI logic. Evidence:
+`artifacts/schedule-activation-full-offline.log` and
+`artifacts/schedule-activation-frontend.log`. Installed HA, hardware and owner
+visual acceptance remain separate; legacy HA jobs/receipts remain held, not migrated.
+
+BACK-054/056/083 connected Schedule editing, 2026-10-29: the production editor
+creates captured public Assistant schedules, edits own schedules and confirms
+creating-group/controller cancellations, including private timing-only peers.
+Available portable targets and the shared zone come from the retained host;
+payload/options remain frozen during timing edits. A separate writer retains
+receipt-only uncertainty, verifies exact actor-bound originals, blocks another
+write and supports explicit unchanged-snapshot acknowledgment without replay.
+The controller storage-worker/browser-reviewer boundary is corrected, with a
+post-fence settings recheck and rollback regression. The full socket-denied gate
+passes 1,439 tests and the final frontend gate passes 596, without failures/skips.
+Browser review verifies create, weekly recurrence edit, confirmed cancellation,
+the compact 480-pixel approval checkbox, zero sends and clean console. Evidence:
+`artifacts/connected-schedule-write-full-offline.log` and
+`artifacts/connected-schedule-write-frontend.log`. Installed HA, fresh-ledger
+activation, reviewed local-job transfer and Quiet Hours settings/alerts remain open.
+
+BACK-054/056/083 connected Schedule list, 2026-10-29: the normal Schedule screen
+selects strict v2 metadata/point reads from connected host status, with current
+linked Name/Accent, role guidance and private timing-only placeholders. Creator,
+author/accent and reason are scrubbed from private projections; clients reject
+payload/identity injection and never request private previews. Read activation
+does not initialize, transfer or mutate schedules. Public controller previews keep
+HA reviewer checks on the owning event loop and worker role checks off-loop.
+The owned disposable preview composes real schedule services over synthetic
+participants, with no unattended execution or board access. Focused backend
+checks pass 28 tests; the complete socket-denied gate passes 1,437 tests, and the
+frontend suite passes 590. Browser review covers public preview, private rows and
+clean console; narrow Schedule layout is included in this pass. Installed HA,
+shared schedule writes/handoff and Quiet Hours UI remain separate.
 
 BACK-054/055/078/083 controller UX, 2026-10-29: focused retained-worker/browser-
 principal tests cover metadata-only status, restored holds, token denial,

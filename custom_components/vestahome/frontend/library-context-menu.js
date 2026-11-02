@@ -1,0 +1,43 @@
+import {libraryTrashButtons} from './library-icons.js';
+
+export function libraryMenuPosition(point,size,viewport) {
+  return {left:Math.max(12,Math.min(point.x,viewport.width-size.width-12)),top:Math.max(12,Math.min(point.y,viewport.height-size.height-12))};
+}
+
+// Owns only the transient menu, origin and viewport subscription. Admission,
+// point/generation checks and durable actions remain with their existing owners.
+export class LibraryContextMenu {
+  constructor(api) {
+    this.api=api;
+    const {dialog}=api;
+    dialog.onclose=()=>{if(!dialog.open)this.close(false);};
+    dialog.oncancel=event=>{event.preventDefault();this.close();};
+    dialog.onclick=event=>{const box=dialog.getBoundingClientRect();if(event.target===dialog&&(event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom))this.close();};
+    dialog.onkeydown=event=>this.key(event);
+  }
+  close(restore=true) {
+    const target=this.target;this.target=null;
+    this.viewport?.removeEventListener('resize',this.resize);this.viewport=null;this.resize=null;
+    if(this.api.dialog.open)this.api.dialog.close();this.api.choices.replaceChildren();
+    if(restore&&target?.row.isConnected&&!target.row.disabled&&this.api.canRestore())target.row.focus();
+  }
+  show(target,actions,event) {
+    this.close(false);this.target=target;
+    const {dialog,choices}=this.api;
+    try {
+      choices.replaceChildren(...actions.map((choice,index)=>{const button=document.createElement('button');button.type='button';button.setAttribute('role','menuitem');button.tabIndex=index===0?0:-1;button.textContent=choice.label;button.dataset.contextAction=choice.action;button.onclick=()=>{if(this.target===target)return this.api.choose(choice.action);};return button;}));
+      libraryTrashButtons(choices);dialog.showModal();
+      const anchor=target.row.getBoundingClientRect(),viewport=this.api.viewport();
+      const point=event&&(event.clientX||event.clientY)?{x:event.clientX,y:event.clientY}:{x:anchor.left,y:anchor.bottom};
+      const position=libraryMenuPosition(point,dialog.getBoundingClientRect(),{width:viewport.innerWidth,height:viewport.innerHeight});dialog.style.left=position.left+'px';dialog.style.top=position.top+'px';
+      this.viewport=viewport;this.resize=()=>{if(this.target===target)this.close();};viewport.addEventListener('resize',this.resize);
+      return choices.querySelector('button');
+    } catch(error) {this.close(false);throw error;}
+  }
+  key(event) {
+    if(event.key==='Escape'||event.key==='Tab'){if(event.key==='Escape')event.preventDefault();this.close();return;}
+    const buttons=[...this.api.choices.querySelectorAll('button')],index=buttons.indexOf(this.api.active());let next;
+    if(event.key==='ArrowDown')next=(index+1)%buttons.length;else if(event.key==='ArrowUp')next=(index-1+buttons.length)%buttons.length;else if(event.key==='Home')next=0;else if(event.key==='End')next=buttons.length-1;else return;
+    if(!buttons.length)return;event.preventDefault();buttons.forEach((button,position)=>button.tabIndex=position===next?0:-1);buttons[next].focus();
+  }
+}

@@ -1,0 +1,134 @@
+"""Owned temporary policy files; no HA, credentials or permission relaxation."""
+
+import errno
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from custom_components.vestahome.computer_policy import ComputerPolicyStore
+from custom_components.vestahome.gateway_approvals import ApprovalError
+
+
+class ComputerPolicyIoTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.store = ComputerPolicyStore(Path(self.directory.name) / "policy.json")
+
+    def change(self, revision):
+        return self.store.change(revision, lambda value: value.update(auto_approve=True))
+
+    def test_descriptor_is_closed_when_stream_construction_fails(self):
+        original = tempfile.mkstemp
+        descriptors = []
+
+        def capture(*args, **kwargs):
+            result = original(*args, **kwargs)
+            descriptors.append(result[0])
+            return result
+
+        closed = False
+        try:
+            with patch(
+                "custom_components.vestahome.computer_policy.tempfile.mkstemp", side_effect=capture
+            ):
+                with patch(
+                    "custom_components.vestahome.computer_policy.os.fdopen",
+                    side_effect=OSError(errno.EIO, "private"),
+                ):
+                    with self.assertLogs(
+                        "custom_components.vestahome.computer_policy", level="ERROR"
+                    ):
+                        with self.assertRaises(OSError):
+                            self.change(0)
+            try:
+                os.fstat(descriptors[0])
+            except OSError as error:
+                closed = error.errno == errno.EBADF
+        finally:
+            if descriptors and not closed:
+                os.close(descriptors[0])
+        self.assertTrue(closed, "Stream construction failure must release its native descriptor.")
+
+    def test_failed_replacement_preserves_original_and_reports_only_fixed_metadata(self):
+        self.change(0)
+        before = self.store.path.read_bytes()
+        failure = PermissionError(errno.EACCES, "PRIVATE path/identity/content")
+        failure.winerror = 32
+        with patch(
+            "custom_components.vestahome.computer_policy.os.replace", side_effect=failure
+        ) as replace:
+            with self.assertLogs(
+                "custom_components.vestahome.computer_policy", level="ERROR"
+            ) as logs:
+                with self.assertRaises(PermissionError) as raised:
+                    self.change(1)
+        self.assertIs(raised.exception, failure)
+        self.assertEqual(replace.call_count, 1)
+        self.assertEqual(before, self.store.path.read_bytes())
+        self.assertEqual(self.store.read()["revision"], 1)
+        self.assertIn("stage=replace code=13 native=32", logs.output[0])
+        self.assertNotIn("PRIVATE", "".join(logs.output))
+        self.assertIsNone(logs.records[0].exc_info)
+        self.assertEqual(list(Path(self.directory.name).glob(".computers-*")), [])
+
+    def test_cleanup_failure_cannot_mask_primary_replacement_failure(self):
+        self.change(0)
+        primary = PermissionError(errno.EACCES, "PRIVATE original")
+        with patch("custom_components.vestahome.computer_policy.os.replace", side_effect=primary):
+            with patch(
+                "custom_components.vestahome.computer_policy.Path.unlink",
+                side_effect=OSError(errno.EBUSY, "PRIVATE cleanup"),
+            ):
+                with self.assertLogs(
+                    "custom_components.vestahome.computer_policy", level="ERROR"
+                ) as logs:
+                    with self.assertRaises(PermissionError) as raised:
+                        self.change(1)
+        self.assertIs(raised.exception, primary)
+        self.assertIn("stage=replace", logs.output[0])
+        self.assertIn("stage=cleanup", logs.output[1])
+        self.assertNotIn("PRIVATE", "".join(logs.output))
+
+    def test_partial_first_write_never_resets_to_unregistered_defaults(self):
+        with patch(
+            "custom_components.vestahome.computer_policy.os.replace",
+            side_effect=PermissionError(errno.EACCES, "private"),
+        ):
+            with self.assertLogs("custom_components.vestahome.computer_policy", level="ERROR"):
+                with self.assertRaises(PermissionError):
+                    self.change(0)
+        self.assertFalse(self.store.path.exists())
+        self.assertTrue(self.store.marker.exists())
+        with self.assertRaises(ApprovalError):
+            ComputerPolicyStore(self.store.path).read()
+
+    def test_failed_sync_never_calls_replace_or_reserves_registration(self):
+        with patch(
+            "custom_components.vestahome.computer_policy.os.fsync",
+            side_effect=OSError(errno.EIO, "private"),
+        ):
+            with patch("custom_components.vestahome.computer_policy.os.replace") as replace:
+                with self.assertLogs(
+                    "custom_components.vestahome.computer_policy", level="ERROR"
+                ) as logs:
+                    with self.assertRaises(OSError):
+                        self.change(0)
+        replace.assert_not_called()
+        self.assertFalse(self.store.marker.exists())
+        self.assertIn("stage=write", logs.output[0])
+
+    def test_policy_read_failure_has_a_safe_discriminator_and_never_creates_files(self):
+        with patch(
+            "custom_components.vestahome.computer_policy._plain",
+            side_effect=PermissionError(errno.EACCES, "private"),
+        ):
+            with self.assertLogs(
+                "custom_components.vestahome.computer_policy", level="ERROR"
+            ) as logs:
+                with self.assertRaises(PermissionError):
+                    self.store.read()
+        self.assertIn("stage=read code=13", logs.output[0])
+        self.assertFalse(self.store.path.exists())

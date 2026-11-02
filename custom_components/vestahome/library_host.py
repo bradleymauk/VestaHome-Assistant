@@ -5,6 +5,7 @@ import logging
 
 from .const import DOMAIN
 from .domain.history import HistoryError
+from .domain.library import LibraryError
 from .history_installation import HistoryInstallation
 from .library_database import LibraryStorageError
 from .library_installation import InstallationRepository
@@ -53,6 +54,7 @@ class LibraryHost:
         self.connected_library = None
         self.connected_required = False
         self.connected_schedules = None
+        self.connected_rotations = None
         self.board_provisioning = None
         from .shared_board_application import SharedBoardApplication
 
@@ -98,6 +100,31 @@ class LibraryHost:
         if store is not None:
             await self.async_attach_connected_library(store, admission)
 
+    async def ensure_connected_execution(self, admission):
+        """Compose current participants on the existing timer, never a fixture-only path."""
+        admission()
+        if self.connected_schedules is not None:
+            if self.connected_schedules.settings is not self.shared_settings:
+                raise LibraryError("connected_policy_changed")
+            return True
+        if (
+            self.connected_library is None
+            or self.shared_settings is None
+            or self.board_provisioning is None
+            or self.scheduler is None
+            or self.scheduler.closed
+            or self.service._schedules is None
+            or self._stop_task is not None
+        ):
+            return False
+        if self.scheduler.running:
+            # A legacy pass may be awaiting provider admission. Fence it, then
+            # let its settlement finish; the timer's finally retries composition.
+            self.scheduler.invalidate()
+            return False
+        await self.async_attach_connected_schedules(admission)
+        return True
+
     async def async_attach_connected_schedules(self, admission):
         """Reuse the one executor; never transfer local definitions or initialize a ledger implicitly."""
         from .connected_schedule_host import ConnectedScheduleHost
@@ -110,12 +137,20 @@ class LibraryHost:
             or self.shared_settings is None
             or self.board_provisioning is None
             or self.scheduler is None
+            or self.scheduler.closed
             or self.scheduler.running
             or self._stop_task is not None
         ):
             raise ScheduleError("schedules_unavailable")
         self.connected_schedules = ConnectedScheduleHost(self)
         self.service.connected_schedules = self.connected_schedules
+        from .connected_rotation_host import ConnectedRotationHost
+
+        self.connected_rotations = ConnectedRotationHost(
+            self.connected_library, self.scheduler.resolve
+        )
+        self.scheduler.start_rotation = self.connected_rotations.start_scheduled
+        self.scheduler.rotation_tick = self.connected_rotations.tick
 
     async def async_attach_board_provisioning(self, store, available_native, admission):
         """Explicit trusted composition of an existing private participant; never initialize or infer bindings."""
@@ -174,15 +209,9 @@ class LibraryHost:
     async def async_stop(self, _event):
         """Stop admission and wait within HA's pinned integration-stop budget."""
         if self._stop_task is None:
-            self.board_configuration.begin_close()
-            self.adoption.disable()
-            if self.shared_settings is not None:
-                self.shared_settings.host.begin_close()
-            if self.board_provisioning is not None:
-                self.board_provisioning.host.begin_close()
-            tasks = self.scheduler.begin_close() if self.scheduler is not None else ()
-            self.service.begin_shutdown(tasks)
-            self._stop_task = asyncio.create_task(self._drain(tasks), name="vestahome-stop")
+            from .library_shutdown import LibraryShutdown
+
+            LibraryShutdown(self, SHUTDOWN_SECONDS).begin()
         try:
             async with asyncio.timeout(SHUTDOWN_SECONDS):
                 await asyncio.shield(self._stop_task)
@@ -193,34 +222,6 @@ class LibraryHost:
         self.error = "library_shutdown_incomplete"
         # Do not remove the owner, cancel SQL or log paths/exception inputs.
         _LOGGER.error("Library shutdown is incomplete; pending ownership retained.")
-
-    async def _drain(self, tasks):
-        # One retained drain survives the public deadline/caller cancellation.
-        # Scheduler owners must settle claims before Library closes its SQL gate.
-        try:
-            await self.board_configuration.stop()
-            if self.scheduler is not None:
-                await self.scheduler.wait_closed(tasks)
-        except Exception:
-            # Detached drain failures must never become unobserved exceptions.
-            # Admission remains fenced even if scheduler teardown itself fails.
-            self._shutdown_incomplete()
-        finally:
-            try:
-                try:
-                    await self.adoption.drain()
-                finally:
-                    try:
-                        if self.shared_settings is not None:
-                            await self.shared_settings.host.stop()
-                    finally:
-                        try:
-                            if self.board_provisioning is not None:
-                                await self.board_provisioning.host.stop()
-                        finally:
-                            await self.service.async_close(timeout=SHUTDOWN_SECONDS)
-            except LibraryStorageError:
-                self._shutdown_incomplete()
 
 
 async def async_setup_library(hass):

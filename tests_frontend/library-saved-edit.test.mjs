@@ -80,6 +80,16 @@ test('Category paging that detects a changed generation fences Save until the dr
   await assert.rejects(value.saveInlineSaved(),{code:'stale_generation'});assert.deepEqual(events,[]);assert.equal(edit.input.value,'After');
 }));
 
+
+test('Retired saved editor callbacks cannot save cancel or page a replacement draft',()=>options(async()=>{
+  const {value,row,events,controls}=fixture();await value.beginSavedEdit(row);const old=value.inlineSaved;
+  const cancel=controls.get('[data-inline-cancel]').onclick,page=controls.get('[data-category-next]').onclick;
+  await value.beginSavedEdit(row);const current=value.inlineSaved;current.input.value='Retained replacement';
+  old.save.onclick();cancel();page();old.element.onkeydown({key:'Escape',preventDefault(){},stopPropagation(){}});
+  assert.equal(value.inlineSaved,current);assert.equal(current.input.value,'Retained replacement');assert.equal(row.hidden,true);
+  assert.equal(old.input.value,'');assert.equal(old.select.value,'');assert.deepEqual(events,[]);
+}));
+
 test('Opening Add from a saved category keeps the current row draft and epoch instead of closing the editor',()=>options(async()=>{
   const {value,row}=fixture();await value.beginSavedEdit(row);const editing=value.inlineSaved;editing.input.value='Unsaved rename';editing.select.value='chosen';
   const input={},error={},status={};value.categoryCreate={open:false,querySelector:key=>key==='[data-category-name]'?input:key==='[data-error]'?error:status,showModal(){this.open=true;}};input.focus=()=>{};value.cancelLibraryHover=()=>{};

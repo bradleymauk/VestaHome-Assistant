@@ -15,10 +15,12 @@ class BoardProvisioningHost(SharedSettingsHost):
     async def load_bindings(self, available_native, admission):
         state = await self.read(admission)
         mapping = state.bindings
-        self.registry = BoardBindings(
+        registry = BoardBindings(
             mapping,
             frozenset(board for board, native in mapping.items() if native in available_native),
         )
+        if registry != self.registry:
+            self.registry = registry
         return self.registry
 
     async def bind(self, board, native, available_native, fence, admission):

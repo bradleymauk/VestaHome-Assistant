@@ -1,0 +1,276 @@
+"""Rotation admission through the existing connected role, transaction and receipt owner."""
+
+import json
+from dataclasses import replace
+
+from . import library_wire as wire
+from . import rotation_records as records
+from .domain import rotation_json
+from .domain.connected_access import Resource
+from .domain.connected_ownership import Ownership
+from .domain.hashtags import HashtagSet
+from .domain.library import LibraryError, _identity
+from .domain.library_names import comparison_key, normalize_name, recovery_name
+from .domain.rotations import can_include_source, is_eligible_source
+from .domain.saved_rotation import SavedRotation
+
+
+def arguments(command, value):
+    try:
+        if command == "rotation_save":
+            wire.fields(
+                value,
+                {"identity", "revision", "name", "category_id", "definition"},
+                {"tags", "private"},
+            )
+            if "private" in value and type(value["private"]) is not bool:
+                raise LibraryError("invalid_rotation")
+            return dict(
+                identity=_identity(value["identity"]),
+                revision=wire.counter(value["revision"]),
+                name=normalize_name(value["name"]),
+                category_id=_identity(value["category_id"]),
+                definition=rotation_json.from_json(json.dumps(value["definition"])),
+                tags=HashtagSet(value["tags"]) if "tags" in value else None,
+                private=value.get("private", False),
+            )
+        if command in {"rotation_delete", "rotation_restore", "rotation_purge"}:
+            wire.fields(value, {"identity", "revision"})
+            return dict(
+                identity=_identity(value["identity"]),
+                revision=wire.counter(value["revision"], positive=True),
+            )
+        if command == "rotation_set_tags":
+            wire.fields(value, {"identity", "revision", "tags"})
+            return dict(
+                identity=_identity(value["identity"]),
+                revision=wire.counter(value["revision"], positive=True),
+                tags=HashtagSet(value["tags"]),
+            )
+        if command == "rotation_delete_category":
+            wire.fields(value, {"identity", "revision"})
+            return dict(
+                identity=_identity(value["identity"]),
+                revision=wire.counter(value["revision"], positive=True),
+            )
+        if command in {"rotation_add_category", "rotation_update_category"}:
+            required = {"identity", "name", "parent"}
+            if command == "rotation_update_category":
+                required.add("revision")
+            wire.fields(value, required)
+            return dict(
+                identity=_identity(value["identity"]),
+                name=normalize_name(value["name"]),
+                parent=_identity(value["parent"]),
+                **(
+                    {"revision": wire.counter(value["revision"], positive=True)}
+                    if "revision" in required
+                    else {}
+                ),
+            )
+    except ValueError, TypeError, KeyError, RecursionError:
+        raise LibraryError("invalid_rotation") from None
+    raise LibraryError("invalid_operation")
+
+
+class RotationCommands:
+    def __init__(self, owner):
+        self.owner, self.catalog, self.records, self.access = (
+            owner,
+            owner.catalog,
+            owner.records,
+            owner.context,
+        )
+
+    def previous(self, identity):
+        exists = self.records.connection.execute(
+            "SELECT 1 FROM rotations WHERE id=?", (identity,)
+        ).fetchone()
+        return records.read(self.records, identity) if exists else None
+
+    def admit(self, command, args):
+        if command in {
+            "rotation_add_category",
+            "rotation_update_category",
+            "rotation_delete_category",
+        }:
+            from .rotation_categories import RotationCategories
+
+            return RotationCategories(self.owner).admit(command, args)
+        previous = self.previous(args["identity"])
+        if previous is None:
+            if command != "rotation_save" or args["revision"] != 0:
+                raise LibraryError("unknown_rotation")
+            if (
+                self.records.identity_exists(args["identity"])
+                or args["identity"] in self.catalog._ranks
+            ):
+                raise LibraryError("identity_collision")
+            self.owner.require("Create", Resource("LibraryItem", self.access.principal.group))
+        else:
+            action = {
+                "rotation_delete": "Delete",
+                "rotation_restore": "Restore",
+                "rotation_purge": "Purge",
+            }.get(command, "Overwrite")
+            self.owner.require(
+                action,
+                Resource(
+                    "LibraryItem",
+                    self.access.owner(previous.owner_group),
+                    previous.private,
+                    previous.deleted,
+                ),
+            )
+            if previous.revision != args["revision"]:
+                raise LibraryError("stale_revision")
+        if command in {"rotation_delete", "rotation_restore", "rotation_purge"}:
+            return self.owner.warning
+        if command == "rotation_set_tags":
+            return self.owner.warning
+        if command != "rotation_save" or not args["definition"].has_required_occurrences:
+            raise LibraryError("empty_rotation")
+        self.category(args["category_id"])
+        target_owner = (
+            self.access.owner(previous.owner_group) if previous else self.access.principal.group
+        )
+        self.name_available(args["name"], args["identity"], target_owner, previous)
+        private = (
+            self.source_privacy(args["definition"], target_owner)
+            or args["private"]
+            or bool(previous and previous.private)
+        )
+        if private and target_owner is None:
+            raise LibraryError("connected_unauthorized")
+        return self.owner.warning
+
+    def category(self, identity):
+        if (
+            self.records.connection.execute(
+                "SELECT 1 FROM rotation_categories WHERE id=?", (identity,)
+            ).fetchone()
+            is None
+        ):
+            raise LibraryError("unknown_rotation_category")
+
+    def name_available(self, name, identity, owner, previous):
+        key = comparison_key(name)
+        if previous and comparison_key(previous.name) == key:
+            return
+        groups = self.access.owners(owner)
+        if self.records.connection.execute(
+            "SELECT 1 FROM rotations WHERE deleted=0 AND id!=? AND name_key=? AND ("
+            + " OR ".join("owner_group IS ?" for _ in groups)
+            + ") LIMIT 1",
+            (identity, key.encode("utf-8"), *groups),
+        ).fetchone():
+            raise LibraryError("duplicate_name")
+
+    def source_privacy(self, definition, target_owner):
+        private = False
+        for entry in definition.entries:
+            if not is_eligible_source(entry.board_id):
+                raise LibraryError("unavailable_rotation_source")
+            identity = str(entry.board_id)
+            if identity in self.catalog._ranks:
+                state = self.catalog.get(identity)
+                if state.purged or (state.hidden and state.replacement_id is None):
+                    raise LibraryError("unavailable_rotation_source")
+                # A saved replacement shadows its immutable public original;
+                # that association is not deletion of an existing source.
+                self.owner.require("View", Resource("CatalogOriginal", catalog_asset=identity))
+                continue
+            source = self.owner.item(identity, "View")
+            if source.deleted:
+                raise LibraryError("unavailable_rotation_source")
+            if source.kind == "CatalogOriginal":
+                continue
+            owner, creator, restricted, lineage = self.records.ownership(identity)
+            ownership = Ownership(self.access.owner(owner), creator, bool(restricted), lineage)
+            if not can_include_source(
+                self.access.principal.group, ownership
+            ) or not can_include_source(target_owner, ownership):
+                raise LibraryError("connected_unauthorized")
+            private |= ownership.private
+        return private
+
+    def execute(self, command, args):
+        if command in {
+            "rotation_add_category",
+            "rotation_update_category",
+            "rotation_delete_category",
+        }:
+            from .rotation_categories import RotationCategories
+
+            return RotationCategories(self.owner).execute(command, args)
+        previous = self.previous(args["identity"])
+        if command == "rotation_purge":
+            self.records.connection.execute("DELETE FROM rotations WHERE id=?", (previous.id,))
+            self.records.connection.execute(
+                "INSERT INTO markers VALUES(?,?)", (previous.id, previous.revision)
+            )
+            self.records.changed = True
+            return previous.revision
+        if command == "rotation_set_tags":
+            value = replace(previous, tags=args["tags"], revision=previous.revision + 1)
+        elif command == "rotation_delete":
+            value = replace(
+                previous,
+                deleted=True,
+                deleted_utc=self.owner.commands._timestamp(),
+                revision=previous.revision + 1,
+            )
+        elif command == "rotation_restore":
+            groups = self.access.owners(self.access.owner(previous.owner_group))
+            clause = "deleted=0 AND (" + " OR ".join("owner_group IS ?" for _ in groups) + ")"
+            count = self.records.connection.execute(
+                "SELECT COUNT(*) FROM rotations WHERE " + clause, groups
+            ).fetchone()[0]
+
+            def occupied(key):
+                return (
+                    self.records.connection.execute(
+                        "SELECT 1 FROM rotations WHERE " + clause + " AND name_key=? LIMIT 1",
+                        (*groups, key.encode("utf-8")),
+                    ).fetchone()
+                    is not None
+                )
+
+            value = replace(
+                previous,
+                name=recovery_name(previous.name, occupied, count),
+                deleted=False,
+                deleted_utc=None,
+                revision=previous.revision + 1,
+            )
+        else:
+            owner = previous.owner_group if previous else self.access.principal.group
+            private = (
+                self.source_privacy(args["definition"], self.access.owner(owner))
+                or args["private"]
+                or bool(previous and previous.private)
+            )
+            value = SavedRotation(
+                args["identity"],
+                args["name"],
+                args["definition"],
+                args["category_id"],
+                previous.tags
+                if previous
+                else args["tags"]
+                if args["tags"] is not None
+                else HashtagSet(),
+                private,
+                owner,
+                args["revision"] + 1,
+                previous.created_utc if previous else self.owner.commands._timestamp(),
+            )
+        if previous:
+            creator, lineage = self.records.connection.execute(
+                "SELECT creator,lineage FROM rotations WHERE id=?", (previous.id,)
+            ).fetchone()
+        else:
+            creator, lineage = self.access.actor.client, value.id
+        if len(value.to_json().encode("utf-8")) > 240 * 1024:
+            raise LibraryError("rotation_too_large")
+        return records.write(self.records, value, creator=creator, lineage=lineage)

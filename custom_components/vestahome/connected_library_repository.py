@@ -24,6 +24,15 @@ from .library_catalog_repository import CatalogRepository
 
 def fingerprint(actor, command, arguments):
     def encode(value):
+        from .domain.hashtags import HashtagSet
+        from .domain.rotation_json import to_data
+        from .domain.rotations import BoardRotation
+
+        if type(value) is BoardRotation:
+            return to_data(value)
+
+        if type(value) is HashtagSet:
+            return {"tags": list(value.display)}
         if isinstance(value, LogicalMessage):
             return json.loads(value.to_json())
         if type(value) is CatalogReview:
@@ -158,8 +167,10 @@ class ConnectedLibraryRepository(CatalogRepository):
                 raise LibraryError("connected_confirmation_required")
             result = commands.execute(command, arguments)
             references = []
+            from .domain.saved_rotation import SavedRotation
+
             for value in result if type(result) is tuple else (result,):
-                if isinstance(value, (LibraryItem, LibraryCategory)):
+                if isinstance(value, (LibraryItem, LibraryCategory, SavedRotation)):
                     references.append((value.id, value.revision))
                 elif type(value) is CatalogOverlay:
                     references.append((value.original_id, value.revision))
@@ -198,6 +209,14 @@ class ConnectedLibraryRepository(CatalogRepository):
 
     def _query(self, catalog, access, request):
         op = request["op"]
+        if op.startswith("rotation_"):
+            from .rotation_queries import query as rotation_query
+
+            return rotation_query(catalog, access, request)
+        if op.startswith("metadata_"):
+            from .library_tag_queries import query as metadata_query
+
+            return metadata_query(catalog, access, request)
         generation = str(catalog.records.generation)
         if op == "binding":
             return dict(
@@ -212,12 +231,17 @@ class ConnectedLibraryRepository(CatalogRepository):
                     "SELECT collection_id FROM collection"
                 ).fetchone()[0],
                 policy_revision=str(access.revision),
+                owned_merge=2,
                 group=access.principal.group,
                 role=None if access.actor.controller else access.principal.role,
                 aliases=dict(access.aliases),
             )
         if op == "get":
             identity = request["identity"]
+            if request.get("presentation", False):
+                ConnectedCommands(catalog, access, new_id=self.new_id, now=self.now).item(
+                    identity, "View"
+                )
             if identity in catalog._ranks:
                 return library_catalog_wire.original(
                     (catalog.catalog.asset(identity), catalog.get(identity))
@@ -228,12 +252,52 @@ class ConnectedLibraryRepository(CatalogRepository):
                 "is_original": False,
                 "catalog_asset_id": linked.original_id if linked else None,
             }
+        if op == "get_category":
+            category = catalog.records.category(request["identity"])
+            return dict(id=category.id, name=category.name, revision=str(category.revision))
+        if op == "get_original_variant":
+            identity = request["identity"]
+            ConnectedCommands(catalog, access, new_id=self.new_id, now=self.now).item(
+                identity, "View"
+            )
+            return library_catalog_wire.original(
+                (catalog.catalog.asset(identity), catalog.get(identity)), request["color"]
+            )
+        if op == "deleted_originals":
+            from .connected_library_projection import deleted_originals_visible
+
+            entries = []
+            if deleted_originals_visible(access):
+                for asset in catalog.catalog.assets:
+                    state = catalog.get(asset.identity)
+                    if state.hidden and not state.purged:
+                        entries.append(
+                            dict(
+                                id=asset.identity,
+                                name=asset.name,
+                                revision=str(state.revision),
+                                category_id=state.category_id,
+                                is_original=True,
+                            )
+                        )
+            return dict(generation=generation, entries=entries)
         if op == "review_original":
             commands = ConnectedCommands(catalog, access, new_id=self.new_id, now=self.now)
             commands.item(request["identity"], "Overwrite")
             return library_catalog_wire.review(
                 commands.commands.review_original(request["identity"])
             )
+        if op == "find_original":
+            key = comparison_key(normalize_name(request["name"]))
+            original = next(
+                (asset for asset in catalog.catalog.assets if comparison_key(asset.name) == key),
+                None,
+            )
+            if original is None:
+                return None
+            commands = ConnectedCommands(catalog, access, new_id=self.new_id, now=self.now)
+            commands.item(original.identity, "Overwrite")
+            return library_catalog_wire.review(commands.commands.review_original(original.identity))
         if op == "find_name":
             key = comparison_key(normalize_name(request["name"])).encode()
             scope = access.owners(access.principal.group)
@@ -248,9 +312,15 @@ class ConnectedLibraryRepository(CatalogRepository):
                 generation=generation, ids=[row[0] for row in rows[:64]], more=len(rows) > 64
             )
         if op == "categories":
+            options = self._presentation(access, request)
             return library_wire.page(
                 library_catalog_pages.categories(
-                    catalog, limit=request["limit"], cursor=request["cursor"], include_counts=True
+                    catalog,
+                    limit=request["limit"],
+                    cursor=request["cursor"],
+                    include_counts=True,
+                    users_only=request.get("users_only", False),
+                    **options,
                 )
             )
         page = library_catalog_pages.items(
@@ -259,7 +329,11 @@ class ConnectedLibraryRepository(CatalogRepository):
             trashed=request["trashed"],
             limit=request["limit"],
             cursor=request["cursor"],
-            include_details=request["trashed"],
+            include_details=request.get("include_details", request["trashed"]),
+            users_only=request.get("users_only", False),
+            recent=request.get("recent", False),
+            backwards=request.get("backwards", False),
+            **self._presentation(access, request),
         )
         result = library_catalog_wire.page(page)
         for entry in result["entries"]:
@@ -267,3 +341,14 @@ class ConnectedLibraryRepository(CatalogRepository):
                 None if entry["is_original"] else self._metadata(catalog, entry["id"])
             )
         return result
+
+    @staticmethod
+    def _presentation(access, request):
+        if not request.get("presentation", False):
+            return {}
+        from .connected_library_projection import deleted_originals_visible, item_visibility
+
+        return dict(
+            visibility=item_visibility(access),
+            show_deleted_originals=deleted_originals_visible(access),
+        )

@@ -1,5 +1,547 @@
 # Python foundation and boundaries
 
+## Rotation source eligibility (BACK-120)
+
+The independent domain source policy excludes the canonical bundled Color Field
+identity without matching names or rendered messages. Rotation source_privacy
+adds that restriction to the existing lifecycle/role/private checks, covering
+save, direct execution and canonical imports. Prepare/schedule admission rejects
+new ineligible definitions; run-store admission and claims also fence trusted
+direct callers or retained active records before provider I/O.
+Schedule merge parsing validates shape/minimum while deferring source eligibility
+to its original/receipt transaction after canonical remapping. Direct authoring
+cannot select that parser mode. Both incoming and remapped IDs are checked; Held
+receipts preserve source content without adding a review interaction. Structural
+recovery codecs remain permissive for retained evidence, while original lookup
+never sends. A retained invalid schedule becomes Missed with rotation_source.
+Metadata availability uses indexed NOT EXISTS on rotation_sources; it adds no
+logical-message hydration or separate per-item SQL statement. Full reads verify
+the same domain rule. No schema, permission grant, provider or UI owner is added.
+
+## Rotation minimum and durable settlement (BACK-131)
+
+Domain definitions distinguish readable content from new-operation eligibility.
+RotationCommands, publication prepares, schedule admission and RotationRuns reject
+new operations below two occurrences, including through non-browser callers.
+Source deletion records run retirements in its existing Library transaction and
+ends settled runs below the minimum. Claimed work stays claimed until ACK/unknown
+settlement; settlement reads durable retirements, never a retired live authority.
+The immutable original sequence, publisher and claim identity are unchanged.
+Runtime clocks retire terminal runs; restart and original lookup never replay.
+Deletion-induced stops use the existing terminal payload archive in that same
+transaction, preserving original receipts when payload retention is exceeded.
+Schedule retirement retains readable content with a Missed rotation_minimum or
+rotation_empty reason, preventing manual/automatic reactivation after restore.
+The shared hash-pinned vectors include repeated-source two-occurrence admission.
+Parent TODO owns evidence, remaining source-eligibility and installed acceptance.
+
+## Metadata and LAN follow-through (BACK-129 / BACK-055, 2026-11-02)
+
+The bounded immutable catalog baseline cache uses exact source text and retains
+at most two deeply immutable graphs/digests. Database catalog revision/digest,
+generation, overlays and authorization are checked on each owned transaction.
+library_item_metadata and rotation_metadata project bounded summaries without
+message construction; LibraryRecords shares item/category metadata validation
+with full reads. Full content, startup and mutation admission retain complete
+payload validation. Actual metadata pages of 1/5/10 items now require zero message
+decodes and eight SELECTs each. Parent PREINSTALL_BACKEND_READINESS.md records
+source, measurements, validation, package identity and remaining holds.
+
+protected_root now admits local HTTP/HTTPS syntax without granting permissions.
+Configured identity/checkpoint origins remain exact. Managed setup prefers HA's
+internal URL and uses trusted configured API address/port for an HTTP listener
+only when no URL is configured. Request headers never establish authority.
+The portable .NET client, not an HA reply field, enforces actual LAN DNS/socket
+destination admission, WS/WSS mapping and normal TLS checks. IPv6 remains its
+separately deferred scope. This does not install the integration or prove real
+HA service/backup behavior, Mac runtime parity or physical delivery.
+
+## Production storage review (BACK-126/127/128, 2026-11-02)
+
+Board and rotation metadata queries share library_tag_filter for bounded,
+parameterized exact-tag predicates. Any-match uses indexed EXISTS; all-match
+retains COUNT over unique per-item keys. Visibility/ownership, generation,
+cursor and role rules remain in their existing query owners. No schema/version,
+retention, wire contract, connection owner or dependency changes are introduced.
+Materializing all matching IDs was rejected after common-tag early-page costs
+outweighed sparse-filter gains. Parent STORAGE_BACKEND_REVIEW.md records the
+inventory, measurements and cross-platform acceptance boundary.
+
+The actual synthetic metadata_items profile found repeated immutable catalog
+construction and per-row payload decoding/SQL reads despite a metadata-only
+response. Parent TODO BACK-129 owns that measured pre-install follow-through;
+preserve semantic corruption and privacy checks when separating projection.
+This review does not implement the new LAN HTTP/WS transport requirement or
+establish installed HA/native-provider/device behavior.
+
+## Automatic rotation-schedule imports
+
+The metadata-format schedule kind carries the existing typed publication content;
+the strict single-board merge carrier rejects rotations. owned_merge_host routes
+both kinds to the same schedule importer/ledger. The metadata operation is
+normalized inside that owner before existing actor-bound original/origin lookup;
+no new receipt store, execution owner or timer is introduced.
+
+owned_merge_schedule_wire shares exact schedule fields across the two carriers
+while requiring the appropriate content kind. owned_merge_schedule_rotation
+borrows a read transaction on the retained Library worker: verify the source
+store's owner, remap local source origins through the same helper used for saved
+rotations, enforce current source visibility/private inclusion and return the
+Library generation. The existing schedule transaction persists the canonical
+typed definition, generation, private group and original creator. A source
+refusal commits a held receipt; no job or publication is created. Already known
+origins/originals do not revalidate into a new job or resend anything.
+
+Existing retirement projection and runtime admission govern subsequent source
+deletion, due claims, foreign-run conflicts, uncertain publication and restart.
+Tests use disposable stores, real retained Library/schedule/rotation owners and
+fake physical delivery. The parent APPLICATION_REVIEW/TODO owns evidence,
+remaining Windows durability composition and installed/runtime acceptance.
+
+## Atomic policy diagnostics and target resource leases
+
+ComputerPolicyStore reports only fixed I/O stages (read, directory, temporary,
+write, authority, marker, replace, directory_sync and cleanup) plus integer errno
+and native Windows error codes. It never logs paths, identities, exception text
+or traceback. Failures still propagate to the retained Library worker and close
+admission. Replacement is attempted once; no permission change, repair or retry
+is introduced. An fdopen construction failure closes its owned raw descriptor;
+descriptor cleanup reports separately. Temporary cleanup cannot mask the primary
+failure. First-use registration and interrupted-write refusal remain unchanged.
+The earlier intermittent errno-13 replacement cause is not established by these
+fault-injected fixes; TODO owns recurrence and validation evidence.
+
+RotationRuntime borrows TargetGate leases from a loop-owned registry. A holder
+and all waiters retain the same entry; cancelled waiters release only their own
+reference. The last release removes an idle key, so target churn does not retain
+every historical lock. Separate targets remain concurrent; no durable run,
+publication, receipt or retirement identity is evicted. Terminal startup drops
+its monotonic clock immediately, and shutdown clears clocks/gates even if the
+store's interruption fails after operation drainage. Python and .NET implement
+the same ownership rule independently; no runtime assembly is shared.
+
+## HA publish action boundary
+
+PublishActionsHost owns HA registry discovery and per-native-entry selection/
+last-outcome options. The same existing Assistant-settings authorization protects
+its strict WebSocket read/save command; there is no client-supplied service or
+variable payload. Registry IDs prevent name-based rebinding. Script invocation
+uses the registered stable unique-ID service; automation.trigger receives
+skip_condition=False and an identity-only variables namespace.
+
+BoardCoordinator captures selection/author identity before its send and admits
+ActionDispatcher only on physical ACK, after releasing its send lock. Connected
+and scheduled sends use that coordinator, and ConnectedRotationHost scopes run/
+member/occurrence identity around the same call. Actions do not own physical
+execution, History or schedule claims. A changed selection cannot execute the old
+action. Outcomes and persistence failures stay separate from delivery; copied or
+restored settings never create work. HA config-entry backup owns these options;
+the content archive owns Library data, not HA registry references.
+
+ActionDispatcher retains bounded tasks, observes faults and cancels/drains on
+HA stop. A ContextVar follows native HA child tasks for their lifetime; a bounded
+context-ancestry index belongs only to active calls and is released afterward.
+The bus observer is an HA callback, so loop-owned state never runs in an executor.
+The narrow publish_from_action bridge admits only trusted action contexts, then
+reuses normal publication/Quiet Hours/role/rotation admission and suppresses its
+follow-up action. It grants no general computer-token service access. External
+HTTP/WS requests do not inherit trusted causal provenance.
+
+The copied-source rehearsal and preview packager admit only the exact new
+services.yaml descriptor in addition to their prior runtime inputs; unrelated
+YAML remains rejected. The private UI review uses the actual settings host and
+panel over fake native entry/registry transport, never another settings model.
+
+
+## Rotation presentation follow-through
+
+Rotation-to-schedule handoff borrows the existing Library operation owner for
+busy admission, fault observation and view fencing. After the Schedule page
+loads, it rechecks the rotation capture, target, Schedule owner/epoch and open
+dialog before installing the captured draft. Closing, reconnecting or replacing
+either owner cannot revive a private draft. Scheduling still uses the existing
+Schedule client and server executor, never a new mutation or publish owner.
+
+integer-stepper.js owns shared integer input, keyboard and +/- presentation for
+transition tuning, rotation timing and Settings animation speed. Callers retain
+their native disabled state, draft validation and input/change event boundary.
+Discrete frequency choices are captured and step through 2, 5, 10 through 60;
+typed discrete commits choose the nearest allowed value, with ties upward.
+Existing Settings button labels and central CSS remain authoritative. The exact
+module graph is also included by private-preview packaging.
+
+## Saved metadata and unexpected worker boundaries
+
+The independent saved-rotation codec consumes the hash-pinned shared saved
+metadata corpus. Explicit calendar timestamps retain seven-digit ordering even
+though Python datetime stores six fractional digits; offsets cannot exceed the
+native cross-platform range. Lifecycle consistency, canonical UUIDs, exact
+members/types and independent tags are admission rules, never publication grants.
+Bounded metadata query tests consume the same page-limit cases as native clients.
+
+Unexpected Library worker failures retain only a fixed category and numeric
+OS/SQLite code before returning the unchanged sanitized failure. No exception
+text, traceback, SQL, path, callback contents or arbitrary exception class name is
+logged. Fixed built-in categories distinguish value, type, lookup, runtime,
+assertion and memory failures without inspecting arbitrary class names. An
+unexpected retained-worker fault is consumed and retires admission. Expected
+typed failures keep their existing behavior. This discriminator
+supports diagnosis of a future recurrence; it is not proof of an earlier cause.
+
+## Rotation lifecycle and metadata navigation review
+
+RotationManagement owns folder/lifecycle controls over the existing editor and
+prepared Library writer. Category changes capture revision/identity; Trash
+selection reads metadata only and never hydrates an executable draft. Purge
+requires a captured confirmation, and authority invalidation clears retained
+folder names/metadata as well as the rotation draft. Role/access and exact
+original checks stay with the existing server owners.
+
+RotationNavigation builds one per-refresh category index for counts and lists,
+instead of rescanning all items per category. Its synthetic 2,500-item/80-folder
+measurement observes 2,580 category reads across refresh and all selections.
+This is CPU/allocation work, not installed DOM/GPU or long-session leak proof.
+The full pinned gate and frontend regression evidence are recorded in the parent
+TODO.md, including an unresolved first-run restore/approval storage failure.
+
+## Normal execution composition and standalone identity
+
+Reviewed board-settings initialization composes the rotation/schedule host on the
+existing Library worker and scheduler. An admitted legacy pass drains first;
+shutdown also retains asynchronous metadata composition. No second clock or
+automatic replay is introduced. Pre-admission operation UUID reservations span
+targets, while independent targets otherwise start independently.
+
+Standalone Assistant needs no remote gateway to initialize shared metadata.
+Independent random coordinator/History identities are persisted by reviewed
+shared-settings first use, not reads. Later explicit remote-gateway provisioning
+retains the fully validated native context, with unchanged HTTPS, credential,
+pairing and approval checks. Partial/corrupt stores are held, never reset.
+Executable drafts are limited to 120 occurrences and 240 KiB compact UTF-8 JSON;
+larger retained metadata is recovery evidence, not executable authority.
+
+The frontend borrows shared publication/transition controls, complete metadata
+folder reads and the existing captured Schedule editor. Native source copy drag
+owns its DataTransfer; occurrence reorder owns a distinct move token. Policy
+reads drain before foreground operations; invalidation clears private drafts.
+
+## Rotation History and pending-source retirement
+
+The HA controller uses one mixed History projection over existing normal
+captures and acknowledged run evidence. Visibility tombstones and deletion
+originals commit together in the Library database; neither deletion nor
+30-entry mixed retention destroys execution originals or unknown claims.
+Refresh performs idempotent visibility retention, with exact snapshot digests
+for confirmed deletion. Run points return at most 16 acknowledged occurrences,
+bound to the run revision and offset; repeated sources retain distinct slot IDs.
+Projection schema five is a carrier format, not a History-file schema migration.
+List SQL projects metadata without decoding whole run definitions, and resolves
+only the publishers represented in that bounded projection. Visibility lookups
+use indexed IDs rather than loading the permanent tombstone set into memory.
+Connected computers consume that same ordering/visibility through history_list,
+with kind and rotation_revision per row and the original capture schema retained
+for normal points. Targets remain portable IDs. Client History stays read-only;
+typed rows grant no controller deletion privileges. WPF's connected view uses the
+same actual carousel and bounded acknowledged pages, with no single-board use
+action on a rotation.
+
+Pending schedules capture their source-authorized Library generation. Deletion
+commits a per-source retirement generation before the existing worker projects
+it into unclaimed schedules, preserving order and immutable original receipts.
+Empty rotations remain Missed with rotation_empty and cannot claim or send.
+The existing Missed/uncertain retention policy also runs when source retirement
+creates empty schedules, so a full ledger cannot block all scheduling on an
+otherwise valid retirement commit.
+Restoring a source cannot reenroll it. A crash between the two SQLite databases
+repeats this projection; it does not require a distributed transaction or replay.
+
+Initial schedule admission rechecks due/lateness after target waiting and is
+not retained for later monotonic slots. Unattended foreign conflicts fail before
+waiting behind a long send. Owner-scoped target uncertainty discovery returns
+minimal original metadata only, allowing a restarted client to recover a hold
+without any definition, executable permit, clock recreation or provider send.
+
+## Rotation execution ownership
+
+ConnectedRotationHost borrows the existing serialized Library worker and SQLite
+transaction. RotationRuntime owns per-target admission, monotonic clocks and
+durable claims; it reuses the existing schedule clock, not a second timer.
+Captured server authority, native bindings, policy epochs and Quiet Hours fence
+every slot. Private peer sources remain ineligible even for administrators.
+Single-board provider admission uses the same target arbiter. Only the private
+captured-slot provider method avoids recursive arbitration. Server-only
+PublicationScope carries authorization outside physical transport options.
+
+Independent targets advance concurrently. The tick parent joins every child,
+including failures/cancellation; a slow transition cannot delay another target.
+Shutdown captures publisher/rotation tasks before worker admission closes,
+settles claims, then closes storage. Idle scheduler tasks are filtered rather
+than passed as null to gather. Deliberate cancellation is distinct from failure.
+Pre-provider skipped sources remain retired for the run, including after restore.
+Restart interrupts old runs and never creates another playback clock.
+
+Content created in Assistant has the fixed VestaHome Assistant author/owner
+identity. HA users/tokens authorize actions but do not create additional content
+identities. Assistant run arbitration uses a stable collection-scoped identity;
+connected client/group authors remain unchanged. This is the initial-release
+contract, not an obsolete-data migration. Private Assistant scheduling still
+needs its explicit typed carrier/ownership projection; it must not become public.
+
+The host now advertises rotation_execution format one independently of saved
+metadata. Its strict prepare/execute/original/acknowledge operations borrow the
+existing authenticated carrier and target/Quiet Hours review owner. Permits
+cannot be consumed by legacy single-board requests. A successor invalidates
+the reviewed run, and archived originals never become new starts. Whole-body
+fingerprints include all ordered occurrences/transitions. Acknowledgement's
+worker commit claims the live request fence and sends nothing.
+An original lookup refuses an in-progress operation while its retained
+pre-admission publisher can still dispatch; it cannot falsely return null.
+Shutdown also cancels/drains those publisher tasks before releasing the worker.
+A fresh successful null permits an explicit client-local acknowledgement only,
+with no send or remote run acknowledgement. A reviewed active run becoming
+terminal after a replacement single invalidates its old override permit.
+
+The capability reports scheduling true only with the connected schedule host.
+Typed schedule_rotation_change/get reuse the same ledger, retained originals and
+private-owner rules. Sources are revalidated on the worker before commit.
+The authenticated controller acts as the fixed Assistant owner for its private
+rotation schedules; linked users retain private-peer redaction.
+Native application/UI
+activation borrows the shared pending-publication owner, captures routing and
+shows the whole definition during review. The HA editor borrows the Library
+writer and Schedule editor, with a reusable carousel for drafts and records.
+Acknowledged-run History reads the run ledger and excludes planned/uncertain
+slots; physical rotation slots suppress duplicate ordinary History captures.
+Native/browser/installed acceptance remains in the parent TODO. Metadata
+format two still proves saved definitions only. The separately imported
+connected-rotation-execution-v1 contract and vectors own these strict requests.
+
+The independently pinned owned-merge-metadata-v2 descriptor introduces separate
+merge_metadata_* operations alongside the unchanged strict format-one carrier.
+Imported saved-board tags and saved rotations use the existing transaction,
+actor-bound origins and exact receipts. Rotation sources/categories resolve to
+server-owned canonical identities; replay retains newer shared tags and cannot
+resurrect retired identities. Missing/unauthorized sources or unavailable folders
+produce retained held outcomes rather than partial definitions or prompts.
+The wire boundary converts malformed metadata into redacted Library refusals.
+Saved metadata capability is independent of rotation playback availability.
+
+## Saved rotation metadata and lifecycle (BACK-118/122)
+
+SavedRotation wraps the playback definition with independent tags, stable owner/
+category identity, revision, creation time and Trash timestamps. Its strict
+camel-case metadata codec mirrors the native metadata wrapper; the nested
+playback codec remains independent. Ordinary definition updates retain current
+tags; rotation_set_tags explicitly replaces or clears them through the existing
+Overwrite role/confirmation policy. This does not enable a hashtag editor.
+
+rotation_records uses the existing Library transaction for authoritative payloads,
+scalar projections, source references and exact-tag indexes. Startup admission
+checks projection/index equality. Genuine source deletion removes every saved
+occurrence; a bundled original shadowed by a saved replacement is not itself
+deleted. Privacy tightening retains a same-group private floor and prunes foreign
+references. Pending/active-run fencing remains the execution slice's work.
+
+rotation_delete moves a definition to Trash. Restore preserves identity, tags,
+occurrence order/transitions and privacy, allocating a unique bounded restored
+name when necessary. Purge removes the payload/indexes and retains an existing
+Library identity marker; old operation receipts remain recoverable rather than
+reapplying a save or resurrecting a purged identity. Backup uses the same actual
+SQLite owner. This is the current unreleased Trash/restore implementation choice.
+
+RotationCategories owns guarded shared-folder add/rename/reparent/removal.
+Existing ManageCategories admission applies. The collection root is immutable,
+cycles and sibling name collisions are refused, and removal reparents contained
+definitions (including Trash) and child folders atomically. Content rights are
+checked before removal; an administrator cannot recategorize another group's
+private definition by deleting its folder.
+
+Metadata-only pages and distinct counts bind collection, generation, actor/policy,
+lifecycle, normalized tag filter and optional category. Only rotation_get hydrates
+captured board payloads; list/count responses remain byte-bounded. These backend
+paths do not advertise executable rotation support or complete the connected
+carrier/cache/automatic-merge/editor/runtime requirements. Parent TODO.md owns
+remaining delivery and verification state.
+
+## Rotation definition foundation (BACK-114/115)
+
+domain.rotations owns immutable ordered occurrences, source IDs, captured logical
+content/transitions, minute timing, source-deletion filtering and pure elapsed-slot
+calculation. Core and Python consume the same separately hash-pinned evidence in
+rotation-contracts.lock.json through tools/import_rotation_contracts.py. The normal
+offline gate checks these snapshots without refreshing existing protocol pins.
+This defines no SQL schema, gateway capability, timer, authority or runtime UI.
+BACK-116–121 in the parent backlog own reusable frontend/editor/storage, durable
+execution claims, connected transport and History/Schedule activation. Existing
+single-message routes cannot silently flatten a rotation or publish directly in
+place of Assistant. Parent spec/board-rotations.md owns the full requirement.
+
+The implemented connected rotation host borrows the existing Library worker,
+scheduler clock and provider authority. Initial starts are retained for shutdown
+but independent targets do not share a provider-spanning startup lock. Scheduled
+admission rechecks source retirement generations after target waits, preserving
+immutable definitions and recording excluded membership separately. Mixed History
+keeps normal captures and run evidence with their existing owners; content-kind
+separated opaque visibility keys prevent cross-kind UUID collisions. Original
+identities remain the keys for typed point reads. The shared execution contract
+defines the key derivation and retention rules. Category selectors gather complete
+generation-consistent metadata pages before adoption; content remains point-read.
+
+## Library shutdown and acknowledged capture ownership (BACK-110)
+
+LibraryHost reserves one retained LibraryShutdown task before closing callbacks.
+Admission closure and independent child drains isolate sanitized failures. The
+owner captures configuration, scheduler, publication, adoption and settings/private
+participant work before callbacks; callback failure cannot skip those tasks or
+unrelated children. Storage closes only after admitted owners and final History
+writers settle. Public timeout/caller cancellation shield the retained drain;
+neither is proof of rollback. A settlement failure retains storage admission closed.
+
+A physical coordinator explicitly registers its exact publishing task before
+dispatch and releases that registration in finally. A late ACK capture can be
+registered during stop only from that admitted publisher; unrelated child/external
+tasks cannot acquire its permission. History captures retain original attribution,
+do not publish, and drain before SQL close. Normal publication remains possible
+when History storage is unavailable; capture failure cannot reinterpret an ACK.
+Virtual publication keeps its existing atomic Current/History transaction.
+The service worker/commit fence and receipt retention remain unchanged.
+
+The native coordinator now uses its own CoordinatorShutdown owner (BACK-112).
+One completion is retained before closing listeners/generations. Base polling
+shutdown and independent I/O cleanup run together, so a failing/hanging base
+cannot skip cancellation or acknowledged History drain. Captured tasks receive
+at most one cancellation request. The enclosing read/publication lock is also
+drained: a completed network task alone does not prove observation/History work
+finished. History closes last; cleanup never reinterprets a physical ACK or retries
+a send. Caller cancellation/deadline shield the retained completion. Detached
+faults are observed and HA receives only a redacted incomplete-cleanup error.
+Eight socket-free injected-owner cases cover failure, synchronous invocation,
+base cancellation/hang, cancellation-ignoring I/O, repeated callers and lock drain.
+Installed HA superclass/lifecycle acceptance remains separate.
+The complete pinned offline gate passes 1,540 cases; the frontend gate passes
+647. Library frontend lifecycle owners now include navigation/category rail,
+drag/preview cleanup and confirmation/recovery commands. Retained originals stay
+with the client and worker authority remains independent; FRONTEND.md records
+the explicit owner/callback boundaries. The parent validates the actual portable publication behavior/signature with
+114 distinct focused desktop checks. These are source/fake/platform-boundary
+checks, not installed HA, physical-device or Mac/runtime acceptance.
+
+## Current-format automatic content imports (BACK-103)
+
+The approved-computer v2 carrier exposes the separately versioned owned-merge
+capability and five operations pinned by contracts/spec/owned-merge-v1.json.
+The independent owned-merge-contracts.lock.json also pins the shared naming
+corpus. The offline gate checks both; generated snapshots use the importer.
+
+The retained worker admits current computer/role/collection authority and fences
+commit. Library imports transact content, source binding, stable origin and the
+actor-bound outcome together. Collision names use server-admitted customization
+and never overwrite another origin. Current History import has its own repository
+transaction, explicit unknown provenance and actual capture ordering. It calls
+no publication provider; origin evidence survives capture deletion/pruning.
+Normal History reads remain read-only. Windows owns a separate connection worker.
+
+This unreleased product targets current source formats, not obsolete development
+store converters. Unsupported stores are retained, not reset. Parent TODO owns
+remaining coverage/acceptance; no installed or physical-device proof is claimed.
+
+Automatic schedule preparation may admit an empty ledger for the current
+collection; it never resets existing jobs/receipts or restore holds. Physical
+imports use the same executor and atomically retain origin/actor-bound outcomes
+in its ledger. New jobs are private, use the frozen shared zone/clock and receive
+no invented Quiet Hours consent. Gaps/folds/unknown targets stay held; elapsed
+jobs become missed without publication. Origin evidence survives job deletion,
+backup and reopen. Persisted metadata validates every receipt and source link.
+
+Windows saves/drains its fence before dispatch and acknowledges the exact server
+store/executor before resolving its original. Refusal replans retain a parent
+operation and suppress unchanged retries. Data-view reads do not initiate this
+workflow. The parent owns adapter registration/routing and first-release status;
+no Cloud API or installed/macOS evidence is introduced here.
+
+## Connected Windows History reads (BACK-085)
+
+The existing approved-computer v2 Library carrier now admits `history_list` and
+`history_get`, governed by the parent's `spec/connected-publication-v2.md`.
+The retained worker reuses admitted History/attribution owners and checks current
+connection/role admission before and after the read. All approved roles may read
+common publication captures; these operations never initialize, upgrade, append,
+delete or publish. Lists omit messages; point previews require the displayed
+store/revision and identity. Native IDs are stripped, with only an optional
+current portable association exposed as a presentation hint. Original publishers
+resolve current linked Name/Accent; missing provenance remains unknown. Windows
+keeps this projection separate from local History and copies captures into its
+draft only through explicit use. Installed/device acceptance remains separate.
+
+## Connected settings and publication composition
+
+Additional shared-board registration uses the existing v2 metadata carrier.
+Current Admin/controller reads expose only unregistered HA-native proposals and
+opaque review fingerprints. Registration binds the reviewed native target inside
+one SQLite super-journal transaction with the additive settings revision and
+original receipt. Both retained participant hosts share the operation/fence,
+blocking overlapping writes and retiring on backup/shutdown. Context, role,
+revision and native metadata are rechecked before commit. Existing credentials,
+profiles, preferences, customizations and schedules are preserved. The private
+registry refresh keeps equal snapshots stable for outstanding publication guards.
+Both product settings screens use frozen reviews and original-only recovery;
+Windows local association remains separate. The parent
+`spec/shared-board-profiles.md` owns the contract. No read or registration creates
+a native board, copies keys, applies settings or publishes.
+
+Connected immediate publication uses the normal role-bound Library carrier with
+`publish_prepare`, `publish_execute` and `publish_original`. The retained host
+captures a logical draft/transition and explicit portable binding, then issues a
+30-second one-use permit. Consuming it retains one task before any await; duplicate
+execute and original reads cannot send again. Live authority, settings epoch,
+binding/native coordinator, Quiet Hours, backup and shutdown gate final provider
+admission. Cancellation/lost replies retain outcomes; unknown delivery never gets
+an automatic replacement send. The bounded cache evicts only known terminal
+outcomes and rejects capacity when evidence is uncertain.
+
+Immediate and scheduled publications converge on the same native coordinator's
+publisher and History capture. Authority selection (standalone versus HA) is
+separate from board transport selection (Local API, future Cloud adapter). Cloud
+must plug in below the actual execution owner; connected clients cannot select a
+direct provider fallback. Scheduling keeps its distinct durable ledger/claim port.
+
+Routed History stores a private tagged originating-computer actor reference,
+captured from the admitted session rather than request fields. Display reads
+resolve the reference through current linked-group names/accents on the existing
+worker; renames never rewrite History. Missing originating-client provenance
+remains unknown, including when role/profile state is unavailable. Native HA
+actions retain the fixed Assistant author. The parent's
+`spec/connected-publication-v2.md` owns the wire/admission contract.
+
+Shared Quiet Hours settings use the existing role-bound read/update/original
+commands. Read-only reopening of existing settings/private participants is
+serialized with their registry owner and blocked by backup admission. It never
+initializes or repairs missing/partial stores. The settings UI retains frozen
+review and original-only recovery in memory. Schedule preflight uses this policy
+before any mutation; a separate captured-board popup grants Admin/controller
+approval only after exact policy/authority rechecks. Quiet conflict/approval
+metadata repaint independently of schedule generation, including generic private
+placeholders. The parent's `spec/connected-scheduling-v2.md` owns the shared UX
+and execution boundaries; backend authority/claim behavior stays unchanged.
+Native manual Publish reads this same fresh shared policy independently of an
+enabled connected executor, retaining the settings execution epoch through
+provider admission. After restart, an existing participant reopens against the
+normal startup collection identity and current gateway context. Missing shared
+stores preserve standalone policy; partial/foreign stores never fall back or get
+repaired. Backup holds and replacement retire old publication guards, including
+previously approved overrides. Startup identity is metadata, never a new grant.
+
+Shared board settings use the existing connected v2 Library carrier and private
+board/settings participants. The narrow metadata API permits approved reads and
+current Admin/controller edits; credential provisioning retains its existing
+separate grants. Explicit controller initialization fingerprints current native
+metadata and rejects partial stores. Existing-profile updates use revision CAS,
+actor-bound originals and loop/worker admission fences. Native application is
+separately reviewed and uses the retained normal config-entry/journal owner in
+metadata-only mode, preserving local credentials and preferences. Neither reads
+nor saves automatically apply configuration or publish. The parent
+`spec/shared-board-profiles.md` owns exact behavior and payload boundaries.
+
 The initial integration release is 1.0.0, paired with VestaHome 1.0.0 in the
 parent spec/release-compatibility-v1.json registry. Native schema identifiers stay
 independent. The explicit joint metadata gate must run before publication; its
@@ -14,6 +556,35 @@ Library worker. Ownership/privacy/creator/lineage are atomic with content and
 attribution; names are group-scoped. Native browser controller and exact resumed
 client adapters supply trusted authority, with precommit/delivery fencing and
 actor-bound original lookup. Older unguarded writes are rejected on this schema.
+The connected Schedule list now uses strict metadata and point reads on that
+same carrier. Its worker-side projection resolves current linked display names
+and removes private peer creator/author/reason/content. Browser-principal checks
+stay on their owning event loop; role/storage checks stay on the retained worker.
+Read activation never initializes or hands off a ledger. The connected Schedule
+editor now sends explicit create/edit/confirmed cancellation through this host,
+using available portable target identities and the shared executor zone. A frozen
+definition and fresh policy precede one dispatch; actor-bound original lookup
+verifies commit. Uncertain results retain receipt metadata in memory, block new
+changes and offer lookup or explicit unchanged same-store snapshot acknowledgment,
+never replay. Private peer cancellations do not fetch content. Quiet-Hours
+approval remains explicit and server-authorized. Worker commit callbacks never
+call HA browser reviewers: the one-use commit fence runs that check on the loop,
+then the worker rechecks role/settings epochs before commit. New jobs use the
+existing HA executor. A missing or unconnected ledger now returns metadata-only
+activation status, never an empty ready list. The controller reviews nullable
+store/generation identities and explicitly initializes only the same missing or
+provably empty ledger. Existing jobs/receipts, changed generations and partial
+files are held rather than reset; fresh context/quiet policy and the one-use
+commit check are written together. Windows cannot initialize and receives guidance
+until an executor exists. Its reviewed local-job transfer retains an exact-ledger
+local execution fence before drain/submission; lookup can acknowledge ownership
+without replay, and disconnect/unpair never restores local execution.
+The native Library UI now activates those prepared v2 writes through a separate
+in-memory retained writer. Frozen proposals, explicit warning reviews and live
+policy checks precede dispatch; uncertain outcomes permit original lookup or a
+fresh reviewed acknowledgment, never resend. No browser persistence or legacy
+mutation fallback is introduced. The optional owned local review uses this real
+host/controller composition with disposable synthetic transport and data only.
 Fresh normal HA startup exclusively creates schema-seven content and empty role
 authority in a new private directory. Existing connected stores require their
 canonical role policy; absent/corrupt policy never selects legacy access or
@@ -25,7 +596,18 @@ during writes and current immediately afterward, without on-loop file I/O. The n
 HA administrator Computers screen selects role mode from the admitted host and
 uses the same retained review/commit/original operations for roles, linking,
 replacement, approval and restore review. Private/settings/schedule view activation
-remains separate. Role-bound standing auto-approval remains off until its UX work.
+remains separate. Role-bound standing auto-approval now has a reviewed Users
+control and separate actor-bound original lookup. Its optional private role
+participant records the granting normal-browser administrator and bounded
+metadata-only consent receipts. Fresh gateway pairings use that live authority
+and enroll only a new approved User group. Revoked/existing computer IDs and
+reused token bindings never qualify. Consent replacement or administrator/token
+loss blocks commit; uncertain ledger/enrollment outcomes never replay. Role CAS
+and a live administrator check also guard the final enrollment write. Disabling
+clears the grant without changing existing access. Receipt capacity reserves a
+slot for disabling and never evicts original evidence. Restore copies retain
+receipts but hold access and leave consent disabled. The parent identity
+integration specification owns the exact fields and recovery behavior.
 All approved roles can read Quiet Hours. Only Admin/controller may edit them;
 complete settings updates and the narrow v2 API enforce this at commit. The
 decision kernel separately requires Admin/controller confirmation for a blocked
@@ -50,6 +632,16 @@ serialized work and a live management precommit fence; exact current enrollment
 resolution denies pending/revoked/restored access. It does not activate the new
 model on existing Library/gateway commands. Parent
 `spec/connected-access-policy-v1.md` owns the decision/storage boundary.
+Optional bounded group customizations, client-reported versions and actor-bound
+customization receipts share the retained role CAS and coherent backup participant.
+Names, canonical RGB accents and preview preferences never grant access. Linking
+copies the selected primary profile atomically with aliases; later field updates
+preserve the other accepted values. Reconnect initialization never replaces an
+existing profile. The Users UI watches revisions and owned Library presentation
+resolves current group names/colors without rewriting stored attribution.
+Presentation-only commits reject authority changes and preserve the execution
+epoch. Active schedule execution refreshes its role context only when that epoch,
+principal and aliases remain unchanged; authority mutations still invalidate it.
 The owner permits VestaHome clients to receive/cache private records and filter
 ordinary UX locally; server mutation rights remain enforced independently.
 The schema-seven composition above supplies Library ownership/privacy enforcement.

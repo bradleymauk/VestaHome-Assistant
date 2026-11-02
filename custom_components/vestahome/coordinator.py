@@ -13,6 +13,7 @@ from homeassistant.util.dt import utcnow
 from ._protocol import encode_message
 from .connection import async_publish_message, async_verify_connection
 from .const import POLL_INTERVAL_SECONDS, READBACK_DELAY_SECONDS
+from .coordinator_shutdown import CoordinatorShutdown, CoordinatorShutdownError
 from .domain.configuration import ConnectionDraft
 from .domain.message import LogicalMessage
 from .domain.publication import PublishStatus, ReadbackStatus
@@ -29,7 +30,10 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
     def __init__(
         self, hass: HomeAssistant, entry: ConfigEntry, draft: ConnectionDraft, *, history_owner=None
     ):
+        self._action_target = entry.entry_id
         self._closing = False
+        self._library_owner = history_owner
+        self._shutdown_owner = None
         self._draft = draft
         self._read_lock = asyncio.Lock()
         self._read_task: asyncio.Task[LogicalMessage] | None = None
@@ -172,6 +176,18 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
         await super().async_refresh()
 
     async def async_publish(self, message: LogicalMessage, *, admission=None, **options):
+        """Arbitrate every external publisher before entering the provider."""
+        encode_message(message, **options)
+        rotations = getattr(self._library_owner, "connected_rotations", None)
+        if rotations is not None:
+            return await rotations.publish_single(
+                self,
+                lambda: self._async_publish_captured(message, admission=admission, **options),
+                admission=admission,
+            )
+        return await self._async_publish_captured(message, admission=admission, **options)
+
+    async def _async_publish_captured(self, message: LogicalMessage, *, admission=None, **options):
         """Admit one explicit send, cancel obsolete reads and queue one readback."""
         # Preflight cannot disturb good in-flight work or last-known outcomes.
         encode_message(message, **options)
@@ -179,7 +195,27 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
             raise asyncio.CancelledError()
         if self._publishing:
             raise OperationBusy()
-        capture = self._history.prepare(message) if self._history else None
+        from .publication_scope import ROTATION_SLOT
+
+        capture_history = self._history is not None and not ROTATION_SLOT.get()
+        capture = self._history.prepare(message) if capture_history else None
+        from .publish_actions_host import KEY as ACTIONS_KEY
+
+        actions = self.hass.data.get(ACTIONS_KEY)
+        try:
+            action_capture = (
+                actions.capture(
+                    self._action_target, capture.summary.identity if capture is not None else None
+                )
+                if actions is not None
+                else None
+            )
+        except Exception:
+            action_capture = None
+            _LOGGER.error(
+                "Publish action metadata was unavailable; physical publication is unchanged."
+            )
+        action_acknowledged = False
         self._invalidate_readback()
         self._generation += 1
         generation = self._generation
@@ -191,6 +227,8 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
             self._read_task.cancel()
         dispatched = False
         try:
+            if capture_history:
+                self._history.service.begin_publication_history()
             async with self._read_lock:
                 if self._closing or generation != self._generation:
                     raise asyncio.CancelledError()
@@ -203,7 +241,8 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
                 )
                 await self._send_task
                 self._publish_status = PublishStatus.ACKNOWLEDGED
-                history_task = self._history.acknowledged(capture) if self._history else None
+                action_acknowledged = True
+                history_task = self._history.acknowledged(capture) if capture_history else None
                 if self._closing or asyncio.current_task().cancelling():
                     raise asyncio.CancelledError()
                 self._readback_status = ReadbackStatus.PENDING
@@ -237,8 +276,18 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
             self._publish_status = PublishStatus.FAILED
             raise
         finally:
+            if capture_history:
+                self._history.service.end_publication_history()
             self._send_task = None
             self._publishing = False
+            if action_acknowledged and actions is not None:
+                # Detached from the send lock; action failures never reinterpret the ACK.
+                try:
+                    actions.acknowledged(action_capture)
+                except Exception:
+                    _LOGGER.error(
+                        "Publish action admission failed; physical publication is unchanged."
+                    )
             self._schedule_refresh()
             self._notify_presentation()
 
@@ -276,16 +325,9 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
 
     async def async_shutdown(self):
         """Close admission, fence late results and drain reads, sends and readback."""
-        self._closing = True
-        self._close_presentations()
-        self._generation += 1
-        self._invalidate_readback()
-        await super().async_shutdown()
-        tasks = set(self._verification_tasks)
-        tasks.update(task for task in (self._read_task, self._send_task) if task is not None)
-        for task in tasks:
-            task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-        if self._history:
-            await self._history.async_close()
+        if self._shutdown_owner is None:
+            self._shutdown_owner = CoordinatorShutdown(self, super().async_shutdown)
+        try:
+            await self._shutdown_owner.close()
+        except CoordinatorShutdownError:
+            raise ConfigEntryError("Board shutdown is incomplete.") from None

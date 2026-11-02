@@ -35,8 +35,16 @@ def validate_participants(schedules, collection, settings, authority):
     if settings is None or authority is None or schedules["connected"]["collection"] != collection:
         raise ScheduleError("connected_schedule_backup_mismatch")
     roles = json.loads(authority)
+    from ..publication_author import ASSISTANT_ACTOR, assistant_group
+
     for entry in schedules["entries"]:
         owner = entry["ownership"]
+        if (
+            owner["group"] == str(assistant_group(collection))
+            and owner["creator"] == ASSISTANT_ACTOR
+            and owner["authorized_by"] is None
+        ):
+            continue
         if owner["group"] is not None and owner["group"] not in roles["groups"]:
             raise ScheduleError("connected_schedule_backup_mismatch")
         for name in ("creator", "authorized_by"):
@@ -74,6 +82,12 @@ def validate_ownership(value):
 
 def resource(access, entry):
     owner = entry["ownership"]
+    from ..publication_author import ASSISTANT_ACTOR
+
+    # Only the authenticated controller can act as the fixed Assistant owner.
+    # Wire/storage privacy remains private; linked users never inherit it.
+    if access.actor.controller and owner["creator"] == ASSISTANT_ACTOR:
+        return Resource("Schedule", None)
     return Resource("Schedule", access.owner(owner["group"]), owner["private"])
 
 
@@ -102,7 +116,8 @@ def quiet_from_shared(value):
     )
 
 
-def project(access, entry, quiet, *, payload=False):
+def project(access, entry, quiet, *, payload=False, profiles=None):
+    from ..publication_author import ASSISTANT_ACTOR
     from .scheduling import instant
 
     row = {
@@ -126,13 +141,37 @@ def project(access, entry, quiet, *, payload=False):
         private=entry["ownership"]["private"],
         redacted=redacted,
         label="Private scheduled message" if redacted else "Scheduled message",
-        creator_computer=entry["ownership"]["creator"],
+        creator_computer=None if redacted else entry["ownership"]["creator"],
+        own_group=resource(access, entry).owner == access.principal.group,
         can_edit=evaluate(access.principal, "EditSchedule", resource(access, entry)) == "Allowed",
         can_cancel=evaluate(access.principal, "CancelSchedule", resource(access, entry))
         == "Allowed",
         quiet_conflict=due is not None and is_quiet(quiet, due, entry["zone"]),
         quiet_approved=approved(entry),
     )
+    profile = (profiles or {}).get(resource(access, entry).owner, {}) if not redacted else {}
+    row.update(
+        author=(
+            profile.get("name")
+            or (
+                "VestaHome Assistant"
+                if entry["ownership"]["group"] is None
+                or entry["ownership"]["creator"] == ASSISTANT_ACTOR
+                else None
+            )
+        )
+        if not redacted
+        else None,
+        author_accent=profile.get("accent"),
+    )
+    if redacted:
+        row["reason"] = ""
     if payload and not redacted:
         row.update(message=entry["message"], options=entry["options"])
+    if (
+        not redacted
+        and type(entry["message"]) is dict
+        and entry["message"].get("kind") == "rotation"
+    ):
+        row["content_kind"] = "rotation"
     return row

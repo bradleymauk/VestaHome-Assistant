@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "carrier_version": 2,
+  "capability": "owned_merge",
+  "minimum_capability": 2,
+  "operations": [
+    "merge_metadata_apply",
+    "merge_metadata_origin",
+    "merge_metadata_original"
+  ],
+  "kinds": [
+    "board",
+    "rotation_category",
+    "rotation",
+    "rotation_retired",
+    "schedule"
+  ],
+  "board_entry": "owned-merge-v1 board fields plus required explicit tags",
+  "rotation_entry": "SavedRotationJson version 1, request identity equals id; server assigns ownership, canonical identity, category, source IDs and revision",
+  "rotation_category_entry_fields": [
+    "name",
+    "parent"
+  ],
+  "rotation_retired_entry_fields": [
+    "name"
+  ],
+  "maximum_entry_bytes": 245760,
+  "privacy": "merged boards public; saved rotation private floor retained; only public or own-group private canonical sources",
+  "collision": "existing shared item stays; incoming item gets current linked author suffix",
+  "replay": "same-origin original/canonical reuse, never overwrite newer tags or recreate purged content",
+  "unsupported": "retain local source and report held; never strip metadata into the version-one carrier",
+  "publication": "No dispatch or History append from imports. Schedule import only transfers future execution to the existing private Assistant executor after durable local fence and drain; overdue entries become Missed.",
+  "schedule_entry": "owned-merge-v1 schedule fields; message must be the existing typed rotation content envelope; owned_merge >= 2 and rotation_execution >= 1 required",
+  "schedule_sources": "Remap local board origins to canonical IDs, reuse bundled IDs, reject unavailable/deleted or peer-private sources; retain captured messages/transitions/timing and Library source generation"
+}

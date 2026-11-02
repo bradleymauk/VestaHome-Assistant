@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "source_repository": "https://github.com/bradleymauk/VestaHome.git",
+  "source_mode": "owner-authorized-working-tree",
+  "files": {
+    "spec/owned-merge-metadata-v2.json": "e3da1a10792fc32f114d6f394444e83f09465b5d5d9a54d985670520cc1c98ac",
+    "spec/test-vectors/owned-merge-names-v1.json": "83e62bb514fcb2de4b17b45872e367e88837d958a34fc9572c6103e270f0535d",
+    "spec/owned-merge-v1.json": "4edad3adaa85cab36b86704d1984ec38e449c86d120d08322a8358fa1798db7d",
+    "spec/test-vectors/owned-merge-schedule-clocks-v1.json": "54a85107a766b8b09954e724a649c01c0ee678f5c5973fcad5de14250c3b2d5d"
+  }
+}

@@ -10,12 +10,12 @@ from .schedule_store import encode, pairs
 MUTATIONS = ("create", "edit", "delete", "quiet", "publish_now")
 
 
-def parse(payload):
+def parse(payload, *, maximum_bytes=16384):
     try:
         if (
             type(payload) is not str
-            or not 1 <= len(payload) <= 16384
-            or len(payload.encode()) > 16384
+            or not 1 <= len(payload) <= maximum_bytes
+            or len(payload.encode()) > maximum_bytes
         ):
             raise ValueError()
         request = json.loads(payload, object_pairs_hook=pairs)

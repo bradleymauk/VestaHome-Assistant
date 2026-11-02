@@ -27,6 +27,16 @@ class LibraryMutations:
             raise LibraryError("identity_collision")
         return identity
 
+    def set_tags(self, identity, revision, tags):
+        from .hashtags import HashtagSet
+
+        if not isinstance(tags, HashtagSet):
+            raise LibraryError("invalid_hashtags")
+        item = self._expected(identity, revision, trashed=False)
+        updated = replace(item, revision=item.revision + 1, tags=tags)
+        self.records.write_item(updated)
+        return updated
+
     def _timestamp(self):
         value = self.now()
         if not isinstance(value, datetime) or value.tzinfo is None:

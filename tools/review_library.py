@@ -22,8 +22,18 @@ from tools.review_runtime import ReviewRuntime
 class ReviewLibrary:
     """Own exactly one temporary store for this explicitly started review server."""
 
-    def __init__(self, *, physical_board=False):
+    def __init__(
+        self,
+        *,
+        physical_board=False,
+        connected_computers=False,
+        owned_library=False,
+        uninitialized_schedules=False,
+    ):
         self._physical_board = physical_board
+        self._connected_computers = connected_computers
+        self._owned_library = owned_library
+        self._uninitialized_schedules = uninitialized_schedules
         self.token = token_urlsafe(32)
         self._directory = None
         self._worker = None
@@ -45,6 +55,9 @@ class ReviewLibrary:
                 self._schedules,
                 self._worker,
                 settings_directory=Path(self._directory.name) / "board-settings",
+                connected_computers=self._connected_computers,
+                owned_library=self._owned_library,
+                uninitialized_schedules=self._uninitialized_schedules,
             )
             if self._physical_board:
                 self._runtime.native_boards.add_physical()
@@ -55,7 +68,7 @@ class ReviewLibrary:
 
     def _initialize(self):
         path = Path(self._directory.name) / "synthetic" / "library.sqlite3"
-        installation = InstallationRepository(path)
+        installation = InstallationRepository(path, connected_fresh=self._owned_library)
         installation.validate_startup()
         self._repository = installation.repository
         self._templates = TemplateStore(path.parent / "templates.sqlite3")
@@ -97,6 +110,7 @@ class ReviewLibrary:
             "vestahome/current",
             "vestahome/refresh",
             "vestahome/board_settings",
+            "vestahome/publish_actions",
             "vestahome/board_management",
             "vestahome/review_native_api",
         ):
@@ -123,6 +137,15 @@ class ReviewLibrary:
                 action = value.get("action")
                 fields(value, {"type", "action"} | ({"settings"} if action != "read" else set()))
                 if action not in ("read", "save", "finish", "keep_current"):
+                    raise LibraryError("invalid_library_request")
+            elif value["type"] == "vestahome/publish_actions":
+                action = value.get("action")
+                fields(
+                    value,
+                    {"type", "action"}
+                    | ({"entry_id", "baseline", "selection"} if action == "save" else set()),
+                )
+                if action not in ("read", "save"):
                     raise LibraryError("invalid_library_request")
             elif value["type"] == "vestahome/board_settings":
                 action = value.get("action")

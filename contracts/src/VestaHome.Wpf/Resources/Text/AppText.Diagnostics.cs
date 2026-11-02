@@ -3,7 +3,7 @@ namespace VestaHome.Wpf.Resources.Text;
 public static partial class AppText
 {
     public const string DiagnosticsLogOpened = "The diagnostic log was opened.";
-    public const string DiagnosticsHeading = "Application diagnostics";
+    public const string DiagnosticsHeading = "Diagnostics";
     public const string DiagnosticsDescription =
         "Review the local diagnostic log location. Logs exclude credentials and private message content.";
     public const string DiagnosticsLogPathLabel = "Active log file";

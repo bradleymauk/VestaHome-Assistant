@@ -11,6 +11,7 @@ from .connected_role_store import canonical
 from .domain.connected_access import Resource, evaluate
 from .domain.connected_scheduling import project, quiet_from_shared, require, signature
 from .domain.scheduling import ScheduleError, definition, instant, is_quiet
+from .publication_author import ASSISTANT_ACTOR, assistant_group
 from .schedule_store import RESTORE_HOLD
 
 
@@ -45,7 +46,14 @@ class ExecutionContext:
 
     def worker_check(self):
         self.check()
-        self.access.check()
+        # Display metadata shares the durable role revision but cannot alter its
+        # authority image. Real role/link/revoke changes advance role_epoch and
+        # still retire this execution, including changes that later switch back.
+        fresh = self.host.connected.authority.capture(self.access.actor)
+        self.check()
+        if fresh.principal != self.access.principal or fresh.aliases != self.access.aliases:
+            raise ScheduleError("target_unavailable")
+        self.access = fresh
 
     def authorize(self, state, entry):
         self.worker_check()
@@ -75,6 +83,12 @@ class ConnectedScheduleHost:
             raise ScheduleError("target_unavailable")
         return participant.host.current_bindings()
 
+    async def reconcile_rotation_sources(self):
+        if self.library.connected_rotations is not None:
+            from .rotation_schedule_retirement import reconcile
+
+            await self.connected._call(partial(reconcile, self))
+
     def native(self, target):
         binding = self.bindings()
         if target not in binding.available:
@@ -96,32 +110,63 @@ class ConnectedScheduleHost:
 
     async def request(self, access, request, admission, fence):
         value, quiet, timezone = await self.policy(admission)
+        await self.reconcile_rotation_sources()
         content = await self.connected._call(
             partial(self.connected.repository.query, access, {"op": "policy"})
         )
         if content["collection"] != value.context[2] or request["collection"] != value.context[2]:
             raise ScheduleError("connected_library_changed")
         op = request["op"]
+        typed_rotation = op in {"schedule_rotation_change", "schedule_rotation_get"}
+        if typed_rotation:
+            if self.library.connected_rotations is None:
+                raise ScheduleError("target_unavailable")
+            op = op.replace("schedule_rotation_", "schedule_")
+            request = {**request, "op": op, "rotation": True}
         store = self.store
         await self.connected._call(access.check)
         policy_epoch = self.settings.host.execution_epoch
 
         def current():
-            admission()
+            # SQLite callbacks run on the retained worker. Native HA reviewers
+            # belong to the event loop; CommitFence rechecks them there before
+            # claiming the transaction's one-use commit permit.
             access.check()
-            if self.settings.host.execution_epoch != policy_epoch:
+            if (
+                self.library.connected_schedules is not self
+                or self.library.shared_settings is not self.settings
+                or self.settings.host.closed
+                or self.settings.host.paused
+                or self.settings.host.execution_epoch != policy_epoch
+            ):
                 raise ScheduleError("connected_policy_changed")
 
         def commit():
             current()
             fence.claim()
+            current()
 
         if op == "schedule_initialize":
             if not access.actor.controller or request["confirmed"] is not True:
                 raise ScheduleError("connected_unauthorized")
 
             def initialize():
+                current()
                 state = store.snapshot()
+                expected = (
+                    state.get("store_id"),
+                    str(state["generation"]) if "generation" in state else None,
+                )
+                if expected != (request["store_id"], request["generation"]):
+                    raise ScheduleError("stale_schedules")
+                if state["state"] == "uninitialized":
+                    return store.initialize(
+                        connected=dict(
+                            collection=value.context[2], executor=str(uuid4()), zone=timezone
+                        ),
+                        quiet=quiet,
+                        before_commit=commit,
+                    )
                 if state["state"] != "ready":
                     raise ScheduleError("schedules_unavailable")
                 if "connected" in state:
@@ -145,6 +190,19 @@ class ConnectedScheduleHost:
             state = await self.connected._call(initialize)
         else:
             state = await self.connected._call(store.snapshot)
+            if op == "schedules" and "connected" not in state:
+                existing = bool(state.get("entries") or state.get("receipts"))
+                await self.connected._call(access.check)
+                admission()
+                return dict(
+                    collection=value.context[2],
+                    state="uninitialized",
+                    store_id=state.get("store_id"),
+                    generation=str(state["generation"]) if "generation" in state else None,
+                    time_zone=timezone,
+                    has_existing_data=existing,
+                    can_initialize=access.actor.controller and not existing,
+                )
             if state.get("connected", {}).get("collection") != value.context[2]:
                 raise ScheduleError("connected_policy_required")
             if op == "schedule_original":
@@ -171,10 +229,13 @@ class ConnectedScheduleHost:
                 entry = next((row for row in state["entries"] if row["id"] == request["id"]), None)
                 if entry is None:
                     raise ScheduleError("schedule_missing")
-                await self.connected._call(current)
+                await self.connected._call(access.check)
+                admission()
+                if self.settings.host.execution_epoch != policy_epoch:
+                    raise ScheduleError("connected_policy_changed")
                 return dict(
                     collection=value.context[2],
-                    entry=project(access, entry, quiet, payload=True),
+                    entry=(await self.project(access, [entry], quiet, payload=True))[0],
                     generation=str(state["generation"]),
                 )
             if op == "schedule_reauthorize":
@@ -196,8 +257,37 @@ class ConnectedScheduleHost:
             generation=str(state["generation"]),
             executor=state["connected"]["executor"],
             time_zone=timezone,
-            entries=[project(access, entry, quiet) for entry in state["entries"]],
+            targets=self.targets(value),
+            entries=await self.project(access, state["entries"], quiet),
         )
+
+    def targets(self, settings):
+        """Portable selectable identities; native bindings and endpoints stay local."""
+        document = settings.document()
+        profiles = document.get("boards", document.get("appearances", []))
+        available = self.bindings().available
+        return [
+            dict(
+                id=profile["board"],
+                name=profile.get("name", "Shared board"),
+                special_bit=profile.get("special_bit", "Heart"),
+            )
+            for profile in profiles
+            if profile["board"] in available
+        ]
+
+    async def project(self, access, entries, quiet, *, payload=False):
+        def read():
+            access.check()
+            profiles = access.authority.store.read().get("customizations", {})
+            rows = [
+                project(access, entry, quiet, payload=payload, profiles=profiles)
+                for entry in entries
+            ]
+            access.check()
+            return rows
+
+        return await self.connected._call(read)
 
     async def reauthorize(self, access, request, current, commit):
         if request["confirmed"] is not True:
@@ -254,7 +344,7 @@ class ConnectedScheduleHost:
         ):
             raise ScheduleError("connected_confirmation_required")
         token = PUBLICATION_ACTOR.set(
-            access.actor.user if access.actor.controller else access.actor.client
+            ASSISTANT_ACTOR if access.actor.controller else access.actor.client
         )
         try:
             await self.library.scheduler.manual(
@@ -271,17 +361,32 @@ class ConnectedScheduleHost:
         if op not in {"create", "edit", "delete"}:
             raise ScheduleError("invalid_schedule_request")
         private, confirmed = request["private"], request["confirmed"]
+        source_generation = None
         row = None
         native = None
         if op != "delete":
             fields = definition(change["definition"])
+            from .domain.publication_content import decode
+            from .domain.rotations import BoardRotation
+
+            rotation = decode(fields["message"])
+            if (type(rotation) is BoardRotation) != request.get("rotation", False):
+                raise ScheduleError("invalid_schedule_request")
+            if type(rotation) is BoardRotation:
+                if not private:
+                    raise ScheduleError("connected_unauthorized")
+                await self.library.connected_rotations.validate_sources(access, rotation)
             native = self.native(fields["target_id"])
             if self.library.scheduler.resolve(native) is None:
                 raise ScheduleError("target_unavailable")
 
         def authorize(state):
-            nonlocal row
+            nonlocal row, source_generation
             current()
+            if request.get("rotation", False) and op != "delete":
+                source_generation = self.library.connected_rotations.validate_sources_on_worker(
+                    access, rotation
+                )
             if state.get("connected", {}).get("collection") != settings.context[2]:
                 raise ScheduleError("connected_library_changed")
             row = next((entry for entry in state["entries"] if entry["id"] == change["id"]), None)
@@ -298,18 +403,24 @@ class ConnectedScheduleHost:
             state["quiet"] = quiet
 
         def decorate(entry):
+            if request.get("rotation", False) and "source_generation" not in entry:
+                entry["source_generation"] = source_generation
             owner = (
                 row["ownership"]
                 if row is not None
                 else dict(
-                    group=access.principal.group,
-                    creator=access.actor.client,
+                    group=str(assistant_group(settings.context[2]))
+                    if access.actor.controller and private
+                    else access.principal.group,
+                    creator=ASSISTANT_ACTOR
+                    if access.actor.controller and private
+                    else access.actor.client,
                     authorized_by=access.actor.client,
                     private=private,
                     approval=None,
                 )
             )
-            if access.actor.controller and private:
+            if access.actor.controller and private and not request.get("rotation", False):
                 raise ScheduleError("connected_unauthorized")
             owner = {**owner, "private": private, "authorized_by": access.actor.client}
             previous = owner.get("approval")

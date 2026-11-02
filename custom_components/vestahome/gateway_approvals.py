@@ -25,7 +25,7 @@ def protected_root(value):
         if type(value) is not str or len(value) > 2048 or not value.isascii():
             raise ApprovalError()
         if (
-            re.fullmatch(r"https://(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(?::[0-9]{1,5})?/?", value)
+            re.fullmatch(r"https?://(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(?::[0-9]{1,5})?/?", value)
             is None
         ):
             raise ApprovalError()
@@ -33,15 +33,28 @@ def protected_root(value):
         if not uri.hostname or (uri.port is not None and not 1 <= uri.port <= 65535):
             raise ApprovalError()
         if ":" in uri.hostname:
-            ipaddress.IPv6Address(uri.hostname)
+            # IPv6/dual-stack remains deferred under BACK-080, matching clients.
+            raise ApprovalError()
         elif len(uri.hostname) > 253 or any(
             re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label) is None
             for label in uri.hostname.split(".")
         ):
             raise ApprovalError()
+        try:
+            address = ipaddress.IPv4Address(uri.hostname)
+        except ipaddress.AddressValueError:
+            address = None
+        if address is not None and not any(address in network for network in _LOCAL_NETWORKS):
+            raise ApprovalError()
         return value
     except ValueError:
         raise ApprovalError() from None
+
+
+_LOCAL_NETWORKS = tuple(
+    ipaddress.ip_network(value)
+    for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16")
+)
 
 
 def validate_row(row, revision):

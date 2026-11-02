@@ -6,7 +6,7 @@ import {libraryError} from './library-client.js';
 import {libraryOrder,moveLibraryIdentity,insertLibraryIdentity} from './library-panel.js';
 import {dialogChrome,savedFeedback,dismissRowEditOnOutsidePointer} from './dialog-chrome.js';
 import {editButton,trashButton} from './library-icons.js';
-import {SAVE_CATEGORY_ADD,categoryDragPreview} from './library-layout.js';
+import {SAVE_CATEGORY_ADD,libraryDragPreview} from './library-layout.js';
 
 const COMMANDS=new Set(['add_category','rename_category','delete_category','reorder_categories']);
 const ERRORS={duplicate_category:UI_LABELS.LibraryCategoryNameExists,invalid_library_name:'Enter a category name containing 1–80 UTF-16 units after trimming.',protected_category:'Saved stays last and cannot be renamed or removed.',stale_generation:'The Library changed. Refresh before continuing.',stale_revision:'This category changed. Refresh before continuing.',stale_page:'The Library changed. Refresh before continuing.',category_not_empty:'The category changed. Refresh and review removal again.',operation_too_large:'The complete order exceeds the existing request budget. Nothing was reordered.',unauthorized:'Administrator access is required.'};
@@ -62,7 +62,7 @@ export class CategorySettingsPanel {
   locked(){return this.busy||this.library.working||this.client.busy||this.client.unresolved;}
   close(){this.generation++;this.clearDrag();this.editing=this.removing=null;this.page=null;this.categoryRows?.clear();this.q('[data-category-rows]').replaceChildren();if(this.create.open)this.create.close();this.q('[data-category-error]').textContent=this.q('[data-category-status]').textContent='';}
   clearDropMarkers(){for(const row of this.host.querySelectorAll('[data-category-id]'))delete row.dataset.categoryDrop;}
-  clearDrag(){this.drag=null;this.clearDropMarkers();for(const row of this.host.querySelectorAll('[data-category-id]'))row.classList?.remove('category-dragging');}
+  clearDrag(){this.dragPreview?.();this.dragPreview=null;this.drag=null;this.clearDropMarkers();for(const row of this.host.querySelectorAll('[data-category-id]'))row.classList?.remove('category-dragging');}
   lock(){
     const locked=this.locked();for(const button of this.host.querySelectorAll('button'))button.disabled=locked;
     this.q('[data-category-add]').disabled=locked;
@@ -133,7 +133,7 @@ export class CategorySettingsPanel {
       if(protectedRow)for(const control of actions.children)control.dataset.protected='';
       row.append(count,actions);
       row.draggable=!protectedRow&&!this.locked()&&this.editing!==entry.id&&this.removing!==entry.id;row.title=protectedRow?'Saved stays last.':UI_LABELS.LibraryCategoryDragHelp;
-      row.ondragstart=event=>{if(!row.draggable||event.target?.closest?.('button,input,select,textarea,a')){event.preventDefault();return;}this.clearDrag();this.drag={id:entry.id,generation:this.page.generation};row.classList.add('category-dragging');if(event.dataTransfer){event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain','category');categoryDragPreview(row,event);}};
+      row.ondragstart=event=>{if(!row.draggable||event.target?.closest?.('button,input,select,textarea,a')){event.preventDefault();return;}this.clearDrag();this.drag={id:entry.id,generation:this.page.generation};row.classList.add('category-dragging');if(event.dataTransfer){event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain','category');this.dragPreview=libraryDragPreview(row,event);}};
       row.ondragover=event=>{this.clearDropMarkers();const position=this.locked()?null:categoryDropPosition(row,event,this.drag,entry.id,this.library.savedId,this.page?.generation);if(position){event.preventDefault();row.dataset.categoryDrop=position;if(event.dataTransfer)event.dataTransfer.dropEffect='move';}};
       row.ondragleave=event=>{if(!row.contains(event.relatedTarget))delete row.dataset.categoryDrop;};
       row.ondrop=event=>{event.preventDefault();const source=this.drag,position=this.locked()?null:categoryDropPosition(row,event,source,entry.id,this.library.savedId,this.page?.generation);this.clearDrag();if(position)this.reorder({id:source.id},null,{target:entry.id,after:position==='after',generation:source.generation});};row.ondragend=()=>this.clearDrag();

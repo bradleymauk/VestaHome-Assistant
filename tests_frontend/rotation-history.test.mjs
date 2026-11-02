@@ -1,0 +1,28 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {RotationHistory} from '../custom_components/vestahome/frontend/rotation-history.js';
+import {historySelection,historyDeletion} from '../custom_components/vestahome/frontend/history-panel.js';
+const collection='11111111-1111-4111-8111-111111111111',single='22222222-2222-4222-8222-222222222222',run='33333333-3333-4333-8333-333333333333';
+const page=()=>({collection,schema_version:5,store_id:collection,revision:'1',snapshot:'a'.repeat(64),initialized:true,entries:[{id:single,identity:single,kind:'board',target_name:'Single',published_utc:'2026-11-01T12:00:00Z'},{id:run,identity:run,kind:'rotation',revision:'3',target_name:'Rotation',published_utc:'2026-11-01T11:00:00Z'}]});
+test('Mixed History rejects zero identities and incomplete occurrence pages before rendering',async()=>{
+  const scope=page(),panel={scope,workspace:{values:new Set(['Blank'])},q(){assert.fail('Invalid page reached rendering');}},reader=new RotationHistory(panel);
+  assert.throws(()=>reader.validate({...scope,store_id:'00000000-0000-0000-0000-000000000000'},collection));
+  const message={version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))};
+  reader.request=async()=>({record:{id:run,revision:'3'},cursor:0,next_cursor:16,total:17,definition:{version:1,frequency_minutes:5,duration_minutes:120,entries:[{id:single,board:collection,message,transition:null}]}});
+  await assert.rejects(reader.show(scope,scope.entries[1],0,()=>{}),/History changed/);
+});
+test('Mixed History validates bounded metadata without accepting planned messages or duplicate identities',()=>{
+  const reader=new RotationHistory({});assert.equal(reader.validate(page(),collection).entries.length,2);
+  for(const change of [{entries:[page().entries[0],page().entries[0]]},{entries:Array(31).fill(page().entries[0])},{snapshot:'bad'},{entries:[{...page().entries[1],definition:{}}]},{entries:[{...page().entries[1],revision:'0'}]}])assert.throws(()=>reader.validate({...page(),...change},collection));
+});
+test('Mixed board and rotation selection uses the same range and exact-snapshot deletion payload',()=>{
+  const scope=page(),reader=new RotationHistory({});
+  const selection=historySelection(scope.entries,[single],run,{shiftKey:true,anchor:single});assert.deepEqual(selection.identities,[single,run]);
+  const command=reader.deletion(scope,historyDeletion(scope,selection.identities,collection));assert.equal(command.op,'rotation_history_hide');assert.equal(command.snapshot,scope.snapshot);assert.deepEqual(command.identities,[single,run]);assert.equal(command.confirmed,true);
+});
+test('Lost mixed deletion retries only the original visibility operation and validates its receipt',async()=>{
+  const reader=new RotationHistory({}),scope=page(),payload=reader.deletion(scope,historyDeletion(scope,[run],collection)),requests=[];
+  reader.request=async request=>{requests.push(request);return {...scope,entries:[scope.entries[0]],deletion:{operation_id:collection,deleted_count:1}};};
+  await reader.remove(payload);await reader.remove(payload);assert.deepEqual(requests[0],requests[1]);assert.equal(requests[0].operation,collection);assert.equal(requests[0].op,'rotation_history_hide');
+  reader.request=async()=>({...scope,deletion:{operation_id:collection,deleted_count:1}});await assert.rejects(reader.remove(payload));
+});

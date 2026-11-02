@@ -15,6 +15,7 @@ from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.scheduling import ScheduleError
 from custom_components.vestahome.errors import LocalApiError
 from custom_components.vestahome.library_database import LibraryStorageError
+from custom_components.vestahome.publication_author import ASSISTANT_ACTOR
 from tests.test_animation_player import SocketFreeTestLoop
 
 
@@ -44,6 +45,7 @@ class ScheduleAuthorityTests(unittest.IsolatedAsyncioTestCase):
             DATA_KEY="owner",
             LEASE="lease",
             _RequestLease=lease,
+            ASSISTANT_ACTOR=ASSISTANT_ACTOR,
             parse=json.loads,
         )
         adapter = production_body(root / "schedule_websocket.py", "websocket_schedules", namespace)

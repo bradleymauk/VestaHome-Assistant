@@ -24,6 +24,8 @@ async def async_setup(hass, config):
     from .library_host import async_setup_library
     from .library_websocket import websocket_library
     from .profile_websocket import websocket_profile
+    from .publish_actions_host import setup_publish_actions
+    from .publish_actions_websocket import websocket_publish_actions
     from .schedule_websocket import setup_schedules, websocket_schedules
     from .template_websocket import websocket_templates
     from .websocket import (
@@ -34,6 +36,8 @@ async def async_setup(hass, config):
         websocket_subscribe,
     )
 
+    setup_publish_actions(hass)
+    websocket_api.async_register_command(hass, websocket_publish_actions)
     connection_state = begin_setup(hass)
     setup_adoption_control(hass)
     setup_gateway_management(hass)
@@ -65,6 +69,13 @@ async def async_setup(hass, config):
         pass  # Unreadable policy stays unavailable; never substitute permissive defaults.
     await async_setup_board_settings(hass)
     await async_setup_gateway(hass, config.get(DOMAIN, {}))
+    if library.connected_library is not None:
+        from .connected_board_settings_native import attach
+
+        try:
+            await attach(hass, library)
+        except Exception:
+            library.error = "shared_settings_unavailable"
     async_set_discovery_ready(hass, True)
     finish_setup(hass, connection_state)
     return True

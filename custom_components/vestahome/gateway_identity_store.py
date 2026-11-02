@@ -49,7 +49,7 @@ class IdentityStore(ApprovalStore):
         except OSError, sqlite3.Error, ValueError:
             raise ApprovalError() from None
 
-    def initialize(self):
+    def initialize(self, *, identity=None):
         """Exclusive explicit first use; no overwrites, retries or migration."""
         _off_loop()
         if not self._fresh_read:
@@ -58,7 +58,14 @@ class IdentityStore(ApprovalStore):
         try:
             if self._exists():
                 raise ApprovalError()
-            identity = CoordinatorIdentity(self._initial.origin, _new_id(), _new_id())
+            if identity is None:
+                identity = CoordinatorIdentity(self._initial.origin, _new_id(), _new_id())
+            if (
+                type(identity) is not CoordinatorIdentity
+                or identity.origin != self._initial.origin
+                or identity.revision != 1
+            ):
+                raise ApprovalError()
             self._initial = identity
             self.directory.mkdir(mode=0o700)
             self._observed = True

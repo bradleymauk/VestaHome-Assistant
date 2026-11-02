@@ -1,0 +1,49 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {SharedQuietHoursClient,quietSnapshot,quietPolicy,QUIET_TEXT as T} from '../custom_components/vestahome/frontend/shared-quiet-hours-client.js';
+import {quietScheduleBlocked,reviewScheduleQuietHours} from '../custom_components/vestahome/frontend/quiet-schedule-review.js';
+const collection='11111111-1111-4111-8111-111111111111',group='22222222-2222-4222-8222-222222222222';
+const policy=()=>({enabled:true,time_zone:'UTC',days:Array.from({length:7},(_,day)=>({day,enabled:true,start_minute:1200,end_minute:420}))});
+const page=(revision='1',quiet=policy(),operation)=>({collection,revision,quiet_hours:quiet,...(operation?{operation}:{})});
+function fixture(handler=()=>page(),role=null){
+  const calls=[],identity={collection,policy_revision:'0',role,group:role?group:null},hass={connection:{connected:true},callWS:async command=>{const request=JSON.parse(command.payload);calls.push(request);return {payload:JSON.stringify({version:2,result:request.op==='policy'?{...identity}:await handler(request)})};}};
+  return {calls,identity,hass,client:new SharedQuietHoursClient(()=>hass)};
+}
+test('Quiet policy is strict and overnight windows use inclusive start/exclusive end',()=>{
+  assert.ok(quietPolicy(policy()));assert.equal(quietScheduleBlocked(policy(),'2027-01-03T20:00'),true);assert.equal(quietScheduleBlocked(policy(),'2027-01-04T06:59'),true);assert.equal(quietScheduleBlocked(policy(),'2027-01-04T07:00'),false);
+  assert.equal(quietScheduleBlocked({...policy(),enabled:false},'2027-01-04T22:00'),false);
+  for(const bad of [{...policy(),credential:'canary'},{...policy(),time_zone:'Not/AZone'},{...policy(),days:[]},{...policy(),days:policy().days.map(row=>({...row,end_minute:1200}))}])assert.throws(()=>quietPolicy(bad));
+  assert.throws(()=>quietSnapshot({...page(),operation:group},collection));assert.throws(()=>quietSnapshot(page('01'),collection));
+});
+test('Reads never initialize, write, publish or apply local settings and roles control edits',async()=>{
+  for(const role of [null,'Admin','User','Owner']){const {client,calls}=fixture(undefined,role);await client.refresh();assert.equal(client.canEdit,role===null||role==='Admin');assert.deepEqual(calls.map(row=>row.op),['policy','quiet_hours','policy']);if(!client.canEdit)await assert.rejects(client.save({...policy(),enabled:false}));assert.equal(calls.length,3);}
+});
+test('Reviewed policy CAS save carries no board metadata and refreshes current state',async()=>{
+  let saved=false;const {client,calls}=fixture(request=>{if(request.op==='quiet_hours_update'){saved=true;return page('2',request.quiet_hours,request.operation);}return saved?page('2',{...policy(),enabled:false}):page();});
+  await client.refresh();await client.save({...policy(),enabled:false});assert.equal(client.current.revision,'2');assert.equal(client.pending,null);
+  const writes=calls.filter(row=>row.op==='quiet_hours_update');assert.equal(writes.length,1);assert.deepEqual(Object.keys(writes[0]).sort(),['collection','op','operation','quiet_hours','revision','version']);assert.equal(writes[0].revision,'1');
+});
+test('Lost reply blocks new changes and exact original recovery never resends',async()=>{
+  let saved;const {client,calls}=fixture(request=>{if(request.op==='quiet_hours_update'){saved=page('2',request.quiet_hours,request.operation);throw Error('lost');}return request.op==='quiet_hours_original'?saved:saved?{collection,revision:'3',quiet_hours:{...policy(),enabled:false}}:page();});
+  await client.refresh();await assert.rejects(client.save({...policy(),enabled:false}));assert.ok(client.pending);await assert.rejects(client.save({...policy(),enabled:false}));await client.original();assert.equal(client.pending,null);assert.equal(client.current.revision,'3');assert.equal(calls.filter(row=>row.op==='quiet_hours_update').length,1);
+});
+test('Missing or mismatched originals and connection changes remain held',async()=>{
+  let original=null;const {client,hass,calls}=fixture(request=>request.op==='quiet_hours_original'?original:request.op==='quiet_hours_update'?Promise.reject(Error('lost')):page());
+  await client.refresh();await assert.rejects(client.save({...policy(),enabled:false}));await assert.rejects(client.original(),{message:T.missing});
+  original=page('2',policy(),client.pending.operation);await assert.rejects(client.original());assert.ok(client.pending);
+  const before=calls.length;hass.connection={connected:true};await assert.rejects(client.original(),{message:T.session});assert.equal(calls.length,before);
+});
+test('Live role changes retire the old editor before dispatch and close rejects late reads',async()=>{
+  const {client,identity,calls}=fixture(undefined,'Admin');await client.refresh();identity.role='User';identity.policy_revision='1';await assert.rejects(client.save({...policy(),enabled:false}));assert.equal(client.canEdit,false);assert.equal(client.current,null);assert.equal(calls.some(row=>row.op==='quiet_hours_update'),false);
+  let release,entered;const started=new Promise(resolve=>entered=resolve),late=fixture(()=>new Promise(resolve=>{release=resolve;entered();}));const read=late.client.refresh();await started;late.client.close();release(page());await assert.rejects(read);assert.equal(late.client.current,null);
+});
+test('Blocked schedules require explicit review; User/Owner cannot approve themselves',async()=>{
+  const definition={target_id:group,local:'2027-01-03T22:00',repeat:'daily',message:{bits:[[1]]},options:{}};
+  for(const role of ['User','Owner']){const {client}=fixture(undefined,role);await assert.rejects(reviewScheduleQuietHours(client,definition,{valid(){},review(){assert.fail('No approval for this role');}}),{message:T.conflict});}
+  const {client}=fixture();let reviews=0;assert.equal(await reviewScheduleQuietHours(client,definition,{valid(){},review:async captured=>{reviews++;assert.deepEqual(captured,definition);return false;}}),null);assert.equal(reviews,1);
+  assert.equal(await reviewScheduleQuietHours(client,definition,{valid(){},review:async()=>true}),true);
+  assert.equal(await reviewScheduleQuietHours(client,definition,{approvedDefinition:definition,valid(){},review(){assert.fail('Unchanged execution retains approval');}}),false);
+});
+test('Changed shared policy during a popup withdraws approval without schedule dispatch',async()=>{
+  let revision='1';const {client,calls}=fixture(()=>page(revision));await assert.rejects(reviewScheduleQuietHours(client,{target_id:group,local:'2027-01-03T22:00',repeat:'once',message:{},options:{}},{valid(){},review:async()=>{revision='2';return true;}}));assert.equal(calls.some(row=>row.op==='schedule_change'),false);
+});

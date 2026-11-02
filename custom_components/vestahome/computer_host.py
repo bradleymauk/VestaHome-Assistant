@@ -151,7 +151,7 @@ class Computers:
             ],
         )
 
-    async def approved(self, client, principal):
+    async def approved(self, client, principal, *, check=None):
         value = self.snapshot
         if value is None or value["restore_pending"]:
             raise ApprovalError()
@@ -189,12 +189,10 @@ class Computers:
                 scheduling=previous["scheduling"] if previous else True,
             )
 
-        await self.change(value["revision"], update)
+        await self.change(value["revision"], update, check)
         self.tokens = self.tokens | {principal.token_id}
 
     async def auto_approve(self, manager, identity):
-        if self.role_bound:
-            return  # New role-bound computers require explicit HA pairing review.
         value = self.snapshot
         pending = manager._request(identity)
         request = pending.submission.request
@@ -211,7 +209,10 @@ class Computers:
             )
         ):
             return
-        user = await self.hass.auth.async_get_user(value["approver_user"])
+        consent = value.get("auto_approval", value)
+        user = await self.hass.auth.async_get_user(
+            consent["user"] if self.role_bound else consent["approver_user"]
+        )
         reviewer = StandingConsent(self, manager, value, user)
         reviewer.check_owner(manager.owner)
         ledger = await manager.host.snapshot(pending.client.principal)
@@ -232,7 +233,11 @@ class Computers:
                 reviews, pending.client.principal, captured, pending.submission, reviewer=reviewer
             )
             reviewer.check_owner(manager.owner)
-            await self.approved(request.client, pending.client.principal)
+            await self.approved(
+                request.client,
+                pending.client.principal,
+                check=lambda: reviewer.check_owner(manager.owner, check_snapshot=False),
+            )
             manager._discard()
         except BaseException:
             pending.state, pending.confirmation = "uncertain", None
@@ -247,11 +252,14 @@ class StandingConsent:
     def __init__(self, computers, manager, snapshot, user):
         self.computers, self.manager, self.snapshot, self.user = computers, manager, snapshot, user
 
-    def check_owner(self, owner):
-        token = self.computers.hass.auth.async_get_refresh_token(self.snapshot["approver_token"])
+    def check_owner(self, owner, *, check_snapshot=True):
+        consent = self.snapshot.get("auto_approval", self.snapshot)
+        token_id = consent["token"] if self.computers.role_bound else consent["approver_token"]
+        user_id = consent["user"] if self.computers.role_bound else consent["approver_user"]
+        token = self.computers.hass.auth.async_get_refresh_token(token_id)
         if (
             owner is not self.manager.owner
-            or self.computers.snapshot is not self.snapshot
+            or (check_snapshot and self.computers.snapshot is not self.snapshot)
             or self.manager.closed
             or self.computers.manager() is not self.manager
             or not self.snapshot["auto_approve"]
@@ -259,7 +267,7 @@ class StandingConsent:
             or self.user is None
             or not self.user.is_admin
             or not self.user.is_active
-            or self.user.id != self.snapshot["approver_user"]
+            or self.user.id != user_id
             or token is None
             or token.token_type != "normal"
             or token.user is not self.user
@@ -273,7 +281,10 @@ class StandingConsent:
     def watch_commit(self, fence):
         self.check_owner(self.manager.owner)
         return self.computers.hass.auth.async_register_revoke_token_callback(
-            self.snapshot["approver_token"], fence.retire
+            self.snapshot.get("auto_approval", {}).get(
+                "token", self.snapshot.get("approver_token")
+            ),
+            fence.retire,
         )
 
 

@@ -1,0 +1,127 @@
+"""Presentation pages/counts obey the existing role kernel before pagination."""
+
+import unittest
+
+from custom_components.vestahome.domain.connected_access import Resource, evaluate
+from tests.test_connected_library import ConnectedLibraryFixture
+
+
+class ConnectedLibraryProjectionTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_controller_read_adapter_supports_saved_details_variants_and_denies_private_points(
+        self,
+    ):
+        from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+        from custom_components.vestahome.domain.library import LibraryError
+
+        public = self.create("bob", "Visible saved")
+        private = self.create("bob", "Private saved", True)
+        page = self.request(
+            "controller",
+            "items",
+            presentation=True,
+            users_only=True,
+            include_details=True,
+            recent=True,
+        )
+        self.assertEqual([entry["id"] for entry in page["entries"]], [public["id"]])
+        self.assertIn("captured_utc", page["entries"][0])
+        self.assertEqual(
+            self.request("controller", "get_category", identity=SAVED_CATEGORY_ID)["name"], "Saved"
+        )
+        self.assertEqual(self.request("controller", "deleted_originals")["entries"], [])
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            self.request("controller", "get", identity=private["id"], presentation=True)
+        variant = self.request(
+            "controller",
+            "get_original_variant",
+            identity="b34fa6e0-4d76-4fcb-9f82-51dad74b0001",
+            color="Red",
+        )
+        self.assertEqual(variant["color"], "Red")
+
+    def test_linked_aliases_change_visibility_without_rewriting_the_creator(self):
+        from tests.test_connected_library import live
+
+        item = self.create("bob", "Linked private", True)
+        before = self.request("alice", "items", presentation=True)
+        self.assertNotIn(item["id"], {entry["id"] for entry in before["entries"]})
+        value = self.roles.read()
+        source = value["computers"]["bob"]["group"]
+        target = value["computers"]["alice"]["group"]
+        self.roles.change(
+            value["revision"], lambda document: document["aliases"].update({source: target}), live
+        )
+        after = self.request("alice", "items", presentation=True)
+        self.assertIn(item["id"], {entry["id"] for entry in after["entries"]})
+        current = self.request("alice", "get", identity=item["id"])
+        self.assertEqual(current["ownership"], item["ownership"])
+        self.assertEqual(current["ownership"]["creator_computer"], "bob")
+
+    def test_visible_pages_and_counts_match_the_kernel_for_every_role_and_controller(self):
+        self.create("alice", "Alice private", True)
+        self.create("bob", "Bob private", True)
+        self.create("bob", "Bob public")
+        for actor, private, name in (
+            ("alice", True, "Own archive"),
+            ("bob", False, "Peer archive"),
+            ("bob", True, "Secret archive"),
+        ):
+            item = self.create(actor, name, private)
+            self.execute(actor, "delete", self.item_arguments(item))
+
+        for actor in ("alice", "owner", "admin", "controller"):
+            with self.subTest(actor=actor):
+                access = self.authority.capture(self.actors[actor])
+                for deleted in (False, True):
+                    raw = self.request(actor, "items", trashed=deleted, limit=64)
+                    expected = set()
+                    saved = 0
+                    for entry in raw["entries"]:
+                        ownership = entry["ownership"]
+                        resource = Resource(
+                            "CatalogOriginal" if entry["is_original"] else "LibraryItem",
+                            access.owner(ownership["owner_group"]) if ownership else None,
+                            ownership["private"] if ownership else False,
+                            deleted,
+                            entry["id"] if entry["is_original"] else None,
+                        )
+                        if evaluate(access.principal, "View", resource) == "Allowed":
+                            expected.add(entry["id"])
+                            saved += not entry["is_original"]
+                    found, cursor = set(), None
+                    while True:
+                        page = self.request(
+                            actor,
+                            "items",
+                            trashed=deleted,
+                            presentation=True,
+                            limit=1,
+                            cursor=cursor,
+                        )
+                        for entry in page["entries"]:
+                            self.assertNotIn(entry["id"], found)
+                            found.add(entry["id"])
+                        cursor = page["next_cursor"]
+                        if cursor is None:
+                            break
+                    self.assertEqual(found, expected)
+                    categories = self.request(actor, "categories", presentation=True)
+                    self.assertEqual(
+                        int(categories["counts"]["deleted" if deleted else "active"]), len(found)
+                    )
+                    self.assertEqual(
+                        int(categories["counts"]["saved_deleted" if deleted else "saved_active"]),
+                        saved,
+                    )
+
+    def test_presentation_flag_is_strict_and_full_snapshot_remains_explicit(self):
+        item = self.create("bob", "Hidden from HA", True)
+        raw = self.request("controller", "items")
+        self.assertIn(item["id"], {entry["id"] for entry in raw["entries"]})
+        view = self.request("controller", "items", presentation=True)
+        self.assertNotIn(item["id"], {entry["id"] for entry in view["entries"]})
+        from custom_components.vestahome.domain.library import LibraryError
+
+        for invalid in (None, 1, "true", []):
+            with self.assertRaises(LibraryError):
+                self.request("controller", "items", presentation=invalid)

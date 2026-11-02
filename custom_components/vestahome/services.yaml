@@ -1,0 +1,15 @@
+publish_from_action:
+  name: Publish from selected action
+  description: Publish a logical board from a script or automation selected in VestaHome Assistant. Existing admission and rotation rules apply. Follow-up publish actions are suppressed. Other call contexts are rejected.
+  fields:
+    entry_id:
+      name: Vestaboard entry ID
+      required: true
+      selector:
+        text:
+    message:
+      name: Logical board message
+      description: A complete six-by-twenty-two logical message in the VestaHome message JSON format.
+      required: true
+      selector:
+        object:

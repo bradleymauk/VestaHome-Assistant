@@ -12,12 +12,17 @@ from .library_host import DATA_KEY
 
 
 def configuration(hass):
-    """Use HA's trusted HTTPS origin, never discovery/client-submitted authority."""
-    origin = getattr(hass.config, "external_url", None) or getattr(
-        hass.config, "internal_url", None
+    """Prefer the configured internal LAN origin; never derive authority from requests."""
+    origin = getattr(hass.config, "internal_url", None) or getattr(
+        hass.config, "external_url", None
     )
     if origin is None:
-        return None
+        api = getattr(hass.config, "api", None)
+        if api is None or api.use_ssl:
+            return None
+        # HA's configured API address is trusted local configuration, not an
+        # incoming Host/forwarding header. Never guess HTTP for an SSL listener.
+        origin = f"http://{api.local_ip}:{api.port}"
     return {"gateway": {"enabled": True, "managed": True, "origin": protected_root(origin)}}
 
 
@@ -50,6 +55,12 @@ async def prepare(runtime, configuration, revision):
         )
         state = inspect(target, receipts)
         if state["state"] == "fresh":
+            from .shared_settings_store import SharedSettingsStore
+
+            native_context = SharedSettingsStore.read_context(
+                library.service._repository.database._path.parent / "shared-settings",
+                target.collection,
+            )
             return provision(
                 target,
                 library.service._repository,
@@ -57,6 +68,7 @@ async def prepare(runtime, configuration, revision):
                 str(uuid4()),
                 "VestaHomeAssistant",
                 fence,
+                identity_context=native_context,
             )
         if state["state"] != "complete":
             raise ApprovalError()

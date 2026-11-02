@@ -17,6 +17,275 @@ from tools.review_boards import ReviewBoards
 from tools.review_library import ReviewLibrary
 
 
+class ConnectedComputerReviewTests(unittest.TestCase):
+    def test_grouped_review_uses_real_policy_reviews_commits_and_originals(self):
+        from uuid import uuid4
+
+        with ReviewLibrary(connected_computers=True) as review:
+
+            def send(op, **fields):
+                reply = review.request(
+                    dict(
+                        type="vestahome/library",
+                        action="request",
+                        payload=json.dumps(dict(version=2, op=op, **fields)),
+                    )
+                )
+                return json.loads(reply["payload"])["result"]
+
+            status = review.request(dict(type="vestahome/computers", action="status"))
+            self.assertEqual(status["version"], 2)
+            rows = {row["client"]: row for row in status["result"]["computers"]}
+            self.assertEqual({row["role"] for row in rows.values()}, {"User", "Owner", "Admin"})
+            self.assertEqual(rows["Studio-desktop"]["group"], rows["Studio-laptop"]["group"])
+            self.assertFalse(rows["New-laptop"]["approved"])
+            proposal = send(
+                "computer_review",
+                kind="role",
+                source="Studio-desktop",
+                target="Studio-desktop",
+                role="Owner",
+            )
+            operation = str(uuid4())
+            result = send("computer_commit", operation=operation, review=proposal, confirmed=True)
+            self.assertEqual(send("computer_original", operation=operation), result)
+            updated = {row["client"]: row for row in send("computer_status")["computers"]}
+            self.assertEqual(updated["Studio-laptop"]["role"], "Owner")
+            self.assertEqual(review._runtime.sends, 0)
+
+
+class OwnedReviewLibraryTests(unittest.TestCase):
+    def test_owned_rotation_uses_fake_provider_and_real_history_without_legacy_playground(self):
+        from uuid import UUID, uuid4
+
+        from custom_components.vestahome.domain import rotation_json
+        from custom_components.vestahome.domain.rotations import BoardRotation, RotationEntry
+        from tests.test_connected_library import CANDLE
+
+        with ReviewLibrary(owned_library=True) as review:
+
+            def send(op, **fields):
+                result = review.request(
+                    dict(
+                        type="vestahome/library",
+                        action="request",
+                        payload=json.dumps(dict(version=2, op=op, **fields)),
+                    )
+                )
+                return json.loads(result["payload"])["result"]
+
+            collection = send("policy")["collection"]
+            target = send("schedules", collection=collection)["targets"][0]["id"]
+            definition = rotation_json.to_data(
+                BoardRotation(
+                    tuple(
+                        RotationEntry(uuid4(), UUID(CANDLE), LogicalMessage.blank())
+                        for _ in range(2)
+                    )
+                )
+            )
+            operation = str(uuid4())
+            prepared = send(
+                "rotation_publish_prepare",
+                collection=collection,
+                target=target,
+                operation=operation,
+                name="Synthetic rotation",
+                definition=definition,
+            )
+            self.assertEqual(review._runtime.sends, 0)
+            result = send(
+                "rotation_publish_execute",
+                collection=collection,
+                operation=operation,
+                permit=prepared["permit"],
+                confirmed=False,
+            )
+            self.assertEqual(result["state"], "running")
+            self.assertEqual(review._runtime.sends, 1)
+            original = send("rotation_publish_original", collection=collection, operation=operation)
+            self.assertEqual(original["acknowledged_slots"], 1)
+            self.assertEqual(review._runtime.sends, 1)
+            history = send("rotation_history_mixed", collection=collection)
+            self.assertEqual([row["kind"] for row in history["entries"]], ["rotation"])
+
+    def test_uninitialized_review_uses_the_real_confirmed_fresh_activation_path(self):
+        with ReviewLibrary(owned_library=True, uninitialized_schedules=True) as review:
+
+            def send(op, **fields):
+                reply = review.request(
+                    dict(
+                        type="vestahome/library",
+                        action="request",
+                        payload=json.dumps(dict(version=2, op=op, **fields)),
+                    )
+                )
+                return json.loads(reply["payload"])["result"]
+
+            collection = send("policy")["collection"]
+            before = send("schedules", collection=collection)
+            self.assertEqual(before["state"], "uninitialized")
+            self.assertTrue(before["can_initialize"])
+            page = send(
+                "schedule_initialize",
+                collection=collection,
+                store_id=before["store_id"],
+                generation=before["generation"],
+                confirmed=True,
+            )
+            self.assertEqual(page["entries"], [])
+            self.assertTrue(page["executor"])
+            self.assertEqual(
+                review.request(dict(type="vestahome/current", entry_id="demo-living"))[
+                    "simulated_sends"
+                ],
+                0,
+            )
+
+    def test_controller_schedule_create_edit_cancel_and_original_use_real_worker(self):
+        from datetime import UTC, datetime, timedelta
+        from uuid import uuid4
+
+        with ReviewLibrary(owned_library=True) as review:
+
+            def send(op, **fields):
+                reply = review.request(
+                    dict(
+                        type="vestahome/library",
+                        action="request",
+                        payload=json.dumps(dict(version=2, op=op, **fields)),
+                    )
+                )
+                return json.loads(reply["payload"])["result"]
+
+            collection = send("policy")["collection"]
+            page = send("schedules", collection=collection)
+            identity = str(uuid4())
+            fields = dict(
+                target_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                local=(datetime.now(UTC) + timedelta(days=10)).strftime("%Y-%m-%dT%H:%M"),
+                repeat="once",
+                message=json.loads(LogicalMessage.blank().to_json()),
+                options={},
+            )
+            for op in ("create", "edit", "delete"):
+                operation = str(uuid4())
+                change = dict(
+                    op=op,
+                    request_id=operation,
+                    store_id=page["store_id"],
+                    generation=page["generation"],
+                    id=identity,
+                )
+                if op == "delete":
+                    change["confirm"] = True
+                else:
+                    fields["repeat"] = "weekly" if op == "edit" else "once"
+                    change["definition"] = fields.copy()
+                page = send(
+                    "schedule_change",
+                    collection=collection,
+                    change=change,
+                    private=False,
+                    confirmed=True,
+                )
+                receipt = send(
+                    "schedule_original",
+                    collection=collection,
+                    store_id=page["store_id"],
+                    operation=operation,
+                )
+                self.assertEqual(receipt["outcome"], "committed")
+                own = [row for row in page["entries"] if row["id"] == identity]
+                self.assertEqual(len(own), 0 if op == "delete" else 1)
+                if own:
+                    self.assertTrue(own[0]["own_group"])
+                    self.assertEqual(own[0]["repeat"], fields["repeat"])
+            current = review.request(dict(type="vestahome/current", entry_id="demo-living"))
+            self.assertEqual(current["simulated_sends"], 0)
+
+    def test_owned_preview_uses_real_controller_writes_and_hides_private_source_records(self):
+        with ReviewLibrary(owned_library=True) as review:
+            status = review.request(dict(type="vestahome/library", action="status"))
+            self.assertTrue(status["connected"])
+            current = review.request(dict(type="vestahome/current", entry_id="demo-living"))
+            self.assertFalse(current["read_success"])
+            self.assertEqual(current["simulated_sends"], 0)
+
+            def send(op, **fields):
+                reply = review.request(
+                    dict(
+                        type="vestahome/library",
+                        action="request",
+                        payload=json.dumps(dict(version=2, op=op, **fields)),
+                    )
+                )
+                return json.loads(reply["payload"])["result"]
+
+            page = send("items", presentation=True, limit=64)
+            self.assertTrue(send("computer_status")["computers"])
+            schedule_page = send("schedules", collection=send("policy")["collection"])
+            self.assertEqual(len(schedule_page["entries"]), 3)
+            private = next(row for row in schedule_page["entries"] if row["private"])
+            self.assertTrue(private["redacted"])
+            self.assertIsNone(private["creator_computer"])
+            visible = next(row for row in schedule_page["entries"] if not row["redacted"])
+            preview = send(
+                "schedule_get",
+                collection=send("policy")["collection"],
+                generation=schedule_page["generation"],
+                id=visible["id"],
+            )
+            self.assertIn("message", preview["entry"])
+            self.assertEqual(
+                {row["author"] for row in schedule_page["entries"] if not row["redacted"]},
+                {"Alex", "Jordan"},
+            )
+            self.assertIn("Alex public board", {row["name"] for row in page["entries"]})
+            self.assertNotIn("Alex private board", {row["name"] for row in page["entries"]})
+            self.assertIsNone(send("find_original", name="Independent copy"))
+            self.assertTrue(send("find_original", name="Candle")["original_id"])
+            with self.assertRaises(LibraryError):
+                send("find_original", name="Color Field")
+            source = next(row for row in page["entries"] if row["name"] == "Alex public board")
+            policy = send("policy")
+            arguments = dict(
+                identity=source["id"],
+                revision=source["revision"],
+                name="Independent copy",
+                category_id=SAVED_CATEGORY_ID,
+            )
+            request = dict(
+                command="copy",
+                arguments=arguments,
+                collection=policy["collection"],
+                generation=policy["generation"],
+            )
+            prepared = send("prepare", **request)
+            self.assertFalse(prepared["confirmation_required"])
+            result = send("execute", **request, token=prepared["token"], confirmed=False)
+            copied = send("get", identity=result["references"][0][0], presentation=True)
+            self.assertIsNone(copied["ownership"]["owner_group"])
+            self.assertFalse(copied["ownership"]["private"])
+            self.assertNotEqual(copied["id"], source["id"])
+            self.assertEqual(send("reconcile", token=prepared["token"]), result)
+            for _ in range(2):
+                policy = send("policy")
+                replacement = dict(
+                    command="replace_original",
+                    arguments=dict(
+                        review=send("find_original", name="Candle"),
+                        message=json.loads(LogicalMessage.blank().to_json()),
+                    ),
+                    collection=policy["collection"],
+                    generation=policy["generation"],
+                )
+                prepared = send("prepare", **replacement)
+                self.assertTrue(prepared["confirmation_required"])
+                send("execute", **replacement, token=prepared["token"], confirmed=True)
+            self.assertEqual(review._runtime.sends, 0)
+
+
 class ReviewLibraryTests(unittest.TestCase):
     def setUp(self):
         self.review = self.enterContext(ReviewLibrary())

@@ -29,6 +29,17 @@ def synthetic_sources():
     return sources
 
 
+class PublishActionPackageTests(unittest.TestCase):
+    def test_only_the_fixed_service_description_is_added_to_package_admission(self):
+        sources = synthetic_sources()
+        sources["custom_components/vestahome/services.yaml"] = b"publish_from_action: {}\n"
+        artifact = builder.package_bytes(sources, "a" * 40, {})
+        self.assertTrue(artifact)
+        sources["custom_components/vestahome/unrelated.yaml"] = b"private: excluded\n"
+        with self.assertRaises(ValueError):
+            builder.package_bytes(sources, "a" * 40, {})
+
+
 class PrivatePreviewTests(unittest.TestCase):
     def test_review_allowlist_contains_the_complete_product_module_graph(self):
         assets = builder.ROOT / "custom_components/vestahome/frontend"

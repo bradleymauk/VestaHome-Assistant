@@ -110,5 +110,9 @@ class ConnectedRecords(LibraryRecords):
         self.connection.execute(
             "UPDATE item_ownership SET private=? WHERE id=?", (int(private), identity)
         )
+        if private:
+            from .rotation_records import source_became_private
+
+            source_became_private(self, identity, _owner)
         self.changed = True
         return self.item(identity)

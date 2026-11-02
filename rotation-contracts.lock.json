@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "files": {
+    "spec/board-rotations.md": "45118e31b210fd60742319d958840fa1092e9a5c392c1d2337f5f36557b917cc",
+    "spec/test-vectors/board-rotations-v1.json": "ffc5adb40bef66e967b4ec7651d0205701b0ca88842eec8722819f765e2ceb13",
+    "spec/connected-rotation-execution-v1.md": "aeba3180ab2aa4865739091964e1611443f1749922be3580d319e76bdbbe5313",
+    "spec/test-vectors/connected-rotation-execution-v1.json": "7c503b984b120694db102d80c67e1e7f3c8a3886bb514c3947037699167a41a6",
+    "spec/test-vectors/saved-rotation-metadata-v1.json": "c4bd761681c6779147883981f38161819b1c3968979b29cde0b5675bada75722"
+  }
+}

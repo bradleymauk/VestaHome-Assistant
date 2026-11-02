@@ -4,14 +4,23 @@ export const LIBRARY_RAIL = Object.freeze({minimum:130,maximum:360,initial:170})
 const RAIL_PREFERENCE='vestahome.library.category-width.v1';
 export const SAVE_CATEGORY_ADD='add';
 
-// Capture a solid category card before the browser applies its native drag tint.
-export function categoryDragPreview(row,event){
-  if(!event.dataTransfer?.setDragImage||!row.cloneNode)return;
-  const preview=row.cloneNode(true),bounds=row.getBoundingClientRect();
-  preview.removeAttribute('data-category-id');preview.removeAttribute('id');preview.classList.add('category-drag-preview');preview.classList.remove('category-dragging');
-  preview.style.width=`${bounds.width}px`;preview.setAttribute('aria-hidden','true');
-  row.parentElement.append(preview);event.dataTransfer.setDragImage(preview,Math.min(24,bounds.width/2),Math.min(20,bounds.height/2));
-  requestAnimationFrame(()=>preview.remove());
+// Native drag images are translucent even when their source is opaque. Use a
+// retained in-page visual, with no live identity or input ownership, instead.
+export function libraryDragPreview(row,event){
+  if(!event.dataTransfer?.setDragImage||!row.cloneNode||!row.ownerDocument)return;
+  const document=row.ownerDocument,preview=row.cloneNode(true),bounds=row.getBoundingClientRect(),image=document.createElement('canvas');
+  for(const name of ['data-category-id','data-item','id','tabindex'])preview.removeAttribute(name);
+  for(const node of preview.querySelectorAll('[id]'))node.removeAttribute('id');
+  for(const node of preview.querySelectorAll('.settings-category-actions'))node.remove();
+  preview.classList.add('library-drag-preview');preview.classList.remove('category-dragging');preview.draggable=false;
+  preview.style.width=`${bounds.width}px`;preview.setAttribute('aria-hidden','true');preview.inert=true;
+  image.width=image.height=1;event.dataTransfer.setDragImage(image,0,0);row.parentElement.append(preview);
+  let ended=false;
+  const move=point=>{if(ended)return;const view=document.defaultView,size=preview.getBoundingClientRect();preview.style.left=`${Math.max(8,Math.min(point.clientX+16,view.innerWidth-size.width-8))}px`;preview.style.top=`${Math.max(8,Math.min(point.clientY+16,view.innerHeight-size.height-8))}px`;};
+  const cleanup=()=>{if(ended)return;ended=true;preview.remove();document.removeEventListener('dragover',move,true);document.removeEventListener('dragend',cleanup,true);document.removeEventListener('drop',cleanup,true);document.removeEventListener('keydown',cancel,true);};
+  const cancel=key=>{if(key.key==='Escape')cleanup();};
+  document.addEventListener('dragover',move,true);document.addEventListener('dragend',cleanup,true);document.addEventListener('drop',cleanup,true);document.addEventListener('keydown',cancel,true);move(event);
+  return cleanup;
 }
 
 export function installCategoryAddOption(select,onAdd) {
@@ -139,12 +148,12 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .deleted-row-selection>.deleted-board-origin{margin-inline-end:0}
     .desktop-library .saved-board-row:not(.deleted-board-row),.desktop-library .saved-board-row.deleted-board-row{grid-template-columns:minmax(0,1fr) 260px}
     .desktop-library .saved-board-actions{justify-content:flex-end;align-items:center}
-    @media(max-width:700px){.desktop-library .saved-board-row:not(.deleted-board-row),.desktop-library .saved-board-row.deleted-board-row{grid-template-columns:minmax(0,1fr)}.desktop-library .saved-board-actions{grid-column:1}}
+    @media(max-width:700px){.desktop-library .saved-board-row:not(.deleted-board-row),.desktop-library .saved-board-row.deleted-board-row{grid-template-columns:minmax(0,1fr)}.desktop-library .saved-board-actions{grid-column:1}.desktop-library .saved-row-selection{grid-template-columns:minmax(0,1fr)}.desktop-library .saved-row-selection>.saved-board-category{padding-inline-start:55px}}
     .library-inline-board-preview{position:relative}
     .durable-library[data-restore-original="true"]{border-color:var(--vh-text-accent)}
     .desktop-library .saved-board-row :is(time,.deleted-board-type){margin-inline-start:10px;}
     .desktop-library .deleted-board-type{display:block;font-size:12px;color:var(--vh-text-secondary);margin-top:3px}
-    .desktop-library .saved-board-row>.library-inline-board-preview{grid-column:1/-1;box-sizing:border-box;justify-self:center;width:min(100%,var(--inline-board-preview-width,640px));margin:8px 0;pointer-events:auto}
+    .desktop-library .saved-board-row>.library-inline-board-preview{grid-column:1/-1;box-sizing:border-box;justify-self:center;width:min(calc(100% - 38px),var(--inline-board-preview-width,640px));margin:8px 38px 8px 0;pointer-events:auto}
     .desktop-library .saved-board-actions .saved-icon{background:var(--secondary-background-color,var(--divider-color))}
     .desktop-library .saved-board-actions :is(.saved-icon,.delete-button){width:46px;min-width:46px;max-width:46px;flex:0 0 46px;padding:4px;}
     .desktop-library .saved-board-actions :is([data-saved-action="delete"],[data-deleted-action="purge"]){background:var(--vh-text-error);color:var(--vestahome-destructive-text-color,#fff)}
@@ -166,7 +175,8 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .desktop-library .thumbnail-list button{grid-template-columns:minmax(0,1fr);justify-content:stretch}
     .desktop-library .thumbnail-list [data-thumbnail]{width:100%;min-width:0}
     .desktop-library[data-library-view="graphics"] [data-carousel]{grid-row:1;grid-column:1;display:grid;grid-template-columns:32px minmax(0,1fr) 32px;align-items:center;min-width:0;margin:0;gap:6px;pointer-events:none;background:transparent}
-    .desktop-library[data-library-view="graphics"] [data-carousel] button{width:32px;min-width:32px;height:72px;padding:0;font-size:28px;font-weight:700;pointer-events:auto;border:1px solid var(--divider-color);background:var(--secondary-background-color);border-radius:6px}
+    .desktop-library[data-library-view="graphics"] [data-carousel] button{width:32px;min-width:32px;height:72px;padding:0;display:grid;place-items:center;line-height:1;pointer-events:auto;border:1px solid var(--divider-color);background:var(--secondary-background-color);border-radius:6px}
+    .desktop-library [data-carousel] button>svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
     .desktop-library [data-carousel] button:hover:not(:disabled){border-color:var(--vh-text-accent);background:var(--divider-color)}.desktop-library [data-carousel] button:disabled{opacity:.45}
     .desktop-library [data-carousel-prev]{grid-column:1}.desktop-library [data-carousel-next]{grid-column:3}
     .desktop-library [data-carousel-position]{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

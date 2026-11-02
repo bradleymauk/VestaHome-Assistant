@@ -85,6 +85,12 @@ class PublishHistory:
             return None
         self._status(record, "pending")
         task = asyncio.create_task(self._record(record), name="vestahome-publish-history")
+        try:
+            self.service.retain_history_capture(task)
+        except Exception:
+            task.cancel()
+            self._status(record, "failed")
+            return None
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return task

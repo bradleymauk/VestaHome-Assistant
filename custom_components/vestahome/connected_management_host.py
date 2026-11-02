@@ -17,7 +17,28 @@ class ConnectedManagement:
 
     async def request(self, access, request, admission, fence):
         host, op = self.host, request["op"]
-        if op == "policy_watch":
+        if op.startswith("customization_"):
+            from .connected_customization import request as customize
+
+            def work_customization():
+                try:
+                    return customize(host.authority.store, access, request, fence.claim)
+                except ApprovalError:
+                    raise LibraryError("customization_unavailable") from None
+
+            result = await host._call(work_customization)
+            admission()
+            if op in {"customization_initialize", "customization_update"}:
+                self.changed.set()
+        elif op == "client_version":
+            from .connected_client_version import report
+
+            result = await host._call(
+                partial(report, host.authority.store, access, request["app_version"], fence.claim)
+            )
+            admission()
+            self.changed.set()
+        elif op == "policy_watch":
             self.changed.clear()
             current = await host._call(partial(host.authority.capture, access.actor))
             if current.revision == request["revision"]:
@@ -36,20 +57,33 @@ class ConnectedManagement:
                 access.check()
                 store = host.authority.store
                 if op == "computer_status":
+                    from .connected_customization import headings
+
                     value = store.read()
                     return dict(
                         revision=str(value["revision"]),
+                        auto_approve=value["auto_approve"],
                         restore_pending=value["restore_pending"],
+                        **(
+                            {"group_customizations": headings(value)}
+                            if value.get("customizations")
+                            else {}
+                        ),
                         computers=[
                             dict(
                                 client=client,
                                 approved=row["approved"],
                                 group=canonical(value, row["group"]),
                                 role=value["groups"][canonical(value, row["group"])],
+                                app_version=value.get("client_versions", {}).get(client),
                             )
                             for client, row in sorted(value["computers"].items())
                         ],
                     )
+                if op in {"computer_auto", "computer_auto_original"}:
+                    from .connected_auto_approval import request as auto_approval
+
+                    return auto_approval(store, access, request, fence.claim)
                 if op == "computer_review":
                     return management.review(
                         store.read(),
@@ -57,6 +91,7 @@ class ConnectedManagement:
                         request["source"],
                         request["target"],
                         request.get("role"),
+                        request.get("primary"),
                     )
                 if op == "computer_original":
                     original = store.read()["operations"].get(request["operation"])
@@ -101,7 +136,7 @@ class ConnectedManagement:
 
             result = await host._call(guarded)
             admission()
-            if op in {"computer_commit", "computer_restore_review"}:
+            if op in {"computer_commit", "computer_restore_review", "computer_auto"}:
                 self.changed.set()
         host._current()
         return json.dumps(dict(version=2, result=result), separators=(",", ":"))

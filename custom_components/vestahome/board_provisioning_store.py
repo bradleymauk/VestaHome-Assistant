@@ -39,8 +39,11 @@ class BoardProvisioningStore:
         for parent in self.directory.parents:
             _plain(parent, directory=True)
 
-    def initialize(self, fence):
+    def initialize(self, fence, *, initial=None):
         _off_loop()
+        initial = BoardProvisioning.empty(self.context) if initial is None else initial
+        if type(initial) is not BoardProvisioning or initial.context != self.context:
+            raise SharedSettingsError("invalid_board_provisioning")
         try:
             self._parents()
             self.directory.mkdir(mode=0o700)
@@ -56,7 +59,7 @@ class BoardProvisioningStore:
                 connection.execute(SCHEMA)
                 connection.execute(
                     "INSERT INTO state VALUES(1,?)",
-                    (BoardProvisioning.empty(self.context).private_bytes(),),
+                    (initial.private_bytes(),),
                 )
                 fence.claim()
                 connection.commit()
@@ -103,18 +106,20 @@ class BoardProvisioningStore:
             connection.close()
             raise
 
-    def _validate(self, connection):
+    def _validate(self, connection, schema="main"):
+        if schema not in {"main", "board_registry"}:
+            raise SharedSettingsError("board_provisioning_unavailable")
         if (
-            connection.execute("PRAGMA application_id").fetchone() != (APPLICATION,)
-            or connection.execute("PRAGMA user_version").fetchone() != (1,)
-            or connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]
+            connection.execute(f"PRAGMA {schema}.application_id").fetchone() != (APPLICATION,)
+            or connection.execute(f"PRAGMA {schema}.user_version").fetchone() != (1,)
+            or connection.execute(f"PRAGMA {schema}.quick_check").fetchall() != [("ok",)]
             or connection.execute(
-                "SELECT sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
+                f"SELECT sql FROM {schema}.sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
             ).fetchall()
             != [(SCHEMA,)]
         ):
             raise SharedSettingsError("board_provisioning_unavailable")
-        rows = connection.execute("SELECT singleton,payload FROM state").fetchall()
+        rows = connection.execute(f"SELECT singleton,payload FROM {schema}.state").fetchall()
         if len(rows) != 1 or rows[0][0] != 1:
             raise SharedSettingsError("board_provisioning_unavailable")
         current = BoardProvisioning(rows[0][1])

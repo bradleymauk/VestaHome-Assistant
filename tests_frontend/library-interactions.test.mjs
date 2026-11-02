@@ -45,7 +45,7 @@ test('Hover paints only its separate tooltip after point and generation validati
 
 test('Visible hover owns and releases its viewport callback when resized or cancelled',()=>authorDocument(async()=>{
   const {value,rows,host}=fixture(),listeners=new Map(),viewport=value.workspace.ownerDocument.defaultView;viewport.addEventListener=(event,callback)=>listeners.set(event,callback);viewport.removeEventListener=(event,callback)=>{if(listeners.get(event)===callback)listeners.delete(event);};
-  await value.requestLibraryHover(rows[0]);assert.equal(listeners.size,1);listeners.get('resize')();assert.equal(host.hidden,true);assert.equal(listeners.size,0);assert.equal(value.hoverViewport,null);
+  await value.requestLibraryHover(rows[0]);assert.equal(listeners.size,1);listeners.get('resize')();assert.equal(host.hidden,true);assert.equal(listeners.size,0);assert.equal(value.getLibraryHover().viewport,null);
 }));
 
 test('Actual Saved and Deleted previews stay outside the complete action row and defer to inline boards',()=>authorDocument(async()=>{
@@ -80,6 +80,14 @@ test('Hover scheduling is single-owner/cancellable and Escape dismisses a toolti
   globalThis.setTimeout=callback=>{timers.set(++next,callback);return next;};globalThis.clearTimeout=id=>timers.delete(id);
   try{const requests=[];value.requestLibraryHover=row=>requests.push(row);value.scheduleLibraryHover(rows[0]);const obsolete=timers.get(next);value.scheduleLibraryHover(rows[1]);assert.equal(timers.size,1);obsolete();assert.equal(requests.length,0);timers.get(next)();assert.deepEqual(requests,[rows[1]]);host.hidden=false;const key=event('Escape');value.handleLibraryKey(key);assert.equal(host.hidden,true);assert.equal(value.library.open,true);assert.equal(key.defaultPrevented,true);}finally{globalThis.setTimeout=priorSet;globalThis.clearTimeout=priorClear;}
 });
+
+test('A synchronous speculative reader failure clears its retained task and allows a later hover',()=>authorDocument(async()=>{
+  const {value,rows,host}=fixture(),owner=value.getLibraryHover(),read=owner.api.read;
+  owner.api.read=()=>{throw Error('synthetic read failure');};
+  await value.requestLibraryHover(rows[0]);assert.equal(value.hoverTask,null);assert.equal(host.hidden,true);
+  owner.api.read=read;await value.requestLibraryHover(rows[0]);assert.equal(host.hidden,false);
+  value.cancelLibraryHover();assert.equal(host.hidden,true);
+}));
 
 test('Carousel window navigation retains bounded windows and focuses a verified cross-window identity only',async()=>{
   const {value,rows,events}=fixture('graphics');value.drawItems=async()=>events.push('window');value.selectLibraryItem=async(entry,row)=>events.push({id:entry.id,row});

@@ -174,6 +174,7 @@ class ObservationCaptureTests(unittest.IsolatedAsyncioTestCase):
             async_history_metadata=metadata,
             async_observe_history=observe,
             async_record_history=publish,
+            retain_history_capture=lambda task: None,
         )
         owner = PublishHistory(service, "synthetic", lambda: "Synthetic", "physical")
         a, b = capture(0).message, capture(1).message

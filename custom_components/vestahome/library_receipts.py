@@ -18,6 +18,7 @@ COMMANDS = {
     name: getattr(LibraryMutations, name)
     for name in (
         "create",
+        "set_tags",
         "add_category",
         "rename_category",
         "delete_category",
@@ -63,6 +64,8 @@ def request(command, args, kwargs):
 
 def _request(command, args, kwargs, commands):
     """Shared scalar/order freezing; only internal owners provide an allowlist."""
+    from .domain.hashtags import HashtagSet
+
     if type(command) is not str or command not in commands:
         raise LibraryError("invalid_operation")
     try:
@@ -77,6 +80,8 @@ def _request(command, args, kwargs, commands):
             continue
         if isinstance(value, LogicalMessage):
             frozen[key], encoded[key] = value, {"message": value.to_json()}
+        elif type(value) is HashtagSet:
+            frozen[key], encoded[key] = value, {"tags": list(value.display)}
         elif type(value) in (tuple, list):
             if len(value) > ORDER_IDS:
                 raise LibraryError("operation_too_large")

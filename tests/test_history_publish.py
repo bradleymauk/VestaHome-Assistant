@@ -61,6 +61,35 @@ class HistoryPublishTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(result.async_close)
         return result
 
+    async def test_admitted_physical_ack_is_captured_while_host_stop_fences_external_work(self):
+        await self.initialize()
+        publisher = self.publisher()
+        capture = publisher.prepare(self.message)
+        entered, acknowledge = asyncio.Event(), asyncio.Event()
+
+        async def admitted():
+            self.service.begin_publication_history()
+            entered.set()
+            try:
+                await acknowledge.wait()
+                self.assertTrue(await publisher.acknowledged(capture))
+            finally:
+                self.service.end_publication_history()
+
+        task = asyncio.create_task(admitted())
+        await entered.wait()
+        stop = asyncio.create_task(self.host.async_stop(None))
+        try:
+            await asyncio.sleep(0)
+            self.assertEqual(self.service.state, "closing")
+            self.assertFalse(stop.done())
+        finally:
+            acknowledge.set()
+            await task
+            await stop
+        self.assertEqual(publisher.status, "saved")
+        self.assertEqual(self.service.state, "closed")
+
     async def test_explicit_initialize_then_virtual_publication_is_one_captured_commit(self):
         page = await self.initialize()
         publisher = self.publisher("playground")

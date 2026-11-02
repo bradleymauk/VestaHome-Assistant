@@ -4,6 +4,12 @@ export const LIBRARY_TRASH_ICON=`<svg viewBox="0 0 24 24" aria-hidden="true"><pa
 export const LIBRARY_EDIT_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16l-1 5 5-1L21 7l-5-5zM14 4l6 6"/></svg>';
 export const LIBRARY_BUNDLED_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" fill="#202326" stroke="#ee941b" stroke-width="2"/><path d="M7 7l5 11 5-11" fill="none" stroke="#fff" stroke-width="2"/></svg>';
 
+// Symmetric vector geometry avoids font-baseline offsets in carousel buttons.
+export function libraryChevron(direction){
+  const path=direction<0?'M15 6l-6 6 6 6':'M9 6l6 6-6 6';
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+}
+
 export function bundledMark({label=false}={}) {
   const mark=document.createElement('span');mark.className=label?'bundled-row-label':'bundled-badge';
   mark.setAttribute('aria-label','Bundled board');mark.innerHTML=LIBRARY_BUNDLED_ICON;

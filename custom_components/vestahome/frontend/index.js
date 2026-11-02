@@ -14,6 +14,8 @@ import {authorBadge,ASSISTANT_AUTHOR} from './author-badge.js';
 import {specialBitValue} from './special-bit.js';
 
 const COLORS = new Set(COLOR_VALUES.filter(value=>value!=='Blank'));
+import {transitionPicker,wireTransitionTuning,syncTransitionTuning} from './transition-controls.js';
+import {publicationControls} from './publication-controls.js';
 const STATUS = { idle:'', sending:'Sending…', acknowledged:'Acknowledged · not proof of delivery', delivery_uncertain:'Delivery uncertain · refresh before deciding to send again', failed:'Send failed', cancelled_before_dispatch:'Cancelled before dispatch' };
 const READBACK = { pending:'Checking observed board…', matched:'Observed board matches', different:'Observed board differs from sent snapshot', failed:'Readback failed · last observed content retained', superseded:'Previous readback superseded', idle:'' };
 const COPY_LIVE_HELP='Copy the accepted Live board to Playground without publishing. Available after a board is read or published locally; stop any running preview first.';
@@ -174,7 +176,7 @@ class VestaHomeWorkspace extends VestaHomeView {
         <div class="library-actions" aria-label="Draft and Library actions"><button data-clear>${UI_LABELS.ClearPlayground}</button><button data-copy-live title="Copy the accepted Live board to Playground without publishing.">Copy Live</button><button data-library disabled title="${UI_LABELS.OpenLibraryTooltip}">${UI_LABELS.GraphicButton}</button></div>
         <section class="command-group" data-alignment-group aria-labelledby="alignment-heading"><h3 id="alignment-heading">${UI_LABELS.AlignmentLabel}</h3><div data-alignment-host></div><div></div></section>
         <section class="command-group transition-group" aria-labelledby="transition-heading"><h3 id="transition-heading">${UI_LABELS.TransitionsHeading}</h3><div class="transition-body"><div data-transition-host></div><div data-tuning-host></div></div><div data-transition-footer></div></section>
-        <section class="command-group publish-group" aria-labelledby="publish-heading"><h3 id="publish-heading">${UI_LABELS.PublishHeading}</h3><div><div class="publish-mode" aria-label="Publish mode"><button data-now aria-pressed="true">${UI_LABELS.PublishNowOption}</button><button data-schedule disabled title="Scheduling is not available in the installed integration yet.">${UI_LABELS.PublishScheduledOption}</button></div><small class="muted" data-schedule-help>Scheduling is not available yet.</small></div><div class="publish-actions"><button data-send class="primary">${UI_LABELS.PublishNow}</button></div></section>
+        <section class="command-group publish-group" aria-labelledby="publish-heading"><h3 id="publish-heading">${UI_LABELS.PublishHeading}</h3>${publicationControls()}</section>
         <nav class="action-rail" aria-label="Workspace actions"><button data-history disabled aria-label="${UI_LABELS.OpenManage}" title="${UI_LABELS.OpenManage}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M4 9a8 8 0 1 1 0 6M12 7v5l3 2"/></svg></button><button data-save-board disabled aria-label="${UI_LABELS.Save}" title="${UI_LABELS.SaveBoardHeading}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h13l4 4v14H3V3h1M7 3v6h9V3M7 21v-8h10v8"/></svg></button><button data-settings type="button" aria-label="${UI_LABELS.Settings}" title="${UI_LABELS.Settings}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1z"/><circle cx="12" cy="12" r="3"/></svg></button></nav>
       </div></section>
       <div class="notice muted" data-notice role="status" aria-atomic="true"></div></main>`;
@@ -270,14 +272,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     controls.innerHTML=`<div class="transition-tuning"><div class="transition-field"><label for="transition-step-size">${UI_LABELS.TransitionStepSizeLabel}</label><input id="transition-step-size" data-step-size type="number" inputmode="numeric" min="1" step="1" value="1" aria-label="${UI_LABELS.TransitionStepSizeLabel}"></div><div class="transition-field" title="0 uses the device default. Preview timing is simulated."><label for="transition-step-delay">${UI_LABELS.TransitionIntervalLabel}</label><input id="transition-step-delay" data-step-delay type="number" inputmode="numeric" min="0" max="10000" step="25" value="0" aria-label="${UI_LABELS.TransitionIntervalLabel}"></div></div><button data-play>${UI_LABELS.PreviewTransition}</button>`;
     this.shadowRoot.querySelector('[data-tuning-host]').replaceWith(controls);this.stepSize=controls.querySelector('[data-step-size]');this.stepDelay=controls.querySelector('[data-step-delay]');this.playButton=controls.querySelector('[data-play]');
     this.shadowRoot.querySelector('[data-transition-footer]').remove();
-    for(const input of [this.stepSize,this.stepDelay]) {
-      const wrapper=document.createElement('span');wrapper.className='integer-stepper';input.before(wrapper);wrapper.append(input);const arrows=document.createElement('span');arrows.className='integer-stepper-buttons';wrapper.append(arrows);
-      for(const [direction,label,glyph] of [[1,'Increase','▲'],[-1,'Decrease','▼']]){const button=document.createElement('button');button.type='button';button.textContent=glyph;button.setAttribute('aria-label',`${label} ${input.getAttribute('aria-label')}`);button.title=`${label} ${input.getAttribute('aria-label')}`;button.onclick=()=>{if(input.disabled)return;input.stepUp(direction);input.dispatchEvent(new Event('input',{bubbles:true}));};arrows.append(button);}
-      input.onbeforeinput=event=>{if(event.data&&!/^\d+$/.test(event.data))event.preventDefault();};
-      input.onkeydown=event=>{if(['e','E','+','-','.'].includes(event.key)&&!event.ctrlKey&&!event.metaKey)event.preventDefault();};
-      input.onpaste=event=>{if(!/^\d+$/.test(event.clipboardData.getData('text/plain')))event.preventDefault();};
-      input.oninput=()=>{this.stopPreview();try{this.readTransition();this.error.textContent='';}catch(error){this.error.textContent=error.message;}this.update();};
-    }
+    wireTransitionTuning([this.stepSize,this.stepDelay],()=>{this.stopPreview();try{this.readTransition();this.error.textContent='';}catch(error){this.error.textContent=error.message;}this.update();});
     this.player=new PreviewPlayer(cells=>{this.previewCells=cells;this.renderPreview();},()=>{this.previewCells=null;this.renderPreview();});
     this.playButton.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path data-preview-play d="M7 4v16l14-8z"/><path data-preview-stop d="M5 5h14v14H5z" hidden/></svg><span data-preview-label></span>';
     this.playButton.onclick=()=>{
@@ -299,10 +294,7 @@ class VestaHomeWorkspace extends VestaHomeView {
   stopPreview() {this.player?.stop();this.previewCells=null;}
   updateTransitionControls() {
     if(!this.stepSize)return;
-    this.stepSize.max=String(transitionLimit(this.strategy.value));
-    this.stepSize.value=String(Math.min(Number(this.stepSize.value)||1,Number(this.stepSize.max)));
-    this.stepSize.disabled=this.stepDelay.disabled=!this.strategy.value;
-    for(const input of [this.stepSize,this.stepDelay])for(const button of input.parentElement.querySelectorAll('button'))button.disabled=input.disabled;
+    syncTransitionTuning(this.strategy,this.stepSize,this.stepDelay);
   }
   buildAlignmentControls() {
     const group=document.createElement('div');group.className='alignment-controls';group.setAttribute('role','group');group.setAttribute('aria-label','Whole-board alignment');
@@ -381,26 +373,8 @@ class VestaHomeWorkspace extends VestaHomeView {
     text.append(title,description); fragment.append(marker,graphic,text);return fragment;
   }
   buildTransitionPicker() {
-    const original=this.shadowRoot.querySelector('[data-transition-host]');
-    this.strategy=document.createElement('input');this.strategy.type='hidden';this.strategy.dataset.strategy='';this.strategy.value=TRANSITIONS[0].value;
-    this.transitionPicker=document.createElement('details');this.transitionPicker.className='transition-picker';
-    const summary=document.createElement('summary');summary.setAttribute('aria-label','Transition: '+TRANSITIONS[0].name);summary.append(this.transitionContent(TRANSITIONS[0]));
-    const list=document.createElement('div');list.className='transition-options';list.setAttribute('role','group');list.setAttribute('aria-label','Transition choices');
-    for(const choice of TRANSITIONS) {
-      const button=document.createElement('button');button.type='button';button.dataset.value=choice.value;button.setAttribute('aria-pressed',String(choice.value===this.strategy.value));
-      button.append(this.transitionContent(choice));button.onclick=()=>{
-        this.stopPreview();
-        this.strategy.value=choice.value;summary.replaceChildren(this.transitionContent(choice));
-        summary.setAttribute('aria-label','Transition: '+choice.name);
-        for(const option of list.children) option.setAttribute('aria-pressed',String(option===button));
-        this.transitionPicker.open=false;this.updateTransitionControls();this.update();summary.focus();
-      };list.append(button);
-    }
-    list.onkeydown=event=>this.navigateChoices(event,list);
-    this.transitionPicker.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();this.transitionPicker.open=false;summary.focus();}};
-    this.transitionPicker.onfocusout=event=>{if(!this.transitionPicker.contains(event.relatedTarget))this.transitionPicker.open=false;};
-    const column=document.createElement('div');column.className='transition-type';const label=document.createElement('span');label.className='field-label';label.textContent=UI_LABELS.TransitionTypeLabel;column.append(label,this.transitionPicker);
-    this.transitionPicker.append(summary,list);original.replaceWith(column,this.strategy);
+    const control=transitionPicker(this.shadowRoot.querySelector('[data-transition-host]'),choice=>this.transitionContent(choice),()=>{this.stopPreview();this.updateTransitionControls();this.update();},(event,list)=>this.navigateChoices(event,list));
+    this.strategy=control.strategy;this.transitionPicker=control.picker;
     this.shadowRoot.addEventListener('pointerdown',event=>{if(!this.transitionPicker.contains(event.target))this.transitionPicker.open=false;});
   }
   flushInput() { const value=this.input.value; this.input.value=''; if(value) this.edit(()=>this.draft.type(value)); }

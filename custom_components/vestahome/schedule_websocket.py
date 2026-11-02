@@ -14,6 +14,7 @@ from .errors import LocalApiError
 from .library_database import LibraryStorageError
 from .library_host import DATA_KEY
 from .library_websocket import _RequestLease
+from .publication_author import ASSISTANT_ACTOR
 from .schedule_runtime import ScheduleRuntime
 from .schedule_wire import parse
 from .websocket import _loaded_board
@@ -26,8 +27,21 @@ def setup_schedules(hass, owner):
         target = _loaded_board(hass, identity)
         return target[1] if target else None
 
+    async def prepare_settings():
+        loader = getattr(owner, "connected_board_settings", None)
+        if loader is not None:
+            await loader.load_existing()
+        elif getattr(owner, "connected_library", None) is not None:
+            raise ScheduleError("quiet_hours_unavailable")
+
     if owner.scheduler is None:
-        owner.scheduler = ScheduleRuntime(owner.service, resolve, lambda: hass.config.time_zone)
+        owner.scheduler = ScheduleRuntime(
+            owner.service,
+            resolve,
+            lambda: hass.config.time_zone,
+            shared_settings=lambda: owner.shared_settings,
+            prepare_shared_settings=prepare_settings,
+        )
         owner.scheduler.start(hass.async_create_background_task)
 
 
@@ -103,7 +117,7 @@ async def websocket_schedules(hass, connection, msg):
             if request["op"] == "publish_now":
                 from .attribution_store import PUBLICATION_ACTOR
 
-                actor_context = PUBLICATION_ACTOR.set(getattr(user, "id", None))
+                actor_context = PUBLICATION_ACTOR.set(ASSISTANT_ACTOR)
                 try:
                     result = await scheduler.manual(msg["payload"], admission=admission)
                 finally:
@@ -112,7 +126,7 @@ async def websocket_schedules(hass, connection, msg):
                 result = await owner.service.async_schedule_request(
                     msg["payload"],
                     hass.config.time_zone,
-                    actor=getattr(user, "id", None),
+                    actor=ASSISTANT_ACTOR,
                     computer=connection.refresh_token_id
                     if hass.auth.async_get_refresh_token(connection.refresh_token_id).token_type
                     != "normal"

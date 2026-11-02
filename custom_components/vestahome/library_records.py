@@ -11,11 +11,56 @@ from .library_database import LibraryStorageError
 ITEM_COLUMNS = "id,name,category_id,payload,captured_utc,rank,revision,trashed,deleted_utc,device_type,deleted_category_name,name_key"
 
 
+def item_metadata_fields(row):
+    """Validate projected item metadata; content decoding belongs to full reads."""
+    try:
+        if normalize_name(row[1]) != row[1] or row[10] != comparison_key(row[1]).encode("utf-8"):
+            raise ValueError()
+        if row[4] < 1 or row[5] < 1 or row[6] not in (0, 1) or row[8] != "Flagship":
+            raise ValueError()
+        _timestamp(row[3])
+        if row[6]:
+            _timestamp(row[7])
+            if normalize_name(row[9]) != row[9]:
+                raise ValueError()
+        elif row[7] is not None or row[9] is not None:
+            raise ValueError()
+        return dict(
+            id=_identity(row[0]),
+            name=row[1],
+            category_id=_identity(row[2]),
+            captured_utc=row[3],
+            order=row[4],
+            revision=row[5],
+            trashed=bool(row[6]),
+            deleted_utc=row[7],
+            device_type=row[8],
+            deleted_category_name=row[9],
+        )
+    except ValueError, TypeError:
+        raise LibraryStorageError("invalid_library_store") from None
+
+
+def category_metadata_fields(row):
+    """Validate the same category projection for full and metadata-only reads."""
+    try:
+        if normalize_name(row[1]) != row[1] or row[5] != comparison_key(row[1]).encode("utf-8"):
+            raise ValueError()
+        if row[2] < 1 or row[3] < 0 or row[4] not in (0, 1):
+            raise ValueError()
+        return LibraryCategory(_identity(row[0]), row[1], row[2]), row[3], bool(row[4])
+    except ValueError, TypeError:
+        raise LibraryStorageError("invalid_library_store") from None
+
+
 def _timestamp(value):
     if type(value) is not str or not value.endswith("Z"):
         raise ValueError()
     parsed = datetime.fromisoformat(value)
-    if parsed.astimezone(UTC).isoformat().replace("+00:00", "Z") != value:
+    canonical = parsed.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    seven = value[:-2] + "Z" if len(value.partition(".")[2]) == 8 else ""
+    precise = parsed.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    if value != canonical and (not seven or seven != precise):
         raise ValueError()
 
 
@@ -30,8 +75,8 @@ class LibraryRecords:
         return (
             self.connection.execute(
                 "SELECT id FROM categories WHERE id=? UNION ALL SELECT id FROM items WHERE id=? "
-                "UNION ALL SELECT id FROM markers WHERE id=? LIMIT 1",
-                (identity, identity, identity),
+                "UNION ALL SELECT id FROM markers WHERE id=? UNION ALL SELECT id FROM rotations WHERE id=? UNION ALL SELECT id FROM rotation_categories WHERE id=? LIMIT 1",
+                (identity, identity, identity, identity, identity),
             ).fetchone()
             is not None
         )
@@ -43,14 +88,7 @@ class LibraryRecords:
         ).fetchone()
         if row is None:
             raise LibraryError("category_missing")
-        try:
-            if normalize_name(row[1]) != row[1] or row[5] != comparison_key(row[1]).encode("utf-8"):
-                raise ValueError()
-            if row[2] < 1 or row[3] < 0 or row[4] not in (0, 1):
-                raise ValueError()
-            return LibraryCategory(_identity(row[0]), row[1], row[2]), row[3], bool(row[4])
-        except ValueError, TypeError:
-            raise LibraryStorageError("invalid_library_store") from None
+        return category_metadata_fields(row)
 
     def category(self, identity):
         category, _, active = self.category_state(identity)
@@ -59,6 +97,8 @@ class LibraryRecords:
         return category
 
     def item(self, identity):
+        from .library_tag_records import read as read_tags
+
         row = self.connection.execute(
             f"SELECT {ITEM_COLUMNS} FROM items WHERE id=?", (identity,)
         ).fetchone()
@@ -68,34 +108,10 @@ class LibraryRecords:
             ).fetchone()
             raise LibraryError("item_gone" if gone else "item_missing")
         try:
-            if normalize_name(row[1]) != row[1] or row[11] != comparison_key(row[1]).encode(
-                "utf-8"
-            ):
-                raise ValueError()
-            if row[5] < 1 or row[6] < 1 or row[7] not in (0, 1) or row[9] != "Flagship":
-                raise ValueError()
-            _timestamp(row[4])
-            if row[7]:
-                _timestamp(row[8])
-                if normalize_name(row[10]) != row[10]:
-                    raise ValueError()
-            elif row[8] is not None or row[10] is not None:
-                raise ValueError()
+            metadata = item_metadata_fields(row[:3] + row[4:])
             message = LogicalMessage.from_json(row[3])
             self.category_state(row[2])
-            return LibraryItem(
-                _identity(row[0]),
-                row[1],
-                _identity(row[2]),
-                message,
-                row[4],
-                row[5],
-                row[6],
-                bool(row[7]),
-                row[8],
-                row[9],
-                row[10],
-            )
+            return LibraryItem(**metadata, message=message, tags=read_tags(self, identity))
         except ValueError, TypeError:
             raise LibraryStorageError("invalid_library_store") from None
 
@@ -123,6 +139,8 @@ class LibraryRecords:
         ).fetchone()[0]
 
     def write_item(self, item):
+        from .library_tag_records import write as write_tags
+
         self.connection.execute(
             "INSERT INTO items (id,name,category_id,payload,captured_utc,rank,revision,trashed,deleted_utc,device_type,deleted_category_name,name_key) "
             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
@@ -146,6 +164,11 @@ class LibraryRecords:
             ),
         )
         self.changed = True
+        write_tags(self, item.id, item.tags)
+        if item.trashed:
+            from .rotation_records import remove_source
+
+            remove_source(self, item.id)
 
     def _shift(self, start, delta):
         # Move the suffix into a disjoint positive range first: SQLite's unique
@@ -208,6 +231,12 @@ class LibraryRecords:
                 (SAVED_CATEGORY_ID, category.id),
             )
         elif disposition == "delete":
+            from .rotation_records import remove_source
+
+            for (identity,) in self.connection.execute(
+                "SELECT id FROM items WHERE category_id=? AND trashed=0", (category.id,)
+            ).fetchall():
+                remove_source(self, identity)
             self.connection.execute(
                 "UPDATE items SET trashed=1,revision=revision+1,deleted_utc=?,deleted_category_name=? WHERE category_id=? AND trashed=0",
                 (timestamp, category.name, category.id),
@@ -227,6 +256,9 @@ class LibraryRecords:
         self.changed = True
 
     def purge(self, identity, revision):
+        from .rotation_records import remove_source
+
+        remove_source(self, identity)
         self.connection.execute("DELETE FROM items WHERE id=?", (identity,))
         self.connection.execute("INSERT INTO markers VALUES (?,?)", (identity, revision))
         self.changed = True

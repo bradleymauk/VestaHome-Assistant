@@ -1,0 +1,736 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "empty-source-retains-private-metadata",
+      "valid": true,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01T10:00:00Z",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "trash-with-explicit-time",
+      "valid": true,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01T10:00:00Z",
+        "isDeleted": true,
+        "deletedUtc": "2026-11-01T11:00:00.1234567Z"
+      }
+    },
+    {
+      "name": "offset-represents-instant",
+      "valid": true,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01T12:00:00+02:00",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "standalone-owner",
+      "valid": true,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": false,
+        "ownerGroupId": null,
+        "revision": 0,
+        "createdUtc": "2026-11-01T10:00:00Z",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "max-revision",
+      "valid": true,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 9223372036854775807,
+        "createdUtc": "2026-11-01T10:00:00Z",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "missing-zone",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01T10:00:00",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "space-instead-of-T",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01 10:00:00Z",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "invalid-calendar",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-02-30T10:00:00Z",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "week-date",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-W44-7T10:00:00Z",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "overprecision",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01T10:00:00.12345678Z",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "max-offset",
+      "valid": true,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01T10:00:00+14:00",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "offset-over-native-range",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01T10:00:00+15:00",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "offset-over-native-range-by-minute",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01T10:00:00+14:01",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "deletion-before-creation-by-one-tick",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01T10:00:00.1234567Z",
+        "isDeleted": true,
+        "deletedUtc": "2026-11-01T10:00:00.1234566Z"
+      }
+    },
+    {
+      "name": "deletion-after-creation-by-one-tick",
+      "valid": true,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01T10:00:00.1234566Z",
+        "isDeleted": true,
+        "deletedUtc": "2026-11-01T10:00:00.1234567Z"
+      }
+    },
+    {
+      "name": "trash-before-creation",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01T10:00:00Z",
+        "isDeleted": true,
+        "deletedUtc": "2026-10-31T10:00:00Z"
+      }
+    },
+    {
+      "name": "live-with-deletion-time",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01T10:00:00Z",
+        "isDeleted": false,
+        "deletedUtc": "2026-11-01T11:00:00Z"
+      }
+    },
+    {
+      "name": "trash-without-deletion-time",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01T10:00:00Z",
+        "isDeleted": true,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "empty-id",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "00000000-0000-0000-0000-000000000000",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01T10:00:00Z",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "noncanonical-category",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0BF30C7E-1976-4E25-9A4D-2BE193829DA4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01T10:00:00Z",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "name-padding",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": " padded ",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01T10:00:00Z",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "negative-revision",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": -1,
+        "createdUtc": "2026-11-01T10:00:00Z",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "boolean-revision",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": true,
+        "createdUtc": "2026-11-01T10:00:00Z",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "overflow-revision",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 9223372036854775808,
+        "createdUtc": "2026-11-01T10:00:00Z",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "numeric-privacy",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": 1,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01T10:00:00Z",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "six-tags",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "a",
+          "b",
+          "c",
+          "d",
+          "e",
+          "f"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01T10:00:00Z",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    },
+    {
+      "name": "unknown-field",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "isPrivate": true,
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01T10:00:00Z",
+        "isDeleted": false,
+        "deletedUtc": null,
+        "unknown": true
+      }
+    },
+    {
+      "name": "missing-privacy",
+      "valid": false,
+      "value": {
+        "version": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Synthetic rotation",
+        "categoryId": "0bf30c7e-1976-4e25-9a4d-2be193829da4",
+        "definition": {
+          "version": 1,
+          "frequency_minutes": 5,
+          "duration_minutes": 20,
+          "entries": []
+        },
+        "tags": [
+          "Independent"
+        ],
+        "ownerGroupId": "22222222-2222-4222-8222-222222222222",
+        "revision": 1,
+        "createdUtc": "2026-11-01T10:00:00Z",
+        "isDeleted": false,
+        "deletedUtc": null
+      }
+    }
+  ],
+  "queryLimits": [
+    {
+      "limit": -1,
+      "valid": false
+    },
+    {
+      "limit": 0,
+      "valid": false
+    },
+    {
+      "limit": 1,
+      "valid": true
+    },
+    {
+      "limit": 64,
+      "valid": true
+    },
+    {
+      "limit": 256,
+      "valid": true
+    },
+    {
+      "limit": 257,
+      "valid": false
+    }
+  ]
+}

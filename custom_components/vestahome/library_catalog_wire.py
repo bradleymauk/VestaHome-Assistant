@@ -69,6 +69,8 @@ def review(value):
 
 
 def arguments(command, value):
+    if command == "set_tags":
+        return wire.arguments(command, value)
     if command == "replace_original":
         wire.fields(value, {"review", "message"})
         return {"review": decode_review(value["review"]), "message": message(value["message"])}

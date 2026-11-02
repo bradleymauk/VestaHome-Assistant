@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "cases": [
+    { "id": "free-trimmed", "name": [["  Weather  ", 1]], "author": [["Brad", 1]], "occupied": [], "expected": [["Weather", 1]] },
+    { "id": "case-collision", "name": [["Weather", 1]], "author": [["Brad", 1]], "occupied": [[["WEATHER", 1]]], "expected": [["Weather - Brad", 1]] },
+    { "id": "numeric-gap", "name": [["Weather", 1]], "author": [["Brad", 1]], "occupied": [[["Weather", 1]], [["Weather - Brad", 1]], [["Weather - Brad (2)", 1]], [["Weather - Brad (4)", 1]]], "expected": [["Weather - Brad (3)", 1]] },
+    { "id": "unknown-author", "name": [["Weather", 1]], "author": null, "occupied": [[["Weather", 1]]], "expected": [["Weather - Unknown author", 1]] },
+    { "id": "blank-author", "name": [["Weather", 1]], "author": [["  ", 1]], "occupied": [[["Weather", 1]]], "expected": [["Weather - Unknown author", 1]] },
+    { "id": "trim-author", "name": [["Weather", 1]], "author": [[" Brad ", 1]], "occupied": [[["Weather", 1]]], "expected": [["Weather - Brad", 1]] },
+    { "id": "maximum-base", "name": [["A", 80]], "author": [["Brad", 1]], "occupied": [[["A", 80]]], "expected": [["A", 73], [" - Brad", 1]] },
+    { "id": "scalar-safe-base", "name": [["😀", 40]], "author": [["B", 1]], "occupied": [[["😀", 40]]], "expected": [["😀", 38], [" - B", 1]] },
+    { "id": "scalar-gap", "name": [["😀", 40]], "author": [["BB", 1]], "occupied": [[["😀", 40]]], "expected": [["😀", 37], [" - BB", 1]] },
+    { "id": "maximum-author", "name": [["😀", 1]], "author": [["B", 100]], "occupied": [[["😀", 1]]], "expected": [["😀 - ", 1], ["B", 75]] },
+    { "id": "ordinal-no-normalization", "name": [["Café", 1]], "author": [["Brad", 1]], "occupied": [[["Café", 1]]], "expected": [["Café", 1]] },
+    { "id": "author-case-collision", "name": [["Weather", 1]], "author": [["Brad", 1]], "occupied": [[["Weather", 1]], [["WEATHER - BRAD", 1]]], "expected": [["Weather - Brad (2)", 1]] }
+  ]
+}

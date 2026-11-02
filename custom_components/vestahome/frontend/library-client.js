@@ -1,6 +1,7 @@
 // Private authenticated Library client. No browser persistence, board commands or
 // automatic mutation replay. One unresolved action survives modal close/reconnect.
 import {validateMessage} from './editor.js';
+import {OwnedLibraryWriter} from './owned-library-writer.js';
 
 const MAX_BYTES=256*1024;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -8,6 +9,8 @@ const COUNTER=/^(0|[1-9][0-9]{0,18})$/;
 const CATALOG_COLORS=['Red','Orange','Yellow','Green','Blue','Violet','White','Black'];
 const ROLLED_BACK=new Set(['invalid_library_request','invalid_operation','operation_too_large','invalid_identity','invalid_message','invalid_library_name','duplicate_name','duplicate_category','stale_revision','stale_generation','protected_category','category_not_empty','invalid_disposition','invalid_order','item_missing','item_gone','category_missing']);
 const CODES=new Set([...ROLLED_BACK,'operation_mismatch','invalid_operation_token','library_busy','library_not_ready','library_closed','library_unavailable','invalid_library_store','unsupported_library_schema','operation_expired','stale_page','invalid_page_cursor','unauthorized','library_session_changed','library_action_pending','invalid_library_response','library_prepare_unconfirmed']);
+CODES.add('owned_read_only');
+for(const code of ['owned_cancelled','connected_unauthorized','stale_policy','stale_collection','connected_warning_required'])CODES.add(code);
 for(const code of ['protected_name','catalog_confirmation_required','catalog_reconciliation_required','stale_catalog_review','invalid_catalog_review','original_missing','original_gone','invalid_lifecycle','invalid_recovery_selection','invalid_deleted_selection','invalid_saved_selection']){ROLLED_BACK.add(code);CODES.add(code);}
 export function libraryError(code) {const error=new Error(CODES.has(code)?code:'library_unavailable');error.code=error.message;return error;}
 function require(value) {if(!value)throw libraryError('invalid_library_response');}
@@ -24,26 +27,46 @@ function token(value) {require(object(value)&&id(value.collection_id)&&count(val
 function result(value) {require(object(value)&&['committed','pending'].includes(value.status));if(value.status==='committed'){require(count(value.generation)&&Array.isArray(value.references)&&value.references.length<=2&&(value.affected===null||count(value.affected)));value.references.forEach(identity);}return value;}
 function bytes(value) {return new TextEncoder().encode(value).length;}
 function freeze(value) {if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;}
+function controllerOwnership(value){
+  require(object(value)&&Object.keys(value).sort().join()==='creator_computer,lineage,owner_group,private'&&value.private===false&&id(value.lineage));
+  require(value.owner_group===null?value.creator_computer===null:id(value.owner_group)&&typeof value.creator_computer==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value.creator_computer));
+}
+
+// Explicit read activation; owned writes use a separate retained v2 owner.
+export function ownedLibraryRead(request){
+  const {op,...options}=request;
+  if(op==='page_categories'){const {include_counts,...page}=options;return {version:2,op:'categories',...page,presentation:true};}
+  if(op==='page_items')return {version:2,op:'items',...options,presentation:true};
+  if(op==='get'||op==='get_original')return {version:2,op:'get',...options,presentation:true};
+  if(['get_category','get_original_variant','deleted_originals','policy'].includes(op))return {version:2,op,...options};
+  throw libraryError('owned_read_only');
+}
 
 export class LibraryClient {
-  constructor(values) {this.values=values;this.hass=null;this.generation=0;this.busy=false;this.pending=null;this.catalog=false;}
-  connect(hass) {if(this.hass?.connection!==hass?.connection){this.generation++;this.catalog=false;}this.hass=hass;}
-  disconnect() {this.generation++;this.hass=null;this.catalog=false;}
+  constructor(values) {this.values=values;this.hass=null;this.generation=0;this.busy=false;this.pending=null;this.catalog=false;this.owned=false;this.ownedWriter=new OwnedLibraryWriter(this,libraryError);}
+  connect(hass) {if(this.hass?.connection!==hass?.connection){this.generation++;this.catalog=false;this.owned=false;}this.hass=hass;}
+  disconnect() {this.generation++;this.hass=null;this.catalog=false;this.owned=false;}
   get unresolved() {return this.pending!==null&&this.pending.phase!=='committed'||this.externalPending?.()===true;}
   async transport(action,payload) {
     if(!this.hass?.callWS||this.hass.connection?.connected===false||this.busy)throw libraryError(this.busy?'library_busy':'library_unavailable');
     const generation=this.generation,hass=this.hass;this.busy=true;
     try {
       const request={type:'vestahome/library',action};
-      if(payload!==undefined){request.payload=JSON.stringify(payload);if(bytes(request.payload)>MAX_BYTES)throw libraryError('operation_too_large');}
+      if(payload!==undefined){request.payload=JSON.stringify(this.owned&&payload.version!==2?ownedLibraryRead(payload):payload);if(bytes(request.payload)>MAX_BYTES)throw libraryError('operation_too_large');}
       const reply=await hass.callWS(request);
       if(generation!==this.generation||hass.connection!==this.hass?.connection)throw libraryError('library_session_changed');
-      if(action!=='request'){require(object(reply)&&['new','starting','ready','failed','closing','closed'].includes(reply.state)&&(reply.error===null||typeof reply.error==='string')&&(reply.catalog===undefined||typeof reply.catalog==='boolean'));this.catalog=reply.catalog===true;return reply;}
+      if(action!=='request'){require(object(reply)&&['new','starting','ready','failed','closing','closed'].includes(reply.state)&&(reply.error===null||typeof reply.error==='string')&&(reply.catalog===undefined||typeof reply.catalog==='boolean')&&(reply.connected===undefined||typeof reply.connected==='boolean')&&(!this.owned||reply.connected===true));this.catalog=reply.catalog===true;this.owned=reply.connected===true;return reply;}
       require(object(reply)&&typeof reply.payload==='string'&&bytes(reply.payload)<=MAX_BYTES);
-      try{return JSON.parse(reply.payload);}catch{throw libraryError('invalid_library_response');}
+      try{const decoded=JSON.parse(reply.payload);if(this.owned){require(object(decoded)&&Object.keys(decoded).length===2&&decoded.version===2&&Object.hasOwn(decoded,'result'));return decoded.result;}return decoded;}catch{throw libraryError('invalid_library_response');}
     } catch(error) {throw libraryError(error?.code);} finally {this.busy=false;}
   }
   status(retry=false) {return this.transport(retry?'retry':'status');}
+  async ownedPolicy(){
+    if(!this.owned)throw libraryError('library_unavailable');
+    const value=await this.transport('request',{op:'policy'});
+    require(object(value)&&id(value.collection)&&count(value.generation)&&count(value.policy_revision)&&value.group===null&&value.role===null&&object(value.aliases));
+    return value;
+  }
   async page(op,options={}) {
     if(options.recent!==undefined&&(typeof options.recent!=='boolean'||op!=='page_items'))throw libraryError('invalid_library_request');
     if(!['page_items','page_categories'].includes(op))throw libraryError('invalid_library_request');
@@ -55,6 +78,7 @@ export class LibraryClient {
     require(object(page)&&count(page.generation)&&Array.isArray(page.entries)&&page.entries.length<=64);
     page.entries.forEach(entry=>{identity(entry);require(name(entry.name)&&(entry.category_id===null||id(entry.category_id)));});
     if(op==='page_items')page.entries.forEach(entry=>require(this.catalog?typeof entry.is_original==='boolean':entry.is_original===undefined));
+    if(this.owned&&op==='page_items')page.entries.forEach(entry=>{if(entry.is_original)require(entry.ownership===null);else controllerOwnership(entry.ownership);});
     if(op==='page_items'&&usersOnly)page.entries.forEach(entry=>require(entry.is_original===false));
     if(options.include_details)page.entries.forEach(entry=>require((options.trashed===true||capturedTime(entry.captured_utc))&&(!Object.hasOwn(entry,'deleted_utc')||capturedTime(entry.deleted_utc))&&name(entry.category_name)&&!Object.hasOwn(entry,'message')));
     if(op==='page_categories'&&options.include_counts){require(object(page.counts)&&['active','deleted','saved_active','saved_deleted'].every(key=>count(page.counts[key])));page.entries.forEach(entry=>require(count(entry.active_count)&&count(entry.deleted_count)));}
@@ -88,16 +112,22 @@ export class LibraryClient {
   }
   async originalReview(value,byName=false) {
     if(!this.catalog)throw libraryError('invalid_library_request');
+    if(this.owned){const review=await this.transport('request',{version:2,op:byName?'find_original':'review_original',...(byName?{name:value}:{identity:value})});if(review!==null){this.validateReview(review);if(!byName)require(review.original_id===value);}else require(byName);return review;}
     const review=await this.transport('request',byName?{op:'find_original',name:value}:{op:'review_original',identity:value});
     if(review!==null){this.validateReview(review);if(!byName)require(review.original_id===value);}else require(byName);
     return review;
   }
   validateItem(value,category=false) {
     identity(value);require(name(value.name));
+    if(this.owned&&!category)controllerOwnership(value.ownership);
     if(!category){require((this.catalog?value.is_original===false:value.is_original===undefined)&&id(value.category_id)&&typeof value.trashed==='boolean'&&value.device_type==='Flagship'&&typeof value.captured_utc==='string'&&(value.deleted_utc===null||typeof value.deleted_utc==='string'));this.validateMessage(value.message);}
   }
-  async find(name) {const value=await this.transport('request',{op:'find_name',name});if(value!==null)this.validateItem(value);return value;}
+  async find(name) {
+    if(this.owned){const value=await this.transport('request',{version:2,op:'find_name',name});require(object(value)&&Object.keys(value).length===3&&count(value.generation)&&value.more===false&&Array.isArray(value.ids)&&value.ids.length<=1&&value.ids.every(id));return value.ids.length?this.get(value.ids[0]):null;}
+    const value=await this.transport('request',{op:'find_name',name});if(value!==null)this.validateItem(value);return value;
+  }
   async mutate(command,args) {
+    if(this.owned)return this.ownedWriter.mutate(command,args);
     if(this.unresolved)throw libraryError('library_action_pending');
     // Clone before the first await: changing the dialog/draft cannot alter the
     // prepared request. This private snapshot is never logged or persisted here.
@@ -124,6 +154,7 @@ export class LibraryClient {
     }
   }
   async reconcile() {
+    if(this.pending?.owned)return this.ownedWriter.reconcile();
     const pending=this.pending;
     if(!pending)throw libraryError('library_action_pending');
     const reply=result(await this.transport('request',{op:'reconcile',token:pending.reserved}));
@@ -133,6 +164,6 @@ export class LibraryClient {
   }
   // The caller must explicitly reconcile first. A pending receipt permits only
   // another explicit execution of this exact original descriptor and token.
-  retryOriginal() {return this.executeOriginal();}
+  retryOriginal() {if(this.pending?.owned)throw libraryError('library_action_pending');return this.executeOriginal();}
   validateOutcome(reply,pending) {if(['restore_selected','delete_selected'].includes(pending.descriptor.command))require(reply.affected===String(pending.descriptor.arguments.identities.length)&&reply.references.length===0);}
 }

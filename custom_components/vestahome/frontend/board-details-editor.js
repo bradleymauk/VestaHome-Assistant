@@ -28,7 +28,7 @@ export function applyBoardDetailsErrors(fields,values={}){
     if(control&&values[key])setBoardFieldError(control,T.setupErrors[values[key]]||T.setupFailed);
 }
 
-export function boardDetailsEditor({fields,adding=false,physical=true,thumbnail,checkAddress,areas=[]}){
+export function boardDetailsEditor({fields,adding=false,physical=true,thumbnail,checkAddress,areas=[],preferences=true,locationLabel=T.area}){
   const root=document.createElement('div');root.className='board-details-fields';root.dataset.mode=adding?'add':'edit';
   const field=(label,control)=>boardDetailField(label,control);
   fields.name.required=true;fields.name.maxLength=256;
@@ -40,7 +40,7 @@ export function boardDetailsEditor({fields,adding=false,physical=true,thumbnail,
     address.dataset.boardField='address';
     fields.origin.maxLength=2048;fields.origin.required=adding||Boolean(fields.origin.value);fields.origin.title=T.networkAddressHelp;
     buttonFamily(button,'Icon');button.type='button';button.title=T.checkAddress;button.setAttribute('aria-label',T.checkAddress);button.dataset.setupDiscover='';button.dataset.boardRowAction='';
-    button.innerHTML=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PLUG_ZAP_PATH}"/></svg>`;button.onclick=checkAddress;address.append(button);
+    button.innerHTML=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PLUG_ZAP_PATH}"/></svg>`;button.onclick=checkAddress;button.hidden=typeof checkAddress!=='function';address.append(button);
     if(adding){
       const id=field(T.boardId,fields.boardId);fields.boardId.required=true;fields.boardId.maxLength=128;fields.boardId.pattern='[A-Za-z0-9_-]{1,128}';fields.boardId.title=T.boardIdHelp;
       fields.boardId.addEventListener('input',()=>{fields.boardId.value=fields.boardId.value.toUpperCase();});columns.append(id,address);root.append(columns,name);
@@ -53,9 +53,9 @@ export function boardDetailsEditor({fields,adding=false,physical=true,thumbnail,
     button.onclick=()=>{if(fields.appearance.disabled)return;fields.appearance.value=finish;bits.dataset.finish=finish;for(const choice of colors.children)choice.setAttribute('aria-pressed',String(choice===button));};colors.append(button);
   }
   fields.appearance.hidden=true;const color=choiceField(T.color,colors),bit=choiceField(UI_LABELS.SpecialBitLabel,bits),pair=document.createElement('div');pair.className='board-color-bit';color.append(fields.appearance);pair.append(color,bit);root.append(pair);
-  const area=field(T.area,fields.area),icon=document.createElement('span');area.dataset.boardField='location';icon.className='board-setup-area-icon';icon.setAttribute('aria-hidden','true');area.append(icon);
+  const area=field(locationLabel,fields.area),icon=document.createElement('span');area.dataset.boardField='location';icon.className='board-setup-area-icon';icon.setAttribute('aria-hidden','true');area.append(icon);
   const drawArea=()=>{icon.innerHTML=roomIcon(areas.find(row=>row.area_id===fields.area.value)?.name||'');};root.addEventListener('change',event=>{if(event.target===fields.area)drawArea();});drawArea();root.append(area);
-  if(physical){const preferences=document.createElement('div');preferences.className='board-monitoring-row';preferences.append(field(T.polling,fields.polling),field(T.subscribe,fields.subscribe));root.append(preferences);}
+  if(physical&&preferences){const local=document.createElement('div');local.className='board-monitoring-row';local.append(field(T.polling,fields.polling),field(T.subscribe,fields.subscribe));root.append(local);}
   return root;
 }
 

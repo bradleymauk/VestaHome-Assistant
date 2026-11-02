@@ -121,7 +121,10 @@ class CredentialExchangeTests(unittest.IsolatedAsyncioTestCase):
 
         owner.run_management = run
 
-        async def blocked(_hass, _management, _target, _proposed, admission):
+        async def blocked(
+            _hass, _management, _target, _proposed, admission, *, metadata_only=False
+        ):
+            self.assertFalse(metadata_only)
             entered.set()
             await release.wait()
             admission()

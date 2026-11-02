@@ -25,12 +25,32 @@ MODULES = (
     "library-client.js",
     "library-names.js",
     "library-panel.js",
+    "rotation-editor.js",
+    "rotation-navigation.js",
+    "rotation-management.js",
+    "publication-controls.js",
+    "transition-controls.js",
+    "integer-stepper.js",
+    "rotation-metadata.js",
+    "rotation-components.js",
+    "rotation-history.js",
+    "library-policy-watch.js",
+    "library-hover-preview.js",
+    "library-context-menu.js",
+    "library-inline-editors.js",
+    "library-dialog-lifecycle.js",
+    "library-navigation.js",
+    "library-drag.js",
+    "library-recovery.js",
+    "library-category-rail.js",
+    "library-selection-continuation.js",
     "library-layout.js",
     "library-icons.js",
     "dialog-chrome.js",
     "date-display.js",
     "manage-panel.js",
     "settings-panel.js",
+    "publish-actions-panel.js",
     "profile-panel.js",
     "author-badge.js",
     "special-bit.js",
@@ -42,11 +62,21 @@ MODULES = (
     "presentation-settings.js",
     "board-settings-client.js",
     "board-settings-panel.js",
+    "shared-board-settings-client.js",
+    "shared-board-settings-panel.js",
+    "shared-quiet-hours-client.js",
+    "shared-quiet-hours-panel.js",
+    "quiet-schedule-review.js",
     "board-native-actions.js",
     "board-setup-fields.js",
     "board-details-editor.js",
     "board-feedback.js",
     "button-families.js",
+    "tab-theme.js",
+    "owned-library-writer.js",
+    "owned-library-ui.js",
+    "connected-schedule-reader.js",
+    "connected-schedule-writer.js",
     "field-validation.js",
     "text-theme.js",
     "settings-text.js",
@@ -89,7 +119,10 @@ def package_bytes(sources, revision, metadata):
         if path.is_absolute() or ".." in path.parts or "\\" in name:
             raise ValueError("Invalid source path.")
         if name.startswith("custom_components/vestahome/"):
-            if path.suffix not in {".py", ".json", ".js"}:
+            if (
+                path.suffix not in {".py", ".json", ".js"}
+                and name != "custom_components/vestahome/services.yaml"
+            ):
                 raise ValueError("Unexpected runtime package content.")
             files[name] = data
     manifest_path = "custom_components/vestahome/manifest.json"

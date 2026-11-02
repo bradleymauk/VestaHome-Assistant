@@ -46,7 +46,7 @@ def validate_operations(operations, revision):
         ):
             raise ApprovalError()
         proposal = row["review"]
-        if type(proposal) is not dict or set(proposal) != {
+        if type(proposal) is not dict or set(proposal) - {"primary_group"} != {
             "revision",
             "kind",
             "source",
@@ -57,6 +57,11 @@ def validate_operations(operations, revision):
             "shares_private_access",
             "revokes_source",
         }:
+            raise ApprovalError()
+        if "primary_group" in proposal and (
+            proposal["kind"] not in {"link", "replace"}
+            or proposal["primary_group"] not in {proposal["source_group"], proposal["target_group"]}
+        ):
             raise ApprovalError()
         for key in ("source", "target"):
             _identity(proposal[key])
@@ -81,7 +86,7 @@ def validate_operations(operations, revision):
             raise ApprovalError()
 
 
-def review(value, kind, source, target, role=None):
+def review(value, kind, source, target, role=None, primary=None):
     from .connected_role_store import canonical
 
     if value["restore_pending"] or type(kind) is not str or kind not in KINDS:
@@ -98,6 +103,17 @@ def review(value, kind, source, target, role=None):
         raise ApprovalError()
     source_group = canonical(value, value["computers"][source]["group"])
     target_group = canonical(value, value["computers"][target]["group"])
+    if primary is not None and (
+        kind not in {"link", "replace"} or primary not in {source_group, target_group}
+    ):
+        raise ApprovalError()
+    profiles = value.get("customizations", {})
+    if (
+        kind in {"link", "replace"}
+        and profiles.get(source_group) != profiles.get(target_group)
+        and primary is None
+    ):
+        raise ApprovalError()
     default = min((value["groups"][source_group], value["groups"][target_group]), key=RANKS.index)
     if role is None:
         role = default
@@ -113,6 +129,7 @@ def review(value, kind, source, target, role=None):
         role=role,
         shares_private_access=kind in {"link", "replace"},
         revokes_source=kind in {"replace", "revoke"},
+        **({"primary_group": primary} if primary is not None else {}),
     )
 
 
@@ -140,9 +157,14 @@ def commit(store, actor, operation, proposal, confirmed, before_commit):
             proposal.get("source"),
             proposal.get("target"),
             proposal.get("role"),
+            proposal.get("primary_group"),
         ):
             raise ApprovalError()
         source, target = proposal["source_group"], proposal["target_group"]
+        if proposal["kind"] in {"link", "replace"}:
+            from .connected_customization import merge
+
+            merge(value, source, target, proposal.get("primary_group", target))
         members = {
             group for group in value["groups"] if canonical(value, group) in {source, target}
         }

@@ -23,7 +23,7 @@ test('Permanent-delete and overwrite reviews use pinned titles and singular boar
 test('Overwrite review stages the parent Save collision error without losing its draft',()=>{
   const input={setAttribute(name,value){this[name]=value;}},error={textContent:''},save={open:true,dataset:{},querySelector:key=>key==='[data-library-name],[data-category-name]'?input:error};
   const nodes=new Map(),overwrite={dataset:{},querySelectorAll:()=>[],querySelector:key=>{if(!nodes.has(key))nodes.set(key,{textContent:''});return nodes.get(key);},showModal(){this.open=true;}};
-  const panel={save,overwrite,epoch:0,markNameError:LibraryPanel.prototype.markNameError,cancelLibraryHover(){},closeLibraryContext(){},closeInlineCategory(){},closeInlineSaved(){},buttons(){}};
+  const panel=Object.assign(Object.create(LibraryPanel.prototype),{save,overwrite,epoch:0,markNameError:LibraryPanel.prototype.markNameError,cancelLibraryHover(){},closeLibraryContext(){},closeInlineCategory(){},closeInlineSaved(){},buttons(){}});
   LibraryPanel.prototype.show.call(panel,overwrite);
   assert.equal(error.textContent,BOARD_LABELS.SaveMessageNameExists);assert.equal(save.open,true);assert.equal(overwrite.open,true);
   assert.equal(save.dataset.validationError,'duplicate_name');
@@ -65,15 +65,20 @@ test('Transition delay uses WPF-equivalent 25 ms steps while step size remains o
   assert.ok(delay);assert.ok(size);
   assert.match(delay,/min="0" max="10000" step="25" value="0"/);
   assert.match(size,/min="1" step="1" value="1"/);
-  assert.match(source,/if\(input\.disabled\)return;input\.stepUp\(direction\)/);
+  const shared=readFileSync(new URL('../custom_components/vestahome/frontend/transition-controls.js',import.meta.url),'utf8');
+  assert.match(shared,/integerStepper\(input\)/);
+  const stepper=readFileSync(new URL('../custom_components/vestahome/frontend/integer-stepper.js',import.meta.url),'utf8');
+  assert.match(stepper,/if\(input\.disabled\)return;/);assert.match(stepper,/else input\.stepUp\(direction\)/);
+  assert.match(source,/wireTransitionTuning\(\[this.stepSize,this.stepDelay\]/);
 });
 
 test('Random color mode reserves swatch geometry without exposing hidden controls or density tick marks',()=>{
   const source=readFileSync(new URL('../custom_components/vestahome/frontend/library-panel.js',import.meta.url),'utf8');
   assert.match(styles,/\[hidden\]\s*\{ display:none!important/);
   assert.doesNotMatch(source,/swatches\.hidden=|\.graphic-swatches\[hidden\]/);
-  assert.match(source,/swatches\.style\.visibility=controls\.random\.checked\?'hidden':'visible'/);
-  assert.match(source,/swatches\.inert=controls\.random\.checked/);
+  assert.match(source,/hidden=!active\|\|controls\.random\.checked/);
+  assert.match(source,/swatches\.style\.visibility=hidden\?'hidden':'visible'/);
+  assert.match(source,/swatches\.inert=hidden/);
   assert.doesNotMatch(source,/library-density-ticks|createElement\('datalist'\)/);
 });
 
@@ -124,7 +129,7 @@ test('Library omits its redundant catalog/storage description without bypassing 
 
 test('Board-only bulk delete actions and confirmations use shared board labels while mixed recovery remains generic',()=>{
   const root='../custom_components/vestahome/frontend/';
-  const library=readFileSync(new URL(root+'library-panel.js',import.meta.url),'utf8');
+  const library=['library-panel.js','library-recovery.js'].map(name=>readFileSync(new URL(root+name,import.meta.url),'utf8')).join('\n');
   const history=readFileSync(new URL(root+'history-panel.js',import.meta.url),'utf8');
   const mixed=readFileSync(new URL(root+'template-panel.js',import.meta.url),'utf8');
   assert.match(library,/purge\.title=BOARD_LABELS.DeleteManageItems/);

@@ -5,18 +5,21 @@ import {ComputerPanel} from '../custom_components/vestahome/frontend/computer-pa
 import {CONNECTED_COMPUTER_TEXT as T} from '../custom_components/vestahome/frontend/connected-computer-text.js';
 
 const group='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222';
-const state=()=>({revision:'5',restore_pending:false,computers:[{client:'desktop',approved:true,group,role:'User'},{client:'laptop',approved:true,group:other,role:'Owner'}]});
+const state=()=>({revision:'5',auto_approve:false,restore_pending:false,computers:[{client:'desktop',approved:true,group,role:'User'},{client:'laptop',approved:true,group:other,role:'Owner'}]});
 const review=(kind='link')=>({revision:5,kind,source:'desktop',target:kind==='link'||kind==='replace'?'laptop':'desktop',source_group:group,target_group:kind==='link'||kind==='replace'?other:group,role:'User',shares_private_access:['link','replace'].includes(kind),revokes_source:['replace','revoke'].includes(kind)});
 const receipt=value=>({actor:'a'.repeat(64),fingerprint:'b'.repeat(64),revision:6,group:value.target_group,role:value.role,kind:value.kind,review:value});
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 class Element{
-  constructor(tag='div'){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.className='';this.textContent='';this.handlers={};}
+  constructor(tag='div'){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.className='';this.textContent='';this.handlers={};this.style={setProperty(name,value){this[name]=value;}};}
   append(...nodes){for(const node of nodes){node.parentElement=this;this.children.push(node);}}
   replaceChildren(...nodes){this.children=[];this.append(...nodes);}
   setAttribute(name,value){this.attributes[name]=value;}
   getAttribute(name){return this.attributes[name]??null;}
   addEventListener(name,action){this.handlers[name]=action;}
   querySelectorAll(selector){const tags=selector.split(',');return this.children.flatMap(node=>[...(tags.includes(node.tagName)?[node]:[]),...node.querySelectorAll(selector)]);}
+  querySelector(selector){return this.querySelectorAll(selector)[0]||null;}
+  focus(){this.focused=true;}
+  remove(){if(this.parentElement)this.parentElement.children=this.parentElement.children.filter(node=>node!==this);}
 }
 function fixture(handler=async()=>state()){
   const calls=[],hass={connection:{connected:true},callWS:async command=>{const request=JSON.parse(command.payload);calls.push(request);return {payload:JSON.stringify({version:2,result:await handler(request)})};}};
@@ -25,10 +28,35 @@ function fixture(handler=async()=>state()){
   return {manager,panel,calls,hass};
 }
 
+test('Standing consent requires confirmation and rejects a changed state before confirmation',async()=>{
+  const {manager,panel,calls}=fixture();let apply;
+  panel.confirm=(title,body,confirm)=>{assert.equal(title,T.autoEnable);assert.equal(body,T.autoWarning);apply=confirm;};
+  manager.reviewAuto(true);assert.deepEqual(calls,[]);assert.equal(typeof apply,'function');
+  manager.state=connectedComputerState({...state(),revision:'6'});await apply();assert.deepEqual(calls,[]);
+});
+test('Lost standing consent reply retains its original and lookup never repeats enabling',async()=>{
+  const result={actor:'a'.repeat(64),revision:6,enabled:true};
+  const {manager,calls}=fixture(async request=>{if(request.op==='computer_auto')throw Error('lost');if(request.op==='computer_auto_original')return result;return {...state(),revision:'6',auto_approve:true};});
+  await manager.commitAuto(true,'5');const operation=manager.pending.operation;
+  await manager.commitAuto(true,'5');assert.equal(manager.feedback.textContent,T.uncertain);
+  await manager.checkOriginal();assert.equal(manager.pending,null);assert.equal(manager.state.auto_approve,true);
+  assert.deepEqual(calls.map(row=>row.op),['computer_auto','computer_auto_original','computer_status']);assert.equal(calls[1].operation,operation);
+});
+test('Standing consent remains blocked for absent or mismatched originals and replaced connections',async()=>{
+  let result=null;const {manager,calls,hass}=fixture(async request=>{if(request.op==='computer_auto')throw Error('lost');return result;});
+  await manager.commitAuto(true,'5');await manager.checkOriginal();assert.ok(manager.pending);
+  result={actor:'b'.repeat(64),revision:6,enabled:false};await manager.checkOriginal();assert.ok(manager.pending);
+  const count=calls.length;hass.connection={connected:true};await manager.checkOriginal();assert.equal(calls.length,count);assert.equal(manager.feedback.textContent,T.session);
+});
+test('Restored access and existing consent cannot submit another approval change',async()=>{
+  const {manager,calls}=fixture();manager.state=connectedComputerState({...state(),restore_pending:true});await manager.commitAuto(true,'5');
+  manager.state=connectedComputerState({...state(),auto_approve:true});await manager.commitAuto(true,'5');assert.deepEqual(calls,[]);
+});
 test('Connected computer metadata rejects unknown roles, duplicate clients, group disagreement and extra identities',()=>{
   assert.equal(connectedComputerState(state()).computers[0].role,'User');
   for(const change of [{role:'SuperAdmin'},{client:'desktop'},{token:'never-admitted'}]){const value=state();value.computers[1]={...value.computers[1],...change};assert.throws(()=>connectedComputerState(value));}
   const value=state();value.computers[1].group=group;assert.throws(()=>connectedComputerState(value));
+  for(const auto_approve of [null,undefined,'true',1])assert.throws(()=>connectedComputerState({...state(),auto_approve}));
   for(const revision of ['01','-1','9223372036854775807'])assert.throws(()=>connectedComputerState({...state(),revision}));
 });
 test('Management review binds the displayed operation and refuses unsafe revisions or mismatched access flags',()=>{
@@ -83,7 +111,10 @@ test('Rows expose roles and reviewed management actions without old execution sw
   try{
     const {manager,calls}=fixture();const row=manager.row(manager.state.computers[0]);assert.equal(row.querySelectorAll('input').length,0);
     assert.deepEqual(row.querySelectorAll('button').map(node=>node.textContent),[T.changeRole,T.revoke,T.link,T.replace]);
+    const role=row.querySelector('select'),change=row.querySelectorAll('button').find(node=>node.textContent===T.changeRole);assert.equal(change.disabled,true);role.value='Owner';role.onchange();assert.equal(change.disabled,false);role.value='User';role.onchange();assert.equal(change.disabled,true);
+    assert.ok(row.querySelectorAll('button').filter(node=>[T.link,T.replace].includes(node.textContent)).every(node=>node.disabled));
     row.querySelectorAll('button').find(node=>node.textContent===T.link).onclick();const target=row.querySelectorAll('select')[1];assert.equal(target.getAttribute('aria-invalid'),'true');assert.equal(target.parentElement.dataset.invalid,'true');assert.deepEqual(calls,[]);
+    target.value='laptop';target.onchange();assert.ok(row.querySelectorAll('button').filter(node=>[T.link,T.replace].includes(node.textContent)).every(node=>!node.disabled));
   }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
 });
 test('The normal Computers entry selects v2 metadata and refuses a downgrade to old switches',async()=>{
@@ -92,9 +123,79 @@ test('The normal Computers entry selects v2 metadata and refuses a downgrade to 
   await panel.run();assert.equal(panel.roleMode,true);assert.equal(adopted.length,1);
   result={revision:'1',auto_approve:false,restore_pending:false,ready:true,computers:[]};await panel.run();assert.equal(panel.roles.state,null);assert.ok(error.textContent);assert.equal(adopted.length,1);
 });
+
+test('Grouped overview shares one role per group and opens details without sending management commands',()=>{
+  const previous=globalThis.document;globalThis.document={createElement:tag=>new Element(tag)};
+  try{
+    const {manager,calls}=fixture(),parent=new Element();manager.host=new Element();parent.append(manager.host);
+    manager.draw=()=>ConnectedComputers.prototype.draw.call(manager);
+    manager.state=connectedComputerState({...state(),computers:[state().computers[0],{client:'linked',approved:false,group,role:'User'},state().computers[1]]});manager.draw();
+    const groups=manager.host.children.filter(node=>node.className==='connected-group');assert.equal(groups.length,2);
+    assert.equal(groups[0].children[0].children[0].children[1].textContent,T.userUnavailable);assert.equal(groups[0].children[0].children[1].textContent,'User');
+    assert.equal(manager.host.querySelectorAll('select').length,0);
+    manager.host.querySelectorAll('button').find(node=>node.getAttribute('aria-label')==='details — desktop').onclick();
+    assert.equal(manager.selected,'desktop');assert.equal(manager.host.querySelector('h3').textContent,'desktop');assert.equal(manager.host.querySelector('h3').focused,true);
+    assert.ok(manager.host.querySelectorAll('summary').some(node=>node.textContent===T.technical));assert.equal(manager.host.querySelectorAll('select').length,2);
+    manager.host.querySelectorAll('button').find(node=>node.getAttribute('aria-label')==='Back to VestaHome Users').onclick();
+    assert.equal(manager.selected,null);assert.equal(manager.host.querySelectorAll('select').length,0);assert.deepEqual(calls,[]);
+  }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+});
+
+test('Refresh drops a vanished detail selection and pending or restored access keeps management locked',()=>{
+  const previous=globalThis.document;globalThis.document={createElement:tag=>new Element(tag)};
+  try{
+    const {manager}=fixture(),parent=new Element();manager.host=new Element();parent.append(manager.host);manager.draw=()=>ConnectedComputers.prototype.draw.call(manager);manager.lock=()=>ConnectedComputers.prototype.lock.call(manager);
+    manager.selected='missing';manager.draw();assert.equal(manager.selected,null);
+    manager.pending={operation:group};manager.draw();assert.ok(manager.host.querySelectorAll('button').every(node=>node===manager.originalButton||node.disabled));assert.equal(manager.originalButton.disabled,false);
+    manager.state=connectedComputerState({...state(),restore_pending:true});manager.draw();assert.equal(manager.restoreButton.disabled,false);assert.ok(manager.host.querySelectorAll('button').filter(node=>![manager.originalButton,manager.restoreButton].includes(node)).every(node=>node.disabled));
+    manager.close();assert.equal(manager.selected,null);
+  }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+});
+
+test('Shared user heading uses admitted group name and accent; detail identity and glyph remain outside scrolling content',()=>{
+  const previous=globalThis.document;globalThis.document={createElement:tag=>new Element(tag)};
+  try{
+    const {manager,panel,calls}=fixture(),parent=new Element(),fixed=new Element(),subtitle=new Element('p');
+    fixed.querySelector=()=>subtitle;manager.host=new Element();parent.append(manager.host);panel.gateway.settings={q:()=>fixed};
+    manager.state=connectedComputerState({...state(),group_customizations:{[group]:{name:'Alex',accent:'#123456'}}});manager.draw=()=>ConnectedComputers.prototype.draw.call(manager);manager.draw();
+    const card=manager.host.children.find(node=>node.className==='connected-group');
+    assert.equal(card.children[0].children[0].children[1].textContent,'Alex');
+    assert.equal(card.children[0].children[0].children[0].style['--vh-text-on-accent'],'#fff');
+    manager.navigate('desktop');assert.equal(manager.profileHeader.parentElement,fixed);assert.equal(subtitle.hidden,true);
+    assert.ok(manager.profileHeader.querySelector('button').innerHTML.includes('<svg'));
+    assert.equal(manager.profileHeader.querySelector('h3').textContent,'desktop');assert.equal(manager.host.querySelector('h3'),null);
+    assert.equal(manager.host.querySelectorAll('button').some(node=>node.getAttribute('aria-label')==='Back to VestaHome Users'),false);
+    manager.navigate(null);assert.equal(manager.profileHeader.parentElement,fixed);assert.equal(fixed.children.length,1);assert.equal(manager.profileHeader.querySelector('h3').textContent,'Users');assert.equal(manager.host.querySelector('h3'),null);assert.equal(subtitle.hidden,false);assert.deepEqual(calls,[]);
+  }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+});
+
+test('Group customization metadata cannot introduce identities or unsafe badge styling',()=>{
+  for(const profile of [{name:'Alex',accent:'url(untrusted)'},{name:' ',accent:'#123456'},{name:'Alex',accent:'#123456',user:'untrusted'}])assert.throws(()=>connectedComputerState({...state(),group_customizations:{[group]:profile}}));
+  assert.throws(()=>connectedComputerState({...state(),group_customizations:{['99999999-9999-4999-8999-999999999999']:{name:'Alex',accent:'#123456'}}}));
+});
+test('Computer details expose reported version and role descriptions without inventing a missing version',()=>{
+  const previous=globalThis.document;globalThis.document={createElement:tag=>new Element(tag)};
+  try{
+    const {manager}=fixture();let row=manager.row({...manager.state.computers[0],app_version:'1.2.3'});
+    assert.ok(row.querySelectorAll('p').some(node=>node.textContent==='VestaHome version: 1.2.3'));
+    const role=row.querySelector('select');assert.deepEqual(role.children.map(node=>node.title),['User','Owner','Admin'].map(name=>T.roleHelp[name]));
+    role.value='Owner';role.onchange();assert.equal(role.title,T.roleHelp.Owner);
+    row=manager.row(manager.state.computers[0]);assert.ok(row.querySelectorAll('p').some(node=>node.textContent==='VestaHome version: Unavailable'));
+    const value=state();value.computers[0].app_version='untrusted<version>';assert.throws(()=>connectedComputerState(value));
+  }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+});
 test('A replaced HA connection cannot populate the normal Computers screen with a late role list',async()=>{
   const wait=deferred(),panel=Object.create(ComputerPanel.prototype),error=new Element();
   const hass={connection:{connected:true},callWS:()=>wait.promise};
   Object.assign(panel,{epoch:0,busy:false,roleMode:false,workspace:{hass},gateway:{active:()=>true},roles:{busy:false,adopt:()=>assert.fail('old role metadata')},q:()=>error,lock(){},page(){},draw:()=>assert.fail('legacy fallback')});
   const pending=panel.run();hass.connection={connected:true};wait.resolve({version:2,result:state()});await pending;assert.equal(panel.roleMode,false);assert.equal(panel.busy,false);
+});
+test('An open Users screen refreshes names and badge accents on a newer accepted revision',async()=>{
+  const {manager,panel,calls}=fixture(async()=>({...state(),revision:'6',group_customizations:{[group]:{name:'Sam',accent:'#A855F7'}}}));
+  manager.adopt=value=>{manager.state=connectedComputerState(value);panel.gateway.active=()=>false;};
+  await manager.watch();assert.equal(manager.state.group_customizations[group].name,'Sam');assert.equal(manager.state.group_customizations[group].accent,'#A855F7');
+  assert.deepEqual(calls,[{version:2,op:'computer_status'}]);
+});
+test('Closing Users while watching rejects late metadata without reopening it',async()=>{
+  const wait=deferred(),{manager}=fixture(()=>wait.promise),task=manager.watch();manager.close();wait.resolve({policy_revision:'6'});await task;assert.equal(manager.state,null);
 });

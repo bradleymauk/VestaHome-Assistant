@@ -1,11 +1,11 @@
 """Standalone HA clock/recurrence policies; no HA, provider, SQL or native codes."""
 
-import json
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .library import LibraryError
-from .message import LogicalMessage, MessageFormatError
+from .publication_content import decode
+from .rotations import BoardRotation
 
 LIMIT = 100
 REPEAT = ("once", "daily", "weekly")
@@ -46,7 +46,7 @@ def instant(local, timezone):
     return value.astimezone(UTC)
 
 
-def definition(value):
+def definition(value, *, allow_empty=False, allow_pruned=False, allow_ineligible=False):
     if type(value) is not dict or set(value) != {
         "target_id",
         "local",
@@ -69,7 +69,19 @@ def definition(value):
     from ..transition_options import validate_transition
 
     try:
-        LogicalMessage.from_json(json.dumps(value["message"], allow_nan=False))
+        content = decode(value["message"])
+        if type(content) is BoardRotation and (
+            not (content.has_content if allow_pruned else content.has_required_occurrences)
+            and not allow_empty
+            or value["options"]
+        ):
+            raise ValueError()
+        if (
+            type(content) is BoardRotation
+            and not (allow_pruned or allow_ineligible)
+            and not content.sources_eligible
+        ):
+            raise ValueError()
         if type(value["options"]) is not dict or set(value["options"]) - {
             "strategy",
             "step_size",
@@ -77,9 +89,19 @@ def definition(value):
         }:
             raise ValueError()
         validate_transition(**value["options"])
-    except MessageFormatError, ValueError, TypeError, InvalidTransition:
+    except ValueError, TypeError, InvalidTransition:
         raise ScheduleError("invalid_schedule") from None
     return value
+
+
+def retain_missed(entries):
+    """Apply the same bounded retention to clock outcomes and source retirement."""
+    missed = sorted(
+        (row for row in entries if row["state"] in ("missed", "uncertain")),
+        key=lambda row: (local_time(row["local"]), row["id"]),
+    )
+    for old in missed[:-LIMIT]:
+        entries.remove(old)
 
 
 def next_local(item, now):

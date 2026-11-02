@@ -301,12 +301,28 @@ async def websocket_send(hass, connection, msg):
                 policy_guard()
 
         options["admission"] = admission
-        from .attribution_store import PUBLICATION_ACTOR
+        from functools import partial
 
-        actor_context = PUBLICATION_ACTOR.set(getattr(admitted_user, "id", None))
+        from .attribution_store import PUBLICATION_ACTOR
+        from .connected_library_authority import ServerActor
+        from .publication_scope import PUBLICATION_SCOPE, PublicationScope
+
+        access = None
+        if owner is not None and owner.connected_rotations is not None:
+            access = await owner.connected_library._call(
+                partial(
+                    owner.connected_library.authority.capture,
+                    ServerActor(None, admitted_user.id, admitted_user.id, True),
+                )
+            )
+        from .publication_author import ASSISTANT_ACTOR
+
+        actor_context = PUBLICATION_ACTOR.set(ASSISTANT_ACTOR)
+        scope = PUBLICATION_SCOPE.set(PublicationScope(access) if access is not None else None)
         try:
             await coordinator.async_publish(message, **options)
         finally:
+            PUBLICATION_SCOPE.reset(scope)
             PUBLICATION_ACTOR.reset(actor_context)
     except LibraryError as error:
         connection.send_error(

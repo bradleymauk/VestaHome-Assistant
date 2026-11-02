@@ -1,5 +1,76 @@
 # VestaHome Assistant
 
+The stable bundled Color Field identity is ineligible for rotations across save,
+publish, schedule and merge services. Roles, display names and captured pixels
+cannot bypass that source rule; a normal saved board with its own identity remains
+eligible. Imports validate incoming and canonical source IDs and retain Held
+receipts without mutating the incoming content. Retained definitions/originals
+remain readable and never dispatch. Ordinary Color Field publication is unchanged.
+
+New rotation saves, publication prepares and schedule creates/edits require two
+included occurrences; repeats count independently. Retained/pruned definitions
+remain readable. Source deletion stops runs below two without clearing the last
+display: one member is interrupted and zero is empty. Claimed delivery settles
+before termination; unknown delivery retains its target hold. Pending schedules
+pruned to one become Missed with rotation_minimum, and restoration never resumes
+them. This backend rule does not resume the owner-deferred Rotation UX parity.
+
+The first client release is LAN-only. Local HTTP/WS and optional HTTPS/WSS use
+the same origin/identity model; HTTPS keeps normal certificate validation.
+Configured internal URLs take precedence, and an HTTP listener can use HA's own
+configured API address when no URL is configured. An SSL listener never causes
+an HTTP guess. Public client destinations and silent scheme changes are refused
+by the shared client transport. Installed acceptance remains separate.
+
+Board and saved-rotation metadata reads project metadata without constructing
+logical board messages. Full content reads, mutations and startup still validate
+complete payloads. Only the immutable bundled baseline is reused; mutable state
+and access decisions remain transaction-local. Parent TODO owns validation and
+the remaining native-test admission/installed acceptance gates.
+
+Current-format local rotation schedules merge automatically from an admitted
+VestaHome computer using the negotiated metadata schedule carrier. Assistant
+remaps canonical board sources, enforces live private-source access and accepts
+private schedule ownership only after the computer fences/drains local work.
+Import and original lookup never publish. Existing due-time execution preserves
+the original publisher; source deletion, foreign-run conflict, startup-overdue
+and uncertain-delivery rules remain in force. Installed HA and physical-board
+acceptance are separate from the offline fixture evidence in the parent TODO.
+
+Home Assistant publish actions are configured per physical Vestaboard under
+Settings > Home Assistant. Select a registered script or automation, or clear
+the selection to disable it. Manual, scheduled, connected-computer and rotation
+member publications use the same physical acknowledgement hook. Automations
+respect conditions. Action outcomes appear separately in this Settings page;
+they never change a successful board publication or stop its rotation.
+
+Actions receive only the `vestahome` identity namespace: `board_id` (configured
+hardware ID, or entry identity for a legacy entry), `entry_id`, `publisher_id`,
+`publication_id`, nullable `rotation_id`/`member_id` and nullable zero-based
+`occurrence`. No message, saved name, tag or credential is included. A script
+service is resolved through its stable registry/unique identity after renames.
+Removed/unavailable selections remain visible for explicit replacement/clearing.
+
+For an action that itself publishes, call `vestahome.publish_from_action` with
+`entry_id` and a complete logical `message` object (or its portable JSON string).
+The bridge requires trusted action-origin context, uses the normal publisher,
+Quiet Hours/role/rotation admission and records Assistant as the new publisher.
+Its follow-up action is suppressed across targets. Independent manual/scheduled
+publishes remain eligible. Browser/client requests cannot supply trusted context;
+outbound HTTP/WS requests are separate requests, not a supported causal bridge.
+
+Selections and the last metadata-only action outcome live in native config-entry
+options, so normal HA configuration backup/restore retains them. Content-only
+Library archives do not copy HA-specific entity selections. Restored pending
+outcomes become uncertain; startup, History import and original lookup never run
+an action. Calls have a 30-second bound and retain/cancel/drain their own tasks;
+timeout or interrupted shutdown is uncertain and never automatically retried.
+The 32-call concurrency budget and bounded active-context index fail closed with
+separate feedback. HA script/automation modes still govern their own execution.
+Offline tests do not replace the authored real-HA registry/service tests in
+tests_ha/test_publish_actions.py or installed backup/runtime acceptance.
+
+
 Reviewed uncommitted WPF text can be pinned in contracts.lock.json through
 textResourceOverrides (AppText sources only, SHA-256 of LF-normalized UTF-8).
 The original revision/files baseline remains unchanged. The existing explicit
@@ -30,9 +101,15 @@ existing store. Fresh setup exclusively creates schema-seven content and empty
 role authority in a new directory; existing connected stores always require their
 canonical policy. Reviewed enrollment creates a User group and reconnect preserves
 its role. The HA
-Computers screen supports reviewed role/link/replacement/approval and restore
-review with original-outcome lookup. Private Library views and
-schedule activation remain in the owning TODO.md. See the parent's
+Users screen supports reviewed role/link/replacement/approval and restore
+review with original-outcome lookup. Role-bound Library and schedule UI use the
+same owned backend; ordinary UX filters private content. Current-format local
+content and schedules merge automatically, without a migration-review screen;
+board-name collisions preserve both using the incoming author suffix, categories
+reuse the canonical category, and physical boards reuse an existing ID/URL and
+its saved name. Schedule imports default private; board/Deleted imports default
+public. History imports preserve provenance and never publish again. Shared
+Name, Accent and board-preview preferences apply across linked computers. See the parent's
 spec/connected-library-v2.md and spec/connected-identity-integration-v2.md.
 
 Portable shared preferences have an explicitly composed backend with complete
@@ -55,8 +132,13 @@ worker. Windows binds protected operation history to that same connection;
 neither loading history nor setup replays edits. The production provider remains
 unconfigured by default; optional trusted local configuration is described below.
 See the authority and activation boundaries in
-[the architecture](docs/ARCHITECTURE.md); this does not enable a write UI or waive
+[the architecture](docs/ARCHITECTURE.md); the legacy candidate carrier described
+here is distinct from the role-bound v2 UI and does not waive
 installed interoperability, terminal-recovery policy or release validation.
+
+The [2026-10-30 architecture/lifetime review](docs/REVIEW-2026-10-30.md)
+records traced boundaries, the confirmed BACK-110 shutdown follow-up and focused
+frontend consolidation work. Parent TODO.md remains the active backlog.
 
 Whole-selection saved-copy adoption also has an opt-in backend. It requires an
 explicit bounded receipt participant, a live content Resume and the same retained

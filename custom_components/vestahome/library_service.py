@@ -1,7 +1,9 @@
 """Single-loop async Library service; host owns registration, path and executor."""
 
 import asyncio
+import logging
 import math
+import sqlite3
 from dataclasses import dataclass, replace
 from functools import partial
 
@@ -18,6 +20,36 @@ from .library_database import LibraryStorageError
 from .library_installation import InstallationRepository
 from .library_pages import PageCursor
 from .library_receipts import ORDER_IDS, OperationToken
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _unexpected_failure(error):
+    """Fixed categories/codes only: never exception text, traceback or SQL/path."""
+    category = "unexpected"
+    code = 0
+    if isinstance(error, sqlite3.Error):
+        category = "sqlite"
+        value = getattr(error, "sqlite_errorcode", 0)
+        code = value if type(value) is int else 0
+    elif isinstance(error, TimeoutError):
+        category = "timeout"
+    elif isinstance(error, OSError):
+        category = "os"
+        code = error.errno if type(error.errno) is int else 0
+    else:
+        for kind, label in (
+            (ValueError, "value"),
+            (TypeError, "type"),
+            (LookupError, "lookup"),
+            (RuntimeError, "runtime"),
+            (AssertionError, "assertion"),
+            (MemoryError, "memory"),
+        ):
+            if isinstance(error, kind):
+                category = label
+                break
+    _LOGGER.error("Unexpected Library worker failure: category=%s code=%d", category, code)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -108,15 +140,23 @@ def _backup_content(
     return backup(directory, destination, timeout=timeout, require_adoption=adoption is not None)
 
 
-def _history_request(history, payload, attribution=None):
+def _history_request(history, payload, attribution=None, resolve_actor=None):
     from .author_presentation import present
     from .history_wire import dispatch
+    from .owned_merge_history import authors
 
-    return present(dispatch(history, payload), attribution)
+    encoded = dispatch(history, payload)
+    repository = getattr(history, "repository", history)
+    imported = authors(repository) if hasattr(repository, "_run") else {}
+    return present(encoded, attribution, resolve_actor=resolve_actor, imported_actors=imported)
 
 
 def _freeze(value):
     """Take a bounded immutable admission snapshot without JSON or database work."""
+    from .domain.hashtags import HashtagSet
+
+    if type(value) is HashtagSet:
+        return value
     if value is None or type(value) is bool or isinstance(value, LogicalMessage):
         return value
     if type(value) in (HistoryRecord, PublishStatus):
@@ -181,6 +221,7 @@ class LibraryService:
         adoption_receipts=None,
     ):
         self._repository, self._executor = repository, executor
+        self._startup_collection = None
         self._history = history
         self._templates = templates
         self._schedules = schedules
@@ -190,6 +231,8 @@ class LibraryService:
         self._worker = None
         self._state = "new"
         self._shutdown_tasks = None
+        self._publication_tasks = set()
+        self._history_tasks = set()
         self._gateway_fences = set()
         self._adoption_fences = set()
         self.backup_paused = False
@@ -214,11 +257,38 @@ class LibraryService:
         return self._state
 
     def begin_shutdown(self, tasks=()):
-        """Reject external work, retaining only captured scheduler receipt owners."""
+        """Reject external work, retaining exact admitted receipt/capture owners."""
         self._on_loop()
         if self._shutdown_tasks is None:
-            self._shutdown_tasks = frozenset(tasks)
+            self._shutdown_tasks = frozenset(tasks) | self._publication_tasks | self._history_tasks
         self._retire_gateway_fences()
+
+    def begin_publication_history(self):
+        """Register the exact physical publisher before it can dispatch."""
+        self._on_loop()
+        self._check_shutdown()
+        if self._state in ("closing", "closed"):
+            raise LibraryStorageError("library_closed")
+        task = asyncio.current_task()
+        self._publication_tasks.add(task)
+
+    def end_publication_history(self):
+        self._publication_tasks.discard(asyncio.current_task())
+
+    def retain_history_capture(self, task):
+        """Only an already admitted physical publisher may add a late ACK writer."""
+        if self._shutdown_tasks is not None:
+            if asyncio.current_task() not in self._publication_tasks or self._state == "closed":
+                task.cancel()
+                raise LibraryStorageError("library_closed")
+            self._shutdown_tasks |= {task}
+        self._history_tasks.add(task)
+        task.add_done_callback(self._history_tasks.discard)
+
+    async def drain_publication_history(self):
+        """Wait parents first, then all ACK writers they retained; never cancel SQL."""
+        while tasks := self._publication_tasks | self._history_tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     def watch_gateway_commit(self, fence):
         """Loop-owned retirement on Library shutdown, never authority by itself."""
@@ -313,7 +383,8 @@ class LibraryService:
             return _Outcome(failure="invalid_library_name", storage=False)
         except LibraryStorageError as error:
             return _Outcome(failure=error.code)
-        except Exception:
+        except Exception as error:
+            _unexpected_failure(error)
             return _Outcome(failure="library_unavailable")
 
     async def _wait(self, task):
@@ -342,7 +413,8 @@ class LibraryService:
         if self._state == "ready":
             return
         self._state = "starting"
-        await self._wait(self._launch(partial(_start_repository, self._repository)))
+        metadata = await self._wait(self._launch(partial(_start_repository, self._repository)))
+        self._startup_collection = metadata.collection_id
 
     async def _call(self, method, *args, **kwargs):
         self._admit()
@@ -509,7 +581,13 @@ class LibraryService:
             raise HistoryError("invalid_history_request")
         return await self._wait(
             self._launch(
-                partial(_history_request, self._history_owner(), payload, self.attribution_store)
+                partial(
+                    _history_request,
+                    self._history_owner(),
+                    payload,
+                    self.attribution_store,
+                    getattr(self, "history_author", None),
+                )
             )
         )
 

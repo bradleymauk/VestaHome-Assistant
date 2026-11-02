@@ -78,6 +78,7 @@ def page(
     include_details=False,
     backwards=False,
     recent=False,
+    visibility=None,
 ):
     if type(recent) is not bool or (recent and categories):
         raise LibraryError("invalid_page")
@@ -114,15 +115,16 @@ def page(
         _identity(cursor.identity)
         if cursor.generation != records.generation:
             raise LibraryError("stale_page")
+    condition, visibility_parameters = visibility or ("1", ())
     if categories:
         count_columns = (
-            ", (SELECT count(*) FROM items WHERE category_id=categories.id AND trashed=0),"
-            " (SELECT count(*) FROM items WHERE category_id=categories.id AND trashed=1)"
+            f", (SELECT count(*) FROM items WHERE category_id=categories.id AND trashed=0 AND ({condition})),"
+            f" (SELECT count(*) FROM items WHERE category_id=categories.id AND trashed=1 AND ({condition}))"
             if include_counts
             else ""
         )
         sql = f"SELECT {METADATA_COLUMNS}NULL,position,{NAME_KEY_COLUMN}{count_columns} FROM categories WHERE active=1"
-        parameters = []
+        parameters = list(visibility_parameters * 2) if include_counts else []
         if cursor is not None:
             sql += " AND position>=? AND (position>? OR (position=? AND id>?))"
             parameters.extend((cursor.position, cursor.position, cursor.position, cursor.identity))
@@ -143,8 +145,8 @@ def page(
             else ""
         )
         order = time_key("deleted_utc" if trashed else "captured_utc") if recent else "rank"
-        sql = f"SELECT {METADATA_COLUMNS}CASE WHEN length(category_id)=36 THEN category_id END,{order} AS sort_key,{NAME_KEY_COLUMN}{details} FROM items WHERE trashed=?"
-        parameters = [int(trashed)]
+        sql = f"SELECT {METADATA_COLUMNS}CASE WHEN length(category_id)=36 THEN category_id END,{order} AS sort_key,{NAME_KEY_COLUMN}{details} FROM items WHERE trashed=? AND ({condition})"
+        parameters = [int(trashed), *visibility_parameters]
         if category_id is not None:
             sql += " AND category_id=?"
             parameters.append(category_id)
@@ -210,11 +212,18 @@ def page(
     if include_counts:
         # Covering lifecycle/category indexes; never read or decode payloads.
         totals = records.connection.execute(
-            "SELECT (SELECT count(*) FROM items WHERE trashed=0),"
-            " (SELECT count(*) FROM items WHERE trashed=1),"
-            " (SELECT count(*) FROM items WHERE category_id=? AND trashed=0),"
-            " (SELECT count(*) FROM items WHERE category_id=? AND trashed=1)",
-            (SAVED_CATEGORY_ID, SAVED_CATEGORY_ID),
+            f"SELECT (SELECT count(*) FROM items WHERE trashed=0 AND ({condition})),"
+            f" (SELECT count(*) FROM items WHERE trashed=1 AND ({condition})),"
+            f" (SELECT count(*) FROM items WHERE category_id=? AND trashed=0 AND ({condition})),"
+            f" (SELECT count(*) FROM items WHERE category_id=? AND trashed=1 AND ({condition}))",
+            (
+                *visibility_parameters,
+                *visibility_parameters,
+                SAVED_CATEGORY_ID,
+                *visibility_parameters,
+                SAVED_CATEGORY_ID,
+                *visibility_parameters,
+            ),
         ).fetchone()
         counts = LibraryCounts(*totals)
     return LibraryPage(records.generation, tuple(entries), continuation, counts, previous)

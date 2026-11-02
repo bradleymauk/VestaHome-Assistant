@@ -39,6 +39,143 @@ class LibraryShutdownTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(LibraryStorageError, "library_closed"):
             await owner.service.async_start()
 
+    async def test_early_failure_attempts_every_owner_once(self):
+        owner = self.owner()
+        calls = []
+
+        async def failed():
+            calls.append("board")
+            raise RuntimeError("synthetic")
+
+        async def append(name):
+            calls.append(name)
+
+        owner.board_configuration = SimpleNamespace(begin_close=lambda: None, stop=failed)
+        owner.connected_library = SimpleNamespace(
+            publications=SimpleNamespace(close=lambda: append("publication"))
+        )
+        owner.scheduler = SimpleNamespace(
+            begin_close=lambda: (), wait_closed=lambda tasks: append("schedule")
+        )
+        owner.adoption = SimpleNamespace(disable=lambda: None, drain=lambda: append("adoption"))
+        with patch("custom_components.vestahome.library_host._LOGGER.error") as logged:
+            await owner.async_stop(None)
+            await owner.async_stop(None)
+        self.assertEqual(calls, ["board", "publication", "schedule", "adoption"])
+        self.assertEqual(owner.service.state, "closed")
+        logged.assert_called_once()
+
+    async def test_throwing_wait_cannot_skip_actual_scheduler_task(self):
+        owner = self.owner()
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def active():
+            entered.set()
+            await release.wait()
+
+        async def failed(tasks):
+            raise RuntimeError("synthetic")
+
+        task = asyncio.create_task(active())
+        owner.scheduler = SimpleNamespace(begin_close=lambda: (task,), wait_closed=failed)
+        with patch("custom_components.vestahome.library_host._LOGGER.error"):
+            stop = asyncio.create_task(owner.async_stop(None))
+            try:
+                await entered.wait()
+                await asyncio.sleep(0)
+                self.assertEqual(owner.service.state, "closing")
+                self.assertFalse(stop.done())
+            finally:
+                release.set()
+                await stop
+        self.assertEqual(owner.service.state, "closed")
+
+    async def test_late_ack_writer_has_exact_permission_and_finishes_before_sql(self):
+        owner = self.owner()
+        entered, release = asyncio.Event(), asyncio.Event()
+        calls = []
+
+        async def publisher():
+            owner.service.begin_publication_history()
+            entered.set()
+            try:
+                await release.wait()
+                task = asyncio.create_task(owner.service._call(lambda: calls.append("capture")))
+                owner.service.retain_history_capture(task)
+                await task
+            finally:
+                owner.service.end_publication_history()
+
+        publisher_task = asyncio.create_task(publisher())
+        await entered.wait()
+        stop = asyncio.create_task(owner.async_stop(None))
+        try:
+            await asyncio.sleep(0)
+            self.assertEqual(owner.service.state, "closing")
+            self.assertFalse(stop.done())
+            with self.assertRaisesRegex(LibraryStorageError, "library_closed"):
+                await owner.service._call(lambda: calls.append("external"))
+        finally:
+            release.set()
+            await publisher_task
+            await stop
+        self.assertEqual(calls, ["capture"])
+        self.assertEqual(owner.service.state, "closed")
+
+    async def test_begin_callback_failure_still_fences_and_drains(self):
+        owner = self.owner()
+        calls = []
+
+        def fail():
+            raise RuntimeError("synthetic")
+
+        async def stop():
+            calls.append("stop")
+
+        owner.board_configuration = SimpleNamespace(begin_close=fail, stop=stop)
+        with patch("custom_components.vestahome.library_host._LOGGER.error"):
+            await owner.async_stop(None)
+        self.assertEqual(calls, ["stop"])
+        self.assertEqual(owner.service.state, "closed")
+        self.assertEqual(owner.error, "library_shutdown_incomplete")
+
+    async def test_unrelated_task_cannot_register_a_late_capture(self):
+        owner = self.owner()
+        owner.service.begin_shutdown()
+        task = asyncio.create_task(asyncio.sleep(0))
+        with self.assertRaisesRegex(LibraryStorageError, "library_closed"):
+            owner.service.retain_history_capture(task)
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        await owner.service.async_close()
+
+    async def test_settings_pending_is_retained_when_stop_raises_before_waiting(self):
+        owner = self.owner()
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def pending():
+            entered.set()
+            await release.wait()
+
+        async def failed():
+            raise RuntimeError("synthetic")
+
+        task = asyncio.create_task(pending())
+        owner.shared_settings = SimpleNamespace(
+            host=SimpleNamespace(_pending=task, begin_close=lambda: None, stop=failed)
+        )
+        with patch("custom_components.vestahome.library_host._LOGGER.error"):
+            stop = asyncio.create_task(owner.async_stop(None))
+            try:
+                await entered.wait()
+                await asyncio.sleep(0)
+                self.assertFalse(stop.done())
+                self.assertEqual(owner.service.state, "closing")
+            finally:
+                release.set()
+                await stop
+        self.assertEqual(owner.service.state, "closed")
+
     async def test_cancelled_stop_retains_drain_and_immediately_rejects_new_work(self):
         owner = self.owner()
         entered, release = asyncio.Event(), asyncio.Event()

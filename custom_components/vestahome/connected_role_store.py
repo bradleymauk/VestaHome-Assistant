@@ -30,7 +30,12 @@ def initial():
 
 
 def validate(value):
-    if type(value) is not dict or set(value) != set(initial()):
+    if type(value) is not dict or set(value) - {
+        "client_versions",
+        "customizations",
+        "customization_operations",
+        "auto_approval",
+    } != set(initial()):
         raise ApprovalError()
     if type(value["version"]) is not int or value["version"] != 2:
         raise ApprovalError()
@@ -64,6 +69,15 @@ def validate(value):
     from .connected_role_management import validate_operations
 
     validate_operations(operations, value["revision"])
+    from .connected_client_version import validate_versions
+
+    validate_versions(value)
+    from .connected_customization import validate as validate_customizations
+
+    validate_customizations(value)
+    from .connected_auto_approval import validate as validate_auto_approval
+
+    validate_auto_approval(value)
     tokens = set()
     for client, row in computers.items():
         _identity(client)
@@ -88,7 +102,7 @@ def validate(value):
 
 
 class ConnectedRoleStore(ComputerPolicyStore):
-    """Stable group ownership/roles; labels and author names are not stored here."""
+    """Stable group authority and bounded display metadata; presentation grants no access."""
 
     initial = staticmethod(initial)
     validate = staticmethod(validate)
@@ -124,6 +138,24 @@ class ConnectedRoleStore(ComputerPolicyStore):
     def change(self, expected, mutate, before_commit=None):
         # Synchronous dispatch guards observe revocation before the worker can commit.
         self.execution_epoch += 1
+        return self._change(expected, mutate, before_commit)
+
+    def change_presentation(self, expected, mutate, before_commit):
+        """Commit display metadata without advancing the authority execution fence."""
+
+        def presentation_only(value):
+            authority = json.dumps(
+                {key: value.get(key) for key in (*initial(), "auto_approval")}, sort_keys=True
+            )
+            mutate(value)
+            if authority != json.dumps(
+                {key: value.get(key) for key in (*initial(), "auto_approval")}, sort_keys=True
+            ):
+                raise ApprovalError()
+
+        return self._change(expected, presentation_only, before_commit)
+
+    def _change(self, expected, mutate, before_commit):
         if type(expected) is not int or expected < 0 or not callable(before_commit):
             raise ApprovalError()
         self._writing = True

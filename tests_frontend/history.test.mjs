@@ -33,7 +33,7 @@ function panel() {
   const events=[],draft=new Draft({A:'A'}),nodes=new Map();
   const value=Object.assign(Object.create(HistoryPanel.prototype),{epoch:1,working:false,scope:{store_id:store,revision:'1',entries:[entry]},selected:entry,metadata:{display:{}},workspace:{isConnected:true,draft,values,session:{generation:1},stopPreview:()=>events.push('stop'),edit:fn=>{events.push('edit');fn();},input:{focus:()=>events.push('focus')}},client:{get:async()=>({...entry,message})},renderer:()=>events.push('preview')});
   value.dialog={open:true,close(){this.open=false;events.push('close');}};
-  value.q=key=>{if(!nodes.has(key))nodes.set(key,{dataset:{},append(){},replaceChildren(){},hidden:false,disabled:false,textContent:'',children:[{setAttribute(){}}]});return nodes.get(key);};value.controls=()=>{};
+  value.q=key=>{if(!nodes.has(key))nodes.set(key,{dataset:{},classList:{remove(){}},setAttribute(){},append(){},replaceChildren(){},hidden:false,disabled:false,textContent:'',children:[{setAttribute(){}}]});return nodes.get(key);};value.controls=()=>{};
   return {value,events,draft};
 }
 

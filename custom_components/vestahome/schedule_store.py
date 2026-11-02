@@ -17,10 +17,10 @@ from .domain.scheduling import (
     default_quiet,
     definition,
     instant,
-    local_time,
     missed_locals,
     next_local,
     quiet_policy,
+    retain_missed,
     zone,
 )
 from .history_repository import _off_loop
@@ -82,7 +82,7 @@ class ScheduleStore:
             connection.close()
             raise
 
-    def initialize(self):
+    def initialize(self, *, connected=None, quiet=None, before_commit=None):
         _off_loop()
         if self.store_id is not None and not self.path.exists():
             raise ScheduleError("schedule_store_changed")
@@ -105,12 +105,18 @@ class ScheduleStore:
                 "quiet": default_quiet(),
                 "receipts": [],
             }
+            if connected is not None:
+                value["connected"] = connected
+                value["quiet"] = quiet_policy(quiet)
+            self._validate(value)
             with closing(self._connect(fresh=True)) as connection:
                 connection.execute("BEGIN IMMEDIATE")
                 connection.execute(SCHEMA)
                 connection.execute(f"PRAGMA application_id={APPLICATION_ID}")
                 connection.execute("PRAGMA user_version=1")
                 self._save(connection, value, insert=True)
+                if before_commit is not None:
+                    before_commit()
                 connection.execute("COMMIT")
             return self.snapshot()
         except sqlite3.Error, OSError:
@@ -157,7 +163,7 @@ class ScheduleStore:
 
     @staticmethod
     def _validate(value):
-        if type(value) is not dict or set(value) - {"connected"} != {
+        if type(value) is not dict or set(value) - {"connected", "merges"} != {
             "store_id",
             "generation",
             "entries",
@@ -165,6 +171,12 @@ class ScheduleStore:
             "receipts",
         }:
             raise ScheduleError("invalid_schedule_store")
+        if "merges" in value:
+            from .owned_merge_schedule_records import validate
+
+            if "connected" not in value:
+                raise ScheduleError("invalid_schedule_store")
+            validate(value["merges"])
         identity(value["store_id"])
         if "connected" in value:
             from .domain.connected_scheduling import validate_context
@@ -181,7 +193,7 @@ class ScheduleStore:
         ):
             raise ScheduleError("invalid_schedule_store")
         for entry in entries:
-            if type(entry) is not dict or set(entry) - (
+            if type(entry) is not dict or set(entry) - {"source_generation"} - (
                 {"ownership"} if "connected" in value else set()
             ) != {
                 "id",
@@ -205,8 +217,15 @@ class ScheduleStore:
             identity(entry["id"])
             identity(entry["series_id"])
             definition(
-                {key: entry[key] for key in ("target_id", "local", "repeat", "message", "options")}
+                {key: entry[key] for key in ("target_id", "local", "repeat", "message", "options")},
+                allow_empty=entry["state"] == "missed" and entry["reason"] == "rotation_empty",
+                allow_pruned=True,
             )
+            if "source_generation" in entry and (
+                type(entry["source_generation"]) is not int
+                or not 0 <= entry["source_generation"] < 2**63
+            ):
+                raise ScheduleError("invalid_schedule_store")
             zone(entry["zone"])
             if (
                 type(entry["revision"]) is not int
@@ -223,6 +242,10 @@ class ScheduleStore:
                     "failed",
                     "interrupted",
                     "delivery_uncertain",
+                    "rotation_conflict",
+                    "rotation_empty",
+                    "rotation_minimum",
+                    "rotation_source",
                 )
             ):
                 raise ScheduleError("invalid_schedule_store")
@@ -264,6 +287,10 @@ class ScheduleStore:
                 "failed",
                 "interrupted",
                 "delivery_uncertain",
+                "rotation_conflict",
+                "rotation_empty",
+                "rotation_minimum",
+                "rotation_source",
             ):
                 raise ScheduleError("invalid_schedule_store")
             identity(receipt["id"])
@@ -478,6 +505,8 @@ class ScheduleStore:
                 authorize(value, entry)
             if not manual and entry["state"] != "active":
                 raise ScheduleError("stale_schedules")
+            if entry["reason"] in {"rotation_empty", "rotation_minimum", "rotation_source"}:
+                raise ScheduleError(entry["reason"])
             previous_state, previous_reason = entry["state"], entry["reason"]
             entry.update(
                 state="claimed",
@@ -565,12 +594,7 @@ class ScheduleStore:
                         repeat="once",
                         claim=None,
                     )
-                missed = sorted(
-                    (row for row in value["entries"] if row["state"] in ("missed", "uncertain")),
-                    key=lambda row: (local_time(row["local"]), row["id"]),
-                )
-                for old in missed[:-LIMIT]:
-                    value["entries"].remove(old)
+                retain_missed(value["entries"])
             value["generation"] += 1
 
         return self._run(change, write=True)

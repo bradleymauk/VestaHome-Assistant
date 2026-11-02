@@ -1,11 +1,46 @@
 # HA Settings sections and ownership
 
+Scheduling now contains the role-bound Shared Quiet Hours weekly editor, explicit
+shared time zone and reviewed enabled/period values. Only Admin/controller edits
+are admitted; every approved role may read. The page uses the normal settings
+header, independently scrolling body and footer feedback/actions. An uncertain
+save blocks new writes and offers original-result lookup without retransmission.
+Opening/refreshing never creates settings or changes local board preferences.
+Connected Schedule shows conflict/approved badges, including generic private
+placeholders, and a separate captured-board popup for blocked-time approval.
+Cancel and changed policy/connection send nothing. The old approval checkbox is
+hidden; server role checks and durable exact-definition approval remain authoritative.
+
+Vestaboards includes Shared board settings, loaded only when expanded. The
+controller explicitly enables this facility against current physical-board
+metadata. Existing shared profiles reuse the board editor and show frozen values
+before confirmation. Location is a shared display label; native HA Area stays
+local. Shared changes preserve Quiet Hours and other profiles. Applying to an
+explicit native binding is a separate reviewed action, preserving local keys,
+monitoring and subscriptions. Missing keys leave saved metadata requiring local
+credentials. Lost results block further writes and allow original lookup only;
+closing or replacing the connection clears editable views without replay.
+Additional-board registration after initialization and installed acceptance remain
+outside this existing-profile editing slice.
+
 HA-003 / SPEC-006 uses WPF navigation, heading placement, body indentation and
-reviewed wording. Sharing contains Computers, Existing data and Recovery.
-Shared Library is inherent: there is no Library setup wizard or membership toggle.
-Publishing and Schedule execution default on independently for each new computer.
+reviewed wording. Role-based VestaHome settings show the grouped Users overview
+and on-demand computer details. Shared Library is inherent: there is no Library
+setup wizard, membership toggle or per-computer Publishing/Scheduling switch.
 Auto-approve new computers defaults off and requires a normal administrator browser.
 Revoked or restored computers require fresh approval even when auto-approval is on.
+
+The Users overview offers Automatically approve new computers. Toggling it opens
+a separate enable/disable confirmation and leaves the displayed choice unchanged
+until the server confirms it. New pairings receive User in a separate ownership
+group; existing roles, linked groups and Quiet Hours approvals are unchanged.
+The granting administrator and normal browser token must remain valid. A lost
+reply blocks other management changes and offers check original result on the
+same connection; missing results never cause a resend. The private grant identity
+is never displayed or returned in computer status. Restore review leaves consent
+off. The role-based operations follow the parent's
+spec/connected-identity-integration-v2.md; legacy execution-policy controls below
+remain separate and are not a fallback for role mode.
 
 Application displays the fixed, uneditable VestaHome Assistant identity and badge;
 HA never prompts for a personal name. Known authors use a filled initial and

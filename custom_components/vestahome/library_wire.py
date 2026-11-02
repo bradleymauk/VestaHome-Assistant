@@ -15,6 +15,7 @@ from .library_pages import PageCursor
 from .library_receipts import ORDER_IDS, REQUEST_BYTES, OperationToken
 
 MUTATIONS = {
+    "set_tags": ({"identity", "revision", "tags"}, set()),
     "create": ({"name", "category_id", "message"}, set()),
     "overwrite": ({"identity", "revision", "message"}, set()),
     "rename": ({"identity", "revision", "name"}, set()),
@@ -118,6 +119,15 @@ def parse(payload):
 
 
 def arguments(command, value):
+    if command == "set_tags":
+        from .domain.hashtags import HashtagSet
+
+        fields(value, {"identity", "revision", "tags"})
+        return dict(
+            identity=_identity(value["identity"]),
+            revision=counter(value["revision"], positive=True),
+            tags=HashtagSet(value["tags"]),
+        )
     return _arguments(command, value, MUTATIONS)
 
 

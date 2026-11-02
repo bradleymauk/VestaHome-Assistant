@@ -1,0 +1,76 @@
+// One explicit dispatch. Only receipt metadata survives an uncertain outcome;
+// closing/reconnecting never repeats the frozen schedule definition.
+const fail=code=>Object.assign(new Error('Review the original schedule action before continuing.'),{code});
+const require=value=>{if(!value)throw fail('invalid_schedule_response');};
+const freeze=value=>{if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;};
+
+export class ConnectedScheduleWriter{
+  constructor(reader){this.reader=reader;this.pending=null;this.busy=false;}
+  async initialize(){
+    if(this.busy||this.pending)throw fail('schedule_action_pending');
+    const reader=this.reader,scope=reader.scope,hass=reader.getHass();
+    require(scope&&scope.connection===hass?.connection&&scope.page.state==='uninitialized'&&scope.page.can_initialize===true&&!scope.page.has_existing_data);
+    this.busy=true;
+    try{
+      await reader.check(scope.policy,hass,scope.epoch);require(reader.scope===scope);
+      await reader.exchange({op:'schedule_initialize',collection:scope.policy.collection,store_id:scope.page.store_id,generation:scope.page.generation,confirmed:true},hass,scope.epoch);
+      return await reader.list();
+    }finally{this.busy=false;}
+  }
+  async change(payload){
+    if(this.busy||this.pending)throw fail('schedule_action_pending');
+    const reader=this.reader,scope=reader.scope,hass=reader.getHass();
+    require(scope&&scope.connection===hass?.connection&&payload.store_id===scope.page.store_id&&payload.generation===scope.page.generation&&['create','edit','delete'].includes(payload.op));
+    const row=scope.page.entries.find(row=>row.id===payload.id);
+    require(payload.op==='create'?!row:row&&row.state!=='claimed'&&(payload.op==='delete'?row.can_cancel:row.can_edit&&!row.redacted));
+    const change=freeze(structuredClone(payload));
+    if(change.op==='delete')require(change.confirm===true&&change.confirmed===true);
+    require(typeof change.request_id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(change.request_id));
+    if(change.op!=='delete')require(scope.page.targets?.some(target=>target.id===change.definition?.target_id));
+    this.busy=true;
+    try{
+      await reader.check(scope.policy,hass,scope.epoch);require(reader.scope===scope);
+      // Retain before dispatch, including a policy failure after a successful commit.
+      this.pending=freeze({connected:true,collection:scope.page.collection,store_id:scope.page.store_id,operation:change.request_id});
+      const {confirmed=false,...command}=change;
+      const rotation=command.definition?.message?.kind==='rotation'||row?.content_kind==='rotation';
+      await reader.exchange({op:rotation?'schedule_rotation_change':'schedule_change',collection:scope.page.collection,change:command,private:rotation,confirmed},hass,scope.epoch);
+      const receipt=await this.lookup(hass,scope.epoch);
+      require(receipt?.outcome==='committed');
+      await reader.check(scope.policy,hass,scope.epoch);
+      this.pending=null;
+      return await reader.list();
+    }finally{
+      // A server refusal can also happen during delivery or original lookup,
+      // after commit. Without an exact receipt, its code cannot prove rollback.
+      this.busy=false;
+    }
+  }
+  async lookup(hass,epoch){
+    const original=this.pending;require(original);
+    const value=await this.reader.exchange({op:'schedule_original',collection:original.collection,store_id:original.store_id,operation:original.operation},hass,epoch);
+    require(value===null||value.collection===original.collection&&value.operation_id===original.operation&&value.outcome==='committed');return value;
+  }
+  async reconcile(){
+    if(this.busy)throw fail('schedule_action_pending');
+    const reader=this.reader,hass=reader.getHass(),epoch=reader.epoch;this.busy=true;
+    try{
+      const policy=await reader.policy(hass,epoch);require(policy.collection===this.pending?.collection);
+      const receipt=await this.lookup(hass,epoch);
+      await reader.check(policy,hass,epoch);
+      if(receipt===null)throw fail('schedule_action_pending');
+      this.pending=null;return await reader.list();
+    }finally{this.busy=false;}
+  }
+  async acknowledge(reviewed){
+    if(this.busy||!this.pending)throw fail('schedule_action_pending');
+    this.busy=true;
+    try{
+      const original=this.pending,page=await this.reader.list();
+      require(original===this.pending&&page.collection===original.collection&&page.store_id===original.store_id&&page.collection===reviewed.collection&&page.store_id===reviewed.store_id&&page.generation===reviewed.generation&&page.policy_revision===reviewed.policy_revision);
+      // Explicit acknowledgment of the displayed current snapshot, never a
+      // claim that a missing receipt means failure and never a resend.
+      this.pending=null;return page;
+    }finally{this.busy=false;}
+  }
+}

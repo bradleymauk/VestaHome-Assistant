@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from functools import partial
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 from custom_components.vestahome.domain.library import LibraryError
@@ -91,7 +92,14 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
             clock=lambda: self.now,
         )
         await self.library.async_attach_connected_schedules(live)
-        self.snapshot = await self.send("controller", "schedule_initialize", confirmed=True)
+        before = await self.worker(self.store.snapshot)
+        self.snapshot = await self.send(
+            "controller",
+            "schedule_initialize",
+            confirmed=True,
+            store_id=before["store_id"],
+            generation=str(before["generation"]),
+        )
 
     async def send(self, actor, op, **values):
         if op.startswith("schedule"):
@@ -102,6 +110,64 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
             live,
         )
         return json.loads(response)["result"]
+
+    async def test_manual_publish_reads_shared_policy_without_ledger_refresh_and_retires_approval(
+        self,
+    ):
+        current = await self.send("admin", "quiet_hours")
+        quiet = current["quiet_hours"]
+        quiet["enabled"] = True
+        for day in quiet["days"]:
+            day.update(enabled=True, start_minute=0, end_minute=1439)
+        saved = await self.send(
+            "admin",
+            "quiet_hours_update",
+            collection=current["collection"],
+            operation=str(uuid4()),
+            revision=current["revision"],
+            quiet_hours=quiet,
+        )
+        self.assertFalse((await self.worker(self.store.snapshot))["quiet"]["enabled"])
+        with self.assertRaisesRegex(ScheduleError, "quiet_hours"):
+            await self.library.scheduler.publication_guard("synthetic")
+        approved_guard = await self.library.scheduler.publication_guard("synthetic", override=True)
+        approved_guard()
+        quiet["enabled"] = False
+        await self.send(
+            "admin",
+            "quiet_hours_update",
+            collection=current["collection"],
+            operation=str(uuid4()),
+            revision=saved["revision"],
+            quiet_hours=quiet,
+        )
+        with self.assertRaisesRegex(ScheduleError, "target_unavailable"):
+            approved_guard()
+        (await self.library.scheduler.publication_guard("synthetic"))()
+        self.assertEqual(self.sends, [])
+
+    async def test_manual_shared_policy_is_used_before_connected_executor_is_attached(self):
+        connected = self.library.connected_schedules
+        self.library.connected_schedules = None
+        self.library.service.connected_schedules = None
+        runtime = ScheduleRuntime(
+            self.library.service,
+            lambda _identity: self.target,
+            lambda: "UTC",
+            clock=lambda: self.now,
+            shared_settings=lambda: self.library.shared_settings,
+        )
+        try:
+            guard = await runtime.publication_guard("synthetic")
+            guard()
+            self.library.shared_settings.host.execution_epoch += 1
+            with self.assertRaisesRegex(ScheduleError, "target_unavailable"):
+                guard()
+            self.assertEqual(self.sends, [])
+        finally:
+            await runtime.close()
+            self.library.connected_schedules = connected
+            self.library.service.connected_schedules = connected
 
     async def create(self, actor="alice", *, private=False, confirmed=False):
         state = await self.worker(self.store.snapshot)
@@ -115,12 +181,135 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         )
         return self.change["id"]
 
+    async def test_missing_ledger_reads_create_nothing_and_controller_explicitly_activates_once(
+        self,
+    ):
+        self.store = ScheduleStore(self.directory / "fresh-schedule.sqlite3")
+        self.library.service._schedules = self.store
+        before = await self.send("controller", "schedules")
+        self.assertEqual(before["state"], "uninitialized")
+        self.assertTrue(before["can_initialize"])
+        self.assertIsNone(before["store_id"])
+        self.assertFalse(self.store.path.exists())
+        self.assertFalse(self.store.marker.exists())
+        user = await self.send("alice", "schedules")
+        self.assertFalse(user["can_initialize"])
+        args = dict(confirmed=True, store_id=None, generation=None)
+        with self.assertRaisesRegex((ScheduleError, LibraryError), "connected_unauthorized"):
+            await self.send("alice", "schedule_initialize", **args)
+        page = await self.send("controller", "schedule_initialize", **args)
+        self.assertEqual(page["entries"], [])
+        stored = await self.worker(self.store.snapshot)
+        self.assertEqual(stored["connected"]["executor"], page["executor"])
+        self.assertEqual(stored["receipts"], [])
+        with self.assertRaisesRegex((ScheduleError, LibraryError), "stale_schedules"):
+            await self.send("controller", "schedule_initialize", **args)
+        self.assertEqual(await self.worker(self.store.snapshot), stored)
+        self.assertEqual(self.sends, [])
+
+    async def test_reviewed_empty_generation_cannot_reset_existing_jobs_or_receipts(self):
+        self.store = ScheduleStore(self.directory / "legacy-schedule.sqlite3")
+        self.library.service._schedules = self.store
+        state = await self.worker(self.store.initialize)
+        before = await self.send("controller", "schedules")
+        identity = str(uuid4())
+        await self.worker(
+            partial(
+                self.store.mutate,
+                request(state, id=identity, definition=definition()),
+                self.now,
+                "UTC",
+            )
+        )
+        args = dict(confirmed=True, store_id=before["store_id"], generation=before["generation"])
+        with self.assertRaisesRegex((ScheduleError, LibraryError), "stale_schedules"):
+            await self.send("controller", "schedule_initialize", **args)
+        for remove in (False, True):
+            state = await self.worker(self.store.snapshot)
+            if remove:
+                state = await self.worker(
+                    partial(
+                        self.store.mutate,
+                        request(state, "delete", id=identity, confirm=True),
+                        self.now,
+                        "UTC",
+                    )
+                )
+            held = await self.send("controller", "schedules")
+            self.assertTrue(held["has_existing_data"])
+            self.assertFalse(held["can_initialize"])
+            self.assertNotIn("entries", held)
+            with self.assertRaisesRegex((ScheduleError, LibraryError), "schedule_handoff_required"):
+                await self.send(
+                    "controller",
+                    "schedule_initialize",
+                    confirmed=True,
+                    store_id=held["store_id"],
+                    generation=held["generation"],
+                )
+            self.assertEqual(await self.worker(self.store.snapshot), state)
+
+    async def test_cancelled_fresh_commit_keeps_partial_files_held_instead_of_reinitializing(self):
+        from custom_components.vestahome.gateway_commit_fence import CommitFence
+
+        self.store = ScheduleStore(self.directory / "partial-schedule.sqlite3")
+        self.library.service._schedules = self.store
+        recheck = CommitFence._check_on_loop
+
+        def changed(fence):
+            self.library.shared_settings.host.execution_epoch += 1
+            recheck(fence)
+
+        with patch.object(CommitFence, "_check_on_loop", changed):
+            with self.assertRaisesRegex((ScheduleError, LibraryError), "connected_policy_changed"):
+                await self.send(
+                    "controller",
+                    "schedule_initialize",
+                    confirmed=True,
+                    store_id=None,
+                    generation=None,
+                )
+        self.assertTrue(self.store.path.exists())
+        self.assertTrue(self.store.marker.exists())
+        retained = await self.worker(self.store.path.read_bytes)
+        with self.assertRaises((ScheduleError, LibraryError)):
+            await self.send("controller", "schedules")
+        with self.assertRaises((ScheduleError, LibraryError)):
+            await self.send(
+                "controller", "schedule_initialize", confirmed=True, store_id=None, generation=None
+            )
+        self.assertEqual(await self.worker(self.store.path.read_bytes), retained)
+        self.assertEqual(self.sends, [])
+
+    async def test_settings_change_during_loop_commit_recheck_rolls_back_schedule_write(self):
+        from custom_components.vestahome.gateway_commit_fence import CommitFence
+
+        before = await self.worker(self.store.snapshot)
+        recheck = CommitFence._check_on_loop
+
+        def changed(fence):
+            self.library.shared_settings.host.execution_epoch += 1
+            recheck(fence)
+
+        with patch.object(CommitFence, "_check_on_loop", changed):
+            with self.assertRaisesRegex((ScheduleError, LibraryError), "connected_policy_changed"):
+                await self.create()
+        after = await self.worker(self.store.snapshot)
+        self.assertEqual(after, before)
+        self.assertEqual(self.sends, [])
+
     async def test_private_placeholder_own_payload_and_actor_bound_original(self):
         identity = await self.create(private=True)
         for actor in ("bob", "owner", "admin", "controller"):
             row = (await self.send(actor, "schedules"))["entries"][0]
             self.assertTrue(row["redacted"])
             self.assertTrue(row["private"])
+            self.assertIsNone(row["creator_computer"])
+            self.assertIsNone(row["author"])
+            self.assertIsNone(row["author_accent"])
+            self.assertEqual(row["reason"], "")
+            self.assertFalse(row["can_edit"])
+            self.assertEqual(row["can_cancel"], actor in ("admin", "controller"))
             value = await self.send(
                 actor, "schedule_get", id=identity, generation=self.snapshot["generation"]
             )
@@ -237,6 +426,37 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         self.now += timedelta(minutes=1)
         await self.library.scheduler.tick()
         await self.library.scheduler.tick()
+        self.assertEqual(len(self.sends), 1)
+
+    async def test_display_changes_after_claim_do_not_interrupt_or_replay_execution(self):
+        await self.send(
+            "alice",
+            "customization_initialize",
+            operation=str(uuid4()),
+            profile=dict(name="Alex", accent="#F59E0B", preview="Realistic"),
+        )
+        await self.create()
+        await self.library.scheduler.tick()
+        self.now += timedelta(minutes=1)
+        epoch = self.roles.execution_epoch
+
+        async def customize():
+            await self.send(
+                "alice", "customization_update", operation=str(uuid4()), field="name", value="Sam"
+            )
+            await self.send(
+                "alice",
+                "customization_update",
+                operation=str(uuid4()),
+                field="accent",
+                value="#A855F7",
+            )
+
+        self.before_send = customize
+        await self.library.scheduler.tick()
+        self.before_send = None
+        await self.library.scheduler.tick()
+        self.assertEqual(epoch, self.roles.execution_epoch)
         self.assertEqual(len(self.sends), 1)
 
     async def test_restore_hold_prevents_claim_and_detached_executor_never_fails_over(self):

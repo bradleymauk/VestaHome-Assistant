@@ -29,6 +29,36 @@ class SharedSettingsStore:
         self.context = (actor(context[0]), actor(context[1]), identity(context[2]))
         self.path = self.directory / FILENAME
 
+    @classmethod
+    def read_context(cls, directory, collection):
+        """Discover local metadata only; validate the entire store before adoption.
+
+        This grants no gateway authority. Remote first use may explicitly retain
+        these existing independent IDs instead of rebinding native content.
+        """
+        _off_loop()
+        probe = cls(directory, (collection, collection, collection))
+        probe._parents()
+        try:
+            probe.directory.lstat()
+        except FileNotFoundError:
+            return None
+        try:
+            with closing(probe._connect()) as connection:
+                connection.execute("PRAGMA query_only=ON")
+                rows = connection.execute(
+                    "SELECT payload FROM settings WHERE singleton=1"
+                ).fetchall()
+                if len(rows) != 1:
+                    raise SharedSettingsError("shared_settings_unavailable")
+                context = SharedSettings(rows[0][0]).context
+            if context[2] != collection:
+                raise SharedSettingsError("shared_settings_context_changed")
+            cls(directory, context).read()
+            return context
+        except OSError, sqlite3.Error, BoardSettingsError:
+            raise SharedSettingsError("shared_settings_unavailable") from None
+
     def _parents(self):
         for parent in self.directory.parents:
             _plain(parent, directory=True)
@@ -62,7 +92,7 @@ class SharedSettingsStore:
             connection.close()
             raise
 
-    def initialize(self, initial, available, zones):
+    def initialize(self, initial, available, zones, *, before_commit=None):
         """Reserve a wholly fresh participant explicitly; a partial failure stays blocked."""
         _off_loop()
         if (
@@ -93,6 +123,8 @@ class SharedSettingsStore:
                 for statement in SCHEMA:
                     connection.execute(statement)
                 connection.execute("INSERT INTO settings VALUES(1,?)", (initial.export(),))
+                if before_commit is not None:
+                    before_commit()
                 connection.commit()
             self._marker()
             return self.read()

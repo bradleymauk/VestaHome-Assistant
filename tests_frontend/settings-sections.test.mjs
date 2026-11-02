@@ -183,8 +183,8 @@ test('Read-only detail rows use text nodes and About has pinned safe links plus 
 test('Every new Settings label is generated, tabs follow WPF applicable order, and no fake release/log actions are added',()=>{
   for(const file of ['category-settings-panel.js','settings-information.js']){const source=readFileSync(new URL('../custom_components/vestahome/frontend/'+file,import.meta.url),'utf8');for(const [,name]of source.matchAll(/UI_LABELS\.([A-Za-z0-9_]+)/g))assert.equal(typeof UI_LABELS[name],'string',name);}
   const source=readFileSync(new URL('../custom_components/vestahome/frontend/settings-panel.js',import.meta.url),'utf8');
-  assert.deepEqual([...source.matchAll(/data-page="([a-z]+)" aria-controls/g)].map(match=>match[1]),['boards','categories','scheduling','general','diagnostics','vestahome','about']);
-  assert.equal((source.match(/class="settings-navigation-divider" role="presentation"/g)||[]).length,2);
+  assert.deepEqual([...source.matchAll(/data-page="([a-z-]+)" aria-controls/g)].map(match=>match[1]),['boards','categories','scheduling','general','diagnostics','home-assistant','vestahome','about']);
+  assert.equal((source.match(/class="settings-navigation-divider" role="presentation"/g)||[]).length,3);
   assert.match(source,/data-gateway-management/);
   const gateway=readFileSync(new URL('../custom_components/vestahome/frontend/gateway-management-panel.js',import.meta.url),'utf8');assert.match(gateway,/Computer connections are unavailable/);
   for(const page of ['categories','diagnostics','about'])assert.ok(source.includes(`id="settings-${page}" role="tabpanel" aria-labelledby="settings-tab-${page}"`));

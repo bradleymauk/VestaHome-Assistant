@@ -1,5 +1,74 @@
 # HA-003 frontend implementation and validation boundary
 
+## Rotation editor and records
+
+rotation-editor.js owns a cancellable Library presentation draft over the normal
+Library source carousel, categories and Color Field controls. Its writer is the
+existing owned Library writer. Boards/Rotations navigation, independent categories,
+ordered occurrences, per-entry transitions and plus/minus timing controls remain
+presentation responsibilities. rotation-components.js supplies the same actual
+carousel to drafts, schedule previews/reviews and acknowledged History.
+Physical targets are explicitly selected; missing targets never select a fallback.
+The existing Schedule editor retains wall time, zone, recurrence and original
+recovery. Its typed writer always creates private rotations; only Assistant-owned
+private entries can be visible to the authenticated HA controller.
+rotation-history.js supplies typed metadata and acknowledged run pages to the
+existing History dialog. Boards and rotations share ordering, keyboard/range
+selection and confirmed deletion. Visibility deletion retains exact-operation
+recovery after lost replies and never removes execution evidence. Each run page
+contains at most 16 acknowledged occurrences with previous/next navigation;
+future/uncertain entries never become previews. Close/disconnect retires detached
+callbacks. Selecting a publication target also discovers an owned server-side
+uncertain hold, without preparing or executing any content.
+Rotation element selectors are scoped separately from the owning Library's
+category, delete and status controls. A committed metadata write refreshes the
+source generation before the existing Library watcher resumes. Central styles
+retain source-gallery grid geometry and provide scrollable editor content;
+explicit thumbnail dimensions prevent schedule-preview rules collapsing grids.
+These offline contracts do not establish native drag geometry or installed HA
+runtime/device acceptance; the parent backlog owns those checks.
+
+RotationManagement now exposes show deleted, restore, confirmed permanent
+deletion and folder rename/reparent/remove through existing mutation commands.
+It clears retained names/metadata on authority invalidation. The actual
+disposable browser review exercised save/delete/restore/reload and folder
+rename/reparent, including an explicit accessible parent-selector label.
+Folder counts/selections use one metadata index per refresh. These changes
+do not grant content rights, hydrate Trash or own execution/recovery storage.
+
+## Connected Schedule lists
+
+The normal Schedule screen detects connected host status and reads strict v2
+`schedules`/`schedule_get` through the existing controller Library carrier.
+Read activation never initializes, hands off or mutates schedules and cannot
+downgrade to legacy scheduling on the same connection. Missing composition shows
+unavailable, without a misleading standalone Enable action.
+Metadata-only rows use current linked Name/Accent and role-based action guidance.
+HA system ownership uses its fixed Assistant name. Private peer entries retain
+timing/recurrence/state and a generic placeholder; creator, author/accent, reason,
+message and options cannot enter the UI. They cannot request a preview.
+Public previews bind to the captured row/generation and unchanged live policy.
+Active lists refresh every two seconds without taking focus; changed authority,
+failed reads, close or disconnect retire previews. Shared edits reuse the existing versioned writer and original-recovery owner;
+Assistant-created schedules retain their fixed Assistant identity. Reading alone
+never initializes or transfers schedules.
+Below 700 pixels, schedule summaries and action rows stack without squeezing the
+name/date or introducing horizontal scrolling; the same layout serves standalone
+and connected Schedule rows.
+
+The `--owned-library` review now explicitly composes real connected scheduling
+with disposable synthetic role/settings/binding participants and future entries.
+It never starts an unattended scheduler or contacts a board. Normal product setup
+does not infer these participants from the review fixture.
+
+## Shared tab theme
+
+`tab-theme.js` owns tab text, selection, unselected transparency and keyboard
+focus across Settings, Sharing, Playground guide, Manage and Library tabs.
+Panels retain layout only. Unselected tabs use Primary text over a transparent
+surface; selected tabs retain their HA-blue edge/underline and selected surface.
+Numeric steppers use HA-blue + and − glyphs in Playground and Settings.
+
 ## Shared board form and semantic text
 
 board-details-editor.js composes Add/Edit/Playground fields; hosts retain
@@ -1843,12 +1912,229 @@ picker Add entry uses centered block text, avoiding native option flex alignment
 
 The 2026-10-29 owner parity follow-up uses neutral selected collection surfaces,
 selected-row edit/default/Restore borders and white trash glyphs. Board cards
-group delete/edit/default with a text Test connection action below; Add is accent.
+group delete/edit/default with a filled Secondary Test connection action below; Add is accent.
 Category inline editing keeps the same 70-pixel row and distinct Cancel/Save
-families. Both category drag sources use a solid disposable drag image, removed
-after browser capture; Add-category drop targets fill with accent. Category-name
+families. Category and Library-item drags retain an opaque in-page preview following the
+pointer, with a transparent native drag image. Drop, drag end, Escape and panel
+cleanup remove the preview and its document listeners; Add-category drop targets fill with accent. Category-name
 errors reserve 44 pixels before validation. Saved/Deleted remove the inherited
 button gap between name/date and keep the paging strip inside the list border.
 HA Colors/Density/random/solid captions use Primary; swatch focus/selection reads
-the same physical-color token as its bit. These are presentation changes over
+the same physical-color token as its bit. Color Field swatches are hidden and
+inert whenever another board is selected or the Library closes; their reserved
+geometry remains stable. These are presentation changes over
 existing clients/receipts, not an integration backend or role/private UX redesign.
+
+Carousel navigation uses symmetric 20-pixel vector chevrons centered in its
+32 by 72-pixel buttons, avoiding text-baseline offsets.
+
+### Grouped computer overview
+
+The role-bound VestaHome page groups computer summaries by canonical ownership
+group. Each card shows one common role and each member's approval state. Details
+opens role, access and linking/replacement sections; Back returns to the grouped
+overview and moves keyboard focus to its heading. Enrollment and ownership IDs
+stay in collapsed Technical details. About roles explains capabilities. The
+legacy Sharing tabs and redundant subtitle are hidden in role mode.
+
+Group cards use the inset surface for contrast and indent computer summaries
+beneath the shared badge/name. Optional validated `group_customizations` carries
+display Name/Accent only; missing metadata uses the shared unknown badge and
+"User name unavailable", never an HA account or enrollment label. The preview
+provides fictional group profiles; normal profile publication and linked-client
+convergence remain BACK-081. No display metadata changes management authority.
+Details place the shared identity and icon Back action in the fixed page header,
+restore the overview introduction on Back/close, align role/link control bottoms,
+and place access actions at the right. Role guidance uses indented Secondary text.
+The empty technical pairing-request status is hidden in role mode; actual pairing
+review controls retain their existing guarded flow.
+
+Approval required is deliberately distinct from an online/offline or pending
+enrollment claim: the status contract exposes approval only. Existing reviewed
+operations, resulting-role/private-access warnings, restore holds and uncertain
+original lookup remain authoritative. Opening details never sends a management
+change. Refresh discards a selection that no longer exists. Standalone setup
+retains its existing flow; this screen does not activate private Library or
+connected scheduling views.
+
+For a disposable visual review, run the pinned Python runtime with
+`-B -W error tools/frontend_review.py --port 8772 --physical-board --connected-computers`,
+then open Settings → VestaHome. The fixture includes a linked User pair, an Owner,
+an Admin and a computer requiring approval. Its synthetic actor/data boundary
+uses the production role store, request parser, reviews, commits and original
+receipts on the retained worker. The rest of the preview retains its standalone
+Library fixture; this is management-screen evidence, not connected enrollment,
+Library privacy or installed HA acceptance. No production data or credentials
+are loaded. The server erases its temporary stores when stopped.
+
+### Owned Library reads and prepared writes
+
+Explicit connected host status selects presentation-filtered version-two Library
+reads. Existing Boards/Saved/Deleted layouts, counts, cursors and bundled variants
+use those reads; HA does not create a computer identity or display private rows.
+Private or incomplete ownership is rejected before a row reaches the UI. The
+same connection cannot silently return to legacy reads. Normal save, copy, edit,
+delete, restore, category and drag actions use the separate v2 writer; unversioned
+legacy mutation requests remain refused. HA creates public system-owned records.
+Use in Playground remains available for admitted public content.
+
+The writer freezes the exact command, payload, collection and generation, prepares
+on the existing authenticated carrier and rechecks live policy before execute.
+Server-required warnings open the production confirmation dialog with previews
+and an explicit checkbox. Cancellation or changed authority sends nothing.
+An uncertain execute retains one in-memory original across modal close/reconnect;
+lookup never resends it. A bounded complete current-Library review exposes names,
+lifecycle and expandable previews before explicit unknown-outcome acknowledgment.
+Acknowledgment rechecks policy and retains metadata-only evidence. Browser reload
+does not persist a receipt or replay a proposal.
+
+While the Library is open, a scoped one-second metadata check defers during
+foreground work and clears rows, counts, previews and hover content after changed
+generation or failed access. Closing cancels the timer; late replies cannot
+populate a closed/replaced view. The timer does not issue board reads or replay
+mutations. Connected schedule/private-edit UX remains separate. Add
+`--owned-library` to the local review command to use the real schema-seven host,
+controller adapter and prepared writer with synthetic public/private peer records.
+Private records remain absent. That mode provides no current-board provider or
+publication; the normal Library/editor components remain active.
+
+## Inline-preview and Library lifecycle follow-through (BACK-068 / BACK-111)
+
+The Saved and Schedule row owners each define their preview width once, sharing
+the host's 640px cap and reserving 38px for the external author badge. Their
+responsive rules do not redefine that width. History and the Schedule editor
+retain the common board-width rule. At 700px and below, Saved metadata/status
+and History actions stack rather than collapsing the title column.
+
+Actual product components were checked at 1200×900 and 480×900 through the
+loopback synthetic review, without HA or a board. At normal width all three row
+previews measure 640px. At 480px Saved/Schedule/History measure about
+240.9/247.7/261.7px, retain 132 cells and have no dialog horizontal overflow.
+Saved and Schedule external badges fit their row bounds. The narrow History
+caption grows from zero to about 164.6px; Saved's grows from about 44.7 to 202.7px.
+Parent artifacts/back-068-{saved,schedule,history}-480.png contain proof.
+The owned fixture intentionally has no live Current provider; that stale state
+is not device/runtime evidence. Installed/browser-platform acceptance is BACK-066.
+
+LibraryPolicyWatch is the first bounded BACK-111 extraction. It owns one timer
+or in-flight policy read, exact epoch/session/scope identity and late-reply
+retirement. Closing/resetting/disconnecting cancels its context. It never owns
+DOM or content records; LibraryPanel retains the single invalidation path that
+clears visible private previews, selection and counts. Busy writes defer polling.
+A changed policy or current-session failure clears once; stale successes/failures
+cannot affect a reopened page. Module packaging uses the existing private-preview
+manifest. Dialog, hover and selection ownership remain follow-through, not a
+claim that the entire Library module has been decomposed or made faster.
+
+The next BACK-111 increment moves Saved/Deleted hover reads and rendering into
+LibraryHoverPreview. It owns the delay, current request, viewport resize callback,
+transient surface and retirement. LibraryPanel supplies eligible row context and
+the existing client/logical renderer; it retains selection/mutation policy.
+Detail identity/revision/type/lifecycle/category and a fresh page generation must
+still match before display. Inline previews suppress duplicate hover surfaces.
+Close, reset, disconnect, drag, pointer leave and foreground actions retire hover;
+foreground work awaits the one retained read before using the client. Cancellation
+hides/clears private preview/title content and removes the exact resize callback.
+Synchronous reader failures also release ownership. Existing hover placement and
+the 400ms delay are unchanged. Private-preview packaging includes the module;
+dialog/selection extraction remains follow-through. The complete frontend gate
+passes 629 cases; this is not a new native pointer/rendering or performance claim.
+
+The context-menu increment extracts LibraryContextMenu. It owns the transient
+origin, choice buttons, keyboard navigation, outside/cancel dismissal, viewport
+subscription and conditional focus return. LibraryPanel retains eligibility,
+point/revision/generation validation, selection and command dispatch; no durable
+intent or original receipt is moved into presentation. Reopening first retires
+the previous menu; detached buttons and old resize callbacks cannot act on the
+replacement. Failure to present clears the private target and choices. Close
+before installation remains a no-op. Existing geometry, wording and category/
+item routing are preserved. The packaging manifest includes the real module.
+Focused tests use DOM doubles, not native pointer, focus or rendering proof.
+Inline-editor, nested-dialog and selection ownership remain BACK-111 follow-up.
+
+LibraryInlineEditors now owns Saved/category draft DOM, input callbacks,
+validity, retirement and conditional return focus. The panel still owns fresh
+point/category/generation reads, naming, durable writes/originals, refresh and
+nested category creation. Closing clears draft fields; detached callbacks cannot
+save/cancel/page a replacement. The existing Saved draft survives its nested Add
+category workflow, including the admitted epoch/generation rebase. Validation
+errors keep the active draft, and committed-but-refresh-failed remains committed.
+
+LibrarySelectionContinuation owns exact item/category tickets and deferred
+native double-click actions. Replacement/cancellation cannot retire another
+ticket; connected/open/row/epoch/session/view/generation checks still fence the
+continuation. Library close retires both tickets. Four new regressions cover
+retired Saved/category callbacks, stale/replaced/cancelled tickets and reentrant
+admission during completion notification; existing panel interaction cases
+remain. Private-preview packaging includes both actual
+modules. This is DOM-double lifecycle proof, not native focus/rendering or a
+performance claim. Nested modal/confirmation ownership remains BACK-111 work.
+
+LibraryDialogLifecycle now owns the common Library modal markup, opening and
+retirement, busy Cancel/Escape guards, input/status clearing and conditional
+focus return. The panel retains operation epochs, domain references, parent
+relationships and recovery command wiring. Save, overwrite, category, edit and
+purge openings all use the same owner; nested category creation preserves the
+parent Saved/Save draft. The retained inline draft is rebased once on child close
+and receives focus directly, without the previous intermediate focus hop.
+
+Late/duplicate native close events cannot clear a reopened surface or retire it
+twice. Reset/disconnect/suppressed closure and detached or disabled origins do not
+restore focus. Failed presentation does not retire unshown state. Six regressions
+cover these lifetimes and verify that category retirement preserves the client's
+pending original. The real module is packaged. Existing point/admission/write/
+original semantics and UI geometry remain unchanged. These tests use DOM doubles;
+native browser focus/layout and installed HA acceptance remain separate. The
+owned-library protocol review and drag workflows remain independent.
+
+LibraryNavigation owns carousel scroll/page commands, keyboard page selection,
+paging visibility and carousel button synchronization through explicit live
+state accessors and presentation/read callbacks. It retains the existing bounded
+four-card window and one-adjacent-page reads. Deferred selection is fenced by
+session, scope, epoch and generation; no duplicate cursor/payload store is added.
+
+LibraryCategoryRail owns category row creation, counts and retained DOM identity.
+Handlers capture their page/view and recheck current scope, connected/enabled
+buttons and rail containment. A callback from an obsolete page/view or detached
+button cannot navigate; a retained row receives fresh handlers. Two new cases
+cover stale rail callbacks and late page selection, with all 643 frontend checks
+passing. Both modules are included in actual private-preview packaging. This is
+DOM-double lifecycle evidence, not measured performance or native focus proof.
+
+LibraryDrag now owns the installed gesture surface, current source, preview
+cleanup and drop marks. Installing twice adds no duplicate listeners. Closing,
+disconnecting or replacing the epoch/session rejects late drop callbacks.
+Cleanup clears retained source/image state and marks before invoking an external
+preview cleanup, so a failure cannot leave a private source retained. The panel
+still validates fresh details and complete order membership before mutation.
+
+LibraryRecovery owns confirmation captures and single/bulk delete, restore,
+purge and undo commands, including committed-but-refresh-failed handling. The
+existing panel callbacks and focus surfaces stay in use; the client retains
+original descriptors independently of closed UI captures. Original lookup still
+refreshes committed results and never repeats a mutation. Two added gesture
+regressions and all 645 frontend cases pass; actual modules are packaged.
+Source guards inspect the extracted owner as well as the panel. This adds no
+wire/schema/browser persistence and supplies no installed/native focus proof.
+
+The post-extraction review found that a closed/reset confirmation could retain
+a deleted-action name after the client had independently retained its original.
+LibraryRecovery.retire now clears bulkCapture, purgeMode, purgeTarget,
+confirmGeneration and deletedActionCapture on purge retirement and panel reset.
+It never clears the client's pending original or starts a mutation. Two new
+cases cover capture clearing and 500 actual-panel retirement cycles; all 647
+frontend cases pass. This closes the bounded ownership-extraction review;
+installed-browser focus/auth/runtime acceptance remains BACK-066.
+
+| Owner | Retained state / retirement contract |
+| --- | --- |
+| LibraryPolicyWatch | One timer/read and exact context; cancel on close/reset/disconnect, retire late replies. |
+| LibraryHoverPreview | Delayed read/surface/resize ownership; cancel hides/releases presentation while the retained read remains observed. |
+| LibraryContextMenu | Target/choices, dismissal, viewport callbacks and focus return; close rejects detached/replaced targets. |
+| LibraryInlineEditors / LibrarySelectionContinuation | Row drafts and exact selection tickets; close/reset/epoch checks prevent stale callbacks affecting replacements. |
+| LibraryDialogLifecycle | Common modal opening, busy dismissal and one retirement; late close cannot clear a reopened surface. |
+| LibraryNavigation / LibraryCategoryRail | Bounded pages/window and stable DOM; late scope/session/generation or stale-row callbacks cannot select. |
+| LibraryDrag | Installed surface, source and preview; clear before external cleanup, reject late drops after close/reset/disconnect. |
+| LibraryRecovery | Immutable confirmation captures and command completion; retire UI state independently of pending client originals. |
+| LibraryClient / owned writer | Exact session, pending descriptors and original lookup; commands never infer rollback or replay a write from a closed surface. |
+| LibraryPanel | Composition, rendering, fresh point/order validation and focus/client callbacks; shared policy/theme and production preview remain central. |

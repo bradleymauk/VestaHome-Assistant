@@ -1,0 +1,80 @@
+"""Trusted HA metadata/context capture; never copies credential values."""
+
+from uuid import uuid4
+
+from .board_settings_host import DATA_KEY
+from .connected_board_settings import ConnectedBoardSettings
+from .domain.library import LibraryError
+from .gateway_management_host import STATE_KEY
+
+
+async def attach(hass, library):
+    from .websocket import _loaded_board
+
+    def resolve(native):
+        board = _loaded_board(hass, native)
+        if board is None or getattr(board[1], "virtual", False):
+            return None
+        return board[1]
+
+    library.connected_library.publications.resolve = resolve
+    zone = getattr(hass.config, "time_zone", None)
+    if type(zone) is not str or not zone:
+        return  # Missing trusted configuration cannot initialize shared authority.
+
+    from .shared_settings_store import SharedSettingsStore
+
+    directory = library.connected_library.repository.database._path.parent
+    collection = library.service._startup_collection
+    stored = await library.connected_library._call(
+        lambda: SharedSettingsStore.read_context(directory / "shared-settings", collection)
+    )
+    # A candidate is persisted only by the existing reviewed metadata first-use
+    # transaction. Read-only setup creates no identity files or remote authority.
+    native_context = stored[:2] if stored is not None else (uuid4().hex, uuid4().hex)
+
+    def context():
+        manager = hass.data.get(STATE_KEY)
+        if manager is None:
+            return native_context
+        if manager.closed:
+            raise LibraryError("shared_settings_unavailable")
+        identity = manager.host.coordinator.capture_read(manager.owner).identity
+        return identity.coordinator, identity.history
+
+    def capture():
+        owner = hass.data.get(DATA_KEY)
+        if owner is None or owner.management is None or owner.closed:
+            raise LibraryError("shared_settings_unavailable")
+        native = owner.management.native
+        areas = {row["area_id"]: row["name"] for row in native.areas()}
+        return [
+            dict(
+                native=row.entry_id,
+                board_id=row.board_id,
+                name=row.name,
+                location=areas.get(row.area_id, "Not set"),
+                device_type="Flagship",
+                provider="Local",
+                endpoint=row.origin,
+                appearance=dict(owner.state.profiles).get(
+                    row.entry_id, native.appearance(row.entry_id)
+                ),
+                special_bit=row.special_bit,
+            )
+            for row in sorted(native.capture(), key=lambda row: row.entry_id)
+            if not row.virtual
+        ]
+
+    # Collection reads stay on the existing Library worker; callbacks capture
+    # only trusted in-memory HA metadata and the current gateway identity.
+    library.connected_board_settings = ConnectedBoardSettings(
+        library,
+        library.connected_library.repository.database._path.parent,
+        capture,
+        context,
+        {zone},
+        apply=lambda target, admission: library.board_configuration.apply(
+            hass, target, admission, metadata_only=True
+        ),
+    )

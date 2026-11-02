@@ -208,10 +208,21 @@ def _boundary(_stage):
     """Fault-injection boundary; production has no callback or private payload."""
 
 
-def provision(target, repository, receipts, operation, actor, fence):
+def provision(target, repository, receipts, operation, actor, fence, *, identity_context=None):
     """One permitted first use; partial failure is retained and never restarted."""
     _off_loop()
     _uuid(operation)
+    retained_identity = None
+    if identity_context is not None:
+        from .gateway_identity import CoordinatorIdentity
+
+        if (
+            type(identity_context) is not tuple
+            or len(identity_context) != 3
+            or identity_context[2] != target.collection
+        ):
+            raise ApprovalError()
+        retained_identity = CoordinatorIdentity(target.origin, *identity_context[:2])
     if library_collection(repository) != target.collection:
         raise ApprovalError()
     if inspect(target, receipts)["state"] != "fresh":
@@ -233,7 +244,7 @@ def provision(target, repository, receipts, operation, actor, fence):
     identities = IdentityStore(target.directory / "identity", target.origin)
     if identities.load() is not None:
         raise ApprovalError()
-    identity = identities.initialize()
+    identity = identities.initialize(identity=retained_identity)
     _boundary("identity")
     ledger = LedgerStore(
         target.directory / "ledger", target.origin, identity.coordinator, identity.history

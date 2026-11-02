@@ -45,16 +45,19 @@ class HistorySummary:
     def __post_init__(self):
         identity(self.identity)
         if (
-            type(self.target_id) is not str
-            or not 1 <= len(self.target_id) <= 64
-            or any(not (c.isascii() and (c.isalnum() or c in "_-")) for c in self.target_id)
+            not (self.source == "unknown" and self.target_id is None)
+            and (
+                type(self.target_id) is not str
+                or not 1 <= len(self.target_id) <= 64
+                or any(not (c.isascii() and (c.isalnum() or c in "_-")) for c in self.target_id)
+            )
             or type(self.target_name) is not str
             or not 1 <= len(self.target_name) <= 80
             or not self.target_name.strip()
             or self.target_name != self.target_name.strip()
             or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in self.target_name)
             or type(self.source) is not str
-            or self.source not in ("physical", "playground", "observed")
+            or self.source not in ("physical", "playground", "observed", "unknown")
         ):
             raise HistoryError("invalid_history_record")
         try:
@@ -63,10 +66,18 @@ class HistorySummary:
             if type(self.published_utc) is not str or len(self.published_utc) > 40:
                 raise ValueError()
             instant = datetime.fromisoformat(self.published_utc)
-            if (
-                instant.utcoffset() is None
-                or instant.astimezone(UTC).isoformat().replace("+00:00", "Z") != self.published_utc
-            ):
+            canonical = instant.astimezone(UTC).isoformat().replace("+00:00", "Z")
+            seven = (
+                self.published_utc[:-2] + "Z"
+                if len(self.published_utc.partition(".")[2]) == 8
+                else ""
+            )
+            precise = (
+                instant.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
+            )
+            if self.published_utc != canonical and (not seven or seven != precise):
+                raise ValueError()
+            if instant.utcoffset() is None or not self.published_utc.endswith("Z"):
                 raise ValueError()
         except ValueError:
             raise HistoryError("invalid_history_record") from None

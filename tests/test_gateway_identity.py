@@ -31,6 +31,12 @@ def empty(record=None):
 
 
 class ModelTests(unittest.TestCase):
+    def test_http_identity_and_checkpoint_keep_exact_local_origin(self):
+        record = replace(identity(), origin="http://ha.local:8123/")
+        self.assertEqual(CoordinatorIdentity.decode(record.encode()), record)
+        checkpoint = ExpectedCheckpoint.capture(record, empty(record))
+        self.assertEqual(checkpoint.identity.origin, record.origin)
+
     def test_identity_roundtrip_and_repr_redaction(self):
         record = identity()
         self.assertEqual(CoordinatorIdentity.decode(record.encode()), record)
@@ -47,7 +53,7 @@ class ModelTests(unittest.TestCase):
             value | {"revision": 0},
             value | {"revision": True},
             value | {"revision": MAX_REVISION + 1},
-            value | {"origin": "http://unsafe.invalid"},
+            value | {"origin": "http://8.8.8.8"},
             value | {"history": COORDINATOR},
             value | {"coordinator": "bad/id"},
             value | {"extra": "synthetic-private"},

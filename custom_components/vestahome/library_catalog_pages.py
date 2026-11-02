@@ -42,6 +42,8 @@ def items(
     include_details=False,
     backwards=False,
     recent=False,
+    visibility=None,
+    show_deleted_originals=True,
 ):
     catalog.guard()
     records, connection = catalog.records, catalog.connection
@@ -81,6 +83,7 @@ def items(
             include_details=include_details,
             backwards=backwards,
             recent=recent,
+            visibility=visibility,
         )
         return CatalogPage(
             page.generation,
@@ -117,11 +120,13 @@ def items(
         _identity(cursor.identity)
         if cursor.generation != records.generation:
             raise LibraryError("stale_page")
+    condition, visibility_parameters = visibility or ("1", ())
+    original_visibility = "1" if show_deleted_originals or not trashed else "0"
     sql = (
         "WITH candidates AS (SELECT id,name,revision,category_id,rank,name_key,0 AS original,deleted_category_name AS archived_category,deleted_utc "
-        "FROM items WHERE trashed=? UNION ALL "
+        f"FROM items WHERE trashed=? AND ({condition}) UNION ALL "
         "SELECT o.id,a.name,o.revision,o.category_id,o.rank,a.name_key,1,NULL,(SELECT deleted_utc FROM catalog_deletions WHERE id=o.id) FROM catalog_overlays o "
-        "JOIN catalog_assets a ON a.id=o.id WHERE o.hidden=? AND o.purged=0) "
+        f"JOIN catalog_assets a ON a.id=o.id WHERE o.hidden=? AND o.purged=0 AND {original_visibility}) "
         "SELECT CASE WHEN length(id)=36 THEN id END, "
         "CASE WHEN length(CAST(name AS BLOB))<=320 THEN name END,revision,"
         "CASE WHEN length(category_id)=36 THEN category_id END,"
@@ -133,7 +138,7 @@ def items(
         category_name = "COALESCE(archived_category,(SELECT name FROM categories WHERE id=candidates.category_id))"
         sql += f",CASE WHEN length(CAST({category_name} AS BLOB))<=320 THEN {category_name} END,CASE WHEN length(deleted_utc)<=40 THEN deleted_utc END"
     sql += " FROM candidates WHERE 1=1"
-    parameters = [int(trashed), int(trashed)]
+    parameters = [int(trashed), *visibility_parameters, int(trashed)]
     if category_id is not None:
         sql += " AND category_id=?"
         parameters.append(category_id)
@@ -200,7 +205,16 @@ def items(
     return CatalogPage(records.generation, tuple(entries), continuation, previous)
 
 
-def categories(catalog, *, limit=32, cursor=None, include_counts=False, users_only=False):
+def categories(
+    catalog,
+    *,
+    limit=32,
+    cursor=None,
+    include_counts=False,
+    users_only=False,
+    visibility=None,
+    show_deleted_originals=True,
+):
     catalog.guard()
     if type(users_only) is not bool:
         raise LibraryError("invalid_page")
@@ -210,7 +224,12 @@ def categories(catalog, *, limit=32, cursor=None, include_counts=False, users_on
             raise LibraryError("invalid_page_cursor")
         cursor = replace(cursor, scope=("categories", None, False))
     page = library_pages.page(
-        catalog.records, categories=True, limit=limit, cursor=cursor, include_counts=include_counts
+        catalog.records,
+        categories=True,
+        limit=limit,
+        cursor=cursor,
+        include_counts=include_counts,
+        visibility=visibility,
     )
     continuation = replace(page.next_cursor, scope=scope) if page.next_cursor else None
     if not include_counts or users_only:
@@ -218,6 +237,8 @@ def categories(catalog, *, limit=32, cursor=None, include_counts=False, users_on
 
     def counts(category=None):
         sql = "SELECT hidden,count(*) FROM catalog_overlays WHERE purged=0"
+        if not show_deleted_originals:
+            sql += " AND hidden=0"
         parameters = ()
         if category is not None:
             sql += " AND category_id=?"

@@ -139,13 +139,23 @@ class HistoryRepository:
         if connection.execute("PRAGMA application_id").fetchone() != (APPLICATION_ID,):
             raise HistoryError("invalid_history_store")
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (1, 2, SCHEMA_VERSION):
+        if version not in (1, 2, 3, 4):
             raise HistoryError("unsupported_history_schema")
         actual = dict(
             connection.execute("SELECT name,sql FROM sqlite_master WHERE sql IS NOT NULL")
         )
-        schema = {1: SCHEMA_V1, 2: SCHEMA_V2, 3: SCHEMA}[version]
-        expected_schema = dict(zip(("state", "entries", "deletions"), schema, strict=False))
+        from .owned_merge_history import schema as import_schema
+
+        schema = {1: SCHEMA_V1, 2: SCHEMA_V2, 3: SCHEMA, 4: import_schema(SCHEMA)}[version]
+        names = (
+            "state",
+            "entries",
+            "deletions",
+            "owned_merge_sources",
+            "owned_merge_origins",
+            "owned_merge_operations",
+        )
+        expected_schema = dict(zip(names, schema, strict=False))
         if actual != expected_schema:
             raise HistoryError("invalid_history_store")
         rows = connection.execute(
@@ -180,12 +190,28 @@ class HistoryRepository:
                     or any(
                         type(row[0]) is not int or not 0 < row[0] <= state.revision for row in rows
                     )
-                    or _digest([state.revision, rows, receipts]) != state.content_hash
+                    or _digest(
+                        HistoryRepository._hash_input(
+                            connection, state, state.revision, rows, receipts
+                        )
+                    )
+                    != state.content_hash
                 ):
                     raise HistoryError("invalid_history_store")
             if state.schema_version < 3 and any(row[4] == "observed" for row in rows):
                 raise HistoryError("invalid_history_store")
-            return tuple(HistorySummary(*row[1:]) for row in rows)
+            summaries = tuple(HistorySummary(*row[1:]) for row in rows)
+            if state.schema_version >= 4:
+                from .owned_merge_history import capture_key
+
+                summaries = tuple(
+                    sorted(
+                        summaries,
+                        key=lambda row: (capture_key(row.published_utc), row.identity),
+                        reverse=True,
+                    )
+                )
+            return summaries
         except HistoryError, TypeError:
             raise HistoryError("invalid_history_store") from None
 
@@ -214,6 +240,15 @@ class HistoryRepository:
         return rows
 
     @staticmethod
+    def _hash_input(connection, state, revision, rows, receipts):
+        data = [revision, rows, receipts]
+        if state.schema_version >= 4:
+            from .owned_merge_history import metadata
+
+            data.append(metadata(connection))
+        return data
+
+    @staticmethod
     def _advance(connection, state, revision):
         if state.schema_version == 1:
             connection.execute("UPDATE state SET revision=? WHERE singleton=1", (revision,))
@@ -221,7 +256,11 @@ class HistoryRepository:
         rows = connection.execute(
             f"SELECT {METADATA} FROM entries ORDER BY sequence DESC LIMIT 31"
         ).fetchall()
-        content_hash = _digest([revision, rows, HistoryRepository._receipts(connection, revision)])
+        content_hash = _digest(
+            HistoryRepository._hash_input(
+                connection, state, revision, rows, HistoryRepository._receipts(connection, revision)
+            )
+        )
         connection.execute(
             "UPDATE state SET revision=?,content_hash=? WHERE singleton=1", (revision, content_hash)
         )
@@ -268,7 +307,7 @@ class HistoryRepository:
             or int.from_bytes(header[68:72], "big") != APPLICATION_ID
         ):
             raise HistoryError("invalid_history_store")
-        if int.from_bytes(header[60:64], "big") not in (1, 2, SCHEMA_VERSION):
+        if int.from_bytes(header[60:64], "big") not in (1, 2, 3, 4):
             raise HistoryError("unsupported_history_schema")
 
     def validate_startup(self):
@@ -289,7 +328,7 @@ class HistoryRepository:
         except sqlite3.Error, OSError:
             raise HistoryError("history_unavailable") from None
 
-    def _run(self, operation, *, write=False, prepare=None):
+    def _run(self, operation, *, write=False, prepare=None, before_commit=None):
         _off_loop()
         if not self._admitted:
             raise HistoryError("history_not_admitted")
@@ -311,6 +350,8 @@ class HistoryRepository:
                     if self._state(connection).revision != state.revision:
                         attribution_store.commit(connection, state.store_id)
                     self._before_commit(connection)
+                    if before_commit is not None:
+                        before_commit()
                 connection.execute("COMMIT")
                 if write:
                     self._after_commit()
@@ -342,7 +383,7 @@ class HistoryRepository:
         """
         if (
             type(record) is not HistoryRecord
-            or record.summary.source == "observed"
+            or record.summary.source not in {"physical", "playground"}
             or type(status) is not PublishStatus
             or status != PublishStatus.ACKNOWLEDGED
             or type(expected_revision) is not int
@@ -403,10 +444,23 @@ class HistoryRepository:
                 record.message.to_json(),
             ),
         )
-        connection.execute(
-            "DELETE FROM entries WHERE sequence NOT IN "
-            "(SELECT sequence FROM entries ORDER BY sequence DESC LIMIT 30)"
-        )
+        if state.schema_version >= 4:
+            from .owned_merge_history import capture_key
+
+            rows = connection.execute("SELECT id,published_utc FROM entries").fetchall()
+            keep = {
+                row[0]
+                for row in sorted(
+                    rows, key=lambda row: (capture_key(row[1]), row[0]), reverse=True
+                )[:30]
+            }
+            connection.executemany(
+                "DELETE FROM entries WHERE id=?", ((row[0],) for row in rows if row[0] not in keep)
+            )
+        else:
+            connection.execute(
+                "DELETE FROM entries WHERE sequence NOT IN (SELECT sequence FROM entries ORDER BY sequence DESC LIMIT 30)"
+            )
         return self._advance(connection, state, revision)
 
     def upgrade(self, store_id, expected_revision):
@@ -416,7 +470,7 @@ class HistoryRepository:
         def change(connection, state):
             if store_id != state.store_id:
                 raise HistoryError("history_store_changed")
-            if state.schema_version == SCHEMA_VERSION:
+            if state.schema_version >= SCHEMA_VERSION:
                 return state
             if type(expected_revision) is not int or expected_revision != state.revision:
                 raise HistoryError("stale_history")

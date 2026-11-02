@@ -1,0 +1,50 @@
+import {libraryError} from './library-client.js';
+import {UI_LABELS as SHARED_UI_LABELS,BOARD_LABELS} from './board-labels.js';
+const UI_LABELS=Object.freeze({...SHARED_UI_LABELS,...BOARD_LABELS});
+const q=(root,selector)=>root.querySelector(selector);
+
+// Owns transient row drafts/DOM/input callbacks. Admission, client reads,
+// mutation/original recovery and category creation remain with their owners.
+export class LibraryInlineEditors {
+  constructor(api) {this.api=api;}
+  current(kind,editing) {
+    const state=this.api.state();
+    return Boolean(editing&&this[kind]===editing&&state.connected&&state.open&&editing.row.isConnected&&editing.epoch===state.epoch&&editing.session===state.session&&(kind!=='saved'||state.view==='saved'));
+  }
+  assertSaved(editing) {
+    if(!this.current('saved',editing))throw libraryError('library_session_changed');
+    if(editing.stale)throw libraryError('stale_generation');
+  }
+  assertCategory(editing) {if(!this.current('category',editing))throw libraryError('library_session_changed');}
+  close(kind,restore=true) {
+    const editing=this[kind];this[kind]=null;if(!editing)return;
+    editing.row.hidden=false;editing.element.remove();
+    editing.input.value='';if(editing.select)editing.select.value='';
+    const state=this.api.state();
+    if(restore&&editing.row.isConnected&&!editing.row.disabled&&state.connected&&state.open)editing.row.focus();
+  }
+  createSaved(item,row) {
+    const element=document.createElement('div');element.className='saved-inline-editor';element.setAttribute('role','group');element.setAttribute('aria-label','Edit saved board');element.dataset.savedEditor='';
+    element.innerHTML=`<label><input data-library-name maxlength="80" aria-label="Saved board name"></label><label><select data-category aria-label="${UI_LABELS.CategoryName}"></select></label><div class="saved-edit-actions"><button data-inline-cancel>${UI_LABELS.Cancel}</button><button data-inline-save class="primary">${UI_LABELS.Save}</button></div><div class="paging"><button data-category-first>First categories</button><button data-category-next>More categories</button></div>`;
+    const input=q(element,'[data-library-name]'),select=q(element,'[data-category]'),save=q(element,'[data-inline-save]');input.value=item.name;
+    const state=this.api.state();return {element,input,select,save,row,identity:item.id,revision:item.revision,generation:state.generation,epoch:state.epoch,session:state.session};
+  }
+  attachSaved(editing) {
+    const current=()=>this.current('saved',editing);
+    editing.input.oninput=()=>{if(current())this.api.changed();};
+    const cancel=()=>{if(current()&&!this.api.state().working){this.close('saved');this.api.changed();}};
+    q(editing.element,'[data-inline-cancel]').onclick=cancel;
+    editing.element.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();cancel();}};
+    for(const [selector,next] of [['[data-category-first]',false],['[data-category-next]',true]])q(editing.element,selector).onclick=()=>{if(current())return this.api.pageSaved(editing,next);};
+    editing.save.onclick=()=>{if(current())return this.api.saveSaved();};
+    editing.row.parentElement.insertBefore(editing.element,editing.row.nextSibling);editing.row.hidden=true;this.api.focus(editing.input);
+  }
+  openCategory(category,target) {
+    const element=document.createElement('div'),input=document.createElement('input'),save=document.createElement('button');element.className='category-inline-editor';element.dataset.categoryEditor='';element.setAttribute('role','group');element.setAttribute('aria-label','Edit category');input.maxLength=80;input.value=category.name;input.setAttribute('aria-label',UI_LABELS.CategoryName);save.type='button';save.textContent=UI_LABELS.Save;save.dataset.categoryInlineSave='';save.style.width='auto';
+    const state=this.api.state(),editing={row:target.row,element,input,save,identity:category.id,revision:category.revision,epoch:state.epoch,session:state.session};this.category=editing;
+    const current=()=>this.current('category',editing);
+    input.oninput=()=>{if(current())this.api.changed();};
+    input.onkeydown=event=>{if(!['Escape','Enter'].includes(event.key))return;event.preventDefault();event.stopPropagation();if(!current()||this.api.state().working)return;if(event.key==='Escape'){this.close('category');this.api.changed();}else if(!save.disabled)this.api.saveCategory();};
+    save.onclick=()=>{if(current())return this.api.saveCategory();};element.append(input,save);target.row.parentElement.append(element);target.row.hidden=true;target.row.draggable=false;this.api.focus(input);
+  }
+}

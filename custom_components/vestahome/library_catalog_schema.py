@@ -6,6 +6,7 @@ registry and local overlays. The standalone schema-four owner remains unchanged.
 """
 
 import hashlib
+from functools import lru_cache
 
 from .domain._library_names import SAVED_CATEGORY_ID
 from .domain.graphic_catalog import parse_catalog
@@ -42,6 +43,16 @@ def catalog_statements(*, version=CATALOG_SCHEMA_VERSION):
 
 def baseline(text):
     """Parse the complete logical baseline before deriving any registry metadata."""
+    if type(text) is not str:
+        # Preserve the parser's safe error for unhashable/non-string inputs.
+        return parse_catalog(text)
+    return _immutable_baseline(text)
+
+
+@lru_cache(maxsize=2)
+def _immutable_baseline(text):
+    # The admitted graph is deeply immutable. Never cache overlays, database
+    # generations or access decisions; bound retained source texts as well.
     catalog = parse_catalog(text)
     return catalog, hashlib.sha256(text.encode("utf-8")).digest()
 

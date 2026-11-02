@@ -1,12 +1,15 @@
 import {SETTINGS_TEXT as S} from './settings-text.js';
 // Local presentation preferences only. HA owns board connections and credentials.
 import {UI_LABELS} from './board-labels.js';
+import {integerStepper} from './integer-stepper.js';
+import {PublishActionsPanel} from './publish-actions-panel.js';
 import {ProfilePanel} from './profile-panel.js';
 import {dialogChrome,savedFeedback} from './dialog-chrome.js';
 import {BoardSettingsPanel} from './board-settings-panel.js';
 import {CategorySettingsPanel} from './category-settings-panel.js';
 import {SettingsInformation} from './settings-information.js';
 import {GatewayManagementPanel} from './gateway-management-panel.js';
+import {SharedQuietHoursPanel} from './shared-quiet-hours-panel.js';
 import {presentationSettings,presentationPreference,PREFERENCE_ERROR} from './presentation-settings.js';
 export {DEFAULT_PRESENTATION,presentationSettings,presentationPreference} from './presentation-settings.js';
 
@@ -27,12 +30,12 @@ export function installSettingsHeaders(dialog){
 // Rehost existing controls, retaining listeners, live regions and native form ownership.
 export function installSettingsFooter(dialog){
   const footer=document.createElement('div');footer.className='settings-footer';const pages=[];
-  for(const name of ['boards','categories','scheduling','general','diagnostics','vestahome','about']){
+  for(const name of ['boards','categories','scheduling','general','diagnostics','home-assistant','vestahome','about']){
     const section=dialog.querySelector('#settings-'+name),page=document.createElement('div'),feedback=document.createElement('div'),actions=document.createElement('div');
     page.dataset.settingsFooterPage=name;page.className='settings-footer-page';page.hidden=true;
     feedback.className='settings-footer-feedback';actions.className='settings-footer-actions';page.append(feedback,actions);footer.append(page);pages.push(page);
     const move=(selector,target,root=section)=>{const node=root?.querySelector(selector);if(node)target.append(node);};
-    const fields={boards:['[data-board-error]','[data-board-status]'],categories:['[data-category-error]','[data-category-status]'],general:['[data-error]'],diagnostics:['[data-diagnostics-status]'],vestahome:['[data-gateway-error]']}[name]||[];
+    const fields={boards:['[data-board-error]','[data-board-status]'],categories:['[data-category-error]','[data-category-status]'],general:['[data-error]'],scheduling:['[data-quiet-feedback]'],'home-assistant':['[data-action-feedback]'],diagnostics:['[data-diagnostics-status]'],vestahome:['[data-gateway-error]']}[name]||[];
     for(const selector of fields)move(selector,feedback);
     if(name==='general')move(':scope > [data-status]',feedback,dialog);
     const form=section?.querySelector('form'),buttons=section?.querySelector('footer');
@@ -58,6 +61,8 @@ export class SettingsPanel {
         <button role="tab" id="settings-tab-general" data-page="general" aria-controls="settings-general">${UI_LABELS.SettingsApplication}</button>
         <button role="tab" id="settings-tab-diagnostics" data-page="diagnostics" aria-controls="settings-diagnostics">${UI_LABELS.Diagnostics}</button>
         <hr class="settings-navigation-divider" role="presentation">
+        <button role="tab" id="settings-tab-home-assistant" data-page="home-assistant" aria-controls="settings-home-assistant" class="settings-ha-tab">Home Assistant</button>
+        <hr class="settings-navigation-divider" role="presentation">
         <button role="tab" id="settings-tab-vestahome" data-page="vestahome" aria-controls="settings-vestahome" class="settings-vestahome-tab">${VESTAHOME_NAME}</button>
         <hr class="settings-navigation-divider" role="presentation">
         <button role="tab" id="settings-tab-about" data-page="about" aria-controls="settings-about">${UI_LABELS.About}</button>
@@ -66,7 +71,7 @@ export class SettingsPanel {
           <form class="settings-application-controls"><label class="settings-animation" title="Local to this browser profile. These preferences are not synchronized with WPF and never change physical-board transition settings."><input data-enabled type="checkbox">${UI_LABELS.UseFlapAnimationLabel}</label>
             <div class="settings-nested-controls"><label for="settings-animation-speed">${UI_LABELS.FlapAnimationSpeedLabel}</label>
             <span class="integer-stepper settings-speed"><input id="settings-animation-speed" data-speed type="number" inputmode="numeric" min="1" max="5" step="1" required aria-describedby="settings-animation-help">
-              <span class="integer-stepper-buttons"><button type="button" data-speed-step="1" aria-label="Increase ${UI_LABELS.FlapAnimationSpeedLabel}">▲</button><button type="button" data-speed-step="-1" aria-label="Decrease ${UI_LABELS.FlapAnimationSpeedLabel}">▼</button></span>
+              <span class="integer-stepper-buttons"><button type="button" data-speed-step="1" aria-label="Increase ${UI_LABELS.FlapAnimationSpeedLabel}">+</button><button type="button" data-speed-step="-1" aria-label="Decrease ${UI_LABELS.FlapAnimationSpeedLabel}">−</button></span>
             </span>
             <p id="settings-animation-help" class="settings-accessible-help">${S.help1IsSlowest5IsFastestTurning}</p></div>
             <p data-error class="error" role="alert"></p><footer><button type="button" data-cancel>${UI_LABELS.Cancel}</button><button data-save class="primary" type="submit">${UI_LABELS.Save}</button></footer>
@@ -84,27 +89,29 @@ export class SettingsPanel {
         <section id="settings-boards" role="tabpanel" aria-labelledby="settings-tab-boards" hidden><div class="settings-section-heading"><h3>${UI_LABELS.SettingsVestaboards}</h3><button type="button" data-board-add>${S.addBoard}</button></div><div data-board-settings></div>
           <p class="settings-accessible-help">${S.automaticReadsUseHomeAssistantListenersWith}</p>
         </section>
-        <section id="settings-scheduling" role="tabpanel" aria-labelledby="settings-tab-scheduling" hidden><div class="settings-section-heading"><h3>${S.scheduling}</h3></div><p>${S.schedulingAndQuietHoursSettingsWillBe}</p></section>
+        <section id="settings-scheduling" role="tabpanel" aria-labelledby="settings-tab-scheduling" hidden><div class="settings-section-heading"><h3>${S.scheduling}</h3></div><div data-shared-quiet></div></section>
+        <section id="settings-home-assistant" role="tabpanel" aria-labelledby="settings-tab-home-assistant" hidden><div class="settings-section-heading"><h3>Home Assistant</h3></div><div data-publish-actions></div></section>
         <section id="settings-vestahome" role="tabpanel" aria-labelledby="settings-tab-vestahome" hidden><div class="settings-section-heading"><h3>${VESTAHOME_NAME}</h3></div><div data-gateway-management></div></section>
       </div></div><p data-status role="status"></p><button data-close hidden>${UI_LABELS.Close}</button>`;
-    workspace.shadowRoot.append(this.dialog);this.boards=new BoardSettingsPanel(this);this.categories=new CategorySettingsPanel(this);this.information=new SettingsInformation(this);this.gateway=new GatewayManagementPanel(this);this.button.onclick=()=>this.open();
+    workspace.shadowRoot.append(this.dialog);this.boards=new BoardSettingsPanel(this);this.categories=new CategorySettingsPanel(this);this.information=new SettingsInformation(this);this.gateway=new GatewayManagementPanel(this);this.quiet=new SharedQuietHoursPanel(this);this.actions=new PublishActionsPanel(this);this.button.onclick=()=>this.open();
     this.q('[data-close]').onclick=()=>this.dialog.close();this.q('[data-cancel]').onclick=()=>this.dialog.close();
     this.q('form').onsubmit=event=>{event.preventDefault();this.save();};
     this.q('form').oninput=()=>{this.clearFeedback();this.syncEnabled();};
-    for(const button of this.dialog.querySelectorAll('[data-speed-step]'))button.onclick=()=>{const input=this.q('[data-speed]');if(input.disabled)return;input.stepUp(Number(button.dataset.speedStep));this.clearFeedback();};
+    integerStepper(this.q('[data-speed]'),{buttons:[...this.dialog.querySelectorAll('[data-speed-step]')]});
     for(const button of this.dialog.querySelectorAll('[data-page]')){button.onclick=()=>this.page(button.dataset.page);button.onkeydown=event=>this.navigate(event,button);}
-    this.dialog.oncancel=event=>{event.preventDefault();this.dialog.close();};this.dialog.onclose=()=>{this.boards.close();this.categories.close();this.information.close();this.gateway.close();this.clearFeedback();this.q('[data-speed]').value='';this.q('[data-enabled]').checked=this.current.animationEnabled;if(workspace.isConnected)this.button.focus();};
+    this.dialog.oncancel=event=>{event.preventDefault();this.dialog.close();};this.dialog.onclose=()=>{this.actions.close();this.boards.close();this.categories.close();this.information.close();this.gateway.close();this.quiet.close();this.clearFeedback();this.q('[data-speed]').value='';this.q('[data-enabled]').checked=this.current.animationEnabled;if(workspace.isConnected)this.button.focus();};
     dialogChrome(this.dialog);this.footer=installSettingsFooter(this.dialog);this.q('[data-speed]').title=this.q('#settings-animation-help').textContent;this.apply(this.current);this.profile=new ProfilePanel(this);installSettingsHeaders(this.dialog);
   }
   q(selector){return this.dialog.querySelector(selector);}
   page(name){
+    if(this.pageName==='scheduling'&&name!=='scheduling')this.quiet?.close();
     if(this.pageName==='categories'&&name!=='categories')this.categories?.close();
     if(this.pageName==='diagnostics'&&name!=='diagnostics')this.information?.close();
     if(this.pageName==='vestahome'&&name!=='vestahome')this.gateway?.close();
-    const changed=this.pageName!==name;this.pageName=name;this.footer?.show(name);
+    const changed=this.pageName!==name;if(changed&&this.pageName==='home-assistant')this.actions?.close();this.pageName=name;this.footer?.show(name);
     for(const button of this.dialog.querySelectorAll('[data-page]')){const active=button.dataset.page===name;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;this.q('#settings-'+button.dataset.page).hidden=!active;}
     if(changed){const body=this.q('.settings-body');if(body)body.scrollTop=0;const content=this.q('#settings-'+name)?.querySelector?.('.settings-page-content');if(content)content.scrollTop=0;}
-    if(changed&&this.dialog.open){if(name==='categories')this.categories?.open();if(name==='diagnostics')this.information?.open();if(name==='vestahome')this.gateway?.open();}
+    if(changed&&this.dialog.open){if(name==='scheduling')this.quiet?.open();if(name==='home-assistant')this.actions?.open();if(name==='categories')this.categories?.open();if(name==='diagnostics')this.information?.open();if(name==='vestahome')this.gateway?.open();}
   }
   navigate(event,button){const pages=[...this.dialog.querySelectorAll('[data-page]')].map(tab=>tab.dataset.page),index=pages.indexOf(button.dataset.page);const next=event.key==='Home'?0:event.key==='End'?pages.length-1:event.key==='ArrowDown'||event.key==='ArrowRight'?(index+1)%pages.length:event.key==='ArrowUp'||event.key==='ArrowLeft'?(index+pages.length-1)%pages.length:-1;if(next<0)return;event.preventDefault();this.page(pages[next]);this.q(`[data-page="${pages[next]}"]`).focus();}
   open(){if(this.dialog.open)return;this.clearFeedback();this.q('[data-enabled]').checked=this.current.animationEnabled;this.q('[data-speed]').value=String(this.current.animationSpeed);this.syncEnabled();this.page('boards');this.dialog.showModal();this.q('[data-page="boards"]').focus();this.boards.open();}
@@ -125,5 +132,5 @@ export class SettingsPanel {
     catch{this.q('[data-error]').textContent=APPLY_ERROR;}
   }
   close(){this.dialog.close();}
-  disconnect(){this.profile.disconnect();this.boards.close();this.categories.close();this.information.close();this.gateway.close();this.dialog.close();}
+  disconnect(){this.profile.disconnect();this.boards.close();this.categories.close();this.information.close();this.gateway.close();this.actions.close();this.dialog.close();}
 }

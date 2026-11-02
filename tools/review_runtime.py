@@ -57,7 +57,19 @@ class ReviewRuntime:
     wire/storage, claim policy and publication owners, never alternate UI logic.
     """
 
-    def __init__(self, repository, history, templates, schedules, worker, *, settings_directory):
+    def __init__(
+        self,
+        repository,
+        history,
+        templates,
+        schedules,
+        worker,
+        *,
+        settings_directory,
+        connected_computers=False,
+        owned_library=False,
+        uninitialized_schedules=False,
+    ):
         self.loop, self.worker = _Loop(), worker
         from custom_components.vestahome.user_profiles import UserProfiles
 
@@ -86,7 +98,25 @@ class ReviewRuntime:
             self.service, lambda key: self if key == "demo-living" else None, lambda: "UTC"
         )
         self.loop.run_until_complete(self.service.async_start())
+        if owned_library:
+            self.loop.run_until_complete(self.library.async_attach_existing_connected(lambda: None))
         self.loop.run_until_complete(self._start_computers(settings_directory.parent))
+        self.role_review = None
+        if connected_computers or owned_library:
+            from tools.review_computers import ReviewConnectedComputers
+
+            self.role_review = ReviewConnectedComputers(
+                self,
+                settings_directory.parent,
+                authority=self.library.connected_library.authority if owned_library else None,
+            )
+            self.loop.run_until_complete(self.role_review.start())
+        self.owned_review = None
+        if owned_library:
+            from tools.review_owned_library import ReviewOwnedLibrary
+
+            self.owned_review = ReviewOwnedLibrary(self, settings_directory.parent)
+            self.loop.run_until_complete(self.owned_review.start())
         self.board_settings = BoardSettingsHost(
             BoardSettingsStore(settings_directory), self.execute
         )
@@ -94,6 +124,9 @@ class ReviewRuntime:
         from tools.review_boards import ReviewBoards
 
         self.native_boards = ReviewBoards()
+        from tools.review_publish_actions import ActionReview
+
+        self.publish_actions = ActionReview(self.native_boards)
         self.board_settings.management = BoardManagement(
             self.board_settings,
             CombinedBoardSave(
@@ -104,6 +137,12 @@ class ReviewRuntime:
             ),
             self.native_boards,
         )
+        if owned_library:
+            from tools.review_owned_schedules import start
+
+            self.loop.run_until_complete(
+                start(self, settings_directory.parent, uninitialized=uninitialized_schedules)
+            )
 
     async def _start_computers(self, directory):
         from custom_components.vestahome.computer_host import KEY, Computers
@@ -137,8 +176,9 @@ class ReviewRuntime:
                     scheduling=True,
                 )
 
-        await self.computers.change(0, seed)
-        self.computers.tokens = frozenset(("Synthetic-desktop", "Synthetic-laptop"))
+        if not self.computers.role_bound:
+            await self.computers.change(0, seed)
+            self.computers.tokens = frozenset(("Synthetic-desktop", "Synthetic-laptop"))
         from tools.review_computers import ReviewBrowser
 
         self.browser = ReviewBrowser(self.hass)
@@ -153,14 +193,37 @@ class ReviewRuntime:
         validate_transition(**options)
         if admission:
             admission()
-        current = await self.service.async_get_playground()
-        if admission:
-            admission()
-        await self.capture.async_virtual(self.capture.prepare(message), current.revision)
+        if self.owned_review is None:
+            current = await self.service.async_get_playground()
+            if admission:
+                admission()
+            await self.capture.async_virtual(self.capture.prepare(message), current.revision)
+        else:
+            # The connected fixture fakes only provider I/O. Its Library has no
+            # legacy Playground store; rotations retain their own slot evidence.
+            from custom_components.vestahome.publication_scope import ROTATION_SLOT
+
+            if admission:
+                admission()
+            if not ROTATION_SLOT.get():
+                task = self.capture.acknowledged(self.capture.prepare(message))
+                if task is not None:
+                    await task
         self.visual_transition = dict(options)
         self.sends += 1
 
     async def current(self):
+        if self.owned_review is not None:
+            # Owned review exercises Library writes only. There is deliberately
+            # no physical/virtual current-board provider behind this data seam.
+            return dict(
+                current=json.loads(LogicalMessage.blank().to_json()),
+                read_success=False,
+                stale=True,
+                publish_status="idle",
+                readback_status="idle",
+                simulated_sends=self.sends,
+            )
         value = await self.service.async_get_playground()
         return {
             "current": json.loads(value.message.to_json()),
@@ -186,6 +249,27 @@ class ReviewRuntime:
         # The clock/wake seam is synthetic; all scheduling decisions are product code.
         await self.scheduler.tick()
         kind = command.get("type")
+        if kind == "vestahome/publish_actions":
+            return self.publish_actions.request(command)
+        if self.role_review is not None:
+            if kind == "vestahome/computers":
+                if command.get("action") != "status":
+                    raise ValueError("The role review uses reviewed computer operations.")
+                return json.loads(
+                    await self.role_review.request('{"version":2,"op":"computer_status"}')
+                )
+            if kind == "vestahome/library" and command.get("action") == "request":
+                payload = command["payload"]
+                request = json.loads(payload)
+                if request.get("version") == 2 and (
+                    str(request.get("op", "")).startswith("computer_")
+                    or request.get("op") == "policy_watch"
+                ):
+                    return {"payload": await self.role_review.request(payload)}
+        if kind == "vestahome/library" and self.owned_review is not None:
+            if command.get("action") in ("status", "retry"):
+                return dict(state="ready", error=None, catalog=True, connected=True)
+            return {"payload": await self.owned_review.request(command["payload"])}
         if kind == "vestahome/computers":
             from custom_components.vestahome.computer_commands import dispatch
 

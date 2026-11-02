@@ -22,11 +22,11 @@ class SharedBoardApplication:
     def busy(self):
         return self.pending is not None and not self.pending.done()
 
-    async def apply(self, hass, native, admission):
+    async def apply(self, hass, native, admission, *, metadata_only=False):
         if self.closed or self.busy or self.backup_held or self.library.service.backup_paused:
             raise SharedSettingsError("shared_board_application_unavailable")
         admission()
-        self.pending = asyncio.create_task(self._retained(hass, native, admission))
+        self.pending = asyncio.create_task(self._retained(hass, native, admission, metadata_only))
         try:
             result, error = await asyncio.shield(self.pending)
         except BaseException:
@@ -36,13 +36,13 @@ class SharedBoardApplication:
             raise SharedSettingsError(error)
         return result
 
-    async def _retained(self, hass, target, admission):
+    async def _retained(self, hass, target, admission, metadata_only):
         try:
-            return await self._apply(hass, target, admission), None
+            return await self._apply(hass, target, admission, metadata_only), None
         except Exception, asyncio.CancelledError:
             return None, "shared_board_application_not_confirmed"
 
-    async def _apply(self, hass, target, admission):
+    async def _apply(self, hass, target, admission, metadata_only):
         from .board_settings_host import DATA_KEY
 
         library = self.library
@@ -72,7 +72,10 @@ class SharedBoardApplication:
             check()
             proposed = project(shared, provisioned, target)
             return await owner.run_management(
-                lambda: apply_entry(hass, owner.management, target, proposed, check), check
+                lambda: apply_entry(
+                    hass, owner.management, target, proposed, check, metadata_only=metadata_only
+                ),
+                check,
             )
         finally:
             # Backup refuses to start while this owner is busy. Never reopen a
@@ -100,7 +103,7 @@ class SharedBoardApplication:
             await asyncio.shield(self.pending)
 
 
-async def apply_entry(hass, management, target, proposed, check):
+async def apply_entry(hass, management, target, proposed, check, *, metadata_only=False):
     """Use native config-entry persistence and the existing secret-free metadata journal."""
     from homeassistant.const import CONF_API_KEY
 
@@ -187,11 +190,13 @@ async def apply_entry(hass, management, target, proposed, check):
         "shared_location": proposed.location,
     }
     options[PENDING] = True
-    data = {**original_data, CONF_ORIGIN: proposed.endpoint, CONF_API_KEY: proposed.api_key or ""}
-    if proposed.enablement_token is None:
-        data.pop("enablement_token", None)
-    else:
-        data["enablement_token"] = proposed.enablement_token
+    data = {**original_data, CONF_ORIGIN: proposed.endpoint}
+    if not metadata_only:
+        data[CONF_API_KEY] = proposed.api_key or ""
+        if proposed.enablement_token is None:
+            data.pop("enablement_token", None)
+        else:
+            data["enablement_token"] = proposed.enablement_token
     data_image = data
     hass.config_entries.async_update_entry(entry, title=proposed.name, data=data, options=options)
     current()
@@ -213,7 +218,9 @@ async def apply_entry(hass, management, target, proposed, check):
     current()
     # Removal deliberately leaves an unconfigured, unloaded board. It never
     # falls back to its prior key or asks a provider to authenticate with it.
-    if proposed.api_key is None:
+    if (not metadata_only and proposed.api_key is None) or (
+        metadata_only and not original_data.get(CONF_API_KEY)
+    ):
         return "saved_requires_credentials"
     if not await hass.config_entries.async_reload(target):
         raise SharedSettingsError("shared_board_reload_not_confirmed")

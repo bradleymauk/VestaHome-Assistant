@@ -1,0 +1,175 @@
+"""Group display preferences committed with role aliases on the retained worker."""
+
+import hashlib
+import json
+import re
+import unicodedata
+
+from .connected_role_management import operation_id
+from .connected_role_store import canonical
+from .domain.library import LibraryError
+from .gateway_approvals import ApprovalError
+
+FIELDS = frozenset({"name", "accent", "preview"})
+
+
+def field_value(field, value):
+    if type(value) is not str:
+        raise ApprovalError()
+    if field == "name":
+        if not 1 <= len(value.encode("utf-16-le")) // 2 <= 100 or value.strip() != value:
+            raise ApprovalError()
+        if any(
+            not (
+                unicodedata.category(c).startswith("L")
+                or unicodedata.category(c) == "Nd"
+                or c == " "
+            )
+            for c in value
+        ):
+            raise ApprovalError()
+    elif field == "accent":
+        if re.fullmatch(r"#[0-9A-F]{6}", value) is None:
+            raise ApprovalError()
+    elif field != "preview" or value not in {"Simple", "Realistic"}:
+        raise ApprovalError()
+    return value
+
+
+def profile(value):
+    if type(value) is not dict or set(value) != FIELDS:
+        raise ApprovalError()
+    return {key: field_value(key, value[key]) for key in sorted(FIELDS)}
+
+
+def validate(value):
+    profiles, operations = (
+        value.get("customizations", {}),
+        value.get("customization_operations", {}),
+    )
+    if (
+        type(profiles) is not dict
+        or type(operations) is not dict
+        or max(len(profiles), len(operations)) > 256
+    ):
+        raise ApprovalError()
+    for group, current in profiles.items():
+        if group not in value["groups"]:
+            raise ApprovalError()
+        profile(current)
+    for identity, receipt in operations.items():
+        operation_id(identity)
+        if type(receipt) is not dict or set(receipt) != {
+            "actor",
+            "fingerprint",
+            "group",
+            "revision",
+        }:
+            raise ApprovalError()
+        if (
+            receipt["group"] not in value["groups"]
+            or type(receipt["revision"]) is not int
+            or not 1 <= receipt["revision"] <= value["revision"]
+        ):
+            raise ApprovalError()
+        if any(
+            type(receipt[key]) is not str or re.fullmatch(r"[a-f0-9]{64}", receipt[key]) is None
+            for key in ("actor", "fingerprint")
+        ):
+            raise ApprovalError()
+
+
+def request(store, access, message, before_commit):
+    access.check()
+    if access.actor.controller:
+        raise LibraryError("connected_unauthorized")
+    current, group, actor = store.read(), access.principal.group, access.actor.digest.hex()
+    op = message["op"]
+    if op == "customization_get":
+        return dict(
+            group=group,
+            revision=str(current["revision"]),
+            profile=current.get("customizations", {}).get(group),
+            profiles={
+                identity: current["customizations"][canonical(current, identity)]
+                for identity in current["groups"]
+                if canonical(current, identity) in current.get("customizations", {})
+            },
+        )
+    operation = operation_id(message["operation"])
+    original = current.get("customization_operations", {}).get(operation)
+    if original is not None and original["actor"] != actor:
+        raise LibraryError("connected_unauthorized")
+    if op == "customization_original":
+        return original
+    proposal = {key: value for key, value in message.items() if key not in {"operation", "op"}}
+    if op == "customization_initialize":
+        proposal = dict(profile=profile(proposal["profile"]))
+    elif op == "customization_update":
+        if proposal["field"] not in FIELDS:
+            raise ApprovalError()
+        proposal["value"] = field_value(proposal["field"], proposal["value"])
+    else:
+        raise ApprovalError()
+    fingerprint = hashlib.sha256(
+        json.dumps([op, proposal], sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    if original is not None:
+        if original["fingerprint"] != fingerprint:
+            raise LibraryError("connected_unauthorized")
+        return original
+
+    def update(value):
+        originals = value.setdefault("customization_operations", {})
+        if len(originals) >= 256:
+            raise LibraryError("customization_history_full")
+        profiles = value.setdefault("customizations", {})
+        if op == "customization_initialize":
+            # A reconnecting member cannot replace its group's accepted state.
+            profiles.setdefault(group, proposal["profile"])
+        else:
+            if group not in profiles:
+                raise LibraryError("customization_unavailable")
+            profiles[group][proposal["field"]] = proposal["value"]
+        originals[operation] = dict(
+            actor=actor, fingerprint=fingerprint, group=group, revision=value["revision"] + 1
+        )
+
+    def commit():
+        access.check()
+        before_commit()
+
+    return store.change_presentation(current["revision"], update, commit)[
+        "customization_operations"
+    ][operation]
+
+
+def merge(value, source, target, primary):
+    if primary not in {source, target}:
+        raise ApprovalError()
+    profiles = value.get("customizations", {})
+    chosen = profiles.get(primary)
+    if chosen is not None:
+        profiles[target] = dict(chosen)
+    else:
+        profiles.pop(target, None)
+
+
+def headings(value):
+    return {
+        group: dict(name=current["name"], accent=current["accent"])
+        for group, current in value.get("customizations", {}).items()
+        if canonical(value, group) == group
+    }
+
+
+def decorate(result, value):
+    """Resolve admitted ownership references at read time without rewriting originals."""
+    for entry in result.get("entries", [result]):
+        ownership = entry.get("ownership")
+        if type(ownership) is not dict:
+            continue
+        group = canonical(value, ownership["owner_group"])
+        current = value.get("customizations", {}).get(group)
+        if current is not None:
+            entry.update(author=current["name"], author_accent=current["accent"])

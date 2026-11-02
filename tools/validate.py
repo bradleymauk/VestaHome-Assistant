@@ -106,6 +106,15 @@ def main():
     sys.addaudithook(deny_network)
     check_text()
     import_or_check()
+    from tools.import_owned_merge_contracts import import_or_check as check_owned_merge
+
+    check_owned_merge()
+    from tools.import_rotation_contracts import import_or_check as check_rotations
+
+    check_rotations()
+    from tools.import_hashtag_contracts import import_or_check as check_hashtags
+
+    check_hashtags()
     suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"))
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     if not passed_required_tests(result):

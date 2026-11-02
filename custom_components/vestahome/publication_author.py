@@ -1,0 +1,30 @@
+"""Private originating-computer references and current linked-user presentation."""
+
+import hashlib
+from uuid import NAMESPACE_URL, uuid5
+
+from .connected_role_store import canonical
+from .user_profiles import ASSISTANT_NAME
+
+PREFIX = "vhc_"
+ASSISTANT_ACTOR = "vestahome_assistant"
+
+
+def assistant_group(collection):
+    """Stable Assistant ownership within a collection, separate from HA login authority."""
+    return uuid5(NAMESPACE_URL, f"vestahome:{collection}:assistant")
+
+
+def computer_actor(client):
+    """Keep provenance distinguishable when a computer/profile is later unavailable."""
+    return PREFIX + hashlib.sha256(client.encode("utf-8")).hexdigest()
+
+
+def resolve(actor, value):
+    for client, computer in value["computers"].items():
+        if actor in (client, computer_actor(client)):
+            profile = value.get("customizations", {}).get(canonical(value, computer["group"]))
+            return None if profile is None else dict(name=profile["name"], accent=profile["accent"])
+    # An unresolved originating client never becomes Assistant. Native HA
+    # references keep the product's existing fixed-name presentation.
+    return None if actor.startswith(PREFIX) else dict(name=ASSISTANT_NAME, accent=None)

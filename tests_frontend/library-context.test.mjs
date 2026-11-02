@@ -65,8 +65,11 @@ test('Graphic solid colors use admitted order, readable tooltips and selection; 
   const {value,item}=fixture();value.graphicColors=node();const colors=['Red','Orange','Yellow','Green','Blue','Violet','White','Black'];value.selected={...item,color_pattern:true,colors,color:'Blue'};
   value.drawGraphicColors();assert.equal(value.graphicColors.style.visibility,'visible');assert.equal(value.graphicColors.children[0].textContent,UI_LABELS.GraphicColorMode);
   const buttons=value.patternControls.buttons;assert.deepEqual(buttons.map(button=>button.attributes['aria-label']),colors);assert.equal(buttons[4].attributes['aria-pressed'],'true');assert.equal(buttons[4].children[1].children[1].textContent,'Blue');assert.equal(buttons[4].children[1].children[0].dataset.color,'Blue');
-  value.selected={...item,color_pattern:false,colors,color:'Blue'};value.drawGraphicColors();assert.equal(value.graphicColors.style.visibility,'hidden');assert.equal(value.patternControls.buttons,buttons);assert.equal(buttons.every(button=>button.disabled),true);
+  value.selected={...item,color_pattern:false,colors,color:'Blue'};value.drawGraphicColors();assert.equal(value.graphicColors.style.visibility,'hidden');assert.equal(value.patternControls.buttons,buttons);assert.equal(buttons.every(button=>button.disabled),true);assert.equal(value.patternControls.swatches.style.visibility,'hidden');assert.equal(value.patternControls.swatches.inert,true);assert.equal(value.patternControls.swatches.attributes['aria-hidden'],'true');
   value.selected={...item,color_pattern:true,colors,color:'Red',hidden:true};value.drawGraphicColors();assert.equal(value.graphicColors.style.visibility,'hidden');
+  assert.equal(value.patternControls.swatches.style.visibility,'hidden');
+  value.selected={...item,color_pattern:true,colors,color:'Blue'};value.library.open=false;value.syncGraphicPatternControls();assert.equal(value.patternControls.swatches.style.visibility,'hidden');
+  value.library.open=true;value.drawGraphicColors();assert.equal(value.patternControls.swatches.style.visibility,'visible');assert.equal(value.patternControls.swatches.inert,false);
 }));
 
 test('Deleted multi-selection revalidates the pointed item/page without mutation and refuses stale reads',()=>withDocument(async()=>{
@@ -196,6 +199,23 @@ test('Context dismissal clears private targets/listeners and restores only a sti
   await value.openLibraryContext(row);row.isConnected=false;value.closeLibraryContext();assert.equal(row.focused,1);
 }));
 
+
+test('Replaced menu retires old callbacks and ignores detached action buttons',()=>withDocument(async()=>{
+  const {value,row,viewport}=fixture();await value.openLibraryContext(row);
+  const oldButton=value.contextChoices.children[0],oldResize=viewport.listeners.get('resize');
+  await value.openLibraryContext(row);const target=value.contextTarget;
+  oldButton.onclick();oldResize();
+  assert.equal(value.contextTarget,target);assert.equal(value.contextMenu.open,true);
+  assert.deepEqual(value.events,['preview','preview']);
+  value.closeLibraryContext();assert.equal(viewport.listeners.size,0);
+}));
+
+test('Menu presentation failure clears its private target and choices before returning',()=>withDocument(async()=>{
+  const {value,row,viewport}=fixture();value.contextMenu.showModal=()=>{throw new Error('synthetic dialog failure');};
+  await assert.rejects(value.openLibraryContext(row),/synthetic dialog failure/);
+  assert.equal(value.contextTarget,null);assert.equal(value.contextChoices.children.length,0);
+  assert.equal(viewport.listeners.size,0);assert.deepEqual(value.events,['preview']);
+}));
 test('Removed category ordering actions cannot dispatch even from a stale menu',()=>withDocument(async()=>{
   for(const action of ['order-up','order-down']){
     const {value,row}=fixture('category');
@@ -241,6 +261,15 @@ test('Inline invalid/duplicate names keep the editor; Escape changes nothing and
   const event={key:'Escape',preventDefault(){},stopPropagation(){}};value.working=true;editing.input.onkeydown(event);assert.equal(value.inlineCategory,editing);assert.equal(row.hidden,true);value.working=false;editing.input.onkeydown(event);assert.equal(value.inlineCategory,null);assert.equal(row.hidden,false);assert.equal(row.focused,1);
 }));
 
+
+test('Retired category editor buttons and Enter cannot submit a replacement draft',()=>withDocument(async()=>{
+  const {value,row}=fixture('category');await value.openLibraryContext(row);await value.chooseLibraryContext('edit');const old=value.inlineCategory;
+  value.closeInlineCategory(false);await value.openLibraryContext(row);await value.chooseLibraryContext('edit');const current=value.inlineCategory;
+  current.input.value='Retained category draft';old.save.onclick();old.input.onkeydown({key:'Enter',preventDefault(){},stopPropagation(){}});
+  assert.equal(value.inlineCategory,current);assert.equal(current.input.value,'Retained category draft');assert.equal(row.hidden,true);
+  assert.equal(old.input.value,'');assert.deepEqual(value.events,[]);
+}));
+
 test('Category Delete targets the menu category, not a previously selected filter, and stale review is rejected',()=>withDocument(async()=>{
   const {value,row}=fixture('category');await value.openLibraryContext(row);await value.chooseLibraryContext('delete');
   assert.deepEqual(value.events,[{command:'delete_category',args:{identity:'category',revision:'2',generation:'9',disposition:'empty'}}]);
@@ -261,6 +290,21 @@ test('Category selection refresh retains the row for a native double-click, whic
   value.drawCategoryRail(true);const row=host.children[1].children[0],label=row.children[0];value.drawCategoryRail(false);value.drawCategoryRail(true);assert.equal(host.children[1].children[0],row);assert.equal(row.children[0],label);
   const events=[];value.run=()=>events.push('selection');value.openLibraryContext=(source,event,action)=>events.push([source,event,action]);
   row.onclick({detail:2});assert.deepEqual(events,[]);row.ondblclick();assert.deepEqual(events,[[row,undefined,'edit']]);
+}));
+
+
+test('Category rail retires callbacks from old pages views detached rows and disabled rows',()=>withDocument(async()=>{
+  for(const mode of ['page','view','detached','disabled']){
+    const {value,library}=fixture('category'),host=node(),select={value:'category',selectedOptions:[{textContent:'Birthday'}]},events=[];
+    value.categoryPage={generation:'9',entries:[{id:'category',name:'Birthday',revision:'2',active_count:'3',deleted_count:'0'}],counts:{active:'3',deleted:'0',saved_active:'0',saved_deleted:'0'}};
+    library.querySelector=selector=>selector==='[data-category-rail]'?host:select;value.drawCategoryRail(true);
+    const button=host.children[1].children[0],click=button.onclick,double=button.ondblclick;
+    value.selectCategoryRow=()=>events.push('select');value.doubleClickCategory=()=>events.push('edit');
+    if(mode==='page'){value.categoryPage={...value.categoryPage};value.drawCategoryRail(true);assert.equal(host.children[1].children[0],button);}
+    if(mode==='view')value.view='deleted';if(mode==='detached')host.replaceChildren();if(mode==='disabled')button.disabled=true;
+    click({detail:1});double();assert.deepEqual(events,[],mode);
+    if(mode==='page'){button.onclick({detail:1});button.ondblclick();assert.deepEqual(events,['select','edit']);}
+  }
 }));
 
 test('A successful context deletion returns keyboard focus to the gallery instead of a tab',()=>withDocument(async()=>{

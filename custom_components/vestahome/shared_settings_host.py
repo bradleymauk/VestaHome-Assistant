@@ -25,12 +25,21 @@ class SharedSettingsHost:
         if self._loop is not current:
             raise SharedSettingsError("shared_settings_unavailable")
 
-    async def _run(self, call, admission, fence=None):
-        self._check_loop()
-        if self.closed or self.paused or self._pending is not None and not self._pending.done():
-            raise SharedSettingsError("shared_settings_busy")
+    async def _run(self, call, admission, fence=None, *, peer=None):
+        owners = (self,) if peer is None else (self, peer)
+        for owner in owners:
+            owner._check_loop()
+            if (
+                owner.closed
+                or owner.paused
+                or owner._pending is not None
+                and not owner._pending.done()
+            ):
+                raise SharedSettingsError("shared_settings_busy")
         admission()
         self._fence = fence
+        if peer is not None:
+            peer._fence = fence
 
         async def retained():
             try:
@@ -42,9 +51,11 @@ class SharedSettingsHost:
                 return None, "shared_settings_unavailable"
 
         self._pending = asyncio.create_task(retained(), name="vestahome-shared-settings")
+        if peer is not None:
+            peer._pending = self._pending
         try:
             result, error = await asyncio.shield(self._pending)
-            if self.closed or self.paused:
+            if any(owner.closed or owner.paused for owner in owners):
                 raise SharedSettingsError("shared_settings_closed")
             admission()
             if error:

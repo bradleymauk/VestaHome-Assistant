@@ -128,7 +128,7 @@ export const UI_LABELS = Object.freeze({
   "SettingsApplication": "Application",
   "SettingsDescription": "Manage your Vestaboards and application preferences.",
   "StartupBoardSelected": "Startup default",
-  "DiagnosticsHeading": "Application diagnostics",
+  "DiagnosticsHeading": "Diagnostics",
   "DiagnosticsRefresh": "refresh",
   "DiagnosticsRefreshed": "Diagnostic status refreshed.",
   "AboutDistributionLabel": "Distribution",

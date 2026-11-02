@@ -113,7 +113,7 @@ class ModelTests(unittest.TestCase):
 
     def test_protected_origin_is_exact_context_not_an_http_upgrade_or_path(self):
         for origin in (
-            "http://synthetic.invalid",
+            "ftp://synthetic.invalid",
             "https://user:secret@synthetic.invalid",
             "https://synthetic.invalid/a/..",
             "https://synthetic.invalid?secret",
@@ -128,7 +128,15 @@ class ModelTests(unittest.TestCase):
         ):
             with self.subTest(origin=origin[:8]), self.assertRaises(ApprovalError):
                 ApprovalState(origin, COORDINATOR)
-        self.assertEqual(ApprovalState("https://[::1]:8123/", COORDINATOR).revision, 0)
+        self.assertEqual(ApprovalState("https://127.0.0.1:8123/", COORDINATOR).revision, 0)
+
+    def test_lan_http_origin_roundtrip_preserves_scheme_and_rejects_public_literals(self):
+        for origin in ("http://ha.local:8123", "http://192.168.1.2:8123/", "https://ha.local/"):
+            state = ApprovalState(origin, COORDINATOR)
+            self.assertEqual(ApprovalState.decode(state.encode()).origin, origin)
+        for origin in ("http://8.8.8.8", "https://8.8.8.8", "http://0.0.0.0", "http://[::1]"):
+            with self.subTest(origin=origin), self.assertRaises(ApprovalError):
+                ApprovalState(origin, COORDINATOR)
 
     def test_invalid_new_client_is_rejected_before_sorting_private_rows(self):
         with self.assertRaises(ApprovalError):

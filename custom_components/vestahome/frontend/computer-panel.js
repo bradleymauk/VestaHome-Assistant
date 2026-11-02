@@ -29,12 +29,16 @@ export class ComputerPanel{
   page(name){
     if(this.roleMode&&name!=='computers')name='computers';
     this.pageName=name;
+    this.host.dataset.roleMode=String(this.roleMode);
+    this.tabs.hidden=this.roleMode;
+    const introduction=this.q('.settings-subtitle');if(introduction)introduction.hidden=this.roleMode;
     this.saveButton.hidden=name!=='computers'||this.roleMode;
     for(const tab of this.tabs.querySelectorAll('[data-sharing-tab]')){tab.hidden=this.roleMode&&tab.dataset.sharingTab!=='computers';tab.setAttribute('aria-selected',String(tab.dataset.sharingTab===name));}
     for(const page of this.host.querySelectorAll('[data-sharing-page]'))page.hidden=page.dataset.sharingPage!==name;
     for(const element of this.gateway.host.querySelectorAll('[data-sharing-legacy]'))element.hidden=name!=='recovery';
     // Pairing review is part of Computers; installation/checkpoint internals are recovery-only.
     for(const selector of ['[data-gateway-details]','[data-gateway-consent-label]','[data-gateway-summary]']){const element=this.gateway.q(selector);if(element)element.hidden=name!=='computers';}
+    if(this.roleMode&&!this.gateway.state?.pending&&this.gateway.state?.state==='ready'){const summary=this.gateway.q('[data-gateway-summary]');if(summary)summary.hidden=true;}
     const footer=this.gateway.q('[data-gateway-actions]');if(footer){footer.hidden=false;footer.dataset.sharingPage=name;for(const control of footer.querySelectorAll('button')){const recovery=control.hasAttribute('data-checkpoint-inspect')||control.hasAttribute('data-checkpoint-recover')||control.hasAttribute('data-checkpoint-activate')||control.hasAttribute('data-checkpoint-confirm')||control.hasAttribute('data-gateway-context');control.style.display=(recovery?name!=='recovery':name!=='computers')?'none':'';}}
   }
   close(){this.epoch++;this.state=null;this.roles.close();this.confirmation?.close();this.confirmation?.remove();this.confirmation=null;this.q('[data-computer-rows]').replaceChildren();}
@@ -42,7 +46,7 @@ export class ComputerPanel{
     if(this.busy||this.roles.busy||!this.gateway.active()||this.roleMode&&action!=='status')return;const epoch=this.epoch,hass=this.workspace.hass,connection=hass?.connection;this.busy=true;if(this.roleMode)this.roles.state=null;this.q('[data-computer-error]').textContent='';this.lock();
     try{const reply=await hass.callWS({type:'vestahome/computers',action,...(['status','retry-setup'].includes(action)?{}:{revision:this.state?.revision}),...fields});if(epoch!==this.epoch||!this.gateway.active()||hass!==this.workspace.hass||connection!==hass.connection||connection?.connected===false)return;if(reply?.version===2){this.roleMode=true;this.state=null;if(Object.keys(reply).sort().join()!=='result,version')throw Error(ERROR);this.roles.adopt(reply.result);this.page(this.pageName||'computers');return;}if(this.roleMode)throw Error(ERROR);this.state=computerState(reply);this.draw();}
     catch{if(epoch===this.epoch){if(this.roleMode){this.roles.state=null;this.roles.draw();}this.q('[data-computer-error]').textContent=ERROR;}}
-    finally{this.busy=false;if(epoch===this.epoch)this.lock();}
+    finally{this.busy=false;if(epoch===this.epoch){this.lock();if(this.roleMode&&this.roles.state)this.roles.watch?.();}}
   }
   async setup(action='status',operation=null){
     if(this.busy||!this.gateway.active())return;const epoch=this.epoch,hass=this.workspace.hass;this.busy=true;this.lock();

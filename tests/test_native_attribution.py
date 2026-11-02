@@ -204,6 +204,52 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await self.execute(journal.load)).completed)
         self.assertEqual(len(rows), len(set(rows)))
 
+    async def test_completion_journal_replace_failure_preserves_pending_actor_and_explicit_recovery(
+        self,
+    ):
+        value = replace(intent(), actor_id="original-user", operation_id=str(uuid4()))
+        store = BoardSettingsStore(self.root / "settings")
+        journal = BoardSaveJournal(self.root / "journal")
+        adapter = NativeOwner(value)
+        transaction = CombinedBoardSave(
+            store, journal, self.execute, adapter, lambda saved: native.record_save(None, saved)
+        )
+        replace_journal = journal.replace
+
+        def fail_completion(expected, proposed):
+            if proposed is not None and proposed.completed:
+                with patch(
+                    "custom_components.vestahome.board_save_journal.os.replace",
+                    side_effect=OSError(22, "synthetic private filesystem failure"),
+                ):
+                    return replace_journal(expected, proposed)
+            return replace_journal(expected, proposed)
+
+        with patch.object(journal, "replace", side_effect=fail_completion):
+            with self.assertRaisesRegex(BoardSettingsError, "^settings_unavailable$"):
+                await transaction.save(value)
+        pending = await self.execute(journal.load)
+        self.assertFalse(pending.completed)
+        self.assertEqual(pending.actor_id, "original-user")
+        self.assertEqual(adapter.rows, value.native_after)
+        self.assertEqual(await self.execute(store.load), value.after)
+        before = await self.execute(self.audit.snapshot)
+        self.assertTrue(before)
+        retained = journal.path.read_bytes()
+        self.assertNotIn(b"synthetic private filesystem failure", retained)
+        transaction = CombinedBoardSave(
+            store, journal, self.execute, adapter, lambda saved: native.record_save(None, saved)
+        )
+        token = NATIVE_ACTOR.set("recovering-admin")
+        try:
+            await transaction.recover()
+            await transaction.recover()
+        finally:
+            NATIVE_ACTOR.reset(token)
+        self.assertTrue((await self.execute(journal.load)).completed)
+        self.assertEqual(await self.execute(self.audit.snapshot), before)
+        self.assertEqual({row[3] for row in before}, {"original-user"})
+
     async def test_intent_actor_is_server_context_and_legacy_intents_remain_unknown(self):
         value = intent()
         self.assertIsNone(BoardSaveIntent.from_document(value.document()).actor_id)

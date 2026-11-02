@@ -160,6 +160,12 @@ class CatalogRecords:
         if result.rowcount != 1:
             raise LibraryError("stale_revision")
         self.records.changed = True
+        if (not current.hidden and updated.hidden and updated.replacement_id is None) or (
+            not current.purged and updated.purged
+        ):
+            from .rotation_records import remove_source
+
+            remove_source(self.records, current.original_id)
         return updated
 
     def hide_original(self, identity, revision, generation):
@@ -169,7 +175,11 @@ class CatalogRecords:
             raise LibraryError("protected_name")
         if state.hidden:
             return state
-        return self.update(state, hidden=True)
+        result = self.update(state, hidden=True)
+        from .rotation_records import remove_source
+
+        remove_source(self.records, identity)
+        return result
 
     def move_original(self, identity, revision, generation, category_id):
         """Move one visible original's category metadata, retaining its logical payload/rank."""

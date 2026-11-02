@@ -9,6 +9,8 @@ export const buttonFamilyStyles=`
   button{border:1px solid var(--divider-color);background:var(--vh-surface-action);color:var(--vh-text-primary);}
   :host button.primary,:host button[data-button-family="Primary"]{border-color:var(--vh-text-accent);background:var(--vh-text-accent);color:var(--vh-text-on-accent);}
   button[data-button-family="Secondary"]{background:var(--vh-surface-action);color:var(--vh-text-primary);}
+  :host .settings-board-actions button[data-button-family="Secondary"]{background:var(--vh-surface-action);color:var(--vh-text-primary);}
+  :host .settings-board-actions button[data-button-family="Secondary"]:not(:disabled):hover{border-color:var(--vh-text-accent);}
   button.danger,button.delete-button,button[data-button-family="Destructive"]{border-color:var(--vh-text-error);background:var(--vh-text-error);color:var(--vh-text-on-accent);}
   button.link,button.settings-footer-link,button[data-button-family="Link"]{background:transparent;border-color:transparent;color:var(--vh-text-accent);}
   :where(button:has(>svg),button[data-button-family="Icon"]){padding:6px;}

@@ -1,6 +1,7 @@
 """Private per-computer execution choices, never optional Library membership."""
 
 import json
+import logging
 import os
 import tempfile
 from pathlib import Path
@@ -57,6 +58,17 @@ def validate(value):
     return value
 
 
+_LOGGER = logging.getLogger(__name__)
+
+
+def _io_failure(stage, error):
+    # Fixed operation names and numeric codes, never paths/exception text.
+    code = error.errno if type(error.errno) is int else 0
+    native = getattr(error, "winerror", 0)
+    native = native if type(native) is int else 0
+    _LOGGER.error("Policy I/O failure: stage=%s code=%d native=%d", stage, code, native)
+
+
 class ComputerPolicyStore:
     """Worker-owned CAS; unreadable or missing registered state never grants access."""
 
@@ -70,6 +82,13 @@ class ComputerPolicyStore:
         self.observed = False
 
     def read(self):
+        try:
+            return self._read()
+        except OSError as error:
+            _io_failure("read", error)
+            raise
+
+    def _read(self):
         _off_loop()
         for path in (self.path, self.marker, *self.path.parents):
             try:
@@ -95,24 +114,39 @@ class ComputerPolicyStore:
         mutate(value)
         value["revision"] += 1
         data = json.dumps(self.validate(value), sort_keys=True, separators=(",", ":")).encode()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(prefix=".computers-", dir=self.path.parent)
+        temporary = None
+        failed = False
+        stage = "directory"
         try:
-            with os.fdopen(descriptor, "wb") as stream:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            stage = "temporary"
+            descriptor, temporary = tempfile.mkstemp(prefix=".computers-", dir=self.path.parent)
+            stage = "write"
+            try:
+                stream = os.fdopen(descriptor, "wb")
+            except BaseException:
+                try:
+                    os.close(descriptor)
+                except OSError as error:
+                    _io_failure("descriptor_cleanup", error)
+                raise
+            with stream:
                 stream.write(data)
                 stream.flush()
                 os.fsync(stream.fileno())
-            # Reserve the registration before replacement: a partial first write
-            # is unavailable instead of resetting approvals/defaults on restart.
+            stage = "authority"
             if before_commit is not None:
                 before_commit()
+            stage = "marker"
             if not self.marker.exists():
                 with self.marker.open("xb") as marker:
                     marker.write(self.marker_bytes)
                     marker.flush()
                     os.fsync(marker.fileno())
+            stage = "replace"
             os.replace(temporary, self.path)
             self.observed = True
+            stage = "directory_sync"
             if os.name == "posix":
                 handle = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY)
                 try:
@@ -120,8 +154,19 @@ class ComputerPolicyStore:
                 finally:
                     os.close(handle)
             return value
+        except BaseException as error:
+            failed = True
+            if isinstance(error, OSError):
+                _io_failure(stage, error)
+            raise
         finally:
-            Path(temporary).unlink(missing_ok=True)
+            if temporary is not None:
+                try:
+                    Path(temporary).unlink(missing_ok=True)
+                except OSError as error:
+                    _io_failure("cleanup", error)
+                    if not failed:
+                        raise
 
 
 def allows(snapshot, token, user, capability=None):

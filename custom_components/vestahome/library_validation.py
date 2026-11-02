@@ -40,7 +40,9 @@ def validate(records, *, catalog_text=None, catalog_version=None):
 
     connection.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
     try:
-        expected, version = schema_statements(), SCHEMA_VERSION
+        from .library_tag_records import schema_statements as tag_schema
+
+        expected, version = schema_statements() + tag_schema(), SCHEMA_VERSION
         if catalog_text is not None:
             from .library_catalog_schema import CATALOG_SCHEMA_VERSION, catalog_statements
 
@@ -60,7 +62,17 @@ def validate(records, *, catalog_text=None, catalog_version=None):
                 )
         elif catalog_version is not None:
             raise LibraryStorageError("unsupported_library_schema")
+        if version == 7:
+            from .owned_merge_schema import STATEMENTS, present
+            from .owned_merge_schema import validate as validate_merge
+
+            if present(connection):
+                validate_merge(connection)
+                expected += STATEMENTS
         result = _validate(records, check_deadline, expected, version)
+        from .library_tag_records import validate as validate_tags
+
+        validate_tags(records, check_deadline)
         if catalog_text is not None:
             from .library_catalog_schema import validate_catalog_records
 
@@ -85,8 +97,10 @@ def _validate(records, check_deadline, expected, version):
         connection.execute("SELECT 1 FROM sqlite_schema WHERE length(sql)>65536 LIMIT 1").fetchone()
         is None
     )
+    _require(0 < len(expected) <= 128)
     objects = connection.execute(
-        "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*' LIMIT 32"
+        "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*' LIMIT ?",
+        (len(expected) + 1,),
     ).fetchall()
     _require(len(objects) == len(expected) and {row[0] for row in objects} == set(expected))
     LibraryDatabase._metadata(connection, expected_version=version)
@@ -175,6 +189,8 @@ def _validate(records, check_deadline, expected, version):
             for identity, revision in outcome.references:
                 sql = "SELECT revision FROM categories WHERE id=? UNION ALL SELECT revision FROM items WHERE id=? UNION ALL SELECT revision FROM markers WHERE id=?"
                 parameters = (identity, identity, identity)
+                sql += " UNION ALL SELECT revision FROM rotations WHERE id=? UNION ALL SELECT revision FROM rotation_categories WHERE id=?"
+                parameters += (identity, identity)
                 if version >= 5:
                     sql += " UNION ALL SELECT revision FROM catalog_overlays WHERE id=?"
                     parameters += (identity,)
