@@ -63,22 +63,28 @@ def options(options, actor, action):
     return value
 
 
-async def project(hass, entry, stamp=None):
-    """Idempotent setup/reload projection; a missing legacy actor stays unknown."""
+async def _ready_owner(hass):
+    """Explicit setup/save/recovery can revalidate a failed retained worker."""
     from .library_host import async_setup_library
 
+    owner = await async_setup_library(hass)
+    if owner.service.state == "failed":
+        await owner.async_start()
+    return owner
+
+
+async def project(hass, entry, stamp=None):
+    """Idempotent setup/reload projection; a missing legacy actor stays unknown."""
     stamp = validate(entry.options.get(OPTION) if stamp is None else stamp)
     if stamp is None:
         return
-    owner = await async_setup_library(hass)
+    owner = await _ready_owner(hass)
     rows = ((stamp["action"], entry.entry_id + ":" + stamp["operation"], stamp["actor"]),)
     await owner.service._call(partial(owner.service.attribution_store.record, SCOPE, rows))
 
 
 async def record_save(hass, intent):
     """Project only changed boards; a pending journal retains actor on failure."""
-    from .library_host import async_setup_library
-
     if intent.actor_id is None:
         return
     before_profiles, after_profiles = dict(intent.before.profiles), dict(intent.after.profiles)
@@ -91,7 +97,7 @@ async def record_save(hass, intent):
         changed.append("preferred")
     if not changed:
         return
-    owner = await async_setup_library(hass)
+    owner = await _ready_owner(hass)
     rows = tuple(
         ("edit_board", identity + ":" + intent.operation_id, intent.actor_id)
         for identity in sorted(set(changed))

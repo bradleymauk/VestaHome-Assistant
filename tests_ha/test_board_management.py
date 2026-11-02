@@ -24,7 +24,19 @@ def draft(before):
     native = [
         {
             key: board[key]
-            for key in ("entry_id", "name", "virtual", "device_id", "area_id", "polling")
+            for key in (
+                "entry_id",
+                "name",
+                "virtual",
+                "device_id",
+                "area_id",
+                "polling",
+                "special_bit",
+                "board_id",
+                "origin",
+                "subscribe_to_updates",
+            )
+            if key in board
         }
         for board in before["boards"]
     ]

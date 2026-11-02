@@ -96,7 +96,8 @@ async def test_fresh_catalog_status_and_original_review_use_registered_admin_bou
         }
         prepared = await connected("prepare", **descriptor)
         result = await connected("execute", token=prepared["token"], confirmed=True, **descriptor)
-        assert result["affected"] == 1 and result["references"]
+        assert len(result["references"]) == 1
+        assert int(result["generation"]) > int(policy["generation"])
         denied, replies = connection(hass, admin=False)
         assert (await call(hass, denied, replies, action="status"))["error"][
             "code"

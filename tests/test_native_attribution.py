@@ -54,7 +54,7 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
 
         self.execute = execute
         self.library = SimpleNamespace(
-            service=SimpleNamespace(attribution_store=self.audit, _call=execute)
+            service=SimpleNamespace(attribution_store=self.audit, _call=execute, state="ready")
         )
         self.setup = patch(
             "custom_components.vestahome.library_host.async_setup_library",

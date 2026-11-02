@@ -276,6 +276,7 @@ class BoardSetupFlow:
         self._async_abort_entries_match({CONF_ORIGIN: draft.origin})
         await async_verify_connection(self.hass, draft)
         self._setup_alive()
+        self._async_abort_entries_match({CONF_ORIGIN: draft.origin})
         try:
             self._check_import_unique(
                 draft.origin, self._board_details["name"], self._board_details["board_id"]

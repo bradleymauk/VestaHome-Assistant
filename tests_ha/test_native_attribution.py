@@ -18,6 +18,7 @@ from custom_components.vestahome import async_remove_entry
 from custom_components.vestahome.board_settings_host import DATA_KEY as SETTINGS_KEY
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.native_attribution import OPTION, SCOPE
+from custom_components.vestahome.user_profiles import ASSISTANT_NAME, ProfileError
 from tests_ha.native_attribution_helpers import DATA, DOMAIN, requesting
 from tests_ha.native_attribution_helpers import native as native
 from tests_ha.test_board_management import draft
@@ -41,10 +42,18 @@ async def test_create_reload_and_worker_reopen_retain_original_actor(native, vir
     await native.reopen_library()
     assert await native.rows() == before
     owner = native.owner
-    await owner.service._call(owner.profiles.request, native.creator.id, "save", "Renamed creator")
-    assert (
-        await owner.service._call(owner.profiles.resolve_actor, before[0][3]) == "Renamed creator"
-    )
+    assert await owner.service._call(owner.profiles.request, native.creator.id, "read") == {
+        "name": ASSISTANT_NAME
+    }
+    with pytest.raises(ProfileError):
+        await native.hass.async_add_executor_job(
+            owner.profiles.request, native.creator.id, "save", "Renamed creator"
+        )
+    assert await owner.service._call(owner.connected_library.history_author, before[0][3]) == {
+        "name": ASSISTANT_NAME,
+        "accent": None,
+    }
+    assert await native.rows() == before
 
 
 @pytest.mark.parametrize("principal", [None, "nonadmin"])
@@ -136,10 +145,13 @@ async def test_removal_metadata_fault_recovers_original_receipt_after_worker_reo
         await native.hass.config_entries.async_remove(entry.entry_id)
         await native.hass.async_block_till_done()
     assert native.hass.config_entries.async_get_entry(entry.entry_id) is None
-    assert not (await native.owner.service._call(native.owner.service._schedules.snapshot))[
+    assert native.owner.service.state == "failed"
+    with pytest.raises(LibraryStorageError, match="library_not_ready"):
+        await native.owner.service._call(native.owner.service._schedules.snapshot)
+    assert not (await native.hass.async_add_executor_job(native.owner.service._schedules.snapshot))[
         "entries"
     ]
-    receipts = await native.owner.service._call(native.owner.native_removals.snapshot)
+    receipts = await native.hass.async_add_executor_job(native.owner.native_removals.snapshot)
     stamp = receipts["entries"][entry.entry_id]
     assert stamp["actor"] == native.reviewer.id
     with requesting(native.creator):
