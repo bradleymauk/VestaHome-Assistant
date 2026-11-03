@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
 import {LibraryNavigation} from '../custom_components/vestahome/frontend/library-navigation.js';
 
 test('Navigation port performs one bounded page read and rejects late session or scope replacement',async()=>{
@@ -13,4 +15,22 @@ test('Navigation port performs one bounded page read and rejects late session or
       selectLibraryItem:item=>events.push(item.id)};
     await new LibraryNavigation(api).navigateLibraryPage(1,{selectionOffset:0});assert.equal(reads,1);assert.deepEqual(events,mode==='current'?['next']:[],mode);
   }
+});
+
+test('Retained Saved links open Boards using the normal Library request owner',async()=>{
+  const category={value:'old-category'},status={textContent:'old-status'},calls=[];
+  const panel=Object.assign(Object.create(LibraryPanel.prototype),{view:'deleted',working:false,client:{unresolved:false},
+    library:{querySelector:selector=>selector==='[data-category]'?category:status},
+    run:async(_dialog,action)=>action(()=>{}),items:async(cursor,valid)=>{valid();calls.push({view:panel.view,category:category.value,cursor});}});
+  await panel.switchLibraryView('saved');
+  assert.deepEqual(calls,[{view:'graphics',category:'',cursor:null}]);
+  assert.equal(status.textContent,'');
+  await panel.switchLibraryView('saved');assert.equal(calls.length,1);
+  panel.client.unresolved=true;await panel.switchLibraryView('deleted');assert.equal(calls.length,1);
+});
+
+test('Production Library markup exposes Boards and Deleted without a Saved tab',async()=>{
+  const source=await readFile(new URL('../custom_components/vestahome/frontend/library-panel.js',import.meta.url),'utf8');
+  assert.doesNotMatch(source,/data-view=["']saved["']/u);
+  assert.match(source,/data-view="graphics"/u);assert.match(source,/data-view="deleted"/u);
 });

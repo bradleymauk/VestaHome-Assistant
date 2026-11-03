@@ -4,6 +4,56 @@ Owner-approved feature (2026-10-31), shared by WPF, independent Home Assistant a
 future macOS, in standalone and integrated modes. TODO BACK-114 owns delivery;
 this document records requirements, not a claim of complete implementation.
 
+## Library navigation update (2026-11-02)
+
+Remove the Saved tab from Windows and Home Assistant. Saved boards remain in
+Boards with their categories, names, content, ownership and recovery behavior;
+saved rotations remain in the Rotation editor. The Saved category and durable
+Saved collection are retained. This supersedes the older separate Saved-row
+presentation requirements in library.md, not their storage/lifecycle rules.
+Retained Saved navigation links route to Boards. HA Rotation UX parity remains
+separately deferred; removing Saved does not introduce a premature HA editor.
+
+In WPF Rotation, show Boards/Rotations navigation expanders only when active
+saved rotations exist; otherwise show board categories directly. Expand Boards
+through the available height. Rotation navigation contains All Rotations,
+populated category branches and the default Rotations category, with saved names
+under the selected filter. Refresh on activation and current metadata changes;
+there is no refresh-rotations button. An unchanged draft loads a selected rotation
+directly. A changed draft offers cancel, save or overwrite: cancel preserves it,
+save opens its modal and loads the selected rotation only after a successful
+commit, and overwrite replaces the draft with the selected rotation. Failed,
+cancelled, stale, role-review and uncertain writes cannot load the destination.
+Saving a trimmed, case-insensitive existing name stages a cancel-first overwrite
+modal, preserves the target identity/category and revalidates its exact captured
+revision and authority. Connected names retain their existing ownership namespace
+and normal role confirmation. Changed definitions archive the previous payload
+in Deleted in the same transaction as replacement; original replay creates no
+second archive. Tags, ownership and the private floor survive replacement.
+
+WPF Deleted uses Boards/Rotations category expanders. Boards has a category
+carousel above its selected preview; rotations has a scrollable list of named
+rotation carousels. Show the recorded deletion date and deleting user; missing
+historical attribution is explicitly Unknown author, never the content creator
+or the currently signed-in user. Full deleted rotation payloads load progressively
+in bounded batches as the list is scrolled, without record-page buttons or an
+outer horizontal scrollbar. Carousel interaction selects its containing rotation;
+Ctrl/Shift selection supports restoring or confirmed purging of the captured set.
+Each item retains its existing authority, revision and original-receipt checks;
+changed authority or uncertainty stops the remaining batch without replaying it.
+Existing collision recovery and retained-original behavior apply. Local display
+attribution for save/edit, overwrite archives and deletion commits with the content
+transaction; historical missing actors remain unknown. Board preview headings use
+one name line and indented deletion details above the rendered board.
+
+The shared publication composer owns Publish and recurrence-qualified Schedule
+captions. Carousels share their tile, dividers, badges, tooltips, spacing and
+overflow-aware paging; a bundled tooltip is only the V mark plus installed.
+History places its timing summary centered below the carousel. Use in library
+loads the acknowledged occurrences into Rotation, reading every authorized page
+at the same revision before replacing a draft; it never loads only the visible
+page or treats planned/uncertain occurrences as published content.
+
 ## Library composition
 
 - WPF uses a `Rotation` tab immediately after Boards. Its source area reuses
@@ -162,6 +212,10 @@ already physically displayed is not cleared by membership removal alone.
 History is immutable evidence of actual publications: removing membership cannot
 erase past sends or rewrite the original publisher. History and Schedule use a
 carousel instead of one preview, with timing and per-entry transition information.
+The History identity bit always identifies the destination Vestaboard, using the
+run's stable target identity and the existing board identity presentation. Never
+derive it from a rotation name or substitute a rotation glyph. An unavailable
+destination uses the existing unknown-identity presentation.
 Record the run/occurrence/slot identity and actual outcomes so a partial run is
 not reported as fully published. Preserve the initiating publisher through HA;
 resolve current name/accent through the existing identity presentation boundary.

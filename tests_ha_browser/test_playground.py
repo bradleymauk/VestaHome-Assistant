@@ -169,7 +169,8 @@ async def test_history_extended_selection_cancel_delete_and_adjacent_focus(virtu
     await expect(history.locator("[data-refresh]")).to_be_enabled()
     await rows.nth(1).click(modifiers=["Shift"])
     await expect(history.locator("[data-refresh]")).to_be_enabled()
-    await expect(history.locator("[data-count]")).to_have_text("2 selected")
+    await expect(history.get_by_role("option", selected=True)).to_have_count(2)
+    await expect(history.locator("[data-count]")).to_be_empty()
     await expect(history.locator("[data-detail]")).not_to_be_visible()
     await expect(history.locator("[data-row-action]:visible")).to_have_count(0)
     await expect(history.locator("[data-load]")).to_be_disabled()
@@ -487,7 +488,7 @@ async def test_command_layout_matches_wpf_action_placement(installation, browser
             == "right"
         )
     await expect(workspace.locator("[data-library]")).to_be_enabled()
-    await expect(workspace.locator("[data-save-board]")).to_be_enabled()
+    await expect(workspace.locator("button[data-save-board]")).to_be_enabled()
     await expect(workspace.locator("[data-history]")).to_be_enabled()
     await expect(workspace.locator(".action-rail svg")).to_have_count(3)
     increase = workspace.get_by_role("button", name="Increase Step size", exact=True)

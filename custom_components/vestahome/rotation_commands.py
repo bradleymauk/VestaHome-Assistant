@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import replace
+from uuid import uuid4
 
 from . import library_wire as wire
 from . import rotation_records as records
@@ -273,4 +274,20 @@ class RotationCommands:
             creator, lineage = self.access.actor.client, value.id
         if len(value.to_json().encode("utf-8")) > 240 * 1024:
             raise LibraryError("rotation_too_large")
+        if (
+            command == "rotation_save"
+            and previous
+            and rotation_json.to_json(previous.definition)
+            != rotation_json.to_json(value.definition)
+        ):
+            # The recovery copy and replacement belong to the existing receipt
+            # transaction; rollback and original replay cover them together.
+            archived = replace(
+                previous,
+                id=str(uuid4()),
+                revision=1,
+                deleted=True,
+                deleted_utc=self.owner.commands._timestamp(),
+            )
+            records.write(self.records, archived, creator=creator, lineage=lineage)
         return records.write(self.records, value, creator=creator, lineage=lineage)

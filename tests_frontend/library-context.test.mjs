@@ -292,6 +292,18 @@ test('Category selection refresh retains the row for a native double-click, whic
   row.onclick({detail:2});assert.deepEqual(events,[]);row.ondblclick();assert.deepEqual(events,[[row,undefined,'edit']]);
 }));
 
+test('A rejected Library refresh retires category gestures and disables stale counts while retaining row identity',()=>withDocument(async()=>{
+  const {value,library}=fixture('category'),host=node(),select={value:'category',selectedOptions:[{textContent:'Birthday'}]},controls=new Map();
+  value.categoryPage={generation:'9',entries:[{id:'category',name:'Birthday',revision:'2',active_count:'3',deleted_count:'0'}],counts:{active:'3',deleted:'0',saved_active:'0',saved_deleted:'0'}};
+  library.querySelector=selector=>{if(selector==='[data-category-rail]')return host;if(selector==='[data-category]')return select;if(!controls.has(selector))controls.set(selector,node());return controls.get(selector);};
+  value.drawCategoryRail(true);const row=host.children[0].children[0];value.categorySelection={row,pendingEdit:true};
+  value.readItems=async()=>{throw Object.assign(new Error('Synthetic generation disagreement'),{code:'stale_page'});};
+  await assert.rejects(LibraryPanel.prototype.items.call(value,null,()=>{}),{code:'stale_page'});
+  assert.equal(value.railReady,false);assert.equal(value.categorySelection,null);assert.equal(value.pageScope,null);assert.deepEqual(value.pageEntries,[]);
+  assert.equal(host.children[0].children[0],row);assert.equal(row.disabled,true);assert.equal(row.children[1].textContent,'—');
+  assert.equal(row.attributes['aria-label'],'All categories (count unavailable)');assert.equal(library.attributes['aria-busy'],undefined);
+}));
+
 
 test('Category rail retires callbacks from old pages views detached rows and disabled rows',()=>withDocument(async()=>{
   for(const mode of ['page','view','detached','disabled']){

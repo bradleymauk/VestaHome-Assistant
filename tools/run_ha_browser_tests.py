@@ -21,7 +21,15 @@ from tools.run_ha_tests import (  # noqa: E402
 )
 
 ENGINES = ("chromium", "firefox")
-SUITES = ("catalog_library", "library", "playground", "templates", "themes", "workspace")
+SUITES = (
+    "catalog_library",
+    "library",
+    "library_navigation",
+    "playground",
+    "templates",
+    "themes",
+    "workspace",
+)
 ENGINE_ENV = "VESTAHOME_TEST_BROWSER_ENGINE"
 
 

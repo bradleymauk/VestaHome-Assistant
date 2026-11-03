@@ -1,112 +1,127 @@
-"""Authored installed starter UI checks, using isolated HA and fake provider I/O."""
+"""Deferred starter UI with retained metadata through the actual admin carrier."""
+
+from unittest.mock import patch
+from uuid import uuid4
 
 from playwright.async_api import expect
 
-from tests_ha_browser.test_library import change, library_dialog, seed
+from tests_ha_browser.test_library import change, library_dialog, seed, select_category
 from tests_ha_browser.test_workspace import browser_engine as browser_engine
 from tests_ha_browser.test_workspace import browser_page as browser_page
 from tests_ha_browser.test_workspace import open_workspace
 
 
-async def test_starters_parameters_undoable_transfer_and_current_separation(
-    installation, browser_page
-):
-    page, _ = browser_page
-    workspace = await open_workspace(installation, browser_page)
-    before = await workspace.evaluate("element=>element.draft.snapshot()")
-    current = await workspace.locator("[data-current]").inner_text()
-    library = await library_dialog(workspace, "graphics")
-    bounds = await library.bounding_box()
-    await library.locator('[data-view="templates"]').click()
-    panel = library.locator("[data-template-panel]")
-    await expect(panel.locator("[data-template-id]")).to_have_count(4)
-    await expect(panel.locator("[data-template-board] .cell")).to_have_count(132)
-    assert await library.bounding_box() == bounds
-    await panel.locator("[data-template-message]").fill("HELLO HOME")
-    await expect(library.locator("[data-template-load]")).to_be_disabled()
-    await panel.locator("[data-template-message]").press("Enter")
-    await expect(library.locator("[data-template-load]")).to_be_enabled()
-    await expect(panel.locator("[data-template-preview]")).to_be_focused()
-    await library.locator("[data-template-load]").click()
-    await expect(library).not_to_be_visible()
-    await expect(workspace.locator("[data-current]")).to_have_text(current)
-    assert await workspace.evaluate("element=>element.draft.snapshot()") != before
-    await page.keyboard.press("Control+z")
-    assert await workspace.evaluate("element=>element.draft.snapshot()") == before
+async def template_request(workspace, request):
+    """Seed/read existing backend state without exposing deferred UI controls."""
+    return await workspace.evaluate(
+        """async (element, request) => JSON.parse((await element.hass.callWS({
+            type:'vestahome/templates', payload:JSON.stringify(request)
+        })).payload)""",
+        request,
+    )
 
 
-async def test_starter_lifecycle_reload_keyboard_and_cancel_first_review(
-    installation, browser_page
-):
-    page, _ = browser_page
-    workspace = await open_workspace(installation, browser_page)
-    library = await library_dialog(workspace, "graphics")
-    await library.locator('[data-view="templates"]').click()
-    panel = library.locator("[data-template-panel]")
-    await panel.locator("[data-template-initialize]").click()
-    await expect(panel.locator("[data-template-initialize]")).to_be_hidden()
-    first = panel.locator('[data-template-id="warm-welcome"]')
-    await first.press("ArrowDown")
-    await expect(panel.locator('[data-template-id="birthday-greeting"]')).to_be_focused()
-    await panel.locator('[data-template-id="birthday-greeting"]').press("Home")
-    await library.locator("[data-template-delete]").click()
-    await expect(first).to_have_count(0)
-    await page.reload()
-    workspace = page.locator("vestahome-workspace")
-    library = await library_dialog(workspace, "deleted")
+async def assert_starters_deferred(library):
+    await expect(library.get_by_role("button", name="Templates", exact=True)).to_have_count(0)
+    await expect(library.locator('[data-view="templates"]')).to_have_count(0)
     await expect(
-        library.get_by_role("button", name="restore template — Warm welcome", exact=True)
-    ).to_be_visible()
-    await library.get_by_role(
-        "button", name="Permanently delete template — Warm welcome", exact=True
-    ).click()
-    review = workspace.get_by_role("dialog", name="Permanently delete template?", exact=True)
-    await expect(review.locator("[data-template-cancel]")).to_be_focused()
-    await review.locator("[data-template-cancel]").click()
-    await library.get_by_role("button", name="restore template — Warm welcome", exact=True).click()
-    await library.locator('[data-view="templates"]').click()
-    await expect(library.locator('[data-template-id="warm-welcome"]')).to_be_visible()
+        library.locator("[data-template-panel],[data-template-load],[data-template-initialize]")
+    ).to_have_count(0)
+    await expect(library.locator("[data-deleted-template]")).to_have_count(0)
 
 
-async def test_mixed_selection_cancel_first_review_and_atomic_restore_survive_reload(
-    hass, installation, browser_page
+async def test_deferred_starters_do_not_initialize_or_change_draft_and_current(
+    installation, browser_page
 ):
     page, _ = browser_page
     workspace = await open_workspace(installation, browser_page)
-    current = await workspace.locator("[data-current]").inner_text()
-    created = await seed(hass, "Synthetic mixed recovery")
+    await workspace.locator("[data-input]").focus()
+    await page.keyboard.type("draft")
+    draft = await workspace.evaluate("element=>element.draft.snapshot()")
+    current = await workspace.locator("[data-current] .cell").all_text_contents()
+    before = await template_request(workspace, {"op": "status"})
+    assert before["state"] == "uninitialized"
+    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        library = await library_dialog(workspace, "graphics")
+        await assert_starters_deferred(library)
+        await library.locator('[data-view="deleted"]').click()
+        await assert_starters_deferred(library)
+        await library.locator("[data-close]").click()
+        assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
+        assert await workspace.locator("[data-current] .cell").all_text_contents() == current
+        assert await template_request(workspace, {"op": "status"}) == before
+        publish.assert_not_called()
+
+
+async def test_retained_starter_metadata_and_preview_survive_navigation_and_reload(
+    installation, browser_page, hass
+):
+    page, _ = browser_page
+    workspace = await open_workspace(installation, browser_page)
+    state = await template_request(workspace, {"op": "initialize"})
+    await template_request(
+        workspace,
+        {
+            "op": "hide",
+            "request_id": str(uuid4()),
+            "store_id": state["store_id"],
+            "generation": state["generation"],
+            "identities": ["warm-welcome"],
+        },
+    )
+    retained = await template_request(workspace, {"op": "status"})
+    assert retained["entries"][0]["hidden"] is True
+    await seed(hass, "Retained board during deferral")
+    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        library = await library_dialog(workspace, "graphics")
+        await assert_starters_deferred(library)
+        await select_category(library, "Saved")
+        await expect(
+            library.get_by_role("button", name="Retained board during deferral", exact=True)
+        ).to_be_visible()
+        await page.reload()
+        workspace = page.locator("vestahome-workspace")
+        library = await library_dialog(workspace, "graphics")
+        await assert_starters_deferred(library)
+        await select_category(library, "Saved")
+        await expect(
+            library.get_by_role("button", name="Retained board during deferral", exact=True)
+        ).to_be_visible()
+        assert await template_request(workspace, {"op": "status"}) == retained
+        preview = await template_request(
+            workspace,
+            {
+                "op": "preview_deleted",
+                "id": "warm-welcome",
+                "parameters": retained["catalog"][0]["defaults"],
+                "store_id": retained["store_id"],
+                "generation": retained["generation"],
+            },
+        )
+        assert len(preview["message"]["bits"]) == 6
+        assert all(len(row) == 22 for row in preview["message"]["bits"])
+        publish.assert_not_called()
+
+
+async def test_deferred_starter_controls_leave_deleted_boards_and_current_intact(
+    installation, browser_page, hass
+):
+    page, _ = browser_page
+    workspace = await open_workspace(installation, browser_page)
+    state = await template_request(workspace, {"op": "initialize"})
+    created = await seed(hass, "Deleted board during deferral")
     identity, revision = created.references[0]
     await change(hass, "delete", identity, revision)
-    library = await library_dialog(workspace, "templates")
-    await library.locator("[data-template-initialize]").click()
-    await expect(library.locator("[data-template-initialize]")).to_be_hidden()
-    await library.locator("[data-template-delete]").click()
-    await library.locator('[data-view="deleted"]').click()
-    board = library.locator(f'[data-item="{identity}"]')
-    starter = library.locator('[data-deleted-template="warm-welcome"]')
-    await board.click()
-    await starter.click(modifiers=["Control"])
-    await expect(library.locator("[data-recovery-selection]")).to_have_text(
-        "2 selected on this page."
-    )
-    await library.locator("[data-purge-selected]").click()
-    review = workspace.get_by_role("dialog", name="Permanently delete selected items?", exact=True)
-    await expect(review.locator("[data-mixed-cancel]")).to_be_focused()
-    await expect(review.locator("[data-mixed-review-list] li")).to_have_count(2)
-    await review.locator("[data-mixed-cancel]").click()
-    await expect(board).to_have_attribute("aria-pressed", "true")
-    await expect(starter).to_have_attribute("aria-pressed", "true")
-    await library.locator("[data-restore-selected]").click()
-    restore = workspace.get_by_role("dialog", name="Restore deleted items?", exact=True)
-    await expect(restore.locator("[data-mixed-cancel]")).to_be_focused()
-    await restore.locator("[data-mixed-submit]").click()
-    await expect(restore).not_to_be_visible()
-    await expect(library.locator("[data-status]")).to_contain_text("2 items")
-    await page.reload()
-    workspace = page.locator("vestahome-workspace")
-    library = await library_dialog(workspace, "saved")
-    await expect(library.locator(f'[data-item="{identity}"]')).to_be_visible()
-    await library.locator('[data-view="templates"]').click()
-    await expect(library.locator('[data-template-id="warm-welcome"]')).to_be_visible()
-    await library.locator("[data-close]").click()
-    await expect(workspace.locator("[data-current]")).to_have_text(current)
+    current = await workspace.locator("[data-current] .cell").all_text_contents()
+    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        library = await library_dialog(workspace, "deleted")
+        await assert_starters_deferred(library)
+        await expect(library.locator(f'[data-item="{identity}"]')).to_be_visible()
+        await page.reload()
+        workspace = page.locator("vestahome-workspace")
+        library = await library_dialog(workspace, "deleted")
+        await assert_starters_deferred(library)
+        await expect(library.locator(f'[data-item="{identity}"]')).to_be_visible()
+        assert await template_request(workspace, {"op": "status"}) == state
+        assert await workspace.locator("[data-current] .cell").all_text_contents() == current
+        publish.assert_not_called()

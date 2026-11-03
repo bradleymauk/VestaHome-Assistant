@@ -1,5 +1,38 @@
 # VestaHome Assistant work status
 
+2026-11-03, BACK-066 resumed checkpoint: local foundation passes 1,746 and
+frontend passes 691, with no failures/skips and pinned lint/format/source checks.
+All six retained browser families have causal code/assertion fixes ready for the
+fourteen-partition matrix: fail-closed category generations, purge warnings,
+History selection, save-button/dialog selectors, deferred starter exposure with
+retained admin-carrier data, and fixed semantic/brand theme invariants. No deferred
+feature or Rotation parity is enabled. The old Windows foundation/scale retry
+passes at 7a58f1c; updated browser/runtime acceptance is still pending. Publish
+the reviewed cohesive checkpoint under the owner's earlier CI approval; the
+existing draft PR triggers its workflow. Main WPF UX changes stay local/paused.
+
+2026-11-02: Owner resumed BACK-066 CI reconciliation and paused WPF UX review;
+Rotation UX parity remains deferred under BACK-130. The cancelled Windows
+foundation job in run 41557997944 is retried at its original source. Local
+reconciliation fixes fail-closed category/count invalidation after a rejected
+refresh and aligns browser save/purge/History assertions with existing controls.
+No new Rotation UX or live HA/device access is authorized by this scope change.
+The earlier CI commit/push approval applies to the resumed HA checkpoint; paused
+WPF UX remains local. Main TODO owns current evidence and remaining browser families.
+
+2026-11-02, latest BACK-117/118 follow-through: Saved navigation is removed;
+retained links and saved content use Boards/categories. Rotation content updates
+archive the previous definition in the same SQL/receipt transaction, preserving
+metadata and replay safety. Local socket-denied foundation passes 1,746 and the
+final frontend collection passes 690, without skips/failures. Imported Rotation
+contract checks, lint/source/format policy and ten browser-policy tests pass.
+Browser coverage now uses fourteen required engine/module partitions including
+library_navigation; obsolete Saved-only row cases are retired and retained flows
+use visible Boards categories/carousels. No hosted browser run or CI resumption
+is claimed. Earlier browser failures remain BACK-066; main TODO owns priority
+and WPF evidence. HA Rotation UX parity stays deferred under BACK-130. No live HA,
+device, deployment, commit or push.
+
 2026-11-02: Owner paused CI after code 7a58f1c / run 41557997944 and resumed WPF
 Rotation review in the main repository. Do not trigger new CI while paused. Local
 foundation passes 1,745; hosted native 294, HTTP seven, frontend 688 per OS and

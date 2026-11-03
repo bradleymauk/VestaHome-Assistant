@@ -11,6 +11,7 @@ from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.library_host import DATA_KEY
 from custom_components.vestahome.library_initialization import InstallationLibrary
 from tests_ha_browser.library_seed import connected_change
+from tests_ha_browser.library_ui import select_category
 from tests_ha_browser.test_workspace import browser_engine as browser_engine
 from tests_ha_browser.test_workspace import browser_page as browser_page
 from tests_ha_browser.test_workspace import open_workspace
@@ -30,7 +31,10 @@ async def library_dialog(workspace, view="saved"):
     await expect(dialog).to_be_visible()
     await expect(dialog.locator('[data-view="graphics"]')).to_be_enabled()
     await expect(dialog.locator('[data-view="graphics"]')).to_have_attribute("aria-pressed", "true")
-    # Tests needing the Saved list select it explicitly; opening Library matches WPF Graphics.
+    # Saved content is part of Boards; retained callers use the same live surface.
+    if view == "saved":
+        await select_category(dialog, "Saved")
+        return dialog
     if view != "graphics":
         await dialog.locator(f'[data-view="{view}"]').click()
     await expect(dialog.locator(f'[data-view="{view}"]')).to_be_enabled()
@@ -38,7 +42,7 @@ async def library_dialog(workspace, view="saved"):
 
 
 async def save_dialog(workspace):
-    await workspace.locator("[data-save-board]").click()
+    await workspace.locator("button[data-save-board]").click()
     dialog = workspace.locator("[data-permanent-save]")
     await expect(dialog.locator("[data-library-name]")).to_be_editable()
     await expect(dialog.locator("[data-library-name]")).to_be_focused()
@@ -78,34 +82,6 @@ async def seed(hass, name):
     return await change(hass, "create", name, SAVED_CATEGORY_ID, LogicalMessage.blank())
 
 
-@pytest.mark.parametrize("view", ["saved", "deleted"])
-async def test_selected_board_expands_inline_and_multi_selection_removes_it(
-    installation, browser_page, hass, view
-):
-    workspace = await open_workspace(installation, browser_page)
-    for name in ("Inline first", "Inline second"):
-        result = await seed(hass, name)
-        if view == "deleted":
-            identity, revision = result.references[0]
-            await change(hass, "delete", identity, revision)
-    library = await library_dialog(workspace, view)
-    rows = library.locator("[data-item]")
-    preview = library.locator("[data-inline-board-preview]")
-    await rows.first.click()
-    await expect(preview).to_have_count(1)
-    await expect(preview).to_be_visible()
-    await expect(preview.locator(".cell")).to_have_count(132)
-    bounds = await rows.first.bounding_box()
-    expanded = await preview.bounding_box()
-    assert bounds is not None and expanded is not None
-    assert expanded["y"] >= bounds["y"] + bounds["height"]
-    await rows.nth(1).click(modifiers=["Control"])
-    await expect(preview).to_have_count(0)
-    await rows.nth(1).click(modifiers=["Control"])
-    await expect(preview).to_have_count(1)
-    await expect(preview).to_be_visible()
-
-
 async def change(hass, *args, **kwargs):
     owner = hass.data[DATA_KEY]
     if owner.connected_library is not None:
@@ -113,18 +89,6 @@ async def change(hass, *args, **kwargs):
     service = owner.service
     reserved = await service.async_prepare(*args, **kwargs)
     return await service.async_execute(reserved, *args, **kwargs)
-
-
-async def select_category(library, name):
-    """Categories are selected through the visible Graphics rail, never hidden form state."""
-    await library.locator('[data-view="graphics"]').click()
-    option = library.get_by_role("option", name=name, exact=True, include_hidden=True)
-    identity = await option.get_attribute("value")
-    assert identity is not None
-    row = library.locator("[data-category-rail]").locator(f'[data-category-id="{identity}"]')
-    await row.click()
-    await expect(row).to_have_attribute("aria-pressed", "true")
-    await expect(row).to_be_enabled()
 
 
 async def category_action(workspace, library, action):
@@ -152,7 +116,7 @@ async def create_category(workspace, library, name):
     await dialog.locator("[data-submit]").click()
     await expect(dialog).not_to_be_visible()
     if not graphics:
-        await library.locator('[data-view="saved"]').click()
+        await library.locator('[data-view="graphics"]').click()
 
 
 async def test_drag_reorder_cross_category_and_confirmed_new_category(
@@ -319,11 +283,8 @@ async def test_graphics_fetches_only_visible_thumbnails_and_revalidates_selectio
     repository = await hass.async_add_executor_job(
         lambda: hass.data[DATA_KEY].service._repository.repository
     )
-    library = await library_dialog(workspace)
     with patch.object(repository, "get", wraps=repository.get) as reads:
-        await expect(library.locator("[data-items] [data-item]")).to_have_count(32)
-        assert reads.call_count == 0
-        await library.locator('[data-view="graphics"]').click()
+        library = await library_dialog(workspace, view="graphics")
         await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
         await expect(library.locator("[data-thumbnail]")).to_have_count(4)
         await expect(library.locator("[data-thumbnail] .cell")).to_have_count(528)
@@ -354,7 +315,7 @@ async def test_graphics_fetches_only_visible_thumbnails_and_revalidates_selectio
         library = await library_dialog(workspace)
         await library.locator('[data-view="graphics"]').click()
         await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
-        await library.locator("[data-next]").click()
+        await library.locator("[data-items] [data-item]").first.press("End")
         await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
         await expect(library.locator("[data-thumbnail]")).to_have_count(2)
         await expect(library.locator("[data-carousel-next]")).to_be_disabled()
@@ -383,7 +344,7 @@ async def test_graphics_changed_generation_clears_batch_and_requires_refresh(
         return item
 
     with patch.object(repository, "get", new=change_during_read):
-        await library.locator('[data-view="graphics"]').click()
+        await library.locator("[data-refresh-library]").click()
         await expect(library.locator("[data-error]")).to_contain_text("The Library changed")
     await expect(library.locator("[data-thumbnail]")).to_have_count(0)
     await expect(library.locator("[data-detail] .cell")).to_have_count(0)
@@ -414,6 +375,7 @@ async def test_graphics_minimum_desktop_bounds_keyboard_delete_and_session_clean
         "element=>({client:element.clientWidth,scroll:element.scrollWidth})"
     )
     assert dimensions["scroll"] <= dimensions["client"] + 1
+    await library.locator("[data-items] [data-item]").first.press("End")
     row = library.get_by_role("button", name="Item 4", exact=True)
     await row.focus()
     await page.keyboard.press("Enter")
@@ -429,63 +391,11 @@ async def test_graphics_minimum_desktop_bounds_keyboard_delete_and_session_clean
     await expect(library).not_to_be_visible()
     await expect(library.locator("[data-thumbnail]")).to_have_count(0)
     library = await library_dialog(workspace)
-    await expect(library.locator('[data-view="saved"]')).to_have_attribute("aria-pressed", "true")
-    await expect(library.locator("[data-thumbnail]")).to_have_count(0)
-    await expect(library.locator("[data-items] [data-item]")).to_have_count(5)
-
-
-async def test_saved_inline_edit_cancel_duplicate_atomic_save_and_reload(
-    installation, browser_page, hass
-):
-    workspace = await open_workspace(installation, browser_page)
-    page, _ = browser_page
-    destination = (await change(hass, "add_category", "Destination")).references[0][0]
-    await seed(hass, "Before edit")
-    await seed(hass, "Taken")
-    draft = await workspace.evaluate("element=>element.draft.snapshot()")
-    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
-        library = await library_dialog(workspace)
-        row = library.get_by_role("button", name="Before edit", exact=True)
-        await row.dblclick()
-        editor = library.locator("[data-saved-editor]")
-        await expect(editor.locator("[data-library-name]")).to_be_focused()
-        await editor.locator("[data-library-name]").fill("Discarded")
-        await editor.locator("[data-category]").select_option(destination)
-        await editor.press("Escape")
-        await expect(editor).to_have_count(0)
-        await expect(row).to_be_focused()
-        await row.dblclick()
-        await editor.locator("[data-library-name]").fill("Taken")
-        await editor.locator("[data-category]").select_option(destination)
-        await editor.locator("[data-inline-save]").click()
-        await expect(library.locator("[data-error]")).to_contain_text("Choose a different name")
-        await expect(editor.locator("[data-library-name]")).to_have_value("Taken")
-        await expect(editor.locator("[data-category]")).to_have_value(destination)
-        await editor.locator("[data-library-name]").fill("After edit")
-        generation = int(
-            await workspace.evaluate("element=>element.libraryPanel.pageScope.generation")
-        )
-        await editor.locator("[data-inline-save]").click()
-        await expect(editor).to_have_count(0)
-        after = library.get_by_role("button", name="After edit", exact=True)
-        await expect(after).to_be_focused()
-        assert (
-            int(await workspace.evaluate("element=>element.libraryPanel.pageScope.generation"))
-            == generation + 1
-        )
-        assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
-        await library.locator("[data-close]").click()
-        await page.reload()
-        await expect(workspace.locator("[data-library]")).to_be_enabled()
-        library = await library_dialog(workspace)
-        await expect(library.get_by_role("button", name="Before edit", exact=True)).to_have_count(0)
-        await library.get_by_role("button", name="After edit", exact=True).click()
-        await expect(item_action(library, "edit")).to_be_enabled()
-        assert (
-            await workspace.evaluate("element=>element.libraryPanel.selected.category_id")
-            == destination
-        )
-        publish.assert_not_called()
+    await expect(library.locator('[data-view="graphics"]')).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    await expect(library.locator("[data-thumbnail]")).to_have_count(4)
+    await expect(library.locator("[data-carousel-position]")).to_contain_text("1–4 of 5")
 
 
 async def test_library_defaults_to_graphics_and_save_enter_keeps_overwrite_cancel_safe(
@@ -528,11 +438,6 @@ async def test_gallery_shortcuts_ignore_other_focus_modifiers_and_return_undo_fo
     await seed(hass, "Keyboard parity")
     library = await library_dialog(workspace)
     row = library.get_by_role("button", name="Keyboard parity", exact=True)
-    await row.click()
-    await expect(item_action(library, "delete")).to_be_enabled()
-    await row.press("Delete")
-    await expect(row).to_be_visible()  # Saved does not own the gallery shortcut.
-    await library.locator('[data-view="graphics"]').click()
     await row.click()
     await expect(item_action(library, "delete")).to_be_enabled()
     for shortcut in ("Shift+Delete", "Control+Delete", "Alt+Delete"):
@@ -628,7 +533,7 @@ async def test_category_stale_confirmation_archive_and_identity_safe_restore(
     await expect(item_action(library, "restore")).to_be_enabled()
     await item_action(library, "restore").click()
     await expect(library.locator("[data-status]")).to_have_text("Restored: Candle")
-    await library.locator('[data-view="saved"]').click()
+    await select_category(library, "Saved")
     await library.locator("[data-category-first]").click()
     await select_category(library, "Birthday (restored 1)")
     await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
@@ -636,44 +541,21 @@ async def test_category_stale_confirmation_archive_and_identity_safe_restore(
     await expect(library.locator("[data-items] [data-item]")).to_have_count(0)
 
 
-async def test_complete_item_order_crosses_pages_and_category_order_survives_reload(
-    installation, browser_page, hass
-):
+async def test_category_order_survives_reload_without_a_saved_tab(installation, browser_page, hass):
     workspace = await open_workspace(installation, browser_page)
     page, _ = browser_page
     for name in ("First", "Second"):
         await change(hass, "add_category", name)
-    for index in range(66):
-        await seed(hass, f"Item {index:02}")
     library = await library_dialog(workspace)
     await select_category(library, "Second")
     await category_action(workspace, library, "Category up")
-    await expect(library.locator("[data-status]")).to_contain_text("Order saved")
-    assert await library.locator("[data-category] option").all_text_contents() == [
-        "All categories",
-        "Second",
-        "First",
-        "Saved",
-    ]
-    await select_category(library, "Saved")
-    await library.locator('[data-view="saved"]').click()
-    await library.get_by_role("button", name="Item 34", exact=True).click()
-    await library.get_by_role("button", name="Item 34", exact=True).press("Shift+F10")
-    await (
-        workspace.locator("[data-library-context]")
-        .get_by_role("menuitem", name="Item down", exact=True)
-        .click()
-    )
-    await expect(library.locator("[data-status]")).to_contain_text("Order saved")
-    await expect(library.locator("[data-items] [data-item]").last).to_have_text("Item 33")
-    await library.locator("[data-next]").click()
-    await expect(library.locator("[data-items] [data-item]").first).to_have_text("Item 34")
+    expected = ["All categories", "Second", "First", "Saved"]
+    assert await library.locator("[data-category] option").all_text_contents() == expected
+    await library.locator("[data-close]").click()
     await page.reload()
-    await expect(workspace.locator("[data-library]")).to_be_enabled()
     library = await library_dialog(workspace)
-    await select_category(library, "Saved")
-    await library.locator("[data-next]").click()
-    await expect(library.locator("[data-items] [data-item]").first).to_have_text("Item 34")
+    assert await library.locator("[data-category] option").all_text_contents() == expected
+    await expect(library.locator('[data-view="saved"]')).to_have_count(0)
 
 
 async def test_category_unknown_commit_reconciles_original_without_second_removal(
@@ -878,32 +760,20 @@ async def test_permanent_unknown_save_retains_receipt_and_reconciles_without_res
     assert calls == [1]
 
 
-async def test_permanent_bounded_pages_and_five_delete_undos(installation, browser_page, hass):
+async def test_graphics_preserves_only_five_delete_undos(installation, browser_page, hass):
     workspace = await open_workspace(installation, browser_page)
     page, _ = browser_page
-    for index in range(34):
+    for index in range(6):
         await seed(hass, f"Item {index:02}")
     library = await library_dialog(workspace)
-    await expect(library.locator("[data-items] [data-item]")).to_have_count(32)
-    await library.locator("[data-next]").click()
-    await expect(library.locator("[data-items] [data-item]")).to_have_count(2)
-    await expect(library.locator("[data-next]")).to_be_disabled()
-    await library.locator("[data-first]").click()
-    await expect(library.locator("[data-items] [data-item]")).to_have_count(32)
     for index in range(6):
         row = library.get_by_role("button", name=f"Item {index:02}", exact=True)
-        # Oldest items may be on the second page until prior deletes shorten it.
-        if not await row.count():
-            await library.locator("[data-next]").click()
         await row.click()
         await expect(item_action(library, "delete")).to_be_enabled()
-        # Saved uses its explicit Delete action; the keyboard shortcut is gallery-only.
-        await item_action(library, "delete").click()
+        await row.press("Delete")
         await expect(row).to_have_count(0)
-        await expect(library.locator('[data-view="saved"]')).to_be_enabled()
-    await library.locator('[data-view="graphics"]').click()
-    for index in range(5):
         await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
+    for index in range(5):
         await library.locator('[data-view="graphics"]').focus()
         await page.keyboard.press("Control+z")
         await expect(library.locator("[data-status]")).to_have_text(

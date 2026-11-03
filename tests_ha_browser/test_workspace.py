@@ -15,6 +15,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.presentation import review_metadata
+from tests_ha_browser.library_ui import select_category
 from tools.bootstrap_ha_browser import browser_entries, check_browser_review
 from tools.build_private_preview import MODULES
 from tools.run_ha_browser_tests import browser_engines
@@ -269,7 +270,7 @@ async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
     current = await workspace.locator("[data-current]").inner_text()
     await capture.focus()
     await page.keyboard.insert_text("HELLO")
-    await workspace.locator("[data-save-board]").click()
+    await workspace.locator("button[data-save-board]").click()
     save = workspace.locator("[data-permanent-save]")
     name = save.locator("[data-library-name]")
     await expect(save.get_by_role("button", name="save", exact=True)).to_be_disabled()
@@ -279,35 +280,25 @@ async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
     await page.reload()
     await workspace.locator("[data-library]").click()
     library = workspace.locator("[data-permanent-library]")
-    await library.locator('[data-view="saved"]').click()
+    await select_category(library, "Saved")
     item = library.locator("[data-item]").filter(has_text="Candle")
     await item.click()
-    preview = library.locator("[data-inline-board-preview]")
+    preview = library.locator("[data-detail]")
     await expect(preview.locator(".cell").first).to_have_text("H")
     saved_width = (await preview.bounding_box())["width"]
     assert saved_width <= 640
-    await (
-        library.locator("[data-saved-row]")
-        .filter(has_text="Candle")
-        .locator('[data-saved-action="load"]')
-        .click()
-    )
+    await library.locator("[data-load]").click()
     await expect(capture).to_be_focused()
     await capture.press("Home")
     await page.keyboard.insert_text("WORLD")
     await workspace.locator("[data-library]").click()
-    await library.locator('[data-view="saved"]').click()
+    await select_category(library, "Saved")
     await item.click()
-    await (
-        library.locator("[data-saved-row]")
-        .filter(has_text="Candle")
-        .locator('[data-saved-action="load"]')
-        .click()
-    )
+    await library.locator("[data-load]").click()
     await expect(workspace.locator("[data-draft] .cell").first).to_have_text("H")
     await capture.press("Control+z")
     await expect(workspace.locator("[data-draft] .cell").first).to_have_text("W")
-    await workspace.locator("[data-save-board]").click()
+    await workspace.locator("button[data-save-board]").click()
     await name.fill("CANDLE")
     await save.get_by_role("button", name="save", exact=True).click()
     overwrite = workspace.get_by_role("dialog", name="Overwrite existing board", exact=True)
@@ -322,7 +313,7 @@ async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
     await library.locator("[data-item]").filter(has_text="Candle").click()
     await expect(library.locator("[data-inline-board-preview] .cell").first).to_have_text("H")
     await library.locator('[data-deleted-action="restore"]').click()
-    await library.locator('[data-view="saved"]').click()
+    await select_category(library, "Saved")
     await expect(
         library.locator("[data-item]").filter(has_text="Candle (restored 1)")
     ).to_be_visible()

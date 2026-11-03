@@ -1,6 +1,32 @@
 # Python foundation and boundaries
 
+## Library navigation and rotation overwrite recovery
+
+Library exposes Boards and Deleted; saved boards remain in Boards/categories.
+Retained Saved links route through the normal Boards request owner. The separate
+Saved tab and its inline/extended-selection browser cases are retired; current
+Boards navigation, load/recovery and retained model coverage remain. The dedicated
+library_navigation browser module is required for both engines by the same matrix
+inventory gate. This does not resume deferred HA Rotation UX parity.
+
+Changed rotation definitions preserve the previous payload as a deleted rotation
+inside the existing SQL/receipt transaction, retaining tags, privacy and creator
+lineage. Rollback cannot leave only the recovery copy; original replay cannot add
+another copy. No new wire command or storage owner is introduced.
+
 ## Disposable browser ownership (BACK-066 / HA-003)
+
+Rejected Library refreshes retire category gestures, disable retained rail rows
+and show unavailable counts. Stale generations cannot leave enabled targets.
+Browser assertions address the save button distinctly from its dialog and the
+purge warning distinctly from the selection summary. History selection is
+verified through selected options; its intentionally blank count is retained.
+The Templates browser module verifies non-exposure while existing admin-carrier
+metadata/preview and ordinary board/deletion data survive navigation and reload.
+It does not enable the deferred editor. Theme browser cases use actual HA service
+and profile pickers while asserting fixed product semantic/brand colors, focus,
+draft, observed Current and independent board finish. BACK-125 inheritance stays
+deferred; no palette implementation changes are needed to satisfy these cases.
 
 The HTTP/browser installation fixture owns its whole domain Library as well as
 its synthetic config entry. It closes browser clients, unloads the board, then

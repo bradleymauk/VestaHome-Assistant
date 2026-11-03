@@ -67,7 +67,17 @@ async def select_backend_theme(component, name):
     )
 
 
-async def assert_workspace_theme(workspace, tokens):
+async def assert_workspace_theme(workspace):
+    # BACK-125 profile inheritance is deferred. Current semantic/brand tokens
+    # remain stable while HA's actual theme picker and services change the host.
+    tokens = {
+        "card-background-color": "#1b1e21",
+        "primary-text-color": "#f6f1e8",
+        "secondary-text-color": "#a8a29a",
+        "error-color": "#ef4444",
+        "primary-color": "#18bcf2",
+        "text-primary-color": "#171a1d",
+    }
     await expect(workspace.locator(".panel").first).to_have_css(
         "background-color", rgb(tokens["card-background-color"])
     )
@@ -93,7 +103,7 @@ async def assert_workspace_theme(workspace, tokens):
 
 @pytest.mark.parametrize("mode", ["light", "dark"])
 @pytest.mark.parametrize("width", [1280, 390])
-async def test_ha_theme_selection_and_reset_preserve_draft_focus_and_finish(
+async def test_ha_theme_selection_preserves_product_semantics_draft_focus_and_finish(
     installation, browser_page, mode, width
 ):
     page, _ = browser_page
@@ -116,9 +126,9 @@ async def test_ha_theme_selection_and_reset_preserve_draft_focus_and_finish(
         await workspace.locator("[data-input]").focus()
         await page.keyboard.type("draft")
         draft = await cells.all_text_contents()
-        for name, tokens in ((THEME, PALETTES[mode]), (OTHER_THEME, ALTERNATE[mode])):
+        for name in (THEME, OTHER_THEME):
             await select_backend_theme(workspace, name)
-            await assert_workspace_theme(workspace, tokens)
+            await assert_workspace_theme(workspace)
             contrast = await measure_workspace_contrast(workspace)
             assert all(value >= 4.5 for value in contrast.values()), contrast
             await expect(capture).to_be_focused()
@@ -139,7 +149,7 @@ async def test_ha_theme_selection_and_reset_preserve_draft_focus_and_finish(
 
 
 @pytest.mark.parametrize("mode", ["light", "dark"])
-async def test_ha_selected_theme_reaches_dashboard_and_compose_workspace(
+async def test_dashboard_and_compose_retain_product_colors_under_host_themes(
     installation, browser_page, mode
 ):
     page, origin = browser_page
@@ -152,19 +162,15 @@ async def test_ha_selected_theme_reaches_dashboard_and_compose_workspace(
     observed = await card.locator("[data-current] .cell").all_text_contents()
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
         await select_backend_theme(card, THEME)
-        await expect(card).to_have_css("color", rgb(PALETTES[mode]["primary-text-color"]))
-        await expect(card.locator("ha-card")).to_have_css(
-            "background-color", rgb(PALETTES[mode]["card-background-color"])
-        )
-        await expect(card.locator("[data-compose]")).to_have_css(
-            "background-color", rgb(PALETTES[mode]["primary-color"])
-        )
+        await expect(card).to_have_css("color", rgb("#f6f1e8"))
+        await expect(card.locator("ha-card")).to_have_css("background-color", rgb("#1b1e21"))
+        await expect(card.locator("[data-compose]")).to_have_css("background-color", rgb("#18bcf2"))
         assert await card.locator("[data-current] .cell").all_text_contents() == observed
         await card.locator("[data-compose]").click()
         workspace = page.locator("vestahome-workspace")
         await expect(workspace.locator("[data-send]")).to_be_enabled()
         await workspace.locator("[data-input]").focus()
-        await assert_workspace_theme(workspace, PALETTES[mode])
+        await assert_workspace_theme(workspace)
         await expect(workspace.locator("[data-draft]")).to_have_css(
             "background-color", "rgb(19, 21, 22)"
         )
@@ -211,6 +217,9 @@ async def test_profile_theme_picker_mode_reload_and_reset(installation, browser_
     observed = await workspace.locator("[data-current] .cell").all_text_contents()
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
         await page.goto(origin + "/profile")
+        profile_initial = await page.locator("ha-profile-dashboard ha-card").first.evaluate(
+            "element => getComputedStyle(element).backgroundColor"
+        )
         await choose_profile_theme(page, THEME)
         profile = page.locator("ha-profile-dashboard")
         await profile.get_by_role("radio", name="Dark", exact=True).click()
@@ -221,14 +230,14 @@ async def test_profile_theme_picker_mode_reload_and_reset(installation, browser_
         workspace = page.locator("vestahome-workspace")
         await expect(workspace.locator("[data-send]")).to_be_enabled()
         await workspace.locator("[data-input]").focus()
-        await assert_workspace_theme(workspace, PALETTES["dark"])
+        await assert_workspace_theme(workspace)
         await page.keyboard.type("draft")
         await expect(workspace.locator("[data-draft] .cell").first).to_have_text("D")
         await page.reload()
         workspace = page.locator("vestahome-workspace")
         await expect(workspace.locator("[data-send]")).to_be_enabled()
         await workspace.locator("[data-input]").focus()
-        await assert_workspace_theme(workspace, PALETTES["dark"])
+        await assert_workspace_theme(workspace)
         # Navigation/reload deliberately discards component-local drafts; theme
         # persistence must not be mistaken for unapproved durable draft storage.
         assert (
@@ -246,14 +255,14 @@ async def test_profile_theme_picker_mode_reload_and_reset(installation, browser_
         workspace = page.locator("vestahome-workspace")
         await expect(workspace.locator("[data-send]")).to_be_enabled()
         await workspace.locator("[data-input]").focus()
-        await assert_workspace_theme(workspace, ALTERNATE["light"])
+        await assert_workspace_theme(workspace)
         await expect(workspace.locator("[data-draft]")).to_have_css(
             "background-color", "rgb(19, 21, 22)"
         )
         await page.goto(origin + "/profile")
         await choose_profile_theme(page, "Home Assistant")
         await expect(page.locator("ha-profile-dashboard ha-card").first).to_have_css(
-            "background-color", initial
+            "background-color", profile_initial
         )
         await page.goto(f"{origin}/vestahome?entry_id={entry_id}")
         workspace = page.locator("vestahome-workspace")

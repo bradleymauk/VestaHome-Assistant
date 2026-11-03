@@ -38,7 +38,7 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - name: Run dependency-free offline frontend checks
+      - name: Run offline frontend checks including Library navigation regression
         run: python -B -W error tools/validate_frontend.py
 
   offline-foundation:
@@ -107,7 +107,7 @@ jobs:
       fail-fast: false
       matrix:
         engine: [chromium, firefox]
-        suite: [catalog_library, library, playground, templates, themes, workspace]
+        suite: [catalog_library, library, library_navigation, playground, templates, themes, workspace]
     env:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:

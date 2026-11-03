@@ -20,6 +20,39 @@ from tests.test_connected_library import ConnectedLibraryFixture
 
 
 class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_content_replacement_keeps_one_recovery_copy_on_original_replay(self):
+        first, second = self.create(name="First source"), self.create(name="Second source")
+        value = self.save("alice", first, tags=["Keep"])
+        args = dict(
+            identity=value["id"],
+            revision=value["revision"],
+            name=value["name"],
+            category_id=ROOT_ID,
+            definition=self.definition(second, second),
+        )
+        prepared, generation = self.prepare("alice", "rotation_save", args)
+        request = dict(
+            command="rotation_save",
+            arguments=args,
+            generation=generation,
+            token=prepared["token"],
+            confirmed=False,
+        )
+        committed = self.request("alice", "execute", **request)
+        self.assertEqual(self.request("alice", "execute", **request), committed)
+        deleted = self.query(
+            "alice", "rotation_items", trashed=True, tags=[], match_all=True, limit=100, cursor=None
+        )["entries"]
+        self.assertEqual(len(deleted), 1)
+        archived = self.query("alice", "rotation_get", identity=deleted[0]["id"])
+        self.assertNotEqual(archived["id"], value["id"])
+        self.assertEqual(archived["definition"], value["definition"])
+        self.assertEqual(archived["tags"], ["Keep"])
+        self.assertTrue(archived["trashed"])
+        active = self.query("alice", "rotation_get", identity=value["id"])
+        self.assertEqual(active["definition"], args["definition"])
+        self.repository.validate_startup()
+
     def test_color_field_save_is_refused_for_every_role_without_changing_existing_content(self):
         from custom_components.vestahome.domain.connected_access import COLOR_FIELD
 

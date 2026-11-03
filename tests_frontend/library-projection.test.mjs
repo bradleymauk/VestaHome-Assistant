@@ -31,14 +31,14 @@ test('Tab switching reloads counts for the requested projection even when genera
   value.view='saved';await value.items(null,()=>{});calls.length=0;value.view='deleted';await value.items(null,()=>{});assert.equal(value.pageScope.trashed,true);assert.equal(calls.every(call=>call.options.users_only===undefined),true);assert.equal(calls.length,3);assert.equal(calls.at(-1).op,'deleted_originals');
 }));
 
-test('Changing Library tabs removes an invisible category filter before the read, so Saved is not blank',async()=>{
+test('Changing Library tabs removes an invisible category filter before the Deleted read',async()=>{
   const {value,library}=fixture();value.view='graphics';library.querySelector('[data-category]').value='color-only';let read=0;
-  value.run=async(_root,operation)=>operation(()=>{});value.items=async()=>{read++;assert.equal(value.view,'saved');assert.equal(library.querySelector('[data-category]').value,'');};
-  await value.switchLibraryView('saved');assert.equal(read,1);await value.switchLibraryView('saved');assert.equal(read,1);
+  value.run=async(_root,operation)=>operation(()=>{});value.items=async()=>{read++;assert.equal(value.view,'deleted');assert.equal(library.querySelector('[data-category]').value,'');};
+  await value.switchLibraryView('deleted');assert.equal(read,1);await value.switchLibraryView('deleted');assert.equal(read,1);
 });
 
 test('Changing Library tabs clears previous operation status before reading the next view',async()=>{
-  for(const source of ['graphics','saved','deleted'])for(const destination of ['graphics','saved','deleted']){
+  for(const source of ['graphics','deleted'])for(const destination of ['graphics','deleted']){
     if(source===destination)continue;
     const {value,library}=fixture();value.view=source;const status=library.querySelector('[data-status]');status.textContent='Move/order saved. Nothing was published.';
     value.run=async(_root,operation)=>operation(()=>{});let release;const gate=new Promise(resolve=>release=resolve);
