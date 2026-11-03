@@ -307,8 +307,8 @@ async def test_virtual_current_acceptance_supersession_and_reduced_motion(
     workspace, entry = virtual_workspace
     page, _ = browser_page
     await install_current_clock(workspace)
-    await workspace.locator(".transition-picker summary").click()
-    await workspace.locator('.transition-picker [data-value="column"]').click()
+    await workspace.locator(".transition-group .transition-picker summary").click()
+    await workspace.locator('.transition-group .transition-picker [data-value="column"]').click()
     await workspace.locator("[data-step-size]").fill("2")
     await workspace.locator("[data-step-delay]").fill("100")
     capture = workspace.locator("[data-input]")
@@ -496,13 +496,13 @@ async def test_command_layout_matches_wpf_action_placement(installation, browser
     await expect(workspace.locator(".action-rail svg")).to_have_count(3)
     increase = workspace.get_by_role("button", name="Increase Step size", exact=True)
     await expect(increase).to_be_disabled()
-    await workspace.locator(".transition-picker summary").click()
-    menu = await workspace.locator(".transition-options").bounding_box()
+    await workspace.locator(".transition-group .transition-picker summary").click()
+    menu = await workspace.locator(".transition-group .transition-options").bounding_box()
     assert menu is not None
     assert menu["width"] >= 350
     assert menu["width"] > geometry["summary"]["width"]
     assert menu["x"] >= 0 and menu["x"] + menu["width"] <= width
-    await workspace.locator('.transition-picker [data-value="row"]').click()
+    await workspace.locator('.transition-group .transition-picker [data-value="row"]').click()
     await increase.click()
     await expect(workspace.locator("[data-step-size]")).to_have_value("2")
     await workspace.get_by_role("button", name="Decrease Step size", exact=True).click()

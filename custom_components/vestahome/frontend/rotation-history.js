@@ -15,6 +15,13 @@ export class RotationHistory{
     const value=JSON.parse(reply.payload);if(value.version!==2)throw new Error('History unavailable.');return value.result;
   }
   async page(){
+    const panel=this.panel,hass=panel.workspace._hass,epoch=panel.epoch;
+    const status=await hass.callWS({type:'vestahome/library',action:'status'});
+    if(epoch!==panel.epoch||!panel.dialog.open||panel.workspace._hass?.connection!==hass?.connection)throw new Error('History changed.');
+    if(status?.state!=='ready')throw new Error('History unavailable.');
+    // Legacy stores cannot interpret v2 policy requests. Keep their ordinary
+    // History owner; a failed connected request must never downgrade to it.
+    if(status.connected!==true)return null;
     const policy=await this.request({op:'policy'});if(policy.rotation_execution!==1)return null;
     return this.validate(await this.request({op:'rotation_history_mixed',collection:policy.collection}),policy.collection);
   }

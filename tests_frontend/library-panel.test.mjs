@@ -202,6 +202,17 @@ test('Restoring a bundled original with an active replacement requires review, n
   await value.changeItem('restore');assert.deepEqual(calls,['restore']);
 });
 
+test('Shared restore checks admitted original detail without demanding overwrite rights for an unlinked original',async()=>{
+  for(const mode of ['unlinked','linked','retired-link','stale']){
+    const value=panel(),entry={id:'original',is_original:true,revision:'2'},reads=[];value.client.owned=true;
+    value.client.get=async(id,op)=>{reads.push([id,op]);if(id==='replacement')return {id,trashed:mode==='retired-link'};return {...entry,revision:mode==='stale'?'3':'2',replacement_id:['linked','retired-link'].includes(mode)?'replacement':null};};
+    value.client.originalReview=async()=>{assert.equal(mode,'linked');reads.push('review');return {generation:'9',overlay_revision:'2',target_id:'replacement'};};
+    if(mode==='stale')await assert.rejects(value.hasRestoreConflict([entry],'9',()=>{}),{code:'stale_generation'});
+    else assert.equal(await value.hasRestoreConflict([entry],'9',()=>{}),mode==='linked');
+    assert.deepEqual(reads,mode==='linked'?[['original','get_original'],['replacement',undefined],'review']:mode==='retired-link'?[['original','get_original'],['replacement',undefined]]:[['original','get_original']]);
+  }
+});
+
 test('Five deletion undos retain typed original references, not board payloads, and deduplicate replay',()=>{
   const value=panel();value.recordResult('hide_original',{references:[{id:'original',revision:'2'}]});value.recordResult('hide_original',{references:[{id:'original',revision:'2'}]});
   assert.deepEqual(value.undo,[{id:'original',revision:'2',is_original:true}]);

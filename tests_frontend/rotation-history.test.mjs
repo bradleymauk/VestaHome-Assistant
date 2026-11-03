@@ -4,6 +4,25 @@ import {RotationHistory} from '../custom_components/vestahome/frontend/rotation-
 import {historySelection,historyDeletion} from '../custom_components/vestahome/frontend/history-panel.js';
 const collection='11111111-1111-4111-8111-111111111111',single='22222222-2222-4222-8222-222222222222',run='33333333-3333-4333-8333-333333333333';
 const page=()=>({collection,schema_version:5,store_id:collection,revision:'1',snapshot:'a'.repeat(64),initialized:true,entries:[{id:single,identity:single,kind:'board',target_name:'Single',published_utc:'2026-11-01T12:00:00Z'},{id:run,identity:run,kind:'rotation',revision:'3',target_name:'Rotation',published_utc:'2026-11-01T11:00:00Z'}]});
+
+test('Mixed History negotiates store capability before v2 policy and never downgrades a failed connected read',async()=>{
+  for(const connected of [false,true]){
+    const requests=[],hass={connection:{},callWS:async request=>{requests.push(request);return {state:'ready',...(connected?{connected:true}:{})};}},panel={epoch:1,dialog:{open:true},workspace:{_hass:hass}},reader=new RotationHistory(panel);
+    reader.request=async request=>{assert.equal(connected,true);requests.push(request);return request.op==='policy'?{rotation_execution:1,collection}:page();};
+    assert.equal((await reader.page())?.schema_version??null,connected?5:null);
+    assert.deepEqual(requests[0],{type:'vestahome/library',action:'status'});assert.equal(requests.length,connected?3:1);
+    if(connected){reader.request=async()=>{throw new Error('revoked');};await assert.rejects(reader.page(),/revoked/);}
+  }
+});
+
+test('Mixed History retires capability replies after closing or replacing the connection',async()=>{
+  for(const mode of ['closed','epoch','connection']){
+    let release;const hass={connection:{},callWS:()=>new Promise(resolve=>{release=resolve;})},panel={epoch:1,dialog:{open:true},workspace:{_hass:hass}},reader=new RotationHistory(panel);
+    reader.request=()=>assert.fail('Retired status must not read policy');const pending=reader.page();
+    if(mode==='closed')panel.dialog.open=false;else if(mode==='epoch')panel.epoch++;else panel.workspace._hass={connection:{}};
+    release({state:'ready',connected:true});await assert.rejects(pending,/History changed/);
+  }
+});
 test('Mixed History rejects zero identities and incomplete occurrence pages before rendering',async()=>{
   const scope=page(),panel={scope,workspace:{values:new Set(['Blank'])},q(){assert.fail('Invalid page reached rendering');}},reader=new RotationHistory(panel);
   assert.throws(()=>reader.validate({...scope,store_id:'00000000-0000-0000-0000-000000000000'},collection));

@@ -39,6 +39,15 @@ focus targets; installed browser checks retain their native focus assertions.
 Responsive Library previews and the shared History/Schedule inline width include
 their padding and borders. Browser checks bound Boards to its container and
 Schedule to the shared 640px limit, without depending on retired Saved geometry.
+Mixed History negotiates the server's ready Library status before requesting v2
+policy. Legacy stores retain ordinary History; connected failures never trigger
+a fallback, and closed/replaced sessions retire late status replies. Bundled
+restore preflight reads the admitted original and any linked replacement before
+requesting overwrite review. An absent/deleted replacement requires no overwrite
+review; a live replacement retains existing review and mutation confirmation.
+Server permissions, store generations, captured revisions and receipt rules stay
+authoritative. Browser undo tests verify restored rows/focus rather than removed
+success text; Playground transition selectors exclude the separate rotation editor.
 
 The HTTP/browser installation fixture owns its whole domain Library as well as
 its synthetic config entry. It closes browser clients, unloads the board, then

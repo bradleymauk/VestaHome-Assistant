@@ -1,5 +1,22 @@
 # VestaHome Assistant work status
 
+2026-11-03, BACK-066 capability/restore follow-up: bf0676f / run 41585634096
+gets through overwrite/reload/recovery and the legacy History upgrade fixture.
+Workspace then exposed a v2 policy request against a legacy store; History now
+checks advertised capability with late-reply fences and no connected downgrade.
+Bundled restore preflight no longer demands Overwrite rights for a hidden original
+without an active replacement: admitted detail and any retired link are checked,
+while live replacement review and all server mutation authority remain unchanged.
+Regressions cover legacy/connected routing, retirement and restore preflight.
+Undo assertions use restored rows/focus and current blank status; transition
+locators scope the Playground controls. Full current CI acceptance remains pending;
+UX review/Rotation parity remain paused and no live HA/device access is involved.
+Final local frontend passes 695 with lint/format/source/contracts. The bf0676f
+Windows foundation run passed 1,745 of 1,746 tests; its inherited slow-first-provider
+startup case timed out before provider entry at the unchanged two-second bound.
+The exact case passes three local socket-denied repetitions. No deadline, retry,
+skip or assertion change is made; the next complete matrix retains that check.
+
 2026-11-03, BACK-066 retained browser audit: 73320f5 / run 41584120311 gets
 past overwrite and History focus checks. Later cases exposed legacy fixture
 entries still using v3 DDL while claiming v1, uppercase overwrite text, an

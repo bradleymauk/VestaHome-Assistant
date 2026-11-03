@@ -7,7 +7,20 @@ export class LibraryRecovery {
   constructor(api){this.api=api;}
   retire(){this.bulkCapture=this.purgeMode=this.purgeTarget=this.confirmGeneration=this.deletedActionCapture=null;}
   async hasRestoreConflict(entries,generation,valid) {
-    for(const entry of entries){if(entry.is_original!==true)continue;const review=await this.api.client.originalReview(entry.id);valid();if(review.generation!==generation||(entry.revision!==undefined&&review.overlay_revision!==entry.revision))throw libraryError('stale_generation');if(review.target_id!==null)return true;}return false;
+    for(const entry of entries){
+      if(entry.is_original!==true)continue;
+      if(this.api.client.owned){
+        const original=await this.api.client.get(entry.id,'get_original');valid();
+        if(original.id!==entry.id||entry.revision!==undefined&&original.revision!==entry.revision)throw libraryError('stale_generation');
+        // A hidden original without a replacement permits Restore, not
+        // Overwrite. Its admitted detail needs no overwrite review request.
+        if(original.replacement_id===null)continue;
+        const linked=await this.api.client.get(original.replacement_id);valid();
+        if(linked.id!==original.replacement_id)throw libraryError('stale_generation');
+        if(linked.trashed)continue;
+      }
+      const review=await this.api.client.originalReview(entry.id);valid();if(review.generation!==generation||(entry.revision!==undefined&&review.overlay_revision!==entry.revision))throw libraryError('stale_generation');if(review.target_id!==null)return true;
+    }return false;
   }
   openSavedDeletion() {
     if(this.api.working||this.api.client.unresolved||this.api.view!=='saved'||this.api.inlineSaved)return;
