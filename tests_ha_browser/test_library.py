@@ -29,6 +29,7 @@ async def library_dialog(workspace, view="saved"):
     await workspace.locator("[data-library]").click()
     dialog = workspace.locator("[data-permanent-library]")
     await expect(dialog).to_be_visible()
+    await expect(dialog.locator("[data-refresh-library]")).to_be_enabled()
     await expect(dialog.locator('[data-view="graphics"]')).to_be_enabled()
     await expect(dialog.locator('[data-view="graphics"]')).to_have_attribute("aria-pressed", "true")
     # Saved content is part of Boards; retained callers use the same live surface.
@@ -213,7 +214,9 @@ async def test_category_rail_counts_selection_deletion_refresh_and_bounds(
         lambda: hass.data[DATA_KEY].service._repository.repository
     )
     library = await library_dialog(workspace)
-    with patch.object(repository, "get", wraps=repository.get) as reads:
+    with patch.object(
+        type(repository), "get", autospec=True, side_effect=type(repository).get
+    ) as reads:
         rail = library.locator("[data-category-rail]")
         await expect(
             rail.get_by_role("button", name="All categories (2)", exact=True, include_hidden=True)
@@ -228,7 +231,7 @@ async def test_category_rail_counts_selection_deletion_refresh_and_bounds(
         await select_category(library, "Birthday")
         await expect(birthday).to_have_attribute("aria-pressed", "true")
         await expect(library.locator("[data-items] [data-item]")).to_have_count(1)
-        assert reads.call_count == 0
+        assert reads.call_count == 1  # The visible thumbnail, not a category/count payload scan.
         await library.get_by_role("button", name="Candle", exact=True).click()
         await item_action(library, "delete").click()
         await expect(
@@ -283,12 +286,16 @@ async def test_graphics_fetches_only_visible_thumbnails_and_revalidates_selectio
     repository = await hass.async_add_executor_job(
         lambda: hass.data[DATA_KEY].service._repository.repository
     )
-    with patch.object(repository, "get", wraps=repository.get) as reads:
+    # Admission recreates repository instances; observe the class boundary so
+    # subsequent reads cannot escape the bounded-thumbnail assertion.
+    with patch.object(
+        type(repository), "get", autospec=True, side_effect=type(repository).get
+    ) as reads:
         library = await library_dialog(workspace, view="graphics")
         await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
         await expect(library.locator("[data-thumbnail]")).to_have_count(4)
         await expect(library.locator("[data-thumbnail] .cell")).to_have_count(528)
-        assert reads.call_count == 4
+        assert reads.call_count == 5  # Four thumbnails plus the admitted initial selection.
         rendered = library.get_by_role("button", name="Rendered", exact=True)
         await expect(rendered.locator(".cell").first).to_have_text("A")
         await expect(rendered.locator(".cell").nth(1)).to_have_attribute("data-color", "Yellow")
@@ -297,14 +304,14 @@ async def test_graphics_fetches_only_visible_thumbnails_and_revalidates_selectio
         await library.locator("[data-carousel-next]").click()
         await expect(library.locator("[data-carousel-position]")).to_contain_text("5–8 of 32")
         await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
-        assert reads.call_count == 8
+        assert reads.call_count == 9
         await expect(rendered).to_have_count(0)
         await library.locator("[data-carousel-prev]").click()
         await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
-        assert reads.call_count == 12
+        assert reads.call_count == 13
         await rendered.click()
         await expect(item_action(library, "load")).to_be_enabled()
-        assert reads.call_count == 13  # Never trust a thumbnail as the mutation/load target.
+        assert reads.call_count == 14  # Never trust a thumbnail as the mutation/load target.
         await expect(library.locator("[data-detail] .cell").first).to_have_text("A")
         await expect(workspace.locator("[data-draft]")).to_have_text(before)
         await item_action(library, "load").click()
@@ -334,16 +341,16 @@ async def test_graphics_changed_generation_clears_batch_and_requires_refresh(
     repository = await hass.async_add_executor_job(
         lambda: hass.data[DATA_KEY].service._repository.repository
     )
-    original, changed = repository.get, []
+    original, changed = type(repository).get, []
 
-    def change_during_read(identity):
-        item = original(identity)
+    def change_during_read(current, identity):
+        item = original(current, identity)
         if not changed:
             changed.append(identity)
-            repository.rename(identity, item.revision, "Changed elsewhere")
+            current.rename(identity, item.revision, "Changed elsewhere")
         return item
 
-    with patch.object(repository, "get", new=change_during_read):
+    with patch.object(type(repository), "get", new=change_during_read):
         await library.locator("[data-refresh-library]").click()
         await expect(library.locator("[data-error]")).to_contain_text("The Library changed")
     await expect(library.locator("[data-thumbnail]")).to_have_count(0)
@@ -406,10 +413,12 @@ async def test_library_defaults_to_graphics_and_save_enter_keeps_overwrite_cance
     repository = await hass.async_add_executor_job(
         lambda: hass.data[DATA_KEY].service._repository.repository
     )
-    with patch.object(repository, "get", wraps=repository.get) as reads:
+    with patch.object(
+        type(repository), "get", autospec=True, side_effect=type(repository).get
+    ) as reads:
         library = await library_dialog(workspace, view="graphics")
         await expect(library.locator("[data-thumbnail]")).to_have_count(1)
-        assert reads.call_count == 1
+        assert reads.call_count == 2  # Thumbnail and admitted initial selection.
     await library.locator("[data-close]").click()
     save = await save_dialog(workspace)
     await save.locator("[data-library-name]").fill("Enter saved board")
@@ -572,14 +581,14 @@ async def test_category_unknown_commit_reconciles_original_without_second_remova
     repository = await hass.async_add_executor_job(
         lambda: hass.data[DATA_KEY].service._repository.repository
     )
-    original, calls = repository.execute, []
+    original, calls = type(repository).execute, []
 
     def lose_reply(*args, **kwargs):
         calls.append(1)
         original(*args, **kwargs)
         raise RuntimeError("synthetic lost reply")
 
-    with patch.object(repository, "execute", new=lose_reply):
+    with patch.object(type(repository), "execute", new=lose_reply):
         await remove.locator("[data-keep-category]").click()
         await expect(remove.locator("[data-error]")).to_contain_text("not confirmed")
     await expect(remove.locator("[data-submit]")).to_be_disabled()
@@ -733,14 +742,14 @@ async def test_permanent_unknown_save_retains_receipt_and_reconciles_without_res
     repository = await hass.async_add_executor_job(
         lambda: hass.data[DATA_KEY].service._repository.repository
     )
-    original, calls = repository.execute, []
+    original, calls = type(repository).execute, []
 
     def lose_reply(*args, **kwargs):
         calls.append(1)
         original(*args, **kwargs)
         raise RuntimeError("synthetic private lost reply")
 
-    with patch.object(repository, "execute", new=lose_reply):
+    with patch.object(type(repository), "execute", new=lose_reply):
         await save.locator("[data-submit]").click()
         await expect(save.locator("[data-error]")).to_contain_text(
             "Library operation not confirmed"

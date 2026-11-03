@@ -87,7 +87,8 @@ async def test_library_stable_tabs_empty_graphics_divider_and_modal_category_cre
     await expect(separator).to_have_attribute("aria-valuenow", "130")
     await separator.press("ArrowRight")
     await expect(separator).to_have_attribute("aria-valuenow", "140")
-    for view in ("saved", "deleted", "graphics"):
+    await expect(library.locator('[data-view="saved"]')).to_have_count(0)
+    for view in ("deleted", "graphics"):
         await library.locator(f'[data-view="{view}"]').click()
         await expect(library.locator("[data-refresh-library]")).to_be_enabled()
         bounds = await library.bounding_box()

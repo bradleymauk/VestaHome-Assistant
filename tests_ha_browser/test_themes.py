@@ -74,7 +74,7 @@ async def assert_workspace_theme(workspace):
         "card-background-color": "#1b1e21",
         "primary-text-color": "#f6f1e8",
         "secondary-text-color": "#a8a29a",
-        "error-color": "#ef4444",
+        "error-color": "#f04747",
         "primary-color": "#18bcf2",
         "text-primary-color": "#171a1d",
     }

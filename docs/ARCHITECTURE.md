@@ -26,7 +26,12 @@ metadata/preview and ordinary board/deletion data survive navigation and reload.
 It does not enable the deferred editor. Theme browser cases use actual HA service
 and profile pickers while asserting fixed product semantic/brand colors, focus,
 draft, observed Current and independent board finish. BACK-125 inheritance stays
-deferred; no palette implementation changes are needed to satisfy these cases.
+deferred. The shared error token meets normal-text contrast on the product panel
+and as a filled action; the offline token check and computed browser check both
+enforce the 4.5:1 minimum. Browser repository spies follow the class boundary
+because admission replaces instances; initial-selection verification is counted
+separately from the four visible thumbnails. Save/recovery fixtures use names
+distinct from bundled originals so they exercise ordinary saved-board recovery.
 
 The HTTP/browser installation fixture owns its whole domain Library as well as
 its synthetic config entry. It closes browser clients, unloads the board, then

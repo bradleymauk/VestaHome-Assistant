@@ -1,7 +1,7 @@
 // Semantic text roles match WPF's role names; typography is independent of color.
 export const TEXT_ROLES=Object.freeze(['Title','Accent','Primary','Secondary','Error','Success','Warning','Disabled','OnAccent']);
 export const textThemeStyles=`
-  :host{--vh-accent-color:#18bcf2;--vh-brand-orange:#f59e0b;--vh-error-color:#ef4444;--vh-success-color:#22c55e;--vh-warning-color:#f59e0b;
+  :host{--vh-accent-color:#18bcf2;--vh-brand-orange:#f59e0b;--vh-error-color:#f04747;--vh-success-color:#22c55e;--vh-warning-color:#f59e0b;
     --vh-text-title:var(--vh-accent-color);--vh-text-accent:var(--vh-accent-color);--vh-text-primary:#f6f1e8;--vh-text-secondary:#a8a29a;
     --vh-text-error:var(--vh-error-color);--vh-text-success:var(--vh-success-color);--vh-text-warning:var(--vh-warning-color);--vh-text-disabled:#7d807f;--vh-text-on-accent:#171a1d;--vh-success-fill:#166534;}
   h1,h2,h3,.text-title,.dialog-titlebar>:is(h1,h2,h3),.settings-section-heading>:is(h2,h3){color:var(--vh-text-title);}

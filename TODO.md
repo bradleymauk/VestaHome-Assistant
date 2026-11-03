@@ -1,5 +1,16 @@
 # VestaHome Assistant work status
 
+2026-11-03, BACK-066 hosted follow-up: checkpoint 548a7e0 / run 41581883064
+passes Linux foundation/scale, frontend on both operating systems, isolated HA
+runtime/HTTP, and Templates/Library navigation in both browser engines. Remaining
+browser failures exposed obsolete Saved navigation, a bundled-name collision in
+an ordinary save fixture, hidden single-selection History bulk controls, stale
+instance-based repository spies, and error text contrast of 4.449:1. Follow-up
+keeps the 4.5:1 gate, corrects the shared error token, observes re-admitted
+repository reads and fault injection, and uses visible category/row controls.
+Pinned local frontend still passes 691; lint/format/source/contracts pass.
+The full hosted matrix remains required; UX review and Rotation parity stay paused.
+
 2026-11-03, BACK-066 resumed checkpoint: local foundation passes 1,746 and
 frontend passes 691, with no failures/skips and pinned lint/format/source checks.
 All six retained browser families have causal code/assertion fixes ready for the

@@ -212,7 +212,8 @@ async def test_history_lost_committed_reply_checks_exact_original_without_redele
     await workspace.locator("[data-history]").click()
     history = workspace.locator("[data-publish-history]")
     await history.get_by_role("option").first.click()
-    await expect(history.locator("[data-delete-selected]")).to_be_enabled()
+    delete = history.locator('[data-row-action="delete"]').first
+    await expect(delete).to_be_enabled()
     original = await workspace.evaluate(
         "element=>({current:element.session.state.current,draft:[...element.draft.cells],revision:element.draft.revision})"
     )
@@ -226,7 +227,7 @@ async def test_history_lost_committed_reply_checks_exact_original_without_redele
         return result;
       };element.reviewHistoryHass=wrapper;panel.connect(wrapper);
     }""")
-    await history.locator("[data-delete-selected]").click()
+    await delete.click()
     confirmation = workspace.locator('dialog[aria-labelledby="history-initialize-title"]')
     await confirmation.locator("[data-confirm]").click()
     await expect(history.locator("[data-notice]")).to_contain_text("outcome is not confirmed")

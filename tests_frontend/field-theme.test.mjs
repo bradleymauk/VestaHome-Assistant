@@ -93,6 +93,9 @@ test('Semantic colors have one owner and all filled action foregrounds meet norm
   const luminance=hex=>hex.slice(1).match(/../g).map(value=>parseInt(value,16)/255).map(value=>value<=.04045?value/12.92:((value+.055)/1.055)**2.4).reduce((sum,value,index)=>sum+value*[.2126,.7152,.0722][index],0);
   const contrast=(a,b)=>{const values=[luminance(resolve(a)),luminance(resolve(b))].sort((x,y)=>y-x);return (values[0]+.05)/(values[1]+.05);};
   for(const [foreground,background]of [['--vh-text-on-accent','--vh-text-accent'],['--vh-text-on-accent','--vh-text-error'],['--vh-text-primary','--vh-success-fill']])assert.ok(contrast(foreground,background)>=4.5,foreground+' on '+background);
+  // Error text appears on the product panel as well as filled delete actions.
+  tokens['--panel-background']='#1b1e21';
+  assert.ok(contrast('--vh-text-error','--panel-background')>=4.5);
   assert.match(styles,/button\.delete-button[^}]*color:var\(--vh-text-on-accent\)/);
   assert.match(styles,/button\[data-saved-feedback\]::after[^}]*color:var\(--vh-text-primary\)/);
 });
