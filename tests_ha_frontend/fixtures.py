@@ -43,9 +43,13 @@ def frontend_themes():
 
 @pytest.fixture
 async def installation(
-    hass, hass_storage, hass_access_token, closed_auth_responses, frontend_themes
+    hass, hass_storage, hass_access_token, hass_user, closed_auth_responses, frontend_themes
 ):
     directory = Path(hass.config.config_dir).resolve()
+    seed_token = await hass.auth.async_create_refresh_token(
+        hass_user, client_id="https://synthetic.invalid/"
+    )
+    hass.data["vestahome_browser_seed_principal"] = (hass_user, seed_token)
     assert directory.is_relative_to(Path(__file__).parents[1] / "artifacts/ha-frontend-tests")
     hass_storage["onboarding"] = {"version": 4, "data": {"done": list(STEPS)}}
     config = {"http": {"server_host": "127.0.0.1", "server_port": 8123, "ip_ban_enabled": False}}
@@ -100,6 +104,14 @@ async def installation(
         yield client, f"http://127.0.0.1:{port}", hass_access_token, entry.entry_id
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+    # This fixture owns the domain installation as well as its board entry.
+    # Drain it before upstream fixture cleanup cancels background HA tasks.
+    owner = hass.data["vestahome_library"]
+    await owner.async_stop(None)
+    assert owner.service.state == "closed"
+    assert owner.error is None
+    assert owner._stop_task.done() and not owner._stop_task.cancelled()
+    hass.auth.async_remove_refresh_token(seed_token)
     await hass.http.stop()
     await server.wait_closed()
     assert not server.is_serving()

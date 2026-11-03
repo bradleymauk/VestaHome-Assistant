@@ -131,6 +131,45 @@ async def test_setup_cancellation_retains_one_worker_and_stop_drains_it(hass):
     assert owner.service.state == "closed"
 
 
+async def test_disconnected_request_retains_worker_until_owned_shutdown_drain(hass):
+    """A lost read caller cannot cancel its SQL worker or release the domain owner."""
+    owner = await async_setup_library(hass)
+    entered, release = threading.Event(), threading.Event()
+    repository = owner.connected_library.repository
+    original = repository.query
+
+    def held(*args, **kwargs):
+        entered.set()
+        if not release.wait(5):
+            raise RuntimeError("synthetic release timeout")
+        return original(*args, **kwargs)
+
+    with patch.object(repository, "query", held):
+        request = asyncio.create_task(connected(owner, "items"))
+        stopping = None
+        try:
+            async with asyncio.timeout(2):
+                while not entered.is_set():
+                    await asyncio.sleep(0.001)
+            worker = owner.service._worker
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await request
+            stopping = asyncio.create_task(owner.async_stop(None))
+            await asyncio.sleep(0)
+            assert owner.service._worker is worker and not worker.cancelled()
+            assert owner.service.state == "closing"
+            assert hass.data[DATA_KEY] is owner and not stopping.done()
+        finally:
+            release.set()
+            await asyncio.gather(request, return_exceptions=True)
+            await owner.async_stop(None)
+            if stopping is not None:
+                await stopping
+    assert owner.service.state == "closed"
+    assert owner.error is None
+
+
 async def test_stop_timeout_retains_owner_and_later_worker_completion_closes(hass, caplog):
     owner = await async_setup_library(hass)
     entered, release = threading.Event(), threading.Event()

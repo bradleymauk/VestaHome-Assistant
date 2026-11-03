@@ -10,6 +10,7 @@ from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.library_host import DATA_KEY
 from custom_components.vestahome.library_initialization import InstallationLibrary
+from tests_ha_browser.library_seed import connected_change
 from tests_ha_browser.test_workspace import browser_engine as browser_engine
 from tests_ha_browser.test_workspace import browser_page as browser_page
 from tests_ha_browser.test_workspace import open_workspace
@@ -57,10 +58,7 @@ def item_action(library, action):
 
 
 async def seed(hass, name):
-    service = hass.data[DATA_KEY].service
-    args = ("create", name, SAVED_CATEGORY_ID, LogicalMessage.blank())
-    reserved = await service.async_prepare(*args)
-    return await service.async_execute(reserved, *args)
+    return await change(hass, "create", name, SAVED_CATEGORY_ID, LogicalMessage.blank())
 
 
 @pytest.mark.parametrize("view", ["saved", "deleted"])
@@ -92,18 +90,24 @@ async def test_selected_board_expands_inline_and_multi_selection_removes_it(
 
 
 async def change(hass, *args, **kwargs):
-    service = hass.data[DATA_KEY].service
+    owner = hass.data[DATA_KEY]
+    if owner.connected_library is not None:
+        return await connected_change(hass, *args, **kwargs)
+    service = owner.service
     reserved = await service.async_prepare(*args, **kwargs)
     return await service.async_execute(reserved, *args, **kwargs)
 
 
 async def select_category(library, name):
-    utilities = library.locator("details.library-utilities")
-    if not await library.locator("[data-category]").is_visible():
-        await utilities.locator("summary").click()
-    await expect(library.locator("[data-category]")).to_be_enabled()
-    await library.locator("[data-category]").select_option(label=name)
-    await expect(library.locator('[data-view="saved"]')).to_be_enabled()
+    """Categories are selected through the visible Graphics rail, never hidden form state."""
+    await library.locator('[data-view="graphics"]').click()
+    option = library.get_by_role("option", name=name, exact=True, include_hidden=True)
+    identity = await option.get_attribute("value")
+    assert identity is not None
+    row = library.locator("[data-category-rail]").locator(f'[data-category-id="{identity}"]')
+    await row.click()
+    await expect(row).to_have_attribute("aria-pressed", "true")
+    await expect(row).to_be_enabled()
 
 
 async def category_action(workspace, library, action):
@@ -119,7 +123,6 @@ async def category_action(workspace, library, action):
 
 
 async def create_category(workspace, library, name):
-    previous = await library.locator("[data-category]").input_value()
     graphics = (
         await library.locator('[data-view="graphics"]').get_attribute("aria-pressed") == "true"
     )
@@ -133,9 +136,6 @@ async def create_category(workspace, library, name):
     await expect(dialog).not_to_be_visible()
     if not graphics:
         await library.locator('[data-view="saved"]').click()
-        if not await library.locator("[data-category]").is_visible():
-            await library.locator("details.library-utilities summary").click()
-        await library.locator("[data-category]").select_option(previous)
 
 
 async def test_drag_reorder_cross_category_and_confirmed_new_category(
