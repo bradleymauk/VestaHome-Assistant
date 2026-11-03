@@ -190,7 +190,8 @@ async def test_saved_range_selection_clears_on_page_change(installation, browser
     await library.locator("[data-next]").click()
     await expect(rows).to_have_count(2)
     await expect(library.locator("[data-delete-selected]")).to_be_hidden()
-    await expect(library.locator("[data-recovery-selection]")).to_contain_text("0 selected")
+    await expect(library.locator("[data-recovery-selection]")).to_be_hidden()
+    await expect(library.locator('[data-items] [aria-pressed="true"]')).to_have_count(0)
     await library.locator("[data-first]").click()
     await expect(library.locator('[data-items] [aria-pressed="true"]')).to_have_count(0)
 
@@ -306,8 +307,10 @@ async def test_deleted_rows_show_type_and_target_named_recovery_or_confirmed_pur
         purge_target = library.locator(
             '[data-deleted-row]:has([data-item][aria-label="Purge target"])'
         )
-        await expect(original.locator("[data-deleted-type]")).to_have_text("Type Graphics")
-        await expect(target.locator("[data-deleted-type]")).to_have_text("Type Saved")
+        await expect(original.locator("[data-deleted-type]")).to_contain_text("deleted: ")
+        await expect(target.locator("[data-deleted-type]")).to_contain_text("deleted: ")
+        await expect(original.locator(".deleted-board-origin")).to_be_visible()
+        await expect(target.locator(".deleted-board-origin")).to_have_count(0)
         assert await target.locator("[data-deleted-action]").evaluate_all(
             "nodes=>nodes.map(node=>node.dataset.deletedAction)"
         ) == ["purge", "restore"]
@@ -316,14 +319,12 @@ async def test_deleted_rows_show_type_and_target_named_recovery_or_confirmed_pur
         await expect(original.locator('[data-deleted-action="restore"]')).to_be_enabled()
         await target.locator('[data-deleted-action="restore"]').click()
         await expect(target).to_have_count(0)
-        await expect(library.locator("[data-status]")).to_contain_text(
-            "Recover target (restored 1)"
-        )
+        await expect(library.locator("[data-status]")).to_have_text("")
         await expect(original).to_be_visible()
         await purge_target.locator('[data-deleted-action="purge"]').click()
         review = workspace.get_by_role("dialog", name="Delete permanently?", exact=True)
         await expect(review.locator("[data-close]")).to_be_focused()
-        await expect(review.locator("[data-recovery-items]")).to_have_text("Purge target · Saved")
+        await expect(review.locator("[data-recovery-items]")).to_have_text("Purge target")
         await expect(review.locator("p").first).to_contain_text("cannot be recovered")
         await review.locator("[data-close]").click()
         await expect(purge_target).to_be_visible()
@@ -335,17 +336,21 @@ async def test_deleted_rows_show_type_and_target_named_recovery_or_confirmed_pur
         original_review = workspace.get_by_role(
             "dialog", name="Restore bundled original?", exact=True
         )
-        await expect(original_review.locator("[data-close]")).to_be_focused()
-        await expect(original_review.locator("[data-recovery-items]")).to_have_text(
-            "Candle · Graphics"
-        )
-        await original_review.locator("[data-close]").click()
+        # An original without an active saved replacement restores directly.
+        await expect(original).to_have_count(0)
+        await expect(original_review).not_to_be_visible()
         assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
         await library.locator("[data-close]").click()
         await page.reload()
         library = await library_dialog(workspace, view="deleted")
-        await expect(library.locator("[data-deleted-row]")).to_have_count(1)
-        await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
+        await expect(library.locator("[data-deleted-row]")).to_have_count(0)
+        await library.locator('[data-view="saved"]').click()
+        await expect(
+            library.get_by_role("button", name="Recover target (restored 1)", exact=True)
+        ).to_be_visible()
+        await expect(
+            library.get_by_role("button", name="Recover target", exact=True)
+        ).to_be_visible()
         publish.assert_not_called()
 
 
@@ -847,7 +852,7 @@ async def test_mixed_catalog_carousel_drag_order_move_and_new_category_survive_r
         publish.assert_not_called()
 
 
-async def test_deleted_selected_recovery_reviews_exact_items_and_returns_real_names(
+async def test_deleted_selected_saved_recovery_is_direct_and_preserves_colliding_names(
     installation, browser_page, hass
 ):
     workspace = await open_workspace(installation, browser_page)
@@ -862,7 +867,8 @@ async def test_deleted_selected_recovery_reviews_exact_items_and_returns_real_na
             await library.get_by_role("button", name=name, exact=True).click()
             await item_action(library, "delete").click()
             await expect(library.get_by_role("button", name=name, exact=True)).to_have_count(0)
-        # Only a real recovered-name collision requires the cancel-first review.
+        # Saved-name collisions get a recovered name; only active bundled
+        # replacements require the cancel-first original-restoration review.
         await seed(hass, "Recovery one")
         await library.locator('[data-view="deleted"]').click()
         first = library.get_by_role("button", name="Recovery one", exact=True)
@@ -874,13 +880,8 @@ async def test_deleted_selected_recovery_reviews_exact_items_and_returns_real_na
         await expect(library.locator("[data-restore]")).not_to_be_visible()
         await library.locator("[data-restore-selected]").click()
         review = workspace.get_by_role("dialog", name="Restore deleted items?", exact=True)
-        await expect(review.locator("[data-close]")).to_be_focused()
-        await expect(review.locator("[data-recovery-items] li")).to_have_count(2)
-        await review.locator("[data-close]").click()
-        await expect(first).to_be_visible()
-        await expect(second).to_be_visible()
-        await library.locator("[data-restore-selected]").click()
-        await review.locator("[data-submit]").click()
+        await expect(first).to_have_count(0)
+        await expect(second).to_have_count(0)
         await expect(review).not_to_be_visible()
         await expect(library.locator("[data-status]")).to_have_text("")
         await library.locator('[data-view="saved"]').click()
