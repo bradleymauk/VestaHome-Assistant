@@ -290,7 +290,7 @@ async def test_boards_category_removal_reviews_full_scope(installation, browser_
     await menu.get_by_role("menuitem", name="delete", exact=True).click()
     review = workspace.get_by_role("dialog", name="Remove category", exact=True)
     await expect(review.locator("[data-category-summary]")).to_contain_text(
-        "includes bundled graphics and saved boards"
+        "includes bundled boards and saved boards"
     )
     await expect(review.locator("[data-close]")).to_be_focused()
     await review.locator("[data-close]").click()

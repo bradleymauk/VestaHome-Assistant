@@ -54,6 +54,9 @@ capture scroll positions on opening: a queued pre-opening event cannot dismiss
 them, while later position changes still retire the menu and private target.
 Virtual animation browser clocks follow the player's scheduled cadence rather
 than assuming the retired fixed 18ms interval; no production timing is changed.
+Inline category editing retains the 44px rail-row height: its padding is included
+in that box, so entering an edit cannot move subsequent categories. Native
+geometry checks compare the row and editor rather than permitting layout drift.
 
 The HTTP/browser installation fixture owns its whole domain Library as well as
 its synthetic config entry. It closes browser clients, unloads the board, then

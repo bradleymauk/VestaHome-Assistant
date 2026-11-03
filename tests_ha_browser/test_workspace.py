@@ -504,30 +504,41 @@ async def test_board_preferences_save_cancel_escape_and_reload_without_publicati
     settings_button = workspace.get_by_role("button", name="Settings", exact=True)
     await settings_button.click()
     settings = workspace.get_by_role("dialog", name="Settings", exact=True)
-    appearance = settings.locator("[data-board-rows] select").first
-    preferred = settings.get_by_role("combobox", name="Startup default", exact=True)
-    await expect(appearance).to_be_enabled()
-    await appearance.select_option("White")
-    await preferred.select_option(entry_id)
-    await settings.get_by_role("button", name="save", exact=True).click()
-    await expect(settings.locator("[data-board-status]")).to_contain_text("Saved in Home Assistant")
+    row = settings.locator(f'[data-board-id="{entry_id}"]')
+    preferred = row.locator(".settings-board-default")
+    await expect(preferred).to_be_enabled()
+    if await preferred.get_attribute("aria-pressed") != "true":
+        await preferred.click()
+    await row.locator(".edit-button").click()
+    editor = workspace.locator(".settings-board-editor")
+    white = editor.get_by_role("button", name="White", exact=True)
+    black = editor.get_by_role("button", name="Black", exact=True)
+    await white.click()
+    await editor.get_by_role("button", name="save board", exact=True).click()
+    await expect(editor).not_to_be_visible()
     await expect(workspace).to_have_attribute("finish", "White")
     assert await workspace.locator("[data-draft]").inner_html() == before
-    await appearance.select_option("Black")
-    await preferred.select_option("")
-    await settings.get_by_role("button", name="cancel", exact=True).click()
+    await row.locator(".edit-button").click()
+    await black.click()
+    await editor.get_by_role("button", name="cancel", exact=True).click()
+    await preferred.click()
+    await settings.locator("[data-board-cancel]").click()
     await settings_button.click()
-    await expect(appearance).to_have_value("White")
-    await expect(preferred).to_have_value(entry_id)
-    await appearance.select_option("Black")
-    await appearance.press("Escape")
-    await expect(settings).not_to_be_visible()
+    await expect(preferred).to_have_attribute("aria-pressed", "true")
+    await row.locator(".edit-button").click()
+    await expect(white).to_have_attribute("aria-pressed", "true")
+    await black.click()
+    await black.press("Escape")
+    await expect(editor).not_to_be_visible()
+    await expect(settings).to_be_visible()
+    await settings.get_by_role("button", name="Close", exact=True).click()
     await page.reload()
     await expect(workspace.locator("[data-send]")).to_be_enabled()
     await expect(workspace).to_have_attribute("finish", "White")
     await settings_button.click()
-    await expect(appearance).to_have_value("White")
-    await expect(preferred).to_have_value(entry_id)
+    await expect(preferred).to_have_attribute("aria-pressed", "true")
+    await row.locator(".edit-button").click()
+    await expect(white).to_have_attribute("aria-pressed", "true")
 
 
 async def test_settings_categories_diagnostics_about_share_library_and_preserve_draft(
@@ -547,22 +558,28 @@ async def test_settings_categories_diagnostics_about_share_library_and_preserve_
         await create.get_by_role("button", name="add category", exact=True).click()
         row = settings.get_by_role("group", name="Settings category", exact=True)
         await expect(row).to_be_visible()
-        await row.get_by_role("button", name="Edit", exact=True).click()
+        await row.get_by_role("button", name="edit — Settings category", exact=True).click()
         await row.get_by_role("textbox").fill("Unsaved category")
         await row.get_by_role("textbox").press("Escape")
         await expect(settings).to_be_visible()
         await expect(row.get_by_role("textbox")).to_have_count(0)
-        await row.get_by_role("button", name="Edit", exact=True).click()
+        await row.get_by_role("button", name="edit — Settings category", exact=True).click()
         await row.get_by_role("textbox").fill("Settings renamed")
         await row.get_by_role("button", name="save", exact=True).click()
         await expect(
             settings.get_by_role("group", name="Settings renamed", exact=True)
         ).to_be_visible()
         saved = settings.get_by_role("group", name="Saved", exact=True)
-        await expect(saved.get_by_role("button", name="Edit", exact=True)).to_be_disabled()
+        await expect(saved.get_by_role("button", name="edit — Saved", exact=True)).to_be_disabled()
         await settings.get_by_role("tab", name="Diagnostics", exact=True).click()
         await expect(settings.locator("[data-diagnostics-rows]")).to_contain_text("Library")
-        await expect(settings.locator("[data-diagnostics-status]")).to_contain_text("refreshed")
+        await expect(settings.locator("[data-diagnostics-refresh]")).to_be_enabled()
+        await expect(settings.locator("[data-diagnostics-status]")).to_be_empty()
+        await expect(
+            settings.locator("[data-diagnostics-rows]")
+            .get_by_text("Library", exact=True)
+            .locator("xpath=following-sibling::dd[1]")
+        ).to_have_text("ready")
         await settings.get_by_role("tab", name="About", exact=True).click()
         await expect(
             settings.get_by_role("link", name="Official Vestaboard website")
@@ -633,7 +650,7 @@ async def test_accessible_status_and_focus_recovery(installation, browser_page, 
     await expect(workspace.get_by_role("button", name="Reconnect", exact=True)).to_be_focused()
 
 
-async def test_custom_theme_text_action_and_focus_contrast(installation, browser_page):
+async def test_host_theme_tokens_preserve_product_contrast_and_focus(installation, browser_page):
     workspace = await open_workspace(installation, browser_page, 390)
     # Explicit accessible synthetic custom theme, not certification of arbitrary
     # user-provided color combinations. No external theme package is installed.
@@ -646,9 +663,9 @@ async def test_custom_theme_text_action_and_focus_contrast(installation, browser
     contrast = await measure_workspace_contrast(workspace)
     assert all(value >= 4.5 for value in contrast.values()), contrast
     await workspace.locator("[data-input]").focus()
-    await expect(workspace.locator(".edit")).to_have_css("outline-color", "rgb(134, 200, 255)")
+    await expect(workspace.locator(".edit")).to_have_css("outline-color", "rgb(24, 188, 242)")
     await expect(workspace.locator(".panel").first).to_have_css(
-        "background-color", "rgb(20, 32, 43)"
+        "background-color", "rgb(27, 30, 33)"
     )
 
 
@@ -1193,7 +1210,7 @@ async def test_dom_paste_atomic_errors_and_composition_commit(installation, brow
     ("background", "foreground"),
     [("rgb(250, 250, 250)", "rgb(25, 25, 25)"), ("rgb(25, 25, 25)", "rgb(245, 245, 245)")],
 )
-async def test_inherited_theme_tokens_and_physical_finish_are_independent(
+async def test_host_theme_tokens_and_physical_finish_are_independent(
     installation, browser_page, background, foreground
 ):
     workspace = await open_workspace(installation, browser_page, 390)
@@ -1208,13 +1225,17 @@ async def test_inherited_theme_tokens_and_physical_finish_are_independent(
             "--primary-color": "rgb(0, 100, 200)",
         },
     )
-    await expect(workspace.locator(".panel").first).to_have_css("background-color", background)
-    await expect(workspace).to_have_css("color", foreground)
+    # BACK-125 inheritance is deferred; actual HA theme selection is covered by
+    # test_themes.py. Foreign host tokens cannot replace product semantic roles.
+    await expect(workspace.locator(".panel").first).to_have_css(
+        "background-color", "rgb(27, 30, 33)"
+    )
+    await expect(workspace).to_have_css("color", "rgb(246, 241, 232)")
     await expect(workspace.locator("[data-send]")).to_have_css(
-        "background-color", "rgb(0, 100, 200)"
+        "background-color", "rgb(24, 188, 242)"
     )
     await workspace.locator("[data-input]").focus()
-    await expect(workspace.locator(".edit")).to_have_css("outline-color", "rgb(0, 100, 200)")
+    await expect(workspace.locator(".edit")).to_have_css("outline-color", "rgb(24, 188, 242)")
     await expect(workspace.locator(".edit")).to_have_css("outline-style", "solid")
     await expect(workspace.locator(".edit")).to_have_css("outline-width", "2px")
     page, _ = browser_page
@@ -1230,7 +1251,7 @@ async def test_inherited_theme_tokens_and_physical_finish_are_independent(
         await page.keyboard.press("Tab")
         control = workspace.get_by_role("button", name=name, exact=True)
         await expect(control).to_be_focused()
-        await expect(control).to_have_css("outline-color", "rgb(0, 100, 200)")
+        await expect(control).to_have_css("outline-color", "rgb(24, 188, 242)")
         await expect(control).to_have_css("outline-style", "solid")
         await expect(control).to_have_css("outline-width", "2px")
     board = workspace.locator("[data-draft]")
@@ -1239,5 +1260,7 @@ async def test_inherited_theme_tokens_and_physical_finish_are_independent(
     # appearance attribute rather than inventing a replacement settings UI.
     await workspace.evaluate("element=>element.setAttribute('finish','White')")
     await expect(board).to_have_css("background-color", "rgb(212, 211, 203)")
-    await expect(workspace.locator(".panel").first).to_have_css("background-color", background)
+    await expect(workspace.locator(".panel").first).to_have_css(
+        "background-color", "rgb(27, 30, 33)"
+    )
     assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")

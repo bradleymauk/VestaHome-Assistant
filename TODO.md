@@ -1,5 +1,16 @@
 # VestaHome Assistant work status
 
+2026-11-03, BACK-066 later workspace/category follow-up: 9b1b077 / run
+41588380801 reaches current settings and category-removal controls. The retained
+native row-height assertion exposed 44px input plus 10px vertical padding; the
+editor now retains its 44px border box, with no relaxed geometry tolerance.
+Later browser cases use the visible board editor/color buttons/startup star,
+nested cancel/Escape and reload, target-named category actions, actual diagnostic
+ready state, fixed product colors under foreign host tokens, Live board target
+semantics and the existing 25ms tuning increment. Save/cancel, focus, contrast,
+physical finish and no-publish checks remain. No deferred UX or Rotation parity
+is enabled; complete hosted acceptance remains pending.
+
 2026-11-03, BACK-066 current-label follow-up: 8dcf325 / run 41587732975 gets
 through Undo window/focus, actual first animation flap and later workspace recovery.
 Remaining stopped cases expect retired 320px Save width, title-case menu names,

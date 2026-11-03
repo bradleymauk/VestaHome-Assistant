@@ -94,7 +94,7 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .desktop-library [data-library-sidebar] [data-category-id]{background:transparent;border-color:transparent}
     .desktop-library [data-library-sidebar] [data-category-id]:hover:not(:disabled){background:var(--vh-surface-action);border-color:var(--divider-color)}
     .desktop-library [data-library-sidebar] [data-category-id][aria-pressed="true"]{background:var(--vh-surface-selected);border-color:var(--vh-text-accent)}
-    .desktop-library .category-inline-editor{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;min-width:0;min-height:44px;padding:5px}
+    .desktop-library .category-inline-editor{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;min-width:0;box-sizing:border-box;height:44px;min-height:44px;padding:0 5px}
     .desktop-library .category-inline-editor input{box-sizing:border-box;min-width:0;width:100%;height:44px;margin:0}
     .desktop-library .category-inline-editor button{min-width:44px;padding-inline:8px}
     .desktop-library [data-add-category]{flex:none;align-self:center;border:1px solid var(--divider-color);margin-top:auto;margin-bottom:10px}
