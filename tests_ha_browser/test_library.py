@@ -48,7 +48,7 @@ async def save_dialog(workspace):
     await expect(dialog.locator("[data-library-name]")).to_be_editable()
     await expect(dialog.locator("[data-library-name]")).to_be_focused()
     bounds = await dialog.bounding_box()
-    assert bounds is not None and 300 <= bounds["width"] <= 321
+    assert bounds is not None and 300 <= bounds["width"] <= 421
     return dialog
 
 
@@ -99,7 +99,7 @@ async def category_action(workspace, library, action):
     await library.locator(f'[data-category-id="{identity}"]').press("Shift+F10")
     await (
         workspace.locator("[data-library-context]")
-        .get_by_role("menuitem", name=action, exact=True)
+        .get_by_role("menuitem", name=action.lower(), exact=True)
         .click()
     )
 

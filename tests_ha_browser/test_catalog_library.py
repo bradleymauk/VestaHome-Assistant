@@ -287,7 +287,7 @@ async def test_boards_category_removal_reviews_full_scope(installation, browser_
     generation = await workspace.evaluate("element=>element.libraryPanel.pageScope.generation")
     await birthday.click(button="right")
     menu = workspace.locator("[data-library-context]")
-    await menu.get_by_role("menuitem", name="Delete", exact=True).click()
+    await menu.get_by_role("menuitem", name="delete", exact=True).click()
     review = workspace.get_by_role("dialog", name="Remove category", exact=True)
     await expect(review.locator("[data-category-summary]")).to_contain_text(
         "includes bundled graphics and saved boards"
@@ -325,7 +325,7 @@ async def test_wpf_category_context_inline_edit_double_click_and_protected_saved
     await category.click(button="right")
     menu = workspace.locator("[data-library-context]")
     try:
-        await expect(menu.get_by_role("menuitem")).to_have_text(["Edit", "Delete"])
+        await expect(menu.get_by_role("menuitem")).to_have_text(["edit", "delete"])
     finally:
         print(
             "Synthetic category menu trace:",
@@ -333,7 +333,7 @@ async def test_wpf_category_context_inline_edit_double_click_and_protected_saved
                 "element=>({trace:element.testMenuTrace,error:element.libraryPanel.library.querySelector('[data-error]').textContent})"
             ),
         )
-    await menu.get_by_role("menuitem", name="Edit", exact=True).click()
+    await menu.get_by_role("menuitem", name="edit", exact=True).click()
     editor = library.locator("[data-category-editor]")
     name = editor.get_by_role("textbox", name="Category name", exact=True)
     await expect(name).to_be_focused()
@@ -354,7 +354,7 @@ async def test_wpf_category_context_inline_edit_double_click_and_protected_saved
     renamed = rail.get_by_role("button", name="Renamed category (0)", exact=True)
     await expect(renamed).to_be_focused()
     await renamed.click(button="right")
-    await menu.get_by_role("menuitem", name="Delete", exact=True).click()
+    await menu.get_by_role("menuitem", name="delete", exact=True).click()
     await expect(renamed).not_to_be_visible()
     saved = rail.locator('[data-category-id="b34fa6e0-4d76-4fcb-9f82-51dad74a0001"]')
     await saved.click(button="right")
@@ -450,7 +450,7 @@ async def test_generated_pattern_load_save_reload_retains_exact_cells_and_origin
         )
         await (
             workspace.locator("[data-library-context]")
-            .get_by_role("menuitem", name="Edit", exact=True)
+            .get_by_role("menuitem", name="edit", exact=True)
             .click()
         )
         edit = workspace.get_by_role("dialog", name="edit board", exact=True)
@@ -814,7 +814,7 @@ async def test_wpf_carousel_context_delete_keyboard_cancel_and_session_undo(
         await candle.click(button="right")
         menu = workspace.locator("[data-library-context]")
         await expect(menu).to_be_visible()
-        await expect(menu.get_by_role("menuitem")).to_have_text(["Delete"])
+        await expect(menu.get_by_role("menuitem")).to_have_text(["delete"])
         await expect(candle).to_have_attribute("aria-pressed", "true")
         box = await menu.bounding_box()
         viewport = page.viewport_size
@@ -825,8 +825,8 @@ async def test_wpf_carousel_context_delete_keyboard_cancel_and_session_undo(
         await menu.press("Escape")
         await expect(candle).to_be_focused()
         await candle.press("Shift+F10")
-        await expect(menu.get_by_role("menuitem", name="Delete", exact=True)).to_be_focused()
-        await menu.get_by_role("menuitem", name="Delete", exact=True).click()
+        await expect(menu.get_by_role("menuitem", name="delete", exact=True)).to_be_focused()
+        await menu.get_by_role("menuitem", name="delete", exact=True).click()
         await confirm_shared_change(workspace)
         await expect(candle).not_to_be_visible()
         await expect(library.locator("[data-items] button:focus")).to_have_count(1)

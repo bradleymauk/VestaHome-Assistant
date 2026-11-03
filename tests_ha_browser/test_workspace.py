@@ -438,11 +438,11 @@ async def test_local_settings_save_cancel_reload_and_deferred_templates(installa
     settings_button = workspace.get_by_role("button", name="Settings", exact=True)
     await settings_button.click()
     settings = workspace.get_by_role("dialog", name="Settings", exact=True)
-    await expect(settings.get_by_role("tab", name="Boards", exact=True)).to_have_attribute(
+    await expect(settings.get_by_role("tab", name="Vestaboards", exact=True)).to_have_attribute(
         "aria-selected", "true"
     )
     await settings.get_by_role("tab", name="Application", exact=True).click()
-    await expect(settings.get_by_role("tab", name="Boards", exact=True)).to_be_visible()
+    await expect(settings.get_by_role("tab", name="Vestaboards", exact=True)).to_be_visible()
     speed = settings.get_by_role("spinbutton", name="Flap animation speed (1–5)", exact=True)
     enabled = settings.get_by_role(
         "checkbox", name="Use physical flap animation for previews", exact=True
@@ -453,7 +453,8 @@ async def test_local_settings_save_cancel_reload_and_deferred_templates(installa
     await enabled.uncheck()
     await expect(speed).to_be_disabled()
     await settings.get_by_role("button", name="save", exact=True).click()
-    await expect(settings).to_contain_text("Saved in this browser profile")
+    await expect(settings.locator("[data-save]")).to_have_attribute("data-saved-feedback", "")
+    await expect(settings.locator("[data-status]")).to_be_empty()
     await enabled.check()
     await expect(speed).to_be_enabled()
     await speed.fill("5")
@@ -474,7 +475,7 @@ async def test_local_settings_save_cancel_reload_and_deferred_templates(installa
     await expect(speed).to_have_value("2")
     await expect(enabled).not_to_be_checked()
     await settings.get_by_role("tab", name="Scheduling", exact=True).click()
-    await expect(settings).to_contain_text("will be revisited")
+    await expect(settings.locator("[data-shared-quiet]")).to_contain_text("Shared Quiet Hours")
     await expect(settings.get_by_role("button", name="Close", exact=True)).to_be_visible()
     await expect(settings.get_by_role("tabpanel")).to_have_accessible_name("Scheduling")
     await settings.get_by_role("button", name="Close", exact=True).click()
@@ -952,7 +953,7 @@ async def test_desktop_color_context_copy_event_and_transition_picker(installati
         await expect(palette).to_be_visible()
         await palette.get_by_role("button", name="Blue", exact=True).click()
         await expect(cells.nth(2)).to_have_attribute("data-color", "Blue")
-        picker = workspace.locator(".transition-picker")
+        picker = workspace.locator(".transition-group .transition-picker")
         await picker.locator("summary").click()
         await expect(picker.locator(".transition-options button")).to_have_count(7)
         await expect(picker.locator(".transition-options .transition-graphic span")).to_have_count(
@@ -960,7 +961,9 @@ async def test_desktop_color_context_copy_event_and_transition_picker(installati
         )
         await picker.locator('[data-value="reverse-column"]').click()
         await expect(picker.locator("summary")).to_contain_text("Drift")
-        await expect(workspace.locator("[data-strategy]")).to_have_value("reverse-column")
+        await expect(workspace.locator(".transition-group [data-strategy]")).to_have_value(
+            "reverse-column"
+        )
         await picker.locator("summary").click()
         await page.keyboard.press("Escape")
         await expect(picker).not_to_have_attribute("open", "")
@@ -1048,7 +1051,7 @@ async def test_desktop_transition_tuning_local_preview_cancel_and_explicit_send(
     workspace = await open_workspace(installation, browser_page)
     page, _ = browser_page
     capture = workspace.locator("[data-input]")
-    picker = workspace.locator(".transition-picker")
+    picker = workspace.locator(".transition-group .transition-picker")
     size, delay = workspace.locator("[data-step-size]"), workspace.locator("[data-step-delay]")
     play = workspace.locator("[data-play]")
     observed = await workspace.locator("[data-current]").inner_text()

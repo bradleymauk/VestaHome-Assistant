@@ -1,5 +1,16 @@
 # VestaHome Assistant work status
 
+2026-11-03, BACK-066 current-label follow-up: 8dcf325 / run 41587732975 gets
+through Undo window/focus, actual first animation flap and later workspace recovery.
+Remaining stopped cases expect retired 320px Save width, title-case menu names,
+Boards settings tab, old status text and unscoped strategy inputs. Browser-only
+reconciliation uses existing 420px Save width, lowercase edit/delete, Vestaboards,
+save-check feedback, current Shared Quiet Hours content and Playground strategy
+owners. No production label/layout or feature changes are needed. Frontend at
+the published checkpoint passes 697; pinned lint/format/source gates remain
+required. Full browser acceptance and the Windows foundation check are pending;
+UX review and Rotation parity remain paused.
+
 2026-11-03, BACK-066 carousel/menu follow-up: 7509443 / run 41586906948 passes
 legacy History admission, unlinked bundled restore and later Deleted cases.
 Further failures exposed Undo leaving a restored card outside the rendered window,

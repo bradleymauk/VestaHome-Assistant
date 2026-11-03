@@ -373,7 +373,7 @@ async def test_virtual_current_external_publish_detach_target_change_and_unload(
         step_interval_ms=100,
     )
     await expect(workspace.locator("[data-current]")).to_have_attribute("data-animating", "true")
-    await expect(workspace.locator("[data-strategy]")).to_have_value("")
+    await expect(workspace.locator(".transition-group [data-strategy]")).to_have_value("")
     assert await workspace.evaluate("""element=>{
       const clock=element.reviewCurrentClock,old=[...clock.timers.values()][0],parent=element.parentNode,next=element.nextSibling;
       element.remove();old();const stopped=!element.currentVisual.player.active&&clock.timers.size===0&&element.motionQuery===null;
