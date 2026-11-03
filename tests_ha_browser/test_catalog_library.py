@@ -662,7 +662,7 @@ async def test_bulk_permanent_delete_cancel_confirm_and_reload_preserve_unselect
     workspace = await open_workspace(installation, browser_page)
     page, _ = browser_page
     draft = await workspace.evaluate("element=>element.draft.snapshot()")
-    for name in ("Trash one", "Keep deleted"):
+    for name in ("Trash one", "Trash two", "Keep deleted"):
         created = await seed(hass, name)
         await change(hass, "delete", *created.references[0])
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
@@ -672,6 +672,7 @@ async def test_bulk_permanent_delete_cancel_confirm_and_reload_preserve_unselect
         await library.get_by_role("button", name="Candle", exact=True).click()
         await expect(item_action(library, "delete")).to_be_enabled()
         await item_action(library, "delete").click()
+        await confirm_shared_change(workspace)
         await select_category(library, "All categories")
         await library.locator('[data-view="deleted"]').click()
         await library.get_by_role("button", name="Candle", exact=True).click()
@@ -699,14 +700,38 @@ async def test_bulk_permanent_delete_cancel_confirm_and_reload_preserve_unselect
         )
         await library.locator("[data-purge-selected]").click()
         await review.locator("[data-submit]").click()
+        # Connected policy denies purging immutable bundled originals. A mixed
+        # batch must reject atomically, without a token or a partial saved purge.
+        await expect(review.locator("[data-error]")).not_to_be_empty()
+        assert await workspace.evaluate("element=>element.libraryPanel.client.pending===null")
+        refused = await workspace.evaluate(
+            "async element=>(await element.libraryPanel.client.page('page_items',{trashed:true,limit:32})).generation"
+        )
+        assert int(refused) == generation
+        await review.locator("[data-close]").click()
+        await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
+        await expect(library.get_by_role("button", name="Trash one", exact=True)).to_be_visible()
+        await library.get_by_role("button", name="Trash two", exact=True).click()
+        await library.get_by_role("button", name="Trash one", exact=True).click(
+            modifiers=["Control"]
+        )
+        await library.locator("[data-purge-selected]").click()
+        await expect(review.locator("[data-recovery-items] li")).to_have_count(2)
+        await expect(review.locator("[data-recovery-items]")).to_contain_text("Trash two")
+        await expect(review.locator("[data-recovery-items]")).to_contain_text("Trash one")
+        await review.locator("[data-close]").click()
+        await expect(library.get_by_role("button", name="Trash two", exact=True)).to_be_visible()
+        await library.locator("[data-purge-selected]").click()
+        await review.locator("[data-submit]").click()
         await expect(review).not_to_be_visible()
         await expect(library.locator("[data-status]")).to_contain_text("Permanently deleted 2")
         assert (
             int(await workspace.evaluate("element=>element.libraryPanel.pageScope.generation"))
             == generation + 1
         )
-        await expect(library.get_by_role("button", name="Candle", exact=True)).to_have_count(0)
+        await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
         await expect(library.get_by_role("button", name="Trash one", exact=True)).to_have_count(0)
+        await expect(library.get_by_role("button", name="Trash two", exact=True)).to_have_count(0)
         await expect(library.get_by_role("button", name="Keep deleted", exact=True)).to_be_visible()
         assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
         await library.locator("[data-close]").click()
@@ -715,6 +740,8 @@ async def test_bulk_permanent_delete_cancel_confirm_and_reload_preserve_unselect
         library = await library_dialog(workspace)
         await library.locator('[data-view="deleted"]').click()
         await expect(library.get_by_role("button", name="Trash one", exact=True)).to_have_count(0)
+        await expect(library.get_by_role("button", name="Trash two", exact=True)).to_have_count(0)
+        await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
         await expect(library.get_by_role("button", name="Keep deleted", exact=True)).to_be_visible()
         publish.assert_not_called()
 

@@ -570,7 +570,7 @@ async def test_settings_categories_diagnostics_about_share_library_and_preserve_
             settings.get_by_role("group", name="Settings renamed", exact=True)
         ).to_be_visible()
         saved = settings.get_by_role("group", name="Saved", exact=True)
-        await expect(saved.get_by_role("button", name="edit — Saved", exact=True)).to_be_disabled()
+        await expect(saved).to_have_count(0)
         await settings.get_by_role("tab", name="Diagnostics", exact=True).click()
         await expect(settings.locator("[data-diagnostics-rows]")).to_contain_text("Library")
         await expect(settings.locator("[data-diagnostics-refresh]")).to_be_enabled()

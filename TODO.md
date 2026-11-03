@@ -1,5 +1,16 @@
 # VestaHome Assistant work status
 
+2026-11-03, BACK-066 protected-category/bulk-recovery follow-up: c8ef273 / run
+41589729447 passes runtime/HTTP, both frontend jobs and both Playground/theme/
+Templates/navigation modules. Later Library recovery now uses visible categories;
+Settings asserts protected Saved editing is omitted. The bulk-purge case obtains
+the required role-bound bundled-delete review, then proves a mixed purge involving
+an immutable original is refused without a token or generation change. It retains
+cancel/confirm/reload proof for two authorized saved boards and preserves the
+unselected original/other deleted board. This follows existing connected access
+rules; no server right, timeout, skip or native assertion is weakened. Full current
+matrix acceptance remains pending; UX review and Rotation parity stay paused.
+
 2026-11-03, BACK-066 Playground closure: 9eb2187 / run 41589127414 passes
 the full Playground module in Chromium and Firefox, plus runtime/HTTP, frontend
 on both OSes, Templates/Library navigation in both engines and Chromium Themes
