@@ -1,5 +1,17 @@
 # VestaHome Assistant work status
 
+2026-11-03, BACK-066 retained browser audit: 73320f5 / run 41584120311 gets
+past overwrite and History focus checks. Later cases exposed legacy fixture
+entries still using v3 DDL while claiming v1, uppercase overwrite text, an
+ambiguous purge paragraph and expectations of removed Saved-row editors/menu
+commands. Browser-only follow-up uses current Boards context Edit, category
+drag/drop, bounded carousel End and actual shared recovery copy; invalidated
+previews must contain only the 132 blank logical cells. Counts, selection,
+reload/recovery, no-publish, focus and no-replay assertions remain. Exact authored
+History fixture passes socket-denied v1 admission and explicit v3 upgrade with
+the same store identity. Pinned lint/format/source checks pass; no production
+storage or feature exposure changes. Full hosted acceptance remains pending.
+
 2026-11-03, BACK-066 focus/recovery follow-up: 78523ac / run 41582749396
 passes runtime/HTTP, foundation/scale and frontend on both OSes and all six
 Templates/theme/Library-navigation browser partitions. Remaining four browser

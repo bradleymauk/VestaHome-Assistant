@@ -310,7 +310,7 @@ async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
     await page.keyboard.press("Escape")
     await expect(name).to_have_value("CI RECOVERY BOARD")
     await save.get_by_role("button", name="save", exact=True).click()
-    await overwrite.get_by_role("button", name="Overwrite", exact=True).click()
+    await overwrite.get_by_role("button", name="overwrite", exact=True).click()
     await expect(save).not_to_be_visible()
     await workspace.locator("[data-library]").click()
     await library.locator('[data-view="deleted"]').click()

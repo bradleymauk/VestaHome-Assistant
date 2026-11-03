@@ -262,6 +262,8 @@ def legacy_history_fixture(path):
         connection.execute("BEGIN IMMEDIATE")
         connection.execute("DROP TABLE state")
         connection.execute("DROP TABLE deletions")
+        connection.execute("DROP TABLE entries")
+        connection.execute(SCHEMA_V1[1])
         connection.execute(SCHEMA_V1[0])
         connection.execute("INSERT INTO state VALUES(1,?,0)", (state.store_id,))
         connection.execute("PRAGMA user_version=1")
@@ -293,7 +295,7 @@ async def test_legacy_history_upgrade_is_explicit_cancel_first_and_preserves_ide
     await expect(history.locator("[data-upgrade]")).not_to_be_visible()
     assert await workspace.evaluate(
         "element=>({id:element.historyPanel.scope.store_id,revision:element.historyPanel.scope.revision,schema:element.historyPanel.scope.schema_version})"
-    ) == {"id": identity, "revision": "1", "schema": 2}
+    ) == {"id": identity, "revision": "1", "schema": 3}
     await workspace.locator(".manage-panel > .dialog-titlebar [data-dialog-dismiss]").click()
     await workspace.locator("[data-history]").click()
     await expect(history.locator("[data-upgrade]")).not_to_be_visible()

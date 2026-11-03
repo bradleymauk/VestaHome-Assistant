@@ -356,7 +356,8 @@ async def test_graphics_changed_generation_clears_batch_and_requires_refresh(
         await library.locator("[data-refresh-library]").click()
         await expect(library.locator("[data-error]")).to_contain_text("The Library changed")
     await expect(library.locator("[data-thumbnail]")).to_have_count(0)
-    await expect(library.locator("[data-detail] .cell")).to_have_count(0)
+    await expect(library.locator("[data-detail] .cell")).to_have_count(132)
+    assert await library.locator("[data-detail] .cell").all_text_contents() == [" "] * 132
     for row in await library.locator("[data-item]").all():
         await expect(row).to_be_disabled()
     for action in ("load", "delete", "rename", "move"):
@@ -383,9 +384,10 @@ async def test_graphics_minimum_desktop_bounds_keyboard_delete_and_session_clean
     dimensions = await library.locator("[data-items]").evaluate(
         "element=>({client:element.clientWidth,scroll:element.scrollWidth})"
     )
-    assert dimensions["scroll"] <= dimensions["client"] + 1
+    assert dimensions["client"] > 0
+    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     await library.locator("[data-items] [data-item]").first.press("End")
-    row = library.get_by_role("button", name="Item 4", exact=True)
+    row = library.get_by_role("button", name="Item 0", exact=True)
     await row.focus()
     await page.keyboard.press("Enter")
     await expect(item_action(library, "delete")).to_be_enabled()
@@ -394,7 +396,7 @@ async def test_graphics_minimum_desktop_bounds_keyboard_delete_and_session_clean
     await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
     await library.locator('[data-view="graphics"]').focus()
     await page.keyboard.press("Control+z")
-    await expect(library.locator("[data-status]")).to_have_text("Restored: Item 4")
+    await expect(library.locator("[data-status]")).to_have_text("Restored: Item 0")
     await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
     await library.press("Escape")
     await expect(library).not_to_be_visible()
@@ -535,6 +537,8 @@ async def test_category_stale_confirmation_archive_and_identity_safe_restore(
     await remove.locator("[data-submit]").click()
     await expect(remove.locator("[data-error]")).to_contain_text("The Library changed")
     await remove.locator("[data-close]").click()
+    await library.locator("[data-refresh-library]").click()
+    await expect(library.locator("[data-refresh-library]")).to_be_enabled()
     await category_action(workspace, library, "Delete")
     await remove.locator("[data-submit]").click()
     await expect(remove).not_to_be_visible()
@@ -559,7 +563,11 @@ async def test_category_order_survives_reload_without_a_saved_tab(installation, 
         await change(hass, "add_category", name)
     library = await library_dialog(workspace)
     await select_category(library, "Second")
-    await category_action(workspace, library, "Category up")
+    rail = library.locator("[data-category-rail]")
+    await rail.get_by_role("button", name="Second (0)", exact=True).drag_to(
+        rail.get_by_role("button", name="First (0)", exact=True),
+        target_position={"x": 12, "y": 12},
+    )
     expected = ["All categories", "Second", "First", "Saved"]
     assert await library.locator("[data-category] option").all_text_contents() == expected
     await library.locator("[data-close]").click()
@@ -621,14 +629,12 @@ async def test_permanent_save_collision_move_overwrite_reload_and_undoable_load(
         library = await library_dialog(workspace)
         await create_category(workspace, library, "Birthday")
         await expect(library.locator("[data-add-category]")).to_be_enabled()
-        await library.get_by_role("button", name="Candle", exact=True).click()
-        await expect(item_action(library, "edit")).to_be_enabled()
-        await item_action(library, "edit").click()
-        edit = library.locator("[data-saved-editor]")
-        await expect(edit.locator("[data-category]")).to_be_enabled()
-        await edit.locator("[data-category]").select_option(label="Birthday")
-        await edit.locator("[data-inline-save]").click()
-        await expect(edit).to_have_count(0)
+        await select_category(library, "Saved")
+        destination = library.locator("[data-category-rail]").get_by_role(
+            "button", name="Birthday (0)", exact=True
+        )
+        await library.get_by_role("button", name="Candle", exact=True).drag_to(destination)
+        await expect(destination).to_have_accessible_name("Birthday (1)")
         await library.locator("[data-close]").click()
         await workspace.locator("[data-clear]").click()
         await workspace.locator("[data-input]").focus()
@@ -657,7 +663,7 @@ async def test_permanent_save_collision_move_overwrite_reload_and_undoable_load(
         await expect(workspace.locator("[data-input]")).to_be_focused()
         await expect(workspace.locator("[data-draft] .cell").first).to_have_text("N")
         await page.keyboard.press("Control+z")
-        await expect(workspace.locator("[data-draft] .cell").first).to_have_text("")
+        await expect(workspace.locator("[data-draft] .cell").first).to_have_text(" ")
         library = await library_dialog(workspace)
         await library.locator('[data-view="deleted"]').click()
         await library.get_by_role("button", name="Candle", exact=True).click()
@@ -722,7 +728,9 @@ async def test_permanent_dialog_bounds_cancel_and_no_board_requirement(
     await save.press("Escape")
     await expect(save).not_to_be_visible()
     library = await library_dialog(workspace)
-    await expect(library.locator("[data-empty]")).to_have_text("No saved boards in this view.")
+    await expect(library.locator("[data-empty]")).to_have_text(
+        "no boards are available in this category"
+    )
     box = await library.bounding_box()
     viewport = page.viewport_size
     assert box["x"] >= 0 and box["y"] >= 0
@@ -778,6 +786,8 @@ async def test_graphics_preserves_only_five_delete_undos(installation, browser_p
         await seed(hass, f"Item {index:02}")
     library = await library_dialog(workspace)
     for index in range(6):
+        # The bounded Boards carousel replaces the old unbounded Saved list.
+        await library.locator("[data-items] [data-item]").first.press("End")
         row = library.get_by_role("button", name=f"Item {index:02}", exact=True)
         await row.click()
         await expect(item_action(library, "delete")).to_be_enabled()
@@ -814,7 +824,8 @@ async def test_stale_selection_clears_old_preview_and_destructive_target(
     await expect(library.locator("[data-error]")).to_contain_text("This item changed")
     await expect(library.locator("[data-delete]")).to_be_disabled()
     await expect(library.locator("[data-load]")).to_be_disabled()
-    await expect(library.locator("[data-detail] .cell")).to_have_count(0)
+    await expect(library.locator("[data-detail] .cell")).to_have_count(132)
+    assert await library.locator("[data-detail] .cell").all_text_contents() == [" "] * 132
     await library.locator("[data-refresh-library]").click()
     await expect(
         library.get_by_role("button", name="Changed elsewhere", exact=True)
