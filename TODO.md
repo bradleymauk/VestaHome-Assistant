@@ -1,5 +1,14 @@
 # VestaHome Assistant work status
 
+2026-11-03, BACK-066 Playground closure: 9eb2187 / run 41589127414 passes
+the full Playground module in Chromium and Firefox, plus runtime/HTTP, frontend
+on both OSes, Templates/Library navigation in both engines and Chromium Themes
+at this checkpoint. The three remaining browser families reached later cases:
+Library/catalog expect a removed period in the shared category-collision text,
+and workspace expects add category instead of the current modal's add action.
+Browser-only corrections retain exact text/action checks. Full matrix and final
+Windows acceptance remain required; UX review and Rotation parity stay paused.
+
 2026-11-03, BACK-066 later workspace/category follow-up: 9b1b077 / run
 41588380801 reaches current settings and category-removal controls. The retained
 native row-height assertion exposed 44px input plus 10px vertical padding; the

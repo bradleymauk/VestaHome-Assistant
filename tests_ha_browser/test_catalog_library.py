@@ -341,7 +341,7 @@ async def test_wpf_category_context_inline_edit_double_click_and_protected_saved
     await expect(editor.get_by_role("button", name="save", exact=True)).to_be_disabled()
     await name.fill("Birthday")
     await name.press("Enter")
-    await expect(library.locator("[data-error]")).to_have_text("That category already exists.")
+    await expect(library.locator("[data-error]")).to_have_text("That category already exists")
     await expect(editor).to_be_visible()
     await name.press("Escape")
     await expect(editor).not_to_be_visible()

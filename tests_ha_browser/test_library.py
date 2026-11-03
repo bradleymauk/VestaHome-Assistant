@@ -500,7 +500,7 @@ async def test_category_rename_protection_empty_removal_and_keep_items(
     await expect(rename.locator("[data-category-inline-save]")).to_be_disabled()
     await name.fill(" saved ")
     await rename.locator("[data-category-inline-save]").click()
-    await expect(library.locator("[data-error]")).to_have_text("That category already exists.")
+    await expect(library.locator("[data-error]")).to_have_text("That category already exists")
     await name.fill("  Celebrations  ")
     await rename.locator("[data-category-inline-save]").click()
     await expect(rename).not_to_be_visible()

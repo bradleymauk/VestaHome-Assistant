@@ -555,7 +555,7 @@ async def test_settings_categories_diagnostics_about_share_library_and_preserve_
         await settings.locator("[data-category-add]").click()
         create = workspace.locator("dialog[data-compact-category]:has([data-create-cancel])")
         await create.get_by_role("textbox").fill("Settings category")
-        await create.get_by_role("button", name="add category", exact=True).click()
+        await create.get_by_role("button", name="add", exact=True).click()
         row = settings.get_by_role("group", name="Settings category", exact=True)
         await expect(row).to_be_visible()
         await row.get_by_role("button", name="edit — Settings category", exact=True).click()
