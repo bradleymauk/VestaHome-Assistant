@@ -1,5 +1,16 @@
 # VestaHome Assistant work status
 
+2026-11-03, BACK-066 catalog closure: c8b2138 / run 41591260728 passes the
+full catalog Library module on Chromium and Firefox, including prepared reviews,
+patterns, mixed-purge refusal, authorized purge/recovery and reload. Playground,
+Themes, Templates and Library navigation also pass both engines: ten of fourteen
+browser partitions. Remaining Library/workspace cases reached a category locator
+whose accessible count changes during drag and the removed Live name carrier
+colliding with Rotation's name input. Browser-only follow-up retains category
+identity while asserting the changed count and reads the visible selected target
+option. Final complete source and Windows acceptance remain required; UX review
+and Rotation parity stay paused.
+
 2026-11-03, BACK-066 later asynchronous checks: ed0ffa7 / run 41590576085
 reaches current diagnostics, category drag/reload and the mixed-purge refusal.
 The browser follow-up waits on the actual reordered options before navigation,

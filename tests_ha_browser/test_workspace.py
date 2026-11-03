@@ -722,7 +722,7 @@ async def test_target_change_retains_draft_and_keyboard_owner(
         with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
             await picker.focus()
             await picker.select_option(index=index)
-            await expect(workspace.locator("[data-name]")).to_have_text("Second synthetic room")
+            await expect(picker.locator("option:checked")).to_have_text("Second synthetic room")
             await expect(workspace.locator("[data-send]")).to_be_enabled()
             await expect(picker).to_be_focused()
             await expect(workspace.locator("main [data-notice]")).to_contain_text("Target changed")

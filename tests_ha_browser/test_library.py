@@ -635,6 +635,9 @@ async def test_permanent_save_collision_move_overwrite_reload_and_undoable_load(
         destination = library.locator("[data-category-rail]").get_by_role(
             "button", name="Birthday (0)", exact=True
         )
+        category_id = await destination.get_attribute("data-category-id")
+        assert category_id is not None
+        destination = library.locator(f'[data-category-rail] [data-category-id="{category_id}"]')
         await library.get_by_role("button", name="Candle", exact=True).drag_to(destination)
         await expect(destination).to_have_accessible_name("Birthday (1)")
         await library.locator("[data-close]").click()
