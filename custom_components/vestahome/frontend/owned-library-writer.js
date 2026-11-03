@@ -8,7 +8,7 @@ const count=value=>typeof value==='string'&&COUNTER.test(value)&&BigInt(value)<=
 const freeze=value=>{if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;};
 
 export class OwnedLibraryWriter {
-  constructor(client,error){this.client=client;this.error=error;this.originals=[];}
+  constructor(client,error,rolledBack){this.client=client;this.error=error;this.rolledBack=rolledBack;this.originals=[];}
   require(value){if(!value)throw this.error('invalid_library_response');}
   current(generation){if(!this.client.owned||this.client.generation!==generation||this.client.hass?.connection?.connected===false)throw this.error('library_session_changed');}
   outcome(value){
@@ -36,7 +36,13 @@ export class OwnedLibraryWriter {
     try{
       const value=await this.client.transport('request',{...request,op:'execute',token:reserved,confirmed:prepared.confirmation_required});this.current(generation);
       const result=this.outcome(value);pending.phase='committed';pending.outcome=result;return result;
-    }catch(error){pending.phase='unknown';throw error;}
+    }catch(error){
+      // A typed validation rejection proves rollback; transport/authority or
+      // malformed-result failures still retain the original without replay.
+      if(this.rolledBack(error.code)&&this.client.pending===pending)this.client.pending=null;
+      else pending.phase='unknown';
+      throw error;
+    }
   }
   async reconcile(){
     const pending=this.client.pending;if(!pending?.owned)throw this.error('library_action_pending');

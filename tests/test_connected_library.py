@@ -112,6 +112,25 @@ class ConnectedLibraryFixture:
 
 
 class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_duplicate_category_execute_proves_rollback_without_committed_receipt(self):
+        self.execute("controller", "add_category", {"name": "Synthetic category"})
+        arguments = {"name": "SYNTHETIC CATEGORY"}
+        prepared, generation = self.prepare("controller", "add_category", arguments)
+        before = self.request("controller", "categories")
+        with self.assertRaisesRegex(LibraryError, "duplicate_category"):
+            self.request(
+                "controller",
+                "execute",
+                command="add_category",
+                arguments=arguments,
+                generation=generation,
+                token=prepared["token"],
+                confirmed=False,
+            )
+        self.assertEqual(self.request("controller", "categories"), before)
+        self.assertEqual(self.generation(), generation)
+        self.assertIsNone(self.request("controller", "reconcile", token=prepared["token"]))
+
     def test_fresh_store_admission_and_legacy_paths_fail_closed_without_migration(self):
         before = self.repository.database._path.read_bytes()
         with self.assertRaises(LibraryStorageError):

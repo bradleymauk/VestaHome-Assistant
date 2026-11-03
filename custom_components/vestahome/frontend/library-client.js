@@ -43,7 +43,7 @@ export function ownedLibraryRead(request){
 }
 
 export class LibraryClient {
-  constructor(values) {this.values=values;this.hass=null;this.generation=0;this.busy=false;this.pending=null;this.catalog=false;this.owned=false;this.ownedWriter=new OwnedLibraryWriter(this,libraryError);}
+  constructor(values) {this.values=values;this.hass=null;this.generation=0;this.busy=false;this.pending=null;this.catalog=false;this.owned=false;this.ownedWriter=new OwnedLibraryWriter(this,libraryError,code=>ROLLED_BACK.has(code));}
   connect(hass) {if(this.hass?.connection!==hass?.connection){this.generation++;this.catalog=false;this.owned=false;}this.hass=hass;}
   disconnect() {this.generation++;this.hass=null;this.catalog=false;this.owned=false;}
   get unresolved() {return this.pending!==null&&this.pending.phase!=='committed'||this.externalPending?.()===true;}
