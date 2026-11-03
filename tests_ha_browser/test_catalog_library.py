@@ -22,7 +22,7 @@ from tests_ha_browser.test_workspace import open_workspace
 async def color_field(library):
     await select_category(library, "Color")
     await library.locator('[data-view="graphics"]').click()
-    await library.get_by_role("button", name="Color field", exact=True).click()
+    await library.get_by_role("button", name="Color Field", exact=True).click()
     await expect(library.locator("[data-pattern-density]")).to_be_enabled()
 
 
@@ -701,7 +701,7 @@ async def test_solid_pattern_color_preview_load_and_cancel_never_save_or_publish
         library = await library_dialog(workspace)
         await select_category(library, "Color")
         await library.locator('[data-view="graphics"]').click()
-        await library.get_by_role("button", name="Color field", exact=True).click()
+        await library.get_by_role("button", name="Color Field", exact=True).click()
         colors = library.locator(".graphic-colors")
         await expect(colors).to_be_visible()
         await expect(colors.locator("[data-graphic-color]")).to_have_count(8)
@@ -722,7 +722,7 @@ async def test_solid_pattern_color_preview_load_and_cancel_never_save_or_publish
         library = await library_dialog(workspace)
         await select_category(library, "Color")
         await library.locator('[data-view="graphics"]').click()
-        await library.get_by_role("button", name="Color field", exact=True).click()
+        await library.get_by_role("button", name="Color Field", exact=True).click()
         await expect(library.locator('[data-graphic-color="Blue"]')).to_have_attribute(
             "aria-pressed", "true"
         )
@@ -947,7 +947,7 @@ async def test_restore_all_bundled_reviews_across_categories_not_only_visible_de
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
         library = await library_dialog(workspace)
         await library.locator('[data-view="graphics"]').click()
-        for category, name in (("Birthday", "Candle"), ("Color", "Color field")):
+        for category, name in (("Birthday", "Candle"), ("Color", "Color Field")):
             await select_category(library, category)
             await library.get_by_role("button", name=name, exact=True).click()
             await item_action(library, "delete").click()
