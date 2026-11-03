@@ -285,8 +285,12 @@ async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
     await item.click()
     preview = library.locator("[data-detail]")
     await expect(preview.locator(".cell").first).to_have_text("H")
-    saved_width = (await preview.bounding_box())["width"]
-    assert saved_width <= 640
+    # Boards uses its responsive preview; the retired Saved inline width is
+    # no longer a cross-surface geometry reference for the Schedule editor.
+    bounds = await preview.bounding_box()
+    container = await library.locator("[data-library-detail]").bounding_box()
+    assert bounds is not None and container is not None
+    assert bounds["width"] <= container["width"]
     await library.locator("[data-load]").click()
     await expect(capture).to_be_focused()
     await capture.press("Home")
@@ -318,10 +322,10 @@ async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
         library.locator("[data-item]").filter(has_text="CI recovery board (restored 1)")
     ).to_be_visible()
     await library.get_by_role("button", name="Close", exact=True).click()
-    await verify_schedule_review(page, workspace, current, saved_width)
+    await verify_schedule_review(page, workspace, current)
 
 
-async def verify_schedule_review(page, workspace, current, saved_width):
+async def verify_schedule_review(page, workspace, current):
     """Use actual SchedulePanel/SQL; no publish command, timer or alternative rows."""
     await workspace.locator("[data-history]").click()
     manage = workspace.locator(".manage-panel")
@@ -343,7 +347,7 @@ async def verify_schedule_review(page, workspace, current, saved_width):
         bounds = await board.bounding_box()
         assert bounds["width"] <= 640
         if width == 1280:
-            assert abs(bounds["width"] - saved_width) < 2
+            assert abs(bounds["width"] - 640) < 2
         assert abs(bounds["width"] / bounds["height"] - 22 / 6) < 0.25
     await edit.locator("[data-local]").fill("2099-01-01T12:00")
     await edit.locator("[data-repeat]").select_option("weekly")

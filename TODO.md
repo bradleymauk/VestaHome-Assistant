@@ -1,5 +1,17 @@
 # VestaHome Assistant work status
 
+2026-11-03, BACK-066 focus/recovery follow-up: 78523ac / run 41582749396
+passes runtime/HTTP, foundation/scale and frontend on both OSes and all six
+Templates/theme/Library-navigation browser partitions. Remaining four browser
+families reached later cases: overwrite
+focus was stolen by the parent name error, History focused disabled Refresh,
+purge/End paging assertions retained obsolete expectations, and Firefox exposed
+preview padding beyond declared width. Scoped fixes retain native focus/bounds,
+exact recovery selection/count and four-card read checks. Local frontend passes
+692 with lint/format/source/contracts. Windows completed successfully before
+publishing this follow-up. Full current matrix acceptance remains required;
+UX review and Rotation parity stay paused.
+
 2026-11-03, BACK-066 hosted follow-up: checkpoint 548a7e0 / run 41581883064
 passes Linux foundation/scale, frontend on both operating systems, isolated HA
 runtime/HTTP, and Templates/Library navigation in both browser engines. Remaining

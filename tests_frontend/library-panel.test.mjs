@@ -144,6 +144,13 @@ test('Category rename retains name-field focus after async admission; removal st
   }
 });
 
+test('Nested review focus supersedes a validation field in its parent dialog',async()=>{
+  const value=panel(),focused=[],dialog={open:true,contains:()=>false,querySelector:()=>({focus:()=>focused.push('cancel')})};
+  value.workspace={isConnected:true};value.buttons=()=>{};value.epoch=1;value.working=false;value.library.querySelector=()=>({textContent:''});value.library.querySelectorAll=()=>[];
+  await value.run(value.library,async()=>{value.focusAfter=dialog;value.focusAfterElement={isConnected:true,disabled:false,focus:()=>focused.push('parent-name')};});
+  assert.deepEqual(focused,['cancel']);
+});
+
 test('Reconciled deletion cannot recreate an undo stack from a closed or previous Library session',()=>{
   const value=panel();value.library.open=false;
   value.recordResult('delete',{references:[{id:'old',revision:'2'}]});assert.equal(value.undo.length,0);

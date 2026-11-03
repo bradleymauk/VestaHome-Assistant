@@ -208,7 +208,7 @@ async def test_deleted_rows_show_type_and_target_named_recovery_or_confirmed_pur
         review = workspace.get_by_role("dialog", name="Delete permanently?", exact=True)
         await expect(review.locator("[data-close]")).to_be_focused()
         await expect(review.locator("[data-recovery-items]")).to_have_text("Purge target")
-        await expect(review.locator("p").filter(has_text="cannot be recovered")).to_be_visible()
+        await expect(review.locator("p")).to_have_text("Delete the 1 selected board?")
         await review.locator("[data-close]").click()
         await expect(purge_target).to_be_visible()
         await purge_target.locator('[data-deleted-action="purge"]').click()
@@ -687,7 +687,7 @@ async def test_bulk_permanent_delete_cancel_confirm_and_reload_preserve_unselect
         await expect(review.locator("[data-recovery-items] li")).to_have_count(2)
         await expect(review.locator("[data-recovery-items]")).to_contain_text("Candle")
         await expect(review.locator("[data-recovery-items]")).to_contain_text("Trash one")
-        await expect(review.locator("p").filter(has_text="cannot be recovered")).to_be_visible()
+        await expect(review.locator("p")).to_have_text("Delete the 2 selected boards?")
         await review.locator("[data-close]").click()
         await expect(library.get_by_role("button", name="Trash one", exact=True)).to_be_visible()
         assert (

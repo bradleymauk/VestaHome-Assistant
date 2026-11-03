@@ -294,7 +294,7 @@ export const styles = `
   .history-panel [data-count] { margin-right:auto;align-self:center; }
   .history-panel .history-row:has(.history-select[aria-selected="true"]) { outline:2px solid var(--vh-text-accent);outline-offset:-2px; }
   .history-panel [data-detail] { grid-column:1/-1;margin:0;padding:0 12px 12px; }.history-panel [data-detail] p{margin:6px 0 0;font-size:12px;color:var(--vh-text-secondary)}
-  .history-panel [data-detail]>.board,.schedule-editor .board{width:min(100%,var(--inline-board-preview-width));margin:8px auto;}
+  .history-panel [data-detail]>.board,.schedule-editor .board{width:min(100%,var(--inline-board-preview-width));margin:8px auto;box-sizing:border-box;}
   .history-initial>.cell {width:100%;height:100%;display:grid;place-items:center;font-size:22px;box-sizing:border-box;}
   .library-hover {position:fixed;z-index:20;pointer-events:none;width:330px;max-width:calc(100vw - 32px);padding:8px;background:var(--card-background-color);border:1px solid var(--vh-text-accent);border-radius:6px;box-shadow:0 4px 12px #0006;}
   .library-hover[hidden] {display:none;}.library-hover .board{width:100%;margin-top:6px;}.library-hover .cell{font-size:8px;}

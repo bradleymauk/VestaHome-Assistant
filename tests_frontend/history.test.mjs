@@ -223,6 +223,8 @@ test('Confirmed deletion clears the old preview and focuses the adjacent survivo
   for(const survivors of [[entries[1]],[]]){
     const {value}=panel();value.scope=scope;value.selection=new Set([identity]);value.q('[data-entries]').replaceChildren=function(...children){this.children=children;};value.q('[data-refresh]').focus=function(){this.focused=true;};
     value.client.delete=async payload=>({schema_version:2,store_id:store,revision:'4',entries:survivors,deletion:{operation_id:payload.operation_id,revision:'4',deleted_count:1}});
+    const refresh=value.q('[data-refresh]');value.controls=()=>{refresh.disabled=value.working;};
+    refresh.focus=function(){assert.equal(this.disabled,false,'Refresh must be enabled before focus returns');this.focused=true;};
     await value.remove(historyDeletion(scope,[identity],operation));assert.equal(value.preview,null);assert.equal(value.selection.size,0);assert.equal(value.workspace.draft.revision,0);
     if(survivors.length)assert.equal(value.q('[data-entries]').children[0].querySelector('[data-history-select]').focused,true);else assert.equal(value.q('[data-refresh]').focused,true);
   }

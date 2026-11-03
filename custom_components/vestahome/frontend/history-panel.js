@@ -162,10 +162,10 @@ export class HistoryPanel {
     return this.refresh(true);
   }
   async run(operation) {
-    if(this.working)return;this.working=true;const epoch=this.epoch,token=this.operation={};let failed=false;this.controls();
+    if(this.working)return;this.focusAfter=null;this.working=true;const epoch=this.epoch,token=this.operation={};let failed=false;this.controls();
     try {await operation(()=>this.valid(epoch));}
     catch(error) {if(epoch===this.epoch&&this.dialog.open){failed=true;this.clear();this.selection=new Set();this.anchor=null;this.scope=null;this.q('[data-entries]').replaceChildren();this.q('[data-upgrade]').hidden=true;this.q('[data-notice]').textContent=this.client.pending?'Deletion outcome is not confirmed. Check the original deletion; do not start another.':error?.code==='stale_history'?'History changed or the original deletion receipt expired. Refresh and review History before a new action. Nothing was replayed.':'History unavailable. Refresh before continuing. Initialize only for first use; existing stores will not be replaced.';}}
-    finally {if(this.operation===token){this.working=false;if(epoch===this.epoch&&this.dialog.open){this.controls();if(failed)this.q(this.client.pending?'[data-check]':'[data-refresh]').focus?.();}}}
+    finally {if(this.operation===token){this.working=false;const focus=this.focusAfter;this.focusAfter=null;if(epoch===this.epoch&&this.dialog.open){this.controls();if(failed)this.q(this.client.pending?'[data-check]':'[data-refresh]').focus?.();else if(focus&&!focus.disabled)focus.focus?.();}}}
   }
   refresh(initialize=false) {
     if(this.working)return;this.epoch++;this.clear();this.selection=new Set();this.anchor=null;this.scope=null;this.q('[data-initialize]').hidden=false;this.q('[data-upgrade]').hidden=true;this.q('[data-entries]').replaceChildren();
@@ -228,10 +228,11 @@ export class HistoryPanel {
     const before=this.scope?.entries??[],index=before.findIndex(entry=>payload.identities.includes(entry.id));
     return this.run(async valid=>{
       let page;if(payload.op==='rotation_history_hide'){if(this.client.pending&&this.client.pending!==payload)throw failure('history_action_pending');this.client.pending=payload;page=await this.rotationHistory.remove(payload);valid();this.client.pending=null;}else page=await this.client.delete(payload);valid();this.adopt(page);this.q('[data-notice]').textContent=`Deleted ${page.deletion.deleted_count} History ${page.deletion.deleted_count===1?'entry':'entries'}. Current and Saved are unchanged.`;
-      const rows=this.q('[data-entries]').children,target=rows[Math.max(0,Math.min(index,rows.length-1))];if(target){for(const row of rows)row.querySelector('[data-history-select]').tabIndex=row===target?0:-1;target.querySelector('[data-history-select]').focus();}else this.q('[data-refresh]').focus();
+      // Focus after run restores controls: a disabled Refresh cannot own focus.
+      const rows=this.q('[data-entries]').children,target=rows[Math.max(0,Math.min(index,rows.length-1))];if(target){for(const row of rows)row.querySelector('[data-history-select]').tabIndex=row===target?0:-1;this.focusAfter=target.querySelector('[data-history-select]');}else this.focusAfter=this.q('[data-refresh]');
     });
   }
-  upgrade(scope) {if(this.working)return;return this.run(async valid=>{const page=await this.client.upgrade(scope);valid();this.adopt(page);this.q('[data-notice]').textContent='History upgraded. Existing publishes are preserved.';this.q('[data-refresh]').focus();});}
+  upgrade(scope) {if(this.working)return;return this.run(async valid=>{const page=await this.client.upgrade(scope);valid();this.adopt(page);this.q('[data-notice]').textContent='History upgraded. Existing publishes are preserved.';this.focusAfter=this.q('[data-refresh]');});}
   load() {
     if(this.working||!this.preview||this.selection?.size!==1)return;const capture=this.preview,entry=this.selected,scope=this.scope;
     return this.run(async valid=>{

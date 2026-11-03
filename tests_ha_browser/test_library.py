@@ -324,7 +324,9 @@ async def test_graphics_fetches_only_visible_thumbnails_and_revalidates_selectio
         await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
         await library.locator("[data-items] [data-item]").first.press("End")
         await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
-        await expect(library.locator("[data-thumbnail]")).to_have_count(2)
+        # End opens the last bounded 32-record page, then its last four cards.
+        await expect(library.locator("[data-thumbnail]")).to_have_count(4)
+        await expect(library.locator("[data-carousel-position]")).to_contain_text("29–32 of 32")
         await expect(library.locator("[data-carousel-next]")).to_be_disabled()
         await library.locator('[data-view="deleted"]').click()
         await expect(library.locator("[data-carousel]")).not_to_be_visible()

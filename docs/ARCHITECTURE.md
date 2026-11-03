@@ -32,6 +32,13 @@ enforce the 4.5:1 minimum. Browser repository spies follow the class boundary
 because admission replaces instances; initial-selection verification is counted
 separately from the four visible thumbnails. Save/recovery fixtures use names
 distinct from bundled originals so they exercise ordinary saved-board recovery.
+Nested overwrite review owns post-admission focus over the parent's invalid name
+field. History deletion/recovery and upgrade restore controls before returning
+focus to the adjacent row or Refresh. Offline lifecycle checks model disabled
+focus targets; installed browser checks retain their native focus assertions.
+Responsive Library previews and the shared History/Schedule inline width include
+their padding and borders. Browser checks bound Boards to its container and
+Schedule to the shared 640px limit, without depending on retired Saved geometry.
 
 The HTTP/browser installation fixture owns its whole domain Library as well as
 its synthetic config entry. It closes browser clients, unloads the board, then

@@ -106,7 +106,7 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .desktop-library [data-library-splitter]:hover{background:var(--secondary-background-color)}
     .desktop-library [data-library-splitter]:focus-visible{outline:2px solid var(--vh-text-accent);outline-offset:-2px}
     .desktop-library [data-library-detail]{display:flex;flex-direction:column;justify-content:center;align-items:center;flex:1;min-height:180px;margin:12px 0 0;gap:12px}
-    .desktop-library [data-library-detail]>.board{width:100%;max-width:100%;flex:none}.desktop-library [data-library-detail]>p{margin:0;font-size:12px;color:var(--vh-text-secondary)}
+    .desktop-library [data-library-detail]>.board{width:100%;max-width:100%;box-sizing:border-box;flex:none}.desktop-library [data-library-detail]>p{margin:0;font-size:12px;color:var(--vh-text-secondary)}
     .desktop-library [data-library-layout].flat{grid-template-columns:minmax(0,1fr)}.desktop-library [data-library-layout].flat>[data-library-sidebar],.desktop-library [data-library-layout].flat>[data-library-splitter]{display:none}
     .desktop-library[data-library-view="saved"] [data-library-detail],.desktop-library[data-library-view="deleted"] [data-library-detail]{display:none}
     .desktop-library:not([data-library-view="graphics"]) .graphic-colors{display:none}
