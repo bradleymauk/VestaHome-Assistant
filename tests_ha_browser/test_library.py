@@ -57,6 +57,23 @@ def item_action(library, action):
     )
 
 
+async def shared_review(workspace):
+    """Exercise the actual role-bound prepared-change review, never bypass its checkbox."""
+    review = workspace.get_by_role("dialog", name="Review Shared Library change", exact=True)
+    await expect(review).to_be_visible()
+    await expect(review.locator("[data-close]")).to_be_focused()
+    await expect(review.locator("[data-submit]")).to_be_disabled()
+    await expect(review.locator("[data-confirm]")).not_to_be_checked()
+    return review
+
+
+async def confirm_shared_change(workspace):
+    review = await shared_review(workspace)
+    await review.locator("[data-confirm]").check()
+    await review.locator("[data-submit]").click()
+    await expect(review).not_to_be_visible()
+
+
 async def seed(hass, name):
     return await change(hass, "create", name, SAVED_CATEGORY_ID, LogicalMessage.blank())
 

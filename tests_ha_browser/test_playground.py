@@ -102,7 +102,7 @@ async def test_copy_live_layout_and_tabbed_guide(virtual_workspace):
         for index, (bit, shortcut) in enumerate(table):
             assert abs(bit["top"] - shortcut["top"]) < 1
             assert abs(bit["bottom"] - shortcut["bottom"]) < 1
-            assert abs(bit["bottom"] - bit["top"] - 45) < 1
+            assert abs(bit["bottom"] - bit["top"] - 40) < 1
             if index < len(rows[0]):
                 assert abs(bit["bottom"] - rows[0][index][0]["bottom"]) < 1
     await guide.get_by_role("tab", name="History", exact=True).click()
@@ -120,7 +120,7 @@ async def test_history_preview_transfer_and_undo_never_republish(virtual_workspa
     await capture.focus()
     await capture.press("A")
     await workspace.locator("[data-send]").click()
-    await expect(workspace.locator("[data-notice]")).to_contain_text("Published locally")
+    await expect(workspace.locator("main [data-notice]")).to_contain_text("Published locally")
     await workspace.locator("[data-clear]").click()
     await workspace.locator("[data-history]").click()
     history = workspace.locator("[data-publish-history]")
@@ -156,7 +156,7 @@ async def test_history_extended_selection_cancel_delete_and_adjacent_focus(virtu
         await capture.focus()
         await capture.press(character)
         await workspace.locator("[data-send]").click()
-        await expect(workspace.locator("[data-notice]")).to_contain_text("Published locally")
+        await expect(workspace.locator("main [data-notice]")).to_contain_text("Published locally")
         await expect(workspace.locator("[data-send]")).to_be_enabled()
     original = await workspace.evaluate(
         "element=>({current:element.session.state.current,draft:[...element.draft.cells],revision:element.draft.revision})"
@@ -207,7 +207,7 @@ async def test_history_lost_committed_reply_checks_exact_original_without_redele
     await capture.press("A")
     await workspace.locator("[data-send]").click()
     await expect(workspace.locator("[data-send]")).to_be_enabled()
-    await expect(workspace.locator("[data-notice]")).to_contain_text("Published locally")
+    await expect(workspace.locator("main [data-notice]")).to_contain_text("Published locally")
     await workspace.locator("[data-history]").click()
     history = workspace.locator("[data-publish-history]")
     await history.get_by_role("option").first.click()
@@ -334,7 +334,7 @@ async def test_virtual_current_acceptance_supersession_and_reduced_motion(
     )
     await workspace.locator("[data-send]").click()
     await expect(workspace.locator("[data-send]")).to_be_enabled()
-    await expect(workspace.locator("[data-notice]")).to_contain_text("Published locally")
+    await expect(workspace.locator("main [data-notice]")).to_contain_text("Published locally")
     assert await workspace.evaluate("element=>element.session.state.current.bits[0][0]") == "B"
     assert await workspace.evaluate(
         """element=>{const before=element.currentVisual.cells.join();element.reviewOldCurrentTick();return before===element.currentVisual.cells.join()&&element.reviewCurrentClock.timers.size===1;}"""
@@ -388,7 +388,7 @@ async def test_virtual_current_external_publish_detach_target_change_and_unload(
     await expect(workspace.locator("[data-current]")).to_have_attribute("data-animating", "true")
     assert await hass.config_entries.async_unload(entry.entry_id)
     await expect(workspace.locator("[data-current]")).to_have_attribute("data-animating", "false")
-    await expect(workspace.locator("[data-notice]")).to_contain_text("unavailable")
+    await expect(workspace.locator("main [data-notice]")).to_contain_text("unavailable")
 
 
 async def test_real_playground_publish_reopen_and_clear_undo(installation, browser_page, hass):
@@ -418,7 +418,7 @@ async def test_real_playground_publish_reopen_and_clear_undo(installation, brows
             await page.keyboard.insert_text("HELLO")
             await workspace.locator("[data-send]").click()
             await expect(workspace.locator("[data-current] .cell").first).to_have_text("H")
-            await expect(workspace.locator("[data-notice]")).to_contain_text(
+            await expect(workspace.locator("main [data-notice]")).to_contain_text(
                 "no hardware contacted"
             )
             await page.reload()
