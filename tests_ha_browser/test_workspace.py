@@ -625,7 +625,7 @@ async def test_accessible_status_and_focus_recovery(installation, browser_page, 
         "custom_components.vestahome.coordinator.async_verify_connection",
         return_value=LogicalMessage.blank(),
     ):
-        await workspace.get_by_role("button", name="Refresh", exact=True).click()
+        await workspace.get_by_role("button", name="refresh", exact=True).click()
         await expect(workspace.get_by_role("button", name="Reconnect", exact=True)).to_be_focused()
         await expect(notice).to_contain_text("Board refreshed")
     # Repeated unrelated status rendering must neither replace live-region text

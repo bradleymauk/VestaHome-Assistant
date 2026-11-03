@@ -682,6 +682,9 @@ async def test_bulk_permanent_delete_cancel_confirm_and_reload_preserve_unselect
         )
         await expect(library.locator("[data-purge-selected]")).to_be_visible()
         await expect(library.locator("[data-purge]")).to_be_hidden()
+        previous = await workspace.evaluate(
+            "element=>JSON.stringify(element.libraryPanel.client.pending)"
+        )
         generation = int(
             await workspace.evaluate("element=>element.libraryPanel.pageScope.generation")
         )
@@ -701,9 +704,13 @@ async def test_bulk_permanent_delete_cancel_confirm_and_reload_preserve_unselect
         await library.locator("[data-purge-selected]").click()
         await review.locator("[data-submit]").click()
         # Connected policy denies purging immutable bundled originals. A mixed
-        # batch must reject atomically, without a token or a partial saved purge.
+        # batch must reject atomically, retaining the prior committed receipt
+        # without a new token or a partial saved purge.
         await expect(review.locator("[data-error]")).not_to_be_empty()
-        assert await workspace.evaluate("element=>element.libraryPanel.client.pending===null")
+        assert (
+            await workspace.evaluate("element=>JSON.stringify(element.libraryPanel.client.pending)")
+            == previous
+        )
         refused = await workspace.evaluate(
             "async element=>(await element.libraryPanel.client.page('page_items',{trashed:true,limit:32})).generation"
         )

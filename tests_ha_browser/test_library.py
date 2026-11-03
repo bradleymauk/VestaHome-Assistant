@@ -571,11 +571,11 @@ async def test_category_order_survives_reload_without_a_saved_tab(installation, 
         target_position={"x": 12, "y": 12},
     )
     expected = ["All categories", "Second", "First", "Saved"]
-    assert await library.locator("[data-category] option").all_text_contents() == expected
+    await expect(library.locator("[data-category] option")).to_have_text(expected)
     await library.locator("[data-close]").click()
     await page.reload()
     library = await library_dialog(workspace)
-    assert await library.locator("[data-category] option").all_text_contents() == expected
+    await expect(library.locator("[data-category] option")).to_have_text(expected)
     await expect(library.locator('[data-view="saved"]')).to_have_count(0)
 
 

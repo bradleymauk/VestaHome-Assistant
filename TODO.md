@@ -1,5 +1,14 @@
 # VestaHome Assistant work status
 
+2026-11-03, BACK-066 later asynchronous checks: ed0ffa7 / run 41590576085
+reaches current diagnostics, category drag/reload and the mixed-purge refusal.
+The browser follow-up waits on the actual reordered options before navigation,
+uses the current lowercase refresh action and proves refusal preserves the prior
+committed receipt exactly while creating no new token or content generation.
+No pending original is cleared and no authority failure is replayed. Earlier
+Playground/theme/Templates/navigation closure remains verified; final full-matrix
+acceptance is still required. UX review and Rotation parity stay paused.
+
 2026-11-03, BACK-066 protected-category/bulk-recovery follow-up: c8ef273 / run
 41589729447 passes runtime/HTTP, both frontend jobs and both Playground/theme/
 Templates/navigation modules. Later Library recovery now uses visible categories;
