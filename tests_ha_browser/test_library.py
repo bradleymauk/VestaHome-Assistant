@@ -838,7 +838,9 @@ async def test_stale_selection_clears_old_preview_and_destructive_target(
     token = await service.async_prepare(*args)
     await service.async_execute(token, *args)
     await library.get_by_role("button", name="Second", exact=True).click()
-    await expect(library.locator("[data-error]")).to_contain_text("This item changed")
+    await expect(library.locator("[data-error]")).to_have_text(
+        "This board changed. Refresh and select it again."
+    )
     await expect(library.locator("[data-delete]")).to_be_disabled()
     await expect(library.locator("[data-load]")).to_be_disabled()
     await expect(library.locator("[data-detail] .cell")).to_have_count(132)

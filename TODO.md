@@ -1,5 +1,13 @@
 # VestaHome Assistant work status
 
+2026-11-03, BACK-066 final Library wording: 923edd0 / run 41593716642
+passes Chromium Workspace in full and advances Library through lost-reply
+close/reopen/reconciliation and all five Undo operations to its final stale-row
+case. Reconcile that alert with the existing board-specific message; keep the
+disabled destructive/load actions, blank preview and explicit refresh assertions.
+Final complete engine/OS acceptance remains required. UX review and Rotation
+parity remain paused.
+
 2026-11-03, BACK-066 later Library/workspace cases: 9dc50c0 / run
 41592961573 passes overwrite capture, completion and reload, plus native
 keyboard traversal. Library reaches lost-reply recovery: use native Escape to
