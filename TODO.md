@@ -1,5 +1,14 @@
 # VestaHome Assistant work status
 
+2026-11-03, BACK-066 later Library/workspace cases: 9dc50c0 / run
+41592961573 passes overwrite capture, completion and reload, plus native
+keyboard traversal. Library reaches lost-reply recovery: use native Escape to
+close its settled modal while the unresolved outcome hides Cancel; reopen,
+reconcile and the single-execute assertion remain required. Workspace scopes
+the Playground now selector away from Rotation's Publish control. Ten other
+browser partitions pass again; the final exhaustive matrix is still required.
+UX review and Rotation parity remain paused.
+
 2026-11-03, BACK-066 editor/reload readiness follow-up: ecc23fc / run
 41591943911 passes all ten closed browser partitions again. Workspace reaches
 native sequential focus: Guide and Copy Live are now included in both forward

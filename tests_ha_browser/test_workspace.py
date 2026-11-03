@@ -963,7 +963,7 @@ async def test_desktop_color_context_copy_event_and_transition_picker(installati
         await capture.press("Control+z")
         await expect(cells.nth(131)).to_have_text("")
         await expect(workspace.locator("[data-send]")).to_have_text("Publish")
-        await expect(workspace.locator("[data-now]")).to_have_text("now")
+        await expect(workspace.locator(".publish-group [data-now]")).to_have_text("now")
         await expect(workspace.locator(".publish-group [data-schedule]")).to_have_text("schedule")
         await capture.press("Home")
         await capture.focus()
