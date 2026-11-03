@@ -70,8 +70,8 @@ async def test_library_stable_tabs_empty_graphics_divider_and_modal_category_cre
         widths.append(bounds["width"])
     assert len(widths) == 4 and max(widths) - min(widths) < 1
     await assert_carousel_centerline(library)
-    paging = await library.locator("[data-library-paging]").bounding_box()
-    assert paging is not None and paging["height"] >= 44
+    # Boards uses carousel/keyboard navigation; the extra metadata strip is hidden.
+    await expect(library.locator("[data-library-paging]")).to_be_hidden()
     await expect(library.locator("[data-detail] .cell")).to_have_count(132)
     await expect(library.locator("[data-load]")).to_be_disabled()
     separator = library.get_by_role("separator", name="Resize category sidebar", exact=True)
@@ -90,6 +90,10 @@ async def test_library_stable_tabs_empty_graphics_divider_and_modal_category_cre
         if view != "graphics":
             await expect(library.locator("[data-library-sidebar]")).not_to_be_visible()
             await expect(separator).not_to_be_visible()
+            # A one-page list hides its paging buttons but retains the layout strip.
+            assert await library.locator("[data-library-paging]").evaluate(
+                "element=>element.getBoundingClientRect().height"
+            ) >= 44
     await library.locator("[data-add-category]").click()
     category = workspace.locator("[data-add-library-category]")
     await expect(category.locator("[data-category-name]")).to_be_focused()
