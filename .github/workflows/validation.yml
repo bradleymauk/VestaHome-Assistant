@@ -98,11 +98,35 @@ jobs:
       - name: Run separate disposable HA HTTP frontend checks
         if: github.event_name != 'workflow_dispatch' || inputs.native_attribution != true
         run: artifacts/ha-env/bin/python -B -W error tools/run_ha_frontend_tests.py
+  isolated-ha-browser:
+    if: github.event_name != 'workflow_dispatch' || inputs.native_attribution != true
+    needs: isolated-ha-runtime
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox]
+        suite: [catalog_library, library, playground, templates, themes, workspace]
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version-file: .python-version
+      - name: Install hash-locked environment installer
+        run: >-
+          python -m pip --isolated --disable-pip-version-check --no-cache-dir install --require-hashes --only-binary=:all: --no-deps -r requirements-resolver.lock
+      - name: Prepare isolated reviewed Linux environment
+        run: python -B -W error tools/bootstrap_ha.py
+      - name: Install reviewed optional HA frontend assets
+        run: python -B -W error tools/bootstrap_ha_frontend.py
       - name: Prepare reviewed optional browser tooling and binary
-        if: github.event_name != 'workflow_dispatch' || inputs.native_attribution != true
         run: python -B -W error tools/bootstrap_ha_browser.py
       - name: Run browser checks in private loopback-only network namespace
-        if: github.event_name != 'workflow_dispatch' || inputs.native_attribution != true
         shell: bash
         run: |
           mkdir -p artifacts/browser-home
@@ -112,5 +136,6 @@ jobs:
             exec /usr/sbin/runuser -u "$1" -- /usr/bin/env -i \
               PATH=/usr/bin:/bin HOME="$2/artifacts/browser-home" \
               PYTHONDONTWRITEBYTECODE=1 LANG=C.UTF-8 \
-              "$2/artifacts/ha-env/bin/python" -B -W error "$2/tools/run_ha_browser_tests.py"
-          ' -- "$(id -un)" "$GITHUB_WORKSPACE"
+              "$2/artifacts/ha-env/bin/python" -B -W error "$2/tools/run_ha_browser_tests.py" \
+              --engine "$3" --suite "$4"
+          ' -- "$(id -un)" "$GITHUB_WORKSPACE" "${{ matrix.engine }}" "${{ matrix.suite }}"

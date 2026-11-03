@@ -1,5 +1,39 @@
 # Python foundation and boundaries
 
+## Disposable browser ownership (BACK-066 / HA-003)
+
+The HTTP/browser installation fixture owns its whole domain Library as well as
+its synthetic config entry. It closes browser clients, unloads the board, then
+explicitly drains Library before upstream HA fixture teardown can cancel idle
+background tasks. Closed state, retained stop completion and absence of a domain
+error are asserted. Production shutdown deadlines and failure reporting remain
+unchanged. A native cancellation barrier proves that a disconnected read caller
+cannot cancel its SQL worker or release the retained domain owner early.
+
+Fresh browser content is seeded through the normal authenticated v2 host using
+a temporary normal token bound to the same synthetic admin user as the browser.
+Legacy UI tests explicitly compose legacy storage and retain their legacy seed
+path. Test helpers select categories through the visible Graphics rail, never
+by mutating a hidden selector or inventing replacement controls. Boards omits the
+extra metadata paging strip; Saved/Deleted retain its reserved layout space.
+
+The native v2 writer receives the same explicit definitive-rollback classifier
+as the legacy writer. A typed validation rejection releases only its own pending
+action; it does not reconcile or execute again. Failed transport/authority,
+malformed replies and unavailable/expired originals retain the unknown action.
+The repository's duplicate-category execute regression verifies an unchanged
+generation/category snapshot and no committed receipt. These response semantics
+do not alter database/wire versions or grant new authority.
+
+CI partitions the existing browser collection across both reviewed engines and
+every test module. Each partition uses the same namespace, pins, 90-second case
+limit, fifteen-minute job budget and fatal-warning/no-skip/fail-fast runner.
+One failed partition does not cancel the others. Offline workflow tests require
+the exact engine/module product and compare modules with the actual test-file
+inventory. The default runner still executes the entire collection and resets
+ambient engine narrowing; only explicit reviewed partitions can select a subset.
+No arbitrary pytest selector, skip flag or alternate network policy is accepted.
+
 ## Native virtual Current on connected storage (BACK-066 / HA-003)
 
 Fresh native HA uses schema-seven role-bound content. InstallationRepository's

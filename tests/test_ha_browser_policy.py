@@ -9,10 +9,65 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from tools import bootstrap_ha_browser, run_ha_browser_tests
+from tools import bootstrap_ha_browser, run_ha_browser_tests, validate
 
 
 class BrowserPolicyTests(unittest.TestCase):
+    def test_ci_partitions_cover_every_browser_module_and_both_reviewed_engines(self):
+        root = run_ha_browser_tests.ROOT
+        modules = {
+            path.stem.removeprefix("test_")
+            for path in (root / "tests_ha_browser").glob("test_*.py")
+        }
+        self.assertEqual(set(run_ha_browser_tests.SUITES), modules)
+        workflow = (root / ".github/workflows/validation.yml").read_text(encoding="utf-8")
+        browser = validate.parse_workflow(workflow)["jobs"]["isolated-ha-browser"]
+        self.assertEqual(
+            browser["strategy"],
+            {
+                "fail-fast": "false",
+                "matrix": {
+                    "engine": list(run_ha_browser_tests.ENGINES),
+                    "suite": list(run_ha_browser_tests.SUITES),
+                },
+            },
+        )
+        self.assertEqual(browser["needs"], "isolated-ha-runtime")
+        self.assertEqual(browser["timeout-minutes"], "15")
+        self.assertIn(' --engine "$3" --suite "$4"', browser["steps"][-1]["run"])
+
+    def test_partition_selection_is_explicit_and_defaults_ignore_ambient_narrowing(self):
+        with patch.dict(
+            run_ha_browser_tests.os.environ, {run_ha_browser_tests.ENGINE_ENV: "firefox"}
+        ):
+            options = run_ha_browser_tests.parse_arguments([])
+            self.assertEqual(run_ha_browser_tests.configure_selection(options), "tests_ha_browser")
+            self.assertEqual(run_ha_browser_tests.browser_engines(), ("chromium", "firefox"))
+            for engine in run_ha_browser_tests.ENGINES:
+                for suite in run_ha_browser_tests.SUITES:
+                    options = run_ha_browser_tests.parse_arguments(
+                        ["--engine", engine, "--suite", suite]
+                    )
+                    self.assertEqual(
+                        run_ha_browser_tests.configure_selection(options),
+                        f"tests_ha_browser/test_{suite}.py",
+                    )
+                    self.assertEqual(run_ha_browser_tests.browser_engines(), (engine,))
+            run_ha_browser_tests.os.environ[run_ha_browser_tests.ENGINE_ENV] = "unreviewed"
+            with self.assertRaises(ValueError):
+                run_ha_browser_tests.browser_engines()
+            for args in (
+                ["--engine", "webkit"],
+                ["--suite", "../outside"],
+                ["--engine", "chromium", "--skip"],
+            ):
+                with (
+                    self.subTest(args=args),
+                    patch("sys.stderr", io.StringIO()),
+                    self.assertRaises(SystemExit),
+                ):
+                    run_ha_browser_tests.parse_arguments(args)
+
     def test_browser_fail_fast_reports_case_without_relaxing_limits_or_discovery(self):
         configuration = configparser.ConfigParser()
         configuration.read(run_ha_browser_tests.ROOT / "pytest-ha-browser.ini")

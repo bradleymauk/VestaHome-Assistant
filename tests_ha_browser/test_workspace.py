@@ -17,6 +17,7 @@ from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.presentation import review_metadata
 from tools.bootstrap_ha_browser import browser_entries, check_browser_review
 from tools.build_private_preview import MODULES
+from tools.run_ha_browser_tests import browser_engines
 
 ROOT = Path(__file__).parents[1]
 
@@ -32,7 +33,7 @@ def allowed_url(url, origin, websocket=False):
     )
 
 
-@pytest.fixture(params=["chromium", "firefox"])
+@pytest.fixture(params=browser_engines())
 def browser_engine(request):
     return request.param
 

@@ -1,5 +1,6 @@
 """Require a private network namespace before loading browser/HA code."""
 
+import argparse
 import importlib.metadata
 import os
 import socket
@@ -19,6 +20,35 @@ from tools.run_ha_tests import (  # noqa: E402
     run_required_tests,
 )
 
+ENGINES = ("chromium", "firefox")
+SUITES = ("catalog_library", "library", "playground", "templates", "themes", "workspace")
+ENGINE_ENV = "VESTAHOME_TEST_BROWSER_ENGINE"
+
+
+def browser_engines():
+    """Fixtures consume only the runner's explicit engine partition."""
+    engine = os.environ.get(ENGINE_ENV, "all")
+    if engine == "all":
+        return ENGINES
+    if engine not in ENGINES:
+        raise ValueError("Unknown browser engine partition.")
+    return (engine,)
+
+
+def parse_arguments(arguments=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--engine", choices=ENGINES)
+    parser.add_argument("--suite", choices=SUITES)
+    return parser.parse_args(arguments)
+
+
+def configure_selection(options):
+    """No ambient engine or arbitrary selector may silently narrow the full gate."""
+    if options.engine not in (*ENGINES, None) or options.suite not in (*SUITES, None):
+        raise ValueError("Unknown browser partition.")
+    os.environ[ENGINE_ENV] = options.engine or "all"
+    return f"tests_ha_browser/test_{options.suite}.py" if options.suite else "tests_ha_browser"
+
 
 def check_namespace():
     """Python audit hooks do not propagate into driver/browser children."""
@@ -26,9 +56,11 @@ def check_namespace():
         raise ValueError("Browser tests require an unprivileged, loopback-only network namespace.")
 
 
-def main():
+def main(arguments=None):
+    options = parse_arguments(arguments)
     check_environment()
     check_namespace()
+    tests = configure_selection(options)
     report = check_browser_review()
     for package in report["packages"]:
         if importlib.metadata.version(package["name"]) != package["version"]:
@@ -44,7 +76,7 @@ def main():
     root.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix="browser-", dir=root))
     sys.addaudithook(LoopbackPolicy())
-    return run_required_tests("pytest-ha-browser.ini", "tests_ha_browser", temporary)
+    return run_required_tests("pytest-ha-browser.ini", tests, temporary)
 
 
 if __name__ == "__main__":
