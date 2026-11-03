@@ -162,12 +162,16 @@ async def test_saved_extended_selection_review_cancel_archive_recover_and_reload
     await library.get_by_role("button", name="Personal first", exact=True).click()
     await expect(item_action(library, "restore")).to_be_enabled()
     await item_action(library, "restore").click()
-    await expect(library.locator("[data-status]")).to_contain_text("Personal first (restored 1)")
+    await expect(library.get_by_role("button", name="Personal first", exact=True)).to_have_count(0)
+    await expect(library.locator("[data-status]")).to_have_text("")
     assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
     await page.reload()
     workspace = page.locator("vestahome-workspace")
     library = await library_dialog(workspace)
     await expect(library.locator("[data-items] [data-item]")).to_have_count(3)
+    await expect(
+        library.get_by_role("button", name="Personal first (restored 1)", exact=True)
+    ).to_be_visible()
     await library.locator('[data-view="graphics"]').click()
     await select_category(library, "Birthday")
     await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
@@ -858,6 +862,8 @@ async def test_deleted_selected_recovery_reviews_exact_items_and_returns_real_na
             await library.get_by_role("button", name=name, exact=True).click()
             await item_action(library, "delete").click()
             await expect(library.get_by_role("button", name=name, exact=True)).to_have_count(0)
+        # Only a real recovered-name collision requires the cancel-first review.
+        await seed(hass, "Recovery one")
         await library.locator('[data-view="deleted"]').click()
         first = library.get_by_role("button", name="Recovery one", exact=True)
         second = library.get_by_role("button", name="Recovery two", exact=True)
@@ -876,10 +882,12 @@ async def test_deleted_selected_recovery_reviews_exact_items_and_returns_real_na
         await library.locator("[data-restore-selected]").click()
         await review.locator("[data-submit]").click()
         await expect(review).not_to_be_visible()
-        await expect(library.locator("[data-status]")).to_contain_text("Recovery one")
-        await expect(library.locator("[data-status]")).to_contain_text("Recovery two")
+        await expect(library.locator("[data-status]")).to_have_text("")
         await library.locator('[data-view="saved"]').click()
         await expect(library.get_by_role("button", name="Recovery one", exact=True)).to_be_visible()
+        await expect(
+            library.get_by_role("button", name="Recovery one (restored 1)", exact=True)
+        ).to_be_visible()
         await expect(library.get_by_role("button", name="Recovery two", exact=True)).to_be_visible()
         publish.assert_not_called()
 
