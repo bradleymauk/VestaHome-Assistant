@@ -73,7 +73,11 @@ async def test_library_stable_tabs_empty_graphics_divider_and_modal_category_cre
     # Boards uses carousel/keyboard navigation; the extra metadata strip is hidden.
     await expect(library.locator("[data-library-paging]")).to_be_hidden()
     await expect(library.locator("[data-detail] .cell")).to_have_count(132)
-    await expect(library.locator("[data-load]")).to_be_disabled()
+    # Initial Library admission now selects and verifies the first graphic.
+    await expect(library.locator("[data-items] [data-item]").first).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    await expect(library.locator("[data-load]")).to_be_enabled()
     separator = library.get_by_role("separator", name="Resize category sidebar", exact=True)
     await separator.press("End")
     await expect(separator).to_have_attribute("aria-valuenow", "360")
@@ -674,7 +678,6 @@ async def test_generated_pattern_load_save_reload_retains_exact_cells_and_origin
         await page.reload()
         await expect(workspace.locator("[data-library]")).to_be_enabled()
         library = await library_dialog(workspace)
-        await select_category(library, "Saved")
         await library.get_by_role("button", name="Generated pattern", exact=True).click()
         assert await preview_colors(library) == captured
         await item_action(library, "edit").click()
@@ -686,7 +689,6 @@ async def test_generated_pattern_load_save_reload_retains_exact_cells_and_origin
         await page.reload()
         await expect(workspace.locator("[data-library]")).to_be_enabled()
         library = await library_dialog(workspace)
-        await select_category(library, "Saved")
         await expect(
             library.get_by_role("button", name="Generated pattern", exact=True)
         ).to_have_count(0)
