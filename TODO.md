@@ -1,5 +1,16 @@
 # VestaHome Assistant work status
 
+2026-11-03, BACK-066 carousel/menu follow-up: 7509443 / run 41586906948 passes
+legacy History admission, unlinked bundled restore and later Deleted cases.
+Further failures exposed Undo leaving a restored card outside the rendered window,
+queued pre-opening scroll dismissing category menus, a duplicate Schedule locator
+and a virtual-clock test still assuming fixed 18ms flaps. Scoped fixes reveal
+the restored card within the admitted four-card page, ignore unchanged queued
+scroll while retaining real-scroll dismissal, scope Playground publication controls
+and advance the synthetic clock by the actual player delay. Native focus, one
+mutation, generation checks and timed animation assertions remain. Full current
+matrix acceptance is still pending; UX review and Rotation parity remain paused.
+
 2026-11-03, BACK-066 capability/restore follow-up: bf0676f / run 41585634096
 gets through overwrite/reload/recovery and the legacy History upgrade fixture.
 Workspace then exposed a v2 policy request against a legacy store; History now

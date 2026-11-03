@@ -48,6 +48,12 @@ review; a live replacement retains existing review and mutation confirmation.
 Server permissions, store generations, captured revisions and receipt rules stay
 authoritative. Browser undo tests verify restored rows/focus rather than removed
 success text; Playground transition selectors exclude the separate rotation editor.
+Undo reveals a restored board within the admitted metadata page's bounded
+four-card window before returning focus, without another mutation. Context menus
+capture scroll positions on opening: a queued pre-opening event cannot dismiss
+them, while later position changes still retire the menu and private target.
+Virtual animation browser clocks follow the player's scheduled cadence rather
+than assuming the retired fixed 18ms interval; no production timing is changed.
 
 The HTTP/browser installation fixture owns its whole domain Library as well as
 its synthetic config entry. It closes browser clients, unloads the board, then

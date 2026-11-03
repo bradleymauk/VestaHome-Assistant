@@ -51,7 +51,7 @@ async def virtual_workspace(installation, browser_page, hass):
 async def install_current_clock(workspace):
     await workspace.evaluate("""element=>{
       const clock=element.reviewCurrentClock={time:0,next:0,timers:new Map()};
-      element.currentVisual.player.clock={now:()=>clock.time,set:callback=>{clock.timers.set(++clock.next,callback);return clock.next;},clear:id=>clock.timers.delete(id)};
+      element.currentVisual.player.clock={now:()=>clock.time,set:(callback,delay)=>{clock.delay=delay;clock.timers.set(++clock.next,callback);return clock.next;},clear:id=>clock.timers.delete(id)};
       clock.advance=ms=>{clock.time+=ms;const pending=[...clock.timers.values()];clock.timers.clear();pending.forEach(callback=>callback());};
     }""")
 
@@ -324,7 +324,9 @@ async def test_virtual_current_acceptance_supersession_and_reduced_motion(
         "step_interval_ms": 100,
     }
     await expect(workspace.locator("[data-current] .cell").first).to_have_text("")
-    await workspace.evaluate("element=>element.reviewCurrentClock.advance(18)")
+    await workspace.evaluate(
+        "element=>element.reviewCurrentClock.advance(element.reviewCurrentClock.delay)"
+    )
     await expect(workspace.locator("[data-current] .cell").first).to_have_attribute(
         "data-color", "White"
     )

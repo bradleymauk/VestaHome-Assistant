@@ -199,6 +199,12 @@ test('Context dismissal clears private targets/listeners and restores only a sti
   await value.openLibraryContext(row);row.isConnected=false;value.closeLibraryContext();assert.equal(row.focused,1);
 }));
 
+test('Queued pre-opening scroll does not dismiss a menu; actual later scrolling retires it',()=>withDocument(async()=>{
+  const {value}=fixture();value.library.scrollLeft=0;value.library.scrollTop=12;await value.openLibraryContext(value.library.querySelectorAll('[data-item]')[0]);
+  value.contextController.scroll({target:value.library});assert.equal(value.contextMenu.open,true);
+  value.library.scrollTop=24;value.contextController.scroll({target:value.library});assert.equal(value.contextMenu.open,false);assert.equal(value.contextTarget,null);assert.equal(value.contextController.scrollPositions,null);
+}));
+
 
 test('Replaced menu retires old callbacks and ignores detached action buttons',()=>withDocument(async()=>{
   const {value,row,viewport}=fixture();await value.openLibraryContext(row);

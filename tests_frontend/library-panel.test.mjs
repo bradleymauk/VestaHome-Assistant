@@ -218,6 +218,15 @@ test('Five deletion undos retain typed original references, not board payloads, 
   assert.deepEqual(value.undo,[{id:'original',revision:'2',is_original:true}]);
 });
 
+test('Undo reveals the restored card window before assigning native focus without another mutation',async()=>{
+  const value=panel(),gallery={},restored={dataset:{item:'restored'}},nodes={textContent:''},mutations=[];let reads=0,draws=0;
+  value.view='graphics';value.galleryOffset=0;value.pageEntries=Array.from({length:5},(_,index)=>({id:index===4?'restored':String(index)}));value.undo=[{id:'restored',revision:'2'}];
+  value.library.querySelector=selector=>selector==='[data-items]'?gallery:nodes;value.library.querySelectorAll=()=>draws?[restored]:[];
+  value.run=async(_dialog,action)=>action(()=>{});value.client.get=async()=>({id:'restored',revision:'2',trashed:reads++===0,is_original:false});value.mutation=async(command,args)=>mutations.push([command,args]);value.categories=value.items=async()=>{};
+  value.drawItems=async valid=>{valid();draws++;assert.equal(value.galleryOffset,4);};
+  await value.undoDelete();assert.equal(draws,1);assert.equal(value.focusAfterElement,restored);assert.equal(mutations.length,1);assert.equal(value.undo.length,0);
+});
+
 test('Original undo revalidates visibility, revision and link before attempting any restoration',async()=>{
   for(const mode of ['good','replaced','stale']){
     const value=panel(),events=[],nodes={textContent:''};value.library.querySelector=()=>nodes;value.library.querySelectorAll=()=>[];value.undo=[{id:'original',revision:'2',is_original:true}];

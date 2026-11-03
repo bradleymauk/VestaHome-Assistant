@@ -365,7 +365,7 @@ export class LibraryPanel {
     this.workspace.shadowRoot.append(dialog);
     this.library.addEventListener('contextmenu',event=>{const row=event.target.closest('[data-item],[data-category-id]');if(!row)return;event.preventDefault();this.openLibraryContext(row,event);});
     this.library.addEventListener('keydown',event=>{if(event.key!=='ContextMenu'&&!(event.shiftKey&&event.key==='F10'))return;const row=event.target.closest('[data-item],[data-category-id]');if(!row)return;event.preventDefault();this.openLibraryContext(row);});
-    this.library.addEventListener('scroll',()=>this.closeLibraryContext(false),true);
+    this.library.addEventListener('scroll',event=>this.contextController?.scroll(event),true);
     dismissRowEditOnOutsidePointer(this.library,{
       row:()=>this.inlineSaved?.row.closest('[data-saved-row]')||this.inlineCategory?.element,
       blocked:()=>this.working||this.client.busy||this.client.unresolved||this.categoryCreate.open,
@@ -375,7 +375,7 @@ export class LibraryPanel {
   }
   get contextTarget() {return this.contextController?.target;}
   getLibraryContextMenu() {
-    return this.contextController??=new LibraryContextMenu({dialog:this.contextMenu,choices:this.contextChoices,
+    return this.contextController??=new LibraryContextMenu({dialog:this.contextMenu,choices:this.contextChoices,surface:this.library,
       viewport:()=>this.workspace.ownerDocument.defaultView,active:()=>this.workspace.shadowRoot.activeElement,
       canRestore:()=>this.workspace.isConnected&&this.library.open,choose:action=>this.chooseLibraryContext(action)});
   }
@@ -908,6 +908,12 @@ export class LibraryPanel {
       get pageEntries(){return panel.pageEntries;},
       get pageScope(){return panel.pageScope;},
       get purge(){return panel.purge;},
+      revealRestored:async(identity,valid)=>{
+        if(panel.view!=='graphics')return;
+        const index=(panel.pageEntries||[]).findIndex(entry=>entry.id===identity);if(index<0)return;
+        const offset=Math.floor(index/LIBRARY_THUMBNAILS)*LIBRARY_THUMBNAILS;if(offset===panel.galleryOffset)return;
+        panel.galleryOffset=offset;await panel.drawItems(valid);valid();
+      },
       recordResult:(...args)=>panel.recordResult(...args),
       refreshCategory:(...args)=>panel.refreshCategory(...args),
       run:(...args)=>panel.run(...args),

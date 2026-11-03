@@ -16,7 +16,7 @@ export class LibraryContextMenu {
     dialog.onkeydown=event=>this.key(event);
   }
   close(restore=true) {
-    const target=this.target;this.target=null;
+    const target=this.target;this.target=null;this.scrollPositions=null;
     this.viewport?.removeEventListener('resize',this.resize);this.viewport=null;this.resize=null;
     if(this.api.dialog.open)this.api.dialog.close();this.api.choices.replaceChildren();
     if(restore&&target?.row.isConnected&&!target.row.disabled&&this.api.canRestore())target.row.focus();
@@ -26,6 +26,9 @@ export class LibraryContextMenu {
     const {dialog,choices}=this.api;
     try {
       choices.replaceChildren(...actions.map((choice,index)=>{const button=document.createElement('button');button.type='button';button.setAttribute('role','menuitem');button.tabIndex=index===0?0:-1;button.textContent=choice.label;button.dataset.contextAction=choice.action;button.onclick=()=>{if(this.target===target)return this.api.choose(choice.action);};return button;}));
+      // Native right-click can queue a scroll event before the menu exists.
+      // Dismiss only if an actual position changes after this opening snapshot.
+      const surface=this.api.surface;this.scrollPositions=new Map((surface?[surface,...surface.querySelectorAll('*')]:[]).map(node=>[node,[node.scrollLeft||0,node.scrollTop||0]]));
       libraryTrashButtons(choices);dialog.showModal();
       const anchor=target.row.getBoundingClientRect(),viewport=this.api.viewport();
       const point=event&&(event.clientX||event.clientY)?{x:event.clientX,y:event.clientY}:{x:anchor.left,y:anchor.bottom};
@@ -33,6 +36,11 @@ export class LibraryContextMenu {
       this.viewport=viewport;this.resize=()=>{if(this.target===target)this.close();};viewport.addEventListener('resize',this.resize);
       return choices.querySelector('button');
     } catch(error) {this.close(false);throw error;}
+  }
+  scroll(event) {
+    if(!this.target)return;
+    const before=this.scrollPositions?.get(event.target);
+    if(!before||before[0]!==event.target.scrollLeft||before[1]!==event.target.scrollTop)this.close(false);
   }
   key(event) {
     if(event.key==='Escape'||event.key==='Tab'){if(event.key==='Escape')event.preventDefault();this.close();return;}

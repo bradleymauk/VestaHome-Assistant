@@ -100,6 +100,8 @@ export class LibraryRecovery {
     const page=item.is_original?await this.api.client.page('page_items',{trashed:true,limit:1}):null;valid();
     const action=this.api.libraryItemCommand('restore',item,page?.generation);await this.api.mutation(action.command,action.args,valid);this.api.undo.pop();
     const restored=await this.api.libraryDetail(this.api.client,item);valid();q(this.api.library,'[data-status]').textContent='';await this.api.categories(this.api.library,null,valid);await this.api.items(null,valid);
+    // The restored item may be outside the first four-card window on this page.
+    await this.api.revealRestored(restored.id,valid);
     const gallery=q(this.api.library,'[data-items]');gallery.tabIndex=-1;this.api.focusAfterElement=[...this.api.library.querySelectorAll('[data-item]')].find(row=>row.dataset.item===restored.id)||gallery;
   });}
   openItemConfirmation(command) {
