@@ -91,9 +91,12 @@ async def test_library_stable_tabs_empty_graphics_divider_and_modal_category_cre
             await expect(library.locator("[data-library-sidebar]")).not_to_be_visible()
             await expect(separator).not_to_be_visible()
             # A one-page list hides its paging buttons but retains the layout strip.
-            assert await library.locator("[data-library-paging]").evaluate(
-                "element=>element.getBoundingClientRect().height"
-            ) >= 44
+            assert (
+                await library.locator("[data-library-paging]").evaluate(
+                    "element=>element.getBoundingClientRect().height"
+                )
+                >= 44
+            )
     await library.locator("[data-add-category]").click()
     category = workspace.locator("[data-add-library-category]")
     await expect(category.locator("[data-category-name]")).to_be_focused()
