@@ -43,13 +43,13 @@ def frontend_themes():
 
 @pytest.fixture
 async def installation(
-    hass, hass_storage, hass_access_token, hass_user, closed_auth_responses, frontend_themes
+    hass, hass_storage, hass_access_token, hass_admin_user, closed_auth_responses, frontend_themes
 ):
     directory = Path(hass.config.config_dir).resolve()
     seed_token = await hass.auth.async_create_refresh_token(
-        hass_user, client_id="https://synthetic.invalid/"
+        hass_admin_user, client_id="https://synthetic.invalid/"
     )
-    hass.data["vestahome_browser_seed_principal"] = (hass_user, seed_token)
+    hass.data["vestahome_browser_seed_principal"] = (hass_admin_user, seed_token)
     assert directory.is_relative_to(Path(__file__).parents[1] / "artifacts/ha-frontend-tests")
     hass_storage["onboarding"] = {"version": 4, "data": {"done": list(STEPS)}}
     config = {"http": {"server_host": "127.0.0.1", "server_port": 8123, "ip_ban_enabled": False}}
