@@ -1,5 +1,15 @@
 # VestaHome Assistant work status
 
+2026-11-03, BACK-066 editor/reload readiness follow-up: ecc23fc / run
+41591943911 passes all ten closed browser partitions again. Workspace reaches
+native sequential focus: Guide and Copy Live are now included in both forward
+and reverse traversal. Library overwrite/load now explicitly homes the retained
+caret, verifies the new rendered/captured payload and waits for review closure
+and the actual Save owner to become idle before reload. The original new-payload
+reload assertion remains; no storage behavior or deadline is changed. Final
+Library/workspace and complete Windows acceptance remain required. UX review
+and Rotation parity stay paused.
+
 2026-11-03, BACK-066 catalog closure: c8b2138 / run 41591260728 passes the
 full catalog Library module on Chromium and Firefox, including prepared reviews,
 patterns, mixed-purge refusal, authorized purge/recovery and reload. Playground,

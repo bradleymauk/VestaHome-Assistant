@@ -778,7 +778,13 @@ async def test_keyboard_navigation_history_focus_and_boundaries(installation, br
         await expect(workspace.locator("#position")).to_contain_text("Row 1, column 1")
         # Native sequential navigation must escape the board, not trap focus.
         await page.keyboard.press("Tab")
+        await expect(
+            workspace.get_by_role("button", name="Playground guide", exact=True)
+        ).to_be_focused()
+        await page.keyboard.press("Tab")
         await expect(workspace.locator("[data-clear]")).to_be_focused()
+        await page.keyboard.press("Tab")
+        await expect(workspace.locator("[data-copy-live]")).to_be_focused()
         await page.keyboard.press("Tab")
         await expect(workspace.locator("[data-library]")).to_be_focused()
         await page.keyboard.press("Tab")
@@ -786,7 +792,13 @@ async def test_keyboard_navigation_history_focus_and_boundaries(installation, br
         await page.keyboard.press("Shift+Tab")
         await expect(workspace.locator("[data-library]")).to_be_focused()
         await page.keyboard.press("Shift+Tab")
+        await expect(workspace.locator("[data-copy-live]")).to_be_focused()
+        await page.keyboard.press("Shift+Tab")
         await expect(workspace.locator("[data-clear]")).to_be_focused()
+        await page.keyboard.press("Shift+Tab")
+        await expect(
+            workspace.get_by_role("button", name="Playground guide", exact=True)
+        ).to_be_focused()
         await page.keyboard.press("Shift+Tab")
         await expect(capture).to_be_focused()
         await select_last_cell(workspace)
