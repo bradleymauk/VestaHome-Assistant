@@ -1,5 +1,18 @@
 # VestaHome Assistant work status
 
+2026-11-02: Owner paused CI after code 7a58f1c / run 41557997944 and resumed WPF
+Rotation review in the main repository. Do not trigger new CI while paused. Local
+foundation passes 1,745; hosted native 294, HTTP seven, frontend 688 per OS and
+Linux foundation/scale pass. The twelve exhaustive browser partitions retain
+failures; later cases in failed partitions remain unverified. Windows foundation
+was cancelled on pause. Native v2 definitive rollback now shares the existing
+legacy classifier; uncertainty remains retained without replay. Browser fixture
+ownership is explicitly drained before upstream teardown. Main TODO BACK-066
+owns remaining category-generation, publication/History and deferred Templates/
+theme expectation reconciliation. HA Rotation UX parity remains deferred; no
+live HA/device, deployment, merge or release. Result notes are local-only while
+CI is paused; already-pushed code and completed hosted evidence remain intact.
+
 2026-11-02: BACK-066/HA-003 native/backend reconciliation is complete offline.
 Final source 88583f3 / hosted run 41546299446 passes 293 native HA and seven HTTP
 frontend tests. Local foundation passes 1,742; hosted foundation/scale and frontend
