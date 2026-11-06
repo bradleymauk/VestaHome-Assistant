@@ -15,7 +15,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.presentation import review_metadata
-from tests_ha_browser.library_ui import select_category
+from tests_ha_browser.library_ui import dismiss_tooltip, select_category
 from tools.bootstrap_ha_browser import browser_entries, check_browser_review
 from tools.build_private_preview import MODULES
 from tools.run_ha_browser_tests import browser_engines
@@ -205,7 +205,11 @@ async def test_real_workspace_typing_undo_send_keeps_observed_current(
         publish.assert_not_awaited()
         await workspace.locator("[data-send]").click()
         await expect(workspace.locator("main [data-notice]")).not_to_be_visible()
-        await expect(workspace.locator("[data-send]")).to_be_enabled()
+        await expect(workspace.locator("[data-refresh]")).to_be_enabled()
+        # An acknowledged physical send remains fenced during observed readback.
+        assert await workspace.evaluate(
+            "element=>!element.session.busy&&element.session.state.publish_status==='acknowledged'"
+        )
         publish.assert_awaited_once()
         assert publish.call_args.args[2].bits[0][:2] == ("H", "I")
         assert await current.inner_text() == observed
@@ -458,6 +462,7 @@ async def test_local_settings_save_cancel_reload_and_deferred_templates(installa
     await expect(speed).to_be_enabled()
     await speed.fill("5")
     await expect(settings.locator("[data-status]")).to_have_text("")
+    await dismiss_tooltip(workspace, page)
     await speed.press("Escape")
     await expect(settings).not_to_be_visible()
     await expect(settings_button).to_be_focused()
@@ -473,10 +478,10 @@ async def test_local_settings_save_cancel_reload_and_deferred_templates(installa
     await settings.get_by_role("tab", name="Application", exact=True).click()
     await expect(speed).to_have_value("2")
     await expect(enabled).not_to_be_checked()
-    await settings.get_by_role("tab", name="Scheduling", exact=True).click()
-    await expect(settings.locator("[data-shared-quiet]")).to_contain_text("Shared Quiet Hours")
+    await settings.get_by_role("tab", name="Quiet Hours", exact=True).click()
+    await expect(settings.locator("[data-shared-quiet]")).to_contain_text("Quiet Hours")
     await expect(settings.get_by_role("button", name="Close", exact=True)).to_be_visible()
-    await expect(settings.get_by_role("tabpanel")).to_have_accessible_name("Scheduling")
+    await expect(settings.get_by_role("tabpanel")).to_have_accessible_name("Quiet Hours")
     await settings.get_by_role("button", name="Close", exact=True).click()
     await expect(settings_button).to_be_focused()
     await page.reload()
@@ -527,6 +532,7 @@ async def test_board_preferences_save_cancel_escape_and_reload_without_publicati
     await row.locator(".edit-button").click()
     await expect(white).to_have_attribute("aria-pressed", "true")
     await black.click()
+    await dismiss_tooltip(workspace, page)
     await black.press("Escape")
     await expect(editor).not_to_be_visible()
     await expect(settings).to_be_visible()
@@ -551,7 +557,7 @@ async def test_settings_categories_diagnostics_about_share_library_and_preserve_
     settings = workspace.get_by_role("dialog", name="Settings", exact=True)
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
         await settings.get_by_role("tab", name="Categories", exact=True).click()
-        await settings.locator("[data-category-add]").click()
+        await settings.locator("#settings-category-boards-body [data-category-add]").click()
         create = workspace.locator("dialog[data-compact-category]:has([data-create-cancel])")
         await create.get_by_role("textbox").fill("Settings category")
         await create.get_by_role("button", name="add", exact=True).click()
@@ -624,8 +630,10 @@ async def test_accessible_status_and_focus_recovery(installation, browser_page, 
         "custom_components.vestahome.coordinator.async_verify_connection",
         return_value=LogicalMessage.blank(),
     ):
-        await workspace.get_by_role("button", name="refresh", exact=True).click()
-        await expect(workspace.get_by_role("button", name="Reconnect", exact=True)).to_be_focused()
+        await workspace.get_by_role("button", name="Refresh current board", exact=True).click()
+        await expect(
+            workspace.get_by_role("button", name="Refresh current board", exact=True)
+        ).to_be_focused()
         await expect(notice).not_to_be_visible()
     # Repeated unrelated status rendering must neither replace live-region text
     # nodes nor steal focus from the editor after completion.
@@ -658,11 +666,12 @@ async def test_host_theme_tokens_preserve_product_contrast_and_focus(installatio
           '--secondary-text-color':'#d7e5ef','--primary-color':'#86c8ff',
           '--text-primary-color':'#102332','--error-color':'#ffb4ab'};
         for(const [key,value] of Object.entries(tokens)) element.parentElement.style.setProperty(key,value);
+        element.hass=element.hass;
     }""")
     contrast = await measure_workspace_contrast(workspace)
     assert all(value >= 4.5 for value in contrast.values()), contrast
     await workspace.locator("[data-input]").focus()
-    await expect(workspace.locator(".edit")).to_have_css("outline-color", "rgb(24, 188, 242)")
+    await expect(workspace.locator(".edit")).to_have_css("outline-color", "rgb(134, 200, 255)")
     await expect(workspace.locator(".panel").first).to_have_css(
         "background-color", "rgb(27, 30, 33)"
     )
@@ -711,17 +720,12 @@ async def test_target_change_retains_draft_and_keyboard_owner(
         await page.keyboard.type("draft")
         draft = await workspace.locator("[data-draft] .cell").all_text_contents()
         picker = workspace.get_by_role("combobox", name="Board", exact=True)
-        # Derive the option index; the pinned driver's value argument has a
-        # documented serialization mismatch, so do not rely on DOM order.
-        index = await picker.evaluate(
-            "(element, value) => [...element.options].findIndex(option=>option.value===value)",
-            second.entry_id,
-        )
-        assert index >= 0
         with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
-            await picker.focus()
-            await picker.select_option(index=index)
-            await expect(picker.locator("option:checked")).to_have_text("Second synthetic room")
+            await picker.click()
+            await workspace.locator(
+                f'.board-target-options [data-area-value="{second.entry_id}"]'
+            ).click()
+            await expect(picker).to_contain_text("Second synthetic room")
             await expect(workspace.locator("[data-send]")).to_be_enabled()
             await expect(picker).to_be_focused()
             await expect(workspace.locator("main [data-notice]")).not_to_be_visible()
@@ -803,7 +807,7 @@ async def test_keyboard_navigation_history_focus_and_boundaries(installation, br
         await select_last_cell(workspace)
         await workspace.locator("[data-input]").focus()
         await page.keyboard.press("Enter")
-        await expect(workspace.get_by_role("alert")).to_be_empty()
+        await expect(workspace.locator("main [data-error]")).to_be_empty()
         await expect(workspace.locator("#position")).to_contain_text("Row 6, column 22")
         await expect(capture).to_be_focused()
         publish.assert_not_awaited()
@@ -867,7 +871,7 @@ async def test_desktop_editing_parity_colors_cut_final_cell_and_25_undos(
         await capture.press("b")
         await capture.press("Enter")
         await expect(cells.nth(131)).to_have_text("A")
-        await expect(workspace.get_by_role("alert")).to_be_empty()
+        await expect(workspace.locator("main [data-error]")).to_be_empty()
         await expect(workspace.locator("#position")).to_contain_text("Row 6, column 22")
         await capture.press("Shift+F10")
         palette = workspace.get_by_role("dialog", name="Bit color", exact=True)
@@ -925,7 +929,7 @@ async def test_desktop_copy_fallback_snapshot_focus_and_round_trip(installation,
         await expect(capture).to_be_focused()
         await capture.press("Home")
         await dispatch_paste(capture, content)
-        await expect(workspace.get_by_role("alert")).to_be_empty()
+        await expect(workspace.locator("main [data-error]")).to_be_empty()
         await expect(cells.nth(0)).to_have_text("H")
         await expect(cells.nth(4)).to_have_text("O")
         await workspace.get_by_role("button", name="Copy Live", exact=True).click()
@@ -1098,7 +1102,7 @@ async def test_desktop_transition_tuning_local_preview_cancel_and_explicit_send(
             "element=>element.reviewCurrentBit=element.current.firstElementChild"
         )
         await play.click()
-        await expect(play).to_have_text("Stop / reset")
+        await expect(play).to_have_text("Stop / Reset")
         assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
         assert await workspace.evaluate(
             "element=>element.reviewCurrentBit===element.current.firstElementChild"
@@ -1228,6 +1232,7 @@ async def test_host_theme_tokens_and_physical_finish_are_independent(
     await workspace.evaluate(
         """(element, colors) => {
         for (const [key, value] of Object.entries(colors)) element.parentElement.style.setProperty(key, value);
+        element.hass=element.hass;
     }""",
         {
             "--card-background-color": background,
@@ -1235,17 +1240,22 @@ async def test_host_theme_tokens_and_physical_finish_are_independent(
             "--primary-color": "rgb(0, 100, 200)",
         },
     )
-    # BACK-125 inheritance is deferred; actual HA theme selection is covered by
-    # test_themes.py. Foreign host tokens cannot replace product semantic roles.
+    # Host accent fills remain independent of fixed product surfaces/board finish.
+    await workspace.evaluate("element=>new Promise(requestAnimationFrame)")
+    accent = await workspace.evaluate(
+        "element=>getComputedStyle(element.shadowRoot.querySelector('h2')).color"
+    )
+    contrast = await measure_workspace_contrast(workspace)
+    assert all(value >= 4.5 for value in contrast.values()), contrast
     await expect(workspace.locator(".panel").first).to_have_css(
         "background-color", "rgb(27, 30, 33)"
     )
     await expect(workspace).to_have_css("color", "rgb(246, 241, 232)")
     await expect(workspace.locator("[data-send]")).to_have_css(
-        "background-color", "rgb(24, 188, 242)"
+        "background-color", "rgb(0, 100, 200)"
     )
     await workspace.locator("[data-input]").focus()
-    await expect(workspace.locator(".edit")).to_have_css("outline-color", "rgb(24, 188, 242)")
+    await expect(workspace.locator(".edit")).to_have_css("outline-color", accent)
     await expect(workspace.locator(".edit")).to_have_css("outline-style", "solid")
     await expect(workspace.locator(".edit")).to_have_css("outline-width", "2px")
     page, _ = browser_page
@@ -1261,7 +1271,7 @@ async def test_host_theme_tokens_and_physical_finish_are_independent(
         await page.keyboard.press("Tab")
         control = workspace.get_by_role("button", name=name, exact=True)
         await expect(control).to_be_focused()
-        await expect(control).to_have_css("outline-color", "rgb(24, 188, 242)")
+        await expect(control).to_have_css("outline-color", accent)
         await expect(control).to_have_css("outline-style", "solid")
         await expect(control).to_have_css("outline-width", "2px")
     board = workspace.locator("[data-draft]")

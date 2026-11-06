@@ -172,7 +172,9 @@ async def test_dashboard_and_compose_retain_product_colors_under_host_themes(
         await select_backend_theme(card, THEME)
         await expect(card).to_have_css("color", rgb("#f6f1e8"))
         await expect(card.locator("ha-card")).to_have_css("background-color", rgb("#1b1e21"))
-        await expect(card.locator("[data-compose]")).to_have_css("background-color", rgb("#18bcf2"))
+        await expect(card.locator("[data-compose]")).to_have_css(
+            "background-color", rgb(PALETTES[mode]["primary-color"])
+        )
         assert await card.locator("[data-current] .cell").all_text_contents() == observed
         await card.locator("[data-compose]").click()
         workspace = page.locator("vestahome-workspace")

@@ -68,12 +68,12 @@ class BrowserPolicyTests(unittest.TestCase):
                 ):
                     run_ha_browser_tests.parse_arguments(args)
 
-    def test_browser_fail_fast_reports_case_without_relaxing_limits_or_discovery(self):
+    def test_browser_collects_cases_without_relaxing_limits_or_discovery(self):
         configuration = configparser.ConfigParser()
         configuration.read(run_ha_browser_tests.ROOT / "pytest-ha-browser.ini")
         self.assertEqual(
             configuration["pytest"]["addopts"].split(),
-            ["-vv", "-x", "--tb=short", "--strict-config", "--strict-markers", "--timeout=90"],
+            ["-vv", "--tb=short", "--strict-config", "--strict-markers", "--timeout=90"],
         )
 
     def test_exact_browser_tool_review_and_shared_graph(self):

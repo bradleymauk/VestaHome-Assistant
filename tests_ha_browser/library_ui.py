@@ -3,6 +3,14 @@
 from playwright.async_api import expect
 
 
+async def dismiss_tooltip(workspace, page):
+    """Retire the visible tooltip before testing the enclosing Escape owner."""
+    tooltip = workspace.locator(".themed-tooltip:popover-open")
+    if await tooltip.count():
+        await page.keyboard.press("Escape")
+        await expect(tooltip).to_have_count(0)
+
+
 async def select_category(library, name):
     """Select a category through the actual Boards rail, never hidden form state."""
     await expect(library.locator("[data-refresh-library]")).to_be_enabled()

@@ -242,7 +242,8 @@ async def test_history_lost_committed_reply_checks_exact_original_without_redele
         await workspace.locator("[data-history]").click()
     await expect(history.locator("[data-check]")).to_be_visible()
     await history.locator("[data-check]").click()
-    await expect(history.locator("[data-notice]")).to_contain_text("Deleted 1 History entry")
+    await expect(history.locator("[data-check]")).not_to_be_visible()
+    await expect(history.locator("[data-notice]")).to_be_empty()
     await expect(history.get_by_role("option")).to_have_count(0)
     await expect(history.locator("[data-refresh]")).to_be_focused()
     assert await workspace.evaluate(
@@ -294,8 +295,8 @@ async def test_legacy_history_upgrade_is_explicit_cancel_first_and_preserves_ide
     assert await hass.async_add_executor_job(path.read_bytes) == before
     await history.locator("[data-upgrade]").click()
     await confirmation.locator("[data-confirm]").click()
-    await expect(history.locator("[data-notice]")).to_contain_text("History upgraded")
     await expect(history.locator("[data-upgrade]")).not_to_be_visible()
+    await expect(history.locator("[data-notice]")).to_be_empty()
     assert await workspace.evaluate(
         "element=>({id:element.historyPanel.scope.store_id,revision:element.historyPanel.scope.revision,schema:element.historyPanel.scope.schema_version})"
     ) == {"id": identity, "revision": "1", "schema": 3}
@@ -387,11 +388,13 @@ async def test_virtual_current_external_publish_detach_target_change_and_unload(
     await expect(workspace.locator("[data-current]")).to_have_attribute("data-animating", "false")
     await expect(workspace.locator("[data-current] .cell").first).to_have_text("A")
     await expect(workspace.locator("[data-draft] .cell").first).to_have_text("")
-    await workspace.locator("[data-picker]").select_option(installation[3])
+    await workspace.locator(".board-target-picker > .area-trigger").click()
+    await workspace.locator(f'.board-target-options [data-area-value="{installation[3]}"]').click()
     await expect(workspace.get_by_role("region", name="Live board", exact=True)).to_be_visible()
     await expect(workspace.locator("[data-picker]")).to_have_value(installation[3])
     await expect(workspace.locator("[data-current]")).to_have_attribute("data-animating", "false")
-    await workspace.locator("[data-picker]").select_option(entry.entry_id)
+    await workspace.locator(".board-target-picker > .area-trigger").click()
+    await workspace.locator(f'.board-target-options [data-area-value="{entry.entry_id}"]').click()
     await expect(workspace.get_by_role("region", name="Live board", exact=True)).to_be_visible()
     await entry.runtime_data.async_publish(LogicalMessage([["B"] * 22 for _ in range(6)]))
     await expect(workspace.locator("[data-current]")).to_have_attribute("data-animating", "true")
@@ -427,9 +430,8 @@ async def test_real_playground_publish_reopen_and_clear_undo(installation, brows
             await page.keyboard.insert_text("HELLO")
             await workspace.locator("[data-send]").click()
             await expect(workspace.locator("[data-current] .cell").first).to_have_text("H")
-            await expect(workspace.locator("main [data-notice]")).to_contain_text(
-                "no hardware contacted"
-            )
+            await expect(workspace.locator("[data-send]")).to_be_enabled()
+            await expect(workspace.locator("main [data-notice]")).not_to_be_visible()
             await page.reload()
             await expect(workspace.locator("[data-send]")).to_be_enabled()
             await expect(workspace.locator("[data-current] .cell").first).to_have_text("H")
@@ -481,7 +483,7 @@ async def test_command_layout_matches_wpf_action_placement(installation, browser
     rail = geometry["rail"]
     assert max(item["x"] for item in rail) - min(item["x"] for item in rail) < 1
     assert rail[0]["y"] < rail[1]["y"] < rail[2]["y"]
-    assert all(abs(item["width"] - 44) < 1 and abs(item["height"] - 44) < 1 for item in rail)
+    assert all(abs(item["width"] - 36) < 1 and abs(item["height"] - 36) < 1 for item in rail)
     assert rail[0]["x"] >= geometry["transition"]["right"]
     if width > 1100:
         assert abs(geometry["preview"]["bottom"] - geometry["send"]["bottom"]) < 2
