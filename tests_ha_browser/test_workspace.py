@@ -204,9 +204,8 @@ async def test_real_workspace_typing_undo_send_keeps_observed_current(
         await expect(preview.locator(".cell").nth(0)).to_have_text("H")
         publish.assert_not_awaited()
         await workspace.locator("[data-send]").click()
-        await expect(workspace.locator("main [data-notice]")).to_contain_text(
-            "Checking observed board"
-        )
+        await expect(workspace.locator("main [data-notice]")).not_to_be_visible()
+        await expect(workspace.locator("[data-send]")).to_be_enabled()
         publish.assert_awaited_once()
         assert publish.call_args.args[2].bits[0][:2] == ("H", "I")
         assert await current.inner_text() == observed
@@ -627,7 +626,7 @@ async def test_accessible_status_and_focus_recovery(installation, browser_page, 
     ):
         await workspace.get_by_role("button", name="refresh", exact=True).click()
         await expect(workspace.get_by_role("button", name="Reconnect", exact=True)).to_be_focused()
-        await expect(notice).to_contain_text("Board refreshed")
+        await expect(notice).not_to_be_visible()
     # Repeated unrelated status rendering must neither replace live-region text
     # nodes nor steal focus from the editor after completion.
     await workspace.locator("[data-input]").focus()
@@ -725,7 +724,7 @@ async def test_target_change_retains_draft_and_keyboard_owner(
             await expect(picker.locator("option:checked")).to_have_text("Second synthetic room")
             await expect(workspace.locator("[data-send]")).to_be_enabled()
             await expect(picker).to_be_focused()
-            await expect(workspace.locator("main [data-notice]")).to_contain_text("Target changed")
+            await expect(workspace.locator("main [data-notice]")).not_to_be_visible()
             assert await workspace.locator("[data-draft] .cell").all_text_contents() == draft
             publish.assert_not_awaited()
     finally:
@@ -1132,9 +1131,8 @@ async def test_desktop_transition_tuning_local_preview_cancel_and_explicit_send(
         await expect(size).to_have_value("2")
         await delay.fill("25")
         await workspace.locator("[data-send]").click()
-        await expect(workspace.locator("main [data-notice]")).to_contain_text(
-            "Checking observed board"
-        )
+        await expect(workspace.locator("[data-send]")).to_be_enabled()
+        await expect(workspace.locator("main [data-notice]")).not_to_be_visible()
         publish.assert_awaited_once()
         assert publish.call_args.kwargs == {
             "strategy": "row",

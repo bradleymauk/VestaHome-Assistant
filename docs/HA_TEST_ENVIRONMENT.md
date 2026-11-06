@@ -3,6 +3,9 @@
 HA frontend validation is desktop-only. Browser cases use desktop widths 1280
 and 800, retaining every interaction/assertion and engine partition. Do not add
 phone/mobile viewport tests or emulation without the owner's explicit resumption.
+Browser modules collect all failures within their existing job and per-test
+deadlines rather than stopping at the first assertion. No cases are skipped and
+the existing no-skip runner still determines success.
 
 HA-002 uses the released HA and harness pins from toolchain.json on exact
 CPython .python-version, Linux x64. It does not access the user's running HA,

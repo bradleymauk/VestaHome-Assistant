@@ -13,6 +13,14 @@ activation. The existing list surfaces show explicit loading text until fresh
 admission, with stable card/footer geometry. Failed reads keep their recovery
 owners and never initialize storage or adopt an empty successful collection.
 
+HA keeps the chosen host accent for filled actions and divider tint. The sole
+text-theme owner derives readable heading/accent foregrounds on the fixed product
+surface and chooses a contrasting filled-action foreground. It preserves an
+already legible accent and the existing warm-dark action foreground where valid.
+Theme refresh coalesces on one animation frame, skips unchanged writes and retires
+on detach. Fixed red destructive/stop fills retain their own readable foreground.
+This does not add profile/theme controls or change physical-board colors.
+
 Rotation History's use in library action reads every acknowledged occurrence page
 at one run revision, with exact cursor/total/timing checks, unique occurrence IDs,
 ordered published slots and unchanged enclosing policy. It then uses the existing

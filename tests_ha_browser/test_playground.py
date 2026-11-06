@@ -59,7 +59,7 @@ async def install_current_clock(workspace):
 async def test_copy_live_layout_and_tabbed_guide(virtual_workspace):
     workspace, _ = virtual_workspace
     capture = workspace.locator("[data-input]")
-    await expect(workspace.locator("[data-finish]")).to_have_count(0)
+    await expect(workspace.locator("select[data-finish],input[data-finish]")).to_have_count(0)
     await expect(workspace.locator("#current-heading")).to_have_count(0)
     await expect(workspace.locator("[data-schedules]")).to_have_count(0)
     await expect(workspace.get_by_role("combobox", name="Board", exact=True)).to_be_visible()
@@ -120,7 +120,8 @@ async def test_history_preview_transfer_and_undo_never_republish(virtual_workspa
     await capture.focus()
     await capture.press("A")
     await workspace.locator("[data-send]").click()
-    await expect(workspace.locator("main [data-notice]")).to_contain_text("Published locally")
+    await expect(workspace.locator("[data-send]")).to_be_enabled()
+    await expect(workspace.locator("main [data-notice]")).not_to_be_visible()
     await workspace.locator("[data-clear]").click()
     await workspace.locator("[data-history]").click()
     history = workspace.locator("[data-publish-history]")
@@ -156,7 +157,8 @@ async def test_history_extended_selection_cancel_delete_and_adjacent_focus(virtu
         await capture.focus()
         await capture.press(character)
         await workspace.locator("[data-send]").click()
-        await expect(workspace.locator("main [data-notice]")).to_contain_text("Published locally")
+        await expect(workspace.locator("[data-send]")).to_be_enabled()
+        await expect(workspace.locator("main [data-notice]")).not_to_be_visible()
         await expect(workspace.locator("[data-send]")).to_be_enabled()
     original = await workspace.evaluate(
         "element=>({current:element.session.state.current,draft:[...element.draft.cells],revision:element.draft.revision})"
@@ -208,7 +210,8 @@ async def test_history_lost_committed_reply_checks_exact_original_without_redele
     await capture.press("A")
     await workspace.locator("[data-send]").click()
     await expect(workspace.locator("[data-send]")).to_be_enabled()
-    await expect(workspace.locator("main [data-notice]")).to_contain_text("Published locally")
+    await expect(workspace.locator("[data-send]")).to_be_enabled()
+    await expect(workspace.locator("main [data-notice]")).not_to_be_visible()
     await workspace.locator("[data-history]").click()
     history = workspace.locator("[data-publish-history]")
     await history.get_by_role("option").first.click()
@@ -340,7 +343,8 @@ async def test_virtual_current_acceptance_supersession_and_reduced_motion(
     )
     await workspace.locator("[data-send]").click()
     await expect(workspace.locator("[data-send]")).to_be_enabled()
-    await expect(workspace.locator("main [data-notice]")).to_contain_text("Published locally")
+    await expect(workspace.locator("[data-send]")).to_be_enabled()
+    await expect(workspace.locator("main [data-notice]")).not_to_be_visible()
     assert await workspace.evaluate("element=>element.session.state.current.bits[0][0]") == "B"
     assert await workspace.evaluate(
         """element=>{const before=element.currentVisual.cells.join();element.reviewOldCurrentTick();return before===element.currentVisual.cells.join()&&element.reviewCurrentClock.timers.size===1;}"""

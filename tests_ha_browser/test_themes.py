@@ -67,17 +67,27 @@ async def select_backend_theme(component, name):
     )
 
 
-async def assert_workspace_theme(workspace):
-    # BACK-125 profile inheritance is deferred. Current semantic/brand tokens
-    # remain stable while HA's actual theme picker and services change the host.
+async def assert_workspace_theme(workspace, expected_accent):
+    # Product surfaces stay dark; HA supplies the accent, with a contrast-safe
+    # foreground role independently derived for text on those fixed surfaces.
     tokens = {
         "card-background-color": "#1b1e21",
         "primary-text-color": "#f6f1e8",
         "secondary-text-color": "#a8a29a",
         "error-color": "#f04747",
-        "primary-color": "#18bcf2",
-        "text-primary-color": "#171a1d",
     }
+    await expect(workspace.locator("[data-send]")).to_have_css(
+        "background-color", rgb(expected_accent)
+    )
+    await workspace.evaluate(
+        "element=>new Promise(resolve=>element.ownerDocument.defaultView.requestAnimationFrame(resolve))"
+    )
+    foreground = await workspace.evaluate(
+        "element=>getComputedStyle(element).getPropertyValue('--vh-text-accent').trim()"
+    )
+    on_accent = await workspace.evaluate(
+        "element=>getComputedStyle(element).getPropertyValue('--vh-text-on-accent').trim()"
+    )
     await expect(workspace.locator(".panel").first).to_have_css(
         "background-color", rgb(tokens["card-background-color"])
     )
@@ -91,14 +101,10 @@ async def assert_workspace_theme(workspace):
     for region in await workspace.locator(".durable-library [data-error]").all():
         await expect(region).to_have_css("color", rgb(tokens["error-color"]))
     await expect(workspace.locator("[data-send]")).to_have_css(
-        "background-color", rgb(tokens["primary-color"])
+        "background-color", rgb(expected_accent)
     )
-    await expect(workspace.locator("[data-send]")).to_have_css(
-        "color", rgb(tokens["text-primary-color"])
-    )
-    await expect(workspace.locator(".edit")).to_have_css(
-        "outline-color", rgb(tokens["primary-color"])
-    )
+    await expect(workspace.locator("[data-send]")).to_have_css("color", rgb(on_accent))
+    await expect(workspace.locator(".edit")).to_have_css("outline-color", foreground)
 
 
 @pytest.mark.parametrize("mode", ["light", "dark"])
@@ -128,7 +134,9 @@ async def test_ha_theme_selection_preserves_product_semantics_draft_focus_and_fi
         draft = await cells.all_text_contents()
         for name in (THEME, OTHER_THEME):
             await select_backend_theme(workspace, name)
-            await assert_workspace_theme(workspace)
+            await assert_workspace_theme(
+                workspace, (PALETTES if name == THEME else ALTERNATE)[mode]["primary-color"]
+            )
             contrast = await measure_workspace_contrast(workspace)
             assert all(value >= 4.5 for value in contrast.values()), contrast
             await expect(capture).to_be_focused()
@@ -170,7 +178,7 @@ async def test_dashboard_and_compose_retain_product_colors_under_host_themes(
         workspace = page.locator("vestahome-workspace")
         await expect(workspace.locator("[data-send]")).to_be_enabled()
         await workspace.locator("[data-input]").focus()
-        await assert_workspace_theme(workspace)
+        await assert_workspace_theme(workspace, PALETTES[mode]["primary-color"])
         await expect(workspace.locator("[data-draft]")).to_have_css(
             "background-color", "rgb(19, 21, 22)"
         )
@@ -230,14 +238,14 @@ async def test_profile_theme_picker_mode_reload_and_reset(installation, browser_
         workspace = page.locator("vestahome-workspace")
         await expect(workspace.locator("[data-send]")).to_be_enabled()
         await workspace.locator("[data-input]").focus()
-        await assert_workspace_theme(workspace)
+        await assert_workspace_theme(workspace, PALETTES["dark"]["primary-color"])
         await page.keyboard.type("draft")
         await expect(workspace.locator("[data-draft] .cell").first).to_have_text("D")
         await page.reload()
         workspace = page.locator("vestahome-workspace")
         await expect(workspace.locator("[data-send]")).to_be_enabled()
         await workspace.locator("[data-input]").focus()
-        await assert_workspace_theme(workspace)
+        await assert_workspace_theme(workspace, PALETTES["dark"]["primary-color"])
         # Navigation/reload deliberately discards component-local drafts; theme
         # persistence must not be mistaken for unapproved durable draft storage.
         assert (
@@ -255,7 +263,7 @@ async def test_profile_theme_picker_mode_reload_and_reset(installation, browser_
         workspace = page.locator("vestahome-workspace")
         await expect(workspace.locator("[data-send]")).to_be_enabled()
         await workspace.locator("[data-input]").focus()
-        await assert_workspace_theme(workspace)
+        await assert_workspace_theme(workspace, ALTERNATE["light"]["primary-color"])
         await expect(workspace.locator("[data-draft]")).to_have_css(
             "background-color", "rgb(19, 21, 22)"
         )

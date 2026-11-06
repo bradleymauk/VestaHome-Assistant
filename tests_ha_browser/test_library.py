@@ -9,7 +9,7 @@ from playwright.async_api import expect
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.library_host import DATA_KEY
-from custom_components.vestahome.library_initialization import InstallationLibrary
+from custom_components.vestahome.library_installation import InstallationRepository
 from tests_ha_browser.library_seed import connected_change
 from tests_ha_browser.library_ui import select_category
 from tests_ha_browser.test_workspace import browser_engine as browser_engine
@@ -18,10 +18,12 @@ from tests_ha_browser.test_workspace import open_workspace
 
 
 @pytest.fixture(autouse=True)
-async def existing_user_only_library(hass):
-    """Exercise legacy UI compatibility explicitly, not a fresh catalog install."""
+async def current_native_library(hass):
+    """Admit the current native catalog; legacy storage has separate offline tests."""
     await hass.async_add_executor_job(
-        InstallationLibrary(Path(hass.config.path("vestahome", "library.sqlite3"))).validate_startup
+        InstallationRepository(
+            Path(hass.config.path("vestahome", "library.sqlite3")), connected_fresh=True
+        ).validate_startup
     )
 
 

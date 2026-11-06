@@ -20,6 +20,7 @@ import {selectionPicker} from './area-picker.js';
 import {boardIdentity} from './board-identity.js';
 import {brandMark} from './brand-mark.js';
 import {ThemedTitles} from './themed-tooltip.js';
+import {scheduleAccentRefresh,cancelAccentRefresh} from './text-theme.js';
 
 const COLORS = new Set(COLOR_VALUES.filter(value=>value!=='Blank'));
 import {transitionPicker,wireTransitionTuning,syncTransitionTuning} from './transition-controls.js';
@@ -62,11 +63,12 @@ class VestaHomeView extends HTMLElement {
     const changed = this._hass?.connection !== value.connection;
     if (changed) { this.settingsPanel?.disconnect();this.boardSettings=null;this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.stopPreview?.();this.loadGeneration++; this.loading=false; this.session.disconnect(); this.capabilities=null; }
     this._hass = value;
+    if(this.isConnected)scheduleAccentRefresh(this);
     if (this.isConnected && (changed || !this.capabilities)) this.load();
   }
   get hass() { return this._hass; }
-  connectedCallback() { globalThis.addEventListener?.('hashchange',this.settingsLinkHandler);this.startCurrentMotion();if (this._hass) this.load();this.settingsLinkHandler(); }
-  disconnectedCallback() { globalThis.removeEventListener?.('hashchange',this.settingsLinkHandler);this.settingsPanel?.disconnect();this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.loadGeneration++; this.copyGeneration=(this.copyGeneration||0)+1; this.copyDialog?.close(); if(this.copyText) this.copyText.value=''; this.loading = false; this.session.disconnect(); }
+  connectedCallback() { scheduleAccentRefresh(this);globalThis.addEventListener?.('hashchange',this.settingsLinkHandler);this.startCurrentMotion();if (this._hass) this.load();this.settingsLinkHandler(); }
+  disconnectedCallback() { cancelAccentRefresh(this);globalThis.removeEventListener?.('hashchange',this.settingsLinkHandler);this.settingsPanel?.disconnect();this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.loadGeneration++; this.copyGeneration=(this.copyGeneration||0)+1; this.copyDialog?.close(); if(this.copyText) this.copyText.value=''; this.loading = false; this.session.disconnect(); }
   async load() {
     if (!this._hass || !this.isConnected || this.loading) return;
     this.loading = true;

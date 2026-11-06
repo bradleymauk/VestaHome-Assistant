@@ -95,8 +95,8 @@ async def test_library_stable_tabs_empty_graphics_divider_and_modal_category_cre
         assert bounds is not None and abs(bounds["height"] - initial["height"]) < 1
         assert abs(bounds["width"] - initial["width"]) < 1
         if view != "graphics":
-            await expect(library.locator("[data-library-sidebar]")).not_to_be_visible()
-            await expect(separator).not_to_be_visible()
+            await expect(library.locator("[data-library-sidebar]")).to_be_visible()
+            await expect(separator).to_be_visible()
             # A one-page list hides its paging buttons but retains the layout strip.
             assert (
                 await library.locator("[data-library-paging]").evaluate(

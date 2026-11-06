@@ -7,7 +7,7 @@ export function buttonFamily(button,family){
 }
 export const buttonFamilyStyles=`
   button{border:1px solid var(--divider-color);background:var(--vh-surface-action);color:var(--vh-text-primary);}
-  :host button.primary,:host button[data-button-family="Primary"]{border-color:var(--vh-text-accent);background:var(--vh-text-accent);color:var(--vh-text-on-accent);}
+  :host button.primary,:host button[data-button-family="Primary"]{border-color:var(--vh-accent-color);background:var(--vh-accent-color);color:var(--vh-text-on-accent);}
   button[data-button-family="Secondary"]{background:var(--vh-surface-action);color:var(--vh-text-primary);}
   :host .settings-board-actions button[data-button-family="Secondary"]{background:var(--vh-surface-action);color:var(--vh-text-primary);}
   :host .settings-board-actions button[data-button-family="Secondary"]:not(:disabled):hover{border-color:var(--vh-text-accent);}
@@ -26,7 +26,7 @@ export const buttonFamilyStyles=`
   :host .settings-category-actions button[data-inline-cancel]{background:var(--vh-surface-window);border:1px solid var(--vh-surface-action);color:var(--vh-text-primary);}
   :host .settings-board-card[data-selected="true"] :is(.edit-button,.settings-board-default),:host .settings-category-row:focus-within .edit-button,:host .saved-board-row:has([data-item][aria-pressed="true"]) :is([data-saved-action="edit"],[data-deleted-action="restore"]){border-color:var(--vh-text-accent);background:var(--vh-surface-window);}
   :host .settings-category-actions button[data-inline-cancel]{border-color:var(--vh-text-accent);}
-  .board-details-fields .board-detail-field>button[data-setup-discover][data-button-family="Icon"]{background:var(--vh-text-accent);border-color:var(--vh-text-accent);color:var(--vh-text-on-accent);}
+  .board-details-fields .board-detail-field>button[data-setup-discover][data-button-family="Icon"]{background:var(--vh-accent-color);border-color:var(--vh-text-accent);color:var(--vh-text-on-accent);}
   .dialog-titlebar .board-hardware-id{margin-inline-start:auto;max-width:45%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--vh-text-secondary);font-size:12px;}
   .settings-board-editor>.board-editor-actions,.board-connection-dialog>footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--vh-action-gap);height:auto;max-height:none;overflow:visible;}
   .board-action-feedback{flex:1 1 220px;min-width:0;margin:0;overflow-wrap:anywhere;}

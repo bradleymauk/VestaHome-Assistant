@@ -72,6 +72,16 @@ limits, removing bounds or introducing automatic write retries.
 
 ## Verification boundaries
 
+The 2026-11-06 hosted browser follow-through found a real contrast defect for dark
+HA accents on the fixed dark product surface. The text-theme owner now derives
+contrast-safe foregrounds while retaining the selected accent fill, coalescing
+theme refresh and canceling its pending frame on detach. Pure contrast/lifecycle
+checks and actual browser coverage protect that boundary. The remaining initial
+failures reflected obsolete notices/Deleted layout, a generic data-finish selector
+matching board renderers, and a forced legacy installation fixture incompatible
+with current native catalog admission. Tests keep their original interaction,
+freshness, preservation and no-replay checks on the admitted current model.
+
 The reviewed UI uses actual product components with disposable synthetic
 transport on desktop windows only. Existing browser CI must use desktop widths
 1280/800; no phone/mobile review, emulation or viewport testing is authorized.
