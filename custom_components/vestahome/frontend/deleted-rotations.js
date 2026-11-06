@@ -4,7 +4,7 @@ import {RotationCarousel,rotationTimingCaption} from './rotation-components.js';
 import {rotationCategoryOptions} from './rotation-metadata.js';
 import {rotationCategoryOrder} from './rotation-category-order.js';
 import {friendlyDateTime,friendlyDate} from './date-display.js';
-import {trashButton} from './library-icons.js';
+import {trashButton,LIBRARY_EXPANDER_ICON} from './library-icons.js';
 import {buttonFamily} from './button-families.js';
 import {categoryDeleteReview} from './category-delete-review.js';
 import {libraryError} from './library-client.js';
@@ -27,7 +27,7 @@ export class DeletedRotations{
     this.categories.addEventListener('keydown',event=>this.categoryKey(event));
   }
   button(text,family='Secondary'){const button=buttonFamily(document.createElement('button'),family);button.type='button';button.textContent=text;return button;}
-  header(text,section){const button=this.button(text,'Link');button.className='deleted-section-header';button.setAttribute('aria-expanded','false');button.onclick=()=>this.selectSection(this.section===section?(section==='boards'?'rotations':'boards'):section);return button;}
+  header(text,section){const button=this.button('','Link'),label=document.createElement('span');button.innerHTML=LIBRARY_EXPANDER_ICON;label.textContent=text;button.append(label);button.className='deleted-section-header';button.setAttribute('aria-expanded','false');button.onclick=()=>this.selectSection(this.section===section?(section==='boards'?'rotations':'boards'):section);return button;}
   active(){return this.owner.client.owned&&this.owner.view==='deleted'&&this.owner.library.open&&this.workspace.isConnected;}
   blocked(){return !this.active()||!this.scope||this.refreshing||this.owner.working||this.owner.client.unresolved;}
   clear(){this.epoch++;this.refreshing=false;this.scheduled=null;this.review?.close();this.scope=null;this.catalog=null;this.payloads.clear();this.rows.clear();this.selection.clear();this.anchor=null;this.list.replaceChildren();this.categories.replaceChildren();this.progress.textContent='';this.pendingWindow=null;this.sync();}

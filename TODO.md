@@ -1,5 +1,19 @@
 # VestaHome Assistant work status
 
+2026-11-06, HA-003/BACK-130 Color Field tab-return and disclosure follow-through:
+Reproduced the same-view tab return skipping the carousel rebuild after Rotations
+filtered Color Field. Boards now rebuilds that projection, keeps its category and
+selects/previews its first admitted item. A Color Field-only Rotation source list
+shows the secondary empty-state message. Library, Deleted and Settings disclosure
+headers use the existing shared icon with the WPF circle/chevron geometry, spacing
+and weight. Actual desktop components verify Color Field disappears for Rotations
+and returns selected in Boards; disclosure measures 18px with an 8px label gap.
+Pinned frontend 979 and package 12 pass without failures/skips; source policy
+passes. Deployed frontend f19a11df00c9f9bcbad86ffb, all five changed modules match
+over HTTP, entry/workspace/Library are ready and ten History records remain
+readable/admitted. Fresh native/code backups and one verified restart completed.
+Evidence: parent artifacts/ha-carousel-pass. Hosted CI remains billing-blocked.
+
 2026-11-06, HA-003/BACK-054/BACK-130 room/import/editor follow-through:
 Home Assistant Room label is centralized. Imports automatically select one
 matching room, require a modal choice for missing/ambiguous rooms and revalidate

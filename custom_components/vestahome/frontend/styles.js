@@ -57,7 +57,9 @@ export const styles = `
   .rotation-browser-publication>[data-rotation-recovery][hidden]{display:none;}
   .category-sidebar>details[open]{display:flex;flex-direction:column;flex:1;min-height:0;overflow:auto;}
   .category-sidebar>details[hidden],.category-sidebar>details>summary[hidden]{display:none;}
-  .category-sidebar>details>summary{cursor:pointer;padding:5px 0;font-weight:600;}
+  .category-sidebar>details>summary{cursor:pointer;padding:5px 0;font-weight:700;display:flex;align-items:center;gap:8px;list-style:none;}
+  .category-sidebar>details>summary::-webkit-details-marker{display:none;}
+  .category-sidebar>details[open]>summary>.settings-category-expander-icon>path{transform:rotate(90deg);}
   .category-sidebar>details>summary{flex:none;color:var(--vh-text-accent);margin-block:5px;}
   .category-sidebar>.rotation-navigation-divider{flex:none;align-self:stretch;margin:5px 5px 5px 0;border:0;border-top:1px solid var(--divider-color);}
   .category-sidebar>.rotation-navigation-divider[hidden]{display:none;}
@@ -637,9 +639,10 @@ export const styles = `
   .settings-category-empty{display:grid;place-items:center;min-height:50px;margin:0;text-align:center;color:var(--vh-text-secondary);}
   .settings-category-section{margin-inline-start:15px;margin-block:5px;min-width:0;}
   .settings-category-section+.settings-category-section{border-top:1px solid var(--divider-color);padding-top:5px;}
-  .settings-category-expander{display:inline-flex;align-items:center;gap:12px;border:1px solid transparent;background:transparent;color:var(--vh-text-accent);padding:8px 14px;min-height:40px;}
-  .settings-category-expander-icon{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;}
-  .settings-category-expander[aria-expanded="true"]>.settings-category-expander-icon{transform:rotate(90deg);}
+  .settings-category-expander{display:inline-flex;align-items:center;gap:8px;border:1px solid transparent;background:transparent;color:var(--vh-text-accent);padding:8px 14px;min-height:40px;font-weight:700;}
+  .settings-category-expander-icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1;}
+  .settings-category-expander-icon>path{stroke-width:1.5;transform-origin:9px 9px;}
+  .settings-category-expander[aria-expanded="true"]>.settings-category-expander-icon>path{transform:rotate(90deg);}
   .settings-category-card{margin:5px 0 0 15px;padding:15px;background:var(--vh-surface-card);border:1px solid var(--divider-color);border-radius:12px;min-width:0;container-type:inline-size;}
   .settings-category-toolbar{display:flex;justify-content:flex-end;margin-bottom:12px;}
   .settings-category-card .settings-category-list{margin-inline-start:15px;max-height:55dvh;}
@@ -837,8 +840,8 @@ export const styles = `
   .deleted-category-sections{display:flex;flex-direction:column;flex:1;gap:5px;min-height:0;overflow:hidden;}
   .deleted-category-sections>div{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;}
   .deleted-category-sections[hidden],.deleted-category-sections>div[hidden]{display:none;}
-  .deleted-section-header{flex:none;width:100%;text-align:left;justify-content:flex-start;color:var(--vh-text-accent);font-weight:600;background:transparent;border:0;}
-  .deleted-section-header::before{content:'▸';margin-inline-end:8px;}.deleted-section-header[aria-expanded="true"]::before{content:'▾';}
+  .deleted-section-header{display:flex;align-items:center;gap:8px;flex:none;width:100%;text-align:left;justify-content:flex-start;color:var(--vh-text-accent);font-weight:700;background:transparent;border:0;}
+  .deleted-section-header[aria-expanded="true"]>.settings-category-expander-icon>path{transform:rotate(90deg);}
   .deleted-section-header:focus-visible{outline-offset:-2px;}.deleted-section-header+div{padding-inline:8px 0;min-width:0;min-height:0;}
   .desktop-library .deleted-section-header:nth-of-type(2){border-top:1px solid var(--divider-color);border-radius:0;padding-top:10px;margin-top:5px;}
   .deleted-category-sections>.deleted-rotation-categories{display:block;overflow:auto;}

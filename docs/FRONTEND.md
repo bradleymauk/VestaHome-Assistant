@@ -1,5 +1,14 @@
 # HA-003 frontend implementation and validation boundary
 
+The graphics carousel records whether its admitted rows were filtered for the
+Rotation source picker. Returning to Boards rebuilds that projection even when
+the underlying Library view is already graphics, retaining the selected category
+and selecting its first admitted board. Color Field stays excluded from Rotation
+sources; a category containing only that source displays the normal empty text.
+Library/Deleted/Settings disclosure headers share WPF Theme.Inputs' 18-DIP circle,
+4-by-8 chevron, 8-DIP label gap and bold accent label, with a downward chevron when
+expanded. Native details keyboard behavior and button aria-expanded are retained.
+
 HA labels the board room field Home Assistant Room. Configuration imports select
 a uniquely matching native room name automatically. Missing or ambiguous names
 open a required room-choice modal using the existing floor/icon picker; choosing

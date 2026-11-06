@@ -20,7 +20,8 @@ const sourceEditorPaths=Object.freeze({
 });
 export function sourceEditorIcon(action){if(!Object.hasOwn(sourceEditorPaths,action))throw new TypeError('Unknown source action.');return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${sourceEditorPaths[action]}"/></svg>`;}
 export const LIBRARY_BUNDLED_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="3" fill="var(--vh-surface-inset)" stroke="var(--vh-text-accent)" stroke-width="1.2"/><path d="M7 7l5 11 5-11" fill="none" stroke="var(--vh-text-primary)" stroke-width="2"/></svg>';
-export const LIBRARY_EXPANDER_ICON='<svg class="settings-category-expander-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9 6l6 6-6 6"/></svg>';
+// Shared WPF Theme.Inputs disclosure: 18-DIP circle and centered 4-by-8 chevron.
+export const LIBRARY_EXPANDER_ICON='<svg class="settings-category-expander-icon" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8.5"/><path d="M7 5l4 4-4 4"/></svg>';
 
 // Symmetric vector geometry avoids font-baseline offsets in carousel buttons.
 export function libraryChevron(direction){

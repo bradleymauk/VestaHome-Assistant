@@ -37,6 +37,16 @@ test('Changing Library tabs removes an invisible category filter before the Dele
   await value.switchLibraryView('deleted');assert.equal(read,1);await value.switchLibraryView('deleted');assert.equal(read,1);
 });
 
+test('Returning from Rotations rebuilds a Color Field-only carousel even though the underlying view is graphics',async()=>{
+  const {value,library}=fixture();value.view='graphics';value.galleryRotationActive=true;value.rotation={active:false};
+  library.querySelector('[data-category]').value='color-only';let reads=0,selections=0;
+  value.run=async(_root,operation)=>operation(()=>{});
+  value.items=async()=>{reads++;assert.equal(library.querySelector('[data-category]').value,'color-only');value.galleryRotationActive=false;};
+  value.selectInitialLibraryItem=async()=>{selections++;};
+  await value.switchLibraryView('graphics');assert.equal(reads,1);assert.equal(selections,1);
+  await value.switchLibraryView('graphics');assert.equal(reads,1);
+});
+
 test('Changing Library tabs clears previous operation status before reading the next view',async()=>{
   for(const source of ['graphics','deleted'])for(const destination of ['graphics','deleted']){
     if(source===destination)continue;

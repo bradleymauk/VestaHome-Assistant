@@ -15,6 +15,7 @@ import {rotationCategoryOrder} from './rotation-category-order.js';
 import {RotationTargetPreview} from './rotation-target-preview.js';
 import {RotationComposerLayout} from './rotation-composer-layout.js';
 import {libraryError} from './library-client.js';
+import {LIBRARY_EXPANDER_ICON} from './library-icons.js';
 import {boardFeedback} from './board-feedback.js';
 import {savedFeedback} from './dialog-chrome.js';
 const q=(root,selector)=>root.querySelector(selector);
@@ -49,7 +50,7 @@ export class RotationEditor{
     this.savedSelect=document.createElement('select');this.savedSelect.setAttribute('aria-label','Saved rotations');this.savedSelect.size=5;this.savedSelect.onchange=()=>this.selectSaved();this.savedSelect.ondblclick=()=>this.load();
     q(root,'[data-category-rail]').after(this.savedSelect);this.savedSelect.hidden=true;
     const rail=q(root,'.category-sidebar'),boards=document.createElement('details'),rotations=document.createElement('details'),boardsTitle=document.createElement('summary'),rotationsTitle=document.createElement('summary');
-    boardsTitle.textContent='Boards';rotationsTitle.textContent='Rotations';boards.append(boardsTitle,...[...rail.children].filter(child=>child!==this.savedSelect));rotations.append(rotationsTitle,this.savedSelect);const divider=document.createElement('hr');divider.className='rotation-navigation-divider';rail.append(boards,divider,rotations);boards.open=true;this.boardsNav=boards;this.rotationsNav=rotations;this.navigationDivider=divider;
+    for(const [header,text] of [[boardsTitle,'Boards'],[rotationsTitle,'Rotations']]){header.innerHTML=LIBRARY_EXPANDER_ICON;const label=document.createElement('span');label.textContent=text;header.append(label);}boards.append(boardsTitle,...[...rail.children].filter(child=>child!==this.savedSelect));rotations.append(rotationsTitle,this.savedSelect);const divider=document.createElement('hr');divider.className='rotation-navigation-divider';rail.append(boards,divider,rotations);boards.open=true;this.boardsNav=boards;this.rotationsNav=rotations;this.navigationDivider=divider;
     const folders=document.createElement('nav');rotationsTitle.after(folders);this.navigation=new RotationNavigation(folders,this.savedSelect,()=>this.categorySelected(),{order:rotationCategoryOrder(owner.workspace)});
     const browser=document.createElement('section');q(root,'.library-content').append(browser);this.browser=new RotationBrowser(this,browser);
     boardsTitle.onclick=event=>{event.preventDefault();this.chooseNavigation(boards.open?'rotations':'boards');};rotationsTitle.onclick=event=>{event.preventDefault();this.chooseNavigation(rotations.open?'boards':'rotations');};
