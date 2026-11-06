@@ -1,5 +1,10 @@
 # VestaHome Assistant work status
 
+2026-11-06, HA-003/BACK-125 installed background acceptance:
+Owner confirmed the deployed HA background fix. The lower background-strip
+defect is accepted at revision63bdcb86b38278e4b0db0402. Other browser/room/Deleted
+and WPF startup acceptance remain separate; no additional deployment or push.
+
 2026-11-06, owner-requested HA deployment for WPF startup retest:
 Local commit6362dba deployed with the earlier dark-background/accent fixes;
 no Git push. All427 integration files verified, prior code backed up and one
