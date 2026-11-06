@@ -1,5 +1,15 @@
 # VestaHome Assistant work status
 
+2026-11-06, BACK-125 fixed-dark accent contrast follow-through:
+Corrected shared accent text/title contrast to cover Window/Card/Inset/Action,
+including selected controls. Refresh tracks all four tiers; primary accent fills
+retain their configured color and separate foreground. No light theme or host
+surface inheritance. Frontend 981 and focused four-case regressions pass with
+zero failures/skips; actual-component profile changes retain drafts/dark surfaces
+and meet at least 4.5:1 accent-text contrast on all four tiers, with no JavaScript
+errors. Source/toolchain checks pass. Fixed-dark background seam and
+installed profile-switching acceptance remain open. Commit only; no deployment.
+
 2026-11-06, HA-003 room reconciliation button casing:
 Owner requested lowercase action text. The room-choice buttons now read
 "cancel import" and "use room". Local commit only; no push or deployment.

@@ -18,3 +18,20 @@ test('Theme refresh coalesces in one frame, avoids unchanged writes and retires 
  scheduleAccentRefresh(host);run();assert.equal(writes.length,3);accent='#86c8ff';scheduleAccentRefresh(host);run();assert.equal(writes.length,6);
  scheduleAccentRefresh(host);cancelAccentRefresh(host);assert.equal(frames.size,0);host.isConnected=false;scheduleAccentRefresh(host);run();assert.equal(writes.length,6);
 });
+
+test('Accent text stays readable on every fixed dark tier while filled buttons keep their configured color contrast',()=>{
+ const surfaces=['#1b1e21','#111315','#262a2e','#3a3f44'];
+ for(const accent of ['#005ea8','#6750a4','#808080','#ff8000','#000000','#ffffff']){
+  const palette=accentPalette(accent,surfaces[0],surfaces.slice(1));
+  for(const surface of surfaces)assert.ok(contrast(palette.foreground,surface)>=4.5,accent+' on '+surface);
+  assert.ok(contrast(palette.onAccent,accent)>=4.5,accent+' fill');
+ }
+});
+
+test('A changed action tier refreshes accent text even when the primary color and card are unchanged',()=>{
+ const frames=[],writes=[];let action='#1b1e21';
+ const host={isConnected:true,style:{setProperty:(key,value)=>writes.push([key,value])},ownerDocument:{defaultView:{requestAnimationFrame:callback=>(frames.push(callback),frames.length),getComputedStyle:()=>({getPropertyValue:key=>key==='--primary-color'?'#005ea8':key==='--vh-surface-action'?action:'#1b1e21'})}}};
+ scheduleAccentRefresh(host);frames.shift()();const before=writes[0][1];
+ action='#3a3f44';scheduleAccentRefresh(host);frames.shift()();
+ assert.equal(writes.length,6);assert.notEqual(writes[3][1],before);assert.ok(contrast(writes[3][1],action)>=4.5);
+});

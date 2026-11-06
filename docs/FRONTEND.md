@@ -4,6 +4,9 @@ BACK-125 recognizes HA's inherited primary-color accent only. VestaHome retains
 its fixed dark surfaces/text and dark controls; light-theme implementation and
 host surface inheritance are outside owner scope. Review and remaining acceptance
 are recorded in THEME_INTEGRATION_REVIEW_2026-11-06.md.
+Shared accent text/title contrast is checked against Window, Card, Inset and
+Action surfaces. Raw primary accent fills keep their separate foreground role;
+surface changes invalidate the coalesced refresh even when the accent is stable.
 
 Board and shared Rotation carousels explicitly use the dark control color scheme,
 thin scrollbars, action-surface thumbs and inset-surface tracks. Browser/native

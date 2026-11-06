@@ -39,12 +39,13 @@ configuration or introduce a separate theme engine.
 
 ## Remaining bounded work
 
-Current accent adjustment targets Card only. Computed blue/purple/gray examples
-meet 4.5:1 on Card but can fall below 3:1 on Action. Follow-through must inventory
-actual accent-text/focus placements and check contrast on their actual fixed
-dark surfaces. Retain the owner's primary hue for accents while distinguishing
-contrast-adjusted text roles. Check unsupported CSS color forms and the blue
-fallback with bounded parsing and no new dependencies.
+The review reproduced Card-only accent adjustment falling below 3:1 on Action
+for blue/purple/gray examples. The correction checks the shared accent text/title
+against all four fixed dark tiers and includes them in the refresh key. Exact
+primary accent fills remain unchanged and use their own contrast foreground.
+Focused regressions cover all tiers and action-only surface changes. Unsupported
+CSS color forms and the blue fallback still require bounded compatibility review;
+no dependencies or host theme engine were added.
 
 Physical bit colors, board Black/White appearance, publisher identity accents,
 privacy/sync meaning and artwork remain independent. Advanced's light source

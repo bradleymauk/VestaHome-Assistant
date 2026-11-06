@@ -10,11 +10,12 @@ const parse=value=>{
 const luminance=rgb=>rgb.map(value=>value/255).map(value=>value<=.04045?value/12.92:((value+.055)/1.055)**2.4).reduce((sum,value,index)=>sum+value*[.2126,.7152,.0722][index],0);
 const ratio=(a,b)=>(Math.max(luminance(a),luminance(b))+.05)/(Math.min(luminance(a),luminance(b))+.05);
 const color=rgb=>'rgb('+rgb.join(', ')+')';
-export function accentPalette(accent,surface='#1b1e21'){
-  const rgb=parse(accent)||[24,188,242],background=parse(surface)||[27,30,33];
-  const white=[255,255,255],dark=[23,26,29],black=[0,0,0],target=ratio(white,background)>=ratio(black,background)?255:0;
+export function accentPalette(accent,surface='#1b1e21',additionalSurfaces=[]){
+  const rgb=parse(accent)||[24,188,242],backgrounds=[surface,...additionalSurfaces].map(value=>parse(value)||[27,30,33]);
+  const minimumContrast=foreground=>Math.min(...backgrounds.map(background=>ratio(foreground,background)));
+  const white=[255,255,255],dark=[23,26,29],black=[0,0,0],target=minimumContrast(white)>=minimumContrast(black)?255:0;
   let foreground=rgb;
-  for(let step=1;step<=100&&ratio(foreground,background)<4.5;step++)foreground=rgb.map(value=>Math.round(value+(target-value)*step/100));
+  for(let step=1;step<=100&&minimumContrast(foreground)<4.5;step++)foreground=rgb.map(value=>Math.round(value+(target-value)*step/100));
   return {foreground:color(foreground),onAccent:ratio(rgb,dark)>=4.5?'#171a1d':ratio(rgb,white)>=4.5?'#ffffff':'#000000'};
 }
 export function scheduleAccentRefresh(host){
@@ -22,9 +23,11 @@ export function scheduleAccentRefresh(host){
   const view=host.ownerDocument?.defaultView;if(!view?.requestAnimationFrame)return;
   pending.set(host,view.requestAnimationFrame(()=>{
     pending.delete(host);if(!host.isConnected)return;
-    const computed=view.getComputedStyle(host),accent=computed.getPropertyValue('--primary-color').trim(),surface=computed.getPropertyValue('--vh-surface-card').trim(),key=accent+'|'+surface;
+    const computed=view.getComputedStyle(host),accent=computed.getPropertyValue('--primary-color').trim();
+    // One foreground is shared by headings, links and selected controls on these tiers.
+    const surfaces=['card','window','inset','action'].map(tier=>computed.getPropertyValue('--vh-surface-'+tier).trim()),key=[accent,...surfaces].join('|');
     if(applied.get(host)===key)return;applied.set(host,key);
-    const palette=accentPalette(accent,surface);
+    const palette=accentPalette(accent,surfaces[0],surfaces.slice(1));
     host.style.setProperty('--vh-text-accent',palette.foreground);host.style.setProperty('--vh-text-title',palette.foreground);host.style.setProperty('--vh-text-on-accent',palette.onAccent);
   }));
 }
