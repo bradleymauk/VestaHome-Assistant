@@ -1,5 +1,11 @@
 # Python foundation and boundaries
 
+Gateway provisioning reads the Library collection identity through the admitted
+storage family's read-only transaction. Existing user-only stores do not expose
+catalog admission fields and must not be dispatched through a catalog-only base
+method. The metadata read preserves the original store/schema and does not grant
+content access, migrate storage or initialize replacement data.
+
 History first-use setup belongs to explicit publication capture on the exclusive
 Library writer, after native system admission. When neither History file exists,
 the capture owner exclusively creates its database and registration marker before

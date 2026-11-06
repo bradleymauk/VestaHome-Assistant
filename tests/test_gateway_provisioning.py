@@ -7,6 +7,7 @@ import sys
 import threading
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -19,8 +20,27 @@ from custom_components.vestahome.gateway_provisioning_control import COMMAND, as
 from custom_components.vestahome.gateway_runtime import RUNTIME_KEY, GatewayRuntime, _existing
 from custom_components.vestahome.library_adoption_receipts import FILENAME, AdoptionReceiptStore
 from custom_components.vestahome.library_host import DATA_KEY, LibraryHost
+from custom_components.vestahome.library_initialization import InstallationLibrary
 from custom_components.vestahome.library_installation import InstallationRepository
 from tests import test_gateway_client_host as fixture
+
+
+class CollectionMetadataTests(unittest.TestCase):
+    def test_gateway_collection_read_preserves_each_admitted_storage_family(self):
+        for family in ("legacy", "catalog", "connected"):
+            with (
+                self.subTest(family=family),
+                TemporaryDirectory(prefix="vestahome-collection-") as root,
+            ):
+                path = Path(root) / "data/library.sqlite3"
+                if family == "legacy":
+                    InstallationLibrary(path).validate_startup()
+                owner = InstallationRepository(path, connected_fresh=family == "connected")
+                metadata = owner.validate_startup()
+                before, version = path.read_bytes(), owner.database.header_version()
+                self.assertEqual(storage.library_collection(owner), metadata.collection_id)
+                self.assertEqual(owner.database.header_version(), version)
+                self.assertEqual(path.read_bytes(), before)
 
 
 class ProvisioningTests(unittest.IsolatedAsyncioTestCase):

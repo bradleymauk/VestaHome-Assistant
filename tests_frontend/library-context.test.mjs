@@ -5,6 +5,20 @@ import {LibraryClient} from '../custom_components/vestahome/frontend/library-cli
 import {UI_LABELS} from '../custom_components/vestahome/frontend/board-labels.js';
 import {ColorPatternState,createColorPattern,PATTERN_COLORS} from '../custom_components/vestahome/frontend/color-pattern.js';
 
+test('An admitted read hands focus to its new confirmation only after controls unlock; retirement still refuses focus',async()=>{
+  for(const retire of [false,true]){
+    const value=Object.create(LibraryPanel.prototype),error={textContent:''},status={textContent:''};let focused=0;
+    const cancel={disabled:false,focus(){assert.equal(this.disabled,false);focused++;}};
+    const parent={open:true,querySelectorAll:()=>[],querySelector:()=>error};
+    const dialog={open:false,dataset:{},querySelectorAll:()=>[],querySelector:selector=>selector==='[data-error]'?error:selector==='[data-status]'?status:cancel};
+    Object.assign(value,{epoch:2,workspace:{isConnected:true},client:{cancelReads(){}},working:false,library:parent,
+      cancelLibraryHover(){},closeLibraryContext(){},closeInlineCategory(){},closeInlineSaved(){},clearDrag(){},
+      buttons(){cancel.disabled=this.working;},getDialogLifecycle(){return {present(target){target.open=true;}};}});
+    await value.run(parent,async valid=>{valid();value.show(dialog);if(retire)value.epoch++;});
+    assert.equal(focused,retire?0:1);assert.equal(value.working,false);
+  }
+});
+
 // Deliberately small DOM double: tests assert ownership/routing, not rendering
 // or native browser focus. Installed-interface cases remain a separate gate.
 function node(tag='div') {

@@ -25,13 +25,22 @@ MAX_BYTES = 4096
 def library_collection(repository):
     _off_loop()
     from .library_catalog_repository import CatalogRepository
+    from .library_repository import SqliteLibrary
 
     # Metadata-only installation admission, never an unguarded content mutation.
-    return CatalogRepository._transaction(
-        repository.repository,
+    selected = repository.repository
+    if isinstance(selected, CatalogRepository):
+        transaction = CatalogRepository._transaction
+    elif isinstance(selected, SqliteLibrary):
+        transaction = SqliteLibrary._transaction
+    else:
+        raise ApprovalError()
+    return transaction(
+        selected,
         lambda catalog: catalog.connection.execute(
             "SELECT collection_id FROM collection"
         ).fetchone()[0],
+        write=False,
     )
 
 
