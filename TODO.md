@@ -1,5 +1,9 @@
 # VestaHome Assistant work status
 
+2026-11-06, HA-003 room reconciliation button casing:
+Owner requested lowercase action text. The room-choice buttons now read
+"cancel import" and "use room". Local commit only; no push or deployment.
+
 2026-11-06, BACK-125 primary accent review checkpoint:
 Owner clarified: recognize HA primary accent only; no light theme or host surface/
 text inheritance. Keep fixed dark surfaces and existing brand/board/publisher/

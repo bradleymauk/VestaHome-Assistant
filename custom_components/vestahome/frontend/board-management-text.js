@@ -12,7 +12,7 @@ export const BOARD_TEXT=Object.freeze({
   editHelp:'Edit board name, Local API address and preferences. Address changes must pass a new authenticated read before saving.',
   add:'add board',name:'Name',area:'Home Assistant Room',noArea:'No room',
   noDevice:'Room assignment is unavailable until this board has a Home Assistant device.',
-  reconcileRoom:'Choose a Home Assistant Room',reconcileRoomHelp:'The incoming location does not identify one Home Assistant room. Choose a room before continuing.',reconcileRoomEmpty:'Create a room in Home Assistant, then restart this import.',incomingLocation:'Incoming location',useRoom:'Use room',cancelImport:'Cancel import',
+  reconcileRoom:'Choose a Home Assistant Room',reconcileRoomHelp:'The incoming location does not identify one Home Assistant room. Choose a room before continuing.',reconcileRoomEmpty:'Create a room in Home Assistant, then restart this import.',incomingLocation:'Incoming location',useRoom:'use room',cancelImport:'cancel import',
   polling:'Enable monitoring',subscribe:'Subscribe to updates',
   test:'Test connection',connection:'Connection settings',remove:'Delete board',
   removeTitle:'Delete this Vestaboard?',deleteBoard:'delete board',removeHelp:'This removes its Home Assistant connection, entities and schedules. Saved boards and History are retained.',
