@@ -1,5 +1,13 @@
 # VestaHome Assistant work status
 
+2026-11-06, owner-requested History UI deployment:
+Commit030ed26 is installed at frontend revision0e8f892421361f0f6550658a.
+All427 integration files verified with prior code backed up; one HA restart.
+HA reports one loaded entry and ready workspace/Library; all118 served modules
+match the candidate. Frontend995, preview-package12 and pinned source/contracts
+checks passed. Owner browser acceptance remains pending. No push/browser control.
+Evidence: parent artifacts/ha-caption-pass and artifacts/ha-board-fixes/history-ux-*.
+
 2026-11-06, HA-003 History controls/tooltips/loading follow-through:
 Owner reported an inherited unstyled tooltip, uppercase loading messages and
 periodic History action-button pulses. Managed panel help now uses accessible
