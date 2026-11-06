@@ -504,6 +504,7 @@ async def test_command_layout_matches_wpf_action_placement(installation, browser
     increase = workspace.get_by_role("button", name="Increase Step size", exact=True)
     await expect(increase).to_be_disabled()
     await workspace.locator(".transition-group .transition-picker summary").click()
+    await expect(workspace.locator(".transition-group .transition-options")).to_be_visible()
     menu = await workspace.locator(".transition-group .transition-options").bounding_box()
     assert menu is not None
     assert menu["width"] >= 350

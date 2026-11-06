@@ -5,6 +5,9 @@ storage family's read-only transaction. Existing user-only stores do not expose
 catalog admission fields and must not be dispatched through a catalog-only base
 method. The metadata read preserves the original store/schema and does not grant
 content access, migrate storage or initialize replacement data.
+Managed gateway adoption still requires a catalog participant. Existing user-only
+Libraries remain readable when managed adoption is unavailable; reject that
+feature before worker dispatch or partial gateway-file creation.
 
 History first-use setup belongs to explicit publication capture on the exclusive
 Library writer, after native system admission. When neither History file exists,

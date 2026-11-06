@@ -33,6 +33,11 @@ async def prepare(runtime, configuration, revision):
         raise ApprovalError()
     if computers.snapshot["restore_pending"]:
         raise ApprovalError()
+    # Managed adoption requires a catalog participant. Refuse this feature
+    # before worker dispatch rather than poisoning an otherwise valid legacy
+    # Library with an unsupported cross-store snapshot or creating partial files.
+    if not library.service.catalog_supported:
+        raise ApprovalError()
     directory = Path(runtime.hass.config.path("vestahome", "gateway"))
     receipts = AdoptionReceiptStore(library.service._repository.database._path.parent / FILENAME)
 

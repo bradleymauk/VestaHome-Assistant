@@ -150,6 +150,21 @@ async def browser_page(installation, tmp_path, closed_auth_responses, browser_en
         finally:
             try:
                 if "page" in locals() and not page.is_closed():
+                    workspace = page.locator("vestahome-workspace")
+                    if await workspace.count():
+                        print(
+                            "Synthetic workspace ownership:",
+                            await workspace.evaluate("""element=>{
+                              const p=element.libraryPanel,r=element.shadowRoot;
+                              return {view:p?.view,working:p?.working,unresolved:p?.client.unresolved,
+                                pendingPhase:p?.client.pending?.phase,pendingCommand:p?.client.pending?.command,
+                                inlineCategory:Boolean(p?.inlineCategory),inlineSaved:Boolean(p?.inlineSaved),
+                                selectedCount:p?.deletedSelection?.size,savedCount:p?.savedSelection?.size,
+                                pageSize:p?.pageEntries.length,offset:p?.galleryOffset,drag:Boolean(p?.drag),
+                                epoch:p?.epoch,activeTag:r.activeElement?.tagName,
+                                dialogs:[...r.querySelectorAll('dialog[open]')].map(d=>d.className)};
+                            }"""),
+                        )
                     failures.extend(
                         json.dumps(item)
                         for item in await page.evaluate("window.__syntheticRejections || []")

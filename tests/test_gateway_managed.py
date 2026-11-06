@@ -8,6 +8,9 @@ from custom_components.vestahome.computer_host import KEY, Computers
 from custom_components.vestahome.gateway_managed import configuration
 from custom_components.vestahome.gateway_management_host import STATE_KEY
 from custom_components.vestahome.gateway_runtime import RUNTIME_KEY, GatewayRuntime
+from custom_components.vestahome.library_host import DATA_KEY, LibraryHost
+from custom_components.vestahome.library_initialization import InstallationLibrary
+from custom_components.vestahome.library_installation import InstallationRepository
 from tests import test_gateway_provisioning as fixture
 
 
@@ -35,6 +38,27 @@ class ManagedGatewayTests(unittest.IsolatedAsyncioTestCase):
     bind = fixture.ProvisioningTests.bind
     asyncSetUp = fixture.ProvisioningTests.asyncSetUp
     asyncTearDown = fixture.ProvisioningTests.asyncTearDown
+
+    async def test_unsupported_managed_adoption_keeps_existing_user_library_ready_and_unchanged(
+        self,
+    ):
+        await self.library.async_stop(None)
+        path = self.root / "existing-user" / "library.sqlite3"
+        await self.execute(InstallationLibrary(path).validate_startup)
+        self.library = LibraryHost(InstallationRepository(path), self.execute)
+        self.hass.data[DATA_KEY] = self.library
+        await self.library.async_start()
+        before = await self.execute(path.read_bytes)
+        computers = self.hass.data[KEY] = Computers(self.hass, self.library)
+        await computers.load()
+        self.hass.config.internal_url = "http://ha.local:8123/"
+        self.assertFalse(await self.runtime.configure(configuration(self.hass)))
+        self.assertEqual(self.library.service.state, "ready")
+        self.assertEqual(await self.execute(path.read_bytes), before)
+        self.assertFalse(self.directory.exists())
+        self.assertIn(
+            "entries", await self.library.service.async_request('{"op":"page_categories"}')
+        )
 
     async def test_fresh_http_managed_setup_reopens_the_same_identity(self):
         computers = self.hass.data[KEY] = Computers(self.hass, self.library)
