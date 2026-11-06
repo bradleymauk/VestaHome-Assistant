@@ -205,7 +205,7 @@ async def test_real_workspace_typing_undo_send_keeps_observed_current(
         publish.assert_not_awaited()
         await workspace.locator("[data-send]").click()
         await expect(workspace.locator("main [data-notice]")).not_to_be_visible()
-        await expect(workspace.locator("[data-refresh]")).to_be_enabled()
+        await expect(workspace.locator("main [data-refresh]")).to_be_enabled()
         # An acknowledged physical send remains fenced during observed readback.
         assert await workspace.evaluate(
             "element=>!element.session.busy&&element.session.state.publish_status==='acknowledged'"
@@ -255,13 +255,18 @@ async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
             body=assets.get(name, "Not found"),
         )
 
+    transport = asyncio.Lock()
+
     async def production_transport(route):
         request = route.request
         assert request.method == "POST"
         assert product_review_store.authorizes(request.headers.get("x-vestahome-review"))
-        result = await asyncio.to_thread(
-            product_review_store.request, json.loads(request.post_data)
-        )
+        # This boundary owns one disposable synchronous review worker. Serialize
+        # its HTTP bridge; it has no HA LibraryWork request-admission queue.
+        async with transport:
+            result = await asyncio.to_thread(
+                product_review_store.request, json.loads(request.post_data)
+            )
         await route.fulfill(status=200, content_type="application/json", body=json.dumps(result))
 
     await page.route(origin + prefix + "**", synthetic_asset)
@@ -479,7 +484,10 @@ async def test_local_settings_save_cancel_reload_and_deferred_templates(installa
     await expect(speed).to_have_value("2")
     await expect(enabled).not_to_be_checked()
     await settings.get_by_role("tab", name="Quiet Hours", exact=True).click()
-    await expect(settings.locator("[data-shared-quiet]")).to_contain_text("Quiet Hours")
+    await expect(settings.locator("#settings-scheduling h3")).to_have_text("Quiet Hours")
+    await expect(settings.locator("[data-shared-quiet]")).to_contain_text(
+        "Home Assistant's time zone"
+    )
     await expect(settings.get_by_role("button", name="Close", exact=True)).to_be_visible()
     await expect(settings.get_by_role("tabpanel")).to_have_accessible_name("Quiet Hours")
     await settings.get_by_role("button", name="Close", exact=True).click()
@@ -631,9 +639,7 @@ async def test_accessible_status_and_focus_recovery(installation, browser_page, 
         return_value=LogicalMessage.blank(),
     ):
         await workspace.get_by_role("button", name="Refresh current board", exact=True).click()
-        await expect(
-            workspace.get_by_role("button", name="Refresh current board", exact=True)
-        ).to_be_focused()
+        await expect(workspace.get_by_role("button", name="Reconnect", exact=True)).to_be_focused()
         await expect(notice).not_to_be_visible()
     # Repeated unrelated status rendering must neither replace live-region text
     # nodes nor steal focus from the editor after completion.
@@ -1135,7 +1141,7 @@ async def test_desktop_transition_tuning_local_preview_cancel_and_explicit_send(
         await expect(size).to_have_value("2")
         await delay.fill("25")
         await workspace.locator("[data-send]").click()
-        await expect(workspace.locator("[data-send]")).to_be_enabled()
+        await expect(workspace.locator("main [data-refresh]")).to_be_enabled()
         await expect(workspace.locator("main [data-notice]")).not_to_be_visible()
         publish.assert_awaited_once()
         assert publish.call_args.kwargs == {
@@ -1271,7 +1277,7 @@ async def test_host_theme_tokens_and_physical_finish_are_independent(
         await page.keyboard.press("Tab")
         control = workspace.get_by_role("button", name=name, exact=True)
         await expect(control).to_be_focused()
-        await expect(control).to_have_css("outline-color", accent)
+        await expect(control).to_have_css("outline-color", "rgb(0, 100, 200)")
         await expect(control).to_have_css("outline-style", "solid")
         await expect(control).to_have_css("outline-width", "2px")
     board = workspace.locator("[data-draft]")

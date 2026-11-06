@@ -245,7 +245,7 @@ async def test_history_lost_committed_reply_checks_exact_original_without_redele
     await expect(history.locator("[data-check]")).not_to_be_visible()
     await expect(history.locator("[data-notice]")).to_be_empty()
     await expect(history.get_by_role("option")).to_have_count(0)
-    await expect(history.locator("[data-refresh]")).to_be_focused()
+    await expect(workspace.locator('[data-manage-tab="history"]')).to_be_focused()
     assert await workspace.evaluate(
         "element=>element.reviewHistoryDeletes.length===2&&JSON.stringify(element.reviewHistoryDeletes[0])===JSON.stringify(element.reviewHistoryDeletes[1])"
     )

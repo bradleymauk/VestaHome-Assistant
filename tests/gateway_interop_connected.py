@@ -101,9 +101,19 @@ async def setup(peer):
             )
             return identity
 
-        first = board("client-a", "Metadata first", ["Straße", "Common"])
-        second = board("client-a", "Metadata second", ["Common"])
-        hidden = board("other", "Metadata private", ["SecretOnly"], private=True)
+        return roles, request, execute, board
+
+    # Keep each executor admission within the existing five-second bound. This
+    # fixture performs several independent, fully validated SQL operations;
+    # grouping all of them into one call made setup depend on host disk speed.
+    roles, request, execute, board = await fixture.execute(seed)
+    first = await fixture.execute(lambda: board("client-a", "Metadata first", ["Straße", "Common"]))
+    second = await fixture.execute(lambda: board("client-a", "Metadata second", ["Common"]))
+    hidden = await fixture.execute(
+        lambda: board("other", "Metadata private", ["SecretOnly"], private=True)
+    )
+
+    def seed_rotation():
         rotation = str(uuid4())
         definition = rotation_json.to_data(
             BoardRotation(
@@ -122,7 +132,7 @@ async def setup(peer):
                 tags=["RotationOnly"],
             ),
         )
-        return roles, dict(
+        return dict(
             collection=request("client-a", "policy")["collection"],
             first=first,
             second=second,
@@ -130,7 +140,7 @@ async def setup(peer):
             rotation=rotation,
         )
 
-    roles, result = await fixture.execute(seed)
+    result = await fixture.execute(seed_rotation)
     peer.library = LibraryHost(
         InstallationRepository(roles.path.with_name("library.sqlite3")), fixture.execute
     )
