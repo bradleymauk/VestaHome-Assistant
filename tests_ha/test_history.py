@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -92,8 +93,13 @@ async def test_physical_ack_records_once_without_replacing_observed_current(hass
     assert coordinator.history_status == "saved"
 
 
-async def test_missing_history_does_not_turn_actual_ack_into_failed_or_retry_post(hass, loaded):
+@pytest.mark.parametrize("existing", [False, True])
+async def test_history_capture_keeps_actual_ack_and_never_retries_post(hass, loaded, existing):
     coordinator = loaded.runtime_data
+    path = Path(hass.config.path("vestahome", "history.sqlite3"))
+    invalid = b"synthetic invalid History store"
+    if existing:
+        await hass.async_add_executor_job(path.write_bytes, invalid)
     with (
         patch("custom_components.vestahome.coordinator.async_publish_message") as send,
         patch.object(coordinator, "_wait_for_readback", side_effect=asyncio.CancelledError),
@@ -111,9 +117,14 @@ async def test_missing_history_does_not_turn_actual_ack_into_failed_or_retry_pos
             },
         )
         assert result["success"] and coordinator.publish_status == "acknowledged"
-        assert coordinator.history_status == "failed"
+        assert coordinator.history_status == ("failed" if existing else "saved")
         send.assert_awaited_once()
     assert hass.data[DATA_KEY].service.state == "ready"
+    if existing:
+        assert await hass.async_add_executor_job(path.read_bytes) == invalid
+    else:
+        page = json.loads((await request(hass, {"op": "list"}))["result"]["payload"])
+        assert len(page["entries"]) == 1
 
 
 @pytest.mark.parametrize("mode", ["disconnect", "revoke", "replace"])

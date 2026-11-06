@@ -281,8 +281,10 @@ async def test_inflight_commit_is_owned_but_private_reply_is_fenced(hass, librar
             other.async_handle(
                 {"id": 1, "type": COMMAND, "action": "request", "payload": '{"op":"page_items"}'}
             )
-            await asyncio.wait_for(other_responses.received.wait(), 2)
-            assert other_responses[0]["error"]["code"] == "library_busy"
+            async with asyncio.timeout(2):
+                while not library.service._work.pending:
+                    await asyncio.sleep(0.001)
+            assert not other_responses
             if change == "disconnect":
                 client.async_handle_close()
             elif change == "revoke":
@@ -301,6 +303,11 @@ async def test_inflight_commit_is_owned_but_private_reply_is_fenced(hass, librar
                     await asyncio.sleep(0.001)
             await hass.async_block_till_done()
             hass.data[DATA_KEY] = library
+    await asyncio.wait_for(other_responses.received.wait(), 2)
+    if change == "replace_owner":
+        assert other_responses[0]["error"]["code"] == "library_closed"
+    else:
+        assert other_responses[0]["success"]
     if change == "disconnect":
         assert not responses
         client.logger.debug.assert_not_called()

@@ -126,7 +126,7 @@ async def test_virtual_publish_refresh_reload_never_contacts_a_provider(hass, pl
         client, replies = connection(hass)
         client.async_handle({"id": 1, "type": CAPABILITIES_COMMAND})
         assert replies[0]["result"]["boards"] == [
-            {"entry_id": playground.entry_id, "name": "Playground", "virtual": True}
+            {"entry_id": playground.entry_id, "name": "Playground Assistant", "virtual": True}
         ]
         client, replies = connection(hass)
         result = await dispatch(

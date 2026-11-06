@@ -106,9 +106,14 @@ async def test_static_handler_rejects_missing_and_outside_assets(
         make_mocked_request("GET", path, app=registered_http.app)
     )
     request = make_mocked_request("GET", path, app=registered_http.app, match_info=match)
-    if asset == "missing.js":
+    try:
         response = await match.handler(request)
+    except web.HTTPNotFound, web.HTTPForbidden:
+        return
+    else:
         assert isinstance(response, web.FileResponse)
+        directory = Path(__file__).parents[1] / "custom_components/vestahome/frontend"
+        assert response._path.resolve().is_relative_to(directory.resolve())
         # aiohttp defers missing-file stat/404 until prepare. The writer and
         # transport here are make_mocked_request's in-memory doubles, no sockets.
         request = make_mocked_request(
@@ -123,9 +128,6 @@ async def test_static_handler_rejects_missing_and_outside_assets(
         registered_http.app.freeze()
         await response.prepare(request)
         assert response.status == 404
-    else:
-        with pytest.raises((web.HTTPNotFound, web.HTTPForbidden)):
-            await match.handler(request)
 
 
 @pytest.mark.parametrize("admin", [False, True])

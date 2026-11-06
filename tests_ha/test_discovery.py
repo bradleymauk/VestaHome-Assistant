@@ -21,6 +21,11 @@ from custom_components.vestahome.discovery_http import (
     async_set_discovery_ready,
 )
 from custom_components.vestahome.guided_enrollment import client_proof_message
+from custom_components.vestahome.guided_enrollment_http import (
+    EnrollmentIdentityView,
+    EnrollmentProofView,
+    PendingEnrollmentView,
+)
 
 
 def test_schedule_is_lazy_and_idempotent():
@@ -145,7 +150,11 @@ async def test_pending_proof_checks_the_real_signature_and_still_grants_no_crede
         async_schedule_discovery(hass)
     await _async_register(hass, "http")
     async_set_discovery_ready(hass, True)
-    intake, proof, identity = (call.args[0] for call in register.call_args_list[1:])
+    views = [call.args[0] for call in register.call_args_list]
+    intake, proof, identity = (
+        next(view for view in views if type(view) is kind)
+        for kind in (PendingEnrollmentView, EnrollmentProofView, EnrollmentIdentityView)
+    )
     hass.config = SimpleNamespace(path=lambda name: tmp_path / name)
     hass.async_add_executor_job = asyncio.to_thread
     key = ec.generate_private_key(ec.SECP256R1())
