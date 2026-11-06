@@ -78,9 +78,19 @@ contrast-safe foregrounds while retaining the selected accent fill, coalescing
 theme refresh and canceling its pending frame on detach. Pure contrast/lifecycle
 checks and actual browser coverage protect that boundary. The remaining initial
 failures reflected obsolete notices/Deleted layout, a generic data-finish selector
-matching board renderers, and a forced legacy installation fixture incompatible
-with current native catalog admission. Tests keep their original interaction,
-freshness, preservation and no-replay checks on the admitted current model.
+matching board renderers, and legacy startup faults. Later investigation reproduced
+two product defects: gateway identity lookup invoked a catalog-only transaction
+on an admitted user-only store, and unsupported managed adoption could invalidate
+that otherwise usable Library. Storage-family metadata dispatch and early feature
+refusal preserve the original store and schema. Confirmation creation also needed
+an explicit focus handoff after controls unlock, while subsequent retirement must
+still refuse focus. Tests retain interaction, freshness, byte preservation and
+no-replay checks; no private-content/controller boundary was broadened.
+
+The full local foundation subsequently passes 1,900, frontend 968, gateway/storage
+packet 32 and package 12. GitHub refused new hosted jobs because of account billing
+or spending limits; the owner confirms the hold lasts until December. Remaining
+installed-HA browser cases and required WPF Strict validation are not claimed green.
 
 The reviewed UI uses actual product components with disposable synthetic
 transport on desktop windows only. Existing browser CI must use desktop widths

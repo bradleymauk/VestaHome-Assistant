@@ -1,9 +1,10 @@
 // Public native metadata only; never inspect a connection credential.
+export function boardDisplayName(board){return board.virtual===true?'Playground Assistant':board.name;}
 export function boardIdentity(board,hass){
   const root=document.createElement('span'),brand=document.createElement('span'),body=document.createElement('span'),name=document.createElement('strong'),room=document.createElement('span'),icon=document.createElement('ha-icon'),details=document.createElement('span');
   brand.className='board-identity-bit';brand.dataset.finish=board.appearance||'Black';brand.setAttribute('aria-hidden','true');const initial=([...(board.name||'').trim()][0]||'').toUpperCase();brand.textContent=/^[A-Z0-9!?@#$&()+\-=:;,.%/'"]$/.test(initial)?initial:'';
   root.className='board-identity';
-  name.textContent=board.name;room.className='board-identity-room';
+  name.textContent=boardDisplayName(board);room.className='board-identity-room';
   const device=Object.values(hass?.devices||{}).find(row=>row.config_entries?.includes(board.entry_id));
   const area=hass?.areas?.[board.area_id||device?.area_id],roomName=document.createElement('span');roomName.textContent=area?.name||'No Area';icon.setAttribute('icon',area?.icon||'mdi:map-marker-outline');icon.setAttribute('aria-hidden','true');room.append(icon,roomName);
   body.append(name,room);details.className='board-identity-details';details.textContent=`${board.virtual?'Virtual':'Flagship'}\n${board.appearance||'Black'}`;

@@ -8,7 +8,7 @@ import {boardDetailsEditor,validateBoardDetails,setBoardFieldError} from './boar
 import {dialogChrome,syncDialogChrome,savedFeedback} from './dialog-chrome.js';
 import {boardFeedback} from './board-feedback.js';
 import {NativeBoardMetadataSync,changedNativeBoards} from './native-board-metadata-sync.js';
-import {boardIdentity} from './board-identity.js';
+import {boardIdentity,boardDisplayName} from './board-identity.js';
 import {buttonFamily} from './button-families.js';
 
 const NOT_CONFIRMED=B.boardSettingsWereNotConfirmedRefreshBoard;
@@ -65,15 +65,15 @@ export class BoardSettingsPanel {
     for(const board of value.boards){
       const input=document.createElement('select');
       input.append(new Option(UI_LABELS.ColorBlack,'Black'),new Option(UI_LABELS.ColorWhite,'White'));
-      input.value=board.appearance??this.settings.current.finish;input.setAttribute('aria-label',`${board.name} · ${T.appearance}`);
+      input.value=board.appearance??this.settings.current.finish;input.setAttribute('aria-label',`${boardDisplayName(board)} · ${T.appearance}`);
       this.inputs.set(board.entry_id,input);
       if(value.version===2){
-        const name=document.createElement('input'),area=document.createElement('select'),polling=document.createElement('input');name.type='text';name.maxLength=256;name.value=board.name;name.required=true;
+        const name=document.createElement('input'),area=document.createElement('select'),polling=document.createElement('input');name.type='text';name.maxLength=256;name.value=boardDisplayName(board);name.required=true;name.readOnly=board.virtual;
         area.append(new Option(T.noArea,''),...value.areas.map(row=>new Option(row.name,row.area_id)));if(board.area_id&&!value.areas.some(row=>row.area_id===board.area_id))area.append(new Option(B.unavailableArea,board.area_id));area.value=board.area_id??'';area.dataset.unavailable=String(board.device_id===null);area.title=board.device_id===null?T.noDevice:T.area;
         const origin=document.createElement('input'),subscribe=document.createElement('input');origin.type='text';origin.value=board.origin||'';origin.maxLength=2048;origin.title=T.networkAddressHelp;origin.setAttribute('aria-label',T.origin);subscribe.type='checkbox';subscribe.checked=board.subscribe_to_updates!==false;polling.type='checkbox';polling.checked=board.polling;polling.onchange=()=>this.lock();this.fields.set(board.entry_id,{name,area,polling,origin,subscribe,bit:{value:board.special_bit||'Heart'}});
       }
     }
-    const options=[new Option(B.noPreferredBoard,''),...value.boards.map(board=>new Option(board.name+(board.available?'':' · Unavailable'),board.entry_id))];
+    const options=[new Option(B.noPreferredBoard,''),...value.boards.map(board=>new Option(boardDisplayName(board)+(board.available?'':' · Unavailable'),board.entry_id))];
     if(value.preferred_entry_id&&!value.boards.some(board=>board.entry_id===value.preferred_entry_id))options.push(new Option(B.unavailableBoardNotConfigured,value.preferred_entry_id));
     this.q('[data-preferred]').replaceChildren(...options);this.q('[data-preferred]').value=value.preferred_entry_id??'';
     this.draw();
@@ -83,7 +83,7 @@ export class BoardSettingsPanel {
   thumbnail(appearance,board=null,label=null,sample=false){
     const visual=document.createElement('div');visual.className='board settings-board-thumbnail';visual.dataset.finish=appearance;visual.setAttribute('aria-hidden','true');
     const area=this.snapshot?.areas?.find(area=>area.area_id===board?.area_id)?.name||(board?.area_id?B.unavailableArea:'');
-    const glyphs=this.workspace.capabilities.glyphs||this.workspace.draft?.glyphs||{},bits=board?boardIdentityPreview(board.name,area,glyphs):Array(132).fill('Blank');
+    const glyphs=this.workspace.capabilities.glyphs||this.workspace.draft?.glyphs||{},bits=board?boardIdentityPreview(boardDisplayName(board),area,glyphs):Array(132).fill('Blank');
     if(label){const text=[...label.toUpperCase()],start=sample?7+Math.floor((7-text.length)/2):66+Math.floor((22-text.length)/2);text.forEach((character,index)=>{bits[start+index]=glyphs[character]??'Blank';});}
     if(sample)visual.dataset.appearanceSample='true';
     this.workspace.libraryPanel.renderer(visual,bits,this.workspace.capabilities.display);
@@ -92,7 +92,7 @@ export class BoardSettingsPanel {
   cancelEditor(){
     const board=this.snapshot?.boards.find(row=>row.entry_id===this.editing);
     if(board)this.inputs.get(board.entry_id).value=board.appearance??this.settings.current.finish;
-    const fields=this.fields?.get(board?.entry_id);if(fields){fields.name.value=board.name;fields.area.value=board.area_id??'';fields.polling.checked=board.polling;if(fields.origin)fields.origin.value=board.origin||'';if(fields.subscribe)fields.subscribe.checked=board.subscribe_to_updates!==false;if(fields.bit)fields.bit.value=board.special_bit||'Heart';}
+    const fields=this.fields?.get(board?.entry_id);if(fields){fields.name.value=boardDisplayName(board);fields.area.value=board.area_id??'';fields.polling.checked=board.polling;if(fields.origin)fields.origin.value=board.origin||'';if(fields.subscribe)fields.subscribe.checked=board.subscribe_to_updates!==false;if(fields.bit)fields.bit.value=board.special_bit||'Heart';}
     this.editing=null;this.draw();
   }
   selectBoard(identity){
@@ -105,18 +105,18 @@ export class BoardSettingsPanel {
     const preferred=this.q('[data-preferred]').value,rows=[];
     if(!this.snapshot?.boards.some(board=>board.entry_id===this.selectedBoardId))this.selectedBoardId=this.snapshot?.boards[0]?.entry_id??null;
     for(const board of this.snapshot?.boards||[]){
-      const row=document.createElement('section');row.className='settings-board-card';row.dataset.boardId=board.entry_id;row.dataset.editing=String(this.editing===board.entry_id);row.dataset.selected=String(this.selectedBoardId===board.entry_id);row.tabIndex=0;row.setAttribute('role','group');row.setAttribute('aria-label',board.name);row.setAttribute('aria-current',String(this.selectedBoardId===board.entry_id));
+      const row=document.createElement('section');row.className='settings-board-card';row.dataset.boardId=board.entry_id;row.dataset.editing=String(this.editing===board.entry_id);row.dataset.selected=String(this.selectedBoardId===board.entry_id);row.tabIndex=0;row.setAttribute('role','group');row.setAttribute('aria-label',boardDisplayName(board));row.setAttribute('aria-current',String(this.selectedBoardId===board.entry_id));
       row.onclick=row.onfocusin=()=>this.selectBoard(board.entry_id);
       row.onkeydown=event=>{if(event.target===row&&['Enter',' '].includes(event.key)){event.preventDefault();this.selectBoard(board.entry_id);}};
-      const identity=document.createElement('div'),name=document.createElement('strong');identity.className='settings-board-identity';name.textContent=board.name;identity.append(name);if(board.area_id){const location=document.createElement('span'),label=document.createElement('span');location.className='settings-board-location muted';const area=this.snapshot.areas?.find(area=>area.area_id===board.area_id)?.name||B.unavailableArea;location.innerHTML=roomIcon(area);label.textContent=area;location.append(label);identity.append(location);}
+      const identity=document.createElement('div'),name=document.createElement('strong');identity.className='settings-board-identity';name.textContent=boardDisplayName(board);identity.append(name);if(board.area_id){const location=document.createElement('span'),label=document.createElement('span');location.className='settings-board-location muted';const area=this.snapshot.areas?.find(area=>area.area_id===board.area_id)?.name||B.unavailableArea;location.innerHTML=roomIcon(area);label.textContent=area;location.append(label);identity.append(location);}
       const input=this.inputs.get(board.entry_id),visual=this.thumbnail(input.value,board),actions=document.createElement('div');actions.className='settings-board-actions';
-      const action=(label,run)=>{const button=document.createElement('button');button.type='button';button.dataset.boardRowAction='';button.title=label;button.setAttribute('aria-label',label+' — '+board.name);button.onclick=run;actions.append(button);return button;};
-      editButton(action(UI_LABELS.LibraryCategoryEdit,()=>{if(this.busy||this.client.uncertain)return;if(this.editing)this.cancelEditor();this.editing=board.entry_id;this.draw();}),UI_LABELS.LibraryCategoryEdit+' — '+board.name);
+      const action=(label,run)=>{const button=document.createElement('button');button.type='button';button.dataset.boardRowAction='';button.title=label;button.setAttribute('aria-label',label+' — '+boardDisplayName(board));button.onclick=run;actions.append(button);return button;};
+      editButton(action(UI_LABELS.LibraryCategoryEdit,()=>{if(this.busy||this.client.uncertain)return;if(this.editing)this.cancelEditor();this.editing=board.entry_id;this.draw();}),UI_LABELS.LibraryCategoryEdit+' — '+boardDisplayName(board));
       const favorite=action(UI_LABELS.StartupBoard,()=>{if(this.busy||this.client.uncertain)return;this.q('[data-preferred]').value=preferred===board.entry_id?'':board.entry_id;this.q('[data-board-status]').textContent='';this.draw();});
       favorite.className='settings-board-default';favorite.setAttribute('aria-pressed',String(preferred===board.entry_id));favorite.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></svg>';
       if(this.snapshot.version===2&&!board.virtual){
         const test=action(T.test,()=>this.testConnection(board));test.dataset.boardUnavailable=String(!board.available);test.dataset.buttonFamily='Secondary';test.className='settings-board-test';test.textContent=T.test;
-        const remove=trashButton(action(T.remove,()=>this.native.remove(board)),T.remove+' — '+board.name);actions.insertBefore(remove,actions.firstChild);
+        const remove=trashButton(action(T.remove,()=>this.native.remove(board)),T.remove+' — '+boardDisplayName(board));actions.insertBefore(remove,actions.firstChild);
       }
       if(!board.virtual||!board.available){const status=document.createElement('span');status.className='settings-board-read-status muted';status.textContent=!board.available?B.unavailable:board.polling?T.automaticReads:T.manualReads;actions.append(status);}
       row.append(identity,visual,actions);
@@ -137,7 +137,7 @@ export class BoardSettingsPanel {
     editor.className='settings-board-editor';editor.dataset.boardId=board.entry_id;this.editorDialog=editor;heading.textContent=T.edit;help.textContent=T.editHelp;help.className='muted';boardFeedback(feedback);footer.className='board-editor-actions';
     const fields=this.fields?.get(board.entry_id);
     const readonlyName=document.createElement('input'),readonlyArea=document.createElement('select');
-    readonlyName.value=board.name;readonlyName.disabled=readonlyArea.disabled=true;
+    readonlyName.value=boardDisplayName(board);readonlyName.disabled=readonlyArea.disabled=true;
     const sharedFields=fields?{...fields,appearance:input}:{name:readonlyName,area:readonlyArea,appearance:input,bit:{value:board.special_bit||'Heart'}};
     const body=boardDetailsEditor({fields:sharedFields,physical:Boolean(fields&&!board.virtual),thumbnail:finish=>this.thumbnail(finish,null,finish,true),areas:this.snapshot?.areas||[],hass:this.workspace.hass,
       checkAddress:()=>this.checkAddress(board,fields.origin.value,feedback)});
@@ -151,7 +151,7 @@ export class BoardSettingsPanel {
     if(this.busy||!this.snapshot||this.client.uncertain)return;
     const generation=++this.generation,connection=this.workspace.hass?.connection;
     let draft;
-    try{draft={revision:this.snapshot.revision,preferred_entry_id:this.q('[data-preferred]').value||null,appearances:this.snapshot.boards.map(board=>({entry_id:board.entry_id,appearance:this.inputs.get(board.entry_id).value}))};if(this.snapshot.version===2){draft.baseline=this.snapshot.baseline;draft.native_before=this.snapshot.boards.map(board=>this.nativeRow(board));draft.native_after=this.snapshot.boards.map(board=>{const fields=this.fields.get(board.entry_id),name=fields.name.value.trim();if(!validateBoardDetails(fields,{physical:!board.virtual}))throw new Error();const native=this.nativeRow(board);delete native.special_bit;return {...native,...(fields.bit?.value==='Degree'?{special_bit:'Degree'}:{}),name,area_id:fields.area.value||null,polling:board.virtual?board.polling:fields.polling.checked,...(!board.virtual?{origin:fields.origin.value,subscribe_to_updates:fields.subscribe.checked}:{})};});}}
+    try{draft={revision:this.snapshot.revision,preferred_entry_id:this.q('[data-preferred]').value||null,appearances:this.snapshot.boards.map(board=>({entry_id:board.entry_id,appearance:this.inputs.get(board.entry_id).value}))};if(this.snapshot.version===2){draft.baseline=this.snapshot.baseline;draft.native_before=this.snapshot.boards.map(board=>this.nativeRow(board));draft.native_after=this.snapshot.boards.map(board=>{const fields=this.fields.get(board.entry_id),name=board.virtual?boardDisplayName(board):fields.name.value.trim();if(!validateBoardDetails(fields,{physical:!board.virtual}))throw new Error();const native=this.nativeRow(board);delete native.special_bit;return {...native,...(fields.bit?.value==='Degree'?{special_bit:'Degree'}:{}),name,area_id:fields.area.value||null,polling:board.virtual?board.polling:fields.polling.checked,...(!board.virtual?{origin:fields.origin.value,subscribe_to_updates:fields.subscribe.checked}:{})};});}}
     catch{this.q('[data-board-error]').textContent=B.enterABoardNameBetween1And;this.lock();return;}
     const metadataBoards=changedNativeBoards(this.snapshot,draft);
     this.busy=true;this.lock();this.q('[data-board-error]').textContent='';this.q('[data-board-status]').textContent=B.savingBoardSettings;
@@ -170,13 +170,13 @@ export class BoardSettingsPanel {
   }
   updateMetadata(value){
     if(value.version!==2||!Array.isArray(this.workspace.capabilities?.boards))return;
-    const active=this.workspace.entryId,boards=value.boards.filter(board=>board.available).map(board=>({entry_id:board.entry_id,name:board.name,virtual:board.virtual,appearance:board.appearance,...(board.special_bit==='Degree'?{special_bit:'Degree'}:{})}));
+    const active=this.workspace.entryId,boards=value.boards.filter(board=>board.available).map(board=>({entry_id:board.entry_id,name:boardDisplayName(board),virtual:board.virtual,appearance:board.appearance,...(board.special_bit==='Degree'?{special_bit:'Degree'}:{})}));
     this.workspace.capabilities={...this.workspace.capabilities,boards,preferred_entry_id:value.preferred_entry_id};
-    if(this.workspace.picker){const options=boards.map(board=>new Option(board.name,board.entry_id));if(active&&!boards.some(board=>board.entry_id===active)){const missing=new Option(B.unavailableBoard,active);missing.disabled=true;options.push(missing);}this.workspace.picker.replaceChildren(...options);this.workspace.picker.value=active??'';}
+    if(this.workspace.picker){const options=boards.map(board=>new Option(boardDisplayName(board),board.entry_id));if(active&&!boards.some(board=>board.entry_id===active)){const missing=new Option(B.unavailableBoard,active);missing.disabled=true;options.push(missing);}this.workspace.picker.replaceChildren(...options);this.workspace.picker.value=active??'';}
     this.workspace.updatePicker?.();this.workspace.picker?.syncSelectionPicker?.();
-    if(this.workspace.name)this.workspace.name.textContent=value.boards.find(board=>board.entry_id===active)?.name||B.unavailableBoard;
+    if(this.workspace.name)this.workspace.name.textContent=boards.find(board=>board.entry_id===active)?.name||B.unavailableBoard;
   }
-  dirty(){return Boolean(this.snapshot&&(this.q('[data-preferred]').value!==(this.snapshot.preferred_entry_id??'')||this.snapshot.boards.some(board=>{const fields=this.fields?.get(board.entry_id);return this.inputs.get(board.entry_id)?.value!==(board.appearance??this.settings.current.finish)||(fields&&((fields.bit?.value||'Heart')!==(board.special_bit||'Heart')||fields.name.value!==board.name||(fields.area.value||null)!==board.area_id||(!board.virtual&&(fields.polling.checked!==board.polling||fields.origin.value!==(board.origin||'')||fields.subscribe.checked!==(board.subscribe_to_updates!==false)))));})));}
+  dirty(){return Boolean(this.snapshot&&(this.q('[data-preferred]').value!==(this.snapshot.preferred_entry_id??'')||this.snapshot.boards.some(board=>{const fields=this.fields?.get(board.entry_id);return this.inputs.get(board.entry_id)?.value!==(board.appearance??this.settings.current.finish)||(fields&&((fields.bit?.value||'Heart')!==(board.special_bit||'Heart')||fields.name.value!==boardDisplayName(board)||(fields.area.value||null)!==board.area_id||(!board.virtual&&(fields.polling.checked!==board.polling||fields.origin.value!==(board.origin||'')||fields.subscribe.checked!==(board.subscribe_to_updates!==false)))));})));}
   canNativeAction(){if(!this.settings.dialog.open||!this.workspace.isConnected||this.confirmDialog?.open||this.busy||this.client.uncertain||!this.snapshot||this.snapshot.recovery)return false;if(this.dirty()){this.report(T.saveFirst);return false;}return true;}
   report(text){this.q('[data-board-error]').textContent=text;this.q('[data-board-status]').textContent='';this.lock();}
   confirm(title,help,{board=null,destructive=false}={}){
@@ -194,7 +194,7 @@ export class BoardSettingsPanel {
   drawRecovery(){
     const host=this.q('[data-board-recovery]');if(!host)return;host.replaceChildren();const recovery=this.snapshot.recovery;if(!recovery)return;
     const help=document.createElement('p'),list=document.createElement('ul');help.className='error';help.textContent=T.recovery;
-    for(const board of recovery.requested.boards){const item=document.createElement('li');item.textContent=`${board.name} · ${board.appearance} · ${this.snapshot.areas.find(area=>area.area_id===board.area_id)?.name||T.noArea} · ${board.virtual?'Playground':board.polling?'Automatic reads on':'Automatic reads off'}${board.entry_id===recovery.requested.preferred_entry_id?' · Startup default':''}`;list.append(item);}
+    for(const board of recovery.requested.boards){const item=document.createElement('li');item.textContent=`${boardDisplayName(board)} · ${board.appearance} · ${this.snapshot.areas.find(area=>area.area_id===board.area_id)?.name||T.noArea} · ${board.virtual?'Playground':board.polling?'Automatic reads on':'Automatic reads off'}${board.entry_id===recovery.requested.preferred_entry_id?' · Startup default':''}`;list.append(item);}
     host.append(help,list);for(const [action,label] of [['finish',T.finish],['keep_current',T.keep]]){const button=document.createElement('button');button.type='button';button.dataset.boardRecover=action;button.textContent=label;button.onclick=()=>this.recover(action==='keep_current');host.append(button);}this.lock();
   }
   async recover(keep){

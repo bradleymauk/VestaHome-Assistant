@@ -18,7 +18,6 @@ export class LibraryCategoryRail {
     const select=this.api.selector,selected={id:select.value,name:select.selectedOptions[0]?.textContent},page=this.api.page,view=this.api.view;
     for(const row of libraryCategoryRows(this.api.page,selected,this.api.savedId,this.api.view==='deleted')){
       const button=retained.get(row.id)||document.createElement('button'),name=button.children[0]||document.createElement('span'),count=button.children[1]||document.createElement('span');button.type='button';button.dataset.categoryId=row.id;button.setAttribute('aria-pressed',String(row.id===selected.id));name.textContent=row.name;count.textContent=ready&&row.count!==null?row.count:'—';count.className='category-count';button.setAttribute('aria-label',row.name+(ready&&row.count!==null?' ('+row.count+')':' (count unavailable)'));if(!retained.has(row.id))button.append(name,count);button.disabled=(this.api.working||!ready)&&this.api.selectingRow!==button;
-      button.title=row.name;
       const current=()=>this.api.page===page&&this.api.view===view&&button.isConnected!==false&&!button.disabled&&host.contains(button);
       button.onclick=event=>{if(current())return this.api.select(row,button,event);};button.ondblclick=()=>{if(current())return this.api.doubleClick(button);};const container=retained.has(row.id)?button.parentElement:document.createElement('div');container.className='category-row';if(!retained.has(row.id))container.append(button);containers.push(container);
     }

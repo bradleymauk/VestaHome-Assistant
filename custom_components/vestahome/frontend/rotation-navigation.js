@@ -40,7 +40,6 @@ export class RotationNavigation{
       button.type='button';button.dataset??={};button.dataset.rotationCategoryId=row.id;name.textContent=category?.name??row.label;name.className='rotation-category-name';count.textContent=row.id===''?this.items.length:this.byCategory.get(row.id)?.length||0;count.className='category-count text-secondary';button.replaceChildren(name,count);
       button.setAttribute('aria-label',row.label+' ('+count.textContent+')');button.setAttribute('aria-pressed',String(row.id===this.selected));
       button.tabIndex=row.id===this.selected?0:-1;
-      button.title=row.label;
       button.style.paddingInlineStart=(8+12*(row.label.split(' / ').length-1))+'px';
       button.onclick=()=>this.select(row.id);return button;
     }));

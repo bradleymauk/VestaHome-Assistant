@@ -308,7 +308,7 @@ test('Category selection refresh retains the row for a native double-click, whic
   value.categoryPage={generation:'9',entries:[{id:'category',name:'Birthday',revision:'2',active_count:'3',deleted_count:'0'},{id:'saved',name:'Saved',revision:'1',active_count:'0',deleted_count:'0'}],counts:{active:'3',deleted:'0',saved_active:'0',saved_deleted:'0'}};
   library.querySelector=selector=>selector==='[data-category-rail]'?host:select;
   value.drawCategoryRail(true);const row=host.children[1].children[0],label=row.children[0];value.drawCategoryRail(false);value.drawCategoryRail(true);assert.equal(host.children[1].children[0],row);assert.equal(row.children[0],label);
-  assert.equal(row.title,'Birthday');
+  assert.equal(row.title,undefined);
   const events=[];value.run=()=>events.push('selection');value.openLibraryContext=(source,event,action)=>events.push([source,event,action]);
   row.onclick({detail:2});assert.deepEqual(events,[]);row.ondblclick();assert.deepEqual(events,[[row,undefined,'edit']]);
 }));

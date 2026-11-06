@@ -90,7 +90,7 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .desktop-library:not([open]){display:none}.desktop-library>h2,.desktop-library>p,.desktop-library>footer,.desktop-library>.library-tabs,.desktop-library>.tabs{flex:none;margin:0}
     .desktop-library>.dialog-titlebar{flex:none}
     .desktop-library [data-library-layout]{border:1px solid var(--divider-color);border-radius:12px;padding:4px 8px;background:var(--vh-surface-card)}
-    .library-thumbnail-visual{display:block;position:relative;min-width:0}.bundled-badge{position:absolute;left:-4px;bottom:-4px;display:grid;place-items:center;box-sizing:border-box;width:20px;height:20px;border-radius:3px;border:0;background:transparent;color:var(--vh-text-primary);font:bold 14px/1 system-ui;pointer-events:none}
+    .library-thumbnail-visual{display:block;position:relative;min-width:0}.bundled-badge{position:absolute;left:-4px;bottom:-4px;display:grid;place-items:center;box-sizing:border-box;width:20px;height:20px;border-radius:3px;border:0;background:transparent;color:var(--vh-text-primary);font:bold 14px/1 system-ui;pointer-events:auto}
     .library-thumbnail-visual>.author-preview{right:-4px;bottom:-4px;width:20px;height:20px;font-size:12px}
     .desktop-library>p:empty,.desktop-library>.library-hover:empty{display:none}
     .desktop-library>.outcome{margin-top:0}

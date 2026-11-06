@@ -1,5 +1,38 @@
 # VestaHome Assistant work status
 
+2026-11-06, HA-003/BACK-130 naming, badges and category refresh:
+Settings retains Playground Assistant across open/cancel/Save and preserves native
+before-images for journal/recovery. The virtual name is read-only; explicit Save
+uses the fixed name. Bundled V marks have the WPF "bundled" tooltip and receive
+pointer hover. Board/Rotation category rows no longer set hover titles. Admitted
+empty categories retain composer/footer geometry and counts during busy reads;
+failed reads still retire authority/content. Frontend 971 and package 12 pass.
+Actual desktop components confirm Settings/selector names, category titles and
+bundled hover. Deployed revision dbfa4a6b74873a077ddd8701; all seven changed
+frontend modules match over HTTP, entry/Library are ready and all ten History
+records remain admitted. Native local and code backups completed; one restart.
+Evidence: parent artifacts/ha-navigation-pass. Hosted CI remains blocked until
+December; no owner data, pairing, private visibility or publication was changed.
+
+2026-11-06, HA-003/BACK-066/BACK-146 local CI follow-through deployed:
+The full socket-denied foundation passes 1,900 cases; frontend 968, package 12 and
+the gateway/storage regression packet 32 also pass. Corrected catalog-only gateway
+metadata dispatch and unsupported managed-adoption poisoning of valid legacy
+Libraries, plus confirmation focus handoff across an owner-opened dialog. The
+regressions preserve original bytes/schema, authority, retirement and no-replay.
+Saved/user carousel thumbnails now show author badges and date-only tooltips;
+HA has no client sync badge and still excludes private records entirely.
+Deployed source snapshot 310627901bc450ebbe04dcf911c92a5d4a245c00 /
+frontend 98def74a41c62242e23e133d (418 integration files). Native local backup and
+code backup completed, one restart succeeded, the entry/workspace/Library are
+ready, all sixteen changed frontend modules match over HTTP and all ten existing
+History records remain readable/admitted. No pairing reset, initialization or
+publication. Evidence: parent artifacts/ha-ci-pass/handoff.json.
+Hosted CI is NOT green: GitHub refused new jobs for account billing/spending;
+the owner states it is blocked until December. Preserve remaining installed-HA
+Library/catalog/board-settings browser acceptance and WPF Strict isolation holds;
+local checks and actual synthetic desktop components do not replace those gates.
+
 2026-11-05, HA-003/BACK-146 text, managed-panel and architecture review:
 Rotation/Quiet Hours/refresh/author text now uses reviewed WPF presentation hashes,
 with the protocol baseline unchanged. Removed eight confirmed unused local labels

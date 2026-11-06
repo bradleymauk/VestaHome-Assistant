@@ -1,5 +1,16 @@
 # HA-003 frontend implementation and validation boundary
 
+Settings and target identities consistently present the HA virtual target as
+Playground Assistant. Native before-images and recovery comparisons retain the
+actual stored title; only an explicit Settings Save updates that title through
+the existing journal. The virtual name is read-only in the editor.
+
+Board and Rotation category navigation has no hover titles. Same-session reads
+retain the last admitted category counts and Rotation composer geometry, including
+empty Board categories, while controls remain busy. Fresh authority/generation
+checks still precede adoption; denial or failed reads retire the old projection.
+Bundled V marks use the WPF tooltip text, "bundled".
+
 Saved/user board carousel thumbnails show their recorded author badge with the
 record's captured date formatted without time. Reuse the existing author/date
 tooltip and attribution rules; do not infer missing authors. Bundled originals

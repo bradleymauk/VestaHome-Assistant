@@ -30,7 +30,7 @@ export function libraryChevron(direction){
 
 export function bundledMark({label=false}={}) {
   const mark=document.createElement('span');mark.className=label?'bundled-row-label':'bundled-badge';
-  mark.setAttribute('aria-label','Bundled board');mark.innerHTML=LIBRARY_BUNDLED_ICON;
+  mark.setAttribute('aria-label','Bundled board');mark.title='bundled';mark.innerHTML=LIBRARY_BUNDLED_ICON;
   if(label){const text=document.createElement('span');text.textContent='bundled';mark.append(text);}
   return mark;
 }

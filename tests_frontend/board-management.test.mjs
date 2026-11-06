@@ -70,6 +70,18 @@ test('Recovery snapshot keeps Save blocked until an authoritative review is comp
   await client.read();assert.equal(client.uncertain,true);await assert.rejects(client.save({}));reply=snapshot();await client.recover(reply.baseline,true);assert.equal(client.uncertain,false);
 });
 
+test('Settings retain the Assistant name on open, cancel and explicit Save without changing the native before-image',()=>dom(async()=>{
+  const {panel,nodes}=fixture();panel.workspace.entryId='playground';panel.workspace.name=new Element();panel.adopt(boardManagementSnapshot(snapshot()));
+  assert.equal(nodes.get('[data-board-rows]').children[1].children[0].children[0].textContent,'Playground Assistant');
+  assert.equal(panel.workspace.name.textContent,'Playground Assistant');assert.equal(panel.workspace.capabilities.boards[1].name,'Playground Assistant');
+  assert.equal(panel.fields.get('playground').name.value,'Playground Assistant');assert.equal(panel.fields.get('playground').name.readOnly,true);
+  assert.equal(panel.snapshot.boards[1].name,'Playground');assert.equal(panel.dirty(),false);
+  panel.editing='playground';panel.cancelEditor();assert.equal(panel.fields.get('playground').name.value,'Playground Assistant');
+  let saved;panel.client.save=async draft=>{saved=draft;return boardManagementSnapshot(snapshot());};await panel.save();
+  assert.equal(saved.native_before[1].name,'Playground');assert.equal(saved.native_after[1].name,'Playground Assistant');
+  assert.equal(panel.workspace.name.textContent,'Playground Assistant');
+}));
+
 test('Combined drafts capture name, Area, reads, appearance and startup together without changing active content',()=>dom(async()=>{
   const {panel,nodes}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const before=structuredClone(panel.workspace.draft),active=panel.workspace.entryId;
   const fields=panel.fields.get('physical');fields.name.value='Renamed';fields.area.value='living';fields.polling.checked=false;panel.inputs.get('physical').value='White';nodes.get('[data-preferred]').value='playground';

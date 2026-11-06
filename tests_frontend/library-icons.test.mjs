@@ -1,9 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LIBRARY_TRASH_PATH,LIBRARY_TRASH_ICON,LIBRARY_EDIT_ICON,editButton,trashButton,libraryTrashButtons} from '../custom_components/vestahome/frontend/library-icons.js';
+import {LIBRARY_TRASH_PATH,LIBRARY_TRASH_ICON,LIBRARY_EDIT_ICON,editButton,trashButton,libraryTrashButtons,bundledMark} from '../custom_components/vestahome/frontend/library-icons.js';
 import {styles} from '../custom_components/vestahome/frontend/styles.js';
 
 function button(label){const classes=new Set();return {textContent:label,title:'',attributes:{},classList:{add:name=>classes.add(name)},classes,children:[],setAttribute(key,value){this.attributes[key]=value;},getAttribute(key){return this.attributes[key]||null;},append(child){this.children.push(child);}};}
+
+test('Bundled carousel and recovery marks expose the same tooltip as WPF',()=>{
+  const previous=globalThis.document;globalThis.document={createElement:()=>button('')};
+  try{for(const label of [false,true]){const mark=bundledMark({label});assert.equal(mark.title,'bundled');assert.equal(mark.attributes['aria-label'],'Bundled board');}}
+  finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+});
 
 test('Category Edit and Delete use accessible compact icon controls with neutral and destructive colors',()=>{
   const edit=button('Edit'),remove=button('Delete'),call=()=>{};edit.onclick=call;remove.onclick=call;

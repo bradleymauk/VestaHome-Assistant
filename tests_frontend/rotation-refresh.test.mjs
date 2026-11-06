@@ -6,6 +6,19 @@ import {libraryError} from '../custom_components/vestahome/frontend/library-clie
 
 const run=action=>withRecordDom(()=>withRefreshClock(action));
 
+test('An admitted empty Board category retains the Rotation composer through a held refresh and still clears on denial',()=>run(async()=>{
+  const {panel,editor,state}=await refreshFixture();editor.entries=[];editor.cleanDraft=null;editor.saved=null;editor.render();
+  assert.equal(panel.pageEntries.length,0);assert.equal(editor.browser.records.size,0);
+  let release,entered;const held=new Promise(resolve=>{release=resolve;}),started=new Promise(resolve=>{entered=resolve;});
+  state.hook=async request=>{if(request.op==='policy'){entered();await held;}};
+  const work=panel.run(panel.library,check=>panel.items(null,check));await started;
+  assert.equal(editor.refreshPending,true);assert.equal(editor.refreshRetained,true);assert.equal(editor.host.hidden,false);
+  release();await work;assert.equal(editor.refreshPending,false);assert.equal(editor.host.hidden,false);
+  state.hook=request=>{if(request.op==='policy')throw libraryError('connected_unauthorized');};
+  await panel.run(panel.library,check=>panel.items(null,check));assert.equal(panel.pageScope,null);assert.equal(panel.railReady,false);
+  panel.policyWatch?.cancel();
+}));
+
 test('Failed native target metadata clears pending UI and permits a fresh tab open without losing the draft',()=>run(async()=>{
   const {panel,editor,state}=await refreshFixture({active:false}),before=editor.draftSnapshot();
   const call=panel.workspace._hass.callWS;
@@ -61,8 +74,8 @@ test('Ordinary generation changes refresh metadata while preserving edited pixel
   finally{panel.policyWatch?.cancel();}
 }));
 
-test('Draft and browser previews are hidden/retired during source revalidation and only restored after proof',()=>run(async clock=>{
-  const {panel,editor,state}=await refreshFixture({browsing:true});const cached=recordNode();cached.textContent='Old source thumbnail';panel.library.querySelector('[data-items]').append(cached);panel.selected={name:'Old cached source'};let release;state.sourceGate=new Promise(resolve=>{release=resolve;});panel.watchOwnedLibrary();const pending=clock.tick();for(let i=0;i<30;i++)await Promise.resolve();assert.equal(editor.refreshPending,true);assert.equal(editor.host.hidden,true);assert.equal(editor.browser.host.hidden,true);assert.equal(editor.browser.records.size,0);assert.equal(editor.carousel.host.children.length,0);assert.equal(panel.library.querySelector('[data-items]').children.length,0);assert.equal(panel.selected,null);release();await pending;assert.equal(editor.refreshPending,false);assert.equal(editor.browser.host.hidden,false);assert.equal(editor.carousel.host.querySelectorAll('[data-occurrence]').length,2);panel.policyWatch?.cancel();
+test('Admitted draft and browser previews retain inert pixels during source revalidation',()=>run(async clock=>{
+  const {panel,editor,state}=await refreshFixture({browsing:true});const cached=recordNode();cached.textContent='Old source thumbnail';panel.library.querySelector('[data-items]').append(cached);panel.selected={name:'Old cached source'};let release;state.sourceGate=new Promise(resolve=>{release=resolve;});panel.watchOwnedLibrary();const pending=clock.tick();for(let i=0;i<30;i++)await Promise.resolve();assert.equal(editor.refreshPending,true);assert.equal(editor.host.hidden,true);assert.equal(editor.browser.host.hidden,false);assert.equal(editor.browser.records.size,0);assert.equal(editor.carousel.host.querySelectorAll('[data-occurrence]').length,2);assert.equal(panel.library.querySelector('[data-items]').children[0],cached);assert.equal(panel.working,true);assert.equal(editor.target.disabled,true);assert.equal(panel.selected,null);release();await pending;assert.equal(editor.refreshPending,false);assert.equal(editor.browser.host.hidden,false);assert.equal(editor.carousel.host.querySelectorAll('[data-occurrence]').length,2);panel.policyWatch?.cancel();
 }));
 
 test('Policy and collection changes retire cached draft content even when the content generation is unchanged',()=>run(async clock=>{
