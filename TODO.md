@@ -1,15 +1,32 @@
 # VestaHome Assistant work status
 
+2026-11-06, HA-003/BACK-130 resumed desktop focus/resizing review:
+Owner authorized this slice after the scrollbar deployment. Review actual product
+Boards, Deleted, Rotations and Advanced components for stable popup geometry,
+visible footer/actions and focus restoration at desktop window sizes; repair only
+reproduced issues. Use isolated synthetic data, not publication or owner data.
+First bounded checkpoint passes 15 tab projections across 1100x800, 1280x1000
+and 1440x900 desktop windows: identical outer geometry, one active tab, contained
+footer actions and no JavaScript errors. Add category Escape and Library dismissal
+restore their invokers at all three sizes. Actual populated/multi-selected Deleted
+and injected read-failure states keep footer client/scroll height 44; failed read
+shows exactly one Refresh Library action. No new runtime fix was required by
+these checks. Advanced's light source canvas matches the explicit WPF palette.
+Evidence: parent artifacts/text-consistency/ha-back130-review.json and
+ha-back130-deleted-state-review.json. Broader native/installed, zoom and publication/
+History acceptance remain open; this checkpoint does not close BACK-130.
+BACK-147/148/149 remain backlog-only. Installed-HA acceptance remains separate.
+
 2026-11-06, HA-003/BACK-130 carousel scrollbar follow-through:
 Board and shared Rotation carousel scrollbars now explicitly use the dark control
 scheme with thin action-surface thumbs and inset tracks, matching the existing
 WPF control palette instead of the native bright scrollbar. Desktop review,
 pinned frontend 979, package 12 and source checks pass. Actual desktop Board and
 Rotation controls verify the native dark thumb/track colors and functioning
-horizontal scroll. Candidate frontend 88ed1e4ae17e0c984ee266ae is prepared; deployment
-preflight stopped before any code change because the named config share drops
-its SMB connection (Windows error 64). HA HTTP remains reachable. Owner asked to
-reconnect the share; commit/push proceeds while deployment remains pending.
+horizontal scroll. Frontend 88ed1e4ae17e0c984ee266ae is deployed/restarted and the
+served stylesheet matches the candidate; entry/workspace/Library are ready and
+ten History records remain readable/admitted. Initial preflight safely stopped
+on SMB error64; owner restored the share and the verified deployment then completed.
 Evidence: parent artifacts/ha-scrollbar-pass.
 
 2026-11-06, HA-003/BACK-130 Library text and occurrence tooltip follow-through:
