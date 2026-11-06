@@ -8,11 +8,70 @@ const values=new Set(['Blank','A']),store='00000000-0000-0000-0000-000000000001'
 
 test('Background History reads preserve unchanged selection and preview and defer while actions own the surface',async()=>{
   const panel=Object.assign(Object.create(HistoryPanel.prototype),{working:false,dialog:{open:true},confirm:{open:false},workspace:{isConnected:true},scope:{revision:'1',entries:[]},client:{pending:null},selection:new Set(['selected']),preview:{captured:true}});
-  let reads=0,adoptions=0;const preview=panel.preview,selection=panel.selection;panel.client.list=async()=>{reads++;return structuredClone(panel.scope);};panel.run=async(operation,background)=>{assert.equal(background,true);await operation(()=>{});};panel.adopt=()=>adoptions++;
-  await panel.observe();assert.equal(adoptions,0);assert.equal(panel.preview,preview);assert.equal(panel.selection,selection);
+  let reads=0,adoptions=0,controls=0;const preview=panel.preview,selection=panel.selection;panel.client.list=async()=>{reads++;return structuredClone(panel.scope);};panel.controls=()=>controls++;panel.adopt=()=>adoptions++;
+  await panel.observe();assert.equal(adoptions,0);assert.equal(controls,0);assert.equal(panel.working,false);assert.equal(panel.preview,preview);assert.equal(panel.selection,selection);
   panel.client.list=async()=>{reads++;return {revision:'2',entries:[]};};await panel.observe();assert.equal(adoptions,1);
   for(const blocked of ['working','confirmation','pending','closed','disconnected']){panel.working=blocked==='working';panel.confirm.open=blocked==='confirmation';panel.client.pending=blocked==='pending'?{}:null;panel.dialog.open=blocked!=='closed';panel.workspace.isConnected=blocked!=='disconnected';await panel.observe();}
   assert.equal(reads,2);
+});
+
+test('Quiet History observation retains a single drain and never pulses action controls',async()=>{
+  const {value}=panel();value.confirm={open:false};let finish,reads=0,locks=0;
+  value.client.list=()=>{reads++;return new Promise(resolve=>finish=resolve);};value.controls=()=>locks++;
+  const scope=value.scope,observing=value.observe();await Promise.resolve();
+  assert.equal(value.workDrain,value.observation);assert.equal(value.working,false);assert.equal(locks,0);
+  value.observe();assert.equal(reads,1);finish(structuredClone(scope));await observing;
+  assert.equal(value.scope,scope);assert.equal(locks,0);assert.equal(value.observation,null);assert.equal(value.workDrain,null);
+});
+
+test('An explicit History action waits for observation and suppresses its obsolete adoption',async()=>{
+  const {value}=panel();value.confirm={open:false};let finish,actions=0,adoptions=0;
+  value.client.list=()=>new Promise(resolve=>finish=resolve);value.adopt=()=>adoptions++;
+  const scope=value.scope,observing=value.observe();await Promise.resolve();
+  const action=value.run(async valid=>{valid();actions++;assert.equal(value.scope,scope);});
+  assert.equal(value.working,true);assert.equal(actions,0);
+  finish({...scope,revision:'2'});await Promise.all([observing,action]);
+  assert.equal(actions,1);assert.equal(adoptions,0);assert.equal(value.working,false);assert.equal(value.workDrain,null);
+});
+
+test('Late History observations cannot replace a retired view, confirmation or new selection',async()=>{
+  for(const mode of ['closed','disconnected','connection','generation','scope','selection','preview','confirmation']){
+    const {value}=panel();value.confirm={open:false};value.workspace._hass={connection:{}};value.client.generation=1;let finish,adoptions=0;
+    value.client.list=()=>new Promise(resolve=>finish=resolve);value.adopt=()=>adoptions++;
+    const observing=value.observe();await Promise.resolve();const page={...value.scope,revision:'2'};
+    if(mode==='closed')value.dialog.open=false;if(mode==='disconnected')value.workspace.isConnected=false;
+    if(mode==='connection')value.workspace._hass.connection={};if(mode==='generation')value.client.generation++;
+    if(mode==='scope')value.scope={...value.scope};if(mode==='selection')value.selection=new Set();
+    if(mode==='preview')value.preview={};if(mode==='confirmation')value.confirm.open=true;
+    finish(page);await observing;assert.equal(adoptions,0,mode);assert.equal(value.observation,null,mode);
+  }
+});
+
+test('A genuine observation failure invalidates History once without replaying any action',async()=>{
+  const {value}=panel();value.confirm={open:false};let reads=0;
+  value.client.list=async()=>{reads++;throw new Error('synthetic read failure');};
+  await value.observe();assert.equal(value.scope,null);assert.equal(value.working,false);assert.equal(value.client.pending,undefined);
+  assert.equal(value.q('[data-notice]').textContent,'History unavailable. Refresh before continuing.');
+  await value.observe();assert.equal(reads,1);
+});
+
+test('A failed quiet read cannot clear a foreground action that already owns History',async()=>{
+  const {value}=panel();value.confirm={open:false};let reject,actions=0;
+  value.client.list=()=>new Promise((_resolve,fail)=>reject=fail);
+  const scope=value.scope,observing=value.observe();await Promise.resolve();
+  const action=value.run(async valid=>{valid();actions++;});reject(new Error('synthetic old read'));
+  await Promise.all([observing,action]);assert.equal(value.scope,scope);assert.equal(actions,1);assert.equal(value.workDrain,null);
+});
+
+test('A queued History action cannot dispatch after its connection or client generation changes',async()=>{
+  for(const mode of ['connection','generation']){
+    const {value}=panel();value.confirm={open:false};value.workspace._hass={connection:{}};value.client.generation=1;let finish,actions=0;
+    value.client.list=()=>new Promise(resolve=>finish=resolve);
+    const observing=value.observe();await Promise.resolve();const page=value.scope;
+    const action=value.run(async()=>{actions++;});
+    if(mode==='connection')value.workspace._hass.connection={};else value.client.generation++;
+    finish(page);await Promise.all([observing,action]);assert.equal(actions,0,mode);assert.equal(value.workDrain,null,mode);
+  }
 });
 
 test('Unconfirmed History capture never claims rollback or asks for another publication',()=>{

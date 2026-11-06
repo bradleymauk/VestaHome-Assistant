@@ -1,5 +1,15 @@
 # VestaHome Assistant work status
 
+2026-11-06, HA-003 History controls/tooltips/loading follow-through:
+Owner reported an inherited unstyled tooltip, uppercase loading messages and
+periodic History action-button pulses. Managed panel help now uses accessible
+description linkage; HA loading labels are lowercase. Quiet History observation
+keeps controls stable, with one retained drain and strict foreground action/
+connection/selection fences. All995 frontend tests and12 preview-package tests
+pass; pinned lint/format/source/contracts checks pass. No backend Python behavior
+changed, so the full backend suite was not repeated. Owner browser acceptance
+remains pending; commit only, no deployment or browser control.
+
 2026-11-06, HA-003/BACK-125 installed background acceptance:
 Owner confirmed the deployed HA background fix. The lower background-strip
 defect is accepted at revision63bdcb86b38278e4b0db0402. Other browser/room/Deleted

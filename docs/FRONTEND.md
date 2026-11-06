@@ -1,5 +1,16 @@
 # HA-003 frontend implementation and validation boundary
 
+Managed History/Schedule help is linked with aria-describedby rather than a
+container title, so child controls and author badges do not inherit an extra
+native tooltip. HA loading copy uses lowercase platform labels without rewriting
+the imported shared text snapshot.
+
+Periodic History observation retains one read/drain without changing action
+disabled states for unchanged data. Explicit actions take normal busy ownership,
+drain observation before dispatch and recheck connection/generation. Late reads
+cannot replace a changed selection, preview, confirmation or retired view. Genuine
+read failures still invalidate the view; writes retain original-outcome recovery.
+
 New Playground Assistant entries prompt for their HA room on first workspace
 open. Explicit No room completes setup; later closes without completing it.
 The server owns completion, and existing installations retain their choices.

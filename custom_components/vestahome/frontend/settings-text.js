@@ -51,7 +51,7 @@ export const BOARD_SETTINGS_TEXT=Object.freeze({
   "waitForTheCurrentSettingsRequest": "Wait for the current settings request.",
   "refreshBoardSettingsBeforeSaving": "Refresh board settings before saving.",
   "saveBoardSettingsInHomeAssistant": "Save board settings in Home Assistant.",
-  "loadingBoardSettings": "Loading board settings…",
+  "loadingBoardSettings": "loading board settings…",
   "unavailableArea": "Unavailable Area",
   "noPreferredBoard": "No preferred board",
   "unavailableBoardNotConfigured": "Unavailable board (not configured)",

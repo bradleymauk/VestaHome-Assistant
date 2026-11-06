@@ -122,7 +122,8 @@ export function savedBoardDeletePrompt(count) { return `Move the ${count} select
 export function rotationCategoryDeleteHelp(count){return `It contains ${count} ${count===1?'rotation':'rotations'}. Rotations and subcategories move to the parent category.`;}
 export function boardCategoryDeleteHelp(count){return `It contains ${count} ${Number(count)===1?'board':'boards'}. Delete all of them, or keep them in Saved.`;}
 
-export const UI_LABELS=Object.freeze({...SHARED_UI_LABELS,...BOARD_LABELS});
+export const UI_LABELS=Object.freeze({...SHARED_UI_LABELS,...BOARD_LABELS,
+  HistoryLoading:'loading history…',ScheduleLoading:'loading schedule…',LoadingBoards:'loading boards…',LoadingCategories:'loading categories…'});
 
 export function permanentBoardDeletePrompt(count) {
   return `Delete the ${count} selected board${count===1?'':'s'}?`;

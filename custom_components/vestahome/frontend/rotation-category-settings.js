@@ -32,7 +32,7 @@ export class RotationCategorySettings extends CategorySettingsPanel{
   async read(_cursor,valid){
     this.focusId=this.editing||this.focusId;
     this.page=null;this.categoryRows?.clear();this.q('[data-category-rows]').replaceChildren();this.editing=this.removing=null;
-    this.q('[data-category-status]').textContent='Loading categories…';
+    this.q('[data-category-status]').textContent=UI_LABELS.LoadingCategories;
     const page=await this.snapshot(valid);valid();
     this.page=page;this.editing=this.removing=null;this.draw();this.q('[data-category-status]').textContent='';
   }

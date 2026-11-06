@@ -55,7 +55,7 @@ class VestaHomeView extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({mode:'open'});
-    this.shadowRoot.innerHTML = `<style>${styles}</style><main><h1>VestaHome Assistant</h1><p data-loading>Loading boards…</p><button data-retry>Reconnect</button></main>`;
+    this.shadowRoot.innerHTML = `<style>${styles}</style><main><h1>VestaHome Assistant</h1><p data-loading>${UI_LABELS.LoadingBoards}</p><button data-retry>Reconnect</button></main>`;
     this.shadowRoot.querySelector('[data-retry]').onclick = () => this.load();
     this.session = new BoardSession(() => this.update());
     this.loadGeneration = 0;

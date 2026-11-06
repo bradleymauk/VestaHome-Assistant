@@ -22,7 +22,7 @@ export class ManagePanel {
     const body=this.dialog.querySelector('[data-manage-body]');
     for(const [name,panel] of [['scheduled',scheduled],['history',history]]){
       const description=panel.dialog.querySelector(':scope > p:not([data-status]):not([data-notice])'),footer=panel.dialog.querySelector('footer'),feedback=panel.dialog.querySelector('[data-status],[data-notice]');
-      if(description){description.classList.add('sr-only');panel.dialog.title=description.textContent;}
+      if(description){description.classList.add('sr-only');description.id='manage-description-'+name;panel.dialog.setAttribute('aria-describedby',description.id);}
       if(footer&&feedback)footer.prepend(feedback);
       const refresh=footer?.querySelector('[data-refresh]');if(refresh)footer.insertBefore(refresh,feedback?.nextSibling||footer.firstChild);
       installManageCollection(panel.dialog,footer);

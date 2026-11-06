@@ -167,16 +167,29 @@ export class HistoryPanel {
     if(action.kind==='upgrade')return this.upgrade(action.scope);
     return this.refresh(true);
   }
-  async run(operation,background=false) {
+  readFailed(error) {
+    this.clear();this.selection=new Set();this.anchor=null;this.scope=null;this.q('[data-entries]').replaceChildren();this.q('[data-upgrade]').hidden=true;this.q('[data-initialize]').hidden=true;boardFeedback(this.q('[data-notice]'),this.client.pending?'Deletion outcome is not confirmed. Check the original deletion; do not start another.':error?.code==='stale_history'?'History changed or the original deletion receipt expired. Refresh and review History before a new action. Nothing was replayed.':'History unavailable. Refresh before continuing.','error');
+  }
+  async run(operation) {
     if(this.working)return;this.focusAfter=null;this.working=true;const epoch=this.epoch,token=this.operation={};let failed=false;this.controls();
+    const generation=this.client.generation,connection=this.workspace._hass?.connection;
+    const valid=()=>{this.valid(epoch);if(generation!==this.client.generation||connection!==this.workspace._hass?.connection)throw failure('history_session_changed');};
     let finish;const drain=this.workDrain=new Promise(resolve=>finish=resolve);
-    try {await operation(()=>this.valid(epoch));}
-    catch(error) {if(epoch===this.epoch&&this.dialog.open){failed=true;this.clear();this.selection=new Set();this.anchor=null;this.scope=null;this.q('[data-entries]').replaceChildren();this.q('[data-upgrade]').hidden=true;this.q('[data-initialize]').hidden=true;boardFeedback(this.q('[data-notice]'),this.client.pending?'Deletion outcome is not confirmed. Check the original deletion; do not start another.':error?.code==='stale_history'?'History changed or the original deletion receipt expired. Refresh and review History before a new action. Nothing was replayed.':'History unavailable. Refresh before continuing.','error');}}
-    finally {finish();if(this.workDrain===drain)this.workDrain=null;if(this.operation===token){this.working=false;const focus=this.focusAfter;this.focusAfter=null;if(epoch===this.epoch&&this.dialog.open){this.controls();if(failed)(this.client.pending?this.q('[data-check]'):this.readRetry?.button||this.q('[data-refresh]')).focus?.();else if(!background&&focus&&!focus.disabled)focus.focus?.();}}}
+    try {if(this.observation)await this.observation;valid();await operation(valid);}
+    catch(error) {if(epoch===this.epoch&&this.dialog.open){failed=true;this.readFailed(error);}}
+    finally {finish();if(this.workDrain===drain)this.workDrain=null;if(this.operation===token){this.working=false;const focus=this.focusAfter;this.focusAfter=null;if(epoch===this.epoch&&this.dialog.open){this.controls();if(failed)(this.client.pending?this.q('[data-check]'):this.readRetry?.button||this.q('[data-refresh]')).focus?.();else if(focus&&!focus.disabled)focus.focus?.();}}}
   }
   observe(){
-    if(this.working||!this.dialog.open||this.confirm.open||this.client.pending||!this.scope||!this.workspace.isConnected)return;
-    return this.run(async valid=>{const page=await this.rotationHistory?.page()??await this.client.list();valid();if(JSON.stringify(page)!==JSON.stringify(this.scope))this.adopt(page);},true);
+    if(this.working||this.observation||this.client.busy||!this.dialog.open||this.confirm.open||this.client.pending||!this.scope||!this.workspace.isConnected)return;
+    const epoch=this.epoch,scope=this.scope,selection=this.selection,preview=this.preview,generation=this.client.generation,connection=this.workspace._hass?.connection;
+    const current=()=>epoch===this.epoch&&scope===this.scope&&selection===this.selection&&preview===this.preview&&generation===this.client.generation&&connection===this.workspace._hass?.connection&&this.dialog.open&&this.workspace.isConnected&&!this.working&&!this.confirm.open&&!this.client.pending;
+    // Observation does not lock controls. An explicit action owns the normal
+    // busy state and drains this read before using the same client/carrier.
+    const task=(async()=>{
+      try{const page=await this.rotationHistory?.page()??await this.client.list();if(current()&&JSON.stringify(page)!==JSON.stringify(scope)){this.adopt(page);this.controls();}}
+      catch(error){if(current()){this.readFailed(error);this.controls();}}
+    })().finally(()=>{if(this.observation===task)this.observation=null;if(this.workDrain===task)this.workDrain=null;});
+    this.observation=task;this.workDrain=task;return task;
   }
   refresh(initialize=false) {
     if(this.working)return;this.epoch++;this.clear();this.selection=new Set();this.anchor=null;this.scope=null;this.q('[data-initialize]').hidden=true;this.q('[data-upgrade]').hidden=true;const entries=this.q('[data-entries]');entries.replaceChildren();entries.dataset.listState='loading';entries.textContent=UI_LABELS.HistoryLoading;
