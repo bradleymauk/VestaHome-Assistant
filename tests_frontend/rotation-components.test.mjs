@@ -47,8 +47,11 @@ test('Carousel uses actual logical board controls, ordered options and accessibl
   globalThis.document={createElement:element};
   try{
     const host=element(),painted=[],selected=[];
-    const carousel=new RotationCarousel(host,(node,value)=>painted.push(value),id=>selected.push(id));carousel.render(definition().entries,second);
+    const entries=definition().entries;entries[1].name='Heart';
+    const carousel=new RotationCarousel(host,(node,value)=>painted.push(value),id=>selected.push(id));carousel.render(entries,second);
     assert.equal(host.attributes.role,'group');assert.equal(carousel.items.attributes.role,'listbox');assert.equal(painted.length,2);assert.equal(carousel.items.children[1].attributes['aria-selected'],'true');
+    assert.equal(carousel.items.children[1].title,'2 · Classic · step 1 · 0 ms · Heart');assert.equal(carousel.items.children[1].attributes['aria-label'],carousel.items.children[1].title);
+    carousel.render(entries,second,{offset:32});assert.equal(carousel.items.children[1].title,'34 · Classic · step 1 · 0 ms · Heart');
     carousel.items.children[0].onclick();assert.deepEqual(selected,[first]);assert.equal(carousel.items.children[0].draggable,true);
     const scroll=[];carousel.items.scrollWidth=800;carousel.items.clientWidth=300;carousel.items.scrollLeft=0;carousel.items.scrollBy=value=>scroll.push(value);carousel.sync();
     assert.equal(carousel.previous.disabled,true);assert.equal(carousel.next.disabled,false);carousel.next.onclick();assert.deepEqual(scroll,[{left:238,behavior:'smooth'}]);

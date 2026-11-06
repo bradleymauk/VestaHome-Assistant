@@ -1,5 +1,10 @@
 # HA-003 frontend implementation and validation boundary
 
+Library display text and shared rotation carousel captions do not permit browser
+text selection. Inputs, textareas and editable content retain text selection.
+Occurrence tooltips and accessible names start with the same ordinal/transition/
+step/delay caption shown underneath the preview, followed by the optional name.
+
 The graphics carousel records whether its admitted rows were filtered for the
 Rotation source picker. Returning to Boards rebuilds that projection even when
 the underlying Library view is already graphics, retaining the selected category

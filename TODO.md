@@ -1,5 +1,17 @@
 # VestaHome Assistant work status
 
+2026-11-06, HA-003/BACK-130 Library text and occurrence tooltip follow-through:
+Disabled browser selection of Library display text and shared rotation carousel
+captions while preserving selection in editable fields. Occurrence tooltips now
+start with the ordinal/transition/step/delay caption and append the optional name;
+accessible names follow the same order, including paged ordinal offsets.
+Frontend 979 and package 12 pass without failures/skips; source checks pass.
+Actual desktop controls verify dragging category text selects nothing and the
+category textbox retains Select All. Deployed frontend 47467799fc9d8b86992c69fd;
+both changed modules match over HTTP, entry/workspace/Library are ready and ten
+History records remain readable/admitted. Fresh native/code backups and one
+verified restart completed. Evidence: parent artifacts/ha-library-text-pass.
+
 2026-11-06, HA-003/BACK-130 Color Field tab-return and disclosure follow-through:
 Reproduced the same-view tab return skipping the carousel rebuild after Rotations
 filtered Color Field. Boards now rebuilds that projection, keeps its category and

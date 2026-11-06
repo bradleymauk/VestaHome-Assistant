@@ -49,7 +49,7 @@ export class RotationCarousel{
       button.disabled=Boolean(this.disabled);
       preview.className='board';preview.dataset.thumbnail='';const special=this.host.closest?.('[data-special-bit]')?.dataset.specialBit;if(special)preview.dataset.specialBit=special;this.paint(preview,entry.message);label.textContent=rotationOccurrenceCaption(entry,offset+index+1);
       if(isBundledSource(entry.board))preview.append(bundledMark());
-      button.title=(entry.name?entry.name+' · ':'')+label.textContent;
+      button.title=label.textContent+(entry.name?' · '+entry.name:'');
       preview.setAttribute('aria-hidden','true');button.setAttribute('aria-label',button.title);
       button.replaceChildren(preview,label);button.onclick=()=>this.onSelect(entry.id);return button;
     });
