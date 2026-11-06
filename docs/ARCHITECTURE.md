@@ -1,5 +1,14 @@
 # Python foundation and boundaries
 
+Native edit review accepts the read-only `room: "current"` prefill intent only
+with an unchanged fresh portable profile. The server resolves the actual native
+device Area ID, returning the usual canonical room/catalog proof independently
+of room display names, duplicate names or entity overrides. A native label above
+the portable profile's 100 UTF-16-unit bound remains readable without truncation;
+prefill keeps the existing bounded profile and cannot be committed until a valid
+room or explicit No room is reviewed. Commit rejects the `current` sentinel and
+retains existing Admin authority, registry/currentness and native journal fences.
+
 NativeBoards owns HA device Area writes. Board entities link through the same
 config-entry-scoped device identifiers, allowing HA's entity room inheritance;
 explicit entity-level Area overrides stay under HA ownership. Room-only changes

@@ -111,6 +111,122 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
         self.assertEqual(self.devices.device.area_id, "area-b")
         self.assertEqual(result["settings"]["snapshot"]["boards"][0]["location"], "Office")
 
+    def use_live_rooms(self):
+        self.library.connected_board_settings.rooms = lambda: dict(
+            floors=[],
+            rooms=[
+                dict(id=row["area_id"], name=row["name"], floor=None, icon=None)
+                for row in self.hardware.areas()
+            ],
+        )
+
+    async def test_current_room_prefill_uses_device_id_not_duplicate_or_portable_label(self):
+        await self.setup_edit()
+        self.profile = self.page["snapshot"]["boards"][0]
+        self.hardware.area_registry.async_get_area("area-b").name = "Living room"
+        self.devices.device.area_id = "area-b"
+        self.use_live_rooms()
+        before = await self.worker(self.library.shared_settings.host.store.snapshot)
+        reviewed = await self.edit_review(room="current")
+        self.assertEqual(reviewed["room"]["id"], "area-b")
+        self.assertEqual(reviewed["room"]["revision"], reviewed["rooms"]["revision"])
+        self.assertEqual(reviewed["profile"], self.profile)
+        self.assertEqual(
+            await self.worker(self.library.shared_settings.host.store.snapshot), before
+        )
+        self.assertEqual(self.entries.writes, [])
+        result = await self.edit_commit(reviewed)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(self.devices.device.area_id, "area-b")
+
+    async def test_current_no_room_and_literal_not_set_room_remain_distinct(self):
+        await self.setup_edit()
+        self.profile = self.page["snapshot"]["boards"][0]
+        self.hardware.area_registry.async_get_area("area-b").name = "Not set"
+        self.use_live_rooms()
+        self.devices.device.area_id = None
+        unset = await self.edit_review(room="current")
+        self.assertIsNone(unset["room"])
+        self.assertEqual(unset["profile"]["location"], "Not set")
+        self.devices.device.area_id = "area-b"
+        named = await self.edit_review(room="current")
+        self.assertEqual(named["room"]["id"], "area-b")
+        self.assertEqual(named["profile"]["location"], "Not set")
+        self.assertNotEqual(named["review"], unset["review"])
+        self.assertEqual(self.entries.writes, [])
+        self.assertEqual((await self.edit_commit(named))["status"], "ready")
+        self.assertEqual(self.devices.device.area_id, "area-b")
+
+    async def test_current_prefill_canonical_profile_commits_with_its_review_token(self):
+        await self.setup_edit()
+        self.profile = self.page["snapshot"]["boards"][0]
+        self.devices.device.area_id = "area-b"
+        reviewed = await self.edit_review(room="current")
+        self.assertEqual(reviewed["room"]["id"], "area-b")
+        self.assertEqual(reviewed["profile"]["location"], "Office")
+        self.assertEqual(self.profile["location"], "Living room")
+        self.assertEqual((await self.edit_commit(reviewed))["status"], "ready")
+        self.assertEqual(self.devices.device.area_id, "area-b")
+
+    async def test_current_prefill_rejects_dirty_profile_and_missing_native_room(self):
+        await self.setup_edit()
+        with self.assertRaisesRegex(LibraryError, "shared_board_changed"):
+            await self.edit_review(room="current")
+        self.profile = self.page["snapshot"]["boards"][0]
+        self.devices.device.area_id = "missing-room"
+        with self.assertRaisesRegex(LibraryError, "shared_board_registry_changed"):
+            await self.edit_review(room="current")
+        self.assertEqual(self.entries.writes, [])
+        self.assertNotIn(OPTION, self.entries.entry.options)
+
+    async def test_current_prefill_long_room_keeps_bounded_profile_and_cannot_commit(self):
+        await self.setup_edit()
+        self.profile = self.page["snapshot"]["boards"][0]
+        self.hardware.area_registry.async_get_area("area-a").name = "L" * 101
+        self.use_live_rooms()
+        reviewed = await self.edit_review(room="current")
+        self.assertEqual(reviewed["room"]["id"], "area-a")
+        self.assertEqual(reviewed["profile"], self.profile)
+        self.assertEqual(
+            next(row for row in reviewed["rooms"]["rooms"] if row["id"] == "area-a")["name"],
+            "L" * 101,
+        )
+        with self.assertRaises((LibraryError, SharedSettingsError)):
+            await self.edit_commit(reviewed)
+        self.assertEqual(self.entries.writes, [])
+        self.assertNotIn(OPTION, self.entries.entry.options)
+        # Choosing explicit No room supplies a normal bounded canonical review.
+        cleared = await self.edit_review(room=None)
+        self.assertIsNone(cleared["room"])
+        self.assertEqual((await self.edit_commit(cleared))["status"], "ready")
+
+    async def test_current_prefill_utf16_long_room_is_readable_without_truncation(self):
+        await self.setup_edit()
+        self.profile = self.page["snapshot"]["boards"][0]
+        name = "\U0001f600" * 51
+        self.hardware.area_registry.async_get_area("area-a").name = name
+        self.use_live_rooms()
+        reviewed = await self.edit_review(room="current")
+        self.assertEqual(reviewed["profile"], self.profile)
+        self.assertEqual(
+            next(row for row in reviewed["rooms"]["rooms"] if row["id"] == "area-a")["name"],
+            name,
+        )
+        with self.assertRaises((LibraryError, SharedSettingsError)):
+            await self.edit_commit(reviewed)
+
+    async def test_current_sentinel_cannot_commit_or_grant_non_admin_prefill(self):
+        await self.setup_edit()
+        self.profile = self.page["snapshot"]["boards"][0]
+        reviewed = await self.edit_review(room="current")
+        for actor in ("alice", "owner"):
+            with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                await self.edit_review(actor, room="current")
+        with self.assertRaisesRegex(LibraryError, "invalid_library_request"):
+            await self.edit_commit(reviewed | dict(room="current"))
+        self.assertEqual(self.entries.writes, [])
+        self.assertNotIn(OPTION, self.entries.entry.options)
+
     async def test_duplicate_name_room_move_keeps_portable_revision_and_receipt_chain_unchanged(
         self,
     ):

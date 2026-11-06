@@ -29,7 +29,10 @@ def parse(value):
         try:
             validate_profiles([value["profile"]])
             room = value["room"]
-            if room is not None:
+            if type(room) is str and room == "current":
+                if op != "native_board_edit_review":
+                    raise ValueError
+            elif room is not None:
                 wire.fields(room, {"id", "revision"})
                 identity(room["id"])
                 if (

@@ -118,13 +118,28 @@ class NativeBoardEdit:
         if selected is None or coordinator is None or coordinator.closed:
             raise LibraryError("shared_board_unavailable")
         room = request["room"]
+        prefill = room == "current"
+        if prefill:
+            # Prefill reads the actual device assignment. Portable display labels
+            # and entity overrides cannot identify its native Room.
+            if profile != old:
+                raise LibraryError("shared_board_changed")
+            room = (
+                None
+                if selected.area_id is None
+                else dict(id=selected.area_id, revision=rooms["revision"])
+            )
         if room is None:
             profile["location"] = "Not set"
         else:
             current = next((row for row in rooms["rooms"] if row["id"] == room["id"]), None)
             if current is None or room["revision"] != rooms["revision"]:
                 raise LibraryError("shared_board_registry_changed")
-            profile["location"] = current["name"]
+            # A native label can exceed the portable profile's 100-character
+            # bound. Keep the existing bounded profile readable for prefill;
+            # normal reviewed commits still reject that canonical long label.
+            if not prefill or len(current["name"].encode("utf-16-le")) <= 200:
+                profile["location"] = current["name"]
         # Reuse the complete profile validator after canonicalizing the Room name.
         from .domain.shared_board_profiles import validate_profiles
 
