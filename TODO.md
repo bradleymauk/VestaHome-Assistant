@@ -1,5 +1,13 @@
 # VestaHome Assistant work status
 
+2026-11-06, HA-003/BACK-130 Playground caption:
+Owner requested removing "not sent" and lowercasing the remaining label. The
+Playground heading now reads "editable". Frontend 979, package 12 and source
+checks pass. Deployed/restarted frontend 1de79d5437ec03f9b2b50efc; served index
+matches the candidate, entry/workspace/Library are ready and ten History records
+remain readable/admitted. Fresh code backup retained. Evidence: parent
+artifacts/ha-caption-pass. Hosted CI remains billing-blocked until December.
+
 2026-11-06, HA-003/BACK-130 resumed desktop focus/resizing review:
 Owner authorized this slice after the scrollbar deployment. Review actual product
 Boards, Deleted, Rotations and Advanced components for stable popup geometry,
