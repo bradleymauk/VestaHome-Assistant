@@ -1,5 +1,17 @@
 # VestaHome Assistant work status
 
+2026-11-06, HA-003/BACK-130 carousel scrollbar follow-through:
+Board and shared Rotation carousel scrollbars now explicitly use the dark control
+scheme with thin action-surface thumbs and inset tracks, matching the existing
+WPF control palette instead of the native bright scrollbar. Desktop review,
+pinned frontend 979, package 12 and source checks pass. Actual desktop Board and
+Rotation controls verify the native dark thumb/track colors and functioning
+horizontal scroll. Candidate frontend 88ed1e4ae17e0c984ee266ae is prepared; deployment
+preflight stopped before any code change because the named config share drops
+its SMB connection (Windows error 64). HA HTTP remains reachable. Owner asked to
+reconnect the share; commit/push proceeds while deployment remains pending.
+Evidence: parent artifacts/ha-scrollbar-pass.
+
 2026-11-06, HA-003/BACK-130 Library text and occurrence tooltip follow-through:
 Disabled browser selection of Library display text and shared rotation carousel
 captions while preserving selection in editable fields. Occurrence tooltips now

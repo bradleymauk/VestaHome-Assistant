@@ -1,5 +1,9 @@
 # HA-003 frontend implementation and validation boundary
 
+Board and shared Rotation carousels explicitly use the dark control color scheme,
+thin scrollbars, action-surface thumbs and inset-surface tracks. Browser/native
+scrollbar defaults must not introduce a bright white thumb into the dark workspace.
+
 Library display text and shared rotation carousel captions do not permit browser
 text selection. Inputs, textareas and editable content retain text selection.
 Occurrence tooltips and accessible names start with the same ordinal/transition/
