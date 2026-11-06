@@ -1,5 +1,21 @@
 # VestaHome Assistant work status
 
+2026-11-06, BACK-125 primary accent review checkpoint:
+Owner clarified: recognize HA primary accent only; no light theme or host surface/
+text inheritance. Keep fixed dark surfaces and existing brand/board/publisher/
+status meaning. Existing primary-color refresh works in isolated actual-component
+profile probes without changing drafts. Review and remaining contrast, installed
+acceptance and fixed-dark background seam checks are recorded in
+docs/THEME_INTEGRATION_REVIEW_2026-11-06.md. Broader acceptance remains open.
+Owner requires commit only: no further pushes or deployment during this pass.
+
+2026-11-06, HA-003/BACK-130 additional display-text selection:
+Extended nonselectable display text to the workspace, including Settings
+navigation. Editable fields, copy-text dialogs and Diagnostics/About values
+remain selectable. Frontend 979 checks pass, with no failures or skips. Actual
+desktop Settings drag-selection and Diagnostics/editor selection checks pass
+without JavaScript errors. Commit locally only; not deployed.
+
 2026-11-06, HA-003/BACK-130 Playground caption:
 Owner requested removing "not sent" and lowercasing the remaining label. The
 Playground heading now reads "editable". Frontend 979, package 12 and source

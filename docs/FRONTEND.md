@@ -1,11 +1,17 @@
 # HA-003 frontend implementation and validation boundary
 
+BACK-125 recognizes HA's inherited primary-color accent only. VestaHome retains
+its fixed dark surfaces/text and dark controls; light-theme implementation and
+host surface inheritance are outside owner scope. Review and remaining acceptance
+are recorded in THEME_INTEGRATION_REVIEW_2026-11-06.md.
+
 Board and shared Rotation carousels explicitly use the dark control color scheme,
 thin scrollbars, action-surface thumbs and inset-surface tracks. Browser/native
 scrollbar defaults must not introduce a bright white thumb into the dark workspace.
 
-Library display text and shared rotation carousel captions do not permit browser
-text selection. Inputs, textareas and editable content retain text selection.
+Workspace display text, including Settings navigation, Library labels and shared
+rotation captions, does not permit browser text selection. Inputs, textareas,
+editable content and Diagnostics/About detail values retain text selection.
 Occurrence tooltips and accessible names start with the same ordinal/transition/
 step/delay caption shown underneath the preview, followed by the optional name.
 
