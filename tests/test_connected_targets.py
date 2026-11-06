@@ -114,3 +114,49 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         second = await self.catalog("bob")
         self.assertEqual(first, second)
         self.assertEqual(len({row["id"] for row in first["targets"]}), 2)
+
+    async def test_negotiated_presentation_reads_native_rooms_without_changing_legacy_rows(self):
+        identity = assistant_playground_identity(self.value["coordinator"])
+        virtual = AssistantPlaygroundTarget(identity, "native_virtual", "Degree")
+        self.library.assistant_playground = lambda: virtual
+        self.library.target_presentation = lambda: {
+            "synthetic": ("physical", "Native room"),
+            "native_virtual": ("playground", "Office"),
+        }
+        current = await self.catalog(format=2)
+        self.assertEqual(current["format"], 2)
+        rows = {row["id"]: row for row in current["targets"]}
+        self.assertEqual(rows[identity]["kind"], "playground")
+        self.assertEqual(rows[identity]["location"], "Office")
+        self.assertEqual(rows[BOARD]["location"], "Native room")
+        self.assertEqual(set(rows[BOARD]), {"id", "name", "special_bit", "kind", "location"})
+        legacy = await self.catalog()
+        self.assertEqual(legacy["format"], 1)
+        self.assertEqual(set(legacy["targets"][0]), {"id", "name", "special_bit"})
+        self.assertEqual(self.sends, [])
+
+    async def test_missing_or_changed_native_presentation_never_returns_guessed_metadata(self):
+        with self.assertRaises(LibraryError):
+            await self.catalog(format=2)
+        calls = 0
+
+        def changed():
+            nonlocal calls
+            calls += 1
+            return {"synthetic": ("physical", "Before" if calls == 1 else "After")}
+
+        self.library.target_presentation = changed
+        with self.assertRaises(LibraryError):
+            await self.catalog(format=2)
+        self.library.target_presentation = lambda: {"synthetic": ("playground", "Office")}
+        with self.assertRaises(LibraryError):
+            await self.catalog(format=2)
+
+    async def test_target_presentation_format_is_exact_and_does_not_extend_other_operations(self):
+        for value in (1, 3, True, "2", None):
+            with self.subTest(value=value), self.assertRaises(LibraryError):
+                await self.catalog(format=value)
+        with self.assertRaises(LibraryError):
+            await self.send(
+                "alice", "target_current", collection=self.collection, target=BOARD, format=2
+            )

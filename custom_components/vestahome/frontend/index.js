@@ -21,6 +21,8 @@ import {boardIdentity} from './board-identity.js';
 import {brandMark} from './brand-mark.js';
 import {ThemedTitles} from './themed-tooltip.js';
 import {scheduleAccentRefresh,cancelAccentRefresh} from './text-theme.js';
+import {NativeRoomRefresh} from './native-room-refresh.js';
+import {PlaygroundRoomSetup} from './playground-room-setup.js';
 
 const COLORS = new Set(COLOR_VALUES.filter(value=>value!=='Blank'));
 import {transitionPicker,wireTransitionTuning,syncTransitionTuning} from './transition-controls.js';
@@ -60,15 +62,18 @@ class VestaHomeView extends HTMLElement {
     this.settingsLinkHandler=()=>openSettingsLink(this,globalThis.location);
   }
   set hass(value) {
+    const previous=this._hass;
     const changed = this._hass?.connection !== value.connection;
     if (changed) { this.settingsPanel?.disconnect();this.boardSettings=null;this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.stopPreview?.();this.loadGeneration++; this.loading=false; this.session.disconnect(); this.capabilities=null; }
     this._hass = value;
+    if(changed){this.nativeRoomRefresh?.disconnect();this.initialRoomSetup?.disconnect();}
+    else this.nativeRoomRefresh?.changed(previous,value);
     if(this.isConnected)scheduleAccentRefresh(this);
     if (this.isConnected && (changed || !this.capabilities)) this.load();
   }
   get hass() { return this._hass; }
   connectedCallback() { scheduleAccentRefresh(this);globalThis.addEventListener?.('hashchange',this.settingsLinkHandler);this.startCurrentMotion();if (this._hass) this.load();this.settingsLinkHandler(); }
-  disconnectedCallback() { cancelAccentRefresh(this);globalThis.removeEventListener?.('hashchange',this.settingsLinkHandler);this.settingsPanel?.disconnect();this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.loadGeneration++; this.copyGeneration=(this.copyGeneration||0)+1; this.copyDialog?.close(); if(this.copyText) this.copyText.value=''; this.loading = false; this.session.disconnect(); }
+  disconnectedCallback() { this.nativeRoomRefresh?.disconnect();this.initialRoomSetup?.disconnect();cancelAccentRefresh(this);globalThis.removeEventListener?.('hashchange',this.settingsLinkHandler);this.settingsPanel?.disconnect();this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.loadGeneration++; this.copyGeneration=(this.copyGeneration||0)+1; this.copyDialog?.close(); if(this.copyText) this.copyText.value=''; this.loading = false; this.session.disconnect(); }
   async load() {
     if (!this._hass || !this.isConnected || this.loading) return;
     this.loading = true;
@@ -95,6 +100,10 @@ class VestaHomeView extends HTMLElement {
       } else { this.session.disconnect({preserveState:true}); this.session.setNotice('No selected board is loaded. Check integration settings, then Reconnect.',true); }
       this.update();
       this.settingsLinkHandler();
+      if(this.hasAttribute('workspace')){
+        this.nativeRoomRefresh??=new NativeRoomRefresh(this);this.initialRoomSetup??=new PlaygroundRoomSetup(this);
+        this.nativeRoomRefresh.refresh().then(()=>this.initialRoomSetup.check());
+      }
     } catch {
       if (generation === this.loadGeneration) {
         this.workspaceFailure='setup_error';

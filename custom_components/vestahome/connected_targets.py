@@ -1,7 +1,9 @@
 """Common connected target discovery; execution adapters remain HA responsibilities."""
 
+import json
 from functools import partial
 
+from .connected_target_presentation import row as presentation_row
 from .domain.assistant_playground import assistant_playground_identity
 from .domain.library import LibraryError
 
@@ -34,6 +36,11 @@ async def read(host, access, request, admission):
     resolve = host.publications.resolve
     if resolve is None:
         raise LibraryError("publication_target_unavailable")
+    format_number = request.get("format", 1)
+    presentation = getattr(library, "target_presentation", None) if format_number == 2 else None
+    if format_number == 2 and presentation is None:
+        raise LibraryError("shared_settings_unavailable")
+    snapshot = presentation() if presentation is not None else None
     targets, captured = [], []
     physical = {row["board"]: row for row in value.document().get("boards", ())}
     for identity in sorted(binding.available):
@@ -44,7 +51,14 @@ async def read(host, access, request, admission):
         coordinator = resolve(native)
         if coordinator is None or coordinator.closed or getattr(coordinator, "virtual", False):
             continue
-        targets.append(dict(id=identity, name=profile["name"], special_bit=profile["special_bit"]))
+        targets.append(
+            dict(
+                id=identity,
+                name=profile["name"],
+                special_bit=profile["special_bit"],
+                **(presentation_row(snapshot, native, "physical") if snapshot is not None else {}),
+            )
+        )
         captured.append((native, coordinator))
     provider = getattr(library, "assistant_playground", None)
     virtual = provider() if provider is not None else None
@@ -56,7 +70,16 @@ async def read(host, access, request, admission):
         ):
             raise LibraryError("publication_target_unavailable")
         targets.append(
-            dict(id=virtual.identity, name=virtual.name, special_bit=virtual.special_bit)
+            dict(
+                id=virtual.identity,
+                name=virtual.name,
+                special_bit=virtual.special_bit,
+                **(
+                    presentation_row(snapshot, virtual.native, "playground")
+                    if snapshot is not None
+                    else {}
+                ),
+            )
         )
     if len(targets) > 256:
         raise LibraryError("publication_capacity")
@@ -80,10 +103,18 @@ async def read(host, access, request, admission):
         or getattr(library, "assistant_playground", None) is not provider
         or provider is not None
         and provider() != virtual
+        or presentation is not None
+        and (
+            getattr(library, "target_presentation", None) is not presentation
+            or presentation() != snapshot
+        )
     ):
         raise LibraryError("publication_target_unavailable")
-    return dict(
-        format=1,
+    result = dict(
+        format=format_number,
         collection=request["collection"],
         targets=sorted(targets, key=lambda row: row["id"]),
     )
+    if format_number == 2 and len(json.dumps(result, ensure_ascii=False).encode()) > 262144:
+        raise LibraryError("publication_capacity")
+    return result

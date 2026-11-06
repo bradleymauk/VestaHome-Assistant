@@ -1,5 +1,41 @@
 # VestaHome Assistant work status
 
+2026-11-06, BACK-148 focused room path before BACK-147:
+Owner requested device/entity assignment verification first, including changes
+made through HA's native interface. Read-only registry verification reports one
+VestaHome entry/device assigned to a valid room, zero installed entities and no
+broken links; zero mutations. Native mutation adapter and existing journal controls
+pass21 isolated checks: physical/virtual assign, move, No room, rename, deleted
+room revalidation, stale external edit and device replacement. Two native Linux
+harness cases are authored for actual HA entity inheritance, later-created
+entities and explicit overrides; they are not executed on Windows or claimed
+passing. External device/entity/area/floor changes now invalidate connected
+metadata through a retained coalesced observer. Names, icons and floor mapping
+are included; startup captures without writing and backup/shutdown drain work.
+Completed native Save evidence is retired only after a proven healthy baseline
+and same-identity room-only edit; genuine recovery remains blocked.
+BACK-147 implements persistent setup completion and a first-workspace-open popup;
+No room completes setup. Existing choices survive upgrades. Native Linux and
+owner browser acceptance remain pending; browser control is prohibited.
+
+2026-11-06, BACK-054/BACK-055 and HA-003 board/Deleted follow-through:
+Owner reports WPF omits Playground Assistant from Settings and its native HA room
+from the selector, HA does not import the saved physical WPF connection, Deleted
+fails on opening, and Rotations focus overlaps the scrollbar. Negotiated target
+format2 adds trusted kind/native room display metadata; legacy requests remain
+format1. Fake-only target/native-room tests12 pass. Read-only navigation no longer
+uses mutation-uncertainty fallback text. The Rotations gutter/focus check passes
+with32 actual-component synthetic categories, real desktop scrollbar, 8px gap and
+inset outline. Underlying installed Deleted failure remains under diagnosis.
+Physical WPF-only native creation/credential transfer remains unimplemented.
+Owner decided it must work for every approved paired role, without promotion;
+the narrow own-source import workflow remains separate from broad device editing.
+A private-import workflow proposal exists; no handler/producer is implemented.
+Owner now authorizes deployment after HA/WPF board fixes are complete; no Git
+pushes. Owner approved stored-token reuse for this pass. Protected Library reads
+still reject that token as unauthorized because they require a normal browser
+session. Owner prohibits browser control and will perform browser verification.
+
 2026-11-06, HA-003/BACK-125 fixed-dark workspace coverage:
 Read-only inspection of the installed Firefox workspace reproduced the exposed
 lower background strip. Workspace sizing now uses desktop viewport height rather

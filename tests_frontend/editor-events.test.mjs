@@ -14,7 +14,7 @@ try {({renderBoard}=await import('../custom_components/vestahome/frontend/index.
 finally {for(const [name,descriptor] of saved){if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}}
 function workspace(){
   const w=Object.create(Workspace.prototype);w.draft=new Draft({A:'A',R:'R',' ':'Blank'});w.capabilities={display:{}};w.shadowRoot={querySelector:()=>null};
-  w.removeAttribute=()=>{};
+  w.removeAttribute=()=>{};w.hasAttribute=()=>false;
   w.settingsLinkHandler=()=>{};
   w.error={textContent:''};w.copyNotice={textContent:''};w.edit=fn=>{try{fn();w.error.textContent='';}catch(error){w.error.textContent=error.message;}};return w;
 }

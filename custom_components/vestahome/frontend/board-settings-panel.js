@@ -170,7 +170,8 @@ export class BoardSettingsPanel {
   }
   updateMetadata(value){
     if(value.version!==2||!Array.isArray(this.workspace.capabilities?.boards))return;
-    const active=this.workspace.entryId,boards=value.boards.filter(board=>board.available).map(board=>({entry_id:board.entry_id,name:boardDisplayName(board),virtual:board.virtual,appearance:board.appearance,...(board.special_bit==='Degree'?{special_bit:'Degree'}:{})}));
+    const previous=new Map(this.workspace.capabilities.boards.map(board=>[board.entry_id,board]));
+    const active=this.workspace.entryId,boards=value.boards.filter(board=>board.available).map(board=>({entry_id:board.entry_id,name:boardDisplayName(board),virtual:board.virtual,appearance:board.appearance,area_id:board.area_id,...(previous.get(board.entry_id)?.shared_board?{shared_board:previous.get(board.entry_id).shared_board}:{}),...(previous.get(board.entry_id)?.room_setup_required===true?{room_setup_required:true}:{}),...(board.special_bit==='Degree'?{special_bit:'Degree'}:{})}));
     this.workspace.capabilities={...this.workspace.capabilities,boards,preferred_entry_id:value.preferred_entry_id};
     if(this.workspace.picker){const options=boards.map(board=>new Option(boardDisplayName(board),board.entry_id));if(active&&!boards.some(board=>board.entry_id===active)){const missing=new Option(B.unavailableBoard,active);missing.disabled=true;options.push(missing);}this.workspace.picker.replaceChildren(...options);this.workspace.picker.value=active??'';}
     this.workspace.updatePicker?.();this.workspace.picker?.syncSelectionPicker?.();

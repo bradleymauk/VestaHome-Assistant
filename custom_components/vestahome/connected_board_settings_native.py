@@ -23,6 +23,16 @@ async def attach(hass, library):
         return board[1]
 
     library.connected_library.publications.resolve = resolve
+
+    def target_presentation():
+        from .connected_target_presentation import capture as capture_presentation
+
+        owner = hass.data.get(DATA_KEY)
+        if owner is None or owner.management is None or owner.closed:
+            raise LibraryError("shared_settings_unavailable")
+        return capture_presentation(owner.management.native)
+
+    library.target_presentation = target_presentation
     zone = getattr(hass.config, "time_zone", None)
     if type(zone) is not str or not zone:
         return  # Missing trusted configuration cannot initialize shared authority.
@@ -98,3 +108,8 @@ async def attach(hass, library):
             hass, target, admission, metadata_only=True
         ),
     )
+    from .native_room_observer import attach as attach_room_observer
+
+    native_owner = hass.data.get(DATA_KEY)
+    if native_owner is not None and native_owner.management is not None:
+        attach_room_observer(hass, library, native_owner.management.native, rooms)

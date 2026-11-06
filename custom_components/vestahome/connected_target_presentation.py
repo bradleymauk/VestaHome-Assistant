@@ -1,0 +1,33 @@
+"""HA-local target kind/room presentation; no portable room assignment."""
+
+import unicodedata
+
+from .domain.library import LibraryError
+
+
+def capture(native):
+    """Read native device assignments, preserving actual room display names."""
+    areas = {row["area_id"]: row["name"] for row in native.areas()}
+    result = {}
+    for row in native.capture():
+        if row.area_id is not None and row.area_id not in areas:
+            raise LibraryError("shared_board_registry_changed")
+        location = "" if row.area_id is None else areas[row.area_id]
+        if (
+            type(location) is not str
+            or row.area_id is not None
+            and not location.strip()
+            or any(unicodedata.category(char) in {"Cc", "Cs"} for char in location)
+            or len(location.encode("utf-16-le")) > 512
+        ):
+            raise LibraryError("shared_board_registry_changed")
+        result[row.entry_id] = ("playground" if row.virtual else "physical", location)
+    return result
+
+
+def row(snapshot, native, kind):
+    """An absent or changed kind never becomes a guessed virtual/physical row."""
+    value = snapshot.get(native)
+    if value is None or value[0] != kind:
+        raise LibraryError("publication_target_unavailable")
+    return dict(kind=kind, location=value[1])

@@ -1,5 +1,18 @@
 # HA-003 frontend implementation and validation boundary
 
+New Playground Assistant entries prompt for their HA room on first workspace
+open. Explicit No room completes setup; later closes without completing it.
+The server owns completion, and existing installations retain their choices.
+Registry updates coalesce fresh native metadata reads without polling. Room
+renames, floor changes and device assignments refresh presentation; open dirty
+Settings drafts remain intact with refresh guidance. A pending setup review is
+invalidated by registry changes and must be refreshed before Save.
+
+Rotation category lists reserve a stable scrollbar gutter plus an 8-pixel row
+gap; keyboard focus outlines remain inside the row. Read-only Library navigation
+failures use refresh guidance. They do not claim that a mutation has an unknown
+outcome; write uncertainty retains the existing original-result guidance.
+
 BACK-125 recognizes HA's inherited primary-color accent only. VestaHome retains
 its fixed dark surfaces/text and dark controls; light-theme implementation and
 host surface inheritance are outside owner scope. Review and remaining acceptance

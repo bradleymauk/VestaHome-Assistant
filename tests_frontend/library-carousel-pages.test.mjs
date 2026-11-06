@@ -18,6 +18,17 @@ test('Paging keeps enabled controls visually steady but blocked, without brighte
   }
 });
 
+test('A failed Deleted tab read gives refresh guidance while uncertain writes retain original-outcome guidance',async()=>{
+ for(const readOnly of [true,false]){
+  const error={textContent:''},library={open:true,querySelector:()=>error,querySelectorAll:()=>[]};
+  const value=Object.assign(Object.create(LibraryPanel.prototype),{library,workspace:{isConnected:true},epoch:1,working:false});
+  value.cancelLibraryHover=value.closeLibraryContext=value.clearDrag=value.buttons=()=>{};
+  await value.run(library,async()=>{throw {code:'invalid_library_response'};},{readOnly});
+  if(readOnly){assert.match(error.textContent,/could not be refreshed/);assert.doesNotMatch(error.textContent,/operation not confirmed|original outcome/);}
+  else assert.match(error.textContent,/operation not confirmed.*original outcome/);
+ }
+});
+
 // Real panel routing over bounded synthetic metadata; no native focus claim.
 function fixture() {
   const nodes=new Map(),events=[],value=Object.create(LibraryPanel.prototype);

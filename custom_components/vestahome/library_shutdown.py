@@ -14,11 +14,17 @@ class LibraryShutdown:
         self.rotations = ()
         self.configuration = None
         self.adoption = None
+        self.native_metadata = None
+        self.native_metadata_task = None
 
     def begin(self):
         owner = self.owner
         # Publish completion before callbacks; no caller cancellation owns this task.
         owner._stop_task = asyncio.create_task(self.drain(), name="vestahome-stop")
+        self.native_metadata = getattr(owner, "native_room_observer", None)
+        if self.native_metadata is not None:
+            self.native_metadata_task = self.native_metadata.task
+            self.call(self.native_metadata.begin_close)
         self.configuration = getattr(owner.board_configuration, "pending", None)
         self.adoption = getattr(owner.adoption, "_task", None)
         self.call(owner.board_configuration.begin_close)
@@ -70,6 +76,9 @@ class LibraryShutdown:
 
     async def drain(self):
         owner = self.owner
+        if self.native_metadata is not None:
+            await self.attempt(self.native_metadata.stop)
+            await self.settle((self.native_metadata_task,))
         await self.attempt(owner.board_configuration.stop)
         await self.settle((self.configuration,))
         if owner.connected_library is not None:

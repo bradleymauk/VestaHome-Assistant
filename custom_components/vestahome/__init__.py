@@ -26,6 +26,7 @@ async def async_setup(hass, config):
     from .library_adoption_websocket import setup_adoption_control
     from .library_host import async_setup_library
     from .library_websocket import websocket_library
+    from .playground_room_setup_websocket import websocket_playground_room_setup
     from .profile_websocket import websocket_profile
     from .publish_actions_host import setup_publish_actions
     from .publish_actions_websocket import websocket_publish_actions
@@ -52,6 +53,7 @@ async def async_setup(hass, config):
     websocket_api.async_register_command(hass, websocket_send)
     websocket_api.async_register_command(hass, websocket_board_settings)
     websocket_api.async_register_command(hass, websocket_board_management)
+    websocket_api.async_register_command(hass, websocket_playground_room_setup)
     websocket_api.async_register_command(hass, websocket_get)
     websocket_api.async_register_command(hass, websocket_subscribe)
     websocket_api.async_register_command(hass, websocket_capabilities)

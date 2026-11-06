@@ -163,6 +163,77 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         current = await self.request()
         self.assertIsNotNone(current["recovery"])
 
+    async def test_verified_external_room_after_completed_save_retires_only_journal(self):
+        await self.request("save", await self.edit())
+        before = tuple(self.native.capture())
+        state = self.store.load()
+        self.devices.device.area_id = "area-b"
+        after = tuple(self.native.capture())
+        self.assertTrue(await self.manager.observe_external_rooms(before, after, lambda: None))
+        self.assertIsNone(self.journal.value)
+        self.assertEqual(self.store.load(), state)
+        self.assertIsNone((await self.request())["recovery"])
+        self.assertEqual(self.devices.writes, [{"area_id": "area-a"}])
+
+    async def test_external_room_cannot_retire_startup_unknown_or_incomplete_receipt(self):
+        await self.request("save", await self.edit())
+        before = tuple(self.native.capture())
+        self.devices.device.area_id = "area-b"
+        after = tuple(self.native.capture())
+        receipt = self.journal.value
+        self.transaction._room_proof = None
+        self.assertFalse(await self.manager.observe_external_rooms(before, after, lambda: None))
+        self.assertEqual(self.journal.value, receipt)
+        self.journal.value = replace(receipt, completed=False)
+        self.assertFalse(await self.manager.observe_external_rooms(before, after, lambda: None))
+        self.assertIsNotNone((await self.request())["recovery"])
+
+    async def test_observing_own_save_learns_new_receipt_without_retiring_it(self):
+        before = tuple(self.native.capture())
+        await self.request("save", await self.edit())
+        after = tuple(self.native.capture())
+        receipt = self.journal.value
+        self.assertFalse(await self.manager.observe_external_rooms(before, after, lambda: None))
+        self.assertEqual(self.journal.value, receipt)
+        self.devices.device.area_id = None
+        self.assertTrue(
+            await self.manager.observe_external_rooms(
+                after, tuple(self.native.capture()), lambda: None
+            )
+        )
+
+    async def test_external_native_change_during_journal_retirement_restores_evidence(self):
+        await self.request("save", await self.edit())
+        before = tuple(self.native.capture())
+        self.devices.device.area_id = "area-b"
+        after = tuple(self.native.capture())
+        receipt, original = self.journal.value, self.journal.replace
+
+        def changed(expected, proposed):
+            original(expected, proposed)
+            if proposed is None:
+                self.entries.entry.title = "Concurrent native rename"
+
+        self.journal.replace = changed
+        self.assertFalse(await self.manager.observe_external_rooms(before, after, lambda: None))
+        self.assertEqual(self.journal.value, receipt)
+        self.assertIsNotNone((await self.request())["recovery"])
+
+    async def test_room_observer_preserves_name_and_identity_recovery_guards(self):
+        for field, value in (("name", "Native rename"), ("device_id", "replacement")):
+            await self.asyncSetUp()
+            await self.request("save", await self.edit())
+            before = tuple(self.native.capture())
+            if field == "name":
+                self.entries.entry.title = value
+            else:
+                self.devices.device.id = value
+            self.devices.device.area_id = "area-b"
+            after = tuple(self.native.capture())
+            self.assertFalse(await self.manager.observe_external_rooms(before, after, lambda: None))
+            self.assertIsNotNone(self.journal.value)
+            self.assertIsNotNone((await self.request())["recovery"])
+
     async def test_legacy_read_and_save_use_same_gate_and_journal(self):
         state = await self.owner.save(draft(), {"board-a"})
         self.assertEqual(state.preferred, "board-a")

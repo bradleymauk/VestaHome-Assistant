@@ -53,7 +53,11 @@ class VestaHomeConfigFlow(BoardSetupFlow, ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(PLAYGROUND_UNIQUE_ID)
         self._abort_if_unique_id_configured()
         if user_input is not None:
-            return self.async_create_entry(title="Playground", data={CONF_PLAYGROUND: True})
+            from .playground_room_setup import COMPLETE
+
+            return self.async_create_entry(
+                title="Playground", data={CONF_PLAYGROUND: True}, options={COMPLETE: False}
+            )
         return self.async_show_form(step_id="playground", data_schema=probatio.Schema({}))
 
     async def async_step_reconfigure(

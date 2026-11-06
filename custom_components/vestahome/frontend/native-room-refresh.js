@@ -1,0 +1,41 @@
+import {BoardSettingsClient} from './board-settings-client.js';
+import {ROOM_TEXT as T} from './playground-room-text.js';
+
+export class NativeRoomRefresh{
+  constructor(workspace){this.workspace=workspace;this.client=new BoardSettingsClient(()=>workspace.hass,{management:true});this.epoch=0;this.pending=false;}
+  changed(previous,next){
+    if(previous?.connection!==next?.connection||!['devices','areas','floors'].some(key=>previous?.[key]!==next?.[key]))return;
+    const workspace=this.workspace;
+    if(!workspace.isConnected||!workspace.capabilities)return;
+    workspace.initialRoomSetup?.registryChanged();
+    for(const board of workspace.capabilities?.boards||[]){
+      const saved=workspace.boardSettings?.boards.find(row=>row.entry_id===board.entry_id),device=saved?.device_id?next.devices?.[saved.device_id]:null;
+      if(device?.config_entries?.includes(board.entry_id))board.area_id=device.area_id??null;
+    }
+    workspace.updatePicker?.();
+    return this.refresh();
+  }
+  apply(snapshot){
+    const workspace=this.workspace,panel=workspace.settingsPanel?.boards;
+    if(!workspace.capabilities||snapshot.recovery)return;
+    workspace.boardSettings=snapshot;panel?.updateMetadata(snapshot);workspace.applyBoardAppearance?.();
+    if(workspace.settingsPanel?.dialog?.open&&panel?.snapshot&&!panel.busy){
+      if(!panel.dirty())panel.adopt(snapshot);
+      else panel.q('[data-board-status]').textContent=T.changed;
+    }
+  }
+  refresh(){
+    if(!this.workspace.isConnected||!this.workspace.capabilities)return Promise.resolve();
+    this.pending=true;
+    if(this.task)return this.task;
+    const epoch=this.epoch,connection=this.workspace.hass?.connection;
+    this.task=(async()=>{
+      while(this.pending&&epoch===this.epoch&&this.workspace.isConnected){
+        this.pending=false;
+        try{const value=await this.client.read();if(epoch===this.epoch&&connection===this.workspace.hass?.connection)this.apply(value);}catch{/* A later registry event or explicit Settings refresh retries this read only. */}
+      }
+    })().finally(()=>{this.task=null;if(this.pending&&this.workspace.isConnected)this.refresh();});
+    return this.task;
+  }
+  disconnect(){this.epoch++;this.pending=false;this.client.invalidate();}
+}

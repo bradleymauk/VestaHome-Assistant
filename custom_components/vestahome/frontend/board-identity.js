@@ -1,3 +1,5 @@
+import {BOARD_TEXT as T} from './board-management-text.js';
+
 // Public native metadata only; never inspect a connection credential.
 export function boardDisplayName(board){return board.virtual===true?'Playground Assistant':board.name;}
 export function boardIdentity(board,hass){
@@ -6,7 +8,8 @@ export function boardIdentity(board,hass){
   root.className='board-identity';
   name.textContent=boardDisplayName(board);room.className='board-identity-room';
   const device=Object.values(hass?.devices||{}).find(row=>row.config_entries?.includes(board.entry_id));
-  const area=hass?.areas?.[board.area_id||device?.area_id],roomName=document.createElement('span');roomName.textContent=area?.name||'No Area';icon.setAttribute('icon',area?.icon||'mdi:map-marker-outline');icon.setAttribute('aria-hidden','true');room.append(icon,roomName);
+  const areaId=Object.hasOwn(board,'area_id')?board.area_id:device?.area_id;
+  const area=hass?.areas?.[areaId],roomName=document.createElement('span');roomName.textContent=area?.name||T.noArea;icon.setAttribute('icon',area?.icon||'mdi:map-marker-outline');icon.setAttribute('aria-hidden','true');room.append(icon,roomName);
   body.append(name,room);details.className='board-identity-details';details.textContent=`${board.virtual?'Virtual':'Flagship'}\n${board.appearance||'Black'}`;
   root.append(brand,body,details);return root;
 }

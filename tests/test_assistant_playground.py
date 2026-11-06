@@ -17,6 +17,7 @@ from custom_components.vestahome.playground_presentation import (
     assistant_playground_target,
     board_display_name,
 )
+from custom_components.vestahome.playground_room_setup import required as room_setup_required
 from custom_components.vestahome.workspace_status import workspace_status
 
 
@@ -207,6 +208,7 @@ class AssistantPlaygroundTests(unittest.TestCase):
             CONF_PLAYGROUND=CONF_PLAYGROUND,
             workspace_metadata=lambda: {},
             workspace_status=workspace_status,
+            room_setup_required=room_setup_required,
         )
         exec(compile(ast.Module(body=[function], type_ignores=[]), "adapter", "exec"), namespace)
         replies = []

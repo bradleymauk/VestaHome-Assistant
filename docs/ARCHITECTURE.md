@@ -1,5 +1,34 @@
 # Python foundation and boundaries
 
+NativeBoards owns HA device Area writes. Board entities link through the same
+config-entry-scoped device identifiers, allowing HA's entity room inheritance;
+explicit entity-level Area overrides stay under HA ownership. Room-only changes
+do not rewrite credentials or assign the same Area independently to each entity.
+Fresh native reads observe edits made through HA itself, and existing CAS/native
+fences prevent stale VestaHome drafts from restoring an unrelated old assignment.
+Device/entity/area/floor registry events now signal one retained, coalesced
+observer. It recaptures trusted registry state before advancing the existing
+Library generation, including room/floor names, icons and floor mapping. Startup
+captures a baseline without a write. Shutdown and backup pause/drain this owner.
+Only a completed native Save receipt proved healthy in this process may be
+retired after a same-identity, room-only external edit; unfinished or startup
+recovery evidence remains intact. Entity overrides are observed, never copied.
+
+New Playground Assistant entries retain an explicit pending room-setup flag.
+The first workspace-open popup offers an HA room or explicit No room, using the
+existing native Save journal and fresh registry/review fences. Completion follows
+verified Save, including No room. Missing flags preserve existing installations;
+reads do not initialize settings and uncertain writes are not replayed.
+
+Connected target discovery keeps its legacy format-one response for unchanged
+requests. An explicit format:2 request returns trusted physical/playground kind
+and native device room display name alongside the existing portable identity,
+name and special bit. The native presentation callback is captured/rechecked
+before delivery; absent participants, changed room assignments or kind mismatches
+fail closed. This read initializes nothing and neither assigns rooms nor imports
+physical hardware/credentials. The parent spec/assistant-playground.md owns the
+negotiation, exact fields, 256-target and format-two 256-KiB limits.
+
 Approved Admin/ManageDevices clients can read board_settings_rooms through the
 existing version-two carrier. The complete bounded floor/room/icon projection
 comes from HA's live registries, with a collection-bound revision hash and fresh

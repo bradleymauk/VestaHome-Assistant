@@ -14,6 +14,7 @@ from custom_components.vestahome.const import CONF_PLAYGROUND, PLAYGROUND_UNIQUE
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.errors import OperationBusy
 from custom_components.vestahome.library_host import DATA_KEY
+from custom_components.vestahome.playground_room_setup import COMPLETE
 from custom_components.vestahome.websocket import (
     CAPABILITIES_COMMAND,
     REFRESH_COMMAND,
@@ -95,6 +96,7 @@ async def test_playground_flow_has_no_credentials_and_creates_exactly_one_entry(
         assert result["type"] is FlowResultType.CREATE_ENTRY
         entry = result["result"]
         assert entry.data == {CONF_PLAYGROUND: True}
+        assert entry.options[COMPLETE] is False
         assert entry.unique_id == PLAYGROUND_UNIQUE_ID
         assert entry.state is ConfigEntryState.LOADED
         menu = await hass.config_entries.flow.async_init(

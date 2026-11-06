@@ -76,6 +76,9 @@ async def _prepare(hass):
         owner.backup_settings = None
         owner.backup_provisioning = None
         owner.backup_configuration = None
+    observer = getattr(library, "native_room_observer", None)
+    if observer is not None:
+        await observer.pause_for_backup()
     if connected is not None:
         await connected.begin_backup()
     if owner is None:
@@ -115,6 +118,9 @@ async def async_post_backup(hass):
     if owner is None:
         if connected is not None:
             await connected.resume_without_computers()
+        observer = getattr(library, "native_room_observer", None)
+        if observer is not None:
+            observer.resume_after_backup()
         return
     if owner is None or owner.backup_snapshot is None or owner.snapshot is None:
         return
@@ -160,3 +166,6 @@ async def async_post_backup(hass):
     if connected is not None:
         await connected.end_backup()
     owner.backup_snapshot = None
+    observer = getattr(library, "native_room_observer", None)
+    if observer is not None:
+        observer.resume_after_backup()

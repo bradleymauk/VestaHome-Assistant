@@ -132,9 +132,15 @@ def parse(payload):
     if op in {"targets", "targets_activate", "target_current"}:
         wire.fields(
             value,
-            {"version", "op", "collection"} | ({"target"} if op == "target_current" else set()),
+            {"version", "op", "collection"}
+            | ({"target"} if op == "target_current" else set())
+            | ({"format"} if op == "targets" and "format" in value else set()),
         )
         result = dict(op=op, collection=_identity(value["collection"]))
+        if op == "targets" and "format" in value:
+            if type(value["format"]) is not int or value["format"] != 2:
+                raise LibraryError("invalid_library_request")
+            result["format"] = 2
         if op == "target_current":
             result["target"] = _identity(value["target"])
         return result

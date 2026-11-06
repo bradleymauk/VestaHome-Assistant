@@ -19,6 +19,7 @@ class CombinedBoardSave:
         self._loop = None
         self._deadline = None
         self.closed = False
+        self._room_proof = None
 
     @property
     def busy(self):
@@ -59,7 +60,69 @@ class CombinedBoardSave:
             admission()
             if self.closed:
                 raise BoardSettingsError("settings_closed")
+            rows = tuple(self.native.capture())
+            if (
+                intent is not None
+                and intent.completed
+                and state == intent.after
+                and intent.retains_native_values(rows)
+            ):
+                self._room_proof = state, intent, rows
             return state, intent
+
+        return await self._run(operation, admission)
+
+    async def observe_external_rooms(self, before, after, admission):
+        """Retire only a completed receipt proved healthy before a Room-only edit."""
+
+        async def operation():
+            intent = await self.execute(self.journal.load)
+            state = await self.execute(self.store.load)
+            admission()
+            if self.closed:
+                raise BoardSettingsError("settings_closed")
+            current = tuple(self.native.capture())
+            proof = self._room_proof
+            if current != after:
+                return False
+            if (
+                intent is not None
+                and intent.completed
+                and state == intent.after
+                and intent.retains_native_values(current)
+            ):
+                self._room_proof = state, intent, current
+                return False
+            if (
+                proof is None
+                or proof != (state, intent, before)
+                or intent is None
+                or not intent.completed
+                or state != intent.after
+                or before == after
+                or len(before) != len(after)
+                or any(
+                    replace(old, area_id=new.area_id) != new
+                    for old, new in zip(before, after, strict=True)
+                )
+            ):
+                self._room_proof = None
+                return False
+            # The HA-loop admission and full row read precede the CAS submission
+            # without yielding. Only the completed journal is retired; native
+            # owners and shared owned-operation receipts are untouched.
+            self.native.validate(after)
+            admission()
+            await self.execute(lambda: self.journal.replace(intent, None))
+            if tuple(self.native.capture()) != after:
+                # Native HA can edit while filesystem persistence yields. Restore
+                # the exact completed evidence before releasing this sole owner.
+                await self.execute(lambda: self.journal.replace(None, intent))
+                self._room_proof = None
+                return False
+            admission()
+            self._room_proof = None
+            return True
 
         return await self._run(operation, admission)
 

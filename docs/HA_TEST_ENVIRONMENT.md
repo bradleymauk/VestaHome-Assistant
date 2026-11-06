@@ -14,6 +14,17 @@ is the execution environment; WSL was not installed or changed.
 
 ## Reproducible setup and execution
 
+BACK-148's tests_ha/test_board_room_lifecycle.py uses the real device/entity/Area
+registries and HA's target resolver with diagnostic entities explicitly included.
+Physical entity platforms and Playground's native device are the existing product
+fixtures; synthetic future registry entities test device linkage without adding
+an entity platform to the product. The cases assign/move/clear device rooms,
+rename a room and preserve entity-level overrides. They require the supported
+Linux harness below. The Windows foundation packet
+tests/test_board_room_lifecycle.py checks the actual NativeBoards adapter over
+disposable registry boundaries, including stale/deleted room and device guards;
+it does not execute HA's entity inheritance engine. TODO owns execution status.
+
 `tests_ha/test_publish_actions.py` includes script-only registry/rename/selection
 checks and a native Script integration case whose held sequence outlives the
 accepted `script.turn_on` call while retaining action-origin context. Foundation

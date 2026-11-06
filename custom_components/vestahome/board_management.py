@@ -33,6 +33,18 @@ class BoardManagement:
             or not receipt.retains_native_values(rows)
         )
 
+    async def observe_external_rooms(self, before, after, admission):
+        """Internal observer entry; the host retains exclusive management admission."""
+
+        async def operation():
+            retired = await self.transaction.observe_external_rooms(before, after, admission)
+            state, receipt = await self.transaction.inspect(admission)
+            self.owner.state = state
+            self.owner.ready = not self.needs_recovery(state, receipt, self.native.capture())
+            return retired
+
+        return await self.owner.run_management(operation, admission)
+
     async def legacy_read(self):
         state, receipt = await self.transaction.inspect()
         if self.needs_recovery(state, receipt, self.native.capture()):

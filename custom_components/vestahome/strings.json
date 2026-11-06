@@ -50,8 +50,8 @@
         }
       },
       "playground": {
-        "title": "Create the Playground",
-        "description": "Use the editor and publish to a persistent virtual board. Nothing is sent to hardware. A physical board can be added separately later and must pass connection verification. Permanent Library UI is still being implemented."
+        "title": "Create Playground Assistant",
+        "description": "Use the editor and publish to a persistent virtual board. Nothing is sent to hardware. When you first open VestaHome, choose a Home Assistant Room or No room. You can change the room later in Settings. A physical board can be added separately and must pass connection verification."
       },
       "board": {
         "title": "Connect a Vestaboard Flagship",

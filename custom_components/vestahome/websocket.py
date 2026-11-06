@@ -75,6 +75,7 @@ def websocket_capabilities(hass, connection, msg):
     """Supply logical typing/display metadata, never native protocol mappings."""
     entries = hass.config_entries.async_entries(DOMAIN)
     from .board_settings_host import DATA_KEY as SETTINGS_KEY
+    from .playground_room_setup import required as room_setup_required
     from .workspace_status import workspace_status
 
     settings = hass.data.get(SETTINGS_KEY)
@@ -113,6 +114,7 @@ def websocket_capabilities(hass, connection, msg):
                         else {}
                     ),
                     **({"virtual": True} if entry.data.get(CONF_PLAYGROUND) is True else {}),
+                    **({"room_setup_required": True} if room_setup_required(entry) else {}),
                     **(
                         {"special_bit": "Degree"}
                         if getattr(entry, "options", {}).get("special_bit") == "Degree"

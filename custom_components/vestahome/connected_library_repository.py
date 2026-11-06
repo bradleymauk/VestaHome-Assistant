@@ -20,6 +20,7 @@ from .domain.library_names import comparison_key, normalize_name
 from .domain.message import LogicalMessage
 from .gateway_approvals import ApprovalError
 from .library_catalog_repository import CatalogRepository
+from .library_database import LibraryStorageError
 
 
 def fingerprint(actor, command, arguments):
@@ -66,6 +67,24 @@ class ConnectedLibraryRepository(CatalogRepository):
             lambda connection, identity: initialize(connection, self.text, identity),
             self._validate_connection,
         )
+
+    def _invalidate_native_metadata(self, before_commit):
+        """Trusted host-only invalidation; no wire command, role or content rewrite."""
+        if not callable(before_commit):
+            raise LibraryError("invalid_operation")
+
+        def invalidate(catalog):
+            if catalog.records.generation >= 2**63 - 1:
+                raise LibraryStorageError("invalid_library_store")
+            catalog.records.changed = True
+            return catalog.records.generation + 1
+
+        try:
+            # Native registry changes have no client principal. Reuse the same
+            # admitted transaction engine without fabricating a controller actor.
+            return super()._transaction(invalidate, write=True, before_commit=before_commit)
+        except ApprovalError:
+            raise LibraryError("native_metadata_retired") from None
 
     def _transaction(
         self,
