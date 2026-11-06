@@ -72,6 +72,7 @@ class LibraryFailureOutcomeTests(unittest.IsolatedAsyncioTestCase):
 
         service = LibraryService(None, executor)
         with self.assertLogs("custom_components.vestahome.library_service", level="ERROR") as logs:
+            service._state = "ready"  # Synthetic executor admission; no database is opened.
             task = service._launch(lambda: None)
             with self.assertRaisesRegex(LibraryStorageError, "library_unavailable"):
                 await service._wait(task)

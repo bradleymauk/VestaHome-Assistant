@@ -26,7 +26,7 @@ export function validatedField(labelText,control){
 
 export const fieldValidationStyles=`
   :host :is(input,select,textarea)[aria-invalid="true"]{border:1px solid var(--vh-text-error);outline-color:var(--vh-text-error);}
-  :host :is(input,select,textarea)[aria-invalid="true"]:is(:focus,:focus-visible){border-color:var(--vh-text-error);outline:2px solid var(--vh-text-error);outline-offset:2px;}
+  :host :is(input,select,textarea)[aria-invalid="true"]:is(:focus,:focus-visible){border-color:var(--vh-text-error);outline:2px solid var(--vh-text-error);outline-offset:-2px;}
   :host label[data-invalid="true"]{color:var(--vh-text-error);font-weight:700;}
   :host label[data-invalid]>:is(input,select,textarea){color:var(--vh-text-primary);font-weight:400;}
   .validated-field>.field-error{color:var(--vh-text-error);font-size:12px;font-weight:700;white-space:normal;overflow-wrap:anywhere;}

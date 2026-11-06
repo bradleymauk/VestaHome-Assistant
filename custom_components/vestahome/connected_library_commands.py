@@ -167,6 +167,7 @@ class ConnectedCommands:
             return RotationCommands(self).execute(command, arguments)
         args = dict(arguments)
         private = args.pop("private", None) if command in {"create", "copy"} else None
+        deleting = self._deleting_items(command, args)
         previous = None
         if command == "overwrite":
             previous = self.records.ownership(args["identity"])
@@ -207,7 +208,31 @@ class ConnectedCommands:
                 self.records.assign(current, None, None, False)
             else:
                 self.records.assign(archive, *self.records.ownership(current.id))
+        if command in {"create", "copy", "overwrite", "replace_original"}:
+            from .connected_board_savers import record
+
+            current, archive = result if type(result) is tuple else (result, None)
+            creator = self.records.ownership(current.id)[1] if archive is not None else None
+            record(self.records.connection, current, self.context.actor, archive, creator)
+        self._record_deleter(deleting)
         return result
+
+    def _deleting_items(self, command, args):
+        if command == "delete":
+            return (args["identity"],)
+        if command == "delete_category" and args.get("disposition") == "delete":
+            return tuple(
+                row[0]
+                for row in self.records.connection.execute(
+                    "SELECT id FROM items WHERE category_id=? AND trashed=0", (args["identity"],)
+                )
+            )
+        return ()
+
+    def _record_deleter(self, identities):
+        from .connected_board_deletions import record
+
+        record(self.records.connection, identities, self.context.actor)
 
     def _batch(self, command, args):
         # Reuse validation and ordering (originals first) without bypassing the
@@ -222,6 +247,7 @@ class ConnectedCommands:
             "restore_selected": "restore",
             "purge_selected": "purge",
         }[command]
+        deleted = []
         for identity in selected:
             resource = self.records.resource(self.catalog, identity)
             if resource.kind == "CatalogOriginal":
@@ -244,6 +270,9 @@ class ConnectedCommands:
                     self._restore_item(item.id, item.revision)
                 else:
                     getattr(self.commands, method)(item.id, item.revision)
+                    if method == "delete":
+                        deleted.append(item.id)
+        self._record_deleter(deleted)
         return len(selected)
 
     def _restore_item(self, identity, revision):

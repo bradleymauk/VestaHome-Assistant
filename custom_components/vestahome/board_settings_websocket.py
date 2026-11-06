@@ -9,6 +9,7 @@ from homeassistant.config_entries import ConfigEntryState
 from .board_settings_host import DATA_KEY, ERRORS, settings_snapshot
 from .const import CONF_PLAYGROUND, DOMAIN
 from .domain.board_settings import MAX_BOARDS, BoardSettingsError, identity, parse_request
+from .playground_presentation import board_display_name
 
 COMMAND = f"{DOMAIN}/board_settings"
 LEASE = "vestahome_board_settings_request"
@@ -23,9 +24,7 @@ def configured_boards(hass):
     return [
         {
             "entry_id": identity(entry.entry_id),
-            "name": entry.title
-            if type(entry.title) is str and len(entry.title) <= 256
-            else "Configured board",
+            "name": board_display_name(hass, entry),
             "virtual": entry.data.get(CONF_PLAYGROUND) is True,
             "available": entry.state is ConfigEntryState.LOADED,
             "appearance": setup_appearance(entry),

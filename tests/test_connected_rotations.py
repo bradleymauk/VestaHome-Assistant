@@ -20,6 +20,40 @@ from tests.test_connected_library import ConnectedLibraryFixture
 
 
 class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_native_deleted_recovery_flags_preserve_edit_denial_and_match_execution(self):
+        value = self.save("alice", self.create())
+        self.execute("alice", "rotation_delete", self.item_arguments(value))
+        native = self.query("controller", "rotation_get", identity=value["id"])
+        self.assertFalse(native["can_edit"])
+        self.assertFalse(native["available"])
+        self.assertTrue(native["can_restore"])
+        self.assertTrue(native["can_purge"])
+        summary = self.query("controller", "rotation_metadata", identity=value["id"])
+        self.assertEqual(summary["can_restore"], native["can_restore"])
+        self.assertEqual(summary["can_purge"], native["can_purge"])
+        page = self.query(
+            "controller",
+            "rotation_items",
+            trashed=True,
+            tags=[],
+            match_all=False,
+            limit=100,
+            cursor=None,
+        )
+        self.assertTrue(page["entries"][0]["can_restore"])
+        portable = self.query("alice", "rotation_get", identity=value["id"])
+        self.assertNotIn("can_restore", portable)
+        self.assertNotIn("can_purge", portable)
+        self.execute("controller", "rotation_restore", self.item_arguments(native))
+        restored = self.query("controller", "rotation_get", identity=value["id"])
+        self.assertFalse(restored["can_restore"])
+        self.assertFalse(restored["can_purge"])
+        self.execute("controller", "rotation_delete", self.item_arguments(restored))
+        deleted = self.query("controller", "rotation_get", identity=value["id"])
+        self.execute("controller", "rotation_purge", self.item_arguments(deleted))
+        with self.assertRaisesRegex(LibraryError, "unknown_rotation"):
+            self.query("controller", "rotation_get", identity=value["id"])
+
     def test_content_replacement_keeps_one_recovery_copy_on_original_replay(self):
         first, second = self.create(name="First source"), self.create(name="Second source")
         value = self.save("alice", first, tags=["Keep"])

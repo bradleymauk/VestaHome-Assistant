@@ -33,7 +33,7 @@ class BoardSaveJournal:
             # A missing file in an existing directory is damage, not first setup.
             _plain(self.path)
             descriptor = os.open(self.path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-            with os.fdopen(descriptor, "rb") as stream:
+            with _owned_stream(descriptor, "rb") as stream:
                 if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                     raise BoardSettingsError("invalid_board_settings")
                 raw = stream.read(MAX_BYTES + 1)
@@ -85,7 +85,7 @@ class BoardSaveJournal:
             except FileExistsError:
                 _plain(self.directory, directory=True)
             descriptor, temporary = tempfile.mkstemp(prefix=".pending-", dir=self.directory)
-            with os.fdopen(descriptor, "wb") as stream:
+            with _owned_stream(descriptor, "wb") as stream:
                 stream.write(payload)
                 stream.flush()
                 os.fsync(stream.fileno())
@@ -111,3 +111,15 @@ class BoardSaveJournal:
                     self.directory.rmdir()
                 except OSError:
                     pass
+
+
+def _owned_stream(descriptor, mode):
+    """Transfer descriptor ownership only after a stream is successfully created."""
+    try:
+        return os.fdopen(descriptor, mode)
+    except BaseException:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
+        raise

@@ -90,6 +90,7 @@ class HistoryRecord:
     summary: HistorySummary
     message: LogicalMessage
     actor_id: str | None = field(default=None, compare=False)
+    saver: tuple[str, str] | None = field(default=None, compare=False)
 
     def __post_init__(self):
         if self.actor_id is not None and (

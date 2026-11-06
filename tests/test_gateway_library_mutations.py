@@ -14,9 +14,9 @@ from custom_components.vestahome.gateway_identity import CoordinatorIdentity
 from custom_components.vestahome.gateway_library_mutation_session import LibraryMutationSession
 from custom_components.vestahome.gateway_library_mutations import LibraryMutationRequest
 from custom_components.vestahome.gateway_library_reader import LibraryReadRequest
-from custom_components.vestahome.library_database import LibraryStorageError
 from tests import test_gateway_library_read as authority_fixture
 from tests import test_gateway_library_reader as sql_fixture
+from tests.queued_work import assert_queued
 from tests.test_gateway_approvals import ORIGIN
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 
@@ -190,8 +190,7 @@ class MutationTests(unittest.IsolatedAsyncioTestCase):
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await task
-                with self.assertRaisesRegex(LibraryStorageError, "library_busy"):
-                    await self.service.async_get(self.item_id)
+                await assert_queued(self, self.service.async_get(self.item_id))
             elif action == "unpair":
                 self.pairings.unpair("client-a")
             elif action == "principal":

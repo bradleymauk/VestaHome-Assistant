@@ -1,5 +1,6 @@
 import {dialogChrome} from './dialog-chrome.js';
 import {UI_LABELS} from './board-labels.js';
+import {installRefreshMenu} from './refresh-menu.js';
 
 // Keep all existing nodes under their panel owner so its scoped handlers and
 // live regions continue to work; only the bordered content surface is nested.
@@ -25,31 +26,49 @@ export class ManagePanel {
       if(footer&&feedback)footer.prepend(feedback);
       const refresh=footer?.querySelector('[data-refresh]');if(refresh)footer.insertBefore(refresh,feedback?.nextSibling||footer.firstChild);
       installManageCollection(panel.dialog,footer);
+      const tab=this.dialog.querySelector(`[data-manage-tab="${name}"]`);tab.id='manage-tab-'+name;tab.setAttribute('aria-controls','manage-panel-'+name);
+      panel.dialog.id='manage-panel-'+name;panel.dialog.setAttribute('role','tabpanel');panel.dialog.setAttribute('aria-labelledby',tab.id);
       panel.manager=this;panel.dialog.dataset.managedPanel=name;body.append(panel.dialog);
       panel.dialog.addEventListener('close',()=>{if(this.dialog.open&&!history.dialog.open&&!scheduled.dialog.open)this.dialog.close();});
     }
     for(const tab of this.dialog.querySelectorAll('[data-manage-tab]')){
       tab.onclick=()=>this.open(tab.dataset.manageTab);
-      tab.onkeydown=event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();this.open(event.key==='Home'?'scheduled':event.key==='End'?'history':tab.dataset.manageTab==='history'?'scheduled':'history');};
+      tab.onkeydown=async event=>{if(event.defaultPrevented||event.isComposing||event.altKey||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();await this.open(event.key==='Home'?'scheduled':event.key==='End'?'history':tab.dataset.manageTab==='history'?'scheduled':'history');this.dialog.querySelector(`[data-manage-tab="${this.active}"]`)?.focus();};
     }
     this.button=workspace.shadowRoot.querySelector('[data-history]');this.button.title=UI_LABELS.OpenManage;this.button.setAttribute('aria-label',UI_LABELS.ScheduleHeading+' / '+UI_LABELS.History);this.button.onclick=()=>this.open('history');
     this.dialog.querySelector(':scope > [data-close]').onclick=()=>this.dismiss();
     this.dialog.oncancel=event=>{event.preventDefault();this.dismiss();};
     this.dialog.addEventListener('keydown',event=>this.cancelKey(event));
-    this.dialog.onclose=()=>{for(const panel of [history,scheduled])if(panel.dialog.open)panel.dialog.close();if(workspace.isConnected)(history.loaded?workspace.input:this.button).focus();};
+    this.dialog.onclose=()=>{if(this.dialog.open)return;this.stopHistoryWatch();for(const panel of [history,scheduled])if(panel.dialog.open)panel.dialog.close();if(workspace.isConnected)history.closeFocus().focus();};
     workspace.shadowRoot.append(this.dialog);dialogChrome(this.dialog);
+    this.refreshAction=document.createElement('button');this.refreshAction.type='button';this.refreshAction.onclick=()=>this[this.active]?.q('[data-refresh]').click();
+    this.refreshFooter=document.createElement('footer');this.refreshFooter.className='manage-recovery-footer';this.dialog.append(this.refreshFooter);
+    this.refreshMenu=installRefreshMenu(this.refreshAction,this.refreshFooter,{isNeeded:()=>{const panel=this[this.active];return !!panel&&!panel.client.pending&&(this.active==='scheduled'?panel.readFailed===true:!panel.scope&&Boolean(panel.q('[data-notice]').textContent));}});
+    for(const [name,panel]of [['history',history],['scheduled',scheduled]]){
+      const action=panel.q('[data-refresh]'),feedback=panel.q(name==='history'?'[data-notice]':'[data-status]');action.hidden=true;
+      panel.readRetry={button:this.refreshAction,sync:()=>this.syncRefresh()};
+    }
   }
+  syncRefresh(){const panel=this[this.active];if(this.refreshAction)this.refreshAction.disabled=!panel||panel.working||panel.q('[data-refresh]').disabled;this.refreshMenu?.sync();if(this.refreshFooter)this.refreshFooter.hidden=this.refreshAction.hidden;}
+  refreshFocus(){return !this.refreshAction.hidden?this.refreshAction:this.dialog.querySelector(`[data-manage-tab="${this.active}"]`);}
+  watchHistory(){
+    const view=this.workspace?.ownerDocument?.defaultView;if(this.historyWatch||!view)return;
+    this.historyWatch=view.setInterval(()=>{if(this.dialog.open&&this.active==='history'&&this.workspace.isConnected)this.history.observe();},2000);
+  }
+  stopHistoryWatch(){if(this.historyWatch)this.workspace.ownerDocument.defaultView.clearInterval(this.historyWatch);this.historyWatch=null;}
   cancelKey(event){if(event.key!=='Escape'||event.defaultPrevented||event.isComposing)return false;event.preventDefault();event.stopPropagation();this.dismiss();return true;}
   dismiss(){const owner=this[this.active];const inner=owner?.confirm?.open?owner.confirm:owner?.edit?.open?owner.edit:null;if(inner){inner.querySelector('[data-cancel]').click();return;}if(owner?.dialog.open)owner.q('[data-close]').click();else this.dialog.close();}
   async open(view) {
+    const request=this.openRequest=(this.openRequest||0)+1,connection=this.workspace?._hass?.connection;
+    if(!this.dialog.open){await Promise.all([this.history.workDrain,this.scheduled.workDrain]);if(request!==this.openRequest||this.workspace?.isConnected===false||connection!==this.workspace?._hass?.connection)return;}
     if(!['history','scheduled'].includes(view)||this.history.working||this.scheduled.working)return;
     if(this.dialog.open&&this.active===view&&this[view].dialog.open)return;
     if(!this.dialog.open){this.history.loaded=false;this.dialog.showModal();}
     this.active=view;
     const tabs=[...this.dialog.querySelectorAll('[data-manage-tab]')];
-    for(const tab of tabs){tab.setAttribute('aria-selected',String(tab.dataset.manageTab===view));tab.tabIndex=tab.dataset.manageTab===view?0:-1;tab.disabled=true;}
+    for(const tab of tabs){tab.setAttribute('aria-selected',String(tab.dataset.manageTab===view));tab.tabIndex=tab.dataset.manageTab===view?0:-1;tab.setAttribute('aria-disabled','true');}
     for(const name of ['history','scheduled'])if(name!==view&&this[name].dialog.open)this[name].dialog.close();
     try{if(view==='history')await this.history.open(true);else await this.scheduled.open(false,true);}
-    finally{for(const tab of tabs)tab.disabled=false;}
+    finally{for(const tab of tabs)tab.setAttribute('aria-disabled','false');this.syncRefresh();this.watchHistory();}
   }
 }

@@ -17,7 +17,7 @@ test('Presentation settings strictly admit a local boolean and WPF 1–5 speed',
 test('Presentation storage is bounded, fail-safe and never stores board data',()=>{
   let raw=null;const preference=presentationPreference(()=>({getItem:()=>raw,setItem:(_,value)=>raw=value}));
   assert.deepEqual(preference.read(),DEFAULT_PRESENTATION);assert.equal(preference.write({...DEFAULT_PRESENTATION,finish:'White',animationSpeed:2,animationEnabled:false}),true);
-  assert.deepEqual(preference.read(),{version:2,finish:'White',animationSpeed:2,animationEnabled:false});assert.deepEqual(Object.keys(JSON.parse(raw)).sort(),['animationEnabled','animationSpeed','finish','version']);
+  assert.deepEqual(preference.read(),{version:2,finish:'White',animationSpeed:2,animationEnabled:false,previewStyle:'realistic'});assert.deepEqual(Object.keys(JSON.parse(raw)).sort(),['animationEnabled','animationSpeed','finish','previewStyle','version']);
   for(const value of ['bad JSON',' '.repeat(257),JSON.stringify({...DEFAULT_PRESENTATION,extra:true})]){raw=value;assert.deepEqual(preference.read(),DEFAULT_PRESENTATION);}
   const denied=presentationPreference(()=>{throw new Error('denied');});assert.deepEqual(denied.read(),DEFAULT_PRESENTATION);assert.equal(denied.write(DEFAULT_PRESENTATION),false);
   assert.throws(()=>preference.write({...DEFAULT_PRESENTATION,animationSpeed:0}));
@@ -53,7 +53,7 @@ test('Applying presentation settings cancels motion without editing or publishin
   panel.workspace={stopPreview:()=>calls.push('preview'),stopCurrentMotion:()=>calls.push('current'),setAttribute:(name,value)=>calls.push([name,value]),startCurrentMotion:()=>calls.push('start'),update:()=>calls.push('update'),renderPreview:()=>calls.push('render')};
   const value=presentationSettings({...DEFAULT_PRESENTATION,finish:'White',animationSpeed:3});panel.apply(value);
   assert.equal(panel.current,value);assert.equal(panel.workspace.animationSpeed,3);
-  assert.deepEqual(calls,['preview','current',['finish','White'],'start','update','render']);
+  assert.deepEqual(calls,['preview','current',['preview-style','realistic'],['finish','White'],'start','update','render']);
 });
 
 test('Settings tabs and panels have complete stable accessible relationships',()=>{
@@ -124,7 +124,7 @@ test('Legacy preferences convert to nearest WPF cadence without writing until ex
   const preference=presentationPreference(()=>({getItem:name=>data.get(name)??null,setItem:(name,value)=>{writes.push(name);data.set(name,value);}}));
   for(const [percentage,speed] of [[25,1],[100,1],[125,2],[150,2],[200,3],[400,5]]){
     data.set(legacy,JSON.stringify({version:1,finish:'White',animationSpeed:percentage}));
-    assert.deepEqual(preference.read(),{version:2,finish:'White',animationEnabled:true,animationSpeed:speed});
+    assert.deepEqual(preference.read(),{version:2,finish:'White',animationEnabled:true,animationSpeed:speed,previewStyle:'realistic'});
   }
   assert.deepEqual(writes,[]);const converted=preference.read();assert.equal(preference.write(converted),true);assert.deepEqual(writes,[key]);
   data.set(legacy,JSON.stringify({version:1,finish:'Black',animationSpeed:100}));assert.deepEqual(preference.read(),converted);

@@ -5,10 +5,45 @@ import unittest
 from types import SimpleNamespace
 
 from custom_components.vestahome.author_presentation import present
+from custom_components.vestahome.connected_customization import decorate_rotation_deletions
 from custom_components.vestahome.publication_author import computer_actor, resolve
 
 
 class AuthorPresentationTests(unittest.TestCase):
+    def test_rotation_deleter_requires_exact_scope_revision_and_current_profile(self):
+        value = dict(
+            computers={"alice": dict(group="old")},
+            aliases={"old": "current"},
+            customizations={"current": dict(name="Alice", accent="#FF9900")},
+        )
+        entry = dict(id="one", revision="3", trashed=True, author="Creator")
+        rows = [
+            ("library", "create", "record:one:3", "alice"),
+            ("library", "rotation_delete", "record:one:2", "alice"),
+            ("other", "rotation_delete", "record:one:3", "alice"),
+        ]
+        decorate_rotation_deletions(entry, value, rows, "library")
+        self.assertIsNone(entry["deleted_by"])
+        rows.append(("library", "rotation_delete", "record:one:3", "alice"))
+        decorate_rotation_deletions(entry, value, rows, "library")
+        self.assertEqual(entry["deleted_by"], dict(name="Alice", accent="#FF9900"))
+        value["customizations"]["current"]["name"] = "Alice Updated"
+        decorate_rotation_deletions(entry, value, rows, "library")
+        self.assertEqual(entry["deleted_by"]["name"], "Alice Updated")
+        value["computers"].clear()
+        decorate_rotation_deletions(entry, value, rows, "library")
+        self.assertIsNone(entry["deleted_by"])
+
+    def test_native_rotation_deleter_uses_committed_assistant_actor_only_when_deleted(self):
+        value = dict(computers={}, aliases={})
+        rows = [("library", "rotation_delete", "record:one:2", "vestahome_assistant")]
+        deleted = dict(id="one", revision="2", trashed=True)
+        active = dict(id="one", revision="2", trashed=False)
+        result = dict(entries=[deleted, active])
+        decorate_rotation_deletions(result, value, rows, "library")
+        self.assertEqual(deleted["deleted_by"], dict(name="VestaHome Assistant", accent=None))
+        self.assertNotIn("deleted_by", active)
+
     def test_routed_publisher_uses_current_linked_name_accent_and_never_assistant_fallback(self):
         value = dict(
             computers={"alice": dict(group="old"), "laptop": dict(group="current")},

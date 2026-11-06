@@ -1,9 +1,8 @@
 """Shared provider-independent admission for existing transition command options."""
 
+from ._transition_catalog import STRATEGIES
 from .const import MAX_TRANSITION_INTEGER
 from .errors import InvalidTransition
-
-STRATEGIES = ("column", "reverse-column", "edges-to-center", "row", "diagonal", "random")
 
 
 def validate_transition(*, strategy=None, step_interval_ms=None, step_size=None):

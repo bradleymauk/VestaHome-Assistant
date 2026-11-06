@@ -34,6 +34,19 @@ test('Owned creation uses a current policy and translates strict v2 committed me
   assert.equal(await client.find('New name'),null);assert.equal(await client.originalReview('New name',true),null);
 });
 
+test('Captured collection and authority revision fence prepare without adding wire fields',async()=>{
+  for(const options of [{expectedCollection:'33333333-3333-4333-8333-333333333333'},{expectedPolicyRevision:'2'}]){
+    const {client,state}=fixture();await client.status();await assert.rejects(client.mutate('rotation_add_category',{identity,name:'New',parent:identity},options),{code:'library_session_changed'});assert.deepEqual(state.frames.map(frame=>frame.op),['policy']);assert.equal(client.pending,null);
+  }
+  const {client,state}=fixture();await client.status();await client.mutate('rotation_add_category',{identity,name:'New',parent:identity},{expectedGeneration:'1',expectedCollection:collection,expectedPolicyRevision:'1'});assert.equal(state.executes,1);assert.equal(Object.hasOwn(state.frames.find(frame=>frame.op==='prepare'),'expectedCollection'),false);
+});
+
+test('A captured category-count generation fences prepare before a newly occupied category can be removed',async()=>{
+  const {client,state}=fixture();await client.status();state.generation='2';
+  await assert.rejects(client.mutate('rotation_delete_category',{identity,revision:'1'},{expectedGeneration:'1'}),{code:'stale_generation'});assert.deepEqual(state.frames.map(frame=>frame.op),['policy']);assert.equal(state.executes,0);assert.equal(client.unresolved,false);
+  await client.mutate('rotation_delete_category',{identity,revision:'1'},{expectedGeneration:'2'});assert.equal(state.executes,1);assert.equal(state.frames.find(frame=>frame.op==='prepare').generation,'2');
+});
+
 test('Definitive owned validation rejections release only their matching pending action',async()=>{
   for(const code of ['duplicate_category','duplicate_name','invalid_library_name','stale_revision','stale_generation']){
     const {client,state}=fixture({failure:code});await client.status();

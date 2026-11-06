@@ -39,5 +39,5 @@ def request(call, store, actor, payload, *, schedule=False, computer=None, libra
 
 
 def history(call, store, record):
-    with attributed(store, record.actor_id, "publish", record.summary.identity):
+    with attributed(store, record.actor_id, "publish", record.summary.identity, saver=record.saver):
         return call()

@@ -40,6 +40,12 @@ class RotationBinding:
     scheduled: bool
     quiet_approved: bool
     source_generation: int | None = None
+    target_binding: object = None
+
+    def check_target(self, host):
+        self.check(host)
+        if self.target_binding is not None:
+            self.target_binding.check(host.connected.library, host.resolve)
 
     def check(self, host):
         library = host.connected.library
@@ -163,16 +169,16 @@ class ConnectedRotationHost:
         if binding is None:
             return False
         try:
-            binding.check(self)
+            binding.check_target(self)
             await self.call(binding.fresh, self)
-            binding.check(self)
+            binding.check_target(self)
             return True
         except LibraryError:
             return False
 
     async def publish(self, run, slot):
         binding = self.bindings[run.id]
-        binding.check(self)
+        binding.check_target(self)
         entry = run.definition.entries[slot.entry_index]
         available = await self.call(self.available_for, run)
         if (
@@ -188,17 +194,25 @@ class ConnectedRotationHost:
                 step_size=entry.transition.step_size,
             )
         token = PUBLICATION_ACTOR.set(run.publisher)
-        from .publication_scope import ROTATION_SLOT
+        from .publication_scope import PUBLICATION_SCOPE, ROTATION_SLOT, PublicationScope
         from .publish_action_dispatch import ROTATION_ACTION_METADATA
 
         action_context = ROTATION_ACTION_METADATA.set((str(run.id), str(slot.entry), slot.slot))
         slot_context = ROTATION_SLOT.set(True)
+        scope_context = PUBLICATION_SCOPE.set(
+            PublicationScope(
+                binding.access,
+                scheduled=binding.scheduled,
+                preflight=lambda: binding.check_target(self),
+            )
+        )
         try:
             publish = getattr(
                 binding.coordinator, "_async_publish_captured", binding.coordinator.async_publish
             )
-            await publish(entry.message, admission=lambda: binding.check(self), **options)
+            await publish(entry.message, admission=lambda: binding.check_target(self), **options)
         finally:
+            PUBLICATION_SCOPE.reset(scope_context)
             ROTATION_SLOT.reset(slot_context)
             ROTATION_ACTION_METADATA.reset(action_context)
             PUBLICATION_ACTOR.reset(token)
@@ -219,6 +233,22 @@ class ConnectedRotationHost:
             for target in binding.available
             if self.resolve(binding.native[target]) is coordinator
         ]
+        provider = getattr(library, "assistant_playground", None)
+        virtual = provider() if provider is not None else None
+        if virtual is not None and self.resolve(virtual.native) is coordinator:
+            from .domain.assistant_playground import assistant_playground_identity
+
+            if (
+                virtual.identity != assistant_playground_identity(settings.host.store.context[0])
+                or virtual.identity in binding.native
+                or virtual.native in binding.native.values()
+            ):
+                raise LibraryError("publication_target_unavailable")
+            matches.append(virtual.identity)
+            native = virtual.native
+        else:
+            virtual = None
+            native = binding.native[matches[0]] if len(matches) == 1 else None
         if len(matches) != 1:
             raise LibraryError("publication_target_unavailable")
         scope = PUBLICATION_SCOPE.get()
@@ -241,7 +271,12 @@ class ConnectedRotationHost:
                 or library.service.backup_paused
                 or library.board_provisioning is not participant
                 or participant.host.current_bindings() is not binding
-                or self.resolve(binding.native[matches[0]]) is not coordinator
+                or self.resolve(native) is not coordinator
+                or virtual is not None
+                and (
+                    getattr(library, "assistant_playground", None) is not provider
+                    or provider() != virtual
+                )
                 or coordinator.closed
                 or library.shared_settings is not settings
                 or settings.host.closed
@@ -298,12 +333,12 @@ class ConnectedRotationHost:
         )
         value = await settings.host.read(admission)
         binding = participant.host.current_bindings()
-        if target not in binding.available:
-            raise LibraryError("publication_target_unavailable")
-        native = binding.native[target]
-        coordinator = self.resolve(native)
-        if coordinator is None:
-            raise LibraryError("publication_target_unavailable")
+        from .execution_targets import capture
+
+        target_binding = capture(
+            library, value.document(), binding, target, self.resolve, require_profile=False
+        )
+        native, coordinator = target_binding.native, target_binding.coordinator
         policy = value.document()["quiet_hours"]
         result = RotationBinding(
             access,
@@ -318,11 +353,12 @@ class ConnectedRotationHost:
             policy["time_zone"],
             scheduled,
             quiet_approved,
+            target_binding=target_binding,
         )
-        result.check(self)
+        result.check_target(self)
         fresh = await self.call(result.fresh, self)
         admission()
-        result.check(self)
+        result.check_target(self)
         group = fresh.principal.group
         if group is None:
             group = str(assistant_group(value.context[2]))
@@ -378,6 +414,7 @@ class ConnectedRotationHost:
         _publisher=None,
         _group=None,
         _source_generation=None,
+        _savers=None,
     ):
         binding, group = await self.capture(
             access, target, admission, scheduled=scheduled, quiet_approved=quiet_approved
@@ -434,6 +471,7 @@ class ConnectedRotationHost:
                 confirmed=confirmed,
                 scheduled=scheduled,
                 admission=admission,
+                savers=_savers,
             )
         finally:
             self.starting.discard(run.id)
@@ -455,6 +493,7 @@ class ConnectedRotationHost:
             quiet_approved=approved(captured),
             _publisher=PUBLICATION_ACTOR.get(),
             _source_generation=captured.get("source_generation", 0),
+            _savers=captured.get("rotation_savers"),
             _group=UUID(execution.access.owner(captured["ownership"]["group"]))
             if captured.get("ownership", {}).get("group") is not None
             else None,

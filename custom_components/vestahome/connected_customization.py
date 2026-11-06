@@ -166,6 +166,19 @@ def headings(value):
 def decorate(result, value):
     """Resolve admitted ownership references at read time without rewriting originals."""
     for entry in result.get("entries", [result]):
+        from .publication_author import resolve
+
+        deleter = entry.pop("_deleter", None)
+        if deleter is not None:
+            entry["deleted_by"] = resolve(deleter, value)
+        saver = entry.pop("_last_saver", None)
+        if saver is not None:
+            profile = resolve(saver[0], value)
+            entry["last_saver"] = dict(
+                name=profile["name"] if profile else None,
+                accent=profile["accent"] if profile else None,
+                saved_utc=saver[1],
+            )
         ownership = entry.get("ownership")
         if type(ownership) is not dict:
             continue
@@ -173,3 +186,21 @@ def decorate(result, value):
         current = value.get("customizations", {}).get(group)
         if current is not None:
             entry.update(author=current["name"], author_accent=current["accent"])
+
+
+def decorate_rotation_deletions(result, value, rows, collection):
+    """Project admitted native rows from exact committed deletion evidence only."""
+    from .publication_author import ASSISTANT_ACTOR, PREFIX, computer_actor, resolve
+
+    deletions = {
+        subject: actor
+        for scope, action, subject, actor in rows
+        if scope == collection and action == "rotation_delete"
+    }
+    for entry in result.get("entries", [result]):
+        if entry.get("trashed") is not True:
+            continue
+        actor = deletions.get("record:" + entry["id"] + ":" + entry["revision"])
+        if actor is not None and actor != ASSISTANT_ACTOR and not actor.startswith(PREFIX):
+            actor = computer_actor(actor)
+        entry["deleted_by"] = resolve(actor, value) if actor is not None else None

@@ -69,6 +69,26 @@ def validate(records, *, catalog_text=None, catalog_version=None):
             if present(connection):
                 validate_merge(connection)
                 expected += STATEMENTS
+        from . import rotation_delivery_feed
+
+        if rotation_delivery_feed.present(connection):
+            rotation_delivery_feed.validate(connection)
+            expected += (rotation_delivery_feed.STATEMENT,)
+        if version == 7:
+            from . import connected_board_savers
+
+            if connected_board_savers.present(connection):
+                connected_board_savers.validate(connection, check_deadline)
+                expected += (connected_board_savers.STATEMENT,)
+            from . import connected_board_deletions, rotation_history_savers
+
+            if connected_board_deletions.present(connection):
+                connected_board_deletions.validate(connection, check_deadline)
+                expected += (connected_board_deletions.STATEMENT,)
+
+            if rotation_history_savers.present(connection):
+                rotation_history_savers.validate(connection, check_deadline)
+                expected += (rotation_history_savers.STATEMENT,)
         result = _validate(records, check_deadline, expected, version)
         from .library_tag_records import validate as validate_tags
 

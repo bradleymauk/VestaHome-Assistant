@@ -15,6 +15,26 @@ establish installed HA or multi-computer acceptance.
 
 ## Version and package identity
 
+For an explicitly requested offline review of uncommitted product work, use the
+same pinned builder with `--working-tree`. This separate mode keeps the default
+clean-commit guard unchanged. It captures only product code/data, this document
+and the disconnected review template; excludes caches/app data; rejects links
+outside the checkout; checks exact public icon bytes; and refuses a source change
+during capture or an existing destination.
+
+The resulting `VestaHome-Assistant-working-tree-review.zip` is a review candidate,
+not a release or proof of install acceptance. Its evidence has `sourceCommit:null`,
+the actual `baseCommit`, a content-derived `sourceSnapshot`, `workingTree:true`
+and `installAcceptance:false`. Relative demo imports share the snapshot identity;
+runtime assets stay byte-identical and the header icon is included. Every file
+has a SHA-256 entry. Do not present the snapshot identity as a Git commit, bypass
+the normal release process, or install/restart HA merely because a candidate was
+built. Native Linux HA/script runtime and owner device acceptance remain separate.
+
+```powershell
+.\artifacts\tooling\python-3.14.8\python.exe -B -W error tools/build_private_preview.py --working-tree
+```
+
 Do not confuse these three review surfaces:
 
 | Surface | What it can establish | What it cannot establish |
@@ -30,7 +50,7 @@ as database-backed. A new package needs explicit commit/review and its own ident
 
 The ZIP's PRIVATE_PREVIEW.json records the exact source Git commit, integration
 manifest version and SHA-256 of each packaged file. The current integration
-manifest version is 0.0.1; that version alone does not identify a preview. Keep
+manifest version is 1.0.0; that version alone does not identify a preview. Keep
 the source commit and archive SHA-256 with any review results. The demo banner
 shows the first twelve characters of that source commit.
 Private demo copies version every relative JavaScript module URL with the full

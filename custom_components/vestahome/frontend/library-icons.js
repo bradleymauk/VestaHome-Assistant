@@ -1,8 +1,26 @@
+import {actionIcon} from './action-icons.js';
 // Shared Library recovery glyph; names and accessibility help stay on controls.
 export const LIBRARY_TRASH_PATH='M5 7L19 7M9 7L9 4 15 4 15 7M7 7L8 21 16 21 17 7M10 11L10 17M14 11L14 17';
 export const LIBRARY_TRASH_ICON=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${LIBRARY_TRASH_PATH}"/></svg>`;
 export const LIBRARY_EDIT_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16l-1 5 5-1L21 7l-5-5zM14 4l6 6"/></svg>';
-export const LIBRARY_BUNDLED_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" fill="#202326" stroke="#ee941b" stroke-width="2"/><path d="M7 7l5 11 5-11" fill="none" stroke="#fff" stroke-width="2"/></svg>';
+export const LIBRARY_SAVE_ICON=actionIcon('save');
+export function cancelPublishButton(button,label,{iconOnly=true}={}){
+  button.classList.add('delete-button');button.title=label;button.setAttribute('aria-label',label);
+  button.setAttribute('data-icon-only',String(iconOnly));button.innerHTML=actionIcon('cancelPublish');
+  if(!iconOnly){const text=document.createElement('span');text.textContent=label;button.append(text);}
+  return button;
+}
+// Shared WPF Theme.Buttons source-editor geometries; presentation only.
+const sourceEditorPaths=Object.freeze({
+  format:'M5,6 L19,6 M5,12 L15,12 M5,18 L19,18 M2,6 L2,6 M2,12 L2,12 M2,18 L2,18',
+  compact:'M5,7 L19,7 M5,12 L15,12 M5,17 L19,17 M2,7 L2,7 M2,12 L2,12 M2,17 L2,17',
+  repair:'M14,4 A5,5 0 0 0 8,10 L3,15 9,21 14,16 A5,5 0 0 0 20,10 L16,12 12,8 Z M5,17 L7,19',
+  undo:'M9,7 L4,12 9,17 M5,12 L14,12 A6,6 0 0 1 20,18',
+  redo:'M15,7 L20,12 15,17 M19,12 L10,12 A6,6 0 0 0 4,18',
+});
+export function sourceEditorIcon(action){if(!Object.hasOwn(sourceEditorPaths,action))throw new TypeError('Unknown source action.');return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${sourceEditorPaths[action]}"/></svg>`;}
+export const LIBRARY_BUNDLED_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="3" fill="var(--vh-surface-inset)" stroke="var(--vh-text-accent)" stroke-width="1.2"/><path d="M7 7l5 11 5-11" fill="none" stroke="var(--vh-text-primary)" stroke-width="2"/></svg>';
+export const LIBRARY_EXPANDER_ICON='<svg class="settings-category-expander-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9 6l6 6-6 6"/></svg>';
 
 // Symmetric vector geometry avoids font-baseline offsets in carousel buttons.
 export function libraryChevron(direction){

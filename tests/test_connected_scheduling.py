@@ -181,6 +181,34 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         )
         return self.change["id"]
 
+    async def test_single_board_schedule_keeps_saver_after_deleting_the_source(self):
+        from custom_components.vestahome.publication_author import computer_actor
+        from custom_components.vestahome.publication_scope import PUBLICATION_SCOPE
+
+        source = await self.worker(partial(ConnectedLibraryFixture.create, self, "alice"))
+        state = await self.worker(self.store.snapshot)
+        change = request(state, id=str(uuid4()), definition=definition(target=BOARD))
+        page = await self.send(
+            "bob",
+            "schedule_change",
+            change=change,
+            private=False,
+            confirmed=False,
+            source_id=source["id"],
+        )
+        self.assertEqual(page["entries"][0]["last_saver"], source["last_saver"])
+        await self.worker(partial(self.execute, "alice", "delete", self.item_arguments(source)))
+        savers = []
+
+        async def capture():
+            savers.append(tuple(PUBLICATION_SCOPE.get().saver))
+
+        self.before_send = capture
+        await self.library.scheduler.tick()
+        self.now += timedelta(minutes=1)
+        await self.library.scheduler.tick()
+        self.assertEqual(savers, [(computer_actor("alice"), source["captured_utc"])])
+
     async def test_missing_ledger_reads_create_nothing_and_controller_explicitly_activates_once(
         self,
     ):

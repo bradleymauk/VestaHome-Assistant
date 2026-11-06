@@ -1,0 +1,89 @@
+"""Common connected target discovery; execution adapters remain HA responsibilities."""
+
+from functools import partial
+
+from .domain.assistant_playground import assistant_playground_identity
+from .domain.library import LibraryError
+
+
+async def read(host, access, request, admission):
+    """Read portable display metadata without creating profiles, bindings or jobs.
+
+    Catalog presence identifies a target; it is neither a write grant nor proof
+    of publication/scheduler readiness. All actions retain their existing live
+    preflight and original-result checks.
+    """
+    library = host.library
+    admission()
+    await host._call(access.check)
+    policy = await host._call(partial(host.repository.query, access, {"op": "policy"}))
+    if policy["collection"] != request["collection"]:
+        raise LibraryError("connected_library_changed")
+    if library.shared_settings is None:
+        loader = getattr(library, "connected_board_settings", None)
+        if loader is None or await loader.load_existing() is None:
+            raise LibraryError("shared_settings_unavailable")
+    settings, participant = library.shared_settings, library.board_provisioning
+    if participant is None:
+        raise LibraryError("publication_target_unavailable")
+    epoch = settings.host.execution_epoch
+    value = await settings.host.read(admission)
+    if value.context[2] != request["collection"]:
+        raise LibraryError("connected_library_changed")
+    binding = participant.host.current_bindings()
+    resolve = host.publications.resolve
+    if resolve is None:
+        raise LibraryError("publication_target_unavailable")
+    targets, captured = [], []
+    physical = {row["board"]: row for row in value.document().get("boards", ())}
+    for identity in sorted(binding.available):
+        profile = physical.get(identity)
+        if profile is None:
+            continue
+        native = binding.native[identity]
+        coordinator = resolve(native)
+        if coordinator is None or coordinator.closed or getattr(coordinator, "virtual", False):
+            continue
+        targets.append(dict(id=identity, name=profile["name"], special_bit=profile["special_bit"]))
+        captured.append((native, coordinator))
+    provider = getattr(library, "assistant_playground", None)
+    virtual = provider() if provider is not None else None
+    if virtual is not None:
+        if (
+            virtual.identity != assistant_playground_identity(value.context[0])
+            or virtual.identity in physical
+            or virtual.native in binding.native.values()
+        ):
+            raise LibraryError("publication_target_unavailable")
+        targets.append(
+            dict(id=virtual.identity, name=virtual.name, special_bit=virtual.special_bit)
+        )
+    if len(targets) > 256:
+        raise LibraryError("publication_capacity")
+    await host._call(access.check)
+    admission()
+    if (
+        library.connected_library is not host
+        or library._stop_task is not None
+        or library.service.backup_paused
+        or library.shared_settings is not settings
+        or settings.host.closed
+        or settings.host.paused
+        or settings.host.execution_epoch != epoch
+        or library.board_provisioning is not participant
+        or participant.host.current_bindings() is not binding
+        or host.publications.resolve is not resolve
+        or any(
+            resolve(native) is not coordinator or coordinator.closed
+            for native, coordinator in captured
+        )
+        or getattr(library, "assistant_playground", None) is not provider
+        or provider is not None
+        and provider() != virtual
+    ):
+        raise LibraryError("publication_target_unavailable")
+    return dict(
+        format=1,
+        collection=request["collection"],
+        targets=sorted(targets, key=lambda row: row["id"]),
+    )

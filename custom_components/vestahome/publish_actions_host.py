@@ -23,28 +23,26 @@ class PublishActionsHost:
         self.remove_listener = None
         self.volatile_outcomes = {}
 
-    def physical_entries(self):
-        from .const import CONF_PLAYGROUND, DOMAIN
+    def configured_entries(self):
+        from .const import DOMAIN
 
-        return [
-            entry
-            for entry in self.hass.config_entries.async_entries(DOMAIN)
-            if entry.data.get(CONF_PLAYGROUND) is not True
-        ]
+        return list(self.hass.config_entries.async_entries(DOMAIN))
 
     def entry(self, entry_id):
         return next(
-            (entry for entry in self.physical_entries() if entry.entry_id == entry_id), None
+            (entry for entry in self.configured_entries() if entry.entry_id == entry_id), None
         )
 
     def snapshot(self):
-        configured = {entry.entry_id for entry in self.physical_entries()}
+        from .playground_presentation import board_display_name
+
+        configured = {entry.entry_id for entry in self.configured_entries()}
         self.volatile_outcomes = {
             key: value for key, value in self.volatile_outcomes.items() if key in configured
         }
         catalog = discover(self.registry, self.hass.states)
         boards = []
-        for entry in self.physical_entries():
+        for entry in self.configured_entries():
             value = selection(entry.options.get(OPTION))
             available = False
             if value is not None:
@@ -63,7 +61,7 @@ class PublishActionsHost:
             boards.append(
                 dict(
                     entry_id=entry.entry_id,
-                    name=entry.title[:256],
+                    name=board_display_name(self.hass, entry)[:256],
                     baseline=baseline(value),
                     selection=value,
                     available=available,
@@ -87,6 +85,8 @@ class PublishActionsHost:
             raise PublishActionError("stale_publish_action")
         selected = selection(value)
         if selected is not None:
+            if not selected["entity_id"].startswith("script."):
+                raise PublishActionError("invalid_publish_action")
             entity = resolve(self.registry, self.hass.states, selected)
             selected = selection({**selected, "entity_id": entity})
         admission()
@@ -115,6 +115,9 @@ class PublishActionsHost:
             selected = selection(entry.options.get(OPTION))
         except PublishActionError:
             selected = {"invalid": True}
+        if selected is not None and selected.get("entity_id", "").startswith("automation."):
+            # Retained options remain readable/clearable, but never execute automations.
+            return None
         rotation = ROTATION_ACTION_METADATA.get()
         identity = PublicationIdentity(
             entry_id,
@@ -159,25 +162,18 @@ class PublishActionsHost:
         ):
             raise PublishActionError("publish_action_changed")
         entity = resolve(self.registry, self.hass.states, selected)
-        domain, name = entity.split(".", 1)
-        variables = identity.variables()
-        if domain == "automation":
-            data = dict(entity_id=entity, skip_condition=False, variables=variables)
-            await self.hass.services.async_call(
-                domain, "trigger", data, blocking=True, context=context
-            )
-        else:
-            # HA registers script services by stable unique_id, not a renamed entity_id.
-            service = self.registry.async_get(selected["registry_id"]).unique_id
-            from re import fullmatch
-
-            if type(service) is not str or fullmatch(r"[a-z0-9_]{1,128}", service) is None:
-                raise PublishActionError("publish_action_unavailable")
-            if not self.hass.services.has_service(domain, service):
-                raise PublishActionError("publish_action_unavailable")
-            await self.hass.services.async_call(
-                domain, service, variables, blocking=True, context=context
-            )
+        if not self.hass.services.has_service("script", "turn_on"):
+            raise PublishActionError("publish_action_unavailable")
+        # turn_on waits only for HA to start the script, not for its sequence.
+        # Resolve the registry identity immediately before starting; never call a
+        # renamed entity's old service or allow an automation through this adapter.
+        await self.hass.services.async_call(
+            "script",
+            "turn_on",
+            dict(entity_id=entity, variables=identity.variables()),
+            blocking=True,
+            context=context,
+        )
 
     async def stop(self, _event=None):
         if self.remove_listener is not None:

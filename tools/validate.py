@@ -1,6 +1,7 @@
 """Offline foundation gate: pinned contracts, source hygiene and all tests."""
 
 import ast
+import hashlib
 import importlib.metadata
 import json
 import platform
@@ -11,6 +12,12 @@ import warnings
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# The rendered integration/header icons are the only admitted binary sources. Exact bytes
+# keep arbitrary binary files and changed assets outside the text-source gate.
+PUBLIC_BINARY_ASSETS = {
+    "custom_components/vestahome/brand/icon.png": "e0ff880517fe085d083cee71b8aa69eb91bd20cb011b5c2eaa226adaa7ec578e",
+    "custom_components/vestahome/frontend/icon.png": "e0ff880517fe085d083cee71b8aa69eb91bd20cb011b5c2eaa226adaa7ec578e",
+}
 sys.path.insert(0, str(ROOT))
 
 from tools.import_contracts import import_or_check  # noqa: E402 - Explicit script-root bootstrap.
@@ -73,11 +80,26 @@ def check_text():
         check=True,
         timeout=15,
     )
+    deleted = subprocess.run(
+        ["git", "-C", str(ROOT), "ls-files", "-z", "--deleted"],
+        capture_output=True,
+        check=True,
+        timeout=15,
+    )
+    removed = set(deleted.stdout.decode("utf-8").split("\0"))
     for relative in inventory.stdout.decode("utf-8").split("\0"):
         if not relative:
             continue
         path = ROOT / relative
+        # Match committed-tree validation while a tracked deletion is unstaged.
+        # Recreated paths still pass every normal content check.
+        if relative in removed and not path.exists():
+            continue
         data = path.read_bytes()
+        if relative in PUBLIC_BINARY_ASSETS:
+            if hashlib.sha256(data).hexdigest() != PUBLIC_BINARY_ASSETS[relative]:
+                raise ValueError("Public asset differs from reviewed bytes: " + relative)
+            continue
         text = data.decode("utf-8")
         if (
             data.startswith(b"\xef\xbb\xbf")

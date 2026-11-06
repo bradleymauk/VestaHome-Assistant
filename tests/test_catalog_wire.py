@@ -14,10 +14,10 @@ from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.library_catalog_repository import CatalogRepository
 from custom_components.vestahome.library_catalog_wire import dispatch
-from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_wire import arguments as user_arguments
 from custom_components.vestahome.library_wire import cursor as user_cursor
+from tests.queued_work import assert_queued
 from tests.test_animation_player import SocketFreeTestLoop
 
 
@@ -270,8 +270,7 @@ class CatalogAsyncWireTests(CatalogMutationFixture, unittest.IsolatedAsyncioTest
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await task
-                with self.assertRaisesRegex(LibraryStorageError, "library_busy"):
-                    await self.call("page_items")
+                await assert_queued(self, self.call("page_items"))
             finally:
                 release.set()
             async with asyncio.timeout(2):

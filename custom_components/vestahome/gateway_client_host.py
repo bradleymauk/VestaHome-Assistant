@@ -168,7 +168,8 @@ async def _dispatch(manager, client, payload, library=None, check_current=None):
     if submission is not None and submission.kind == "mutation-request":
         identity = manager.stage(client, payload)
         if manager.computers is not None:
-            await manager.computers.auto_approve(manager, identity)
+            if not await manager.computers.approve_guided(manager, identity):
+                await manager.computers.auto_approve(manager, identity)
         # Admission is not approval or proof of rollback. The durable original
         # outcome is obtained only by explicit authorized receipt lookup later.
         return _encode(

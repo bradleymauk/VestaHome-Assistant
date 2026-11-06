@@ -6,7 +6,7 @@ legacy entry points cannot open a transaction without that authority.
 
 import hashlib
 import json
-from dataclasses import fields
+from dataclasses import fields, replace
 
 from . import library_catalog_pages, library_catalog_wire, library_receipts, library_wire
 from .connected_library_authority import AccessContext
@@ -246,8 +246,24 @@ class ConnectedLibraryRepository(CatalogRepository):
                 return library_catalog_wire.original(
                     (catalog.catalog.asset(identity), catalog.get(identity))
                 )
+            from .connected_board_deletions import read as read_deleter
+            from .connected_board_savers import read
+            from .domain.connected_access import evaluate
+
             linked = catalog.linked(identity)
-            return library_wire.item(catalog.records.item(identity)) | {
+            resource = catalog.records.resource(catalog, identity)
+            # Ordinary reads need the same canonical owner as command admission.
+            # Linking groups must not hide saver/deleter attribution from their
+            # newly shared private records, including retained archive copies.
+            resource = replace(resource, owner=access.owner(resource.owner))
+            allowed = evaluate(access.principal, "View", resource)
+            saver = read(catalog.connection, identity) if allowed == "Allowed" else None
+            item = catalog.records.item(identity)
+            return library_wire.item(item) | {
+                "_last_saver": saver,
+                "_deleter": read_deleter(catalog.connection, identity)
+                if allowed == "Allowed" and item.trashed
+                else None,
                 "ownership": self._metadata(catalog, identity),
                 "is_original": False,
                 "catalog_asset_id": linked.original_id if linked else None,

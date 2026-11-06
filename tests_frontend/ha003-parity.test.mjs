@@ -11,7 +11,7 @@ const page=()=>({state:'ready',store_id:id,generation:'1',quiet,entries:[{id,ser
 const deferred=()=>{let resolve;return {promise:new Promise(yes=>resolve=yes),resolve};};
 
 test('HA-003 help comes from the authenticated WPF inventory including escaped multi-paragraph guide text',()=>{
-  assert.equal(UI_LABELS.ClearPlaygroundTooltip,'Clear the playground board.');assert.equal(UI_LABELS.OpenLibraryTooltip,'Open the board library.');assert.match(UI_LABELS.TransitionStepSizeTooltip,/Number of rows, columns/);assert.match(UI_LABELS.PlaygroundGuideClipboardBody,/\n\nCtrl\+V/);assert.match(UI_LABELS.UseTemplateTooltip,/playground/);
+  assert.equal(UI_LABELS.ClearPlaygroundTooltip,'Clear the playground board');assert.equal(UI_LABELS.OpenLibraryTooltip,'Open the library');assert.match(UI_LABELS.TransitionStepSizeTooltip,/Number of rows, columns/);assert.match(UI_LABELS.PlaygroundGuideClipboardBody,/\n\nCtrl\+V/);assert.match(UI_LABELS.UseTemplateTooltip,/playground/);
 });
 test('Schedules reject malformed metadata and never accept board payloads in row lists',()=>{
   assert.equal(schedulePage(page()).entries.length,1);assert.equal(schedulePage({state:'uninitialized'}).state,'uninitialized');

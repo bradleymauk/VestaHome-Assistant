@@ -17,6 +17,7 @@ from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_repository import SqliteLibrary
 from custom_components.vestahome.library_service import LibraryService
 from custom_components.vestahome.template_store import TemplateStore
+from tests.queued_work import assert_queued
 from tests.test_animation_player import SocketFreeTestLoop
 
 
@@ -96,8 +97,7 @@ class TemplateServiceTests(unittest.IsolatedAsyncioTestCase):
                     self.service.async_get_playground,
                     lambda: self.request(op="status"),
                 ):
-                    with self.assertRaisesRegex(LibraryStorageError, "library_busy"):
-                        await operation()
+                    await assert_queued(self, operation())
             finally:
                 release.set()
             async with asyncio.timeout(2):
@@ -177,8 +177,7 @@ class TemplateServiceTests(unittest.IsolatedAsyncioTestCase):
                 async with asyncio.timeout(2):
                     while not started.is_set():
                         await asyncio.sleep(0.001)
-                with self.assertRaisesRegex(LibraryStorageError, "library_busy"):
-                    await self.service.async_get_playground()
+                await assert_queued(self, self.service.async_get_playground())
                 operation.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await operation

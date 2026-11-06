@@ -10,7 +10,7 @@ public static partial class AppText
     public const string SettingsHomeAssistant = HomeAssistantApplicationName;
     public const string SettingsHomeAssistantDescription = "Manage the connection to " + HomeAssistantApplicationName + ".";
     public const string BoardsSettingsDescription =
-        "Edit this Vestaboard’s name, connection address, and preferences   .";
+        "Edit this Vestaboard’s name, connection address, and preferences.";
     public const string ApplicationSettingsHeading = SettingsApplication;
     public const string ApplicationSettingsDescription = "Manage your name, startup, notifications, board refresh, and animation.";
     public const string BoardNotificationsLabel = "Subscribe to updates";
@@ -23,7 +23,6 @@ public static partial class AppText
     public const string BoardNotificationsHelp =
         "Requires global Vestaboard monitoring, global toast notifications, and this Vestaboard's monitoring. Your subscription choice is retained while disabled. Publish confirmations and operation errors use the global toast setting.";
     public const string StartupBoard = "Set as startup default";
-    public const string StartupBoardSelected = "Startup default";
     public const string BoardFavoriteIndicatorHelp = "Favorite board — used as the startup default.";
     public const string BoardDefaultIndicator = "Default";
     public const string BoardIdentityPreviewHelp = "Vestaboard identity preview.";
@@ -41,8 +40,7 @@ public static partial class AppText
     public const string DeleteBoard = "delete board";
     public const string DeleteBoardConfirmationTitle = "Delete this Vestaboard?";
     public const string BoardDeleted = "The Vestaboard was deleted.";
-    public static string FormatDeleteBoardConfirmation(string boardName) =>
-        $"Delete {boardName}? \nIts protected connection settings will be removed from this computer.";
+    public const string DeleteBoardConfirmationBody = "This removes its protected connection settings and schedules from VestaHome. Saved boards and History are retained.";
     public const string SettingsSaveFailedTitle = "Settings not saved";
     public const string SettingsSaveFailed = ApplicationName + " could not save your settings.";
     public const string AiModelSetupHeading = "AI Model Setup";
@@ -50,7 +48,6 @@ public static partial class AppText
         ApplicationName + " does not include an API key. Keys, prompts, and generated content are excluded from diagnostics.";
     public const string AiProviderLabel = "1. Provider";
     public const string DiagnosticsClearHelp = "Empty the active application log. Archived logs are retained.";
-    public const string DiagnosticsCleared = "Active log cleared.";
     public const string OpenAiRequirementsHeading = "OpenAI key requirements";
     public const string OpenAiModelsPermission = "Models — Read";
     public const string OpenAiModelsPermissionHelp = "List available models: GET /v1/models.";

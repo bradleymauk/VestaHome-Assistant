@@ -26,6 +26,12 @@ class ExecutionContext:
     binding: object
     native: str
     executor: str
+    virtual_target: object = None
+
+    def check_target(self):
+        self.check()
+        if self.virtual_target is not None:
+            self.host.check_virtual(self.virtual_target)
 
     def check(self):
         host, library = self.host, self.host.library
@@ -39,6 +45,8 @@ class ExecutionContext:
             or host.settings.host.execution_epoch != self.policy_epoch
             or host.connected.authority.store.execution_epoch != self.role_epoch
             or host.bindings() is not self.binding
+            or self.virtual_target is not None
+            and host._virtual is not self.virtual_target
             or library.board_configuration.pending is not None
             or library.board_configuration.backup_held
         ):
@@ -72,6 +80,34 @@ class ConnectedScheduleHost:
         self.library = library
         self.connected = library.connected_library
         self.settings = library.shared_settings
+        self._virtual = None
+        self._virtual_provider = None
+
+    def refresh_virtual(self, coordinator):
+        """Capture native proof on-loop; workers consume only immutable metadata."""
+        provider = getattr(self.library, "assistant_playground", None)
+        virtual = provider() if provider is not None else None
+        binding = self.bindings()
+        from .domain.assistant_playground import assistant_playground_identity
+
+        if virtual is not None and (
+            virtual.identity != assistant_playground_identity(coordinator)
+            or virtual.identity in binding.native
+            or virtual.native in binding.native.values()
+        ):
+            raise ScheduleError("target_unavailable")
+        if provider is not self._virtual_provider or virtual != self._virtual:
+            self._virtual_provider, self._virtual = provider, virtual
+
+    def check_virtual(self, captured):
+        provider = self._virtual_provider
+        if (
+            captured is not self._virtual
+            or getattr(self.library, "assistant_playground", None) is not provider
+            or provider is None
+            or provider() != captured
+        ):
+            raise ScheduleError("target_unavailable")
 
     @property
     def store(self):
@@ -91,6 +127,8 @@ class ConnectedScheduleHost:
 
     def native(self, target):
         binding = self.bindings()
+        if self._virtual is not None and target == self._virtual.identity:
+            return self._virtual.native
         if target not in binding.available:
             raise ScheduleError("target_unavailable")
         return binding.native[target]
@@ -105,11 +143,15 @@ class ConnectedScheduleHost:
         ):
             raise ScheduleError("connected_policy_required")
         value = await self.settings.host.read(admission)
+        self.refresh_virtual(value.context[0])
         policy = value.document()
         return value, quiet_from_shared(policy["quiet_hours"]), policy["quiet_hours"]["time_zone"]
 
-    async def request(self, access, request, admission, fence):
+    async def request(self, access, request, admission, fence, register_check=lambda _check: None):
         value, quiet, timezone = await self.policy(admission)
+        virtual = self._virtual
+        if virtual is not None:
+            register_check(lambda: self.check_virtual(virtual))
         await self.reconcile_rotation_sources()
         content = await self.connected._call(
             partial(self.connected.repository.query, access, {"op": "policy"})
@@ -266,7 +308,7 @@ class ConnectedScheduleHost:
         document = settings.document()
         profiles = document.get("boards", document.get("appearances", []))
         available = self.bindings().available
-        return [
+        result = [
             dict(
                 id=profile["board"],
                 name=profile.get("name", "Shared board"),
@@ -275,15 +317,42 @@ class ConnectedScheduleHost:
             for profile in profiles
             if profile["board"] in available
         ]
+        if self._virtual is not None:
+            result.append(
+                dict(
+                    id=self._virtual.identity,
+                    name=self._virtual.name,
+                    special_bit=self._virtual.special_bit,
+                )
+            )
+        if len(result) > 256:
+            raise ScheduleError("target_unavailable")
+        return result
 
     async def project(self, access, entries, quiet, *, payload=False):
         def read():
             access.check()
-            profiles = access.authority.store.read().get("customizations", {})
-            rows = [
-                project(access, entry, quiet, payload=payload, profiles=profiles)
-                for entry in entries
-            ]
+            from .connected_board_savers import saver_display
+
+            role_state = access.authority.store.read()
+            profiles = role_state.get("customizations", {})
+            rows = []
+            for entry in entries:
+                row = project(access, entry, quiet, payload=payload, profiles=profiles)
+                if not row["redacted"]:
+                    if "board_saver" in entry:
+                        row["last_saver"] = saver_display(entry["board_saver"], role_state)
+                    if payload and "rotation_savers" in entry:
+                        from .domain.publication_content import decode
+
+                        rotation = decode(entry["message"])
+                        row["last_savers"] = {
+                            str(occurrence.id): saver_display(saver, role_state)
+                            for occurrence in rotation.entries
+                            if (saver := entry["rotation_savers"].get(str(occurrence.id)))
+                            is not None
+                        }
+                rows.append(row)
             access.check()
             return rows
 
@@ -403,6 +472,19 @@ class ConnectedScheduleHost:
             state["quiet"] = quiet
 
         def decorate(entry):
+            if op == "create":
+                from .connected_board_savers import capture, capture_rotation
+
+                def savers(catalog):
+                    if request.get("rotation", False):
+                        return {"rotation_savers": capture_rotation(catalog, access, rotation)}
+                    if "source_id" in request:
+                        saver = capture(catalog, access, request["source_id"], rotation)
+                        if saver is not None:
+                            return {"board_saver": saver}
+                    return {}
+
+                entry.update(self.connected.repository._transaction(savers, access=access))
             if request.get("rotation", False) and "source_generation" not in entry:
                 entry["source_generation"] = source_generation
             owner = (
@@ -449,6 +531,8 @@ class ConnectedScheduleHost:
             "private": private,
             "confirmed": confirmed,
         }
+        if "source_id" in request:
+            command["source_id"] = request["source_id"]
         return await self.connected._call(
             partial(
                 store.mutate,
@@ -507,8 +591,11 @@ class ConnectedScheduleHost:
                 binding,
                 native,
                 executor,
+                self._virtual
+                if self._virtual is not None and self._virtual.native == native
+                else None,
             )
-            context.check()
+            context.check_target()
             return context
         except Exception:
             # Holds never become publication permission or automatic local failover.

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {BoardSettingsClient,boardSettingsSnapshot} from '../custom_components/vestahome/frontend/board-settings-client.js';
 import {BoardSettingsPanel} from '../custom_components/vestahome/frontend/board-settings-panel.js';
-import {UI_LABELS} from '../custom_components/vestahome/frontend/shared-labels.js';
+import {UI_LABELS} from '../custom_components/vestahome/frontend/board-labels.js';
 import {readFileSync} from 'node:fs';
 
 const row=(id='board-a',appearance='Black')=>({entry_id:id,name:'Synthetic '+id,virtual:false,available:true,appearance});
@@ -13,7 +13,7 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{reso
 test('Every referenced shared Boards label is present in the authenticated label set',()=>{
   const source=readFileSync(new URL('../custom_components/vestahome/frontend/board-settings-panel.js',import.meta.url),'utf8');
   for(const [,name] of source.matchAll(/UI_LABELS\.([A-Za-z]+)/g))assert.equal(typeof UI_LABELS[name],'string',name);
-  assert.equal(UI_LABELS.StartupBoardSelected,'Startup default');
+  assert.equal(UI_LABELS.StartupBoard,'Set as startup default');
 });
 
 test('Board-settings replies strictly admit bounded metadata, exact revisions, and nullable legacy appearance',()=>{
@@ -60,7 +60,7 @@ function fixture(){
 function dom(callback){
   const saved=new Map(['document','Option'].map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]));
   const node=()=>({children:[],dataset:{},classList:{add(){}},append(...children){this.children.push(...children);},insertBefore(child,before){this.children.splice(this.children.indexOf(before),0,child);},setAttribute(name,value){this[name]=value;},addEventListener(){},querySelector(){return null;},querySelectorAll(){return [];},showModal(){this.open=true;},close(){this.open=false;},remove(){},focus(){}});
-  globalThis.document={createElement:node};globalThis.Option=class{constructor(text,value){this.textContent=text;this.value=value;}};
+  globalThis.document={createElement:()=>({...node(),replaceChildren(...children){this.children=[...children];}})};globalThis.Option=class{constructor(text,value){this.textContent=text;this.value=value;}};
   const restore=()=>{for(const [name,descriptor] of saved){if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}};
   try{const result=callback();if(result?.then)return result.finally(restore);restore();return result;}catch(error){restore();throw error;}
 }
@@ -89,6 +89,12 @@ test('Cancel/close invalidates pending adoption and never calls Save or changes 
   const {value}=fixture();let invalidated=0;value.client={invalidate(){invalidated++;},save(){assert.fail('Cancel must not Save');}};
   value.snapshot=snapshot();value.inputs.set('board-a',{value:'White'});value.close();
   assert.equal(invalidated,1);assert.equal(value.snapshot,null);assert.equal(value.inputs.size,0);assert.equal(value.workspace.entryId,'board-a');
+});
+
+test('Refresh refuses to discard an unsubmitted board draft',async()=>{
+  const {value,nodes}=fixture();value.snapshot=boardSettingsSnapshot(snapshot());value.inputs.set('board-a',{value:'White'});nodes.get('[data-preferred]').value='board-a';
+  const before=value.snapshot;value.client={uncertain:false,read(){assert.fail('Dirty refresh must not issue a read');}};
+  await value.open();assert.equal(value.snapshot,before);assert.equal(value.inputs.get('board-a').value,'White');assert.equal(nodes.get('[data-board-refresh]').disabled,true);
 });
 
 test('Unknown Save preserves drafts, blocks another Save, and explicit Refresh admits authoritative metadata',async()=>{

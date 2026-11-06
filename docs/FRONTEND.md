@@ -1,6 +1,417 @@
 # HA-003 frontend implementation and validation boundary
 
+Shared tooltip and action text is generated from explicitly reviewed, hash-pinned
+WPF AppText snapshots, including Rotation, Quiet Hours, refresh and unknown-author
+wording. Updating these presentation hashes does not move the protocol Git
+baseline. HA-specific time-zone, browser and connection help stays local. Remove
+only confirmed dead resources: dynamically constructed Advanced help keys and
+server-returned error-code maps remain live consumers.
+
+Managed Schedule/History tabs use accessible activation gating without native
+disabled fading or focus loss. Their existing operation owners refuse a second
+activation. The existing list surfaces show explicit loading text until fresh
+admission, with stable card/footer geometry. Failed reads keep their recovery
+owners and never initialize storage or adopt an empty successful collection.
+
+Rotation History's use in library action reads every acknowledged occurrence page
+at one run revision, with exact cursor/total/timing checks, unique occurrence IDs,
+ordered published slots and unchanged enclosing policy. It then uses the existing
+Cancel/Save/Overwrite draft review and validates current source access. It resolves
+the editor body's and rehosted footer's destination controls before replacing the
+draft. Transfer produces a detached dirty draft; it never saves, activates a target
+or publishes. Cancellation, stale authority and incomplete reads leave the prior
+draft intact. The History owner closes only after successful adoption and returns
+focus to the Rotation tab.
+
+Saved Rotation reads retain the verified disabled page until complete point reads
+and fresh authority agree; unchanged rows/carousels and scroll position survive
+adoption. Deleted refresh similarly preserves selection and a bounded visible
+payload window. Changed authority/read failures clear retained content. Category
+and record keyboard paging borrows the existing navigation/read owners. Close
+retires Rotation drag state. Manager/History/Schedule ignore old close events after
+reopen, retain admitted work through actual drainage and fence a new open against
+connection retirement. Timer and drag retirement have 100-cycle synthetic checks.
+
+Empty Rotation includes a visible blank carousel drop surface beside the existing
+minimum guidance. Opening from another tab holds intermediate content hidden in
+the fixed dialog until the validated projection is complete. Its target dropdown
+gains35px with matching footer allocation; the location icon has a20px host and
+HA icon size. Transition labels/fields align at44px and their thumbnail fits inside
+that selector. Main Manage uses WPF ManageGeometry, Save retains SaveGeometry,
+and the36px rail has18px icons with a bounded portable Settings gear. Script cards
+omit last-start subtext, add15px after the badge and use46px icon-only trash actions.
+Native import separates credential availability from temporary busy lock state.
+Copy requires a valid entered key; configuration Save retains both required
+credentials and the existing file format. Credential help belongs to inputs,
+not enclosing labels containing action buttons, so each action has one themed
+tooltip. No stored credential is read or exposed by these presentation changes.
+
+Schedule and History retain their original readers, writers, frozen receipts and
+privacy rules inside the shared manager. Tabs identify their corresponding
+tabpanel and use roving keyboard focus. Schedule has single row selection,
+Up/Down/Home/End/Page navigation and Delete-to-confirm cancellation; Ctrl/Command
+navigation moves focus without changing selection. Timing-only private rows can
+be selected without fetching content. Double-click waits for its admitted preview
+read before opening the existing editor, and retirement discards that intent.
+Replacement metadata retains the selected identity or adjacent surviving row;
+no message is retained after close or a denied connected read.
+
+Schedule actions form one right-aligned group: edit, reschedule for missed jobs,
+and calendar-X cancel publish. Connected views omit unsupported Publish now.
+Cancellation wording comes from authenticated WPF text; the glyph follows its
+reviewed Theme.ApplicationLayout geometry. Missed reasons are centered above
+previews; rotation timing is below its carousel. History adds page navigation and
+Command selection while preserving exact-snapshot multi-delete confirmation.
+Failed reads focus the conditional footer recovery action; healthy focus never
+targets its hidden original Refresh. Narrow layouts keep identities and actions
+inside the collection. The complete BACK-130 transfer follows the owner above.
+
+Board selectors and confirmation/script identities show the first supported
+logical character of the configured board name, including P for Playground
+Assistant; branding stays in the application header. The identity bit follows
+Black/White finish and keeps a theme-derived frame. Shared action-icons.js pins
+the WPF Save/History geometries and portable vector counterparts of its
+font-backed Information/Settings glyphs, without a Windows font dependency.
+Schedule/History empty messages come directly from authenticated current WPF
+AppText constants, not local overrides.
+
+Setup imports use the transparent WPF-style link action. Authentication uses a
+header-offset token action and an adjacent key/copy/save action row with real
+columns, rather than overlaying key buttons inside the field. Imported Location
+has15px additional top spacing. Floor headings have accent-derived banding and
+all floor/room icons use HA primary color; credential tooltips belong only to
+credential controls, never the Location container.
+
+Opening Rotation is read-only: it refreshes native capability metadata and Library
+sources without targets_activate, ledger initialization or scheduler handoff.
+Fresh native entries remain selectable before portable execution identities exist.
+Publish/Schedule performs explicit activation and rechecks the selected native
+entry, current view and admitted portable catalog before handing off to the
+existing action owner. Target changes or retired authority cancel the handoff;
+an uncertain original is not reactivated or resent. Metadata failure before source
+revalidation closes incomplete UI while retaining its draft.
+
+The Current refresh remains an icon button in the board action rail. Only an
+accepted current-generation refresh triggers the shared one-second green check;
+failed/retired reads do not. A healthy virtual Playground hides Reconnect and
+the redundant local-publication health line; loss of readiness restores recovery.
+Clear/Copy Live successes update the board without routine result notices.
+Necessary workspace notices are centered below the bottom Playground card.
+Native checkbox/radio accents inherit HA's configured primary color.
+Clear and Copy Live are both blocked while transition preview is active.
+
+The parent spec/transitions-v1.json is the common ordered name/description/API
+code source. WPF embeds it; import_transition_catalog.py verifies an explicitly
+reviewed SHA256 pin and generates the HA picker/backend vocabulary. Normal checks
+cannot advance the pin. The collapsed picker tooltip uses the chosen description.
+
+Library category/item/policy/content reads can wait through library_busy using
+eight bounded attempts over at most 2.95 seconds of backoff. This handles shared
+WebSocket/worker admission during opening, preserves connection-generation checks
+and propagates non-busy errors immediately. Only an explicit idempotent read
+allowlist enters that path. Setup retry, prepare, execute and original mutations
+retain their existing one-attempt/uncertain-outcome behavior.
+
+All LibraryClient metadata entry points, including raw rotation tab requests,
+use the same admitted read path. Metadata reads wait for an existing client
+request before dispatch; mutation operations do not enter that read queue or
+retry path. One exhausted busy policy probe preserves the verified view for one
+scheduled probe; repeated failures still fail closed. Actual collection or
+policy changes continue to invalidate immediately. The loopback review transport
+preserves native request overlap rather than serializing it, so it cannot hide
+tab/policy contention from product-browser verification.
+
+The native Library owner schedules at most four readers or one exclusive writer,
+with bounded FIFO admission shared by every caller. Frontend backoff alone cannot
+coordinate independent HA participants. Waiting never replays a write. Within one
+client/connection/view epoch, identical in-flight reads share one request and each
+consumer gets its own copy. Results are removed on settlement; this is no data or
+authority cache. View retirement cancels queued reads and delivery immediately,
+while an already dispatched transport retains its actual completion and admission.
+Pending mutations and their original outcome evidence are unaffected.
+A failed Rotation tab activation closes the incomplete tab and clears its pending
+indicator while retaining draft values; a later explicit tab open can retry setup.
+An old completion cannot close a newly opened tab with a different editor epoch.
+
+Computer management supports the current role-based protocol only. There are no
+legacy installations to migrate. The retired per-computer publishing/scheduling
+editor, manual Existing data migration page, legacy decoder and Save footer are
+removed. A failed initial read remains an unavailable current screen; it cannot
+fall back to old permissions or advertise an unconfirmed mode. Role management,
+pending original-operation evidence and restored-backup review remain current features.
+
+## Workspace setup failure
+
+An integration-wide setup failure significantly dims/disables the workspace
+behind a native alert dialog. The centered 28px heading uses the shared Error
+text role; keyboard/pointer access stays within the recovery surface. It links
+to HA Settings > System > Logs and the integration settings, explains the
+VH-SETUP-FAILED/reference investigation path and retains the Playground draft.
+Open logs and Integration settings are Secondary buttons; Check again is the
+Primary action. Logs opens /config/logs?filter=vestahome. Both navigation actions
+open a new tab so diagnosis/settings navigation cannot discard the retained draft.
+The visible guidance is
+short, with detailed search/reference help in the log button tooltip. HA's
+configured --primary-color feeds the centralized semantic accent role, including
+primary actions and title/focus states; physical bit colors remain independent.
+Check again reuses the existing capabilities/subscription load owner and disables
+while checking. Healthy reload closes the overlay. Disconnect retires its native
+dialog. Setup retry and unconfigured instructions stay distinct from fatal setup;
+a single unavailable physical board does not disable other loaded boards.
+
+The workspace header is a fixed flex sibling of the main content scroller.
+Compact outer/panel padding and collapsed empty notices avoid excess top/bottom
+space without reducing standard control sizes. A first accepted read clears
+obsolete setup-availability text, while uncertain-send feedback remains retained.
+The shorter desktop keeps its title visible while only main content scrolls.
+
+## Standalone Library visual parity
+
+Advanced reuses the current WPF source/preview hierarchy and its 115-DIP transfer
+from Source to Preview, within desktop viewport bounds. The reusable SourceEditor
+keeps native accessible textarea editing, a light canvas, logical line numbers,
+caret position and a separately scrolling gutter. Decoration is bounded to 4096
+logical lines; larger source remains fully editable without allocating an
+unbounded adornment tree. It never truncates source. Mode-specific Undo/Redo uses
+the existing 25-entry editor history bound. Source/history/adornments retire on
+tab exit or Library close, and stale close events cannot clear a new session.
+The footer contains only the standard Primary Use in Playground action.
+Only its tab exists before first activation; hidden Advanced content is not
+built or repainted. Reset/disconnect retires the source owner synchronously,
+independently of queued native close events. Request processing drains through
+one iterative owner rather than retaining recursive frames during sustained
+typing. Rendering notification faults cannot strand busy state or start work
+after retirement. Fixed request/reply/presentation stages remain available for
+investigation without retaining exception payloads or invoking error getters.
+Existing official VBML examples are copied from WPF's current catalog; backend
+tests compile all thirteen supported examples. Note remains disabled. This does
+not enable deferred Templates or AI.
+
+The native admin command `vestahome/source_preview` accepts exactly mode
+(`text`, `vbml`, `logical_json`), source and action (`preview`, `format`, `compact`,
+`repair`). Source and formatted output are limited to 131072 characters. Preview
+returns a complete logical message and replacement count; formatting returns
+source only and requires fresh preview before applying changed content. Repair
+removes comments/trailing commas only; duplicate members remain errors.
+The pure source_preview owner reuses format_text, compile_vbml and LogicalMessage.
+Its responder uses HA's executor, a connection-owned single-flight lease and
+principal/retirement fences; no publisher, Library store or scheduler is involved.
+Cancelling the handler suppresses its reply while retaining admission until the
+independent executor worker finishes. Late worker exceptions are observed without
+raw event-loop logging; a new request remains busy until actual drainage.
+The browser likewise serializes requests and validates only the latest source.
+No draft, parser payload or arbitrary upstream error code enters persistence or
+diagnostics. Synthetic review changes only the transport/executor boundary.
+
+Shared rotation carousels use the existing bundledMark renderer for canonical
+package identities. The identities-only projection is checked against the admitted
+graphic-catalog-v1.json; it grants no access, provenance or publish permission.
+It covers drafts, browse, Deleted and History without adding wire fields or
+fetching private source payloads for decorations. Drag images remove those badges
+and retain the existing board-only preview.
+
+Boards follows the current WPF GraphicsLibraryView and BoardCarouselTileView:
+readable 210 by 70 logical previews, fixed bundled marks, single-line category
+labels with full-name tooltips, aligned Secondary counts and a centered Add
+category button. Only the scrolling rail owns a scrollbar gutter. Native details
+content joins its parent's flex layout so its footer really centers and anchors.
+The ordinary Boards footer has Delete and Use in Playground at the right, with
+no extra Save a copy action. The owner's subsequent cross-platform refresh rule
+supersedes the left-aligned manual button: automatic entry/change refresh and a
+conditional far-left recovery action after failed reads, with no Refresh menu. Audit existing
+lifecycle and error ownership before removing a button. Normal Playground Save
+retains the existing captured-draft, collision and guarded writer owners.
+The main dialog defaults to at most 1100 by 835 CSS pixels and remains bounded
+by its viewport. The owner specifies desktop use only; retain WPF's desktop
+category rail and validate ordinary desktop window resizing and desktop zoom.
+This applies to the entire frontend, including Settings and Quiet Hours: no
+phone/mobile-specific UX, phone reviews, mobile emulation or phone-sized viewport
+checks. Mobile scope requires explicit owner resumption. Existing phone review
+artifacts are historical evidence, not acceptance requirements.
+Parent TODO BACK-130 owns tab ordering, progress and installed acceptance.
+Recovery Refresh rehosts each screen's existing read action at the far left of
+the black action row, only when needed. There are no title-bar Refresh menus.
+The helper starts no separate read loop
+or retries writes. Manage observes History metadata only while visible, stops
+on close, and preserves selection/preview for equal metadata. Schedules retains
+its existing watch. Dirty Settings editors block reload until saved or canceled;
+uncertain saves retain their original-result recovery path. Confirmation dialogs
+return keyboard focus to a visible recovery action or the current tab.
+All Library tabs share one 900 CSS pixel default height, constrained by the
+viewport and owner resizing; entering Rotations never changes window size.
+The full-width publication footer and scrolling draft remain separate. Compact
+Transitions use normal rows rather than inheriting the main composer's subgrid.
+The source track remains explicitly visible during composition. Minimum-two
+guidance belongs to the empty draft and disabled action tooltips, not a duplicate
+line beneath the frame. Timing steppers and Now/Schedule share consistent theme
+treatment. The target selector reuses the main board identity/selection picker.
+Its target/timing/publish/save arrangement follows WPF;
+ordinary Library tabs keep their action footer. Shared carousel occurrence
+nodes retain identity and use the existing confirmed-projection motion helper.
+
+Library layout also owns the existing confirmed-order motion helper reused by
+Settings and category/card rails. Retained nodes animate only after a confirmed
+projection; reduced motion suppresses that animation. Same-session category
+navigation and confirmed reorder retain the last verified carousel/counts while
+interaction is disabled, then adopt freshly validated content. This is an inert
+presentation, never permission or a mutation baseline. Initial reads, known
+authority loss, failed reads and changed collection/policy clear affected pixels.
+The existing policy/source/revision checks and no-replay rules remain mandatory.
+Board drag visuals contain the 210 by 70 preview alone;
+existing category targets use a solid outline, while Add uses the dotted/filled
+affordance. Escape retires both the visual and the drag owner. Long-name category tracks
+have an explicit zero minimum so labels truncate without widening hit targets.
+
+Native HA rotation metadata supplies explicit can_restore/can_purge flags through
+the established controller principal and Restore/Purge policy. can_edit still
+means active editing and remains false for trashed records. Portable desktop
+metadata keeps its existing shape; commands retain normal prepare/execute guards.
+Deleted revalidates the selected lifecycle capability before each command and
+checks metadata/detail agreement. Unknown actors and dates remain explicit.
+
 ## Rotation editor and records
+
+Normal board setup/edit is the only HA configuration interface. The redundant
+Shared board settings panel, its enable/refresh actions and unused UI labels are
+retired. NativeBoardMetadataSync derives metadata from confirmed native results,
+reuses guarded target activation, current server registration candidates and
+actor-bound profile receipts, and copies no keys. It matches exact physical Board
+IDs, retains existing portable identities and checks UI/connection/collection
+retirement. Lost metadata results use original lookup before further changes;
+there is no native-save replay or physical apply/publication. Legacy unshared
+content remains native. Retiring the panel does not delete shared settings/data.
+
+Opening Rotation reads native target metadata only; explicit Publish/Schedule
+activates and rechecks its existing target/executor owner. A standalone HA
+administrator needs no enrolled computer. Native target metadata refresh keeps
+live preview mapping current without rebuilding or replacing the draft. Activation
+retains existing native schedules/receipts and never catches up work.
+
+Boards exposes its category rail directly; Rotation immediately follows Boards,
+with the same underline treatment. Rotation's Boards/Rotations headings appear
+only when saved rotations exist, retain exactly one open section and cancel idle
+category edits when switching. Background metadata refresh preserves that section
+while revalidating the draft. Explicit hidden rules prevent layout display styles
+from resurrecting inactive Rotation or Deleted navigation. Deleted retains its
+own exclusive sections, shared category spacing and Secondary counts. Rotation's
+footer responds to the actual editor width, including a resized category rail.
+
+Native browser Library admission failures produce unauthorized, distinct from
+storage failure. Browser administrator review still excludes dedicated/long-lived
+API tokens; these cannot certify normal-browser standalone acceptance. Standalone
+Library, rotations and schedules do not require a paired Windows computer. Their
+installed visual/functionality acceptance remains in the parent BACK-130/066.
+
+The resumed WPF parity pass uses functionality and visual hierarchy together.
+rotation-draft-review.js supplies the shared cancel/save/overwrite decision and
+blank-name save modal over the editor's existing lifetime and guarded writer.
+The new dialogs use explicit Primary/Secondary action families, Accent headings,
+25px indented Primary help/fields and right-aligned footer actions. Browse
+selection does not hydrate a definition; pencil Edit and double-click share the
+same captured-revision load. Collision cancellation retains the entered name
+and category; new save openings discard old input. Successful saving uses the
+existing transient button feedback, with no routine success status message.
+Collision review uses the existing RotationCarousel and logical board renderer
+over a validated current point read. All Rotations spans the category tree;
+empty folders remain visible and numeric counts share a right-aligned Secondary
+column independently of the folder label.
+The rotation browser replaces the visible native saved selector with
+record-row.js headers and real RotationCarousel previews. Eight-record paging
+bounds content retention. Header dates omit time; author/date/name columns and
+upper-right trash/pencil actions share geometry. Rows and nested carousels keep
+single selection with pointer modifiers and keyboard navigation. Selected-row
+Publish/Schedule use captured saved content, leaving the draft untouched; the
+target selector is shared and returns to its original composer order on exit.
+Existing original/uncertainty review remains accessible from the browser.
+
+The Save category picker reuses the Board picker's Add footer. The rail, Save
+picker and drag-to-create share rotation-category-creation.js: blank naming,
+top-level creation, fresh collection/authority/root checks, guarded commit and
+confirmed identity. Nested Add retains the parent's input; the editor tracks
+every open review dialog so close/retirement dismisses the whole stack. A committed
+category remains if Save is cancelled or the subsequent move fails. Unknown
+creation never starts the dependent write. Drop-to-create uses a dotted eligible
+target and filled Accent hover, reads only drag types on hover and checks the
+scoped payload on drop. The move revalidates the exact source revision, permission
+and destination. Neither dependent write is automatically replayed.
+
+rotation-composer-layout.js rehosts existing timing, publication and Save controls
+into a responsive footer. Name/category fields live only in the Save modal; hidden
+state controls remain under the draft owner. A centered chevron adds the selected
+source. The lower carousel has the shared empty prompt/preview caption; three old
+move/remove text buttons are hidden. Upper activation/context Add and lower
+double-click/context Remove act on the clicked identity. Alt+Left/Right and Delete
+retain occurrence identity, pixels and transitions, with busy/unresolved/lifetime
+guards. Color Field is refused before a source read. Zero/one-board drafts and
+retained saved rotations cannot Save/Publish/Schedule; disabled controls explain
+the minimum, while retained content stays readable.
+
+rotation-target-preview.js borrows the main selector and current BoardSession.
+Native capabilities optionally project shared_board from trusted available
+bindings, never names. Exact shared/native identities link the selectors. The
+footer paints cached pixels, a logical initial/name and themed connectivity dot
+with a stale/connected tooltip. It opens no subscription or polling loop.
+Unmapped/ambiguous targets, retirement or a session belonging to another native
+entry clear old pixels. Portable schedule/desktop target schemas are unchanged.
+
+record-identity.js supplies the name/date stack for rotation rows, History,
+Schedule and Deleted board rows. Formatting and actor selection stay with their
+existing owners. Schedule repeat/state/zone/ownership/Quiet Hours chips sit
+outside that stack and wrap independently. History's publication-kind description
+remains accessible without entering its date text. Schedule/History rotation
+previews share one timing-caption helper.
+
+Deleted uses separate Boards/Rotations category sections with exactly one open.
+The original Board rail is rehosted, retaining its existing recovery owner; both
+sections share the Library's adjustable category width. deleted-rotations.js owns
+rotation navigation, metadata selection and a bounded definition window, not the
+editable draft. Initial refresh stages eight previews before adopting the view.
+Scrolling loads missing definitions in batches of eight within a 24-record
+window; metadata row shells and selection survive window changes. Category
+changes retain current rows until fresh previews pass the owning policy proof.
+There are no rotation record-page controls or outer horizontal scrollbar.
+
+Rows use record-row.js with an explicit deleting-actor slot, deletion date/time
+and real occurrence carousels. An absent actor remains Unknown author and an
+absent historical date remains unavailable; creator, last saver and current user
+are never substituted. Rotation deletion-actor persistence is a separate remaining
+backend gap, tracked in the parent TODO. Ctrl/Shift and keyboard selection span
+metadata rows beyond the preview window. Multiple selection replaces per-row
+actions with footer trash/restore; single selection retains row actions.
+
+Restore and cancel-first permanent deletion preflight every captured identity,
+revision and permission before the first write. Each existing writer operation
+also checks expected collection, policy revision and generation. Only confirmed
+results advance the batch generation; uncertainty, denial or changed authority
+stops the remaining set without replay. Original receipts remain with LibraryClient.
+Refresh delegates to the permanent Library owner and preserves unrelated drafts.
+Close, disconnect and refresh retire cached rows, dialogs and selection; both late
+successes and errors are fenced from a reopened view. The legacy Rotation Deleted
+checkbox/controller is removed. Board scroll-layout parity and native geometry/
+focus acceptance remain separate; TODO owns implementation and acceptance status.
+
+Library rotation categories use the same inline Cancel/Save editor and context
+menu as Boards. Outside clicks and section collapse cancel idle edits. Add uses
+a fresh naming modal and the top-level root. Empty removal skips confirmation;
+nonempty removal uses the shared styled decision with counts. Drag-to-category
+uses the first board as its pointer-following preview, scoped identity transfer,
+Accent eligible/hover states and exact metadata/revision/generation checks.
+Confirmed category actions stay quiet. Section summaries have a five-pixel gap
+and a divider. The permanent rename/reparent sidebar fields have been removed.
+
+Ordinary Library generation updates now refresh the catalog without replacing
+rotation entry pixels/order, timing or name. A Secondary loading notice replaces
+draft/browser previews during source validation, with no routine success message.
+The current draft and its dirty baseline are both subject to source visibility
+checks. A changed collection/policy, lost source access or unconfirmed validation
+still clears the cached draft and its previews. Changed public originals retain
+edits without silently rebinding their overwrite revision. Refresh retains pending
+operation receipts, restores focus only in its own lifetime and performs no write
+or publication. The same checks apply to inactive drafts and explicit refresh.
+
+DOM tests cover state and semantic roles; installed responsive geometry, focus
+and screenshot acceptance remain separate under parent BACK-066. Parent TODO
+BACK-130 owns remaining work, sequencing and acceptance. HA AI remains deferred.
 
 rotation-editor.js owns a cancellable Library presentation draft over the normal
 Library source carousel, categories and Color Field controls. Its writer is the
@@ -62,6 +473,34 @@ It never starts an unattended scheduler or contacts a board. Normal product setu
 does not infer these participants from the review fixture.
 
 ## Shared tab theme
+
+The HA-only Customization page uses the shared Settings header, scroller and
+black footer. Its VestaHome Assistant author badge and name are read-only.
+Simple and Realistic preview cards stage a browser-local presentation choice;
+explicit Save persists it, while Cancel discards it. Existing preferences default
+to Realistic without a storage write. This choice changes bit shading only,
+independently of physical board finish and logical colors; no color customization
+is offered. Failed persistence restores the previous rendered preference.
+
+Workspace branding is SVG geometry with a primary-theme frame, including the
+compact target selector. UI chrome, focus, hover and tooltip borders derive from
+the HA primary color; logical White bits and physical White finish remain data.
+ThemedTitles delegates legacy title rendering to one view-owned popover and
+restores title/accessibility ownership on close or teardown. Author and script
+state badges use the same tooltip surface without native title chrome.
+
+Main publication feedback is error-only, red and separated by 10px. Schedule and
+History retain their existing admission/execution owners while sharing transparent
+record selectors, theme-aware destination bits, inline previews and icon actions.
+This is a presentation increment, not complete schedule-feature parity.
+
+Script Attach/Replace uses the common board identity, native script-category
+groups, configured script icons and direct/device Area metadata. Optional registry
+reads are bounded, read-only and fenced by the popup catalog, generation and
+connection. They never change script availability or saved registry identity.
+Rows use primary-theme selection; status is a right-aligned tooltip badge.
+Attach/Replace are primary actions and removal is an explicit preceding trash
+icon. Browsing, selecting and attaching never start the script.
 
 `tab-theme.js` owns tab text, selection, unselected transparency and keyboard
 focus across Settings, Sharing, Playground guide, Manage and Library tabs.
@@ -181,6 +620,12 @@ bounds with a fixed 1.4px rounded stroke rather than a padded icon canvas.
 Schedule/History uses the Library pill-container, inset selection and underline.
 Settings Categories omits the built-in Saved identity from rendered rows only;
 Saved remains in authoritative ordering and Library/save pickers.
+Boards and Rotations use separate expandable Settings sections and the same
+inline row controls. The section owner retains one open section and each
+section's footer controls. SETTINGS.md owns add/rename/removal, read authority,
+empty deletion, modal geometry and local rotation ordering. Settings and the
+Library rail share the identity-only order preference and insertion semantics;
+the draft category picker follows that order without changing its value.
 Category counts remain in their existing columns, right aligned and number-only;
 successful category reads clear the loading status without a loaded message.
 Boards uses a name/location header with WPF's original room pictograms, an
@@ -204,11 +649,42 @@ select presentation when supported and retaining native selection semantics.
 Refresh is first/far left in popup footers, including Library and Settings' moved
 footer owners. Routine category/schedule refresh and category-save/order success
 chatter is omitted without removing loading/error/outcome guidance.
+Settings use one existing refresh action in the black footer, visible only for a
+failed read, unresolved outcome or recovery state reported by its owner. No
+Settings overflow refresh menu or inline Retry is added. The button remains
+outside scrolling message text; category refresh follows its active footer.
+The main workspace failure notice uses the shared red error/alert treatment and
+10px of top margin.
+
+HA board Add and Edit share one Area picker. Non-selectable floor headings and
+indented room options preserve HA floor and area registry order. Configured floor
+and room icons are read from the current hass context; only admitted Area IDs are
+selectable. No Area remains selectable and unassigned rooms appear last. Keyboard
+navigation skips headings, Escape closes only the picker, and the native popover
+keeps it above dialog clipping with light dismissal. Existing hidden select values,
+validation and disabled/uncertain guards remain authoritative. This changes no
+WPF control, registry ordering or stored settings schema.
 Board-editor body content uses equal 25px side insets, an additional 30px control
 inset beneath labels and focus clearance within its scroller. Cards inset the
 identity board 25px. Black/White choices use WPF's 3x7 decorative samples with
 their label on the bits; this does not add a supported board size or alter the
 6x22 message contract.
+
+Delete confirmation uses the shared title "Delete this Vestaboard?", an indented
+board identity visual and indented storage-specific explanation. The actions are
+secondary "cancel" and destructive "delete board" with theme-aware focus. HA's
+copy names its connection, entities and schedules; WPF names protected local
+connection settings and schedules. Neither implies Saved/History deletion.
+After confirmed deletion, refresh native metadata once and, if the deleted target
+was active, select the next available physical board or Playground Assistant.
+Uncertain DELETE is never replayed. The main board selector uses the same themed
+identity row and keyboard/popover behavior as the Area picker.
+
+The setup entry screen keeps the titlebar dismissal and omits its footer cancel.
+Import configuration aligns its icon and text in one button. Credential request,
+copy and backup actions align beside their fields. Imported authentication shows
+the shared Area picker: a name match selects the room; an unmatched location is
+an inline validation error and blocks verification until a room is selected.
 
 Library Saved timestamps and Deleted category/Template metadata use the same
 10px inset as WPF, with no Type label. Deleted requests optional bounded category
@@ -2138,3 +2614,120 @@ installed-browser focus/auth/runtime acceptance remains BACK-066.
 | LibraryRecovery | Immutable confirmation captures and command completion; retire UI state independently of pending client originals. |
 | LibraryClient / owned writer | Exact session, pending descriptors and original lookup; commands never infer rollback or replay a write from a closed surface. |
 | LibraryPanel | Composition, rendering, fresh point/order validation and focus/client callbacks; shared policy/theme and production preview remain central. |
+
+## Integration and sidebar branding
+
+The integration card uses brand/icon.png, rendered from the Windows V bit icon
+generator with only the border changed to Home Assistant Blue (#18bcf2). Windows
+keeps its orange border. The sidebar uses mdi:alpha-v-box-outline so the V occupies
+more of Home Assistant's standard icon slot than the narrow letter glyph. Sidebar
+size, foreground, selection and contrast remain owned by the Home Assistant theme.
+# Pairing cards
+
+Deleted rotation badges use the existing action-attribution owner, matching the
+deleted record's exact collection, ID and revision. Missing historical evidence
+stays unknown; creator metadata is never substituted. Native recovery flags
+reflect existing Restore/Purge policy while can_edit remains false. Native
+bundled originals offer Restore and disable policy-denied permanent deletion,
+including mixed bulk selections. Portable desktop metadata is unchanged.
+
+The Library tab wording is pinned to Rotations in both central text owners,
+per the parent spec/board-rotations.md. The main board composer and Rotations
+reuse publicationControls for Now/Schedule/Publish presentation and the existing
+schedule editor. Their operation owners retain their own validation/execution.
+The rotation publication controls are rehosted in the real Library footer;
+the draft's scroll region must not be covered by a sticky publication panel.
+refresh-menu.js rehosts each screen's actual read button, retaining its command
+and busy state. Its inline Retry helper takes an explicit owner failure predicate
+and delegates only to that read action. It owns neither polling nor mutation
+recovery. Library's existing storage-admission Retry reloads the collection when
+ready, but leaves uncertain originals to their separate recovery controls.
+
+Pending computer approval uses the real user badge and name above the computer
+name, with the primary approval action aligned right. These names and colors
+are self-described display metadata and never establish authority. Approved
+user/computer cards end with a divider before About roles. Friendly computer
+labels appear in normal headings; enrollment identifiers remain technical data.
+
+Computer details use a destructive Revoke access button, an accessible role
+selector without a duplicate visible Role label and individual role descriptions
+on the options and overview badges. The selected role's description is available
+to assistive technology without overriding hovered-option tooltips. Technical
+identifiers use a two-column table with row headers and wrapping values.
+
+The focused composer input handles Ctrl+A (Command+A on macOS) as full 132-cell
+selection without a content edit. Text fields elsewhere keep browser text
+selection. Alt/Shift combinations are not treated as this shortcut.
+
+The workspace header displays the reviewed rendered V bit image as decoration
+beside the title. Its PNG bytes are identical to the integration icon, explicitly
+source-admitted and included in frontend revisioning. It replaces the duplicate
+sidebar-menu button. Library initial admission waits for an existing client
+request to drain, then validates the active dialog/session before its read;
+mutation refusal, original retention and no-replay rules stay unchanged.
+
+Home Assistant action settings use an indented, vertically spaced subtitle and
+divider, and list native Playground entries as eligible targets. Shared Playground
+Assistant uses the same native identity and configured action across desktop
+clients. The backend admits actions only after a successful virtual commit.
+
+Settings > Quiet Hours uses the WPF title and Monday-first
+weekly editor. Start/End headings stay pinned above the independently scrolling
+week, with the shared zone and enable control in the card header and review in
+the common pinned Settings footer. Desktop resizing retains accessible weekly
+controls and footer actions. The HA primary theme owns accents/focus;
+there are no color customization controls. Review admits only changed, valid
+drafts; Cancel preserves them, and explicit confirmation uses the existing policy
+revision and uncertain-original owner without retries. Only errors appear in
+footer feedback, with 10px top margin; successful saves use the existing button
+feedback. Disconnect retires the Quiet Hours editor and any open review.
+Quiet Hours waits for an already admitted board-settings read to drain before
+its own request, then rechecks the active page/session. Closing withdraws waiting
+work; this boundary adds no retry, settings mutation or permission requirement.
+
+Desktop workspace rails share 36px border-box buttons and 18px centered glyphs,
+including Current refresh and Preview information. Focus rings are inset by 2px
+for buttons, fields, tabs, summaries and validation errors so fixed footers and
+scrolling containers cannot crop them. Main-window transient information is not
+displayed; Library Save does not inject a main-window notice. Errors retain their
+10px top margin. Category expanders use padded circular chevrons matching WPF,
+and an empty manageable category list reads centered secondary-color no categories.
+Quiet Hours uses one right-card title, without a duplicate Shared Quiet Hours
+heading or nested card. Its help explicitly identifies HA's time zone; the stable
+internal scheduling route is retained.
+
+Rotation opening immediately shows its inert structural editor and pinned footer.
+Old occurrence pixels remain hidden until existing source/authority validation
+completes; failures and retirement retain their existing invalidation owner. Empty
+drafts keep the same 140px carousel and arrows, with WPF's centered empty guidance
+inside the drop area. Adding/removing the first/last occurrence preserves carousel
+and preview-caption positions. Transition controls appear only for a selected
+occurrence. Source carousels share the Boards left/right insets. The target preview
+fills the selector width with board proportions retained. Bundled marks have one
+symmetric SVG frame using the HA primary theme, without a second wrapper border.
+
+The existing transition details/selection owner presents its list in a manual
+top-layer popover, above carousels and modal scroll clipping. The menu uses WPF's
+78px row cards, 260px maximum list height, 68x42 thumbnails, secondary descriptions
+and a selected-only accent frame/dot. Hover changes the surface, not selection.
+Escape closes only the picker; selection, focus departure, disabling, scrolling,
+resizing and retirement close it and release temporary listeners. No transport,
+write, publication or subscription owner changes.
+
+Rotation additions return keyboard focus to the newly selected occurrence through
+the existing completed-work focus owner. Delete removes that occurrence from the
+editor, including after a native drop; input fields retain text editing and the
+upper source is never deleted by this shortcut. The target preview fills its
+allocated footer column above a centered compact selector. Rotation navigation
+pins All Rotations first and the protected Rotations root last, retaining local
+user-category ordering between them. Saved viewers use WPF's symmetric 27px
+preview insets and a right-aligned target/publication footer. An admitted empty
+Rotation collection remains browseable; deleting its last saved item preserves
+the target control, restores it when returning to Boards, and retains the draft.
+
+History timestamp admission accepts canonical UTC timestamps with no fraction,
+six Python fractional digits or seven .NET fractional digits. It preserves the
+original string without rounding. Library timestamp admission remains unchanged.
+Ordinary and mixed Rotation History use this same History-specific validator.
+Failed reads hide Initialize and Upgrade; only an admitted first-use response
+can expose Initialize. A read failure never initializes or replaces storage.

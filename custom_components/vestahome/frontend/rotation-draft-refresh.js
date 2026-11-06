@@ -1,0 +1,39 @@
+import {libraryError} from './library-client.js';
+import {ROTATION_LABELS} from './board-labels.js';
+
+const content=editor=>{const value=JSON.parse(editor.draftSnapshot());delete value.category;return JSON.stringify(value);};
+
+// One read-only refresh borrows the editor's existing draft. No copied payload
+// store, write, retry or execution state is introduced. Hidden content is only
+// revealed after every distinct source and the enclosing authority are current.
+export class RotationDraftRefresh{
+  constructor(editor){this.editor=editor;}
+  begin({retainPixels=false}={}){
+    const editor=this.editor,capture={epoch:editor.epoch,content:content(editor),saved:editor.saved,category:editor.navigation.selected,selection:editor.savedSelect.value,scroll:editor.browser.host.querySelector('.rotation-browser-rows')?.scrollTop||0};
+    editor.refreshPending=true;editor.refreshRetained=retainPixels;editor.categories?.cancel(false);if(!retainPixels){editor.browser.clear();editor.navigation.clear();editor.carousel.host.replaceChildren();}editor.sync();return capture;
+  }
+  current(capture,check){check();if(capture.epoch!==this.editor.epoch||capture.content!==content(this.editor)||capture.saved!==this.editor.saved)throw libraryError('owned_cancelled');}
+  async validate(capture,policy,check){
+    const editor=this.editor;this.current(capture,check);
+    // The dirty baseline can still contain an occurrence removed from the
+    // current draft. Validate it too before retaining any captured pixels.
+    const baseline=editor.cleanDraft==null?[]:JSON.parse(editor.cleanDraft).entries,original=capture.saved?.definition?.entries||[];
+    if(!Array.isArray(baseline)||!Array.isArray(original)||[editor.entries,baseline,original].some(entries=>entries.length>120))throw libraryError('invalid_library_response');
+    const identities=new Set([...editor.entries,...baseline,...original].map(entry=>entry.board));
+    for(const identity of identities){await editor.owner.client.validateRotationSource(identity);this.current(capture,check);}
+    if(capture.saved){
+      const value=await editor.owner.client.transport('request',{version:2,op:'rotation_metadata',collection:policy.collection,identity:capture.saved.id});this.current(capture,check);
+      if(value?.id!==capture.saved.id||typeof value.revision!=='string'||!/^[1-9][0-9]{0,18}$/.test(value.revision)||BigInt(value.revision)>=2n**63n||value.private!==false||value.ownership?.private!==false||typeof value.trashed!=='boolean'||typeof value.can_edit!=='boolean')throw libraryError('invalid_library_response');
+      if(value.trashed)throw libraryError('connected_unauthorized');
+      capture.detach=value.revision!==capture.saved.revision||!value.can_edit;
+    }
+    editor.navigation.selected=capture.category;
+  }
+  commit(capture,check){
+    const editor=this.editor;this.current(capture,check);
+    if(capture.detach){editor.saved=null;editor.cleanDraft=null;editor.host.querySelector('[data-rotation-status]').textContent=ROTATION_LABELS.RotationDraftRecordChanged;}
+    if(editor.navigation.items.some(row=>row.id===capture.selection))editor.savedSelect.value=capture.selection;
+    const rows=editor.browser.host.querySelector('.rotation-browser-rows');if(rows)rows.scrollTop=capture.scroll;
+    editor.refreshPending=false;editor.refreshRetained=false;editor.render();
+  }
+}

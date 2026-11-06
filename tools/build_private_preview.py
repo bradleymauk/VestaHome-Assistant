@@ -1,5 +1,6 @@
-"""Package committed product files and a disconnected demo; never install or connect."""
+"""Package explicit product snapshots and a disconnected demo; never install or connect."""
 
+import argparse
 import hashlib
 import io
 import json
@@ -14,10 +15,15 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from custom_components.vestahome.domain.presentation import review_metadata as typing_metadata  # noqa: E402
+from tools.validate import PUBLIC_BINARY_ASSETS  # noqa: E402 - Shared reviewed asset bytes.
 
 MODULES = (
     "index.js",
+    "action-icons.js",
+    "workspace-link.js",
+    "workspace-error.js",
     "editor.js",
+    "transition-catalog.js",
     "session.js",
     "styles.js",
     "shared-labels.js",
@@ -25,15 +31,29 @@ MODULES = (
     "library-client.js",
     "library-names.js",
     "library-panel.js",
+    "refresh-menu.js",
+    "advanced-panel.js",
+    "advanced-source.js",
+    "official-vbml-sources.js",
+    "source-editor.js",
+    "bundled-source-identities.js",
     "rotation-editor.js",
     "rotation-navigation.js",
-    "rotation-management.js",
+    "deleted-rotations.js",
+    "deleted-rotation-reader.js",
+    "rotation-draft-review.js",
+    "rotation-draft-refresh.js",
+    "rotation-browser.js",
+    "rotation-categories.js",
+    "record-row.js",
+    "record-identity.js",
     "publication-controls.js",
     "transition-controls.js",
     "integer-stepper.js",
     "rotation-metadata.js",
     "rotation-components.js",
     "rotation-history.js",
+    "rotation-history-transfer.js",
     "library-policy-watch.js",
     "library-hover-preview.js",
     "library-context-menu.js",
@@ -51,6 +71,8 @@ MODULES = (
     "manage-panel.js",
     "settings-panel.js",
     "publish-actions-panel.js",
+    "publish-action-cards.js",
+    "publish-action-picker.js",
     "profile-panel.js",
     "author-badge.js",
     "special-bit.js",
@@ -63,13 +85,18 @@ MODULES = (
     "board-settings-client.js",
     "board-settings-panel.js",
     "shared-board-settings-client.js",
-    "shared-board-settings-panel.js",
+    "native-board-metadata-sync.js",
     "shared-quiet-hours-client.js",
     "shared-quiet-hours-panel.js",
     "quiet-schedule-review.js",
     "board-native-actions.js",
     "board-setup-fields.js",
     "board-details-editor.js",
+    "area-picker.js",
+    "board-identity.js",
+    "brand-mark.js",
+    "themed-tooltip.js",
+    "script-picker-details.js",
     "board-feedback.js",
     "button-families.js",
     "tab-theme.js",
@@ -83,6 +110,15 @@ MODULES = (
     "board-management-text.js",
     "board-configuration-file.js",
     "category-settings-panel.js",
+    "application-category-settings.js",
+    "rotation-category-settings.js",
+    "rotation-category-order.js",
+    "rotation-category-creation.js",
+    "rotation-composer-layout.js",
+    "rotation-target-preview.js",
+    "rotation-category-sorting.js",
+    "category-order-gesture.js",
+    "category-delete-review.js",
     "settings-information.js",
     "settings-resources.js",
     "template-client.js",
@@ -92,6 +128,7 @@ MODULES = (
     "playground-guide.js",
     "guide-bit-hover.js",
     "schedule-panel.js",
+    "record-navigation.js",
     "color-pattern.js",
     "library-review.js",
 )
@@ -109,19 +146,63 @@ def version_review_imports(text, revision):
     return text
 
 
-def package_bytes(sources, revision, metadata):
-    """Create deterministic bytes from an explicit committed-source snapshot."""
+def snapshot_identity(sources):
+    """Identify captured product/review bytes without pretending they are a commit."""
+    digest = hashlib.sha256()
+    for name, data in sorted(sources.items()):
+        if not name.startswith("custom_components/vestahome/") and name not in (
+            "tests_frontend/review.html",
+            "docs/PRIVATE_PREVIEW.md",
+        ):
+            continue
+        encoded = name.encode("utf-8")
+        digest.update(len(encoded).to_bytes(4, "big"))
+        digest.update(encoded)
+        digest.update(len(data).to_bytes(8, "big"))
+        digest.update(data)
+    return digest.hexdigest()[:40]
+
+
+def working_tree_sources(root):
+    """Capture only product/review inputs; no app data, credentials or build output."""
+    directory = root / "custom_components/vestahome"
+    paths = [
+        path for path in directory.rglob("*") if "__pycache__" not in path.parts and path.is_file()
+    ]
+    paths += [root / "tests_frontend/review.html", root / "docs/PRIVATE_PREVIEW.md"]
+    sources = {}
+    for path in sorted(paths):
+        if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
+            raise ValueError("Review sources must remain inside the checkout.")
+        sources[path.relative_to(root).as_posix()] = path.read_bytes()
+    return sources
+
+
+def package_bytes(sources, revision, metadata, *, working_tree=False, base_revision=None):
+    """Create deterministic committed preview or explicitly labelled working-tree review bytes."""
     if re.fullmatch(r"[0-9a-f]{40}", revision) is None:
         raise ValueError("Use a complete source commit identity.")
+    if working_tree and (
+        type(base_revision) is not str
+        or re.fullmatch(r"[0-9a-f]{40}", base_revision) is None
+        or revision != snapshot_identity(sources)
+    ):
+        raise ValueError("Working-tree review requires its actual snapshot and base identity.")
     files = {}
     for name, data in sources.items():
         path = PurePosixPath(name)
         if path.is_absolute() or ".." in path.parts or "\\" in name:
             raise ValueError("Invalid source path.")
         if name.startswith("custom_components/vestahome/"):
+            if name in PUBLIC_BINARY_ASSETS:
+                if hashlib.sha256(data).hexdigest() != PUBLIC_BINARY_ASSETS[name]:
+                    raise ValueError("Public asset differs from reviewed bytes.")
+                files[name] = data
+                continue
             if (
                 path.suffix not in {".py", ".json", ".js"}
                 and name != "custom_components/vestahome/services.yaml"
+                and name != "custom_components/vestahome/UNICODE-LICENSE.txt"
             ):
                 raise ValueError("Unexpected runtime package content.")
             files[name] = data
@@ -132,6 +213,9 @@ def package_bytes(sources, revision, metadata):
         files["www/vestahome-preview/" + name] = version_review_imports(source, revision).encode(
             "utf-8"
         )
+    icon = "custom_components/vestahome/frontend/icon.png"
+    if icon in files:
+        files["www/vestahome-preview/icon.png"] = files[icon]
     review = sources["tests_frontend/review.html"].decode("utf-8")
     if review.count("__TYPING_METADATA__") != 1 or review.count("__PREVIEW_VERSION__") != 1:
         raise ValueError("Review template must declare metadata and version placeholders once.")
@@ -152,6 +236,15 @@ def package_bytes(sources, revision, metadata):
         "staticLibraryBackend": False,
         "files": {name: hashlib.sha256(data).hexdigest() for name, data in sorted(files.items())},
     }
+    if working_tree:
+        evidence.update(
+            sourceCommit=None,
+            baseCommit=base_revision,
+            sourceSnapshot=revision,
+            workingTree=True,
+            purpose="working-tree-review-candidate-not-a-release",
+            installAcceptance=False,
+        )
     files["PRIVATE_PREVIEW.json"] = (json.dumps(evidence, indent=2) + "\n").encode()
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
@@ -172,12 +265,32 @@ def git_output(*arguments):
     ).stdout
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--working-tree",
+        action="store_true",
+        help="Build a labelled offline review candidate; never a committed/release artifact.",
+    )
+    arguments = parser.parse_args(argv)
     if platform.python_version() != (ROOT / ".python-version").read_text().strip():
         raise ValueError("Use the repository-pinned Python to build this preview.")
-    if git_output("status", "--porcelain", "--untracked-files=no").strip():
+    if (
+        not arguments.working_tree
+        and git_output("status", "--porcelain", "--untracked-files=no").strip()
+    ):
         raise ValueError("Commit reviewed tracked changes before building a known preview.")
     revision = git_output("rev-parse", "HEAD").decode().strip()
+    if arguments.working_tree:
+        sources = working_tree_sources(ROOT)
+        snapshot = snapshot_identity(sources)
+        payload = package_bytes(
+            sources, snapshot, typing_metadata(), working_tree=True, base_revision=revision
+        )
+        if sources != working_tree_sources(ROOT):
+            raise ValueError("Source changed while preparing the candidate.")
+        write_package(payload, snapshot, "VestaHome-Assistant-working-tree-review.zip")
+        return
     source_archive = git_output(
         "archive",
         "--format=zip",
@@ -193,9 +306,13 @@ def main():
             if not entry.is_dir()
         }
     payload = package_bytes(sources, revision, typing_metadata())
+    write_package(payload, revision, "VestaHome-Assistant-private-preview.zip")
+
+
+def write_package(payload, revision, name):
     directory = ROOT / "artifacts/private-preview" / revision[:12]
     directory.mkdir(parents=True, exist_ok=True)
-    destination = directory / "VestaHome-Assistant-private-preview.zip"
+    destination = directory / name
     # Refuse overwrite: an existing artifact may already have been shared/reviewed.
     with destination.open("xb") as output:
         output.write(payload)

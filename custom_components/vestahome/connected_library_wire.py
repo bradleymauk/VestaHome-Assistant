@@ -52,6 +52,12 @@ class PublicationRequest:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class TargetRequest:
+    access: AccessContext
+    request: dict
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class HistoryRequest:
     access: AccessContext
     request: dict
@@ -123,10 +129,20 @@ def parse(payload):
         from .library_tag_queries import parse as parse_metadata
 
         return parse_metadata(value)
+    if op in {"targets", "targets_activate", "target_current"}:
+        wire.fields(
+            value,
+            {"version", "op", "collection"} | ({"target"} if op == "target_current" else set()),
+        )
+        result = dict(op=op, collection=_identity(value["collection"]))
+        if op == "target_current":
+            result["target"] = _identity(value["target"])
+        return result
     if op in {
         "rotation_execution",
         "rotation_history",
         "rotation_history_get",
+        "rotation_deliveries",
         "rotation_history_mixed",
         "rotation_history_hide",
     } or op.startswith("rotation_publish_"):
@@ -145,7 +161,11 @@ def parse(payload):
         required = {"version", "op", "collection"}
         if op == "history_get":
             required |= {"store_id", "revision", "identity"}
-        wire.fields(value, required)
+        wire.fields(value, required, {"include_saver"})
+        if "include_saver" in value:
+            if type(value["include_saver"]) is not bool:
+                raise LibraryError("invalid_operation")
+            result["include_saver"] = value["include_saver"]
         result["collection"] = _identity(value["collection"])
         if op == "history_get":
             result.update(
@@ -315,11 +335,13 @@ def parse(payload):
         wire.fields(value, {"version", "op", "operation"})
         result["operation"] = _identity(value["operation"])
     elif op == "client_version":
-        wire.fields(value, {"version", "op", "app_version"})
-        from .connected_client_version import version
+        wire.fields(value, {"version", "op", "app_version"}, {"label"})
+        from .connected_client_version import computer_label, version
 
         try:
             result["app_version"] = version(value["app_version"])
+            if "label" in value:
+                result["label"] = computer_label(value["label"])
         except ApprovalError:
             raise LibraryError("invalid_library_request") from None
     elif op == "customization_get":
@@ -404,13 +426,17 @@ def parse(payload):
     elif op == "schedule_change":
         from .schedule_wire import parse as schedule_parse
 
-        wire.fields(value, {"version", "op", "change", "private", "confirmed"})
+        wire.fields(value, {"version", "op", "change", "private", "confirmed"}, {"source_id"})
         if type(value["private"]) is not bool or type(value["confirmed"]) is not bool:
             raise LibraryError("invalid_operation")
         change = schedule_parse(json.dumps(value["change"]))
         if change["op"] not in {"create", "edit", "delete", "publish_now"}:
             raise LibraryError("invalid_operation")
         result.update(change=change, private=value["private"], confirmed=value["confirmed"])
+        if "source_id" in value:
+            if change["op"] != "create":
+                raise LibraryError("invalid_operation")
+            result["source_id"] = _identity(value["source_id"])
     elif op in {"policy", "quiet_hours", "binding", "deleted_originals"}:
         wire.fields(value, {"version", "op"})
     elif op in {"items", "categories"}:
@@ -481,10 +507,13 @@ def dispatch(repository, authority, actor, payload, fence, attribution=None):
         actor, restore_review=request["op"] in {"computer_restore_review", "computer_status"}
     )
     op = request.pop("op")
+    if op in {"targets", "targets_activate", "target_current"}:
+        return TargetRequest(access, request | {"op": op})
     if op in {
         "rotation_execution",
         "rotation_history",
         "rotation_history_get",
+        "rotation_deliveries",
         "rotation_history_mixed",
         "rotation_history_hide",
     } or op.startswith("rotation_publish_"):
@@ -543,4 +572,13 @@ def dispatch(repository, authority, actor, payload, fence, attribution=None):
         from .connected_customization import decorate
 
         decorate(result, authority.store.read())
+    if actor.controller and op in {"rotation_items", "rotation_get", "rotation_metadata"}:
+        from .connected_customization import decorate_rotation_deletions
+
+        decorate_rotation_deletions(
+            result,
+            authority.store.read(),
+            (attribution.snapshot() or ()) if attribution is not None else (),
+            request["collection"],
+        )
     return json.dumps(dict(version=2, result=result), ensure_ascii=True, separators=(",", ":"))

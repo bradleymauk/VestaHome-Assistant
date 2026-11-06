@@ -6,7 +6,9 @@ from .publication_author import PREFIX
 from .user_profiles import ASSISTANT_NAME
 
 
-def present(encoded, store, *, scope=None, resolve_actor=None, imported_actors=None):
+def present(
+    encoded, store, *, scope=None, resolve_actor=None, imported_actors=None, include_saver=False
+):
     """Decorate product UI reads on the same worker without changing stored data."""
     if (store is None and not imported_actors) or type(encoded) is not str:
         return encoded
@@ -25,6 +27,21 @@ def present(encoded, store, *, scope=None, resolve_actor=None, imported_actors=N
         entries = [*entries, document]
     for entry in entries:
         identity = entry.get("id")
+        if include_saver and resolve_actor is not None and type(identity) is str:
+            prefix = identity + ":"
+            matches = [
+                (subject[len(prefix) :], actor)
+                for row_scope, action, subject, actor in rows
+                if row_scope == scope and action == "history_saver" and subject.startswith(prefix)
+            ]
+            if len(matches) == 1:
+                saved, saver = matches[0]
+                display = resolve_actor(saver)
+                entry["last_saver"] = dict(
+                    name=display["name"] if display else None,
+                    accent=display["accent"] if display else None,
+                    saved_utc=saved,
+                )
         actors = {
             actor
             for row_scope, action, subject, actor in rows

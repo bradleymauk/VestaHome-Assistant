@@ -6,7 +6,7 @@ const pending=()=>({id:'request-a',state:'requested',operation:'pair',client:'cl
 const page=(change={})=>({state:'ready',pending:{...pending(),...change}});
 const deferred=()=>{let resolve,reject;return {promise:new Promise((yes,no)=>{resolve=yes;reject=no;}),resolve,reject};};
 const context=()=>({state:'context',context:{origin:'https://synthetic.invalid/',coordinator:'coordinator-a',history:'history-a',identityRevision:'1',registryRevision:'0'}});
-function node(){return {textContent:'',checked:false,hidden:false,disabled:false,children:[],dataset:{},style:{},setAttribute(){},querySelectorAll(){return [];},closest(){return null;},prepend(...children){this.children.unshift(...children);},replaceChildren(...children){this.children=children;},append(...children){this.children.push(...children);}};}
+function node(){return {textContent:'',checked:false,hidden:false,disabled:false,children:[],dataset:{},style:{setProperty(name,value){this[name]=value;}},setAttribute(){},querySelectorAll(){return [];},closest(){return null;},prepend(...children){this.children.unshift(...children);},replaceChildren(...children){this.children=children;},append(...children){this.children.push(...children);}};}
 async function fixture(action){
   const previous=globalThis.document;
   const nodes=new Map(),q=selector=>{if(!nodes.has(selector))nodes.set(selector,node());return nodes.get(selector);},host={...node(),querySelector:q};
@@ -20,6 +20,14 @@ async function fixture(action){
 test('Management starts unavailable and cannot approve or perform automatic setup',()=>fixture(async({panel,q,calls,workspace})=>{
   assert.match(q('[data-gateway-summary]').textContent,/Computer connections are unavailable/);assert.equal(q('[data-gateway-approve]').hidden,true);assert.deepEqual(calls,[]);
   workspace.hass.callWS=async command=>{calls.push(command);return {state:'unavailable',pending:null};};await panel.open();assert.deepEqual(calls,[{type:'vestahome/computers',action:'status'},{type:'vestahome/gateway/manage',action:'status'}]);assert.equal(q('[data-gateway-review]').hidden,true);
+}));
+
+test('Computer status finishes before pairing status starts, and failed reads cannot claim no pending request',()=>fixture(async({panel,q,calls,workspace})=>{
+  const held=deferred();workspace.hass.callWS=async command=>{calls.push(command);if(command.type==='vestahome/computers')return held.promise;return command.action==='enrollment-list'?{state:'enrollment-requests',requests:[]}:{state:'ready',pending:null};};
+  const opening=panel.open();assert.equal(calls.length,1);assert.equal(calls[0].type,'vestahome/computers');
+  held.reject(Error('synthetic'));await opening;
+  assert.equal(calls.length,3);assert.equal(calls[1].type,'vestahome/gateway/manage');assert.equal(calls[2].action,'enrollment-list');
+  assert.equal(q('[data-gateway-summary]').hidden,true);assert.match(panel.computers.q('[data-computer-error]').textContent,/unavailable/);
 }));
 
 test('Installation inspection is explicit read-only text and cannot approve a request',()=>fixture(async({panel,q,calls,workspace})=>{
@@ -69,4 +77,21 @@ test('A changed review identity or permission snapshot cannot enable approval',(
     workspace.hass.callWS=async()=>page({state:'reviewed',confirmation:'confirmation-a',...change});
     await panel.act('review');assert.equal(panel.state,null);assert.equal(panel.unresolved,true);assert.equal(q('[data-gateway-approve]').hidden,true);
   }
+}));
+
+test('Guided enrollment displays a safe computer label and approves only its exact request',()=>fixture(async({panel,q,calls,workspace})=>{
+  const request='cbef58c8-c1b5-43ac-9238-0b2171c34630',label='<img src=synthetic>';
+  workspace.hass.callWS=async command=>{
+    calls.push(command);
+    if(command.action==='enrollment-list')return {state:'enrollment-requests',requests:[{request,label,profile:{name:'Alex',accent:'#F59E0B',preview:'Realistic'}}]};
+    if(command.action==='enrollment-approve')return {state:'enrollment-approved',request};
+    return {state:'ready',pending:null};
+  };
+  await panel.open();
+  const list=q('[data-gateway-enrollment-requests]');
+  const card=list.children[0];assert.equal(card.className,'connected-pairing-card');assert.equal(card.children[0].children[1].textContent,'Alex');assert.equal(card.children[0].children[0].textContent,'A');
+  assert.equal(card.children[1].textContent,label);assert.equal(card.children[2].dataset.buttonFamily,'Primary');
+  await card.children[2].onclick();
+  assert.deepEqual(calls.at(-1),{type:'vestahome/gateway/manage',action:'enrollment-approve',request,confirmed:true});
+  assert.equal(list.children.length,0);
 }));

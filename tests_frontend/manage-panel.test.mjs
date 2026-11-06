@@ -23,6 +23,15 @@ function fixture(){
   for(const name of ['scheduled','history'])manager[name]={working:false,dialog:{open:false,close(){this.open=false;events.push('close '+name);}},q:()=>({click:()=>events.push('dismiss '+name)}),async open(...args){this.dialog.open=true;events.push({name,args});}};
   return {manager,events,tabs};
 }
+
+test('History observation has one visible-owner timer and closing releases its exact handle',()=>{
+  const {manager}=fixture();let installed=0,cleared=0,reads=0,tick;
+  manager.workspace={isConnected:true,ownerDocument:{defaultView:{setInterval(callback,delay){assert.equal(delay,2000);installed++;tick=callback;return 42;},clearInterval(handle){assert.equal(handle,42);cleared++;}}}};
+  manager.dialog.open=true;manager.active='history';manager.history.observe=()=>reads++;
+  manager.watchHistory();manager.watchHistory();assert.equal(installed,1);tick();assert.equal(reads,1);
+  manager.active='scheduled';tick();assert.equal(reads,1);manager.active='history';manager.workspace.isConnected=false;tick();assert.equal(reads,1);
+  manager.stopHistoryWatch();assert.equal(cleared,1);assert.equal(manager.historyWatch,null);
+});
 test('Combined manager opens exactly one existing owner and switches tabs without a new window',async()=>{
   const {manager,events,tabs}=fixture();await manager.open('history');assert.deepEqual(events,['window',{name:'history',args:[true]}]);assert.equal(tabs[1]['aria-selected'],'true');assert.equal(tabs[0].tabIndex,-1);assert(tabs.every(tab=>!tab.disabled));
   events.length=0;await manager.open('history');assert.deepEqual(events,[]);await manager.open('scheduled');assert.deepEqual(events,['close history',{name:'scheduled',args:[false,true]}]);assert.equal(tabs[0]['aria-selected'],'true');assert.equal(manager.history.dialog.open,false);assert.equal(manager.scheduled.dialog.open,true);
@@ -32,8 +41,25 @@ test('An admitted owner operation blocks tab changes; X delegates existing close
   manager.history.working=false;await manager.open('history');events.length=0;manager.dismiss();assert.deepEqual(events,['dismiss history']);
   manager.history.dialog.open=false;manager.dismiss();assert.equal(manager.dialog.open,false);
 });
+
+test('Loading a managed tab keeps native focus and opacity while guarding another tab activation',async()=>{
+  const {manager,tabs,events}=fixture();let release;
+  manager.history.open=async()=>{manager.history.working=true;manager.history.dialog.open=true;await new Promise(resolve=>release=resolve);manager.history.working=false;};
+  const pending=manager.open('history');await Promise.resolve();await Promise.resolve();
+  assert(tabs.every(tab=>!tab.disabled&&tab['aria-disabled']==='true'));
+  await manager.open('scheduled');assert.equal(manager.active,'history');assert.equal(manager.scheduled.dialog.open,false);
+  release();await pending;assert(tabs.every(tab=>tab['aria-disabled']==='false'));assert.deepEqual(events,['window']);
+});
 test('Failed opening releases tab controls without making a different owner active',async()=>{
   const {manager,tabs}=fixture();manager.history.open=async()=>{throw new Error('synthetic open');};await assert.rejects(manager.open('history'),/synthetic open/);assert(tabs.every(tab=>!tab.disabled));assert.equal(manager.scheduled.dialog.open,false);
+});
+
+test('A new manager waits for admitted work to drain and only the latest requested tab can open',async()=>{
+  const {manager,events}=fixture();let release;manager.history.working=true;manager.history.workDrain=new Promise(resolve=>release=()=>{manager.history.working=false;resolve();});
+  const old=manager.open('history'),latest=manager.open('scheduled');await Promise.resolve();assert.equal(manager.dialog.open,false);assert.equal(events.length,0);release();await Promise.all([old,latest]);assert.equal(manager.active,'scheduled');assert.deepEqual(events,['window',{name:'scheduled',args:[false,true]}]);
+});
+test('Connection retirement while a manager awaits old drainage cannot reopen an obsolete workspace',async()=>{
+  const {manager,events}=fixture();let release;manager.workspace={isConnected:true,_hass:{connection:{}}};manager.history.workDrain=new Promise(resolve=>release=resolve);const pending=manager.open('history');manager.workspace._hass.connection={};release();await pending;assert.equal(manager.dialog.open,false);assert.deepEqual(events,[]);
 });
 
 test('Escape from a managed non-modal child delegates dismissal, respecting earlier consumers and composition',async()=>{

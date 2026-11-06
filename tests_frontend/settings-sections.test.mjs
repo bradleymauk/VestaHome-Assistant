@@ -8,15 +8,16 @@ import {SHARED_LINKS,PACKAGE_INFO} from '../custom_components/vestahome/frontend
 
 const deferred=()=>{let resolve;const promise=new Promise(done=>resolve=done);return {promise,resolve};};
 
-test('Confirmed category order moves retained nodes smoothly and respects reduced motion',()=>{
-  for(const reduced of [false,true]){
+test('Confirmed collection order moves retained nodes on either axis and respects reduced motion',()=>{
+  for(const horizontal of [false,true])for(const reduced of [false,true]){
     const animations=[],root={activeElement:null};let focusCalls=0,moves=0;
     const host={children:[],getRootNode:()=>root,contains:node=>host.children.includes(node),ownerDocument:{defaultView:{matchMedia:()=>({matches:reduced})}},insertBefore(row,before){moves++;this.children=this.children.filter(item=>item!==row);this.children.splice(before?this.children.indexOf(before):this.children.length,0,row);root.activeElement=null;}};
     const make=()=>({isConnected:true,animate:frames=>animations.push(frames)});
-    const a=make(),b=make();for(const row of [a,b]){row.getBoundingClientRect=()=>({top:host.children.indexOf(row)*40});row.focus=()=>{focusCalls++;root.activeElement=row;};}
+    const a=make(),b=make();for(const row of [a,b]){row.getBoundingClientRect=()=>({top:host.children.indexOf(row)*40,left:host.children.indexOf(row)*230});row.focus=()=>{focusCalls++;root.activeElement=row;};}
     host.children=[a,b];root.activeElement=b;
-    reconcileCategoryRows(host,[b,a]);assert.deepEqual(host.children,[b,a]);assert.equal(moves,1);assert.equal(root.activeElement,b);assert.equal(focusCalls,1);assert.equal(animations.length,reduced?0:2);
-    reconcileCategoryRows(host,[b,a]);assert.equal(moves,1);
+    reconcileCategoryRows(host,[b,a],{horizontal});assert.deepEqual(host.children,[b,a]);assert.equal(moves,1);assert.equal(root.activeElement,b);assert.equal(focusCalls,1);assert.equal(animations.length,reduced?0:2);
+    if(!reduced)assert.equal(animations[0][0].transform,`translate${horizontal?'X':'Y'}(${horizontal?230:40}px)`);
+    reconcileCategoryRows(host,[b,a],{horizontal});assert.equal(moves,1);
   }
 });
 
@@ -96,13 +97,14 @@ test('Saved is protected, invalid names never dispatch, and removal requires an 
   const {value}=fixture();value.client.mutate=()=>assert.fail('No mutation is admitted');
   await value.rename({id:'saved',revision:'1'},'Changed');await value.rename({id:'a',revision:'1'},' ');
   assert.match(value.q('[data-category-error]').textContent,/1–80/);
-  await value.remove({id:'a',revision:'1'},'delete');await value.reorder({id:'saved'},-1);
+  await value.beginRemove({id:'saved',revision:'1'});await value.reorder({id:'saved'},-1);
 });
 test('Add is explicit and delete captures the reviewed revision/generation/disposition',async()=>{
   const {value,input}=fixture(),calls=[];value.client.mutate=async(command,args)=>{calls.push({command,args});return {status:'committed',references:[]};};
   input.value='Test';await value.add();assert.equal(calls.length,0);
   value.create.open=true;await value.add();assert.equal(value.create.open,false);assert.deepEqual(calls[0],{command:'add_category',args:{name:'Test'}});
-  value.removing='a';await value.remove({id:'a',revision:'7'},'keep');assert.deepEqual(calls[1],{command:'delete_category',args:{identity:'a',revision:'7',generation:'3',disposition:'keep'}});
+  value.client.page=async()=>({generation:'3',entries:[{id:'a',revision:'7',name:'Test',active_count:'0'}],next_cursor:null});
+  value.confirmRemoval=()=>assert.fail('An empty category needs no confirmation');await value.beginRemove({id:'a',revision:'7'});assert.deepEqual(calls[1],{command:'delete_category',args:{identity:'a',revision:'7',generation:'3',disposition:'keep'}});
 });
 test('Reorder reads the whole coherent permutation, leaves Saved last and rejects stale pages',async()=>{
   const {value}=fixture(),calls=[];value.library.savedId='saved';
@@ -183,7 +185,7 @@ test('Read-only detail rows use text nodes and About has pinned safe links plus 
 test('Every new Settings label is generated, tabs follow WPF applicable order, and no fake release/log actions are added',()=>{
   for(const file of ['category-settings-panel.js','settings-information.js']){const source=readFileSync(new URL('../custom_components/vestahome/frontend/'+file,import.meta.url),'utf8');for(const [,name]of source.matchAll(/UI_LABELS\.([A-Za-z0-9_]+)/g))assert.equal(typeof UI_LABELS[name],'string',name);}
   const source=readFileSync(new URL('../custom_components/vestahome/frontend/settings-panel.js',import.meta.url),'utf8');
-  assert.deepEqual([...source.matchAll(/data-page="([a-z-]+)" aria-controls/g)].map(match=>match[1]),['boards','categories','scheduling','general','diagnostics','home-assistant','vestahome','about']);
+  assert.deepEqual([...source.matchAll(/data-page="([a-z-]+)" aria-controls/g)].map(match=>match[1]),['boards','categories','scheduling','general','customization','diagnostics','home-assistant','vestahome','about']);
   assert.equal((source.match(/class="settings-navigation-divider" role="presentation"/g)||[]).length,3);
   assert.match(source,/data-gateway-management/);
   const gateway=readFileSync(new URL('../custom_components/vestahome/frontend/gateway-management-panel.js',import.meta.url),'utf8');assert.match(gateway,/Computer connections are unavailable/);

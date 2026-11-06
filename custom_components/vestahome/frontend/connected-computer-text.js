@@ -6,6 +6,8 @@ export const CONNECTED_COMPUTER_TEXT=Object.freeze({
   autoWarning:'Allow fresh computer pairings without a separate approval. This consent depends on your current HA administrator account and browser authorization. It does not link computers, grant elevated roles or approve Quiet Hours exceptions.',
   autoDisableWarning:'Future computer pairings will need explicit HA approval. Existing computer access and roles stay unchanged.',
   userUnavailable:'User name unavailable',
+  pairing:'Computer pairing',pairingHelp:'Approve only a computer you recognize.',
+  suppliedProfile:'Name and color supplied by this computer.',computerUnavailable:'Computer name unavailable',
   version:'VestaHome version',versionUnavailable:'Unavailable',
   computers:'Users',computer:'Computer',linked:'Linked computers',oneRole:'One role per linked group',
   details:'details',back:'computers',sharedRole:'Shared role',computerRole:'Computer role',

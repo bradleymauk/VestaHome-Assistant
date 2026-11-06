@@ -9,11 +9,16 @@ from .gateway_management_host import STATE_KEY
 
 
 async def attach(hass, library):
+    from .playground_presentation import assistant_playground_target
     from .websocket import _loaded_board
+
+    library.assistant_playground = lambda: assistant_playground_target(
+        hass, lambda native: _loaded_board(hass, native)
+    )
 
     def resolve(native):
         board = _loaded_board(hass, native)
-        if board is None or getattr(board[1], "virtual", False):
+        if board is None:
             return None
         return board[1]
 

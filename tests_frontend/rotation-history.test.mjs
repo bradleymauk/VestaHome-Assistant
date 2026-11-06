@@ -5,6 +5,10 @@ import {historySelection,historyDeletion} from '../custom_components/vestahome/f
 const collection='11111111-1111-4111-8111-111111111111',single='22222222-2222-4222-8222-222222222222',run='33333333-3333-4333-8333-333333333333';
 const page=()=>({collection,schema_version:5,store_id:collection,revision:'1',snapshot:'a'.repeat(64),initialized:true,entries:[{id:single,identity:single,kind:'board',target_name:'Single',published_utc:'2026-11-01T12:00:00Z'},{id:run,identity:run,kind:'rotation',revision:'3',target_name:'Rotation',published_utc:'2026-11-01T11:00:00Z'}]});
 
+test('Mixed History admits retained .NET tick precision without rewriting timestamps',()=>{
+  const reader=new RotationHistory({}),value=page();value.entries[0].published_utc='2026-11-05T12:00:00.1234567Z';assert.equal(reader.validate(value,collection).entries[0].published_utc,'2026-11-05T12:00:00.1234567Z');
+});
+
 test('Mixed History negotiates store capability before v2 policy and never downgrades a failed connected read',async()=>{
   for(const connected of [false,true]){
     const requests=[],hass={connection:{},callWS:async request=>{requests.push(request);return {state:'ready',...(connected?{connected:true}:{})};}},panel={epoch:1,dialog:{open:true},workspace:{_hass:hass}},reader=new RotationHistory(panel);

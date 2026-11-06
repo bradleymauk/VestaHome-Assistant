@@ -45,6 +45,42 @@ async def playground(hass):
         assert await hass.config_entries.async_unload(entry.entry_id)
 
 
+async def test_playground_publication_runs_its_selected_script_after_virtual_ack(hass, playground):
+    from homeassistant.helpers import entity_registry
+
+    from custom_components.vestahome.publish_action_settings import baseline
+    from custom_components.vestahome.publish_actions_host import setup_publish_actions
+
+    registry = entity_registry.async_get(hass)
+    script = registry.async_get_or_create(
+        "script", "script", "playground_action", suggested_object_id="playground_action"
+    )
+    hass.states.async_set(script.entity_id, "off")
+    calls = []
+
+    async def action(call):
+        from custom_components.vestahome.domain.publication import PublishStatus
+
+        assert playground.runtime_data.publish_status == PublishStatus.ACKNOWLEDGED
+        calls.append(call)
+
+    hass.services.async_register("script", "turn_on", action)
+    host = setup_publish_actions(hass)
+    host.save(
+        playground.entry_id,
+        baseline(None),
+        dict(version=1, registry_id=script.id, entity_id=script.entity_id),
+        lambda: None,
+    )
+    await playground.runtime_data.async_publish(LogicalMessage.blank())
+    await asyncio.gather(*tuple(host.dispatcher.tasks))
+    assert len(calls) == 1
+    assert calls[0].data["entity_id"] == script.entity_id
+    assert calls[0].data["variables"]["vestahome"]["entry_id"] == playground.entry_id
+    await playground.runtime_data.async_request_refresh()
+    assert len(calls) == 1
+
+
 async def test_playground_flow_has_no_credentials_and_creates_exactly_one_entry(hass):
     with patch("custom_components.vestahome.config_flow.async_verify_connection") as verify:
         menu = await hass.config_entries.flow.async_init(

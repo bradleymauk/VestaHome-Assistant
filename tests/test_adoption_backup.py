@@ -31,6 +31,7 @@ from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.template_store import TemplateStore
 from custom_components.vestahome.user_profiles import UserProfiles
 from tests import test_gateway_library_adoption as fixture
+from tests.queued_work import assert_queued
 from tests.test_user_profiles import seed_profile
 
 
@@ -303,8 +304,7 @@ class AdoptionBackupTests(unittest.IsolatedAsyncioTestCase):
                 running.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await running
-                with self.assertRaisesRegex(LibraryStorageError, "library_busy"):
-                    await self.service.async_get(self.item_id)
+                await assert_queued(self, self.service.async_get(self.item_id))
                 with self.assertRaisesRegex(LibraryStorageError, "library_shutdown_incomplete"):
                     await self.service.async_close(timeout=0.01)
             finally:

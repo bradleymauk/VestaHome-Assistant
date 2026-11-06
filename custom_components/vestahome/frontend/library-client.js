@@ -13,6 +13,7 @@ CODES.add('owned_read_only');
 for(const code of ['owned_cancelled','connected_unauthorized','stale_policy','stale_collection','connected_warning_required'])CODES.add(code);
 for(const code of ['protected_name','catalog_confirmation_required','catalog_reconciliation_required','stale_catalog_review','invalid_catalog_review','original_missing','original_gone','invalid_lifecycle','invalid_recovery_selection','invalid_deleted_selection','invalid_saved_selection']){ROLLED_BACK.add(code);CODES.add(code);}
 export function libraryError(code) {const error=new Error(CODES.has(code)?code:'library_unavailable');error.code=error.message;return error;}
+const READ_OPERATIONS=new Set(['policy','page_categories','page_items','get','get_original','get_category','deleted_originals','get_original_variant','find_name','rotation_categories','rotation_items','rotation_metadata','rotation_get']);
 function require(value) {if(!value)throw libraryError('invalid_library_response');}
 function object(value) {return value!==null&&typeof value==='object'&&!Array.isArray(value);}
 function id(value) {return typeof value==='string'&&UUID.test(value)&&value!=='00000000-0000-0000-0000-000000000000';}
@@ -20,6 +21,14 @@ function count(value,positive=false) {return typeof value==='string'&&COUNTER.te
 function name(value) {return typeof value==='string'&&value.length>0&&value.length<=80;}
 export function capturedTime(value) {
   if(typeof value!=='string'||! /^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(?!000000)\d{6})?Z$/.test(value))return false;
+  const date=new Date(value);return Number.isFinite(date.valueOf())&&date.toISOString().slice(0,19)===value.slice(0,19);
+}
+// History preserves canonical .NET ticks as well as Python microseconds. Admit
+// the original string without rounding it or relaxing Library timestamp rules.
+export function historyCapturedTime(value){
+  if(typeof value!=='string')return false;
+  const match=/^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d{6,7}))?Z$/.exec(value);
+  if(!match||match[1]==='000000')return false;
   const date=new Date(value);return Number.isFinite(date.valueOf())&&date.toISOString().slice(0,19)===value.slice(0,19);
 }
 function identity(value) {require(object(value)&&id(value.id)&&count(value.revision,true));}
@@ -43,13 +52,27 @@ export function ownedLibraryRead(request){
 }
 
 export class LibraryClient {
-  constructor(values) {this.values=values;this.hass=null;this.generation=0;this.busy=false;this.pending=null;this.catalog=false;this.owned=false;this.ownedWriter=new OwnedLibraryWriter(this,libraryError,code=>ROLLED_BACK.has(code));}
-  connect(hass) {if(this.hass?.connection!==hass?.connection){this.generation++;this.catalog=false;this.owned=false;}this.hass=hass;}
-  disconnect() {this.generation++;this.hass=null;this.catalog=false;this.owned=false;}
+  constructor(values) {this.values=values;this.hass=null;this.generation=0;this.busy=false;this.pending=null;this.catalog=false;this.owned=false;this.reads=new Map();this.readEpoch=0;this.cancelReads();this.ownedWriter=new OwnedLibraryWriter(this,libraryError,code=>ROLLED_BACK.has(code));}
+  cancelReads(){this.readEpoch++;this.retireRead?.();this.reads.clear();this.readRetirement=new Promise(resolve=>{this.retireRead=resolve;});}
+  connect(hass) {if(this.hass?.connection!==hass?.connection){this.generation++;this.cancelReads();this.catalog=false;this.owned=false;}this.hass=hass;}
+  disconnect() {this.generation++;this.cancelReads();this.hass=null;this.catalog=false;this.owned=false;}
+  async waitForIdle() {
+    const generation=this.generation,hass=this.hass;
+    do{const idle=this.idleTask;if(this.busy&&!idle)throw libraryError('library_busy');await idle;
+      if(generation!==this.generation||hass?.connection!==this.hass?.connection||hass?.connection?.connected===false)throw libraryError('library_session_changed');
+    }while(this.busy);
+  }
+  async statusWhenIdle(valid){
+    for(let attempt=0;attempt<16;attempt++){await this.waitForIdle();valid();try{return await this.status();}catch(error){if(error?.localAdmissionBusy!==true)throw error;}}
+    throw libraryError('library_busy');
+  }
   get unresolved() {return this.pending!==null&&this.pending.phase!=='committed'||this.externalPending?.()===true;}
-  async transport(action,payload) {
-    if(!this.hass?.callWS||this.hass.connection?.connected===false||this.busy)throw libraryError(this.busy?'library_busy':'library_unavailable');
+  async transport(action,payload,readAdmitted=false) {
+    if(!readAdmitted&&action==='request'&&READ_OPERATIONS.has(payload?.op))return this.readRequest(payload);
+    if(this.busy){const error=libraryError('library_busy');error.localAdmissionBusy=true;throw error;}
+    if(!this.hass?.callWS||this.hass.connection?.connected===false)throw libraryError('library_unavailable');
     const generation=this.generation,hass=this.hass;this.busy=true;
+    let release;const idleTask=new Promise(resolve=>{release=resolve;});this.idleTask=idleTask;
     try {
       const request={type:'vestahome/library',action};
       if(payload!==undefined){request.payload=JSON.stringify(this.owned&&payload.version!==2?ownedLibraryRead(payload):payload);if(bytes(request.payload)>MAX_BYTES)throw libraryError('operation_too_large');}
@@ -58,12 +81,50 @@ export class LibraryClient {
       if(action!=='request'){require(object(reply)&&['new','starting','ready','failed','closing','closed'].includes(reply.state)&&(reply.error===null||typeof reply.error==='string')&&(reply.catalog===undefined||typeof reply.catalog==='boolean')&&(reply.connected===undefined||typeof reply.connected==='boolean')&&(!this.owned||reply.connected===true));this.catalog=reply.catalog===true;this.owned=reply.connected===true;return reply;}
       require(object(reply)&&typeof reply.payload==='string'&&bytes(reply.payload)<=MAX_BYTES);
       try{const decoded=JSON.parse(reply.payload);if(this.owned){require(object(decoded)&&Object.keys(decoded).length===2&&decoded.version===2&&Object.hasOwn(decoded,'result'));return decoded.result;}return decoded;}catch{throw libraryError('invalid_library_response');}
-    } catch(error) {throw libraryError(error?.code);} finally {this.busy=false;}
+    } catch(error) {throw libraryError(error?.code);} finally {this.busy=false;if(this.idleTask===idleTask)this.idleTask=null;release();}
   }
   status(retry=false) {return this.transport(retry?'retry':'status');}
+  async readRequest(payload){
+    let request,captured;
+    try{captured=JSON.stringify(payload);request=JSON.parse(captured);}
+    catch{throw libraryError('invalid_library_request');}
+    if(bytes(captured)>MAX_BYTES)throw libraryError('operation_too_large');
+    if(!READ_OPERATIONS.has(request?.op))throw libraryError('invalid_library_request');
+    const key=JSON.stringify([this.generation,this.readEpoch,captured]);
+    let reading=this.reads.get(key);
+    if(!reading){
+      if(this.reads.size>=32)throw libraryError('library_busy');
+      reading=this.readOperation(request,this.readEpoch,this.readRetirement);this.reads.set(key,reading);
+    }
+    try{return structuredClone(await reading);}
+    finally{if(this.reads.get(key)===reading)this.reads.delete(key);}
+  }
+  async readOperation(request,epoch,retired){
+    const generation=this.generation,connection=this.hass?.connection;
+    const delays=[50,100,200,400,600,800,800];
+    for(let attempt=0;;attempt++){
+      if(this.busy)await Promise.race([this.waitForIdle(),retired]);
+      if(generation!==this.generation||connection!==this.hass?.connection)throw libraryError('library_session_changed');
+      if(epoch!==this.readEpoch)throw libraryError('owned_cancelled');
+      try{
+        const result=await Promise.race([this.transport('request',request,true),retired]);
+        if(generation!==this.generation)throw libraryError('library_session_changed');
+        if(epoch!==this.readEpoch)throw libraryError('owned_cancelled');
+        return result;
+      }
+      catch(error){
+        // Only explicitly selected, idempotent reads enter this path. Prepare,
+        // execute, setup retry and original writes retain one dispatch attempt.
+        if(error?.code!=='library_busy'||attempt===delays.length)throw error;
+        let timer;
+        try{await Promise.race([new Promise(resolve=>{timer=setTimeout(resolve,delays[attempt]);}),retired]);}
+        finally{clearTimeout(timer);}
+      }
+    }
+  }
   async ownedPolicy(){
     if(!this.owned)throw libraryError('library_unavailable');
-    const value=await this.transport('request',{op:'policy'});
+    const value=await this.readRequest({op:'policy'});
     require(object(value)&&id(value.collection)&&count(value.generation)&&count(value.policy_revision)&&value.group===null&&value.role===null&&object(value.aliases));
     return value;
   }
@@ -74,7 +135,7 @@ export class LibraryClient {
     if(options.users_only!==undefined&&(!this.catalog||typeof options.users_only!=='boolean'))throw libraryError('invalid_library_request');
     const usersOnly=options.users_only===true;
     if(options.include_details!==undefined&&(typeof options.include_details!=='boolean'||op!=='page_items'||options.include_details&&this.catalog&&!usersOnly&&options.trashed!==true))throw libraryError('invalid_library_request');
-    const page=await this.transport('request',{op,...options});
+    const page=await this.readRequest({op,...options});
     require(object(page)&&count(page.generation)&&Array.isArray(page.entries)&&page.entries.length<=64);
     page.entries.forEach(entry=>{identity(entry);require(name(entry.name)&&(entry.category_id===null||id(entry.category_id)));});
     if(op==='page_items')page.entries.forEach(entry=>require(this.catalog?typeof entry.is_original==='boolean':entry.is_original===undefined));
@@ -87,19 +148,29 @@ export class LibraryClient {
   }
   async get(identity,op='get') {
     if(!id(identity)||!['get','get_category',...(this.catalog?['get_original']:[])].includes(op))throw libraryError('invalid_identity');
-    const value=await this.transport('request',{op,identity});
+    const value=await this.readRequest({op,identity});
     if(op==='get_original')this.validateOriginal(value);else this.validateItem(value,op==='get_category');require(value.id===identity);return value;
   }
   detail(entry) {return this.get(entry.id,entry.is_original===true?'get_original':'get');}
+  async validateRotationSource(identity){
+    if(!this.owned||!this.catalog||!id(identity))throw libraryError('invalid_identity');
+    if(identity==='b34fa6e0-4d76-4fcb-9f82-51dad74b0001')throw libraryError('invalid_identity');
+    // This goes through the normal presentation:true adapter, never the broader
+    // technical snapshot. Do not retain or adopt the current source's pixels.
+    const value=await this.readRequest({op:'get',identity});
+    if(value?.is_original===true){this.validateOriginal(value);require(!value.purged&&(!value.hidden||value.replacement_id!==null));}
+    else{this.validateItem(value);require(!value.trashed);}
+    require(value.id===identity);
+  }
   async deletedOriginals() {
     if(!this.catalog)throw libraryError('invalid_library_request');
-    const value=await this.transport('request',{op:'deleted_originals'});
+    const value=await this.readRequest({op:'deleted_originals'});
     require(object(value)&&count(value.generation)&&Array.isArray(value.entries)&&value.entries.length<=30);
     const seen=new Set();for(const entry of value.entries){identity(entry);require(name(entry.name)&&id(entry.category_id)&&entry.is_original===true&&!Object.hasOwn(entry,'message')&&!seen.has(entry.id));seen.add(entry.id);}return value;
   }
   async variant(identity,color) {
     if(!this.catalog||!id(identity)||!CATALOG_COLORS.includes(color))throw libraryError('invalid_library_request');
-    const value=await this.transport('request',{op:'get_original_variant',identity,color});
+    const value=await this.readRequest({op:'get_original_variant',identity,color});
     this.validateOriginal(value);require(value.id===identity&&value.color===color&&value.colors?.includes(color));return value;
   }
   validateOriginal(value) {
@@ -126,8 +197,9 @@ export class LibraryClient {
     if(this.owned){const value=await this.transport('request',{version:2,op:'find_name',name});require(object(value)&&Object.keys(value).length===3&&count(value.generation)&&value.more===false&&Array.isArray(value.ids)&&value.ids.length<=1&&value.ids.every(id));return value.ids.length?this.get(value.ids[0]):null;}
     const value=await this.transport('request',{op:'find_name',name});if(value!==null)this.validateItem(value);return value;
   }
-  async mutate(command,args) {
-    if(this.owned)return this.ownedWriter.mutate(command,args);
+  async mutate(command,args,options={}) {
+    if(this.owned)return this.ownedWriter.mutate(command,args,options);
+    if(options.expectedGeneration!==undefined||options.expectedCollection!==undefined||options.expectedPolicyRevision!==undefined)throw libraryError('invalid_library_request');
     if(this.unresolved)throw libraryError('library_action_pending');
     // Clone before the first await: changing the dialog/draft cannot alter the
     // prepared request. This private snapshot is never logged or persisted here.

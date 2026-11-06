@@ -6,7 +6,7 @@ import shutil
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from threading import Event
+from threading import Barrier, Event, Lock
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -68,6 +68,35 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             await self.library.service.async_request(json.dumps(dict(op="categories")))
         self.assertEqual(self.library.service.state, "ready")
         self.assertEqual((await self.send("alice", "policy"))["role"], "User")
+
+    async def test_four_simultaneous_client_reads_keep_private_content_actor_bound(self):
+        private = await self.worker(partial(self.create, "alice", "Private snapshot", True))
+        self.pool = ThreadPoolExecutor(max_workers=4)
+        self.addCleanup(self.pool.shutdown, wait=True)
+        authority = self.library.connected_library.authority
+        capture, barrier, guard, seen = authority.capture, Barrier(4), Lock(), set()
+
+        def simultaneous(actor, **options):
+            with guard:
+                first = actor.client not in seen
+                seen.add(actor.client)
+            if first:
+                barrier.wait(timeout=3)
+            return capture(actor, **options)
+
+        with patch.object(authority, "capture", simultaneous):
+            values = await asyncio.gather(
+                *(
+                    self.send(actor, "get", identity=private["id"], presentation=True)
+                    for actor in ("alice", "bob", "admin", "controller")
+                ),
+                return_exceptions=True,
+            )
+        self.assertEqual(values[0]["id"], private["id"])
+        for rejected in values[1:]:
+            self.assertIsInstance(rejected, LibraryError)
+            self.assertEqual(rejected.code, "connected_unauthorized")
+        self.assertEqual(self.library.service.state, "ready")
 
     async def test_normal_startup_reopens_existing_roles_without_creating_or_changing_policy(self):
         host = LibraryHost(
@@ -206,13 +235,18 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
                 with self.assertRaises(asyncio.CancelledError):
                     await task
                 self.assertIsNotNone(self.library.service._worker)
-                with self.assertRaisesRegex(LibraryStorageError, "library_busy"):
-                    await self.send("alice", "policy")
+                original = next(iter(self.library.service._work.active.values())).result
+                read = asyncio.create_task(self.send("alice", "policy"))
+                await asyncio.sleep(0)
+                self.assertFalse(read.done())
+                read.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await read
+                self.assertIsNotNone(self.library.service._worker)
             finally:
                 release.set()
-            pending = self.library.service._worker
             with self.assertRaises(LibraryError):
-                await self.library.service._wait(pending)
+                await self.library.service._wait(original)
         self.assertEqual(self.library.service.state, "ready")
         value = await self.worker(partial(self.roles.read))
         self.assertFalse(value["restore_pending"])

@@ -16,6 +16,26 @@ from custom_components.vestahome.shared_settings_host import SharedSettingsHost
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
 
 
+class _PhysicalTarget:
+    """Fake physical I/O for the review's explicitly physical shared profile.
+
+    This is a transport seam, not a Playground binding or a separate executor.
+    The runtime retains its standalone synthetic Playground for other reviews.
+    """
+
+    virtual = False
+
+    def __init__(self, runtime):
+        self.runtime = runtime
+
+    @property
+    def closed(self):
+        return self.runtime.closed
+
+    async def async_publish(self, message, *, admission=None, **options):
+        return await self.runtime.async_publish(message, admission=admission, **options)
+
+
 async def start(runtime, directory, *, uninitialized=False):
     library, current = runtime.library, runtime.owned_review.current
     controller = ServerActor(None, "synthetic-admin", "synthetic-browser", True)
@@ -100,6 +120,9 @@ async def start(runtime, directory, *, uninitialized=False):
         lambda: settings.context[:2],
         {"UTC"},
     )
+    target_provider = _PhysicalTarget(runtime)
+    runtime.scheduler.resolve = lambda native: target_provider if native == "demo-living" else None
+    library.connected_library.publications.resolve = runtime.scheduler.resolve
     library.scheduler = runtime.scheduler
     await library.async_attach_connected_schedules(current)
     if uninitialized:

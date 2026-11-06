@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {dialogChrome,syncDialogChrome,savedFeedback,dismissRowEditOnOutsidePointer} from '../custom_components/vestahome/frontend/dialog-chrome.js';
 
 function node(text=''){return {textContent:text,dataset:{},children:[],attributes:{},append(...children){this.children.push(...children);},setAttribute(key,value){this.attributes[key]=value;},before(header){this.header=header;},click(){this.clicked=(this.clicked||0)+1;}};}
-function fixture(label){const original=node(label),title=node('Title'),dialog={querySelectorAll:()=>[original],querySelector(selector){if(selector.endsWith('h2'))return title;if(selector==='[data-close]')return original;return title.header?.children.find(child=>Object.hasOwn(child.dataset,'dialogDismiss'))||null;}};original.closest=()=>dialog;return {dialog,original,title};}
+function fixture(label){const original=node(label),title=node('Title'),dialog={addEventListener(){},querySelectorAll:()=>[original],querySelector(selector){if(selector.endsWith('h2'))return title;if(selector==='[data-close]')return original;return title.header?.children.find(child=>Object.hasOwn(child.dataset,'dialogDismiss'))||null;}};original.closest=()=>dialog;return {dialog,original,title};}
 
 test('Outside pointer cancels only an idle row draft and leaves the destination click intact',()=>{
   let handler,cancelled=0,blocked=false,current;const inside={},outside={};

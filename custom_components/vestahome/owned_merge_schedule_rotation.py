@@ -26,7 +26,13 @@ def capture(host, access, request):
         rotation = remap(catalog, request, decode(request["entry"]["message"]))
         commands = ConnectedCommands(catalog, access, new_id=repository.new_id, now=repository.now)
         RotationCommands(commands).source_privacy(rotation, access.principal.group)
-        return encode(rotation), catalog.records.generation
+        from .connected_board_savers import capture_rotation
+
+        return (
+            encode(rotation),
+            catalog.records.generation,
+            capture_rotation(catalog, access, rotation),
+        )
 
     try:
         return repository._transaction(read, access=access)

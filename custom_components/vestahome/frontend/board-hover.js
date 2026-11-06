@@ -22,6 +22,7 @@ export class BoardHover {
   async show(row,read,valid,epoch=this.epoch) {
     if(this.busy||!this.dialog.open||!row.isConnected||!valid())return;this.busy=true;
     try {
+      if(row.querySelector?.('.author-badge:hover,.author-badge:focus-visible,.script-state-badge:hover'))return;
       const group=row.closest?.('[data-saved-row],[data-deleted-row],.history-row');
       if(group?.querySelector('.library-inline-board-preview'))return;
       const result=await read();

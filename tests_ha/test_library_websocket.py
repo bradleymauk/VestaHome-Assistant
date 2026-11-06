@@ -5,12 +5,13 @@ import json
 import threading
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from custom_components.vestahome import async_setup
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.library_host import DATA_KEY
 from custom_components.vestahome.library_initialization import InstallationLibrary
@@ -34,6 +35,20 @@ async def call(hass, client, responses, *, action="request", payload=None, **out
 def decoded(reply):
     assert reply["success"], reply
     return json.loads(reply["result"]["payload"])
+
+
+async def test_browser_admission_denial_is_not_reported_as_storage_failure(hass, library):
+    client, responses = connection(hass)
+    with (
+        patch.object(library, "connected_library", object()),
+        patch(
+            "custom_components.vestahome.connected_library_browser.request",
+            new=AsyncMock(side_effect=LibraryError("unauthorized")),
+        ),
+    ):
+        reply = await call(hass, client, responses, payload={"version": 2, "op": "policy"})
+    assert reply["success"] is False
+    assert reply["error"]["code"] == "unauthorized"
 
 
 def creation(name="Synthetic private candle"):

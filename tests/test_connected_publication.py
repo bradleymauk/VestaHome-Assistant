@@ -131,6 +131,80 @@ class ConnectedPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
             actor, "publish_original", operation=receipt["operation"], permit=receipt["permit"]
         )
 
+    async def test_author_is_captured_before_source_deletion_independently_of_publisher(self):
+        source = await self.worker(partial(self.create_source_for_attribution))
+        prepared = await self.send(
+            "bob",
+            "publish_prepare",
+            operation=str(uuid4()),
+            target=BOARD,
+            message=self.message,
+            options={},
+            source_id=source["id"],
+        )
+        await self.worker(partial(self.execute_library_delete, source))
+        result = await self.execute(prepared, "bob")
+        self.assertEqual(result["state"], "published")
+        self.assertEqual(self.captures[0].actor_id, computer_actor("bob"))
+        self.assertEqual(self.captures[0].saver, (computer_actor("alice"), source["captured_utc"]))
+        persisted = await self.worker(partial(self.persisted_history, self.captures[0]))
+        self.assertEqual(persisted["author"], "Publisher")
+        self.assertEqual(persisted["last_saver"]["name"], "Saver")
+        self.assertEqual(persisted["last_saver"]["saved_utc"], source["captured_utc"])
+
+    def execute_library_change(self, command, args):
+        prepared, generation = ConnectedLibraryFixture.prepare(self, "alice", command, args)
+        return self.request(
+            "alice",
+            "execute",
+            command=command,
+            arguments=args,
+            generation=generation,
+            token=prepared["token"],
+            confirmed=False,
+        )
+
+    def create_source_for_attribution(self):
+        from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+
+        result = self.execute_library_change(
+            "create",
+            dict(
+                name="Saved source",
+                category_id=SAVED_CATEGORY_ID,
+                message=self.message,
+                private=False,
+            ),
+        )
+        return self.request("alice", "get", identity=result["references"][0][0])
+
+    def execute_library_delete(self, source):
+        self.execute_library_change("delete", self.item_arguments(source))
+
+    def persisted_history(self, capture):
+        from custom_components.vestahome.attribution_requests import history
+        from custom_components.vestahome.attribution_store import AttributionStore
+        from custom_components.vestahome.domain.publication import PublishStatus
+        from custom_components.vestahome.history_repository import HistoryRepository
+        from custom_components.vestahome.library_service import _history_request
+
+        store = HistoryRepository(self.directory / "attributed-history.sqlite3")
+        store.create()
+        attribution = AttributionStore(self.directory / "history-attribution.sqlite3")
+        history(lambda: store.append(capture, PublishStatus.ACKNOWLEDGED, 0), attribution, capture)
+        return json.loads(
+            _history_request(
+                store,
+                '{"op":"list"}',
+                attribution,
+                lambda actor: {
+                    "name": "Saver" if actor == computer_actor("alice") else "Publisher",
+                    "accent": None,
+                },
+                include_saver=True,
+            )
+        )["entries"][0]
+
     async def test_prepare_has_no_side_effect_and_execute_preserves_original_publisher(self):
         first = await self.prepare(strategy="row", step_size=2)
         self.assertEqual(self.sends, [])

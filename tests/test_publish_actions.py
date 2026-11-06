@@ -78,7 +78,7 @@ class Services:
         self.callback = None
 
     def has_service(self, domain, service):
-        return (domain, service) == ("script", "stable_script")
+        return (domain, service) == ("script", "turn_on")
 
     async def async_call(self, domain, service, data, **options):
         self.calls.append((domain, service, data, options))
@@ -107,12 +107,25 @@ def fixture():
     )
     registry = Registry([entry, automation])
     states = {entry.entity_id: NS(state="off"), automation.entity_id: NS(state="on")}
-    hass = NS(config_entries=Entries(), states=states, services=Services())
+    hass = NS(config_entries=Entries(), states=states, services=Services(), data={})
     host = PublishActionsHost(hass, registry, context)
     return host, hass, registry, states
 
 
 class PublishSettingsTests(unittest.TestCase):
+    def test_catalog_discovers_only_scripts_and_distinguishes_running_from_availability(self):
+        host, _, _, states = fixture()
+        by_id = {row["entity_id"]: row for row in host.snapshot()["actions"]}
+        self.assertEqual(set(by_id), {"script.visible_name"})
+        self.assertEqual(by_id["script.visible_name"]["state"], "ready")
+        states["script.visible_name"].state = "on"
+        by_id = {row["entity_id"]: row for row in host.snapshot()["actions"]}
+        self.assertEqual(by_id["script.visible_name"]["state"], "running")
+        states["script.visible_name"].state = "unavailable"
+        row = host.snapshot()["actions"][0]
+        self.assertEqual(row["state"], "unavailable")
+        self.assertFalse(row["available"])
+
     def test_selection_closed_shape_and_bounds(self):
         host, hass, _, _ = fixture()
         valid = host.snapshot()["actions"][0]
@@ -133,7 +146,9 @@ class PublishSettingsTests(unittest.TestCase):
                 self.assertRaises(PublishActionError),
             ):
                 selection(invalid)
-        self.assertEqual([row["entry_id"] for row in host.snapshot()["boards"]], ["physical"])
+        self.assertEqual(
+            [row["entry_id"] for row in host.snapshot()["boards"]], ["physical", "virtual"]
+        )
         self.assertNotIn(OPTION, hass.config_entries.rows[0].options)
 
     def test_registry_fixture_matches_the_verified_ha_public_lookup_boundary(self):
@@ -167,7 +182,7 @@ class PublishSettingsTests(unittest.TestCase):
         del registry.entities[entry.entity_id]
         with self.assertRaises(PublishActionError):
             resolve(registry, states, value)
-        self.assertEqual(len(host.snapshot()["actions"]), 1)
+        self.assertEqual(len(host.snapshot()["actions"]), 0)
 
     def test_unavailable_disabled_and_unrelated_domains_are_not_executable(self):
         _, _, registry, states = fixture()
@@ -181,7 +196,7 @@ class PublishSettingsTests(unittest.TestCase):
             )["available"]
         )
         registry.async_get("stable-registry").disabled_by = "user"
-        self.assertEqual(len(discover(registry, states)), 1)
+        self.assertEqual(len(discover(registry, states)), 0)
         with self.assertRaises(PublishActionError):
             resolve(registry, states, value)
 
@@ -195,7 +210,17 @@ class PublishSettingsTests(unittest.TestCase):
             host.save("physical", baseline(None), None, denied)
         self.assertEqual(hass.config_entries.rows[0].options, {})
         with self.assertRaises(PublishActionError):
-            host.save("virtual", baseline(None), None, lambda: None)
+            host.save("missing", baseline(None), None, lambda: None)
+
+    def test_playground_selection_is_saved_without_requiring_physical_boards(self):
+        host, hass, _, _ = fixture()
+        hass.config_entries.rows = [hass.config_entries.rows[1]]
+        selected = dict(version=1, registry_id="stable-registry", entity_id="script.visible_name")
+        result = host.save("virtual", baseline(None), selected, lambda: None)
+        self.assertEqual(len(result["boards"]), 1)
+        self.assertEqual(result["boards"][0]["name"], "Playground Assistant")
+        self.assertEqual(result["boards"][0]["selection"], selected)
+        self.assertEqual(hass.services.calls, [])
 
     def test_native_options_roundtrip_retains_selection_but_never_replays_pending(self):
         host, hass, registry, states = fixture()
@@ -229,7 +254,7 @@ class PublishActionRuntimeTests(unittest.IsolatedAsyncioTestCase):
         if tasks:
             await asyncio.wait_for(asyncio.gather(*tasks), 1)
 
-    async def test_script_uses_stable_service_and_identity_only_original_publisher(self):
+    async def test_script_start_resolves_registry_rename_and_identity_only_original_publisher(self):
         token = PUBLICATION_ACTOR.set("vhc_original_computer")
         rotation = ROTATION_ACTION_METADATA.set(("run-id", "member-id", 2))
         try:
@@ -242,27 +267,50 @@ class PublishActionRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.host.acknowledged(captured)
         await self.drain()
         domain, service, data, options = self.hass.services.calls[0]
-        self.assertEqual((domain, service), ("script", "stable_script"))
-        self.assertEqual(data["vestahome"]["publisher_id"], "vhc_original_computer")
-        self.assertEqual(data["vestahome"]["board_id"], "hardware-id")
-        self.assertEqual(data["vestahome"]["rotation_id"], "run-id")
-        self.assertEqual(data["vestahome"]["occurrence"], 2)
+        self.assertEqual((domain, service), ("script", "turn_on"))
+        self.assertEqual(set(data), {"entity_id", "variables"})
+        self.assertEqual(data["entity_id"], "script.renamed")
+        self.assertEqual(data["variables"]["vestahome"]["publisher_id"], "vhc_original_computer")
+        self.assertEqual(data["variables"]["vestahome"]["board_id"], "hardware-id")
+        self.assertEqual(data["variables"]["vestahome"]["rotation_id"], "run-id")
+        self.assertEqual(data["variables"]["vestahome"]["occurrence"], 2)
         self.assertNotIn("Private", json.dumps(data))
         self.assertTrue(options["blocking"])
         self.assertEqual(self.host.snapshot()["boards"][0]["outcome"], "completed")
 
-    async def test_automation_respects_conditions_and_cannot_gain_arbitrary_payload(self):
-        current = self.host.snapshot()["boards"][0]
+    async def test_automation_ids_cannot_be_saved_or_executed_even_from_retained_options(self):
         value = dict(
             version=1, registry_id="automation-registry", entity_id="automation.conditioned"
         )
-        self.host.save("physical", current["baseline"], value, lambda: None)
+        for entry in self.hass.config_entries.rows:
+            with self.assertRaises(PublishActionError):
+                self.host.save(
+                    entry.entry_id, baseline(entry.options.get(OPTION)), value, lambda: None
+                )
+            entry.options = {OPTION: value, "unrelated": "preserve"}
+            current = self.host.snapshot()["boards"]
+            row = next(row for row in current if row["entry_id"] == entry.entry_id)
+            self.assertEqual(row["selection"], value)
+            self.assertFalse(row["available"])
+            self.host.acknowledged(self.host.capture(entry.entry_id))
+            self.assertFalse(self.host.dispatcher.tasks)
+            self.assertEqual(entry.options[OPTION], value)
+            with self.assertRaises(PublishActionError):
+                await self.host.invoke(
+                    PublicationIdentity(entry.entry_id, "actor", str(uuid4())), value, context()
+                )
+            self.host.save(entry.entry_id, row["baseline"], self.selected, lambda: None)
+            self.assertEqual(entry.options, {OPTION: self.selected, "unrelated": "preserve"})
+        self.assertEqual(self.hass.services.calls, [])
+
+    async def test_script_start_unavailable_is_separate_and_never_falls_back_to_other_services(
+        self,
+    ):
+        self.hass.services.has_service = lambda *_: False
         self.host.acknowledged(self.host.capture("physical"))
         await self.drain()
-        domain, service, data, _ = self.hass.services.calls[0]
-        self.assertEqual((domain, service), ("automation", "trigger"))
-        self.assertIs(data["skip_condition"], False)
-        self.assertEqual(set(data), {"entity_id", "skip_condition", "variables"})
+        self.assertEqual(self.hass.services.calls, [])
+        self.assertEqual(self.host.snapshot()["boards"][0]["outcome"], "failed")
 
     async def test_action_failure_is_observed_without_retry_or_exception_payload(self):
         self.hass.services.failure = OSError("PRIVATE BODY")
@@ -336,8 +384,8 @@ class PublishActionRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(dispatcher.originated(context()))
         self.assertEqual(set(dispatcher.contexts), {root.id, child.id})
 
-    async def test_no_selection_virtual_and_closed_admission_create_no_tasks(self):
-        self.assertIsNone(self.host.capture("virtual"))
+    async def test_no_selection_missing_and_closed_admission_create_no_tasks(self):
+        self.assertIsNone(self.host.capture("missing"))
         self.host.save("physical", baseline(self.selected), None, lambda: None)
         self.host.acknowledged(self.host.capture("physical"))
         self.assertFalse(self.host.dispatcher.tasks)

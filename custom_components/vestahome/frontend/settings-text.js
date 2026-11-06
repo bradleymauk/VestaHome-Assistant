@@ -1,42 +1,6 @@
 // Domain-owned application copy. Shared action captions remain in the pinned UI labels.
-export const COMPUTER_TEXT=Object.freeze({
-  "publishing": "Publishing",
-  "revokeAccess": "revoke access",
-  "approveComputer": "approve computer",
-  "theComputerSettingsWereNotConfirmedRefresh": "The computer settings were not confirmed. Refresh before making another change.",
-  "connectVestaHomeOnYourComputersEveryApproved": "Connect VestaHome on your computers. Every approved computer uses this Shared Library.",
-  "computers": "Computers",
-  "existingData": "Existing data",
-  "recovery": "Recovery",
-  "autoApproveNewComputers": "Auto-approve new computers",
-  "offByDefaultNewComputersGetPublishing": "Off by default. New computers get publishing and scheduling enabled; you can change each computer afterward. Revoked computers are never automatically approved again.",
-  "inVestaHomeOnTheOriginalComputerOpen": "In VestaHome on the original computer, open Library → Existing data. Choose what to copy, review the plan, then confirm. Originals stay on that computer.",
-  "copyingNeverPublishesABoardOrCreates": "Copying never publishes a board or creates a schedule. Connected computers use the Shared Library.",
-  "noRestoreNeedsReview": "No restore needs review.",
-  "checkSetup": "check setup",
-  "finishOriginalSetup": "finish original setup",
-  "retryConnection": "retry connection",
-  "reviewRestoredAccess": "review restored access",
-  "forAnUnconfirmedCopyOrEditReturn": "For an unconfirmed copy or edit, return to its original computer to check the retained result. Do not repeat the operation to find out whether it succeeded.",
-  "finishOriginalSetupTitle": "Finish original setup?",
-  "finishOnlyTheRetainedOriginalSetupMissing": "Finish only the retained original setup. Missing files will not be recreated, and no board will be published.",
-  "reviewRestoredAccessTitle": "Review restored access?",
-  "allComputersWillNeedFreshApprovalAuto": "All computers will need fresh approval. Auto-approval stays off. Uncertain operations will not be replayed.",
-  "setupIsComplete": "Setup is complete.",
-  "theOriginalSetupWasInterruptedCheckIts": "The original setup was interrupted. Check its result before continuing.",
-  "normalIntegrationSetupHasNotCompletedRetry": "Normal integration setup has not completed. Retry the connection after checking the HTTPS address.",
-  "theOriginalResultIsNotConfirmed": "The original result is not confirmed.",
-  "aRestoredOrInterruptedBackupNeedsReview": "A restored or interrupted backup needs review. Computer access and auto-approval are blocked.",
-  "noApprovedComputersYetInVestaHomeFor": "No approved computers yet. In VestaHome for Windows, connect to this installation and request approval.",
-  "approved": "Approved",
-  "accessRevokedFreshApprovalRequired": "Access revoked · fresh approval required",
-  "scheduleExecution": "Schedule execution",
-  "revokeComputerAccessTitle": "Revoke computer access?",
-  "approveThisComputerTitle": "Approve this computer?",
-  "blocksFutureRequestsCompletedPublicationsAndSaved": "Blocks future requests. Completed publications and saved content are kept.",
-  "restoreAccessToTheRequiredSharedLibrary": "Restore access to the required Shared Library with the permissions shown above.",
-  "confirm": "confirm"
-});
+import {UI_LABELS} from './shared-labels.js';
+
 export const DIAGNOSTIC_TEXT=Object.freeze({
   "observation": "Observation",
   "publication": "Publication",
@@ -72,7 +36,7 @@ export const DIAGNOSTIC_TEXT=Object.freeze({
 export const SETTINGS_TEXT=Object.freeze({
   "settingsCouldNotBeAppliedReopenSettings": "Settings could not be applied. Reopen Settings and try again.",
   "vestahome": "VestaHome",
-  "scheduling": "Scheduling",
+  "scheduling": UI_LABELS.QuietHoursHeading,
   "help1IsSlowest5IsFastestTurning": "1 is slowest; 5 is fastest. Turning flap animation off keeps transition preview available without cycling through intermediate tiles. Automatic Live board animations respect reduced-motion preferences. Explicit Preview remains available. Board appearance belongs to each board, not Application settings.",
   "readOnlyStatusFromThisFrontendSession": "Read-only status from this frontend session and the HA-owned Library. No messages, drafts, board names, addresses, keys, raw errors or log files are displayed or exported. Refresh does not read or publish to a physical board.",
   "manageIntegrationInHomeAssistant": "Manage integration in Home Assistant",

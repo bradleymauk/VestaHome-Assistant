@@ -1,13 +1,257 @@
 # Python foundation and boundaries
 
+History first-use setup belongs to explicit publication capture on the exclusive
+Library writer, after native system admission. When neither History file exists,
+the capture owner exclusively creates its database and registration marker before
+the atomic virtual Current/History transaction. Reads and startup remain read-only.
+Partial, corrupt or replaced storage is refused; an already admitted owner never
+recreates its missing files. A failed capture retains the original failure and
+does not retry publication. VH-HISTORY-FAILED records only closed stage/reason
+codes and safe error families, with at most 32 keys and one warning/key/minute;
+cancellation is quiet and logging failure cannot change publication outcomes.
+
+HA always presents its virtual target as Playground Assistant, including before
+computer approval. This display name grants no authority and changes neither
+native entry identity nor connected target admission. Windows' local Playground
+is independent.
+
+A completed combined-settings receipt retains recovery protection for changed
+values on surviving entries, including lost debounced HA writes. Later native
+config-entry additions/removals do not by themselves mean an interrupted Save.
+The next settings save still binds its fresh review token and exact current
+before-image. Incomplete receipts always require recovery. Confirmed HA deletion
+retains profile/default references and Saved/History content while its existing
+removal owner removes entry schedules; frontend refresh never repeats DELETE.
+
+Native integration/entry setup records VH-SETUP-FAILED with closed phase/stage,
+reason, built-in error family and a local reference. A process-local 32-key cache
+deduplicates/rate-limits identical warnings while retaining occurrence counts.
+No entry ID, user label, address, credential, exception representation or traceback
+is added to these VestaHome-authored logs. Task-local stage context cannot bleed
+between concurrent entries; cancellation is quiet and logging failure cannot
+replace the original failure. Degraded policy/shared-settings participants stay
+unavailable and report their stage without installing permissive defaults.
+Native attribution's local pre-dispatch library_busy becomes ConfigEntryNotReady:
+HA owns setup backoff/retry. Other stages/storage failures retain their existing
+outcome; no dispatched command, publication or script is retried by this boundary.
+
+LibraryService owns one bounded FIFO reader/writer scheduler for native HA,
+dedicated clients and internal participants. Up to four explicitly audited reads
+run concurrently on separate read-only SQLite connections; one writer excludes
+all reads and other writers. A queued writer fences later reads against starvation.
+There are at most 32 ordinary accepted jobs, including active work, plus one reserved
+backup-marker writer slot. A queued job expires after 30 seconds without dispatch.
+Unknown/dynamic operations default to the writer
+lane. Connected role/content reads retain independent actor/permission checks and
+fresh SQL snapshots; nothing caches authority or shares private results across clients.
+
+Queued cancellation removes only that job. Once executor work is admitted, caller
+cancellation cannot cancel it or imply rollback. The service retains an aggregate
+drain covering every active/queued job; backup/shutdown close admission, retire
+commit fences, reject queued work and drain all admitted connections. Failed or
+closed storage never becomes empty data. The former connected-only gate and startup
+busy-wait loop are replaced by this owner, rather than layered over it. No write
+is automatically replayed, and rollback journaling/durability settings are unchanged.
+
+Native HA sockets retain up to four independent Library request leases. One
+background request cannot block unrelated tab reads at a redundant socket busy
+gate. Disconnect retires every lease; no result is delivered after retirement.
+The global scheduler still bounds work across sockets and dedicated clients.
+
+Backup preparation reserves a writer turn rather than waiting for an idle queue.
+The pre-hook retains its actual preparation through caller cancellation. Failure
+drains that preparation and invokes live-only post-hook cleanup; a second backup
+cannot consume the first backup's holds. A failed cleanup stays unconfirmed and
+never clears an existing restored-copy hold or invents approval. Native hook tests
+cover saturated admission, partial failure, cancellation and restored-copy safety.
+
+The native capabilities response exposes only aggregate setup_status. One loaded
+board keeps the workspace ready even when another entry fails. With no loaded
+boards, setup failure/retry/unconfigured guidance is shown in the product's modal
+workspace error surface. It retains the Playground draft and uses the existing
+read-only load owner for Check again; it creates no publication or polling path.
+
+Advanced source preview has no publication/storage owner. source_preview reuses
+the existing pure Text/VBML/logical parsers, bounds input/output, rejects duplicate
+members and repairs only comments/trailing commas. The native administrator
+responder runs compilation on HA's executor and admits one worker per connection;
+disconnect, principal replacement and demotion suppress late results.
+Handler cancellation does not cancel the executor future or release its slot
+early. A terminal observer retains admission until the worker actually drains,
+observes late faults without logging their payload and removes only its own lease.
+The cancelled handler sends no response. This uses cancellation-independent wait
+rather than the pinned runtime's shield late-fault logger.
+Private source and parser exceptions never enter logs or persistent data. The browser
+uses a serialized latest-source session, discards it on tab exit and applies a
+current valid preview through the existing Playground editor only. FRONTEND owns
+the request shape and decoration bounds; parent spec/library.md owns behavior.
+
+The parent DYNAMIC_WEATHER_SCENES_REVIEW maps future weather, reusable commands,
+Shortcuts/HomeKit adapters and outcome events to the current publisher/scheduler/
+policy/authority owners. Its illustrative interfaces are not current persisted
+models or approved endpoints. Reuse HA's existing HomeKit Bridge when activated;
+do not add a bridge or HA dependency to standalone WPF. Native physical/Playground
+device registration and physical latest-read connectivity already exist in
+board_native.py, entity.py and binary_sensor.py. The Playground setup branch and
+operational connectivity semantics need parity review before any new entity is
+introduced. Parent TODO BACK-138–143 owns decisions and future delivery; this
+documentation reconciliation adds no implementation or imported-contract change.
+
+Per-board post-publication assignments now discover and start scripts only.
+The existing scalar native config-entry option, guarded selection/baseline and
+detached post-ACK dispatcher remain the owners. `script.turn_on` starts the
+registry-resolved current entity with identity variables; its sequence is owned
+by HA and is never awaited by publication or the start dispatcher. Completed
+means start accepted, not script finished. Quiet Hours, policy and failed sends
+never reach the existing ACK/virtual-commit hook. No new publishing, event,
+device-entity or external-command pipeline is introduced. The owner reports no
+automation assignments; there is no migration/rewrite. Retained automation IDs
+remain readable for explicit clearing but cannot be selected or executed.
+
+Native Playground entries participate in the existing publish-action settings
+owner. Their coordinator captures the action identity before publication and
+admits the existing bounded dispatcher only after the virtual SQL update succeeds.
+Action failure remains separate from publication; reads, restore and original
+lookup never dispatch. The same registry/service resolver, causal-loop guard,
+publisher and rotation metadata apply to physical and virtual targets. Shared
+desktops reach this backend through normal target publishing, without a new
+client-specific action API or physical provider fallback.
+
+Guided enrollment may retain a strict optional display profile in its bounded
+pending request. The existing reviewed approval commits its computer label and
+initializes only the newly created User group's customization. Display names,
+accents and computer labels grant no authority and never replace an existing
+group profile. A bound client can subsequently report its own label through the
+presentation-only version report, without changing roles or another computer.
+Optional app_version intake metadata uses the same strict version syntax and is
+retained in the guarded approval commit. It does not grant compatibility or any
+authority and does not require Resume to complete before status can display it.
+
+## Shared target activation and Current
+
+The parent spec/assistant-playground.md owns targets_activate and target_current.
+Read-only catalog/Current requests never initialize participants. Explicit
+workspace activation uses the real admitted computer or native administrator
+authority, trusted native registry and existing shared-settings owner. Native
+Quiet Hours survive first use.
+HA Rotation tab navigation reads native capabilities and Library metadata only.
+Its selector may temporarily hold a native entry identity before first execution;
+that identity is never sent as a portable publication/schedule target. Explicit
+Publish/Schedule activates targets, refreshes metadata and requires the same native
+entry to resolve uniquely to an admitted portable target before proceeding.
+Uncertain original operations do not trigger fresh activation or dispatch.
+The scheduler fences new passes and drains its current pass before an atomic ledger
+ownership conversion; no definitions are copied and no second timer is created.
+The timer consumes its prior wake before each tick. A signal during a tick stays
+pending for another pass. A tick fenced by activation/running/composition must
+suspend on an unset wake rather than monopolize HA's event loop. Regression
+processes have external watchdogs because an in-loop timeout cannot detect its
+own starvation; a real background timer also runs through repeated activation.
+Jobs retain timing, identities, claims and outcomes. Native receipts gain HA's
+scheduler actor while retaining fingerprints and outcomes. Native jobs remain
+Assistant-owned. Existing connected ledgers are reused without resetting startup.
+The enclosing commit fence checks live session admission before registered native
+participant checks; the worker checks role authority before and after claiming it.
+Activation never publishes or catches up overdue work. Current reads refresh the
+existing target coordinator and fence the response against participant retirement.
+These portable operations expose no virtual-specific desktop execution branch.
+
+## Connected read-only stdio proof
+
+The test-only gateway_interop_connected helper composes actual connected SQL,
+roles and LibraryHost on the existing peer's retained worker after draining the
+legacy owner. Explicit private-path creation and startup validation precede any
+seed query. Synthetic principals/content are fixture setup; actual gateway
+Resume and connected authority fence every client read. The .NET application
+reader consumes production metadata/rotation frames without a translation fake.
+The child denies socket audit events and retains bounded frame/child cleanup.
+The separately selected connected metadata entry does not reopen legacy interop,
+execute a publication, alter connected content or substitute for installed HA
+transport/authentication proof. Results and remaining gates belong in TODO.md.
+
 ## Library navigation and rotation overwrite recovery
+
+Category creation and dependent rotation saving/moving are separate commits over
+the existing writer. The shared creator rereads authority/root metadata and confirms
+the created identity before returning it. The dependent write revalidates source
+and destination; unknown originals never authorize it. Expected collection/policy
+revision options fence prepare locally without new wire fields or replacing
+execute-time fencing. All review dialogs retire together, without browser content
+persistence.
+
+HA-only capabilities may expose shared_board on loaded native entries, using
+the current trusted provisioning registry's available bindings. This contains
+identities only and does not alter portable schedule targets. The rotation footer
+borrows the main picker/BoardSession and checks exact session entry identity;
+there is no second current-state subscription or direct publication fallback.
+Shared identity/date presentation never infers actors or moves receipt, permission,
+payload or selection ownership into view components.
+
+Rotation category order is a browser-profile presentation preference scoped by
+Library collection identity. One owner is shared by the workspace's Settings and
+Library controls. It retains UUIDs only, with bounded/validated restoration and
+explicit session-only fallback when storage is unavailable. Reordering rereads
+metadata under stable collection/authority/generation proof and fences local
+preference revisions and UI lifetimes; it never alters shared category parentage,
+content, receipts or execution. The insertion helper is shared with Board Settings.
+The independent record writer remains the sole owner of category mutations.
 
 Library exposes Boards and Deleted; saved boards remain in Boards/categories.
 Retained Saved links route through the normal Boards request owner. The separate
 Saved tab and its inline/extended-selection browser cases are retired; current
 Boards navigation, load/recovery and retained model coverage remain. The dedicated
 library_navigation browser module is required for both engines by the same matrix
-inventory gate. This does not resume deferred HA Rotation UX parity.
+inventory gate. Parent TODO BACK-130 owns current HA Rotation UX parity delivery
+and acceptance against WPF and the shared contract.
+
+Rotation metadata selection now stays separate from draft loading. Explicit
+Edit captures the selected identity/revision before draft review, then validates
+the point-read result before replacing any editor state. A transient review owner
+borrows the existing editor epoch and guarded Library writer for modal saving;
+it adds no persistence, publication path or mutation replay. A cancelled or
+unconfirmed save cannot authorize the deferred load. Collision candidates stay
+within the edited record's ownership namespace (HA's controller namespace for
+new drafts), and backend admission remains authoritative.
+
+RotationBrowser retains one eight-record page of current, validated definitions.
+Folder changes, close, authority retirement and page replacement fence late reads
+and detached actions. The shared record-row header owns badge/name/date/action
+geometry; RotationCarousel owns the same occurrence captions in browse, draft,
+collision, Schedule and History, including History's page-relative ordinal offset.
+Selection never replaces the draft. Selected-row Publish/Schedule pass a copied
+definition/name through the existing execution/review owners, borrowing the
+same target selector and restoring its original composer position on exit.
+
+Rotation categories reuse LibraryInlineEditors and LibraryContextMenu. Their
+rename/add/delete/move actions use the existing guarded writer. Count-based
+removal and drag moves can pass an expected collection generation to the local
+writer; it compares the existing policy before prepare, then retains the normal
+prepare/execute generation fence. This adds no wire field or schema change.
+Drag transfer contains an editor-scoped identity only; current metadata and exact
+record revision precede a move. No drag callback replaces an editor draft.
+
+Library scopes retain a read-only authority proof (collection identity and policy
+revision) after matching policy/generation checks before and after metadata reads.
+LibraryPolicyWatch distinguishes a new content generation under that proof from
+changed authority. A content update schedules one serialized read-only refresh;
+changed authority or an unconfirmed read still retires visible/private captures.
+No refresh prepares, retries or executes a mutation or changes an original receipt.
+
+RotationDraftRefresh hides draft/source/browser previews before revalidation and
+borrows the editor's existing state. Distinct source identities from the current
+draft, dirty baseline and any retained original are checked through the existing
+presentation:true reader; current source pixels are never adopted. Saved-record
+metadata is revalidated separately. Only coherent source/catalog/policy results
+reveal the draft again. Inaccessible or unavailable sources retire it, including
+an inactive cached draft. Changed public originals retain the draft but lose their
+stale overwrite binding; later saving still needs a fresh name/collision review.
+The loaded editor retains only original identity/revision/category metadata rather
+than a second definition payload. Lifecycle epochs and operation-owner tokens
+prevent late reads/cleanup from touching a reset or reopened connection.
+
+Board saver/deleter enrichment applies the request's canonical owner before its
+View evaluation. Group linking therefore retains attribution for admitted private
+records and archive copies without rewriting stored ownership or original receipts.
 
 Changed rotation definitions preserve the previous payload as a deleted rotation
 inside the existing SQL/receipt transaction, retaining tags, privacy and creator
@@ -255,9 +499,10 @@ the same ownership rule independently; no runtime assembly is shared.
 PublishActionsHost owns HA registry discovery and per-native-entry selection/
 last-outcome options. The same existing Assistant-settings authorization protects
 its strict WebSocket read/save command; there is no client-supplied service or
-variable payload. Registry IDs prevent name-based rebinding. Script invocation
-uses the registered stable unique-ID service; automation.trigger receives
-skip_condition=False and an identity-only variables namespace.
+variable payload. Registry IDs prevent name-based rebinding. Discovery and new
+selection admit only scripts. Invocation resolves the current registry entity
+and uses script.turn_on with the identity-only variables namespace, waiting for
+the start handler but never the script sequence. Automation IDs cannot execute.
 
 BoardCoordinator captures selection/author identity before its send and admits
 ActionDispatcher only on physical ACK, after releasing its send lock. Connected
@@ -269,7 +514,9 @@ restored settings never create work. HA config-entry backup owns these options;
 the content archive owns Library data, not HA registry references.
 
 ActionDispatcher retains bounded tasks, observes faults and cancels/drains on
-HA stop. A ContextVar follows native HA child tasks for their lifetime; a bounded
+HA stop. These tasks own start calls, not running script sequences; accepted
+starts are labelled separately from execution results. A ContextVar follows
+native HA child tasks for their lifetime; a bounded
 context-ancestry index belongs only to active calls and is released afterward.
 The bus observer is an HA callback, so loop-owned state never runs in an executor.
 The narrow publish_from_action bridge admits only trusted action contexts, then
@@ -277,9 +524,10 @@ reuses normal publication/Quiet Hours/role/rotation admission and suppresses its
 follow-up action. It grants no general computer-token service access. External
 HTTP/WS requests do not inherit trusted causal provenance.
 
-The copied-source rehearsal and preview packager admit only the exact new
-services.yaml descriptor in addition to their prior runtime inputs; unrelated
-YAML remains rejected. The private UI review uses the actual settings host and
+The copied-source rehearsal admits the exact services.yaml descriptor and public
+brand/icon.png and frontend/icon.png paths, with the normal source gate verifying
+the reviewed icon bytes. The preview packager retains its scoped source policy;
+unrelated YAML remains rejected. The private UI review uses the actual settings host and
 panel over fake native entry/registry transport, never another settings model.
 
 
@@ -392,6 +640,13 @@ minimal original metadata only, allowing a restarted client to recover a hold
 without any definition, executable permit, clock recreation or provider send.
 
 ## Rotation execution ownership
+
+Confirmed rotation settlement also appends BACK-133 delivery metadata in the
+same SQLite transaction. The bounded feed has its own cursor and retention,
+independent of visible History. The current content grant and policy fence
+every page. A reconnect can resume from the previous position, and a store or
+retention gap is explicit. Steady-state reads use read-only transactions.
+
 
 ConnectedRotationHost borrows the existing serialized Library worker and SQLite
 transaction. RotationRuntime owns per-target admission, monotonic clocks and
@@ -660,6 +915,16 @@ normal startup collection identity and current gateway context. Missing shared
 stores preserve standalone policy; partial/foreign stores never fall back or get
 repaired. Backup holds and replacement retire old publication guards, including
 previously approved overrides. Startup identity is metadata, never a new grant.
+
+HA exposes shared board participants through the normal wizard/edit interface.
+The former separate
+Shared board settings frontend panel and enable/refresh actions are retired.
+NativeBoardMetadataSync derives credential-free values from confirmed native
+results and reuses existing activation, registration candidates and receipted
+profile changes. Exact physical Board IDs join identities; names never do. Native
+saves are not repeated after an unknown metadata result. Legacy unshared content
+stays on its existing native flow. The retained shared API, policy, records and
+receipts remain independent of the removed presentation.
 
 Shared board settings use the existing connected v2 Library carrier and private
 board/settings participants. The narrow metadata API permits approved reads and
@@ -2015,8 +2280,12 @@ existing Library receipt and mutation owners. The existing admin Templates
 command routes strict mixed prepare/execute/reconcile descriptors through the
 retained worker; review injects the identical dispatcher. Production Deleted
 retains exact board/template recovery owners and a Cancel-first review for the
-deferred feature; the active Deleted UI selects boards only. Uncertain
-outcomes block new mutations until original-token reconciliation. See
+deferred template feature. The active Deleted UI also has a separate rotation
+category section: metadata selection and bounded carousel previews use the
+existing rotation restore/purge writer and original receipts, independently of
+the editable draft. These are sequential captured-item operations, not the mixed
+board/template transaction. Uncertain outcomes stop remaining operations and
+block new mutations until original-token reconciliation. See
 MIXED_LIBRARY_RECOVERY.md for admission, backup limits and remaining gates.
 
 The local review uses the product workspace, LibraryPanel and LibraryClient
@@ -2028,7 +2297,7 @@ browser-local scalar width preference survives component/page recreation on the
 same origin/profile, not across browsers or HA users/devices. No content or keys
 enter browser storage. Reads/writes fail safely to session-only sizing; automatic
 viewport clamps do not replace the preference. ResizeObserver ownership ends on
-dialog close or non-Graphics navigation and resumes on Graphics admission.
+dialog close or navigation outside Graphics/Deleted and resumes on admission.
 Add category uses the
 product's validated operation through its compact modal and retains worker
 receipts and original-request reconciliation. No database schema
@@ -2252,17 +2521,84 @@ no durable store has been installed on the owner's HA. TODO.md owns delivery.
 The owner approved board-free setup as a genuine virtual Playground. Config flow
 offers Playground or physical Flagship verification. One stable virtual entry has
 no address/key or entity platforms; physical connection setup is unchanged.
+The 2026-11-04 owner requirement in the parent spec/assistant-playground.md extends
+this target into pairing: standalone HA calls it Playground; paired HA/WPF/macOS
+call the same target Playground Assistant. Windows retains an independent local
+Playground. Stable portable virtual identity, retained Current/schedule references
+and HA-owned execution require BACK-054/055 implementation; native virtual support
+alone does not establish connected support. Pairing must not overwrite Windows
+content, duplicate targets, replay publications or retarget Windows Playground jobs.
+domain/assistant_playground.py derives the reserved UUIDv5 identity from the
+durable coordinator, excluding History/collection/client/native-entry changes.
+playground_presentation.py supplies paired names from persisted approved
+membership and a trusted local descriptor from one loaded virtual entry plus a
+current installation proof. It refuses ambiguity, closure and restore holds;
+the descriptor grants no authority by itself.
+Native capabilities/Settings and new History captures reuse the presentation
+name without rewriting native entries, Current or historical records. The existing
+physical-only shared profile schema remains unchanged. The native resolver admits
+loaded coordinators; execution_targets.py distinguishes trusted physical bindings
+from the reserved Assistant descriptor behind the common connected interface.
+It checks the exact installation-derived identity and refuses collisions or
+coordinator replacement without inventing hardware profiles or credentials.
+connected_targets.py supplies the read-only owned `targets` operation through
+the existing authority/worker/carrier. Physical bindings and the trusted native
+Assistant descriptor produce the same ID/name/special-bit shape. No endpoint,
+credentials or virtual-specific execution model crosses that boundary. Final
+authority, settings/binding epoch, provider and native-coordinator checks retire
+changed reads. Discovery creates no shared settings, schedules, Current or
+History; identity/native collisions fail closed. The parent Application decoder
+consumes format one without a virtual-target branch. Its typed request factory
+and read application borrow the exact Resume/policy generation and retire a
+capture after cancellation, authority loss or reconnect without redispatch.
+Client UI activation and
+installed acceptance remain separately tracked in the parent TODO.
+The same HA-owned target, portable identity, Current/History and schedule executor
+serve WPF and macOS clients. Each uses its ordinary connected workflows under
+its own authority; HA selects the execution adapter. There is no virtual clone
+per client/platform. macOS delivery and native acceptance require their own
+implementation/evidence; existing .NET tests do not establish them.
 `playground.py` adapts the existing authenticated target commands to local durable
 publication/refresh, never a provider call. `presentation_source.py` centralizes
 the bounded loop-owned subscription registry for physical and virtual targets;
 only physical registration acquires polling listeners. `transition_options.py`
 centralizes preflight without native encoding in the virtual path.
 
+ConnectedPublication uses the same prepare/execute/original receipts for physical
+and Assistant targets. guarded_playground.py retains the initiating AccessContext
+through the real virtual coordinator. Actual caller permissions and loop-side
+target/connection preflight are rechecked at the SQL commit boundary using the
+existing CommitFence. Current, configured History and publisher attribution share
+the rollback transaction. The native service identity is not a substitute for
+computer authorization. Missing/retired proof, revocation, backup or cancellation
+cannot trigger a physical fallback or automatic retry.
+
+ConnectedScheduleHost captures virtual descriptors on-loop; worker authorization
+uses the immutable capture and existing role/settings/binding epochs. Its normal
+target projection includes the Assistant identity. A commit-fence callback and
+execution preflight recheck live native proof on-loop, never through HA APIs on
+the SQL worker. Connected virtual schedules and linked native manual publication
+apply shared Quiet Hours. The existing single executor and ConnectedRotationHost
+own board/rotation dispatch and arbitration. Virtual occurrences use guarded
+Current writes, retained rotation originals/History and the existing confirmed
+delivery feed; they do not duplicate ordinary single-board History entries.
+New virtual History captures use portable target identity. Connected History maps
+that identity even when its native target is unavailable and aliases retained
+native captures without rewriting them. Native frontend target previews use the
+same trusted portable identity. No additional polling loop, executor or client
+virtual execution path is introduced.
+The offline owned review binds its physical profile to an explicit fake physical
+I/O adapter, retaining the production connected/execution owners. It does not
+misidentify the standalone synthetic Playground as physical hardware or waive
+the product's physical/virtual target checks.
+
 `library_playground.py` owns one logical Current message, timestamp and independent
-revision in private schema four, using the existing serialized SQL service. No
-saved item, receipt/archive/History or Library generation is created by virtual
-publication. Unknown commit replies reconcile by explicit Refresh; client retry
-is never automatic. Entry unload drains its retained safe-result publication task
+revision in private schema four, using the existing serialized SQL service. This
+Current owner creates no Saved item or Library generation. Configured virtual
+History commits alongside Current; rotation evidence keeps its existing owner.
+Native unconfirmed replies use explicit Refresh and connected publications use
+original lookup; neither automatically repeats a publication. Entry unload drains
+its retained safe-result publication task
 without closing the domain Library, and normal HA stop drains both owners. The
 frontend labels virtual Current/local publication separately from physical
 observation/acknowledgement/readback. There is no device simulation masquerading
@@ -3068,6 +3404,20 @@ Release-specific API references rechecked 2026-10-15:
 
 ## HA-003 connection entity and refresh control
 
+Combined-save journal streams own their raw descriptor only after successful
+stream construction. If construction fails during read, prepare or completion,
+the journal closes the descriptor before reporting the existing typed failure.
+Prepared bytes, original actor and explicit recovery rules remain unchanged;
+there is no implicit retry or rollback after a possibly committed replacement.
+
+Offline enrollment and attribution investigations retain bounded, in-memory
+failure evidence before worker redaction. Test exception notes contain only fixed
+operation sites, error categories and numeric OS codes; they exclude exception
+messages, paths, identities and payloads. The observers rethrow unchanged errors,
+restore patched boundaries on exit and create no application log files. Actual
+store, worker and precommit authority owners remain in use. Diagnostic evidence
+does not establish the cause of an unreproduced historical failure.
+
 The full Settings Boards editor uses the admin-only board-management command,
 native config-entry/device/Area adapter and existing strict preferences owner
 under one retained admission gate. A separate durable journal coordinates the
@@ -3113,3 +3463,13 @@ HA 2026.10.1 coordinator/button source and entity contracts reviewed 2026-10-15:
 - https://developers.home-assistant.io/docs/core/entity/button/
 - https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/components/button/__init__.py
 - https://raw.githubusercontent.com/home-assistant/core/2026.10.1/homeassistant/helpers/update_coordinator.py
+
+
+## Frontend module revisions
+
+Frontend registration computes a content digest over the packaged JavaScript
+modules and serves the entrypoint beneath a directory containing that digest.
+Relative imports inherit the same directory, so a changed dependency produces
+new browser module URLs after the integration restarts. The legacy static path
+is also served for existing integrations and diagnostics. The digest covers
+public code only.

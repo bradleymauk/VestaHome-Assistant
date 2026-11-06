@@ -29,6 +29,7 @@ from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_pages import PageCursor
 from custom_components.vestahome.library_service import LibraryService
+from tests.queued_work import assert_queued
 from tests.test_animation_player import SocketFreeTestLoop
 from tests.test_gateway_approvals import ORIGIN
 from tests.test_gateway_authorization import FakeAuth, FakeBus
@@ -306,8 +307,7 @@ class GatewayLibraryReaderTests(unittest.IsolatedAsyncioTestCase):
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await task
-                with self.assertRaisesRegex(LibraryStorageError, "library_busy"):
-                    await self.read(LibraryReadRequest("boards"))
+                await assert_queued(self, self.read(LibraryReadRequest("boards")))
                 close = asyncio.create_task(self.service.async_close())
                 await asyncio.sleep(0)
                 self.assertFalse(close.done())

@@ -1,0 +1,26 @@
+// The existing load owner performs read-only recovery; this surface never sends.
+export class WorkspaceErrorOverlay {
+  constructor(host,retry){this.host=host;this.retry=retry;}
+  sync(reason,checking=false){
+    if(!reason){this.close();return;}
+    if(!this.dialog?.isConnected){
+      const dialog=this.host.ownerDocument.createElement('dialog');
+      dialog.className='workspace-error';dialog.setAttribute('role','alertdialog');dialog.setAttribute('aria-labelledby','workspace-error-title');dialog.setAttribute('aria-describedby','workspace-error-help');
+      dialog.innerHTML=`<section class="workspace-error-message"><h2 id="workspace-error-title" tabindex="-1"></h2><p id="workspace-error-help"></p><p data-log-help>Review the logs or integration settings, then check again.</p><nav aria-label="Application recovery"><button type="button" data-button-family="Secondary" data-open-logs title="Open VestaHome-filtered Home Assistant logs in a new tab. Look for VH-SETUP-FAILED and include its reference when reporting an issue.">Open logs</button><button type="button" data-button-family="Secondary" data-open-integration title="Open integration settings in a new tab. Your current draft stays here.">Integration settings</button><button type="button" data-button-family="Primary" data-workspace-retry>Check again</button></nav></section>`;
+      dialog.addEventListener('cancel',event=>event.preventDefault());
+      dialog.querySelector('[data-workspace-retry]').onclick=()=>this.retry();
+      dialog.querySelector('[data-open-logs]').onclick=()=>this.host.ownerDocument.defaultView.open('/config/logs?filter=vestahome','_blank','noopener');
+      dialog.querySelector('[data-open-integration]').onclick=()=>this.host.ownerDocument.defaultView.open('/config/integrations/integration/vestahome','_blank','noopener');
+      this.host.shadowRoot.append(dialog);this.dialog=dialog;
+    }
+    const setup=reason==='setup_retry',empty=reason==='not_configured';
+    this.dialog.querySelector('h2').textContent=empty?'No boards are configured':setup?'VestaHome Assistant is waiting to start':'VestaHome Assistant could not start';
+    this.dialog.querySelector('#workspace-error-help').textContent=empty?'Add a Vestaboard or Playground in Integration settings, then check again.':setup?'Home Assistant is retrying setup. Your draft is retained.':'The workspace is unavailable. Your draft is retained.';
+    this.dialog.querySelector('[data-log-help]').hidden=empty;
+    const retry=this.dialog.querySelector('[data-workspace-retry]');retry.disabled=checking;retry.textContent=checking?'Checking…':'Check again';
+    this.host.toggleAttribute('workspace-error',true);
+    if(!this.dialog.open&&this.host.isConnected){this.dialog.showModal();this.dialog.querySelector('h2').focus();}
+  }
+  close(){if(this.dialog?.open)this.dialog.close();this.host.removeAttribute('workspace-error');}
+  dispose(){this.close();this.dialog?.remove();this.dialog=null;}
+}

@@ -1,6 +1,8 @@
 """HA virtual Playground: durable local Current, never physical provider I/O."""
 
 import asyncio
+import logging
+from dataclasses import replace
 from datetime import datetime
 
 from homeassistant.exceptions import ConfigEntryError
@@ -11,6 +13,8 @@ from .errors import InvalidPublishMessage, LocalApiError, OperationBusy
 from .history_capture import PublishHistory
 from .presentation_source import PresentationSource
 from .transition_options import validate_transition
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class PlaygroundUnavailable(LocalApiError):
@@ -23,8 +27,17 @@ class PlaygroundCoordinator(PresentationSource):
     virtual = True
     readback_status = ReadbackStatus.IDLE
 
-    def __init__(self, owner, *, target_id="virtual-playground", name=lambda: "Playground"):
+    def __init__(
+        self,
+        owner,
+        *,
+        target_id="virtual-playground",
+        name=lambda: "Playground",
+        action_provider=None,
+    ):
         self._owner = owner
+        self._target_id = target_id
+        self._action_provider = action_provider
         self._closing = False
         self._presentation_listeners = {}
         self._write_task = None
@@ -89,18 +102,37 @@ class PlaygroundCoordinator(PresentationSource):
         finally:
             self._notify_presentation()
 
-    async def _commit(self, message, options, capture, admission=None):
+    async def _commit(
+        self, message, options, capture, admission=None, actions=None, action_capture=None
+    ):
         try:
             if admission is not None:
                 admission()
-            if self._history:
-                snapshot = await self._history.async_virtual(capture, self._snapshot.revision)
+            from .publication_scope import PUBLICATION_SCOPE
+
+            if self._history and capture is not None:
+                snapshot = await self._history.async_virtual(
+                    capture, self._snapshot.revision, admission=admission
+                )
+            elif PUBLICATION_SCOPE.get() is not None:
+                from .guarded_playground import publish
+
+                snapshot = await publish(
+                    self._owner.service, message, self._snapshot.revision, admission
+                )
             else:
                 snapshot = await self._owner.service.async_publish_playground(
                     message, self._snapshot.revision
                 )
             self._accept(snapshot, options)
             self.publish_status = PublishStatus.ACKNOWLEDGED
+            if actions is not None:
+                try:
+                    actions.acknowledged(action_capture)
+                except Exception:
+                    _LOGGER.error(
+                        "Publish action admission failed; Playground publication is unchanged."
+                    )
             return True
         except Exception:
             self.publish_status = PublishStatus.FAILED
@@ -109,6 +141,26 @@ class PlaygroundCoordinator(PresentationSource):
             self._notify_presentation()
 
     async def async_publish(self, message, *, admission=None, **options):
+        """Use the common target arbiter when this Playground is linked."""
+        if not isinstance(message, LogicalMessage):
+            raise InvalidPublishMessage()
+        validate_transition(**options)
+        rotations = getattr(self._owner, "connected_rotations", None)
+        provider = getattr(self._owner, "assistant_playground", None)
+        linked = provider() if provider is not None else None
+        if (
+            rotations is not None
+            and linked is not None
+            and rotations.resolve(linked.native) is self
+        ):
+            return await rotations.publish_single(
+                self,
+                lambda: self._async_publish_captured(message, admission=admission, **options),
+                admission=admission,
+            )
+        return await self._async_publish_captured(message, admission=admission, **options)
+
+    async def _async_publish_captured(self, message, *, admission=None, **options):
         if not isinstance(message, LogicalMessage):
             raise InvalidPublishMessage()
         validate_transition(**options)
@@ -118,14 +170,36 @@ class PlaygroundCoordinator(PresentationSource):
             raise OperationBusy()
         self.publish_status = PublishStatus.SENDING
         self._notify_presentation()
+        from .publication_scope import ROTATION_SLOT
+
+        capture = (
+            self._history.prepare(message) if self._history and not ROTATION_SLOT.get() else None
+        )
+        provider = getattr(self._owner, "assistant_playground", None)
+        linked = provider() if provider is not None else None
+        if capture is not None and linked is not None and linked.native == self._history.target_id:
+            capture = replace(capture, summary=replace(capture.summary, target_id=linked.identity))
+        actions = self._action_provider() if self._action_provider is not None else None
+        try:
+            action_capture = (
+                actions.capture(
+                    self._target_id, capture.summary.identity if capture is not None else None
+                )
+                if actions is not None
+                else None
+            )
+        except Exception:
+            action_capture = None
         # The retained safe-result task owns the complete durable update. Caller
         # cancellation/unload must not cancel a thread or falsely claim rollback.
         self._write_task = asyncio.create_task(
             self._commit(
                 message,
                 {key: value for key, value in options.items() if value is not None},
-                self._history.prepare(message) if self._history else None,
+                capture,
                 admission,
+                actions,
+                action_capture,
             ),
             name="vestahome-playground",
         )

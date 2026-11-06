@@ -61,7 +61,14 @@ class RotationRuntime:
         return TargetGate(self.targets, target)
 
     async def start(
-        self, candidate, expected=None, *, confirmed=False, scheduled=False, admission=None
+        self,
+        candidate,
+        expected=None,
+        *,
+        confirmed=False,
+        scheduled=False,
+        admission=None,
+        savers=None,
     ):
         async with self.operation():
             await self._initialize()
@@ -94,7 +101,12 @@ class RotationRuntime:
                 ):
                     expected = current.id
                 admitted = await self.call(
-                    self.store.admit, candidate, expected, confirmed=confirmed, scheduled=scheduled
+                    self.store.admit,
+                    candidate,
+                    expected,
+                    confirmed=confirmed,
+                    scheduled=scheduled,
+                    **({"savers": savers} if savers is not None else {}),
                 )
                 if admitted.status != RunStatus.ACTIVE:
                     return admitted

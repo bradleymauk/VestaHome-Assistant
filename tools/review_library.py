@@ -99,6 +99,7 @@ class ReviewLibrary:
             raise LibraryError("library_closed")
         if type(value) is dict and value.get("type") in (
             "vestahome/library",
+            "vestahome/source_preview",
             "vestahome/profile",
             "vestahome/computers",
             "vestahome/gateway/manage",
@@ -121,6 +122,8 @@ class ReviewLibrary:
             ):
                 if "id" in value:
                     raise LibraryError("invalid_library_request")
+            elif value["type"] == "vestahome/source_preview":
+                fields(value, {"type", "mode", "source", "action"})
             elif value["type"] == "vestahome/profile":
                 fields(value, {"type", "action"})
                 if value["action"] != "read":

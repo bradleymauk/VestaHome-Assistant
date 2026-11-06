@@ -1,5 +1,6 @@
 import {libraryError} from './library-client.js';
 import {UI_LABELS as SHARED_UI_LABELS,BOARD_LABELS} from './board-labels.js';
+import {buttonFamily} from './button-families.js';
 const UI_LABELS=Object.freeze({...SHARED_UI_LABELS,...BOARD_LABELS});
 const q=(root,selector)=>root.querySelector(selector);
 
@@ -40,11 +41,12 @@ export class LibraryInlineEditors {
     editing.row.parentElement.insertBefore(editing.element,editing.row.nextSibling);editing.row.hidden=true;this.api.focus(editing.input);
   }
   openCategory(category,target) {
-    const element=document.createElement('div'),input=document.createElement('input'),save=document.createElement('button');element.className='category-inline-editor';element.dataset.categoryEditor='';element.setAttribute('role','group');element.setAttribute('aria-label','Edit category');input.maxLength=80;input.value=category.name;input.setAttribute('aria-label',UI_LABELS.CategoryName);save.type='button';save.textContent=UI_LABELS.Save;save.dataset.categoryInlineSave='';save.style.width='auto';
+    const element=document.createElement('div'),input=document.createElement('input'),save=buttonFamily(document.createElement('button'),'Primary'),cancel=buttonFamily(document.createElement('button'),'Secondary');element.className='category-inline-editor';element.dataset.categoryEditor='';element.setAttribute('role','group');element.setAttribute('aria-label','Edit category');input.maxLength=80;input.value=category.name;input.setAttribute('aria-label',UI_LABELS.CategoryName);save.type='button';save.className='primary';save.textContent=UI_LABELS.Save;save.dataset.categoryInlineSave='';save.style.width='auto';cancel.type='button';cancel.textContent=UI_LABELS.Cancel;cancel.dataset.categoryInlineCancel='';
     const state=this.api.state(),editing={row:target.row,element,input,save,identity:category.id,revision:category.revision,epoch:state.epoch,session:state.session};this.category=editing;
     const current=()=>this.current('category',editing);
     input.oninput=()=>{if(current())this.api.changed();};
-    input.onkeydown=event=>{if(!['Escape','Enter'].includes(event.key))return;event.preventDefault();event.stopPropagation();if(!current()||this.api.state().working)return;if(event.key==='Escape'){this.close('category');this.api.changed();}else if(!save.disabled)this.api.saveCategory();};
-    save.onclick=()=>{if(current())return this.api.saveCategory();};element.append(input,save);target.row.parentElement.append(element);target.row.hidden=true;target.row.draggable=false;this.api.focus(input);
+    input.onkeydown=event=>{if(!['Escape','Enter'].includes(event.key)||event.isComposing||event.keyCode===229||event.repeat)return;event.preventDefault();event.stopPropagation();if(!current()||this.api.state().working)return;if(event.key==='Escape'){this.close('category');this.api.changed();}else if(!save.disabled)this.api.saveCategory();};
+    cancel.onclick=()=>{if(current()&&!this.api.state().working){this.close('category');this.api.changed();}};
+    save.onclick=()=>{if(current()&&!this.api.state().working)return this.api.saveCategory();};element.append(input,cancel,save);target.row.parentElement.append(element);target.row.hidden=true;target.row.draggable=false;this.api.focus(input);
   }
 }

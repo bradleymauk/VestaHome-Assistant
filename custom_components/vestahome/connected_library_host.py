@@ -1,6 +1,5 @@
 """Explicit owned-Library composition on the normal retained Library worker."""
 
-import asyncio
 import json
 from functools import partial
 
@@ -14,6 +13,7 @@ from .connected_library_wire import (
     PublicationRequest,
     QuietRequest,
     ScheduleRequest,
+    TargetRequest,
     dispatch,
 )
 from .connected_management_host import ConnectedManagement
@@ -24,6 +24,34 @@ from .gateway_commit_fence import CommitFence
 from .library_installation import InstallationRepository
 from .library_receipts import REQUEST_BYTES
 from .rotation_publication import RotationPublicationRequest
+
+
+def read_only_request(payload):
+    """Scheduling hint only; the worker still strictly parses and authorizes it."""
+    try:
+        request = json.loads(payload)
+    except ValueError, TypeError:
+        return False
+    return (
+        type(request) is dict
+        and type(request.get("op")) is str
+        and request["op"]
+        in {
+            "binding",
+            "policy",
+            "categories",
+            "items",
+            "get",
+            "get_category",
+            "get_original_variant",
+            "deleted_originals",
+            "find_name",
+            "rotation_categories",
+            "rotation_items",
+            "rotation_metadata",
+            "rotation_get",
+        }
+    )
 
 
 def attach(service, store):
@@ -48,7 +76,6 @@ class ConnectedLibraryHost:
         self.backup_snapshot = None
         self.backup_participants = ()
         self.management = ConnectedManagement(self)
-        self._worker_gate = asyncio.Lock()
         from .connected_publication import ConnectedPublication
 
         self.publications = ConnectedPublication(self)
@@ -61,10 +88,13 @@ class ConnectedLibraryHost:
         self._current()
         return resolve(actor, self.authority.store.read())
 
-    async def _call(self, call):
-        """Serialize connected read/change phases without holding a worker while waiting."""
-        async with self._worker_gate:
-            return await self.library.service._call(call)
+    async def _call(self, call, *, read=False, ready=None):
+        """All connected phases borrow the one shared service scheduler."""
+        return await self.library.service._scheduled(call, read=read, ready=ready)
+
+    async def async_startup_read(self, call):
+        """Startup uses the same service scheduling as normal connected work."""
+        return await self._call(call)
 
     async def pause_without_computers(self):
         """The new host may precede legacy computer management during rollout."""
@@ -95,8 +125,6 @@ class ConnectedLibraryHost:
             raise LibraryError("connected_unauthorized")
         service = self.library.service
         service._retire_gateway_fences()
-        if service._worker is not None:
-            await service._wait(service._worker)
         fence = CommitFence(lambda: self._current())
 
         def arm():
@@ -107,7 +135,7 @@ class ConnectedLibraryHost:
             return value["restore_pending"]
 
         try:
-            previous = await service._call(arm)
+            previous = await service._backup_call(arm)
             self.backup_snapshot = (previous,)
         finally:
             fence.retire()
@@ -117,7 +145,6 @@ class ConnectedLibraryHost:
             return
         previous = self.backup_snapshot[0]
         service = self.library.service
-        service.backup_paused = False
         fence = CommitFence(lambda: self._current())
 
         def disarm():
@@ -127,8 +154,9 @@ class ConnectedLibraryHost:
             )
 
         try:
-            await service._call(disarm)
+            await service._backup_call(disarm)
             self.backup_snapshot = None
+            service.backup_paused = False
         finally:
             fence.retire()
 
@@ -156,6 +184,14 @@ class ConnectedLibraryHost:
         current()
         fence = CommitFence(current)
         service._gateway_fences.add(fence)
+
+        def admitted():
+            # HA principal callbacks stay on the loop, before SQL dispatch.
+            try:
+                current()
+            except Exception:
+                raise LibraryError("connected_unauthorized") from None
+
         try:
             result = await self._call(
                 partial(
@@ -166,7 +202,9 @@ class ConnectedLibraryHost:
                     payload,
                     fence,
                     service.attribution_store,
-                )
+                ),
+                read=read_only_request(payload),
+                ready=admitted,
             )
             if (
                 type(result) is str
@@ -183,7 +221,15 @@ class ConnectedLibraryHost:
             elif type(result) is HistoryRequest:
                 from .connected_history import read
 
-                result = await self._call(partial(read, self, result, current))
+                provider = getattr(library, "assistant_playground", None)
+                virtual = provider() if provider is not None else None
+                result = await self._call(partial(read, self, result, current, virtual))
+                if (
+                    getattr(library, "assistant_playground", None) is not provider
+                    or provider is not None
+                    and provider() != virtual
+                ):
+                    raise LibraryError("publication_target_unavailable")
             elif type(result) is BoardSettingsRequest:
                 settings = getattr(library, "connected_board_settings", None)
                 if settings is None:
@@ -214,6 +260,26 @@ class ConnectedLibraryHost:
                     ),
                     separators=(",", ":"),
                 )
+            elif type(result) is TargetRequest:
+                from .connected_target_current import read as read_current
+                from .connected_targets import read as read_targets
+
+                if result.request["op"] == "targets_activate":
+                    from .connected_target_activation import activate
+
+                    await activate(
+                        self, result.access, result.request, current, fence, checks.append
+                    )
+                read_target = (
+                    read_current if result.request["op"] == "target_current" else read_targets
+                )
+                result = json.dumps(
+                    dict(
+                        version=2,
+                        result=await read_target(self, result.access, result.request, current),
+                    ),
+                    separators=(",", ":"),
+                )
             elif type(result) is PublicationRequest:
                 result = json.dumps(
                     dict(
@@ -234,7 +300,7 @@ class ConnectedLibraryHost:
                     dict(
                         version=2,
                         result=await scheduler.request(
-                            result.access, result.request, current, fence
+                            result.access, result.request, current, fence, checks.append
                         ),
                     ),
                     separators=(",", ":"),

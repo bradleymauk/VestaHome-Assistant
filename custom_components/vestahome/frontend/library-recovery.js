@@ -47,6 +47,7 @@ export class LibraryRecovery {
   }
   openBulkDeleted(bundled,permanent) {
     if(this.api.working||this.api.client.unresolved||this.api.view!=='deleted')return;
+    if(permanent&&this.api.client.owned&&this.api.pageEntries.some(entry=>entry.is_original===true&&this.api.deletedSelection?.has(entry.id)))return;
     return this.api.run(this.api.library,async valid=>{
       let entries,generation;const invalid=permanent?'invalid_deleted_selection':'invalid_recovery_selection';
       if(bundled){const snapshot=await this.api.client.deletedOriginals();valid();entries=snapshot.entries;generation=snapshot.generation;}

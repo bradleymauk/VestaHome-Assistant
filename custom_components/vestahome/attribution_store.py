@@ -27,7 +27,7 @@ def valid_actor(actor):
 
 
 @contextmanager
-def attributed(store, actor, action, subject, *, creator=None):
+def attributed(store, actor, action, subject, *, creator=None, saver=None):
     """Only trusted host callers establish actor context, never wire payloads."""
     if store is None or actor is None:
         yield
@@ -40,7 +40,7 @@ def attributed(store, actor, action, subject, *, creator=None):
         or not 1 <= len(subject) <= 256
     ):
         _fail()
-    token = _CURRENT.set((store, actor, action, subject, creator))
+    token = _CURRENT.set((store, actor, action, subject, creator, saver))
     try:
         yield
     finally:
@@ -58,7 +58,7 @@ def commit(connection, scope, result=None):
     """Called inside the content transaction, before its fault/revocation seam."""
     current = _CURRENT.get()
     if current is not None:
-        store, actor, action, subject, creator = current
+        store, actor, action, subject, creator, saver = current
         if (
             creator is not None
             and connection.execute(
@@ -71,6 +71,11 @@ def commit(connection, scope, result=None):
             # must not recycle a removed schedule identity and inherit its actor.
             _fail()
         store.write(connection, scope, action, subject, actor)
+        if saver is not None:
+            saver_actor, saved = saver
+            if not valid_actor(saver_actor):
+                _fail()
+            store.write(connection, scope, "history_saver", subject + ":" + saved, saver_actor)
         for identity, revision in getattr(result, "references", ()):
             store.write(
                 connection, scope, action, "record:" + identity + ":" + str(revision), actor

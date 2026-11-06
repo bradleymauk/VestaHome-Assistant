@@ -1,6 +1,9 @@
 """VestaHome Assistant package; HA entry hooks are loaded only by the platform."""
 
+from .setup_diagnostics import diagnose_setup
 
+
+@diagnose_setup("integration")
 async def async_setup(hass, config):
     """Register commands once; no entry content or credentials are captured."""
     from homeassistant.components import websocket_api
@@ -27,6 +30,8 @@ async def async_setup(hass, config):
     from .publish_actions_host import setup_publish_actions
     from .publish_actions_websocket import websocket_publish_actions
     from .schedule_websocket import setup_schedules, websocket_schedules
+    from .setup_diagnostics import report_setup_issue, setup_stage
+    from .source_preview_websocket import websocket_source_preview
     from .template_websocket import websocket_templates
     from .websocket import (
         websocket_capabilities,
@@ -36,6 +41,7 @@ async def async_setup(hass, config):
         websocket_subscribe,
     )
 
+    setup_stage("commands")
     setup_publish_actions(hass)
     websocket_api.async_register_command(hass, websocket_publish_actions)
     connection_state = begin_setup(hass)
@@ -50,6 +56,7 @@ async def async_setup(hass, config):
     websocket_api.async_register_command(hass, websocket_subscribe)
     websocket_api.async_register_command(hass, websocket_capabilities)
     websocket_api.async_register_command(hass, websocket_refresh)
+    websocket_api.async_register_command(hass, websocket_source_preview)
     websocket_api.async_register_command(hass, websocket_connection_check)
     websocket_api.async_register_command(hass, websocket_gateway_provision)
     websocket_api.async_register_command(hass, websocket_library)
@@ -59,28 +66,35 @@ async def async_setup(hass, config):
     websocket_api.async_register_command(hass, websocket_templates)
     websocket_api.async_register_command(hass, websocket_schedules)
     async_schedule_frontend(hass)
+    setup_stage("library")
     library = await async_setup_library(hass)
     setup_schedules(hass, library)
     computers = hass.data[COMPUTER_KEY] = Computers(hass, library)
     library.service.computers = computers
+    setup_stage("computers")
     try:
-        await computers.load()
-    except Exception:
-        pass  # Unreadable policy stays unavailable; never substitute permissive defaults.
+        await computers.load(startup=True)
+    except Exception as error:
+        report_setup_issue(error)  # Unreadable policy stays unavailable.
+    setup_stage("board_settings")
     await async_setup_board_settings(hass)
+    setup_stage("gateway")
     await async_setup_gateway(hass, config.get(DOMAIN, {}))
     if library.connected_library is not None:
         from .connected_board_settings_native import attach
 
+        setup_stage("shared_settings")
         try:
             await attach(hass, library)
-        except Exception:
+        except Exception as error:
+            report_setup_issue(error)
             library.error = "shared_settings_unavailable"
     async_set_discovery_ready(hass, True)
     finish_setup(hass, connection_state)
     return True
 
 
+@diagnose_setup("entry")
 async def async_setup_entry(hass, entry):
     """Admit a coordinator only after a successful first read."""
     from homeassistant.const import CONF_API_KEY
@@ -93,10 +107,13 @@ async def async_setup_entry(hass, entry):
     from .domain.configuration import ConnectionDraft, InvalidCredential, InvalidOrigin
     from .entity import PLATFORMS
     from .native_attribution import project
+    from .setup_diagnostics import setup_stage
 
+    setup_stage("configuration")
     if getattr(entry, "options", {}).get("shared_configuration_pending") is not None:
         raise ConfigEntryError("Shared board configuration requires explicit recovery.")
 
+    setup_stage("attribution")
     await project(hass, entry)
 
     if entry.data.get(CONF_PLAYGROUND) is True:
@@ -105,13 +122,21 @@ async def async_setup_entry(hass, entry):
         from .board_native import register_playground_device
         from .library_host import async_setup_library
         from .playground import PlaygroundCoordinator
+        from .playground_presentation import board_display_name
+        from .publish_actions_host import KEY as ACTIONS_KEY
 
         if set(entry.data) != {CONF_PLAYGROUND}:
             raise ConfigEntryError("Playground configuration is invalid.")
+        setup_stage("device")
         register_playground_device(hass, entry)
+        setup_stage("library")
         coordinator = PlaygroundCoordinator(
-            await async_setup_library(hass), target_id=entry.entry_id, name=lambda: entry.title
+            await async_setup_library(hass),
+            target_id=entry.entry_id,
+            name=lambda: board_display_name(hass, entry),
+            action_provider=lambda: hass.data.get(ACTIONS_KEY),
         )
+        setup_stage("first_read")
         await coordinator.async_start()
         entry.runtime_data = coordinator
         entry.async_on_unload(
@@ -125,15 +150,18 @@ async def async_setup_entry(hass, entry):
         raise ConfigEntryError("Local API configuration or response is invalid.") from None
     from .library_host import async_setup_library
 
+    setup_stage("library")
     coordinator = BoardCoordinator(
         hass, entry, draft, history_owner=await async_setup_library(hass)
     )
     try:
+        setup_stage("first_read")
         await coordinator.async_config_entry_first_refresh()
         from .board_native import apply_initial_settings
 
         apply_initial_settings(hass, entry)
         entry.runtime_data = coordinator
+        setup_stage("platforms")
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except BaseException:
         # Includes cancelled platform forwarding: no admitted entities/timers may

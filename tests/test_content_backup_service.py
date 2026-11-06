@@ -20,6 +20,7 @@ from custom_components.vestahome.library_service import LibraryService
 from custom_components.vestahome.schedule_runtime import ScheduleRuntime
 from custom_components.vestahome.schedule_store import ScheduleStore
 from custom_components.vestahome.template_store import TemplateStore
+from tests.queued_work import assert_queued
 from tests.test_animation_player import SocketFreeTestLoop
 
 
@@ -71,8 +72,7 @@ class ContentBackupServiceTests(unittest.IsolatedAsyncioTestCase):
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await task
-                with self.assertRaisesRegex(LibraryStorageError, "library_busy"):
-                    await self.service.async_get_playground()
+                await assert_queued(self, self.service.async_get_playground())
                 with self.assertRaisesRegex(LibraryStorageError, "library_shutdown_incomplete"):
                     await self.service.async_close(timeout=0.01)
                 self.assertIsNotNone(self.service._worker)

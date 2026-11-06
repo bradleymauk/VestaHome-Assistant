@@ -13,6 +13,8 @@ from .domain.library import LibraryError
 from .domain.message import LogicalMessage, MessageFormatError
 from .domain.presentation import workspace_metadata
 from .errors import LocalApiError
+from .frontend_targets import native_target_identities
+from .playground_presentation import board_display_name
 
 SEND_COMMAND = f"{DOMAIN}/send"
 GET_COMMAND = f"{DOMAIN}/current"
@@ -73,10 +75,12 @@ def websocket_capabilities(hass, connection, msg):
     """Supply logical typing/display metadata, never native protocol mappings."""
     entries = hass.config_entries.async_entries(DOMAIN)
     from .board_settings_host import DATA_KEY as SETTINGS_KEY
+    from .workspace_status import workspace_status
 
     settings = hass.data.get(SETTINGS_KEY)
     admitted = settings is not None and settings.ready and not settings.closed
     profiles = dict(settings.state.profiles) if admitted else {}
+    shared_targets = native_target_identities(hass)
     if admitted:
         from .board_native import setup_appearance
 
@@ -91,10 +95,18 @@ def websocket_capabilities(hass, connection, msg):
     connection.send_result(
         msg["id"],
         {
+            "setup_status": workspace_status(
+                entries, lambda entry: _loaded_board(hass, entry.entry_id)
+            ),
             "boards": [
                 {
                     "entry_id": entry.entry_id,
-                    "name": entry.title if len(entry.title) <= 256 else "Configured board",
+                    "name": board_display_name(hass, entry),
+                    **(
+                        {"shared_board": shared_targets[entry.entry_id]}
+                        if entry.entry_id in shared_targets
+                        else {}
+                    ),
                     **(
                         {"appearance": profiles[entry.entry_id]}
                         if entry.entry_id in profiles

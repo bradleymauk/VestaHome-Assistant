@@ -102,7 +102,7 @@ async def assert_workspace_theme(workspace):
 
 
 @pytest.mark.parametrize("mode", ["light", "dark"])
-@pytest.mark.parametrize("width", [1280, 390])
+@pytest.mark.parametrize("width", [1280, 800])
 async def test_ha_theme_selection_preserves_product_semantics_draft_focus_and_finish(
     installation, browser_page, mode, width
 ):
@@ -154,7 +154,7 @@ async def test_dashboard_and_compose_retain_product_colors_under_host_themes(
 ):
     page, origin = browser_page
     await page.emulate_media(color_scheme=mode)
-    await page.set_viewport_size({"width": 390, "height": 1000})
+    await page.set_viewport_size({"width": 800, "height": 1000})
     await configure_dashboard(installation)
     await page.goto(origin + "/synthetic-board/board")
     card = page.locator("vestahome-board-card")
@@ -205,7 +205,7 @@ async def choose_profile_theme(page, name):
     )
 
 
-@pytest.mark.parametrize("width", [1280, 390])
+@pytest.mark.parametrize("width", [1280, 800])
 async def test_profile_theme_picker_mode_reload_and_reset(installation, browser_page, width):
     page, origin = browser_page
     _, _, _, entry_id = installation

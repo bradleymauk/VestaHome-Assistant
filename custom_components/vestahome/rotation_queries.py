@@ -72,6 +72,7 @@ def _item(catalog, access, identity, *, content=False):
         trashed=value.deleted,
         deleted_utc=value.deleted_utc,
         kind="rotation",
+        **metadata.native_recovery(access, ownership, value.deleted),
     )
     if content:
         result["definition"] = rotation_json.to_data(value.definition)

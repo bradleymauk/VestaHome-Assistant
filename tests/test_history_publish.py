@@ -14,9 +14,10 @@ from custom_components.vestahome.domain.history import HistoryError
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.history_capture import PublishHistory
 from custom_components.vestahome.history_installation import HistoryInstallation
-from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_host import LibraryHost
+from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_repository import SqliteLibrary
+from tests.queued_work import assert_queued
 from tests.test_animation_player import SocketFreeTestLoop
 
 
@@ -111,7 +112,39 @@ class HistoryPublishTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(point["record"]["source"], "playground")
         self.assertEqual(self.library.database._path.exists(), True)
 
+    async def test_first_virtual_publication_initializes_history_without_a_separate_setup_step(
+        self,
+    ):
+        self.assertFalse(self.history._store._path.exists())
+        self.assertFalse(self.history._marker.exists())
+        publisher = self.publisher("playground")
+        current = await publisher.async_virtual(publisher.prepare(self.message), 0)
+        self.assertEqual((current.revision, publisher.status), (1, "saved"))
+        page = await self.request({"op": "list"})
+        self.assertEqual(len(page["entries"]), 1)
+
+    async def test_first_owned_virtual_capture_needs_no_pairing_and_commits_current_with_history(
+        self,
+    ):
+        directory = self.library.database._path.parent / "owned"
+        installation = InstallationRepository(directory / "library.sqlite3", connected_fresh=True)
+        history = HistoryInstallation(directory / "history.sqlite3")
+        host = LibraryHost(installation, self.worker, history=history)
+        self.addAsyncCleanup(host.service.async_close)
+        await host.async_start()
+        publisher = PublishHistory(
+            host.service, "virtual", lambda: "Synthetic Playground", "playground"
+        )
+        self.addAsyncCleanup(publisher.async_close)
+        current = await publisher.async_virtual(publisher.prepare(self.message), 0)
+        self.assertEqual((current.revision, publisher.status), (1, "saved"))
+        metadata, entries = await host.service.async_history_metadata()
+        self.assertEqual((metadata.revision, len(entries)), (1, 1))
+
     async def test_missing_history_blocks_virtual_current_without_empty_fallback(self):
+        await self.initialize()
+        await self.worker(self.history._store._path.unlink)
+        await self.worker(self.history._marker.unlink)
         publisher = self.publisher("playground")
         with self.assertRaises(HistoryError):
             await publisher.async_virtual(publisher.prepare(self.message), 0)
@@ -132,11 +165,13 @@ class HistoryPublishTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.service.async_get_playground()).revision, 0)
 
     async def test_physical_history_failure_is_safe_local_outcome_never_provider_io(self):
+        await self.worker(lambda: self.history._marker.write_bytes(b"Interrupted initialization"))
         publisher = self.publisher()
         result = await publisher.acknowledged(publisher.prepare(self.message))
         self.assertFalse(result)
         self.assertEqual(publisher.status, "failed")
         self.assertEqual(self.service.state, "ready")
+        self.assertFalse(self.history._store._path.exists())
 
     async def test_failed_or_uncertain_sends_cannot_append_through_prepare_or_reads(self):
         await self.initialize()
@@ -206,8 +241,7 @@ class HistoryPublishTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(asyncio.CancelledError):
                     await caller
                 self.assertFalse(task.cancelled())
-                with self.assertRaisesRegex(LibraryStorageError, "library_busy"):
-                    await self.service.async_history_metadata()
+                await assert_queued(self, self.service.async_history_metadata())
             finally:
                 release.set()
                 await task
@@ -246,8 +280,7 @@ class HistoryPublishTests(unittest.IsolatedAsyncioTestCase):
                     await caller
                 self.assertEqual(publisher.status, "failed")
                 self.assertFalse(retained.cancelled())
-                with self.assertRaisesRegex(LibraryStorageError, "library_busy"):
-                    await self.service.async_history_metadata()
+                await assert_queued(self, self.service.async_history_metadata())
             finally:
                 release.set()
                 await asyncio.gather(caller, return_exceptions=True)

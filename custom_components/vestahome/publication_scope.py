@@ -11,6 +11,7 @@ class PublicationScope:
     expected_run: object = None
     confirmed: bool = False
     preflight: object = None
+    saver: tuple[str, str] | None = None
 
 
 PUBLICATION_SCOPE = ContextVar("vestahome_publication_scope", default=None)

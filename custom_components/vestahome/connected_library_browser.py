@@ -2,6 +2,7 @@
 
 from .connected_library_authority import ServerActor
 from .domain.library import LibraryError
+from .gateway_authorization import GatewayAuthorizationError
 from .library_host import DATA_KEY
 
 
@@ -19,8 +20,9 @@ async def request(hass, connection, library, payload, lease, *, bind=None):
             and lease.active
         )
 
-    reviewer = await bind(hass, connection, library, is_current)
+    reviewer = None
     try:
+        reviewer = await bind(hass, connection, library, is_current)
 
         def current():
             reviewer.check_owner(library)
@@ -32,5 +34,8 @@ async def request(hass, connection, library, payload, lease, *, bind=None):
         result = await library.connected_library.request(actor, payload, current)
         current()
         return result
+    except GatewayAuthorizationError:
+        raise LibraryError("unauthorized") from None
     finally:
-        reviewer.close()
+        if reviewer is not None:
+            reviewer.close()

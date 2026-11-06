@@ -3,6 +3,7 @@
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,12 +47,15 @@ def main():
             "tests_frontend/*.test.mjs",
         ],
         cwd=ROOT,
-        check=True,
+        check=False,
         timeout=60,
         capture_output=True,
         text=True,
     )
     print(result.stdout, end="")
+    if result.returncode:
+        print(result.stderr, end="", file=sys.stderr)
+        raise ValueError("Frontend tests failed; see the reported assertions above.")
     if result.stderr or not re.search(r"^# tests [1-9][0-9]*$", result.stdout, re.MULTILINE):
         raise ValueError("Frontend validation requires tests and no warnings.")
     for label in ("fail", "cancelled", "skipped", "todo"):

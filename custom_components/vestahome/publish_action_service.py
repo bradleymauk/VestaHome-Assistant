@@ -1,4 +1,4 @@
-"""A context-fenced native publish bridge for the selected script/automation.
+"""The existing context-fenced native publish bridge for the selected script.
 
 Only a trusted HA context descended from our selected action admits this bridge.
 It does not widen ordinary computer-token permissions or accept browser-supplied

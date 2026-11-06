@@ -97,11 +97,11 @@ async def request(host, captured, admission, fence):
                 raise LibraryError("merge_schedule_context")
             if entry["target"] not in {target["id"] for target in scheduler.targets(settings)}:
                 raise LibraryError("merge_schedule_target")
-            content, source_generation = entry["message"], None
+            content, source_generation, rotation_savers = entry["message"], None, None
             if rotation:
                 from .owned_merge_schedule_rotation import capture
 
-                content, source_generation = capture(host, access, value)
+                content, source_generation, rotation_savers = capture(host, access, value)
             draft = definition(
                 dict(
                     target_id=entry["target"],
@@ -151,6 +151,7 @@ async def request(host, captured, admission, fence):
             )
             if source_generation is not None:
                 row["entries"][-1]["source_generation"] = source_generation
+                row["entries"][-1]["rotation_savers"] = rotation_savers
             return canonical
 
         return apply(row, access, value, create)

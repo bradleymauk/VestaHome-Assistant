@@ -119,8 +119,12 @@ class LibraryServiceTests(unittest.IsolatedAsyncioTestCase):
                     task.cancel()
                     with self.assertRaises(asyncio.CancelledError):
                         await task
-                    with self.assertRaisesRegex(LibraryStorageError, "library_busy"):
-                        await self.service.async_request('{"op":"page_items"}')
+                    read = asyncio.create_task(self.service.async_request('{"op":"page_items"}'))
+                    await asyncio.sleep(0)
+                    self.assertFalse(read.done())
+                    read.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await read
                 finally:
                     release.set()
                     await asyncio.gather(task, return_exceptions=True)
@@ -175,16 +179,21 @@ class LibraryServiceTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(asyncio.CancelledError):
                     await task
                 before = self.calls
-                attempts = await asyncio.gather(
-                    *(self.service.async_page_items() for _ in range(50)), return_exceptions=True
-                )
+                attempts = [asyncio.create_task(self.service.async_page_items()) for _ in range(50)]
+                await asyncio.sleep(0)
+                self.assertEqual(len(self.service._work.pending), 31)
+                rejected = [task.exception() for task in attempts if task.done()]
+                self.assertEqual(len(rejected), 19)
                 self.assertTrue(
                     all(
                         isinstance(error, LibraryStorageError) and error.code == "library_busy"
-                        for error in attempts
+                        for error in rejected
                     )
                 )
                 self.assertEqual(self.calls, before)
+                for read in attempts:
+                    read.cancel()
+                await asyncio.gather(*attempts, return_exceptions=True)
                 self.assertFalse(self.service._worker.cancelled())
             finally:
                 release.set()

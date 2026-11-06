@@ -2,7 +2,7 @@ import {BOARD_TEXT as T} from './board-management-text.js';
 import {UI_LABELS} from './board-labels.js';
 import {PLUG_ZAP_PATH} from './board-configuration-file.js';
 import {specialBitChoices,choiceField} from './special-bit.js';
-import {roomIcon} from './library-icons.js';
+import {areaPicker,areaPickerStyles} from './area-picker.js';
 import {validatedField,setFieldError} from './field-validation.js';
 import {buttonFamily} from './button-families.js';
 
@@ -28,7 +28,7 @@ export function applyBoardDetailsErrors(fields,values={}){
     if(control&&values[key])setBoardFieldError(control,T.setupErrors[values[key]]||T.setupFailed);
 }
 
-export function boardDetailsEditor({fields,adding=false,physical=true,thumbnail,checkAddress,areas=[],preferences=true,locationLabel=T.area}){
+export function boardDetailsEditor({fields,adding=false,physical=true,thumbnail,checkAddress,areas=[],hass=null,preferences=true,locationLabel=T.area}){
   const root=document.createElement('div');root.className='board-details-fields';root.dataset.mode=adding?'add':'edit';
   const field=(label,control)=>boardDetailField(label,control);
   fields.name.required=true;fields.name.maxLength=256;
@@ -53,13 +53,13 @@ export function boardDetailsEditor({fields,adding=false,physical=true,thumbnail,
     button.onclick=()=>{if(fields.appearance.disabled)return;fields.appearance.value=finish;bits.dataset.finish=finish;for(const choice of colors.children)choice.setAttribute('aria-pressed',String(choice===button));};colors.append(button);
   }
   fields.appearance.hidden=true;const color=choiceField(T.color,colors),bit=choiceField(UI_LABELS.SpecialBitLabel,bits),pair=document.createElement('div');pair.className='board-color-bit';color.append(fields.appearance);pair.append(color,bit);root.append(pair);
-  const area=field(locationLabel,fields.area),icon=document.createElement('span');area.dataset.boardField='location';icon.className='board-setup-area-icon';icon.setAttribute('aria-hidden','true');area.append(icon);
-  const drawArea=()=>{icon.innerHTML=roomIcon(areas.find(row=>row.area_id===fields.area.value)?.name||'');};root.addEventListener('change',event=>{if(event.target===fields.area)drawArea();});drawArea();root.append(area);
+  const area=field(locationLabel,fields.area);area.dataset.boardField='location';area.append(areaPicker(fields.area,{hass,areas,label:locationLabel}));root.append(area);
   if(physical&&preferences){const local=document.createElement('div');local.className='board-monitoring-row';local.append(field(T.polling,fields.polling),field(T.subscribe,fields.subscribe));root.append(local);}
   return root;
 }
 
 export const boardDetailsStyles=`
+  ${areaPickerStyles}
   .board-details-fields{--board-field-inset:30px;--board-field-end:12px;--board-field-gap:18px;--board-caption-height:36px;--board-header-action-size:36px;display:grid;gap:var(--board-field-gap);min-width:0;padding-inline-end:var(--board-field-end);}
   .board-details-fields label.board-detail-field{position:relative;display:grid;gap:8px;min-width:0;margin:0;color:var(--vh-text-primary);}
   .board-details-fields .board-detail-field>:is(input:not([type="checkbox"]),select){box-sizing:border-box;width:calc(100% - var(--board-field-inset));max-width:none;margin:0 0 0 var(--board-field-inset);}

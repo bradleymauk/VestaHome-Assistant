@@ -249,7 +249,7 @@ class RotationRuns:
     def active(self, target):
         return self.transaction(lambda records: read(records, target, target=True), write=False)
 
-    def admit(self, candidate, expected=None, *, confirmed=False, scheduled=False):
+    def admit(self, candidate, expected=None, *, confirmed=False, scheduled=False, savers=None):
         encoded = codec.to_json(candidate)
         fingerprint = hashlib.sha256(encoded.encode()).digest()
 
@@ -324,6 +324,9 @@ class RotationRuns:
                     "INSERT INTO rotation_run_removed VALUES(?,?)", (str(value.id), str(board))
                 )
             if status == RunStatus.ACTIVE:
+                from .rotation_history_savers import capture
+
+                capture(records, value, available, savers)
                 connection.execute(
                     "INSERT INTO rotation_execution_targets VALUES(?,?) ON CONFLICT(target) DO UPDATE SET run=excluded.run",
                     (str(value.target), str(value.id)),
@@ -430,7 +433,7 @@ class RotationRuns:
                 available.discard(source)
             if status == RunStatus.ACTIVE:
                 status = membership_status(run.definition, available)
-            return write(
+            settled = write(
                 records,
                 replace(
                     run,
@@ -439,6 +442,11 @@ class RotationRuns:
                     slots=(*run.slots[:-1], replace(run.last, outcome=outcome)),
                 ),
             )
+            if outcome == SlotOutcome.PUBLISHED:
+                from .rotation_delivery_feed import append
+
+                append(records.connection, settled)
+            return settled
 
         return self._write(apply)
 

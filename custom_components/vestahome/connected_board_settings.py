@@ -39,6 +39,7 @@ class ConnectedBoardSettings:
         self.library, self.directory = library, directory
         self.capture, self.context, self.zones = capture, context, frozenset(zones)
         self.gate = asyncio.Lock()
+        self.activation_gate = asyncio.Lock()
         self.apply = apply
 
     def review(self, context):
@@ -84,6 +85,10 @@ class ConnectedBoardSettings:
 
     def current(self, admission, context, native=None):
         admission()
+        self.check_context(context, native)
+
+    def check_context(self, context, native=None):
+        """Validate native participants after the caller's separate session admission."""
         if self.library._stop_task is not None or self.context() != context[:2]:
             raise LibraryError("shared_settings_unavailable")
         if native is not None and self.capture() != native:
@@ -130,8 +135,19 @@ class ConnectedBoardSettings:
             await private_host.stop()
             raise
 
-    async def initialize(self, access, context, admission, fence, review, register_check):
-        if not access.actor.controller:
+    async def initialize(
+        self,
+        access,
+        context,
+        admission,
+        fence,
+        review,
+        register_check,
+        *,
+        automatic=False,
+        quiet=None,
+    ):
+        if not access.actor.controller and not automatic:
             raise LibraryError("connected_unauthorized")
         native = self.capture()
         if self.review(context) != review:
@@ -156,7 +172,8 @@ class ConnectedBoardSettings:
                     revision="1",
                     boards=sorted(boards, key=lambda row: row["board"]),
                     preferred=None,
-                    quiet_hours=dict(
+                    quiet_hours=quiet
+                    or dict(
                         enabled=False,
                         time_zone=zone,
                         days=[

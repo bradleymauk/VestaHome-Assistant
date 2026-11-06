@@ -25,6 +25,8 @@ def arguments(value):
     required = {"version", "op", "collection", "operation"}
     if op == "publish_prepare":
         required |= {"target", "message", "options"}
+        if "source_id" in value:
+            required.add("source_id")
     else:
         required |= {"permit"}
         if op == "publish_execute":
@@ -34,6 +36,8 @@ def arguments(value):
     result = {key: _identity(value[key]) for key in ("collection", "operation")}
     if op == "publish_prepare":
         result["target"] = _identity(value["target"])
+        if "source_id" in value:
+            result["source_id"] = _identity(value["source_id"])
         try:
             result["message"] = LogicalMessage.from_json(json.dumps(value["message"]))
             options = value["options"]
@@ -102,6 +106,10 @@ class ConnectedPublication:
         ):
             raise LibraryError("publication_changed")
 
+    def check_target(self, row, admission):
+        self.check(row, admission)
+        row["target_binding"].check(self.connected.library, self.resolve)
+
     async def request(self, access, request, admission):
         if request["op"] == "publish_prepare":
             return await self.prepare(access, request, admission)
@@ -123,9 +131,9 @@ class ConnectedPublication:
             receipt["state"] = "expired"
             return dict(receipt)
         try:
-            self.check(row, admission)
+            self.check_target(row, admission)
             await self.connected._call(access.check)
-            self.check(row, admission)
+            self.check_target(row, admission)
             if receipt["state"] != "prepared":
                 return dict(receipt)
             if receipt["quiet_blocked"] and not request["confirmed"]:
@@ -147,17 +155,21 @@ class ConnectedPublication:
 
         def current():
             nonlocal entered
-            self.check(row, admission)
+            self.check_target(row, admission)
             entered = True
 
         token = PUBLICATION_ACTOR.set(row["publisher"])
         from .publication_scope import PUBLICATION_SCOPE, PublicationScope
 
         scope = PUBLICATION_SCOPE.set(
-            PublicationScope(row["access"], preflight=lambda: self.check(row, admission))
+            PublicationScope(
+                row["access"],
+                preflight=lambda: self.check_target(row, admission),
+                saver=row.get("saver"),
+            )
         )
         try:
-            self.check(row, admission)
+            self.check_target(row, admission)
             await row["coordinator"].async_publish(
                 row["message"], admission=current, **row["options"]
             )
@@ -195,18 +207,11 @@ class ConnectedPublication:
             raise LibraryError("connected_policy_changed")
         binding = private.host.current_bindings()
         target = request["target"]
-        if target not in binding.available:
-            raise LibraryError("publication_target_unavailable")
-        native = binding.native[target]
-        coordinator = self.resolve(native)
-        if coordinator is None:
-            raise LibraryError("publication_target_unavailable")
         document = value.document()
-        profile = next(
-            (board for board in document.get("boards", ()) if board["board"] == target), None
-        )
-        if profile is None:
-            raise LibraryError("publication_target_unavailable")
+        from .execution_targets import capture
+
+        target_binding = capture(library, document, binding, target, self.resolve)
+        native, coordinator = target_binding.native, target_binding.coordinator
         quiet = quiet_from_shared(document["quiet_hours"])
         zone = document["quiet_hours"]["time_zone"]
         blocked = is_quiet(quiet, self.clock(), zone)
@@ -218,7 +223,12 @@ class ConnectedPublication:
             raise LibraryError("quiet_hours_active")
         fingerprint = hashlib.sha256(
             json.dumps(
-                [target, json.loads(request["message"].to_json()), request["options"]],
+                [
+                    target,
+                    json.loads(request["message"].to_json()),
+                    request["options"],
+                    request.get("source_id"),
+                ],
                 sort_keys=True,
                 separators=(",", ":"),
             ).encode()
@@ -252,14 +262,29 @@ class ConnectedPublication:
             operation=request["operation"],
             permit=str(uuid4()),
             target=target,
-            name=profile["name"],
+            name=target_binding.name,
             zone=zone,
             quiet_blocked=blocked,
             fingerprint=fingerprint,
             state="prepared",
         )
+        saver = None
+        if "source_id" in request:
+            from .connected_board_savers import capture
+
+            saver = await self.connected._call(
+                partial(
+                    self.connected.repository._transaction,
+                    lambda catalog: capture(
+                        catalog, access, request["source_id"], request["message"]
+                    ),
+                    access=access,
+                )
+            )
         row = dict(
+            target_binding=target_binding,
             receipt=receipt,
+            saver=saver,
             actor=access.actor.digest,
             access=access,
             publisher=ASSISTANT_ACTOR
@@ -277,6 +302,6 @@ class ConnectedPublication:
             options=request["options"],
             expires=self.timer() + 30,
         )
-        self.check(row, admission)
+        self.check_target(row, admission)
         self.permits[receipt["permit"]] = row
         return dict(receipt)

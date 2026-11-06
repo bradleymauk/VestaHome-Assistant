@@ -2,15 +2,31 @@ import {UI_LABELS} from './board-labels.js';
 
 const saveFeedbacks=new WeakMap();
 // Change only overlaid paint, never the label's measured size or commit outcome.
-export function savedFeedback(button){
+export function savedFeedback(button,{label:feedbackLabel='Saved'}={}){
   if(!button?.isConnected)return Promise.resolve();
   saveFeedbacks.get(button)?.();
-  const label=button.getAttribute('aria-label'),dialog=button.closest('dialog');button.dataset.savedFeedback='';button.setAttribute('aria-label','Saved');
+  const label=button.getAttribute('aria-label'),dialog=button.closest('dialog');button.dataset.savedFeedback='';button.setAttribute('aria-label',feedbackLabel);
   return new Promise(resolve=>{let timer;const clear=()=>{clearTimeout(timer);dialog?.removeEventListener('close',clear);if(saveFeedbacks.get(button)===clear){saveFeedbacks.delete(button);delete button.dataset.savedFeedback;if(label===null)button.removeAttribute('aria-label');else button.setAttribute('aria-label',label);}resolve();};saveFeedbacks.set(button,clear);dialog?.addEventListener('close',clear,{once:true});timer=setTimeout(clear,1000);});
+}
+
+const escapeDialogs=new WeakSet();
+
+export function dismissDialogOnEscape(dialog,canDismiss=()=>true) {
+  if(escapeDialogs.has(dialog))return;
+  escapeDialogs.add(dialog);
+  dialog.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||event.defaultPrevented||event.isComposing||!dialog.open||
+      event.composedPath().find(node=>node instanceof HTMLDialogElement)!==dialog)return;
+    event.preventDefault();event.stopPropagation();
+    if(event.repeat||!canDismiss()||dialog.getAttribute('closedby')==='none')return;
+    if(typeof dialog.requestClose==='function')dialog.requestClose();
+    else if(dialog.dispatchEvent(new Event('cancel',{cancelable:true})))dialog.close();
+  });
 }
 
 // One dismissal surface; delegate to the existing Cancel/Close owner, never submit.
 export function dialogChrome(dialog,selector='[data-close]') {
+  dismissDialogOnEscape(dialog,()=>![...dialog.querySelectorAll(selector)].find(control=>control.closest('dialog')===dialog)?.disabled);
   if(dialog.querySelector(':scope > .dialog-titlebar [data-dialog-dismiss]'))return;
   const original=[...dialog.querySelectorAll(selector)].find(control=>control.closest('dialog')===dialog),title=dialog.querySelector(':scope > h2');
   if(!original||!title)return;

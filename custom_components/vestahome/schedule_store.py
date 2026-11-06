@@ -194,7 +194,7 @@ class ScheduleStore:
             raise ScheduleError("invalid_schedule_store")
         for entry in entries:
             if type(entry) is not dict or set(entry) - {"source_generation"} - (
-                {"ownership"} if "connected" in value else set()
+                {"ownership", "board_saver", "rotation_savers"} if "connected" in value else set()
             ) != {
                 "id",
                 "revision",
@@ -214,6 +214,9 @@ class ScheduleStore:
                 from .domain.connected_scheduling import validate_ownership
 
                 validate_ownership(entry.get("ownership"))
+                from .connected_board_savers import validate_schedule_savers
+
+                validate_schedule_savers(entry)
             identity(entry["id"])
             identity(entry["series_id"])
             definition(

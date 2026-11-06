@@ -22,6 +22,14 @@ test('late subscription resolution and stale callback are released/fenced',async
   f.callbacks[0]({sequence:1,state:state()}); assert.equal(session.state,null); assert.equal(removed,1); assert.equal(f.handlers.size,0);
 });
 
+test('First accepted state clears obsolete setup availability notices while preserving uncertain-send feedback',async()=>{
+  for(const [notice,expected] of [['No selected board is loaded. Check integration settings, then Reconnect.',''],['Unable to load boards. Administrator access is required.',''],['Delivery uncertain. Check the original outcome.','Delivery uncertain. Check the original outcome.']]){
+    const f=fake(),session=new BoardSession(()=>{});session.notice=notice;
+    try{await session.connect(f.hass,'board',values);assert.equal(session.notice,notice);f.callbacks[0]({sequence:1,state:state()});assert.equal(session.notice,expected);assert.equal(session.ready,true);assert.deepEqual(f.commands,[]);}
+    finally{session.disconnect();}
+  }
+});
+
 test('ordered events, malformed content and terminal closure gate sending',async()=>{
   const f=fake(), session=new BoardSession(()=>{});await session.connect(f.hass,'board',values);
   f.callbacks[0]({sequence:2,state:state()}); assert.ok(session.canSend);

@@ -49,11 +49,11 @@ export class SettingsInformation {
     if(this.busy)return;const generation=++this.generation,connection=this.workspace.hass?.connection;
     const active=()=>generation===this.generation&&this.settings.dialog.open&&this.settings.pageName==='diagnostics'&&this.workspace.isConnected&&connection===this.workspace.hass?.connection;
     const status=this.settings.q('[data-diagnostics-status]'),button=this.settings.q('[data-diagnostics-refresh]'),library=this.workspace.libraryPanel;
-    this.draw();status.textContent='';
+    this.draw();status.textContent='';this.readFailed=false;
     if(library.working||library.client.busy){status.textContent=D.aLibraryOperationIsFinishingRefreshDiagnostics;return;}
     this.busy=true;button.disabled=true;
     try{const result=await library.client.status();if(active()){this.draw(['new','starting','ready','failed','closing','closed'].includes(result.state)?result.state:D.unavailable);status.textContent='';}}
-    catch{if(active()){this.draw(D.unavailable);status.textContent=D.libraryDiagnosticStatusCouldNotBeRead;}}
-    finally{this.busy=false;button.disabled=false;}
+    catch{if(active()){this.readFailed=true;this.draw(D.unavailable);status.textContent=D.libraryDiagnosticStatusCouldNotBeRead;}}
+    finally{this.busy=false;button.disabled=false;this.readRetry?.sync();}
   }
 }

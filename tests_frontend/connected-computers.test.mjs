@@ -4,8 +4,10 @@ import {ConnectedComputers,connectedComputerState,connectedComputerReview} from 
 import {ComputerPanel} from '../custom_components/vestahome/frontend/computer-panel.js';
 import {CONNECTED_COMPUTER_TEXT as T} from '../custom_components/vestahome/frontend/connected-computer-text.js';
 
+
+
 const group='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222';
-const state=()=>({revision:'5',auto_approve:false,restore_pending:false,computers:[{client:'desktop',approved:true,group,role:'User'},{client:'laptop',approved:true,group:other,role:'Owner'}]});
+const state=()=>({revision:'5',auto_approve:false,restore_pending:false,computers:[{client:'desktop',label:'desktop',approved:true,group,role:'User'},{client:'laptop',label:'laptop',approved:true,group:other,role:'Owner'}]});
 const review=(kind='link')=>({revision:5,kind,source:'desktop',target:kind==='link'||kind==='replace'?'laptop':'desktop',source_group:group,target_group:kind==='link'||kind==='replace'?other:group,role:'User',shares_private_access:['link','replace'].includes(kind),revokes_source:['replace','revoke'].includes(kind)});
 const receipt=value=>({actor:'a'.repeat(64),fingerprint:'b'.repeat(64),revision:6,group:value.target_group,role:value.role,kind:value.kind,review:value});
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
@@ -23,7 +25,7 @@ class Element{
 }
 function fixture(handler=async()=>state()){
   const calls=[],hass={connection:{connected:true},callWS:async command=>{const request=JSON.parse(command.payload);calls.push(request);return {payload:JSON.stringify({version:2,result:await handler(request)})};}};
-  const panel={workspace:{hass},roleMode:true,busy:false,gateway:{active:()=>true,busy:false}};
+  const panel={workspace:{hass},busy:false,gateway:{active:()=>true,busy:false}};
   const manager=new ConnectedComputers(panel);manager.state=connectedComputerState(state());manager.feedback=new Element('p');manager.lock=()=>{};manager.draw=()=>{};
   return {manager,panel,calls,hass};
 }
@@ -119,8 +121,8 @@ test('Rows expose roles and reviewed management actions without old execution sw
 });
 test('The normal Computers entry selects v2 metadata and refuses a downgrade to old switches',async()=>{
   const panel=Object.create(ComputerPanel.prototype),error=new Element(),adopted=[];let result={version:2,result:state()};
-  Object.assign(panel,{epoch:0,busy:false,roleMode:false,workspace:{hass:{callWS:async()=>result}},gateway:{active:()=>true},roles:{busy:false,adopt:value=>adopted.push(value),draw(){}},q:()=>error,lock(){},page(){},draw:()=>assert.fail('legacy draw')});
-  await panel.run();assert.equal(panel.roleMode,true);assert.equal(adopted.length,1);
+  Object.assign(panel,{epoch:0,busy:false,workspace:{hass:{callWS:async()=>result}},gateway:{active:()=>true},roles:{busy:false,adopt:value=>adopted.push(value),draw(){}},q:()=>error,lock(){},page(){},draw:()=>assert.fail('legacy draw')});
+  await panel.run();assert.equal(panel.loadFailed,false);assert.equal(adopted.length,1);
   result={revision:'1',auto_approve:false,restore_pending:false,ready:true,computers:[]};await panel.run();assert.equal(panel.roles.state,null);assert.ok(error.textContent);assert.equal(adopted.length,1);
 });
 
@@ -131,13 +133,34 @@ test('Grouped overview shares one role per group and opens details without sendi
     manager.draw=()=>ConnectedComputers.prototype.draw.call(manager);
     manager.state=connectedComputerState({...state(),computers:[state().computers[0],{client:'linked',approved:false,group,role:'User'},state().computers[1]]});manager.draw();
     const groups=manager.host.children.filter(node=>node.className==='connected-group');assert.equal(groups.length,2);
+    const guideIndex=manager.host.children.findIndex(node=>node.className==='connected-role-guide');
+    assert.equal(manager.host.children[guideIndex-1].tagName.toLowerCase(),'hr');
+    assert.equal(manager.host.children[guideIndex-1].className,'connected-overview-divider');
+    assert.ok(guideIndex>manager.host.children.indexOf(groups.at(-1)));
     assert.equal(groups[0].children[0].children[0].children[1].textContent,T.userUnavailable);assert.equal(groups[0].children[0].children[1].textContent,'User');
+    assert.equal(groups[0].children[0].children[1].title,T.roleHelp.User);
     assert.equal(manager.host.querySelectorAll('select').length,0);
     manager.host.querySelectorAll('button').find(node=>node.getAttribute('aria-label')==='details — desktop').onclick();
     assert.equal(manager.selected,'desktop');assert.equal(manager.host.querySelector('h3').textContent,'desktop');assert.equal(manager.host.querySelector('h3').focused,true);
     assert.ok(manager.host.querySelectorAll('summary').some(node=>node.textContent===T.technical));assert.equal(manager.host.querySelectorAll('select').length,2);
     manager.host.querySelectorAll('button').find(node=>node.getAttribute('aria-label')==='Back to VestaHome Users').onclick();
     assert.equal(manager.selected,null);assert.equal(manager.host.querySelectorAll('select').length,0);assert.deepEqual(calls,[]);
+  }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
+});
+
+test('Friendly computer name is displayed while enrollment identity stays under technical details',()=>{
+  const previous=globalThis.document;globalThis.document={createElement:tag=>new Element(tag)};
+  try{
+    const {manager}=fixture(),parent=new Element();manager.host=new Element();parent.append(manager.host);
+    const client='5bfff83c1e75436890317ccfb606a657';
+    manager.state=connectedComputerState({...state(),computers:[{client,approved:true,group,role:'User',label:'Office PC'}]});
+    manager.draw=()=>ConnectedComputers.prototype.draw.call(manager);manager.draw();
+    const card=manager.host.children.find(node=>node.className==='connected-group');
+    assert.equal(card.querySelector('strong').textContent,'Office PC');
+    const action=card.querySelector('button');assert.equal(action.getAttribute('aria-label'),'details — Office PC');action.onclick();
+    assert.equal(manager.selected,client);assert.equal(manager.host.querySelector('h3').textContent,'Office PC');
+    const technical=manager.host.querySelectorAll('details').find(node=>node.querySelector('summary')?.textContent===T.technical);
+    assert.ok(technical.querySelectorAll('td').some(node=>node.textContent===client));
   }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
 });
 
@@ -165,7 +188,7 @@ test('Shared user heading uses admitted group name and accent; detail identity a
     assert.ok(manager.profileHeader.querySelector('button').innerHTML.includes('<svg'));
     assert.equal(manager.profileHeader.querySelector('h3').textContent,'desktop');assert.equal(manager.host.querySelector('h3'),null);
     assert.equal(manager.host.querySelectorAll('button').some(node=>node.getAttribute('aria-label')==='Back to VestaHome Users'),false);
-    manager.navigate(null);assert.equal(manager.profileHeader.parentElement,fixed);assert.equal(fixed.children.length,1);assert.equal(manager.profileHeader.querySelector('h3').textContent,'Users');assert.equal(manager.host.querySelector('h3'),null);assert.equal(subtitle.hidden,false);assert.deepEqual(calls,[]);
+    manager.navigate(null);assert.equal(manager.profileHeader,null);assert.equal(fixed.children.length,0);assert.equal(manager.host.querySelector('h3').textContent,'Users');assert.deepEqual(manager.host.children.slice(0,3).map(node=>node.tagName.toLowerCase()),['hr','label','hr']);assert.match(manager.host.children[1].title,/New computers join/);assert.equal(subtitle.hidden,false);assert.deepEqual(calls,[]);
   }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
 });
 
@@ -179,7 +202,10 @@ test('Computer details expose reported version and role descriptions without inv
     const {manager}=fixture();let row=manager.row({...manager.state.computers[0],app_version:'1.2.3'});
     assert.ok(row.querySelectorAll('p').some(node=>node.textContent==='VestaHome version: 1.2.3'));
     const role=row.querySelector('select');assert.deepEqual(role.children.map(node=>node.title),['User','Owner','Admin'].map(name=>T.roleHelp[name]));
-    role.value='Owner';role.onchange();assert.equal(role.title,T.roleHelp.Owner);
+    assert.equal(role.getAttribute('aria-label'),T.role);assert.equal(role.parentElement.tagName,'div');assert.ok(!role.title);
+    role.value='Owner';role.onchange();assert.equal(role.getAttribute('aria-description'),T.roleHelp.Owner);
+    const revoke=row.querySelectorAll('button').find(node=>node.textContent===T.revoke);assert.equal(revoke.dataset.buttonFamily,'Destructive');
+    const table=row.querySelector('table');assert.equal(table.className,'connected-technical-table');assert.deepEqual(table.querySelectorAll('th').map(node=>node.textContent),[T.enrollment,T.group]);assert.ok(table.querySelectorAll('th').every(node=>node.scope==='row'));
     row=manager.row(manager.state.computers[0]);assert.ok(row.querySelectorAll('p').some(node=>node.textContent==='VestaHome version: Unavailable'));
     const value=state();value.computers[0].app_version='untrusted<version>';assert.throws(()=>connectedComputerState(value));
   }finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}
@@ -187,8 +213,8 @@ test('Computer details expose reported version and role descriptions without inv
 test('A replaced HA connection cannot populate the normal Computers screen with a late role list',async()=>{
   const wait=deferred(),panel=Object.create(ComputerPanel.prototype),error=new Element();
   const hass={connection:{connected:true},callWS:()=>wait.promise};
-  Object.assign(panel,{epoch:0,busy:false,roleMode:false,workspace:{hass},gateway:{active:()=>true},roles:{busy:false,adopt:()=>assert.fail('old role metadata')},q:()=>error,lock(){},page(){},draw:()=>assert.fail('legacy fallback')});
-  const pending=panel.run();hass.connection={connected:true};wait.resolve({version:2,result:state()});await pending;assert.equal(panel.roleMode,false);assert.equal(panel.busy,false);
+  Object.assign(panel,{epoch:0,busy:false,workspace:{hass},gateway:{active:()=>true},roles:{busy:false,adopt:()=>assert.fail('old role metadata')},q:()=>error,lock(){},page(){},draw:()=>assert.fail('legacy fallback')});
+  const pending=panel.run();hass.connection={connected:true};wait.resolve({version:2,result:state()});await pending;assert.equal(panel.busy,false);
 });
 test('An open Users screen refreshes names and badge accents on a newer accepted revision',async()=>{
   const {manager,panel,calls}=fixture(async()=>({...state(),revision:'6',group_customizations:{[group]:{name:'Sam',accent:'#A855F7'}}}));

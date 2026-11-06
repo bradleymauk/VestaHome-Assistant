@@ -92,7 +92,10 @@ class ReviewRuntime:
         self.virtual, self.closed, self.sends = True, False, 0
         self.visual_transition = None
         self.capture = PublishHistory(
-            self.service, "demo-living", lambda: "Synthetic Playground", "playground"
+            self.service,
+            "demo-living",
+            lambda: "Synthetic Playground",
+            "physical" if owned_library else "playground",
         )
         self.scheduler = ScheduleRuntime(
             self.service, lambda key: self if key == "demo-living" else None, lambda: "UTC"
@@ -246,6 +249,10 @@ class ReviewRuntime:
         return self.loop.run_until_complete(self._request(command))
 
     async def _request(self, command):
+        if command.get("type") == "vestahome/source_preview":
+            from custom_components.vestahome.source_preview import preview_source
+
+            return preview_source({key: command[key] for key in ("mode", "source", "action")})
         # The clock/wake seam is synthetic; all scheduling decisions are product code.
         await self.scheduler.tick()
         kind = command.get("type")

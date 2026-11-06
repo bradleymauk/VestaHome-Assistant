@@ -39,6 +39,9 @@ class ScheduleRuntime:
         self.shared_settings = shared_settings
         self.prepare_shared_settings = prepare_shared_settings
         self.composing = False
+        self.activation_pending = False
+        self.idle = asyncio.Event()
+        self.idle.set()
         self.start_rotation = start_rotation
         self.rotation_tick = None
 
@@ -79,8 +82,18 @@ class ScheduleRuntime:
         else:
             value = await self.call(self.store.snapshot)
             policy = value.get("quiet")
+        connected, virtual_binding = self.connected, None
+        if connected is not None and shared is not None:
+            connected.refresh_virtual(shared.host.store.context[0])
+            candidate = connected._virtual
+            if candidate is not None and candidate.native == identity:
+                virtual_binding = candidate
 
         def admit():
+            if virtual_binding is not None:
+                if self.connected is not connected:
+                    raise ScheduleError("target_unavailable")
+                connected.check_virtual(virtual_binding)
             if self.closed or self.resolve(identity) is not target or epoch != self.epoch:
                 raise ScheduleError("target_unavailable")
             if (
@@ -97,7 +110,7 @@ class ScheduleRuntime:
             if (
                 policy is not None
                 and not override
-                and not getattr(target, "virtual", False)
+                and (virtual_binding is not None or not getattr(target, "virtual", False))
                 and is_quiet(policy, self.clock(), timezone)
             ):
                 raise ScheduleError("quiet_hours")
@@ -107,6 +120,10 @@ class ScheduleRuntime:
 
     async def _loop(self):
         while not self.closed:
+            # Consume the previous wake before ticking. A signal arriving during
+            # the tick remains pending; an activation-fenced tick must still
+            # suspend here rather than spin on an already-set Event.
+            self.wake.clear()
             try:
                 await self.tick()
             except Exception:
@@ -118,9 +135,10 @@ class ScheduleRuntime:
                 pass
 
     async def tick(self):
-        if self.closed or self.running or self.composing:
+        if self.closed or self.running or self.composing or self.activation_pending:
             return
         self.running = True
+        self.idle.clear()
         self.manual_task = asyncio.current_task()
         try:
             if self.rotation_tick is not None:
@@ -194,7 +212,7 @@ class ScheduleRuntime:
 
         def admission():
             if execution is not None:
-                execution.check()
+                execution.check_target()
             if computer_token is not None and not manual:
                 owner = getattr(self.service, "computers", None)
                 if owner is None or not owner.allows(computer_token, computer_actor, "scheduling"):
@@ -209,7 +227,7 @@ class ScheduleRuntime:
             if not manual and (startup or (now - due).total_seconds() > 60):
                 raise ScheduleError("startup_overdue" if startup else "late")
             if (
-                not getattr(target, "virtual", False)
+                (execution is not None or not getattr(target, "virtual", False))
                 and (
                     is_quiet(quiet, now, captured["zone"])
                     or not manual
@@ -240,13 +258,25 @@ class ScheduleRuntime:
                     audit.resolve, self.store.store_id, "schedule_computer", captured["id"]
                 )
                 computer_actor = actor
+            if execution is not None and actor is None:
+                from .publication_author import ASSISTANT_ACTOR
+                from .publication_author import computer_actor as actor_for_client
+
+                creator = captured.get("ownership", {}).get("creator")
+                if creator is not None:
+                    actor = creator if creator == ASSISTANT_ACTOR else actor_for_client(creator)
             actor_context = PUBLICATION_ACTOR.set(
                 PUBLICATION_ACTOR.get() if manual and PUBLICATION_ACTOR.get() is not None else actor
             )
             from .publication_scope import PUBLICATION_SCOPE, PublicationScope
 
             scope = PUBLICATION_SCOPE.set(
-                PublicationScope(execution.access, scheduled=not manual, preflight=admission)
+                PublicationScope(
+                    execution.access,
+                    scheduled=not manual,
+                    preflight=admission,
+                    saver=tuple(captured["board_saver"]) if "board_saver" in captured else None,
+                )
                 if execution is not None
                 else None
             )
@@ -314,9 +344,16 @@ class ScheduleRuntime:
             if self.connected is None:
                 raise ScheduleError("connected_policy_required")
             request["actor"] = connected_access.actor.digest.hex()
-        if request["op"] != "publish_now" or self.closed or self.running or self.composing:
+        if (
+            request["op"] != "publish_now"
+            or self.closed
+            or self.running
+            or self.composing
+            or self.activation_pending
+        ):
             raise ScheduleError("schedule_running")
         self.running = True
+        self.idle.clear()
         self.manual_task = asyncio.current_task()
         try:
             entry = {"id": request["id"], "revision": request["revision"]}
@@ -356,12 +393,14 @@ class ScheduleRuntime:
             if (
                 not self.closed
                 and self.connected is None
+                and not self.activation_pending
                 and self.prepare_shared_settings is not None
             ):
                 await self.prepare_shared_settings()
         finally:
             self.composing = False
             self.manual_task = None
+            self.idle.set()
 
     def begin_close(self):
         """Fence dispatch synchronously and capture only already-admitted owners."""

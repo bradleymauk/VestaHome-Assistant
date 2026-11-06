@@ -1,0 +1,222 @@
+"""Virtual identity and paired naming never mutate local Current or hardware profiles."""
+
+import ast
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import UUID
+
+from custom_components.vestahome.const import CONF_PLAYGROUND
+from custom_components.vestahome.domain.assistant_playground import (
+    assistant_playground_identity,
+)
+from custom_components.vestahome.domain.shared_settings import SharedSettingsError
+from custom_components.vestahome.gateway_approvals import ApprovalError
+from custom_components.vestahome.gateway_management_host import STATE_KEY
+from custom_components.vestahome.playground_presentation import (
+    assistant_playground_target,
+    board_display_name,
+)
+from custom_components.vestahome.workspace_status import workspace_status
+
+
+def fixture():
+    virtual = SimpleNamespace(
+        entry_id="native-playground",
+        data={CONF_PLAYGROUND: True},
+        title="Playground",
+        options={},
+    )
+    physical = SimpleNamespace(entry_id="physical", data={}, title="Kitchen")
+    snapshot = dict(computers={"computer": dict(approved=True)}, restore_pending=False)
+    lease = SimpleNamespace(
+        identity=SimpleNamespace(coordinator="installation_a", history="history_a"),
+        check=lambda: None,
+    )
+    manager = SimpleNamespace(
+        closed=False,
+        computers=SimpleNamespace(snapshot=snapshot),
+        owner=object(),
+        host=SimpleNamespace(coordinator=SimpleNamespace(capture_read=lambda owner: lease)),
+    )
+    entries = [virtual, physical]
+    hass = SimpleNamespace(
+        data={STATE_KEY: manager},
+        config_entries=SimpleNamespace(async_entries=lambda domain: entries),
+    )
+    coordinator = SimpleNamespace(virtual=True, closed=False)
+    return hass, virtual, physical, manager, lease, entries, coordinator
+
+
+class AssistantPlaygroundTests(unittest.TestCase):
+    def test_identity_is_nonempty_stable_and_installation_scoped(self):
+        value = assistant_playground_identity("installation_a")
+        self.assertEqual(str(UUID(value)), value)
+        self.assertTrue(UUID(value).int)
+        self.assertEqual(UUID(value).version, 5)
+        self.assertEqual(value, "9ac45dc5-e1cc-5cd5-af8d-519beb3229d4")
+        self.assertEqual(value, assistant_playground_identity("installation_a"))
+        self.assertNotEqual(value, assistant_playground_identity("installation_b"))
+
+    def test_invalid_installation_identity_is_not_normalized_or_randomized(self):
+        for value in (None, 1, "", " ", "invalid/address", "a" * 129):
+            with self.subTest(value=value), self.assertRaises(SharedSettingsError):
+                assistant_playground_identity(value)
+
+    def test_virtual_presentation_is_consistent_before_and_after_approval(self):
+        hass, virtual, physical, manager, *_ = fixture()
+        self.assertEqual(board_display_name(hass, virtual), "Playground Assistant")
+        self.assertEqual(board_display_name(hass, physical), "Kitchen")
+        self.assertEqual(virtual.title, "Playground")
+        self.assertEqual(virtual.data, {CONF_PLAYGROUND: True})
+        physical.title = "Playground"
+        self.assertEqual(board_display_name(hass, physical), "Playground")
+        manager.computers.snapshot["computers"]["computer"]["approved"] = False
+        self.assertEqual(board_display_name(hass, virtual), "Playground Assistant")
+
+    def test_waiting_request_and_autoapproval_setting_do_not_establish_pairing(self):
+        hass, virtual, _, manager, *_ = fixture()
+        for snapshot in (None, dict(computers={}, auto_approve=True)):
+            manager.computers.snapshot = snapshot
+            self.assertEqual(board_display_name(hass, virtual), "Playground Assistant")
+            self.assertIsNone(assistant_playground_target(hass, lambda native: None))
+        manager.computers = None
+        self.assertEqual(board_display_name(hass, virtual), "Playground Assistant")
+        hass.data.clear()
+        self.assertEqual(board_display_name(hass, virtual), "Playground Assistant")
+
+    def test_paired_name_survives_execution_hold_without_granting_a_target(self):
+        hass, virtual, _, manager, _, _, coordinator = fixture()
+        manager.computers.snapshot["restore_pending"] = True
+        self.assertEqual(board_display_name(hass, virtual), "Playground Assistant")
+
+        self.assertIsNone(assistant_playground_target(hass, lambda native: (virtual, coordinator)))
+
+    def test_closing_manager_retires_target_and_does_not_change_native_title(self):
+        hass, virtual, _, manager, *_ = fixture()
+        manager.closed = True
+        self.assertIsNone(assistant_playground_target(hass, lambda native: None))
+        self.assertEqual(virtual.title, "Playground")
+
+    def test_one_native_virtual_entry_maps_to_stable_descriptor_across_reconnect(self):
+        hass, virtual, _, manager, lease, entries, coordinator = fixture()
+
+        def resolve(native):
+            return virtual, coordinator
+
+        before = assistant_playground_target(hass, resolve)
+        self.assertEqual(before.name, "Playground Assistant")
+        self.assertEqual(before.native, virtual.entry_id)
+        self.assertEqual(before.special_bit, "Heart")
+        self.assertEqual(before.identity, assistant_playground_identity("installation_a"))
+        lease.identity.history = "replacement_history"
+        manager.computers.snapshot["computers"]["another_computer"] = dict(approved=True)
+        virtual.entry_id = "recreated_native_entry"
+        virtual.options["special_bit"] = "Degree"
+        after = assistant_playground_target(hass, resolve)
+        self.assertEqual(after.identity, before.identity)
+        self.assertEqual(after.native, "recreated_native_entry")
+        self.assertEqual(after.special_bit, "Degree")
+        self.assertEqual(len(entries), 2)
+
+    def test_absent_ambiguous_or_unloaded_virtual_entry_never_guesses_a_target(self):
+        hass, virtual, physical, _, _, entries, coordinator = fixture()
+
+        def resolve(native):
+            return virtual, coordinator
+
+        entries.append(SimpleNamespace(data={CONF_PLAYGROUND: True}))
+        self.assertIsNone(assistant_playground_target(hass, resolve))
+        entries.pop()
+        for resolution in (None, (physical, coordinator)):
+            self.assertIsNone(
+                assistant_playground_target(hass, lambda native, resolution=resolution: resolution)
+            )
+        coordinator.closed = True
+        self.assertIsNone(assistant_playground_target(hass, resolve))
+        coordinator.closed = False
+        coordinator.virtual = False
+        self.assertIsNone(assistant_playground_target(hass, resolve))
+        entries.remove(virtual)
+        self.assertIsNone(assistant_playground_target(hass, resolve))
+
+    def test_retired_installation_proof_and_invalid_bit_do_not_admit_descriptor(self):
+        hass, virtual, _, _, lease, _, coordinator = fixture()
+
+        def resolve(native):
+            return virtual, coordinator
+
+        def retired():
+            raise ApprovalError()
+
+        lease.check = retired
+        self.assertIsNone(assistant_playground_target(hass, resolve))
+        lease.check = lambda: None
+        virtual.options["special_bit"] = "unknown"
+        self.assertIsNone(assistant_playground_target(hass, resolve))
+
+    def test_settings_adapter_uses_actual_shared_presentation_without_changing_identity(self):
+        # Execute the product adapter body; only native HA setup/enumeration is
+        # substituted. The actual naming/identity logic remains under test.
+        hass, virtual, _, manager, *_ = fixture()
+        loaded = object()
+        virtual.state = loaded
+        path = Path(__file__).parents[1] / "custom_components/vestahome/board_settings_websocket.py"
+        function = next(
+            node
+            for node in ast.parse(path.read_text(encoding="utf-8")).body
+            if isinstance(node, ast.FunctionDef) and node.name == "configured_boards"
+        )
+        namespace = dict(
+            DOMAIN="vestahome",
+            MAX_BOARDS=256,
+            identity=lambda value: value,
+            ConfigEntryState=SimpleNamespace(LOADED=loaded),
+            CONF_PLAYGROUND=CONF_PLAYGROUND,
+            board_display_name=board_display_name,
+            setup_appearance=lambda entry: "Black",
+        )
+        # setup_appearance's import is the native seam; retain every statement
+        # in the product mapping itself.
+        function.body = [node for node in function.body if not isinstance(node, ast.ImportFrom)]
+        exec(compile(ast.Module(body=[function], type_ignores=[]), "adapter", "exec"), namespace)
+        hass.config_entries.async_entries = lambda domain: [virtual]
+        result = namespace["configured_boards"](hass)
+        self.assertEqual(result[0]["name"], "Playground Assistant")
+        self.assertEqual(result[0]["entry_id"], virtual.entry_id)
+        self.assertTrue(result[0]["virtual"])
+        manager.computers.snapshot["computers"].clear()
+        self.assertEqual(namespace["configured_boards"](hass)[0]["name"], "Playground Assistant")
+
+    def test_capabilities_adapter_renames_without_advertising_connected_virtual_support(self):
+        hass, virtual, physical, *_ = fixture()
+        path = Path(__file__).parents[1] / "custom_components/vestahome/websocket.py"
+        function = next(
+            node
+            for node in ast.parse(path.read_text(encoding="utf-8")).body
+            if isinstance(node, ast.FunctionDef) and node.name == "websocket_capabilities"
+        )
+        function.decorator_list = []
+        function.body = [node for node in function.body if not isinstance(node, ast.ImportFrom)]
+        namespace = dict(
+            DOMAIN="vestahome",
+            SETTINGS_KEY="absent-settings",
+            native_target_identities=lambda owner: {},
+            board_display_name=board_display_name,
+            _loaded_board=lambda owner, native: (virtual, object()),
+            CONF_PLAYGROUND=CONF_PLAYGROUND,
+            workspace_metadata=lambda: {},
+            workspace_status=workspace_status,
+        )
+        exec(compile(ast.Module(body=[function], type_ignores=[]), "adapter", "exec"), namespace)
+        replies = []
+        connection = SimpleNamespace(send_result=lambda identity, value: replies.append(value))
+        namespace["websocket_capabilities"](hass, connection, {"id": 1})
+        self.assertEqual(replies[0]["setup_status"], "ready")
+        self.assertEqual(
+            [(row["entry_id"], row["name"]) for row in replies[0]["boards"]],
+            [(virtual.entry_id, "Playground Assistant"), (physical.entry_id, "Kitchen")],
+        )
+        self.assertTrue(replies[0]["boards"][0]["virtual"])
+        self.assertNotIn("shared_board", replies[0]["boards"][0])
+        self.assertNotIn("virtual", replies[0]["boards"][1])

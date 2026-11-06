@@ -35,7 +35,12 @@ def rehearse():
             if path.is_symlink() or (
                 path.suffix not in (".py", ".js", ".json")
                 and path.relative_to(source).as_posix()
-                not in ("UNICODE-LICENSE.txt", "services.yaml")
+                not in (
+                    "UNICODE-LICENSE.txt",
+                    "services.yaml",
+                    "brand/icon.png",
+                    "frontend/icon.png",
+                )
             ):
                 raise ValueError("Unexpected product snapshot input.")
             relative = path.relative_to(ROOT)

@@ -13,7 +13,11 @@ STATE_KEY = "vestahome_gateway_connection"
 
 def descriptor():
     """No identity, Library readiness, permissions, credentials or private data."""
-    return {"product": PRODUCT, "version": 1, "capabilities": [CAPABILITY]}
+    return {
+        "product": PRODUCT,
+        "version": 1,
+        "capabilities": [CAPABILITY, "rotation-deliveries-v1", "publication-saver-v1"],
+    }
 
 
 def _pairs(items):

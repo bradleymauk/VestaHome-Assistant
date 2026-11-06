@@ -1,0 +1,314 @@
+"""Bounded pre-credential enrollment requests, owned by one Assistant event loop."""
+
+import base64
+import hashlib
+import json
+import re
+import time
+import unicodedata
+import uuid
+from dataclasses import dataclass, replace
+
+from .gateway_approvals import ApprovalError
+
+STATE_KEY = "vestahome_guided_enrollment"
+GUIDED_TOKEN_PREFIX = "VestaHome guided "
+MAX_REQUEST_BYTES = 2048
+MAX_PENDING = 64
+PENDING_SECONDS = 300
+RETAIN_SECONDS = 600
+_FIELDS = {"version", "operation", "label", "client_key"}
+_KEY_PATTERN = re.compile(r"[A-Za-z0-9_-]{43,512}", re.ASCII)
+
+
+class EnrollmentRequestError(ValueError):
+    """A payload-free request refusal."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def _unique(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError()
+        result[key] = value
+    return result
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class EnrollmentRequest:
+    operation: uuid.UUID
+    label: str
+    client_key: bytes
+    profile: tuple[str, str, str] | None = None
+    app_version: str | None = None
+
+    @classmethod
+    def read(cls, payload):
+        """Admit the exact candidate shape without treating a key as proof."""
+        try:
+            if type(payload) is not bytes or not 0 < len(payload) <= MAX_REQUEST_BYTES:
+                raise ValueError()
+            document = json.loads(payload.decode("utf-8"), object_pairs_hook=_unique)
+            if type(document) is not dict or not _FIELDS <= set(document) <= _FIELDS | {
+                "profile",
+                "app_version",
+            }:
+                raise ValueError()
+            if type(document["version"]) is not int or document["version"] != 1:
+                raise ValueError()
+            operation, label, encoded = (
+                document["operation"],
+                document["label"],
+                document["client_key"],
+            )
+            if type(operation) is not str or len(operation) != 36:
+                raise ValueError()
+            parsed = uuid.UUID(operation)
+            if parsed.version != 4 or str(parsed) != operation:
+                raise ValueError()
+            if (
+                type(label) is not str
+                or not label
+                or label.strip() != label
+                or len(label.encode("utf-8")) > 128
+                or any(unicodedata.category(char).startswith("C") for char in label)
+            ):
+                raise ValueError()
+            if type(encoded) is not str or not _KEY_PATTERN.fullmatch(encoded):
+                raise ValueError()
+            key = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+            if len(key) < 32 or base64.urlsafe_b64encode(key).rstrip(b"=").decode() != encoded:
+                raise ValueError()
+            display = None
+            if "profile" in document:
+                from .connected_customization import profile
+
+                value = profile(document["profile"])
+                display = (value["name"], value["accent"], value["preview"])
+            reported = None
+            if "app_version" in document:
+                from .connected_client_version import version
+
+                reported = version(document["app_version"])
+            return cls(parsed, label, key, display, reported)
+        except ValueError, RecursionError, ApprovalError:
+            raise EnrollmentRequestError("invalid_enrollment_request") from None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class EnrollmentConsent:
+    user: str
+    token: str
+    policy_revision: int
+    automatic: bool = False
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PendingEnrollment:
+    request_id: uuid.UUID
+    request: EnrollmentRequest
+    expires: float
+    proved: bool = False
+    consent: EnrollmentConsent | None = None
+    delivered_token: str | None = None
+
+
+class PendingEnrollments:
+    """One bounded process generation. Records authorize no reads or mutations."""
+
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        self._records = {}
+
+    def begin(self, payload):
+        """Idempotently admit one exact operation without extending its lifetime."""
+        request = EnrollmentRequest.read(payload)
+        now = self._clock()
+        self._records = {
+            operation: record
+            for operation, record in self._records.items()
+            if now < record.expires + RETAIN_SECONDS
+        }
+        original = self._records.get(request.operation)
+        if original is not None:
+            if original.request != request:
+                raise EnrollmentRequestError("enrollment_operation_conflict")
+            if now >= original.expires:
+                raise EnrollmentRequestError("enrollment_expired")
+            return original
+        if len(self._records) >= MAX_PENDING:
+            raise EnrollmentRequestError("enrollment_capacity")
+        record = PendingEnrollment(uuid.uuid4(), request, now + PENDING_SECONDS)
+        self._records[request.operation] = record
+        return record
+
+    def reviewable(self):
+        """Return active proved request metadata for an already-authorized reviewer."""
+        now = self._clock()
+        return [
+            {
+                "request": str(record.request_id),
+                "label": record.request.label,
+                **(
+                    {
+                        "profile": dict(
+                            zip(("name", "accent", "preview"), record.request.profile, strict=True)
+                        )
+                    }
+                    if record.request.profile is not None
+                    else {}
+                ),
+            }
+            for record in self._records.values()
+            if record.proved and record.consent is None and now < record.expires
+        ]
+
+    def approve(self, request_id, consent):
+        """Capture one exact proved request's authorization; issue nothing."""
+        try:
+            request_id = _canonical_uuid(request_id)
+        except ValueError:
+            raise EnrollmentRequestError("invalid_enrollment_request") from None
+        now = self._clock()
+        for operation, record in self._records.items():
+            if record.request_id != request_id:
+                continue
+            if not record.proved or now >= record.expires:
+                break
+            if record.consent is not None:
+                if record.consent != consent:
+                    raise EnrollmentRequestError("enrollment_operation_conflict")
+                return record
+            approved = replace(record, consent=consent)
+            self._records[operation] = approved
+            return approved
+        raise EnrollmentRequestError("enrollment_expired")
+
+    def delivery_request(self, payload):
+        """Decode the exact claim and capture the current immutable pending row."""
+        try:
+            if type(payload) is not bytes or not 0 < len(payload) <= MAX_REQUEST_BYTES:
+                raise ValueError()
+            document = json.loads(payload.decode("utf-8"), object_pairs_hook=_unique)
+            if (
+                type(document) is not dict
+                or set(document) != {"version", "operation", "request", "delivery_key", "signature"}
+                or type(document["version"]) is not int
+                or document["version"] != 1
+            ):
+                raise ValueError()
+            operation = _canonical_uuid(document["operation"])
+            request_id = _canonical_uuid(document["request"])
+            delivery = _decode_field(document["delivery_key"], _KEY_PATTERN)
+            signature = _decode_field(document["signature"], re.compile(r"[A-Za-z0-9_-]{11,96}"))
+        except ValueError, RecursionError:
+            raise EnrollmentRequestError("invalid_enrollment_request") from None
+        record = self._records.get(operation)
+        if record is None or record.request_id != request_id or self._clock() >= record.expires:
+            raise EnrollmentRequestError("enrollment_expired")
+        if not record.proved:
+            raise EnrollmentRequestError("enrollment_claim_unproved")
+        return record, delivery, signature
+
+    def record_delivery(self, record, token_id):
+        """Bind issuance to one exact live request and the minted HA token ID."""
+        if (
+            not self.current(record)
+            or record.consent is None
+            or record.delivered_token is not None
+            or type(token_id) is not str
+            or not token_id
+        ):
+            raise EnrollmentRequestError("enrollment_delivery_uncertain")
+        delivered = replace(record, delivered_token=token_id)
+        self._records[record.request.operation] = delivered
+
+    def pairing_delivery(self, operation, client, token_id, user_id):
+        """Find consent for the one initial pairing mutation named by this enrollment."""
+        try:
+            identity = uuid.UUID(hex=operation)
+            if identity.hex != operation or identity.version != 4:
+                return None
+        except ValueError, TypeError, AttributeError:
+            return None
+        record = self._records.get(identity)
+        if (
+            record is None
+            or not self.current(record)
+            or record.consent is None
+            or not record.delivered_token
+            or record.delivered_token != token_id
+            or record.consent.user != user_id
+            or record.request_id.hex != client
+        ):
+            return None
+        return record
+
+    def current(self, record):
+        return (
+            self._records.get(record.request.operation) is record and self._clock() < record.expires
+        )
+
+    def prove(self, payload, verify):
+        """Verify a key challenge for the exact live request; grant no authority."""
+        try:
+            if type(payload) is not bytes or not 0 < len(payload) <= MAX_REQUEST_BYTES:
+                raise ValueError()
+            document = json.loads(payload.decode("utf-8"), object_pairs_hook=_unique)
+            if (
+                type(document) is not dict
+                or set(document) != {"version", "operation", "request", "signature"}
+                or type(document["version"]) is not int
+                or document["version"] != 1
+            ):
+                raise ValueError()
+            operation = _canonical_uuid(document["operation"])
+            request_id = _canonical_uuid(document["request"])
+            encoded = document["signature"]
+            if type(encoded) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{11,96}", encoded):
+                raise ValueError()
+            signature = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+            if base64.urlsafe_b64encode(signature).rstrip(b"=").decode() != encoded:
+                raise ValueError()
+        except ValueError, RecursionError:
+            raise EnrollmentRequestError("invalid_enrollment_request") from None
+        record = self._records.get(operation)
+        if record is None or record.request_id != request_id or self._clock() >= record.expires:
+            raise EnrollmentRequestError("enrollment_expired")
+        transcript = client_proof_message(operation, request_id, record.request.client_key)
+        if not verify(record.request.client_key, transcript, signature):
+            raise EnrollmentRequestError("invalid_enrollment_proof")
+        if not record.proved:
+            record = replace(record, proved=True)
+            self._records[operation] = record
+        return record
+
+
+def _canonical_uuid(value):
+    if type(value) is not str or len(value) != 36:
+        raise ValueError()
+    parsed = uuid.UUID(value)
+    if parsed.version != 4 or str(parsed) != value:
+        raise ValueError()
+    return parsed
+
+
+def client_proof_message(operation, request_id, client_key):
+    """The byte-exact challenge uses canonical UUIDs and the received key hash."""
+    key_hash = hashlib.sha256(client_key).hexdigest()
+    return f"vestahome-enrollment-client-proof-v1\n{operation}\n{request_id}\n{key_hash}\n".encode(
+        "ascii"
+    )
+
+
+def _decode_field(value, pattern):
+    if type(value) is not str or not pattern.fullmatch(value):
+        raise ValueError()
+    decoded = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    if base64.urlsafe_b64encode(decoded).rstrip(b"=").decode() != value:
+        raise ValueError()
+    return decoded

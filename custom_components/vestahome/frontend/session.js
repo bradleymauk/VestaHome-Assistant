@@ -33,8 +33,10 @@ export class BoardSession {
     this.ready = false;
     this.busy = false;
     this.notice = '';
+    this.noticeIsError = false;
     this.resumeAttempt = 0;
   }
+  setNotice(text,error=false){this.notice=text;this.noticeIsError=error;}
   async connect(hass, entryId, values) {
     const previous = entryId === this.entryId ? this.state : null;
     this.disconnect();
@@ -44,7 +46,7 @@ export class BoardSession {
     this.values = values;
     this.connection = hass.connection;
     const generation = this.generation;
-    this.onLost = () => { if (this.generation === generation) { clearTimeout(this.resumeTimer);this.resumeTimer=null;this.stream++; dispose(this.unsubscribe); this.unsubscribe=null; this.ready = false; this.notice = 'Connection lost. Draft retained.'; this.changed(); } };
+    this.onLost = () => { if (this.generation === generation) { clearTimeout(this.resumeTimer);this.resumeTimer=null;this.stream++; dispose(this.unsubscribe); this.unsubscribe=null; this.ready = false; this.setNotice('Connection lost. Draft retained.',true); this.changed(); } };
     this.onReady = () => { if (this.generation === generation) {this.resumeAttempt=0;this.subscribe(generation);} };
     this.connection.addEventListener('disconnected', this.onLost);
     this.connection.addEventListener('ready', this.onReady);
@@ -62,10 +64,10 @@ export class BoardSession {
       const unsubscribe = await this.connection.subscribeMessage(event => {
         if (generation !== this.generation || stream !== this.stream) return;
         if (!event || typeof event !== 'object') return;
-        if (event.closed) { this.ready = false; this.notice = 'Board unavailable. Draft retained. Reconnect to resume.'; this.changed(); if(event.code==='board_unavailable')this.resume(generation,stream);return; }
+        if (event.closed) { this.ready = false; this.setNotice('Board unavailable. Draft retained. Reconnect to resume.',true); this.changed(); if(event.code==='board_unavailable')this.resume(generation,stream);return; }
         if (!Number.isInteger(event.sequence) || event.sequence <= sequence) return;
-        try { validateState(event.state, this.values); } catch { this.ready = false; this.notice = 'Invalid board update.'; this.changed(); return; }
-        if (sequence === 0 && /Connection lost|Unable to subscribe|Board unavailable|Invalid board update/.test(this.notice)) this.notice='';
+        try { validateState(event.state, this.values); } catch { this.ready = false; this.setNotice('Invalid board update.',true); this.changed(); return; }
+        if (sequence === 0 && /Connection lost|Unable to subscribe|Board unavailable|Invalid board update|No selected board is loaded|Unable to load boards/.test(this.notice)) this.setNotice('');
         sequence = event.sequence;
         this.state = event.state;
         this.resumeAttempt=0;
@@ -76,7 +78,7 @@ export class BoardSession {
       else this.unsubscribe = unsubscribe;
     } catch {
       if (generation === this.generation && stream === this.stream) {
-        this.ready = false; this.notice = 'Unable to subscribe. Use Reconnect.'; this.changed();
+        this.ready = false; this.setNotice('Unable to subscribe. Use Reconnect.',true); this.changed();
         if(this.resumeAttempt)this.resume(generation,stream);
       }
     }
@@ -107,18 +109,20 @@ export class BoardSession {
       this.state.publish_status !== 'sending' && this.state.readback_status !== 'pending';
   }
   async refresh() {
-    if (this.busy || !this.hass) return;
+    if (this.busy || !this.hass) return false;
     const generation = this.generation;
     this.busy = true; this.changed();
     try {
       const state = await this.hass.callWS({ type: 'vestahome/refresh', entry_id: this.entryId });
-      if (generation !== this.generation) return;
+      if (generation !== this.generation) return false;
       validateState(state, this.values);
       // The stream is the observation owner. A queued promise continuation must
       // not replace a newer event from the same WebSocket message batch.
-      this.notice = 'Board refreshed. Draft retained.';
+      this.setNotice('');
+      return true;
     } catch {
-      if (generation === this.generation) this.notice = 'Refresh failed. Last observed board retained.';
+      if (generation === this.generation) this.setNotice('Refresh failed. Last observed board retained.',true);
+      return false;
     } finally {
       if (generation === this.generation) { this.busy = false; this.changed(); }
     }
@@ -130,15 +134,15 @@ export class BoardSession {
     const message = draft.message();
     const options=strategy?{strategy,...(tuning.step_size!==undefined?{step_size:tuning.step_size}:{}),...(tuning.step_interval_ms!==undefined?{step_interval_ms:tuning.step_interval_ms}:{})}:{};
     validateMessage(message, this.values);
-    this.busy = true; this.notice = this.state?.virtual ? 'Publishing to Playground…' : 'Sending…'; this.changed();
+    this.busy = true; this.setNotice(this.state?.virtual ? 'Publishing to Playground…' : 'Sending…'); this.changed();
     try {
       await this.hass.callWS({ type: 'vestahome/send', entry_id: this.entryId,
         message: JSON.stringify(message), ...options,...(tuning.quiet_override===true?{quiet_override:true}:{}) });
       this.quietBlocked=false;
       if (generation !== this.generation) return;
-      this.notice = this.state?.virtual ? (draft.revision === revision ? 'Published locally to Playground. No hardware contacted.' : 'Previous draft published locally to Playground. Newer edits remain unsent.') : draft.revision === revision ? 'Acknowledged. Waiting for observed readback.' : 'Previous draft acknowledged. Newer edits remain unsent.';
+      this.setNotice(this.state?.virtual ? (draft.revision === revision ? 'Published locally to Playground. No hardware contacted.' : 'Previous draft published locally to Playground. Newer edits remain unsent.') : draft.revision === revision ? 'Acknowledged. Waiting for observed readback.' : 'Previous draft acknowledged. Newer edits remain unsent.');
     } catch(error) {
-      if (generation === this.generation){this.quietBlocked=error?.code==='quiet_hours';this.notice = this.quietBlocked?'Quiet hours blocked publication. Choose Publish again to review a one-publication override.':this.state?.virtual ? 'Playground publication not confirmed. Refresh local Current before retrying.' : 'Delivery not confirmed. Do not retry automatically; refresh before deciding.';}
+      if (generation === this.generation){this.quietBlocked=error?.code==='quiet_hours';this.setNotice(this.quietBlocked?'Quiet hours blocked publication. Choose Publish again to review a one-publication override.':this.state?.virtual ? 'Playground publication not confirmed. Refresh local Current before retrying.' : 'Delivery not confirmed. Do not retry automatically; refresh before deciding.',true);}
     } finally {
       if (generation === this.generation) { this.busy = false; this.changed(); }
     }

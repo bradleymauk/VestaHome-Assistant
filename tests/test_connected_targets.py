@@ -1,0 +1,116 @@
+"""Common target discovery over the real owned carrier and disposable authority."""
+
+import json
+import unittest
+from functools import partial
+from uuid import uuid4
+
+from custom_components.vestahome.connected_library_wire import parse
+from custom_components.vestahome.domain.assistant_playground import assistant_playground_identity
+from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.gateway_shared_settings import BoardBindings
+from custom_components.vestahome.playground_presentation import AssistantPlaygroundTarget
+from tests import test_connected_publication as publication_tests
+from tests.test_connected_library import ConnectedLibraryFixture, live
+from tests.test_gateway_guarded_ledger import PollingWorkerLoop
+from tests.test_shared_settings import BOARD
+
+
+class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTestCase):
+    loop_factory = PollingWorkerLoop
+    asyncSetUp = publication_tests.ConnectedPublicationTests.asyncSetUp
+    worker = publication_tests.ConnectedPublicationTests.worker
+    send = publication_tests.ConnectedPublicationTests.send
+
+    async def catalog(self, caller="alice", **values):
+        return await self.send(caller, "targets", collection=self.collection, **values)
+
+    async def test_physical_and_virtual_share_one_credential_free_projection(self):
+        identity = assistant_playground_identity(self.value["coordinator"])
+        virtual = AssistantPlaygroundTarget(identity, "native_virtual", "Degree")
+        self.library.assistant_playground = lambda: virtual
+        before = await self.worker(self.library.service._repository.get_playground)
+        generation = (await self.send("alice", "policy"))["generation"]
+        result = await self.catalog()
+        self.assertEqual(result["format"], 1)
+        self.assertEqual(result["collection"], self.collection)
+        self.assertEqual(
+            result["targets"],
+            sorted(
+                [
+                    dict(id=BOARD, name="Synthetic board", special_bit="Heart"),
+                    dict(id=identity, name="Playground Assistant", special_bit="Degree"),
+                ],
+                key=lambda row: row["id"],
+            ),
+        )
+        self.assertEqual((await self.send("alice", "policy"))["generation"], generation)
+        self.assertEqual(await self.worker(self.library.service._repository.get_playground), before)
+        self.assertEqual(self.sends, [])
+        self.assertEqual(self.host.permits, {})
+        self.assertEqual(json.dumps(result).count("native_virtual"), 0)
+        self.assertNotIn("endpoint", json.dumps(result))
+        self.assertNotIn("provider", json.dumps(result))
+
+    async def test_retired_physical_targets_and_missing_virtual_are_omitted(self):
+        self.target.closed = True
+        self.library.assistant_playground = lambda: None
+        self.assertEqual((await self.catalog())["targets"], [])
+        self.target.closed = False
+        self.binding = BoardBindings({BOARD: "synthetic"}, frozenset())
+        self.assertEqual((await self.catalog())["targets"], [])
+
+    async def test_wrong_collection_and_injected_fields_are_refused_before_projection(self):
+        with self.assertRaises(LibraryError):
+            await self.send("alice", "targets", collection=str(uuid4()))
+        for key, value in (("actor", "admin"), ("native", "synthetic"), ("confirmed", True)):
+            with self.subTest(key=key), self.assertRaises(LibraryError):
+                await self.catalog(**{key: value})
+        with self.assertRaises(LibraryError):
+            parse('{"version":2,"op":"targets","collection":"x","collection":"y"}')
+
+    async def test_virtual_identity_or_native_collision_never_retargets_a_physical_board(self):
+        for identity, native in (
+            (BOARD, "native_virtual"),
+            (assistant_playground_identity(self.value["coordinator"]), "synthetic"),
+        ):
+            virtual = AssistantPlaygroundTarget(identity, native, "Heart")
+            self.library.assistant_playground = lambda virtual=virtual: virtual
+            with self.assertRaises(LibraryError):
+                await self.catalog()
+
+    async def test_virtual_retirement_during_projection_retires_the_whole_reply(self):
+        virtual = AssistantPlaygroundTarget(
+            assistant_playground_identity(self.value["coordinator"]), "native_virtual", "Heart"
+        )
+        calls = 0
+
+        def provider():
+            nonlocal calls
+            calls += 1
+            return virtual if calls == 1 else None
+
+        self.library.assistant_playground = provider
+        with self.assertRaises(LibraryError):
+            await self.catalog()
+        self.assertEqual(self.host.permits, {})
+
+    async def test_revoked_computer_cannot_read_catalog(self):
+        state = await self.worker(self.roles.read)
+
+        def revoke(value):
+            value["computers"]["alice"]["approved"] = False
+
+        await self.worker(partial(self.roles.change, state["revision"], revoke, live))
+        with self.assertRaises(LibraryError):
+            await self.catalog()
+
+    async def test_catalog_order_and_identity_survive_repeated_reads(self):
+        virtual = AssistantPlaygroundTarget(
+            assistant_playground_identity(self.value["coordinator"]), "native_virtual", "Heart"
+        )
+        self.library.assistant_playground = lambda: virtual
+        first = await self.catalog()
+        second = await self.catalog("bob")
+        self.assertEqual(first, second)
+        self.assertEqual(len({row["id"] for row in first["targets"]}), 2)

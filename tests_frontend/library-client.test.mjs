@@ -6,6 +6,64 @@ const id='00000000-0000-4000-8000-000000000001';
 const receipt={collection_id:id,sequence:'9007199254740993',nonce:'00000000-0000-4000-8000-000000000002'};
 const committed={status:'committed',generation:'9007199254740994',references:[{id,revision:'1'}],affected:null};
 
+test('Identical in-flight reads share one request but receive independent results, without retaining a cache',async()=>{
+  const held=deferred(),{client,calls}=harness(()=>held.promise);
+  const first=client.readRequest({op:'policy'}),second=client.readRequest({op:'policy'});
+  assert.equal(calls.length,1);held.resolve({nested:{value:'original'}});
+  const [left,right]=await Promise.all([first,second]);left.nested.value='changed';
+  assert.equal(right.nested.value,'original');assert.equal(client.reads.size,0);
+  await client.readRequest({op:'policy'});assert.equal(calls.length,2);
+});
+
+test('Retiring a view cancels queued reads and delivery without cancelling an admitted request',async()=>{
+  const held=deferred(),{client,calls}=harness(request=>request.op==='policy'?held.promise:{items:[]});
+  const first=client.readRequest({op:'policy'}),queued=client.readRequest({op:'rotation_items'});
+  const checks=[assert.rejects(first,{code:'owned_cancelled'}),assert.rejects(queued,{code:'owned_cancelled'})];
+  client.cancelReads();await Promise.all(checks);assert.equal(calls.length,1);assert.equal(client.busy,true);
+  held.resolve({policy:'retired'});await client.waitForIdle();
+  assert.deepEqual(await client.readRequest({op:'rotation_items'}),{items:[]});assert.equal(calls.length,2);
+});
+
+test('Raw rotation tab reads share admission with an overlapping Library read',async()=>{
+  const held=deferred(),{client,calls}=harness(async request=>({version:2,result:request.op==='rotation_categories'?await held.promise:{kind:request.op}}));
+  client.owned=true;
+  const first=client.transport('request',{version:2,op:'rotation_categories'});
+  const second=client.transport('request',{version:2,op:'rotation_items'});
+  assert.equal(calls.length,1);held.resolve({kind:'categories'});
+  assert.deepEqual(await first,{kind:'categories'});assert.deepEqual(await second,{kind:'rotation_items'});assert.equal(calls.length,2);
+});
+
+test('A queued read captures its operation and filters before yielding',async()=>{
+  const held=deferred(),{client,calls}=harness(async request=>({version:2,result:request.op==='rotation_categories'?await held.promise:{kind:request.op}}));client.owned=true;
+  const first=client.transport('request',{version:2,op:'rotation_categories'}),payload={version:2,op:'rotation_items',tags:['original']};
+  const second=client.transport('request',payload);payload.op='execute';payload.tags.push('later');held.resolve({kind:'categories'});
+  await Promise.all([first,second]);assert.equal(calls.length,2);
+  const captured=JSON.parse(calls[1].payload);assert.equal(captured.op,'rotation_items');assert.deepEqual(captured.tags,['original']);
+});
+
+test('Initial metadata reads settle transient busy admission, with a bound and no write retry',async()=>{
+  const timer=globalThis.setTimeout;globalThis.setTimeout=callback=>{queueMicrotask(callback);return 0;};
+  try{
+    let attempts=0;const {client,calls}=harness(()=>{if(++attempts<4)throw {code:'library_busy'};return {generation:'1',entries:[],next_cursor:null};});
+    assert.deepEqual((await client.page('page_categories')).entries,[]);assert.equal(calls.length,4);
+    const blocked=harness(()=>{throw {code:'library_busy'};});
+    await assert.rejects(blocked.client.page('page_items'),{code:'library_busy'});assert.equal(blocked.calls.length,8);
+    const denied=harness(()=>{throw {code:'unauthorized'};});
+    await assert.rejects(denied.client.page('page_items'),{code:'unauthorized'});assert.equal(denied.calls.length,1);
+    const write=harness(()=>{throw {code:'library_busy'};});
+    await assert.rejects(write.client.mutate('create',{name:'Candle',category_id:id}),{code:'library_busy'});assert.equal(write.calls.length,1);
+    await assert.rejects(write.client.readRequest({op:'execute'}),{code:'invalid_library_request'});assert.equal(write.calls.length,1);
+  }finally{globalThis.setTimeout=timer;}
+});
+
+test('A connection replaced during read backoff cannot receive a stale read',async()=>{
+  const timer=globalThis.setTimeout;let replacementCalls=0;
+  const {client,calls}=harness(()=>{throw {code:'library_busy'};});
+  globalThis.setTimeout=callback=>{client.connect({connection:{},callWS:()=>{replacementCalls++;assert.fail('No stale read.');}});queueMicrotask(callback);return 0;};
+  try{await assert.rejects(client.page('page_items'),{code:'library_session_changed'});assert.equal(calls.length,1);assert.equal(replacementCalls,0);}
+  finally{globalThis.setTimeout=timer;}
+});
+
 test('Saved batch deletion freezes exact identities and rejects mismatched or content-bearing receipts',async()=>{
   for(const mode of ['good','count','references']){
     const reply={...committed,references:mode==='references'?committed.references:[],affected:mode==='count'?'1':'2'};
@@ -16,6 +74,32 @@ test('Saved batch deletion freezes exact identities and rejects mismatched or co
 });
 function harness(handler){const calls=[],client=new LibraryClient(new Set(['Blank']));const hass={connection:{},async callWS(message){assert.equal(message.type,'vestahome/library');calls.push(structuredClone(message));const result=await handler(message.payload?JSON.parse(message.payload):message.action);return message.action==='request'?{payload:JSON.stringify(result)}:result;}};client.connect(hass);return {client,hass,calls};}
 function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}
+
+test('Initial read can drain a previous request without retrying it or crossing a replaced connection',async()=>{
+  for(const replace of [false,true]){
+    const held=deferred(),{client,calls}=harness(()=>held.promise);
+    const first=client.status();let drained=false;
+    const waiting=client.waitForIdle().then(()=>{drained=true;});
+    await Promise.resolve();assert.equal(drained,false);assert.equal(calls.length,1);
+    if(replace)client.connect({connection:{},callWS:()=>assert.fail('A stale waiter cannot send on the new connection')});
+    const rejected=replace?assert.rejects(waiting,{code:'library_session_changed'}):waiting;
+    const firstResult=replace?assert.rejects(first,{code:'library_session_changed'}):first;
+    held.resolve({state:'ready',error:null});await firstResult;await rejected;
+    assert.equal(calls.length,1);assert.equal(client.busy,false);
+  }
+});
+
+test('Initial status waits through a second admitted request and never replays a server-rejected read',async()=>{
+  const first=deferred(),second=deferred();let reads=0;
+  const {client,calls}=harness(()=>++reads===1?first.promise:reads===2?second.promise:{state:'ready',error:null});
+  const active=client.status(),follow=active.then(()=>client.status()),opening=client.statusWhenIdle(()=>{});
+  first.resolve({state:'ready',error:null});await active;
+  for(let tick=0;tick<12&&calls.length<2;tick++)await Promise.resolve();
+  assert.equal(calls.length,2);second.resolve({state:'ready',error:null});await follow;await opening;
+  assert.equal(calls.length,3);assert.ok(calls.every(call=>call.action==='status'));
+  const blocked=harness(()=>{throw {code:'library_busy'};});
+  await assert.rejects(blocked.client.statusWhenIdle(()=>{}),{code:'library_busy'});assert.equal(blocked.calls.length,1);
+});
 
 test('Reverse page requests and returned previous cursors retain strict generation scope and shape admission',async()=>{
   for(const catalog of [false,true]){

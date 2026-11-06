@@ -1,5 +1,9 @@
 import {integerStepper} from './integer-stepper.js';
-import {ROTATION_LABELS} from './board-labels.js';
+import {ROTATION_LABELS,UI_LABELS} from './board-labels.js';
+import {libraryChevron,bundledMark} from './library-icons.js';
+import {isBundledSource} from './bundled-source-identities.js';
+import {reconcileCategoryRows} from './library-layout.js';
+import {buttonFamily} from './button-families.js';
 import {transitionPicker,wireTransitionTuning,syncTransitionTuning} from './transition-controls.js';
 import {validateMessage,TRANSITIONS,transitionOptions} from './editor.js';
 
@@ -18,21 +22,40 @@ export function validateRotation(value,values){
 }
 
 // The same actual carousel renders editable drafts, schedules and acknowledged History.
+export function rotationOccurrenceCaption(entry,ordinal){
+  const transition=entry.transition,name=TRANSITIONS.find(option=>option.value===(transition?.strategy??''))?.name||'Classic';
+  return `${ordinal} · ${name} · step ${transition?.step_size??1} · ${transition?.step_interval_ms??0} ms`;
+}
+export function rotationTimingCaption(definition){return `Every ${definition.frequency_minutes} minutes · ${definition.duration_minutes} minutes total`;}
 export class RotationCarousel{
   constructor(host,paint,onSelect=()=>{}){
     this.host=host;this.paint=paint;this.onSelect=onSelect;host.classList.add('rotation-carousel');
-    host.setAttribute('role','listbox');host.setAttribute('aria-label','Rotation boards');
+    host.setAttribute('role','group');host.setAttribute('aria-label','Rotation boards');
+    this.items=document.createElement('div');this.items.className='rotation-carousel-items';this.items.setAttribute('role','listbox');this.items.setAttribute('aria-label','Rotation boards');
+    const arrow=(direction,label)=>{const button=buttonFamily(document.createElement('button'),'Icon');button.type='button';button.dataset.rotationCarouselNav=String(direction);button.innerHTML=libraryChevron(direction);button.setAttribute('aria-label',label);button.title=label;button.onclick=()=>this.move(direction);button.ondblclick=event=>event.stopPropagation();return button;};
+    this.previous=arrow(-1,UI_LABELS.PreviousGraphics);this.next=arrow(1,UI_LABELS.NextGraphics);
+    this.items.onscroll=()=>this.sync();host.onpointerenter=host.onfocusin=()=>this.sync();
   }
-  render(entries,selected=null){
-    this.host.replaceChildren(...entries.map((entry,index)=>{
-      const button=document.createElement('button'),preview=document.createElement('span'),label=document.createElement('span');
+  sync(){const maximum=Math.max(0,(this.items.scrollWidth||0)-(this.items.clientWidth||0)),left=this.items.scrollLeft||0;this.previous.disabled=Boolean(this.disabled)||left<=1;this.next.disabled=Boolean(this.disabled)||left>=maximum-1;}
+  setDisabled(value){this.disabled=value;for(const option of this.items.querySelectorAll?.('[data-occurrence]')||[])option.disabled=value;this.sync();}
+  move(direction){if(this.disabled)return;const reduced=this.host.ownerDocument?.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches;this.items.scrollBy?.({left:direction*238,behavior:reduced?'instant':'smooth'});this.sync();}
+  render(entries,selected=null,{offset=0}={}){
+    if(!entries.length){this.items.replaceChildren();this.host.replaceChildren();this.sync();return;}
+    const retained=new Map([...this.items.children].map(button=>[button.dataset.occurrence,button]));
+    const rows=entries.map((entry,index)=>{
+      const button=retained.get(entry.id)||document.createElement('button'),preview=document.createElement('span'),label=document.createElement('span');
       button.type='button';button.setAttribute('role','option');button.setAttribute('aria-selected',String(entry.id===selected));button.dataset.occurrence=entry.id;
       button.draggable=selected!==null;
-      preview.className='board';const special=this.host.closest?.('[data-special-bit]')?.dataset.specialBit;if(special)preview.dataset.specialBit=special;this.paint(preview,entry.message);label.textContent=entry.name||('Board '+(index+1));
-      const transition=entry.transition;button.title=(TRANSITIONS.find(option=>option.value===(transition?.strategy??''))?.name||'Classic')+(transition?' · step '+(transition.step_size??1)+' · '+(transition.step_interval_ms??0)+' ms':'');
-      preview.setAttribute('aria-hidden','true');button.setAttribute('aria-label',label.textContent+' · '+button.title);
-      button.append(preview,label);button.onclick=()=>this.onSelect(entry.id);return button;
-    }));
+      button.disabled=Boolean(this.disabled);
+      preview.className='board';preview.dataset.thumbnail='';const special=this.host.closest?.('[data-special-bit]')?.dataset.specialBit;if(special)preview.dataset.specialBit=special;this.paint(preview,entry.message);label.textContent=rotationOccurrenceCaption(entry,offset+index+1);
+      if(isBundledSource(entry.board))preview.append(bundledMark());
+      button.title=(entry.name?entry.name+' · ':'')+label.textContent;
+      preview.setAttribute('aria-hidden','true');button.setAttribute('aria-label',button.title);
+      button.replaceChildren(preview,label);button.onclick=()=>this.onSelect(entry.id);return button;
+    });
+    reconcileCategoryRows(this.items,rows,{horizontal:true});
+    this.host.replaceChildren(this.previous,this.items,this.next);this.sync();
+    this.host.ownerDocument?.defaultView?.requestAnimationFrame?.(()=>{if(this.host.isConnected)this.sync();});
   }
 }
 

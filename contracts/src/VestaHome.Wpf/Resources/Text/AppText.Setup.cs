@@ -51,6 +51,7 @@ public static partial class AppText
     public const string SetupActivateHelp = "Complete the required token and Local API key fields to validate and save the board.";
     public const string SetupKeyCopied = "Copied to clipboard.";
     public const string SetupKeyCopyUnavailable = "The clipboard is unavailable. Try Copy again.";
+    public const string SetupCopyConfirmationFailed = "Copy confirmation could not be updated.";
     public const string SetupKeyExported = "API key backup saved. Keep the unencrypted file private.";
     public const string SetupKeyExportCancelled = "Backup cancelled. No file was saved.";
     public const string SetupKeyExportFailed = "The backup could not be saved. The key is retained; choose Save to retry.";

@@ -15,7 +15,8 @@ export function connectedComputerState(value){
   require(exact(value,['revision','auto_approve','restore_pending','computers',...(Object.hasOwn(value||{},'group_customizations')?['group_customizations']:[])])&&typeof value.revision==='string'&&/^(0|[1-9][0-9]{0,18})$/.test(value.revision)&&BigInt(value.revision)<9223372036854775807n&&typeof value.auto_approve==='boolean'&&typeof value.restore_pending==='boolean'&&Array.isArray(value.computers)&&value.computers.length<=256);
   const clients=new Set(),groups=new Map();
   for(const row of value.computers){
-    require(exact(row,['client','approved','group','role',...(Object.hasOwn(row||{},'app_version')?['app_version']:[])])&&id(row.client)&&!clients.has(row.client)&&typeof row.approved==='boolean'&&uuid(row.group)&&ROLES.includes(row.role)&&(!groups.has(row.group)||groups.get(row.group)===row.role));
+    require(exact(row,['client','approved','group','role',...(Object.hasOwn(row||{},'app_version')?['app_version']:[]),...(Object.hasOwn(row||{},'label')?['label']:[])])&&id(row.client)&&!clients.has(row.client)&&typeof row.approved==='boolean'&&uuid(row.group)&&ROLES.includes(row.role)&&(!groups.has(row.group)||groups.get(row.group)===row.role));
+    require(row.label===undefined||typeof row.label==='string'&&row.label.length>0&&row.label.trim()===row.label&&new TextEncoder().encode(row.label).length<=128&&!/\p{C}/u.test(row.label));
     require(row.app_version===undefined||row.app_version===null||(typeof row.app_version==='string'&&/^[0-9]{1,5}(?:\.[0-9]{1,5}){1,3}(?:[-+][A-Za-z0-9][A-Za-z0-9.+-]{0,47})?$/.test(row.app_version)));
     clients.add(row.client);groups.set(row.group,row.role);Object.freeze(row);
   }
@@ -47,7 +48,7 @@ const button=(text,action)=>{const node=element('button',text);node.type='button
 // reviewed operations. It never supplies an actor, role grant or ownership claim.
 export class ConnectedComputers{
   constructor(panel){this.panel=panel;this.epoch=0;this.busy=false;this.state=null;this.pending=null;}
-  active(){return this.panel.gateway.active()&&this.panel.roleMode;}
+  active(){return this.panel.gateway.active();}
   close(){this.epoch++;this.busy=false;this.state=null;this.selected=null;this.updateHeader(null);this.confirmation?.close();this.confirmation?.remove();this.confirmation=null;}
   adopt(value){this.state=connectedComputerState(value);this.draw();}
   async watch(){
@@ -189,35 +190,41 @@ export class ConnectedComputers{
     if(!header?.querySelector)return;
     const subtitle=header.querySelector('.settings-subtitle');if(subtitle)subtitle.hidden=Boolean(selected);
     if(!this.state)return;
-    if(selected){this.profileHeader=element('div');this.profileHeader.append(this.detailHeader(selected),this.computerHeading(selected));}
-    else this.profileHeader=this.overviewHeader();header.append(this.profileHeader);
+    if(!selected)return;
+    this.profileHeader=element('div');this.profileHeader.append(this.detailHeader(selected),this.computerHeading(selected));
+    header.append(this.profileHeader);
   }
-  computerHeading(row){const heading=element('header'),status=element('span',row.approved?T.approved:T.revoked);heading.className='connected-computer-heading';status.className='connected-role';heading.append(element('h3',row.client),status);return heading;}
+  computerHeading(row){const heading=element('header'),status=element('span',row.approved?T.approved:T.revoked);heading.className='connected-computer-heading';status.className='connected-role';heading.append(element('h3',row.label||T.computerUnavailable),status);return heading;}
   overviewHeader(){const heading=element('header');heading.className='connected-section-heading';heading.append(element('h3',T.computers),element('span',T.oneRole));return heading;}
   overview(){
-    if(!this.profileHeader)this.host.append(this.overviewHeader());
-    const automatic=element('section'),label=element('label'),toggle=element('input'),help=element('p',T.autoHelp);automatic.className='connected-detail-block';label.className='settings-gateway-consent';toggle.type='checkbox';toggle.checked=this.state.auto_approve;toggle.onchange=()=>{const enabled=toggle.checked;toggle.checked=this.state.auto_approve;this.reviewAuto(enabled);};label.append(toggle,element('span',T.autoApprove));automatic.append(label,help);this.host.append(automatic);
-    if(!this.state.computers.length)this.host.append(element('p',T.empty));
+    const label=element('label'),toggle=element('input'),before=element('hr'),after=element('hr');
+    before.className=after.className='connected-overview-divider';
+    label.className='settings-gateway-consent connected-overview-consent';label.title=T.autoHelp;
+    toggle.type='checkbox';toggle.checked=this.state.auto_approve;toggle.setAttribute('aria-description',T.autoHelp);
+    toggle.onchange=()=>{const enabled=toggle.checked;toggle.checked=this.state.auto_approve;this.reviewAuto(enabled);};
+    label.append(toggle,element('span',T.autoApprove));this.host.append(before,label,after,this.overviewHeader());
+    if(!this.state.computers.length){const empty=element('p',T.empty);empty.className='muted connected-empty';this.host.append(empty);}
     const groups=new Map();
     for(const row of this.state.computers){if(!groups.has(row.group))groups.set(row.group,[]);groups.get(row.group).push(row);}
     for(const members of groups.values()){
-      const group=element('section'),header=element('header'),role=element('span',members[0].role);group.className='connected-group';header.className='connected-group-heading';role.className='connected-role';header.append(this.identity(members[0].group),role);group.append(header);
+      const group=element('section'),header=element('header'),role=element('span',members[0].role);group.className='connected-group';header.className='connected-group-heading';role.className='connected-role';role.title=T.roleHelp[members[0].role];header.append(this.identity(members[0].group),role);group.append(header);
       for(const row of members){
-        const summary=element('div'),identity=element('div'),status=element('small',row.approved?T.approved:T.revoked),details=button(T.details,()=>this.navigate(row.client));summary.className='connected-computer-summary';status.className='muted';identity.append(element('strong',row.client),status);details.dataset.buttonFamily='Secondary';details.setAttribute('aria-label',`${T.details} — ${row.client}`);summary.append(identity,details);group.append(summary);
+        const summary=element('div'),identity=element('div'),status=element('small',row.approved?T.approved:T.revoked),details=button(T.details,()=>this.navigate(row.client));summary.className='connected-computer-summary';status.className='muted';identity.append(element('strong',row.label||T.computerUnavailable),status);details.dataset.buttonFamily='Secondary';details.setAttribute('aria-label',`${T.details} — ${row.label||T.computerUnavailable}`);summary.append(identity,details);group.append(summary);
       }
       this.host.append(group);
     }
     const guide=element('details');guide.className='connected-role-guide';guide.append(element('summary','About roles'));
     for(const role of ROLES){const paragraph=element('p');paragraph.append(element('strong',role),element('br'),element('span',T.roleHelp[role]));guide.append(paragraph);}
-    guide.append(element('p',T.guideCommon));this.host.append(guide);
+    const divider=element('hr');divider.className='connected-overview-divider';
+    guide.append(element('p',T.guideCommon));this.host.append(divider,guide);
   }
   row(row){
     const root=element('section');root.className='connected-computer-detail';if(!this.profileHeader)root.append(this.computerHeading(row));
     const members=this.state.computers.filter(peer=>peer.group===row.group),roles=element('section');roles.className='connected-detail-block';roles.append(element('h4',members.length>1?T.sharedRole:T.computerRole));
     if(members.length>1)roles.append(element('p',T.groupWarning));
-    if(row.approved){const role=element('select'),controls=element('div'),change=button(T.changeRole,()=>this.review('role',row.client,row.client,role.value));controls.className='connected-role-controls';for(const name of ROLES){const option=element('option',name);option.value=name;option.title=T.roleHelp[name];role.append(option);}role.value=row.role;role.title=T.roleHelp[row.role];role.onchange=()=>{role.title=T.roleHelp[role.value];change.dataset.unavailable=String(role.value===row.role);change.disabled=role.value===row.role;this.lock();};role.onchange();controls.append(validatedField(T.role,role),change);roles.append(controls);}
+    if(row.approved){const role=element('select'),controls=element('div'),change=button(T.changeRole,()=>this.review('role',row.client,row.client,role.value));controls.className='connected-role-controls';role.setAttribute('aria-label',T.role);for(const name of ROLES){const option=element('option',name);option.value=name;option.title=T.roleHelp[name];role.append(option);}role.value=row.role;role.onchange=()=>{role.setAttribute('aria-description',T.roleHelp[role.value]);change.dataset.unavailable=String(role.value===row.role);change.disabled=role.value===row.role;this.lock();};role.onchange();controls.append(role,change);roles.append(controls);}
     else roles.append(element('p',`${T.role}: ${row.role}`));root.append(roles);
-    const access=element('section'),accessActions=element('div');access.className='connected-detail-block';accessActions.className='connected-access-actions';accessActions.append(button(row.approved?T.revoke:T.approve,()=>this.review(row.approved?'revoke':'approve',row.client)));access.append(element('h4',T.access),element('p',T.accessHelp),accessActions);root.append(access);
+    const access=element('section'),accessActions=element('div'),accessAction=button(row.approved?T.revoke:T.approve,()=>this.review(row.approved?'revoke':'approve',row.client));access.className='connected-detail-block';accessActions.className='connected-access-actions';accessAction.dataset.buttonFamily=row.approved?'Destructive':'Primary';accessActions.append(accessAction);access.append(element('h4',T.access),element('p',T.accessHelp),accessActions);root.append(access);
     const linked=element('section');linked.className='connected-detail-block';linked.append(element('h4',T.linked),element('p',T.linkedHelp));
     const others=members.filter(peer=>peer.client!==row.client);
     if(others.length){const list=element('ul');for(const peer of others)list.append(element('li',`${peer.client} · ${peer.approved?T.approved:T.revoked}`));linked.append(list);}else linked.append(element('p',T.notLinked));
@@ -232,7 +239,9 @@ export class ConnectedComputers{
     }
     root.append(linked);
     const version=element('p',`${T.version}: ${row.app_version||T.versionUnavailable}`);version.className='connected-version';root.append(version);
-    const technical=element('details');technical.append(element('summary',T.technical),element('p',`${T.enrollment}: ${row.client}`),element('p',`${T.group}: ${row.group}`));root.append(technical);
+    const technical=element('details'),table=element('table'),body=element('tbody');table.className='connected-technical-table';
+    for(const [label,value]of [[T.enrollment,row.client],[T.group,row.group]]){const entry=element('tr'),heading=element('th',label);heading.scope='row';entry.append(heading,element('td',value));body.append(entry);}
+    table.append(body);technical.append(element('summary',T.technical),table);root.append(technical);
     return root;
   }
 }

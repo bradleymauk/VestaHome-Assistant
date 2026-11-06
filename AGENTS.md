@@ -5,6 +5,9 @@ repository root with git rev-parse --show-toplevel. Do not commit or push unless
 explicitly authorized. Preserve user changes.
 
 - This is independent Python, never a .NET DLL consumer.
+- HA frontend use is desktop-only. Do not implement phone/mobile-specific UX or
+  run phone/mobile reviews, emulation or viewport tests. Validate desktop window
+  resizing and desktop zoom only; the owner must explicitly reopen mobile scope.
 - VestaHome/spec is authoritative; contracts.lock.json pins imported evidence.
   Never edit imported contracts or generated logical values manually.
 - Public consumers use logical values, never native character codes.

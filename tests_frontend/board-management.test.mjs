@@ -136,6 +136,28 @@ test('Unknown Delete outcome prevents automatic repeat until explicit refresh',(
   const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));let count=0;panel.confirm=async()=>true;panel.workspace.hass.callApi=async()=>{count++;throw new Error('private');};await panel.native.remove(panel.snapshot.boards[0]);await panel.native.remove(panel.snapshot.boards[0]);assert.equal(count,1);assert.equal(panel.client.uncertain,true);
 }));
 
+test('Confirmed deletion refreshes metadata and selects the next physical board or Assistant fallback',()=>dom(async()=>{
+  for(const physicalRemains of [true,false]){
+    const {panel}=fixture(),other={...row(),entry_id:'second',name:'Second'};
+    panel.adopt(boardManagementSnapshot(snapshot({boards:[row(),other,row(true)]})));
+    panel.workspace.entryId='physical';const calls=[];panel.confirm=async()=>true;panel.workspace.hass.callApi=async(...args)=>calls.push(args);
+    panel.workspace.picker={value:'physical',replaceChildren(){},onchange:async()=>{panel.workspace.entryId=panel.workspace.picker.value;}};
+    panel.open=async()=>panel.adopt(boardManagementSnapshot(snapshot({boards:physicalRemains?[other,row(true)]:[row(true)]})));
+    await panel.native.remove(panel.snapshot.boards[0]);assert.deepEqual(calls,[['DELETE','config/config_entries/entry/physical']]);
+    assert.equal(panel.workspace.entryId,physicalRemains?'second':'playground');assert.equal(panel.client.uncertain,false);
+  }
+}));
+
+test('Imported location resolves a matching room and blocks mismatches until explicit room selection',()=>dom(()=>{
+  for(const location of ['Living room','Unknown room']){
+    const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const actions=panel.native;actions.hass=panel.workspace.hass;
+    actions.show({type:'form',flow_id:'flow-import',step_id:'board',data_schema:[{name:'board_id',default:'SYNTHETIC'},{name:'origin',default:'http://synthetic.invalid'},{name:'api_key',default:'synthetic-key'},{name:'enablement_token',default:'synthetic-token'}],description_placeholders:{address_checked_origin:'http://synthetic.invalid',import_ready:'true',import_location:location}},null);
+    const area=actions.dialog.querySelectorAll('select')[0],verify=actions.dialog.querySelectorAll('button').find(node=>node.className==='primary');
+    assert.equal(area.value,location==='Living room'?'living':'');assert.equal(verify.disabled,location!=='Living room');
+    if(location!=='Living room'){assert.equal(area['aria-invalid'],'true');area.value='living';area.emit('change');assert.equal(area['aria-invalid'],'false');assert.equal(verify.disabled,false);}
+  }
+}));
+
 test('Native setup starts only the selected integration; late initial flow is cancelled after close',()=>dom(async()=>{
   const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const wait=deferred(),calls=[];panel.workspace.hass.callApi=(...args)=>{calls.push(args);return args[0]==='POST'?wait.promise:Promise.resolve();};
   const pending=panel.native.begin();panel.native.close();wait.resolve({type:'menu',flow_id:'late-flow'});await pending;assert.deepEqual(calls,[['POST','config/config_entries/flow',{handler:'vestahome'}],['DELETE','config/config_entries/flow/late-flow']]);assert.equal(panel.native.dialog,null);
@@ -200,6 +222,13 @@ test('Failed or mismatched address checks retain Details and never offer activat
   }
 }));
 
+test('Imported valid credentials are not marked unavailable merely because the native form is still busy',()=>dom(()=>{
+  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const actions=panel.native;actions.hass=panel.workspace.hass;actions.busy=true;
+  actions.show({type:'form',flow_id:'busy-import',step_id:'board',data_schema:[{name:'board_id',default:'synthetic-board-id'},{name:'origin',default:'http://synthetic.invalid:7000'},{name:'enablement_token',default:'synthetic-token'},{name:'api_key',default:'synthetic-key'}],description_placeholders:{import_ready:'true',import_location:'No Area',address_checked_origin:'http://synthetic.invalid:7000'}},null);
+  const [token,key]=actions.secretFields,buttons=actions.dialog.querySelectorAll('button'),copy=buttons.find(button=>button['aria-label']===T.copyKey),download=buttons.find(button=>button['aria-label']===T.downloadKey);
+  assert.equal(copy.dataset.setupUnavailable,'false');assert.equal(download.dataset.setupUnavailable,'false');assert.equal(copy.disabled,true);actions.busy=false;actions.syncSetup();assert.equal(copy.disabled,false);assert.equal(download.disabled,false);assert.equal(token.parent.title,undefined);assert.equal(key.parent.parent.title,undefined);actions.close();assert.equal(actions.syncSetup,null);assert.equal(token.value,'');assert.equal(key.value,'');
+}));
+
 test('Existing-key authentication retains the token, requires both fields and exposes explicit icon backups',()=>dom(async()=>{
   const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const calls=[];panel.workspace.hass.callApi=async(...args)=>{calls.push(args);return {type:'form',flow_id:'flow-auth',step_id:'board'};};
   const actions=panel.native;actions.hass=panel.workspace.hass;actions.setupStage='authentication';actions.show({type:'form',flow_id:'flow-auth',step_id:'board',data_schema:[{name:'board_id',default:'synthetic-board-id'},{name:'origin',default:'http://synthetic.invalid:7000'}]},null);
@@ -223,9 +252,9 @@ test('Existing-key authentication retains the token, requires both fields and ex
   URL.createObjectURL=blob=>{file=blob;return 'blob:synthetic';};URL.revokeObjectURL=url=>{revoked=url;};
   try{download.onclick();const text=await file.text();assert.ok(text.includes('Format: vestahome.board-configuration\r\nVersion: 1'));assert.ok(text.includes('Enablement Token: synthetic-token'));assert.ok(text.includes('Local API Key: synthetic-key'));assert.equal(revoked,'blob:synthetic');}finally{URL.createObjectURL=create;URL.revokeObjectURL=revoke;}
   key.value='x'.repeat(513);key.oninput();assert.equal(save.disabled,true);assert.equal(copy.disabled,true);key.value='synthetic-key';key.oninput();assert.equal(save.disabled,false);
-  token.value='';token.oninput();assert.equal(save.disabled,true);assert.equal(copy.disabled,true);assert.equal(download.disabled,true);assert.deepEqual(calls,[]);
+  token.value='';token.oninput();assert.equal(save.disabled,true);assert.equal(copy.disabled,false);assert.equal(download.disabled,true);assert.deepEqual(calls,[]);
   assert.equal(warning.hidden,true);
-  token.value='synthetic-token';choice.checked=false;choice.onchange();assert.equal(key.value,'');assert.equal(token.value,'synthetic-token');assert.equal(key.parent.hidden,true);actions.close();assert.equal(token.value,'');assert.equal(key.value,'');
+  token.value='synthetic-token';choice.checked=false;choice.onchange();assert.equal(key.value,'');assert.equal(token.value,'synthetic-token');assert.equal(key.parent.parent.hidden,true);actions.close();assert.equal(token.value,'');assert.equal(key.value,'');
 }));
 
 test('Newly activated keys require backup acknowledgement and are cleared on close',()=>dom(()=>{

@@ -1,5 +1,26 @@
 # HA Settings sections and ownership
 
+The exact `/vestahome#settings/vestahome` route opens Settings at VestaHome after
+workspace hydration. The displayed desktop link omits the fragment. Navigation
+does not pair, approve or initialize storage. VestaHome reads computer status
+before gateway status and fences completion to the same live connection/view.
+A failed computer read hides the old summary instead of claiming no pending
+request. Role-bound computer reads share the connected host worker gate.
+
+All page headings share the 6-pixel title/subtitle margin, reduced from 12 pixels.
+Home Assistant uses the same fixed primary-text subtitle as VestaHome, then a
+divider and the existing 25-pixel content inset. Action refresh only replaces the
+scrolling form content, never the fixed subtitle. Parent
+spec/home-assistant-publish-actions.md owns the script-only per-board card/popup.
+Each physical or virtual target has a card with an indented script/content
+row and right-aligned attach/replace action. The linked name and state align at
+the same left edge. The searchable native popup browses scripts only;
+attach, replace and explicit removal reuse the existing baseline/registry save.
+Cancel, search and entity inspection never invoke services. State is distinct
+from availability: scripts show Ready/Running, not Enabled/Disabled.
+Older catalogs show State unavailable. The name opens native HA entity details;
+the current Settings modal closes before handing off the entity-info event.
+
 Scheduling now contains the role-bound Shared Quiet Hours weekly editor, explicit
 shared time zone and reviewed enabled/period values. Only Admin/controller edits
 are admitted; every approved role may read. The page uses the normal settings
@@ -11,15 +32,13 @@ placeholders, and a separate captured-board popup for blocked-time approval.
 Cancel and changed policy/connection send nothing. The old approval checkbox is
 hidden; server role checks and durable exact-definition approval remain authoritative.
 
-Vestaboards includes Shared board settings, loaded only when expanded. The
-controller explicitly enables this facility against current physical-board
-metadata. Existing shared profiles reuse the board editor and show frozen values
-before confirmation. Location is a shared display label; native HA Area stays
-local. Shared changes preserve Quiet Hours and other profiles. Applying to an
-explicit native binding is a separate reviewed action, preserving local keys,
-monitoring and subscriptions. Missing keys leave saved metadata requiring local
-credentials. Lost results block further writes and allow original lookup only;
-closing or replacing the connection clears editable views without replay.
+Vestaboards uses normal board setup and editing. The separate Shared board
+settings expander and enable/refresh actions are retired. Confirmed native results
+feed the existing guarded shared metadata owner without copying credentials or
+replaying native saves. Location is a shared display label; native HA Area,
+monitoring and subscriptions remain local. Quiet Hours and other profiles survive
+the update. Unknown results use original lookup and block further changes until
+settled; closing or replacing the connection withdraws stale review authority.
 Additional-board registration after initialization and installed acceptance remain
 outside this existing-profile editing slice.
 
@@ -175,6 +194,19 @@ feedback and instructions is unchanged.
 
 ## Categories
 
+`application-category-settings.js` owns the Boards/Rotations section switch.
+Exactly one is open; clicking its header opens the other. Section headers use
+Accent text, 15px indentation, 5px separation and a horizontal divider. Cards
+start another 15px inward, with their own right-aligned Primary Add action.
+Both sections reuse `category-settings-panel.js` rows and inline edit controls;
+counts share the right-aligned Secondary column. Switching sections or clicking
+outside an idle edited row cancels its draft. Double-click and pencil open the
+same inline editor, with Secondary Cancel and Primary Save. IME composition and
+repeated Enter do not submit. Successful saves use transient button feedback;
+routine reads/reorders and confirmed original outcomes add no success message.
+Each section retains its own original footer controls after rehosting; Refresh
+is first at the lower left, never moved into the section's header.
+
 `category-settings-panel.js` presents the existing Library client, naming rules,
 metadata pages, mutation receipts and permanent store. It does not create another
 client, browser category cache, database, schema or backend command. All catalog
@@ -183,7 +215,7 @@ reads 32-summary metadata batches into one continuous scrollable list, with no
 First/More controls; no board payloads load. Only one coherent generation is
 adopted after all batches finish, so loading cannot shift focused rows or drag
 targets. Loading is announced and marked busy. Failed, stale or interrupted
-reads preserve the previous list; explicit refresh retries without mutations.
+Board reads preserve the previous list; explicit refresh retries without mutations.
 The reorder request budget does not limit the displayed category count.
 
 Add uses a titled, label-free popup matching the WPF heading and action text.
@@ -193,15 +225,50 @@ as they do in Library; closing Settings does not undo already committed actions.
 Normal row actions use equally sized compact icon buttons: a neutral pencil for
 Edit and the shared red trash control for Delete. Tooltips and accessible names
 include the action and category; editing retains explicit Save/Cancel wording.
-Removal always presents Keep items/Delete items/Cancel first. Its revision and
-generation are captured from that reviewed row. Keep moves active boards to
+Removal rereads the current revision and active count. Empty categories delete
+without confirmation. Populated Boards use `category-delete-review.js` with an
+Accent title, separate Primary help and stacked buttons inset 35px on each side:
+Keep boards in Saved, Delete all boards, Cancel. Keep moves active boards to
 Saved; Delete archives them. Existing deleted boards are unchanged. Category
 actions include bundled graphics and saved boards, not deferred Templates.
 
-Up/Down and drag/drop use the existing complete coherent order reader and its
+For Boards, Up/Down and drag/drop use the existing complete coherent order reader and its
 5,000-identity request budget, never a visible-page-only permutation. This is
 not a Library capacity cap. Saved is protected from rename/removal/movement and
 must remain last. Changes are visible to subsequent Library/Save-board reads.
+
+`rotation-category-settings.js` adapts the same row owner to the existing v2
+rotation commands. A policy/collection proof brackets coherent category/item
+metadata reads; neither definitions nor board pixels are requested. The default
+root is protected and omitted from manageable rows. Names show relative category
+paths, while renaming preserves the exact parent and revision. Add creates a
+top-level category. Removal uses fresh direct-item counts, the same modal and a
+generation-bound write; rotations/subcategories move to the parent. Unknown
+results retain the writer's original receipt and never adopt success or replay.
+Rotation reads clear old rows before authority validation.
+
+`rotation-category-order.js` owns the local rotation display permutation shared
+by Settings, the Library rail and the draft's category picker. It stores only a
+version and category identities under a collection-scoped browser-profile key;
+no names, parentage, captures, credentials or publication receipts are stored.
+All Rotations and the protected default category remain fixed. The shared
+`category-order-gesture.js` insertion rule serves both Settings lists and the
+Library rail; Alt+Up/Down also moves the focused custom category. Sorting never
+selects a folder, loads a draft, reparents content or issues a mutation/publication.
+
+Each reorder rereads a coherent metadata snapshot and checks collection,
+authority revision, content generation and the current local-order revision.
+The Library also verifies the exact source revision/parent and captured editor
+epoch. Retired, foreign, collapsed or stale drags cannot change the preference.
+Hover reads only drag types, with the scoped payload checked on drop. Escape,
+section collapse, metadata retirement and drag end clear markers/previews.
+Settings updates the loaded Library navigation and picker immediately, retaining
+selection and draft values; reload restores the same identity order. Renames keep
+positions, deleted identities are ignored and new categories append in the
+default path order. Storage denial keeps the order for this session with explicit
+attention text; routine successful sorting stays quiet. The preference admits
+at most 20,000 unique UUIDs and bounded input text; this is not a Library display
+or storage-capacity limit. Preference restoration never requests record payloads.
 
 The panel shares Library admission and its one unresolved operation. Stale
 generations/revisions fail without overwriting concurrent edits. Unknown outcomes
@@ -210,6 +277,8 @@ is explicit and retains the original descriptor/token. There is no automatic
 replay. A non-category pending operation must be resolved in Library. Closing,
 changing sections or replacing the connection fences late UI adoption without
 abandoning the shared client's retained operation. Nothing publishes a board.
+Late callbacks also check the Library operation owner, so they cannot release
+or adopt content into a newer Library operation after reset/reopen.
 
 ## Diagnostics
 

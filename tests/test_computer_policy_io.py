@@ -5,9 +5,10 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from custom_components.vestahome.computer_policy import ComputerPolicyStore
+from custom_components.vestahome.computer_policy import ComputerPolicyStore, _replacement_attributes
 from custom_components.vestahome.gateway_approvals import ApprovalError
 
 
@@ -19,6 +20,58 @@ class ComputerPolicyIoTests(unittest.TestCase):
 
     def change(self, revision):
         return self.store.change(revision, lambda value: value.update(auto_approve=True))
+
+    def test_replacement_diagnostics_use_only_bounded_numeric_attributes(self):
+        with (
+            patch("custom_components.vestahome.computer_policy.os.name", "nt"),
+            patch(
+                "custom_components.vestahome.computer_policy.os.stat",
+                side_effect=[
+                    SimpleNamespace(st_file_attributes=32),
+                    SimpleNamespace(st_file_attributes=1),
+                ],
+            ),
+        ):
+            self.assertEqual(
+                _replacement_attributes("PRIVATE-source", "PRIVATE-destination"), (32, 1)
+            )
+        with (
+            patch("custom_components.vestahome.computer_policy.os.name", "nt"),
+            patch(
+                "custom_components.vestahome.computer_policy.os.stat",
+                side_effect=[
+                    PermissionError("PRIVATE metadata"),
+                    SimpleNamespace(st_file_attributes=True),
+                ],
+            ),
+        ):
+            self.assertEqual(
+                _replacement_attributes("PRIVATE-source", "PRIVATE-destination"), (-1, -1)
+            )
+
+    def test_failed_replace_reports_attributes_without_retry_or_payload(self):
+        self.change(0)
+        before = self.store.path.read_bytes()
+        failure = PermissionError(errno.EACCES, "PRIVATE denied file")
+        failure.winerror = 5
+        with (
+            patch(
+                "custom_components.vestahome.computer_policy.os.replace", side_effect=failure
+            ) as replace,
+            patch(
+                "custom_components.vestahome.computer_policy._replacement_attributes",
+                return_value=(32, 1),
+            ),
+            self.assertLogs("custom_components.vestahome.computer_policy", level="ERROR") as logs,
+        ):
+            with self.assertRaises(PermissionError):
+                self.change(1)
+        self.assertEqual(replace.call_count, 1)
+        self.assertEqual(self.store.path.read_bytes(), before)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("native=5 source_attributes=32 destination_attributes=1", logs.output[0])
+        self.assertNotIn("PRIVATE", logs.output[0])
+        self.assertIsNone(logs.records[0].exc_info)
 
     def test_descriptor_is_closed_when_stream_construction_fails(self):
         original = tempfile.mkstemp

@@ -1,5 +1,6 @@
 // Missing attribution is visible without a tooltip. Never infer an author from content.
 import {UI_LABELS} from './shared-labels.js';
+import {themedTooltip} from './themed-tooltip.js';
 export const ASSISTANT_AUTHOR=UI_LABELS.HomeAssistantApplicationName;
 function accentText(accent){
   const channels=[1,3,5].map(index=>parseInt(accent.slice(index,index+2),16)/255).map(value=>value<=.04045?value/12.92:((value+.055)/1.055)**2.4);
@@ -11,12 +12,10 @@ export function authorBadge(name,{date=null,installed=false,accent=null}={}){
   const badge=document.createElement('span');badge.className='author-badge'+(known?'':' author-unknown');
   badge.textContent=known?[...name.trim()][0].toLocaleUpperCase():'V';
   if(known&&typeof accent==='string'&&/^#[0-9a-fA-F]{6}$/.test(accent)){badge.style.setProperty('--vh-text-accent',accent);badge.style.setProperty('--vh-text-on-accent',accentText(accent));}
-  badge.setAttribute('aria-label',known?name:'Author unavailable');
+  badge.setAttribute('aria-label',known?name:UI_LABELS.UnknownAuthor);
   if(known){
     const formatted=date&&!Number.isNaN(Date.parse(date))?new Intl.DateTimeFormat(undefined,{month:'long',day:'numeric',year:'numeric'}).format(new Date(date)):'';
-    if(installed||formatted){
-      const tooltip=document.createElement('span'),initial=document.createElement('span'),text=document.createElement('span');tooltip.className='author-tooltip';tooltip.setAttribute('role','tooltip');initial.className='author-badge';initial.textContent=badge.textContent;text.textContent=installed?'installed':formatted;tooltip.append(initial,text);badge.append(tooltip);badge.tabIndex=0;badge.setAttribute('aria-description',text.textContent);
-    }else badge.title=name;
+    const tooltip=document.createElement('span'),initial=document.createElement('span'),text=document.createElement('span');tooltip.className='author-tooltip';initial.className='author-badge';initial.textContent=badge.textContent;text.textContent=installed?'installed':formatted||name;tooltip.append(initial,text);themedTooltip(badge,tooltip);badge.tabIndex=0;badge.setAttribute('aria-description',text.textContent);
   }
   return badge;
 }

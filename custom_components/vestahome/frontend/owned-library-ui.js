@@ -28,13 +28,6 @@ export function installOwnedLibraryWrites(panel){
     const name=target?.name??args.name??'the selected shared or bundled board';
     return show(`This changes ${name} for everyone who can access it. Review and confirm this prepared change.`,args.review?.message??target?.message??null,args.message??null);
   };
-  const copy=document.createElement('button');copy.type='button';copy.dataset.ownedCopy='';copy.textContent='save a copy';
-  const load=q(panel.library,'[data-load]');load.before(copy);
-  copy.onclick=()=>{
-    if(copy.disabled||!panel.client.owned||!panel.selected)return;
-    const source=structuredClone(panel.selected);panel.openSave();panel.ownedCopySource=source;
-    panel.capture.message=structuredClone(source.message);q(panel.save,'[data-library-name]').value=source.name+' copy';panel.buttons();
-  };
   const reviewButtons=[];
   for(const host of [panel.save,panel.overwrite,panel.library,panel.purge,panel.edit,panel.categoryCreate,panel.categoryEdit,panel.categoryDelete]){
     const button=document.createElement('button');button.type='button';button.textContent='review current Library';button.dataset.ownedAcknowledge='';q(host,'.outcome').append(button);reviewButtons.push(button);
@@ -47,7 +40,6 @@ export function installOwnedLibraryWrites(panel){
   return {
     cancel(){finish(false);},
     sync(){
-      copy.hidden=!panel.client.owned;copy.disabled=panel.working||panel.client.unresolved||!panel.selected||panel.view==='deleted';
       for(const button of reviewButtons){button.hidden=!panel.client.pending?.owned||panel.client.pending.phase!=='unknown';button.disabled=panel.working;}
     },
   };

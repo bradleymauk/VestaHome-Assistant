@@ -54,6 +54,30 @@ class HistoryInstallation:
         except OSError:
             raise HistoryError("history_unavailable") from None
 
+    def prepare_capture(self):
+        """An explicit publication may reserve wholly absent first-use storage.
+
+        Reads/startup never call this. An admitted owner never recreates missing
+        files, and any existing/partial registration still requires validation.
+        """
+        _off_loop()
+        if self._ready:
+            return
+        present = []
+        try:
+            for path in (self._store._path, self._marker):
+                try:
+                    path.lstat()
+                except FileNotFoundError:
+                    present.append(False)
+                else:
+                    present.append(True)
+        except OSError:
+            raise HistoryError("history_unavailable") from None
+        if not any(present):
+            return self.initialize()
+        return self.validate_startup()
+
     def validate_startup(self):
         """Validate marker binding and store; missing/partial/foreign never resets."""
         _off_loop()

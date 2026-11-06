@@ -25,8 +25,12 @@ class BoardManagement:
         )
 
     def needs_recovery(self, state, receipt, rows):
+        # A completed Save is evidence of that operation, not a permanent lock
+        # on HA's native registry membership. Surviving settings remain fenced.
         return receipt is not None and (
-            not receipt.completed or state != receipt.after or tuple(rows) != receipt.native_after
+            not receipt.completed
+            or state != receipt.after
+            or not receipt.retains_native_values(rows)
         )
 
     async def legacy_read(self):

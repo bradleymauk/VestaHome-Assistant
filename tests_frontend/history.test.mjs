@@ -2,8 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {HistoryClient,HistoryPanel,historySelection,historyDeletion,historyCaptureWarning} from '../custom_components/vestahome/frontend/history-panel.js';
 import {Draft} from '../custom_components/vestahome/frontend/editor.js';
+import {historyCapturedTime,capturedTime} from '../custom_components/vestahome/frontend/library-client.js';
 
 const values=new Set(['Blank','A']),store='00000000-0000-0000-0000-000000000001',identity='00000000-0000-0000-0000-000000000002';
+
+test('Background History reads preserve unchanged selection and preview and defer while actions own the surface',async()=>{
+  const panel=Object.assign(Object.create(HistoryPanel.prototype),{working:false,dialog:{open:true},confirm:{open:false},workspace:{isConnected:true},scope:{revision:'1',entries:[]},client:{pending:null},selection:new Set(['selected']),preview:{captured:true}});
+  let reads=0,adoptions=0;const preview=panel.preview,selection=panel.selection;panel.client.list=async()=>{reads++;return structuredClone(panel.scope);};panel.run=async(operation,background)=>{assert.equal(background,true);await operation(()=>{});};panel.adopt=()=>adoptions++;
+  await panel.observe();assert.equal(adoptions,0);assert.equal(panel.preview,preview);assert.equal(panel.selection,selection);
+  panel.client.list=async()=>{reads++;return {revision:'2',entries:[]};};await panel.observe();assert.equal(adoptions,1);
+  for(const blocked of ['working','confirmation','pending','closed','disconnected']){panel.working=blocked==='working';panel.confirm.open=blocked==='confirmation';panel.client.pending=blocked==='pending'?{}:null;panel.dialog.open=blocked!=='closed';panel.workspace.isConnected=blocked!=='disconnected';await panel.observe();}
+  assert.equal(reads,2);
+});
 
 test('Unconfirmed History capture never claims rollback or asks for another publication',()=>{
   const warning=historyCaptureWarning('failed');assert.match(warning,/save was not confirmed/);assert.match(warning,/do not republish solely to repair History/);assert.doesNotMatch(warning,/was not saved|rolled back/);
@@ -12,6 +22,14 @@ test('Unconfirmed History capture never claims rollback or asks for another publ
 const entry={id:identity,target_id:'synthetic',target_name:'Synthetic board',source:'playground',published_utc:'2026-10-18T12:00:00Z'};
 const message={version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('A'))};
 function client(reply) {const result=new HistoryClient(values);result.connect({connection:{connected:true},callWS:async request=>({payload:JSON.stringify({schema_version:2,...(typeof reply==='function'?reply(JSON.parse(request.payload)):reply)})})});return result;}
+
+test('History preserves canonical .NET seven-digit timestamps alongside native microseconds',async()=>{
+  for(const published_utc of ['2026-11-05T12:00:00Z','2026-11-05T12:00:00.123456Z','2026-11-05T12:00:00.1234567Z','2026-11-05T12:00:00.0000000Z']){
+    const page=await client({store_id:store,revision:'1',entries:[{...entry,published_utc}]}).list();assert.equal(page.entries[0].published_utc,published_utc);assert.equal(historyCapturedTime(published_utc),true);
+  }
+  for(const time of ['2026-11-05T12:00:00.000000Z','2026-11-05T12:00:00.123Z','2026-11-05T12:00:00.12345678Z','2026-02-30T12:00:00.1234567Z','2026-11-05T12:00:00.1234567+00:00'])assert.equal(historyCapturedTime(time),false);
+  assert.equal(capturedTime('2026-11-05T12:00:00.1234567Z'),false);
+});
 test('History lists are bounded metadata only and point reads require exact displayed store/revision/source identity',async()=>{
   const c=client(request=>request.op==='get'?{store_id:store,revision:'1',record:{...entry,message}}:{store_id:store,revision:'1',entries:[entry]});
   const page=await c.list();assert.equal(page.entries.length,1);assert.equal(Object.hasOwn(page.entries[0],'message'),false);
@@ -36,6 +54,13 @@ function panel() {
   value.q=key=>{if(!nodes.has(key))nodes.set(key,{dataset:{},classList:{remove(){}},setAttribute(){},append(){},replaceChildren(){},hidden:false,disabled:false,textContent:'',children:[{setAttribute(){}}]});return nodes.get(key);};value.controls=()=>{};
   return {value,events,draft};
 }
+
+test('Failed History refresh hides initialization and upgrade instead of implying a missing store',async()=>{
+  const {value}=panel();value.q('[data-initialize]').hidden=false;value.q('[data-upgrade]').hidden=false;
+  await value.run(async()=>{throw new Error('synthetic read failure');});
+  assert.equal(value.q('[data-initialize]').hidden,true);assert.equal(value.q('[data-upgrade]').hidden,true);
+  assert.equal(value.q('[data-notice]').textContent,'History unavailable. Refresh before continuing.');assert.equal(value.scope,null);
+});
 
 test('An admitted empty History displays its message in the list, retaining pending-outcome feedback separately',()=>{
   const {value}=panel();value.client.pending=null;

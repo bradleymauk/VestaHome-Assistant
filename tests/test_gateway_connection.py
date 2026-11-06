@@ -84,7 +84,10 @@ class ConnectionCodecTests(unittest.TestCase):
             self.assertEqual(classify_response(data), "InvalidMessage")
         first = descriptor()
         first["capabilities"].clear()
-        self.assertEqual(descriptor()["capabilities"], [CAPABILITY])
+        self.assertEqual(
+            descriptor()["capabilities"],
+            [CAPABILITY, "rotation-deliveries-v1", "publication-saver-v1"],
+        )
         self.assertEqual(set(descriptor()), {"product", "version", "capabilities"})
 
     def test_invalid_capabilities_versions_unicode_duplicates_and_depth_fail_closed(self):

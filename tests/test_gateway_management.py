@@ -145,6 +145,86 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator.capture_read(self.owner).check()
         self.assertEqual(self.sessions._sessions, {})
 
+    async def test_admin_enrollment_list_exposes_only_proved_pending_metadata(self):
+        from custom_components.vestahome.guided_enrollment import STATE_KEY as enrollment_key
+        from custom_components.vestahome.guided_enrollment import PendingEnrollments
+        from tests.test_guided_enrollment import payload
+
+        records = self.hass.data[enrollment_key] = PendingEnrollments(lambda: 0)
+        row = records.begin(payload())
+        await self.send("enrollment-list")
+        self.assertEqual(self.responses[-1][1], {"state": "enrollment-requests", "requests": []})
+        proof = (
+            f'{{"version":1,"operation":"{row.request.operation}",'
+            f'"request":"{row.request_id}","signature":"c3ludGhldGlj"}}'
+        ).encode()
+        records.prove(proof, lambda *_: True)
+        await self.send("enrollment-list")
+        self.assertEqual(
+            self.responses[-1][1],
+            {
+                "state": "enrollment-requests",
+                "requests": [{"request": str(row.request_id), "label": "Synthetic computer"}],
+            },
+        )
+        self.assertEqual(self.sessions._sessions, {})
+        self.manager.computers = SimpleNamespace(snapshot={"revision": 4, "restore_pending": True})
+        await self.send("enrollment-approve", request=str(row.request_id), confirmed=True)
+        self.assertEqual(self.responses[-1][1], "unconfirmed")
+        self.manager.computers.snapshot = {"revision": 4, "restore_pending": False}
+        await self.send("enrollment-approve", request=str(row.request_id), confirmed=False)
+        self.assertEqual(self.responses[-1][1], "unconfirmed")
+        await self.send("enrollment-approve", request=str(row.request_id), confirmed=True)
+        self.assertEqual(
+            self.responses[-1][1],
+            {"state": "enrollment-approved", "request": str(row.request_id)},
+        )
+        self.assertEqual(records.reviewable(), [])
+        self.assertEqual(self.sessions._sessions, {})
+
+    async def test_guided_standing_consent_only_applies_to_a_current_proved_request(self):
+        from custom_components.vestahome.gateway_management_host import (
+            capture_guided_standing_consent,
+        )
+        from custom_components.vestahome.guided_enrollment import STATE_KEY as enrollment_key
+        from custom_components.vestahome.guided_enrollment import PendingEnrollments
+        from tests.test_guided_enrollment import payload
+
+        records = self.hass.data[enrollment_key] = PendingEnrollments(lambda: 0)
+        row = records.begin(payload())
+        proof = (
+            f'{{"version":1,"operation":"{row.request.operation}",'
+            f'"request":"{row.request_id}","signature":"c3ludGhldGlj"}}'
+        ).encode()
+        proved = records.prove(proof, lambda *_: True)
+        approvals = []
+
+        async def standing(_manager, policy):
+            approvals.append(policy["revision"])
+            return self.reviewer
+
+        self.manager.computers = SimpleNamespace(
+            snapshot={"revision": 4, "restore_pending": False, "auto_approve": False},
+            role_bound=True,
+            standing_consent=standing,
+        )
+        await capture_guided_standing_consent(self.hass, records, proved)
+        self.assertEqual(approvals, [])
+        self.assertEqual(len(records.reviewable()), 1)
+
+        self.manager.computers.snapshot = {
+            "revision": 5,
+            "restore_pending": False,
+            "auto_approve": True,
+            "auto_approval": {"user": self.reviewer.user_id, "token": self.reviewer.token_id},
+        }
+        await capture_guided_standing_consent(self.hass, records, proved)
+        self.assertEqual(approvals, [5])
+        approved = records.prove(proof, lambda *_: True)
+        self.assertTrue(approved.consent.automatic)
+        self.assertEqual(approved.consent.policy_revision, 5)
+        self.assertEqual(self.sessions._sessions, {})
+
     async def test_browser_context_without_provider_is_fixed_unavailable(self):
         self.hass.data.pop(STATE_KEY)
         await self.send("context")

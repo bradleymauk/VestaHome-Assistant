@@ -1,11 +1,28 @@
 # Isolated Linux Home Assistant test environment
 
+HA frontend validation is desktop-only. Browser cases use desktop widths 1280
+and 800, retaining every interaction/assertion and engine partition. Do not add
+phone/mobile viewport tests or emulation without the owner's explicit resumption.
+
 HA-002 uses the released HA and harness pins from toolchain.json on exact
 CPython .python-version, Linux x64. It does not access the user's running HA,
 configuration, credentials, devices or network. GitHub's disposable Ubuntu runner
 is the execution environment; WSL was not installed or changed.
 
 ## Reproducible setup and execution
+
+`tests_ha/test_publish_actions.py` includes script-only registry/rename/selection
+checks and a native Script integration case whose held sequence outlives the
+accepted `script.turn_on` call while retaining action-origin context. Foundation
+tests use synthetic service boundaries; they do not substitute for this Linux
+case or installed acceptance. No migration scan or live script execution is
+required for the owner's unassigned configuration.
+
+The Playground native fixture uses a synthetic `script.turn_on` service, asserts
+publication acknowledgment before start and checks the nested `variables`
+identity payload. Refresh must not invoke it again. This fixture correction was
+source/lint checked on Windows; execution still requires the supported Linux
+harness below and is not part of the passing offline foundation count.
 
 On a fresh Linux x64 checkout with the pinned Python:
 

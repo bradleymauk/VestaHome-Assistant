@@ -9,6 +9,21 @@ async function clock(run) {
   try {await run({queue,tick(){const [id,fn]=queue.entries().next().value;queue.delete(id);return fn();}});}
   finally {globalThis.setTimeout=set;globalThis.clearTimeout=clear;}
 }
+
+test('One exhausted busy probe keeps the verified view; repeated failure closes it',()=>clock(async c=>{
+  let revoked=0,busy=true;const scope={generation:'1',authority:{collection:'same',policy_revision:'2'}};
+  const watcher=new LibraryPolicyWatch({read:async()=>{if(busy)throw {code:'library_busy'};return {...scope,...scope.authority};},current:()=>true,blocked:()=>false,revoked:()=>revoked++});
+  watcher.start({epoch:1,session:1,scope});await c.tick();assert.equal(revoked,0);assert.equal(c.queue.size,1);
+  busy=false;await c.tick();assert.equal(revoked,0);assert.equal(c.queue.size,1);
+  busy=true;await c.tick();assert.equal(revoked,0);await c.tick();assert.equal(revoked,1);assert.equal(c.queue.size,0);
+}));
+
+test('One hundred reconnect/read-retirement cycles retain only the current timer and drain without stale revocation',()=>clock(async c=>{
+  let release,revoked=0;const authority={collection:'collection',policy_revision:'7'},watcher=new LibraryPolicyWatch({read:()=>new Promise(resolve=>release=resolve),current:()=>true,blocked:()=>false,revoked:()=>revoked++});
+  for(let index=0;index<100;index++){
+    watcher.start({epoch:index*2,session:index*2,scope:{generation:'1',authority}});assert.equal(c.queue.size,1);const old=c.tick(),finish=release;watcher.cancel();watcher.start({epoch:index*2+1,session:index*2+1,scope:{generation:'1',authority}});assert.equal(c.queue.size,1);finish({generation:'2',...authority});await old;assert.equal(revoked,0);assert.equal(c.queue.size,1);watcher.cancel();await watcher.drain();assert.equal(c.queue.size,0);assert.equal(watcher.reading,null);
+  }
+}));
 test('Policy watch owns one timer/pending read and reschedules after a busy operation',()=>clock(async c=>{
   let busy=true,reads=0;const scope={generation:'1'};
   const watcher=new LibraryPolicyWatch({read:async()=>{reads++;return scope;},current:()=>true,blocked:()=>busy,revoked:()=>assert.fail('unchanged')});
@@ -29,4 +44,22 @@ test('Closed/reopened contexts ignore both late success and failure without canc
 test('Changed policy revokes once and stops polling',()=>clock(async c=>{
   let calls=0;const watcher=new LibraryPolicyWatch({read:async()=>({generation:'2'}),current:()=>true,blocked:()=>false,revoked:()=>calls++});
   watcher.start({epoch:1,session:1,scope:{generation:'1'}});await c.tick();assert.equal(calls,1);assert.equal(c.queue.size,0);
+}));
+
+test('A proven content change refreshes once; a busy action defers only content refresh, never authority retirement',()=>clock(async c=>{
+  for(const authorityChanged of [false,true]){
+    let finish,busy=false,refreshes=0,revocations=0;
+    const authority={collection:'collection',policy_revision:'7'},watcher=new LibraryPolicyWatch({read:()=>new Promise(resolve=>{finish=resolve;}),current:()=>true,blocked:()=>busy,revoked:()=>revocations++,changed:()=>refreshes++});
+    watcher.start({epoch:1,session:1,scope:{generation:'1',authority}});const pending=c.tick();busy=true;finish({generation:'2',collection:'collection',policy_revision:authorityChanged?'8':'7'});await pending;
+    assert.equal(refreshes,0);assert.equal(revocations,authorityChanged?1:0);assert.equal(c.queue.size,authorityChanged?0:1);
+    if(!authorityChanged){busy=false;watcher.read=async()=>({generation:'2',...authority});await c.tick();assert.equal(refreshes,1);assert.equal(c.queue.size,0);}watcher.cancel();
+  }
+}));
+
+test('A late retired read cannot erase the current connection read that mutation admission must drain',()=>clock(async c=>{
+  let finishOld,finishNew,reads=0;const authority={collection:'collection',policy_revision:'7'};
+  const watcher=new LibraryPolicyWatch({read:()=>new Promise(resolve=>{if(++reads===1)finishOld=resolve;else finishNew=resolve;}),current:()=>true,blocked:()=>false,revoked:()=>assert.fail('Unchanged authority revoked')});
+  watcher.start({epoch:1,session:1,scope:{generation:'1',authority}});const old=c.tick();watcher.cancel();watcher.start({epoch:2,session:2,scope:{generation:'1',authority}});const current=c.tick(),reading=watcher.reading;
+  finishOld({generation:'1',...authority});await old;assert.equal(watcher.reading,reading);
+  let drained=false;const drain=watcher.drain().then(()=>{drained=true;});await Promise.resolve();assert.equal(drained,false);finishNew({generation:'1',...authority});await current;await drain;assert.equal(drained,true);assert.equal(c.queue.size,1);watcher.cancel();
 }));

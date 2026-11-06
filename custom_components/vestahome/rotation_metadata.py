@@ -1,6 +1,6 @@
 """Saved-rotation summary projection without constructing playback messages."""
 
-from .domain.connected_access import COLOR_FIELD
+from .domain.connected_access import COLOR_FIELD, Resource, evaluate
 from .domain.connected_ownership import Ownership
 from .domain.hashtags import HashtagSet, can_edit, can_view
 from .domain.library import LibraryError, _identity
@@ -23,6 +23,17 @@ COLUMNS = (
     "json_extract(r.payload,'$.version'),json_type(r.payload,'$.version'),"
     f"NOT EXISTS(SELECT 1 FROM rotation_sources s WHERE s.rotation_id=r.id AND s.source_id='{COLOR_FIELD}')"
 )
+
+
+def native_recovery(access, ownership, deleted):
+    """Native HA lifecycle affordances; portable edit metadata keeps its meaning."""
+    if not access.principal.controller:
+        return {}
+    resource = Resource("LibraryItem", ownership.owner_group, ownership.private, deleted)
+    return dict(
+        can_restore=evaluate(access.principal, "Restore", resource) == "Allowed",
+        can_purge=evaluate(access.principal, "Purge", resource) == "Allowed",
+    )
 
 
 def project(access, row):
@@ -75,6 +86,7 @@ def project(access, row):
         trashed=deleted,
         deleted_utc=row[13],
         kind="rotation",
+        **native_recovery(access, ownership, deleted),
     )
 
 

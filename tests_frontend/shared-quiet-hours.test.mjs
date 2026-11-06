@@ -2,9 +2,38 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {SharedQuietHoursClient,quietSnapshot,quietPolicy,QUIET_TEXT as T} from '../custom_components/vestahome/frontend/shared-quiet-hours-client.js';
 import {quietScheduleBlocked,reviewScheduleQuietHours} from '../custom_components/vestahome/frontend/quiet-schedule-review.js';
+import {SharedQuietHoursPanel} from '../custom_components/vestahome/frontend/shared-quiet-hours-panel.js';
 const collection='11111111-1111-4111-8111-111111111111',group='22222222-2222-4222-8222-222222222222';
 const policy=()=>({enabled:true,time_zone:'UTC',days:Array.from({length:7},(_,day)=>({day,enabled:true,start_minute:1200,end_minute:420}))});
 const page=(revision='1',quiet=policy(),operation)=>({collection,revision,quiet_hours:quiet,...(operation?{operation}:{})});
+function editor(){
+  const panel=Object.create(SharedQuietHoursPanel.prototype),inputs=[];
+  Object.assign(panel,{client:{current:page(),canEdit:true,pending:null},enabled:{checked:true},rows:policy().days.map(day=>({index:day.day,check:{checked:day.enabled},start:{value:'20:00'},end:{value:'07:00'}})),body:{querySelectorAll:()=>inputs},form:{setAttribute(){}},saveButton:{},refreshButton:{},originalButton:{}});
+  return panel;
+}
+
+test('Quiet Hours review admits only a changed valid weekly draft and retains disabled-day times',()=>{
+  const panel=editor();panel.lock();assert.equal(panel.saveButton.disabled,true);
+  panel.rows[1].start.value='21:00';panel.lock();assert.equal(panel.saveButton.disabled,false);assert.equal(panel.proposal().days[1].start_minute,1260);
+  panel.rows[1].end.value='21:00';panel.lock();assert.equal(panel.saveButton.disabled,true);
+  panel.rows[1].check.checked=false;panel.lock();assert.equal(panel.saveButton.disabled,false);
+  panel.rows[1].start.value='';panel.lock();assert.equal(panel.saveButton.disabled,true);
+  panel.rows[1].start.value='21:00';panel.client.canEdit=false;panel.lock();assert.equal(panel.saveButton.disabled,true);
+  panel.client.canEdit=true;panel.client.pending={};panel.lock();assert.equal(panel.saveButton.disabled,true);assert.equal(panel.originalButton.hidden,false);
+});
+
+test('Quiet Hours unchanged and already-reviewed drafts never open another confirmation',async()=>{
+  const panel=editor();await panel.review();panel.rows[0].start.value='21:00';panel.confirmation={open:true};await panel.review();
+});
+
+test('Quiet Hours waits for the admitted board-settings read and closing withdraws waiting work',async()=>{
+  for(const retired of [false,true]){
+    const panel=editor();let release,calls=0;const pending=new Promise(resolve=>release=resolve);
+    Object.assign(panel,{epoch:0,settings:{boards:{readWork:pending},dialog:{open:true},pageName:'scheduling'},workspace:{isConnected:true},feedback:{setAttribute(){}},draw(){}});
+    const work=panel.run(async()=>{calls++;});await Promise.resolve();assert.equal(calls,0);assert.equal(panel.busy,true);
+    if(retired){panel.epoch++;panel.busy=false;}release();await work;assert.equal(calls,retired?0:1);assert.equal(panel.busy,false);
+  }
+});
 function fixture(handler=()=>page(),role=null){
   const calls=[],identity={collection,policy_revision:'0',role,group:role?group:null},hass={connection:{connected:true},callWS:async command=>{const request=JSON.parse(command.payload);calls.push(request);return {payload:JSON.stringify({version:2,result:request.op==='policy'?{...identity}:await handler(request)})};}};
   return {calls,identity,hass,client:new SharedQuietHoursClient(()=>hass)};

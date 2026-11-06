@@ -16,9 +16,15 @@ export class OwnedLibraryWriter {
     const references=value.references.map(reference=>{this.require(Array.isArray(reference)&&reference.length===2&&id(reference[0])&&count(reference[1])&&reference[1]!=='0');return Object.freeze({id:reference[0],revision:reference[1]});});
     return freeze({status:'committed',generation:value.generation,references,affected:value.affected===null?null:String(value.affected)});
   }
-  async mutate(command,args){
+  async mutate(command,args,{expectedGeneration,expectedCollection,expectedPolicyRevision}={}){
     if(this.client.unresolved)throw this.error('library_action_pending');
+    if(expectedGeneration!==undefined&&!count(expectedGeneration))throw this.error('invalid_library_request');
+    if(expectedCollection!==undefined&&!id(expectedCollection)||expectedPolicyRevision!==undefined&&!count(expectedPolicyRevision))throw this.error('invalid_library_request');
     const generation=this.client.generation,descriptor=freeze(JSON.parse(JSON.stringify({command,arguments:args}))),policy=await this.client.ownedPolicy();this.current(generation);
+    // A reviewed collection snapshot can fence prepare as well as execute. In
+    // particular, an empty-category shortcut cannot adopt newly added content.
+    if(expectedGeneration!==undefined&&expectedGeneration!==policy.generation)throw this.error('stale_generation');
+    if(expectedCollection!==undefined&&expectedCollection!==policy.collection||expectedPolicyRevision!==undefined&&expectedPolicyRevision!==policy.policy_revision)throw this.error('library_session_changed');
     const request=freeze({version:2,op:'prepare',collection:policy.collection,generation:policy.generation,...descriptor});
     const prepared=await this.client.transport('request',request);this.current(generation);
     this.require(object(prepared)&&Object.keys(prepared).length===2&&typeof prepared.confirmation_required==='boolean'&&object(prepared.token)&&Object.keys(prepared.token).length===3);

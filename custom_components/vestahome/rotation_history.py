@@ -93,6 +93,16 @@ async def read(owner, access, request, admission):
         )
         if result["record"] is None:
             result["record"] = await owner.call(lambda: summary(run))
+        from .rotation_history_savers import project
+
+        def savers():
+            access.check()
+            profiles = owner.connected.authority.store.read()
+            return owner.transaction(
+                lambda records: project(records.connection, run, slots, profiles)
+            )
+
+        result["record"]["last_savers"] = await owner.call(savers)
     else:
         result = dict(entries=result)
     await owner.call(access.check)

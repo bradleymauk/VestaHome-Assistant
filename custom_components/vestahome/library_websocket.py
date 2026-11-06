@@ -14,6 +14,7 @@ COMMAND = f"{DOMAIN}/library"
 _LEASE = "vestahome_library_request"
 _ERRORS = frozenset(
     {
+        "unauthorized",
         "connected_unauthorized",
         "connected_policy_changed",
         "connected_confirmation_required",
@@ -74,6 +75,26 @@ class _RequestLease:
         self.active = False
 
 
+class _RequestGroup:
+    """Bound native socket multiplexing; SQL scheduling belongs to LibraryService."""
+
+    def __init__(self):
+        self.active = True
+        self.leases = set()
+
+    def reserve(self):
+        if not self.active or len(self.leases) >= 4:
+            return None
+        lease = _RequestLease()
+        self.leases.add(lease)
+        return lease
+
+    def __call__(self):
+        self.active = False
+        for lease in self.leases:
+            lease()
+
+
 def _code(value):
     return value if type(value) is str and value in _ERRORS else "library_unavailable"
 
@@ -127,11 +148,15 @@ async def websocket_library(hass, connection, msg):
             },
         )
         return
-    if _LEASE in connection.subscriptions:
+    group = connection.subscriptions.get(_LEASE)
+    if group is None:
+        group = _RequestGroup()
+        connection.subscriptions[_LEASE] = group
+    lease = group.reserve() if type(group) is _RequestGroup else None
+    if lease is None:
         _error(connection, msg["id"], "library_busy")
         return
-    lease, user = _RequestLease(), connection.user
-    connection.subscriptions[_LEASE] = lease
+    user = connection.user
     result, failure = None, None
     try:
         try:
@@ -184,6 +209,7 @@ async def websocket_library(hass, connection, msg):
         else:
             connection.send_result(msg["id"], result)
     finally:
-        if connection.subscriptions.get(_LEASE) is lease:
+        group.leases.discard(lease)
+        if not group.leases and connection.subscriptions.get(_LEASE) is group:
             connection.subscriptions.pop(_LEASE)
         lease()

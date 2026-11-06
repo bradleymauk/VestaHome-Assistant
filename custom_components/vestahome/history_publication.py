@@ -22,7 +22,7 @@ from .publication_author import ASSISTANT_ACTOR
 
 
 def publish_playground(
-    history, library, record, current_revision, history_revision, *, access=None
+    history, library, record, current_revision, history_revision, *, access=None, before_commit=None
 ):
     """Commit both stores or neither; exact retained retry never republishes."""
     _off_loop()
@@ -118,8 +118,17 @@ def publish_playground(
             lambda: datetime.fromisoformat(record.summary.published_utc),
         )
 
+    def authorize_commit():
+        if connected:
+            access.check()
+        if before_commit is not None:
+            before_commit()
+
     result = history._run(
-        commit, write=True, prepare=attach, before_commit=access.check if connected else None
+        commit,
+        write=True,
+        prepare=attach,
+        before_commit=authorize_commit if connected or before_commit is not None else None,
     )
     if connected:
         access.check()

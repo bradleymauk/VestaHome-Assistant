@@ -5,7 +5,9 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -13,6 +15,56 @@ from tools import validate
 
 
 class ValidationTests(unittest.TestCase):
+    def test_only_git_reported_absent_deletions_are_excluded(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            kept = root / "kept.js"
+            kept.write_bytes(b"// Kept product source.\n")
+            inventory = SimpleNamespace(stdout=b"removed.js\0kept.js\0")
+            deleted = SimpleNamespace(stdout=b"removed.js\0")
+            with (
+                patch.object(validate, "ROOT", root),
+                patch.object(
+                    validate.subprocess,
+                    "run",
+                    side_effect=lambda args, **_kwargs: (
+                        deleted if "--deleted" in args else inventory
+                    ),
+                ),
+            ):
+                validate.check_text()
+                kept.write_bytes(b"// Invalid line endings.\r\n")
+                with self.assertRaisesRegex(ValueError, "Source text policy"):
+                    validate.check_text()
+                kept.write_bytes(b"// Kept product source.\n")
+                deleted.stdout = b""
+                with self.assertRaises(FileNotFoundError):
+                    validate.check_text()
+                deleted.stdout = b"removed.js\0"
+                (root / "removed.js").write_bytes(b"// Recreated invalid source.\r\n")
+                with self.assertRaisesRegex(ValueError, "Source text policy"):
+                    validate.check_text()
+
+    def test_only_the_exact_public_brand_icon_can_bypass_utf8_decoding(self):
+        relative = "custom_components/vestahome/brand/icon.png"
+        data = (validate.ROOT / relative).read_bytes()
+        inventory = SimpleNamespace(stdout=(relative + "\0").encode())
+        with patch.object(
+            validate.subprocess,
+            "run",
+            side_effect=lambda args, **_kwargs: (
+                SimpleNamespace(stdout=b"") if "--deleted" in args else inventory
+            ),
+        ):
+            validate.check_text()
+            with patch.object(validate.Path, "read_bytes", return_value=data[:-1]):
+                with self.assertRaisesRegex(ValueError, "reviewed bytes"):
+                    validate.check_text()
+            inventory.stdout = b"custom_components/vestahome/brand/other.png\0"
+            with patch.object(validate.Path, "read_bytes", return_value=data):
+                with self.assertRaises(UnicodeDecodeError):
+                    validate.check_text()
+
     def test_wrong_runtime_or_linter_fails_before_commands_run(self):
         with patch.object(validate.subprocess, "run") as command:
             with patch.object(validate.platform, "python_version", return_value="3.12.14"):

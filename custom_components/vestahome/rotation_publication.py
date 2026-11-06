@@ -30,6 +30,8 @@ def parse(value):
     fields = {"version", "op", "collection"}
     if op in {"rotation_execution", "rotation_history", "rotation_history_mixed"}:
         pass
+    elif op == "rotation_deliveries":
+        fields |= {"after", "epoch", "token"}
     elif op == "rotation_history_hide":
         fields |= {"operation", "snapshot", "identities", "confirmed"}
     elif op == "rotation_history_get":
@@ -55,6 +57,16 @@ def parse(value):
         for key in fields & {"collection", "operation", "target", "permit", "identity"}
     }
     result["op"] = op
+    if op == "rotation_deliveries":
+        after, epoch, token = value["after"], value["epoch"], value["token"]
+        if after is None:
+            if epoch is not None or token is not None:
+                raise LibraryError("invalid_publication")
+        elif type(after) is not int or not 0 <= after <= 2**63 - 1:
+            raise LibraryError("invalid_publication")
+        else:
+            epoch, token = _identity(epoch), _identity(token)
+        result.update(after=after, epoch=epoch, token=token)
     if "snapshot" in fields:
         snapshot, identities = value["snapshot"], value["identities"]
         if (
@@ -148,6 +160,25 @@ class RotationPublication:
             from .rotation_history import read
 
             return await read(self.owner, access, request, admission)
+        if op == "rotation_deliveries":
+            from .rotation_delivery_feed import present, read
+
+            def snapshot(records, *, create=False):
+                access.check()
+                if create or present(records.connection):
+                    return read(records.connection, request)
+                return None
+
+            result = await self.owner.call(self.owner.transaction, snapshot)
+            if result is None:
+                result = await self.owner.call(
+                    self.owner.transaction,
+                    lambda records: snapshot(records, create=True),
+                    write=True,
+                )
+            await self.owner.call(access.check)
+            self.current(access, request, admission)
+            return dict(collection=request["collection"], **result)
         if op == "rotation_execution":
             return dict(
                 collection=request["collection"],

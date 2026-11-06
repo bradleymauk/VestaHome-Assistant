@@ -1,4 +1,5 @@
 import {UI_LABELS} from './board-labels.js';
+import {actionIcon} from './action-icons.js';
 import {dialogChrome} from './dialog-chrome.js';
 import {EDIT_HISTORY_CAPACITY} from './editor.js';
 import {guideBit,GuideBitHover} from './guide-bit-hover.js';
@@ -19,7 +20,7 @@ export function guideKeyColumns(glyphs,values,{supportsHeart=false}={}) {
 export class PlaygroundGuide {
   constructor(workspace) {
     const button=document.createElement('button');button.dataset.guide='';button.textContent=UI_LABELS.PlaygroundGuideTitle;help(button,UI_LABELS.PlaygroundGuideTitle);
-    button.setAttribute('aria-label',UI_LABELS.PlaygroundGuideTitle);button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 0 1 6 0c0 2-3 2-3 4M12 16v1"/></svg>';
+    button.setAttribute('aria-label',UI_LABELS.PlaygroundGuideTitle);button.innerHTML=actionIcon('about');
     workspace.shadowRoot.querySelector('[data-guide-host]').append(button);
     this.dialog=document.createElement('dialog');this.dialog.className='playground-guide';this.dialog.setAttribute('aria-label',UI_LABELS.PlaygroundGuideTitle);
     const title=document.createElement('h2');title.textContent=UI_LABELS.PlaygroundGuideTitle;this.dialog.append(title);

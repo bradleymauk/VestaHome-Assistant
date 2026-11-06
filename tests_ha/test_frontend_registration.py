@@ -12,6 +12,7 @@ from homeassistant.components.http.cors import setup_cors
 from homeassistant.const import EVENT_COMPONENT_LOADED
 
 from custom_components.vestahome import async_setup
+from custom_components.vestahome.frontend_revision import asset_revision
 from custom_components.vestahome.frontend_setup import STATIC_URL, async_register_frontend
 from tests_ha.ws_helpers import connection
 
@@ -54,7 +55,8 @@ async def test_real_registration_handles_both_frontend_startup_orders(
     panel = hass.data[frontend.DATA_PANELS]["vestahome"]
     assert panel.require_admin
     assert panel.sidebar_title == "VestaHome"
-    assert panel.config["_panel_custom"]["module_url"] == f"{STATIC_URL}/index.js"
+    revision = asset_revision(Path(__file__).parents[1] / "custom_components/vestahome/frontend")
+    assert panel.config["_panel_custom"]["module_url"] == f"{STATIC_URL}/{revision}/index.js"
     resources = tuple(registered_http.app.router.resources())
     assert await async_setup(hass, {})
     await async_register_frontend(hass, "frontend")
@@ -65,11 +67,16 @@ async def test_real_registration_handles_both_frontend_startup_orders(
 
 
 @pytest.mark.parametrize("asset", ["index.js", "editor.js", "session.js", "styles.js"])
-async def test_actual_static_handler_resolves_packaged_module(hass, registered_http, asset):
+@pytest.mark.parametrize("versioned", [False, True])
+async def test_actual_static_handler_resolves_packaged_module(
+    hass, registered_http, asset, versioned
+):
     hass.config.components.add("frontend")
     assert await async_setup(hass, {})
     await hass.async_block_till_done()
-    path = f"{STATIC_URL}/{asset}"
+    revision = asset_revision(Path(__file__).parents[1] / "custom_components/vestahome/frontend")
+    base = f"{STATIC_URL}/{revision}" if versioned else STATIC_URL
+    path = f"{base}/{asset}"
     match = await registered_http.app.router.resolve(
         make_mocked_request("GET", path, app=registered_http.app)
     )
@@ -85,11 +92,16 @@ async def test_actual_static_handler_resolves_packaged_module(hass, registered_h
 
 
 @pytest.mark.parametrize("asset", ["missing.js", "../manifest.json", "%2e%2e/manifest.json"])
-async def test_static_handler_rejects_missing_and_outside_assets(hass, registered_http, asset):
+@pytest.mark.parametrize("versioned", [False, True])
+async def test_static_handler_rejects_missing_and_outside_assets(
+    hass, registered_http, asset, versioned
+):
     hass.config.components.add("frontend")
     assert await async_setup(hass, {})
     await hass.async_block_till_done()
-    path = f"{STATIC_URL}/{asset}"
+    revision = asset_revision(Path(__file__).parents[1] / "custom_components/vestahome/frontend")
+    base = f"{STATIC_URL}/{revision}" if versioned else STATIC_URL
+    path = f"{base}/{asset}"
     match = await registered_http.app.router.resolve(
         make_mocked_request("GET", path, app=registered_http.app)
     )

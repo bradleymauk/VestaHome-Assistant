@@ -2,7 +2,7 @@
 const KEY='vestahome.presentation.v2';
 const LEGACY_KEY='vestahome.presentation.v1';
 export const PREFERENCE_ERROR='Choose an animation speed from 1 to 5 and a valid animation setting.';
-export const DEFAULT_PRESENTATION=Object.freeze({version:2,finish:'Black',animationEnabled:true,animationSpeed:4});
+export const DEFAULT_PRESENTATION=Object.freeze({version:2,finish:'Black',animationEnabled:true,animationSpeed:4,previewStyle:'realistic'});
 
 // WPF PhysicalFlapTiming at the authenticated 1671875 source checkpoint.
 // These are simulated visual intervals, not measured hardware timing.
@@ -12,9 +12,9 @@ export function flapIntervalMilliseconds(speed){
   return slowest-(speed-1)*(slowest-fastest)/4;
 }
 export function presentationSettings(value){
-  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!=='animationEnabled,animationSpeed,finish,version'||value.version!==2||!['Black','White'].includes(value.finish)||typeof value.animationEnabled!=='boolean')throw new Error(PREFERENCE_ERROR);
+  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).filter(key=>key!=='previewStyle').sort().join(',')!=='animationEnabled,animationSpeed,finish,version'||value.version!==2||!['Black','White'].includes(value.finish)||typeof value.animationEnabled!=='boolean'||Object.hasOwn(value,'previewStyle')&&!['simple','realistic'].includes(value.previewStyle))throw new Error(PREFERENCE_ERROR);
   flapIntervalMilliseconds(value.animationSpeed);
-  return Object.freeze({...value});
+  return Object.freeze({...value,previewStyle:value.previewStyle||'realistic'});
 }
 function legacySettings(value){
   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!=='animationSpeed,finish,version'||value.version!==1||!['Black','White'].includes(value.finish)||!Number.isInteger(value.animationSpeed)||value.animationSpeed<25||value.animationSpeed>400)throw new Error(PREFERENCE_ERROR);

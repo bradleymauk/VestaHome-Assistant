@@ -90,6 +90,45 @@ class RotationPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncio
             confirmed=confirmed,
         )
 
+    async def test_rotation_history_retains_occurrence_saver_after_source_deletion(self):
+        from functools import partial
+        from uuid import UUID
+
+        host = self.library.connected_rotations
+        host.clock = lambda: self.now
+        definition, access, source = await self.rotation()
+        run = await host.start(access, BOARD, definition, "Synthetic", str(uuid4()), live)
+        await self.worker(partial(self.execute, "alice", "delete", self.item_arguments(source)))
+        current = await host.call(host.store.original, UUID(str(run.id)))
+        history = await self.api(
+            "alice",
+            "rotation_history_get",
+            identity=str(run.id),
+            revision=str(current.revision),
+            cursor=0,
+        )
+        self.assertEqual(history["record"]["last_savers"], [source["last_saver"]])
+
+    async def test_confirmed_rotation_delivery_feed_is_idempotent_and_separate_from_history(self):
+        baseline = await self.api(
+            "alice", "rotation_deliveries", after=None, epoch=None, token=None
+        )
+        prepared = await self.prepare_rotation()
+        await self.execute_rotation(prepared)
+        await self.execute_rotation(prepared)
+        query = dict(after=baseline["position"], epoch=baseline["epoch"], token=baseline["token"])
+        page = await self.api("alice", "rotation_deliveries", **query)
+        self.assertFalse(page["gap"])
+        self.assertFalse(page["more"])
+        self.assertEqual(page["position"], baseline["position"] + 1)
+        self.assertEqual(len(page["deliveries"]), 1)
+        self.assertEqual(page["deliveries"][0]["run"], prepared["operation"])
+        self.assertTrue(page["deliveries"][0]["first"])
+        self.assertEqual(await self.api("alice", "rotation_deliveries", **query), page)
+        reset = await self.api("alice", "rotation_deliveries", **(query | {"epoch": str(uuid4())}))
+        self.assertTrue(reset["gap"])
+        self.assertEqual(reset["deliveries"], [])
+
     async def test_prepare_does_not_send_and_execute_is_one_use_on_the_actual_host(self):
         self.assertEqual((await self.send("alice", "policy"))["rotation_execution"], 1)
         capability = await self.api("alice", "rotation_execution")
@@ -314,3 +353,32 @@ class RotationPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncio
             )
         self.assertEqual(self.library.service.state, "ready")
         self.assertEqual(self.sends, [])
+
+
+class RotationDeliveryRetentionTests(unittest.TestCase):
+    def test_retention_gap_keeps_all_available_pages_and_store_forks_reset(self):
+        from contextlib import closing
+        from sqlite3 import connect
+        from types import SimpleNamespace
+
+        from custom_components.vestahome import rotation_delivery_feed as feed
+
+        with closing(connect(":memory:")) as database:
+            baseline = feed.read(database, {"after": None})
+            run = SimpleNamespace(id=uuid4(), name="Synthetic rotation", slots=())
+            for _ in range(feed.WINDOW + 2):
+                feed.append(database, run)
+            feed.validate(database)
+            query = dict(after=0, epoch=baseline["epoch"], token=baseline["token"])
+            page = feed.read(database, query)
+            self.assertTrue(page["gap"])
+            self.assertTrue(page["more"])
+            self.assertEqual(page["deliveries"][0]["position"], 3)
+            self.assertEqual(len(page["deliveries"]), feed.PAGE)
+            query.update(after=page["position"], token=page["token"])
+            following = feed.read(database, query)
+            self.assertFalse(following["gap"])
+            self.assertEqual(following["deliveries"][0]["position"], page["position"] + 1)
+            fork = feed.read(database, query | {"token": str(uuid4())})
+            self.assertTrue(fork["gap"])
+            self.assertEqual(fork["deliveries"], [])

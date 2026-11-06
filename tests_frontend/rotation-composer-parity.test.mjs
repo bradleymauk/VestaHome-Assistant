@@ -1,0 +1,86 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {withRecordDom,recordNode} from './record-test-dom.mjs';
+import {RotationComposerLayout} from '../custom_components/vestahome/frontend/rotation-composer-layout.js';
+import {RotationTargetPreview} from '../custom_components/vestahome/frontend/rotation-target-preview.js';
+import {RotationEditor} from '../custom_components/vestahome/frontend/rotation-editor.js';
+import {RotationCarousel} from '../custom_components/vestahome/frontend/rotation-components.js';
+
+const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
+
+test('Rotation navigation always chooses one section and cancels inline category editing',()=>{
+  const calls=[],editor=Object.assign(Object.create(RotationEditor.prototype),{active:true,owner:{working:false,client:{unresolved:false}},navigation:{items:[{}]},boardsNav:{open:true},rotationsNav:{open:false},categories:{cancel:()=>calls.push('cancel')},browser:{clear:()=>calls.push('clear'),read:()=>calls.push('read')},run:action=>action(()=>{}),sync:()=>{}});
+  editor.chooseNavigation('rotations');assert.equal(editor.boardsNav.open,false);assert.equal(editor.rotationsNav.open,true);
+  editor.chooseNavigation('boards');assert.equal(editor.boardsNav.open,true);assert.equal(editor.rotationsNav.open,false);assert.deepEqual(calls,['cancel','read','cancel','clear']);
+  editor.owner.working=true;editor.chooseNavigation('rotations');assert.equal(editor.boardsNav.open,true);assert.equal(editor.rotationsNav.open,false);
+});
+const event=(target,extra={})=>({target,clientX:2,clientY:2,preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;},...extra});
+function composer(document){
+  const library=recordNode('dialog'),host=recordNode(),carouselHost=recordNode();library.open=true;carouselHost.dataset.rotationItems='';library.append(host);host.append(carouselHost);const actions=recordNode(),fields=recordNode(),publication=recordNode();publication.dataset.publication='';host.append(actions,fields,publication);
+  for(const name of ['add','left','right','remove']){const button=recordNode('button');button.setAttribute('data-'+name,'');actions.append(button);}
+  for(const name of ['frequency','duration','name','rotation-category']){const label=recordNode('label'),input=recordNode(name==='rotation-category'?'select':'input');input.setAttribute('data-'+name,'');label.append(input);fields.append(label);}
+  for(const name of ['save','new','rotation-delete']){const button=recordNode('button');button.setAttribute('data-'+name,'');fields.append(button);}
+  for(const name of ['now','schedule']){const button=recordNode('button');button.setAttribute('data-'+name,'');publication.append(button);}const label=recordNode('label'),target=recordNode('select');label.append(target);publication.append(label);
+  const transition=recordNode();transition.dataset.transition='';host.append(transition);
+  library.append(recordNode('footer'));
+  const source=recordNode('button');source.dataset.item=id(20);library.append(source);const workspace={isConnected:true,ownerDocument:document,shadowRoot:recordNode()},calls=[];
+  const editor=Object.assign(Object.create(RotationEditor.prototype),{owner:{workspace,library,working:false,client:{unresolved:false},pageEntries:[{id:id(20)}]},host,target,active:true,epoch:1,boardsNav:{open:true},entries:[{id:id(1),board:id(20),message:{same:true},transition:{strategy:'wave'}},{id:id(2),board:id(20),message:{same:true},transition:{strategy:'row'}}],selected:id(1),async add(identity){calls.push(identity);}});
+  editor.carousel=new RotationCarousel(carouselHost,()=>{});let layout;editor.render=()=>{editor.carousel.render(editor.entries,editor.selected);layout?.sync();};layout=new RotationComposerLayout(editor);editor.layout=layout;editor.render();return {editor,layout,source,calls,fields};
+}
+
+test('Composer rehosts timing/publication/save controls, hides inline names and provides the shared empty/minimum hint',()=>withRecordDom(document=>{
+  const {editor,layout,fields}=composer(document),footer=layout.footer;assert.equal(footer.parentElement.tag,'footer');assert.equal(editor.host.contains(footer),false);assert.equal(footer.children[0],editor.target.parentElement);assert.equal(footer.querySelector('[data-frequency]').closest('label').parentElement.className,'rotation-timing-group');assert.equal(fields.hidden,true);assert.equal(editor.host.querySelector('[data-left]').hidden,true);assert.equal(footer.querySelector('[data-save]').dataset.buttonFamily,'Icon');assert.equal(editor.host.querySelector('[data-new]').hidden,true);
+  editor.entries=[];editor.render();assert.equal(layout.empty.hidden,false);assert.match(layout.minimum.textContent,/at least two/);assert.match(footer.querySelector('[data-now]').title,/at least two/);editor.entries=[{id:id(1),message:{}}];editor.render();assert.equal(layout.empty.hidden,true);assert.match(layout.minimum.textContent,/at least two/);
+}));
+
+test('Empty Rotation keeps a visible carousel drop surface that disappears when an occurrence is added',()=>withRecordDom(document=>{
+  const {editor,layout}=composer(document),entry=editor.entries[0];editor.entries=[];editor.render();assert.equal(editor.carousel.host.querySelector('.rotation-empty-carousel'),layout.emptyCarousel);assert.match(layout.emptyCarousel.getAttribute('aria-label'),/Drag boards here/);editor.entries=[entry];editor.render();assert.equal(editor.carousel.host.querySelector('.rotation-empty-carousel'),null);
+}));
+
+test('Lower double-click and context Remove act on the clicked occurrence, preserving other repeated-source transitions',()=>withRecordDom(document=>{
+  const {editor,layout}=composer(document),second=editor.carousel.host.querySelectorAll('[data-occurrence]')[1],first=editor.entries[0];editor.owner.library.listeners.get('dblclick')(event(second));assert.equal(editor.entries.length,1);assert.equal(editor.entries[0],first);assert.equal(editor.selected,id(1));
+  const row=editor.carousel.host.querySelector('[data-occurrence]');editor.owner.library.listeners.get('contextmenu')(event(row));assert.equal(layout.menu.target.id,id(1));layout.menu.api.choices.querySelector('button').click();assert.equal(editor.entries.length,0);
+}));
+
+test('Upper activation/context Add captures the clicked source and lower Alt+arrows/Delete retain occurrence identities',()=>withRecordDom(async document=>{
+  const {editor,layout,source,calls}=composer(document),initial=editor.entries[0];await editor.owner.library.listeners.get('dblclick')(event(source));editor.owner.library.listeners.get('contextmenu')(event(source));await layout.menu.api.choices.querySelector('button').click();assert.deepEqual(calls,[id(20),id(20)]);
+  const key=editor.carousel.host.listeners.get('keydown');key(event(editor.carousel.host.querySelector('[data-occurrence]'),{key:'ArrowRight',altKey:true}));assert.equal(editor.entries[1],initial);assert.equal(editor.selected,id(1));key(event(editor.carousel.host.querySelector('[data-occurrence]'),{key:'Delete'}));assert.deepEqual(editor.entries,[initial]);
+}));
+
+test('Busy, unresolved, retired menu callbacks and IME/repeated shortcuts cannot alter occurrences',()=>withRecordDom(document=>{
+  const {editor,layout}=composer(document),row=editor.carousel.host.querySelector('[data-occurrence]'),before=[...editor.entries];editor.owner.library.listeners.get('contextmenu')(event(row));const stale=layout.menu.api.choices.querySelector('button');editor.epoch++;stale.click();assert.deepEqual(editor.entries,before);
+  for(const flags of [{isComposing:true},{repeat:true}])editor.carousel.host.listeners.get('keydown')(event(row,{key:'Delete',...flags}));assert.deepEqual(editor.entries,before);editor.owner.working=true;editor.owner.library.listeners.get('dblclick')(event(row));editor.owner.working=false;editor.owner.client.unresolved=true;editor.owner.library.listeners.get('dblclick')(event(row));assert.deepEqual(editor.entries,before);
+}));
+
+test('Zero/one-occurrence actions and the Color Field source are refused before any operation/read',async()=>{
+  for(const count of [0,1]){const editor=Object.assign(Object.create(RotationEditor.prototype),{entries:Array.from({length:count},()=>({})),owner:{working:false,client:{unresolved:false}},run(){assert.fail('Minimum must be checked before admission');}});await editor.save();await editor.publish();await editor.schedule();}
+  const editor={active:true,entries:[],run(){assert.fail('Color Field must not be read');}};await RotationEditor.prototype.add.call(editor,'b34fa6e0-4d76-4fcb-9f82-51dad74b0001');
+});
+
+function targetFixture(document){
+  const library=recordNode('dialog');library.open=true;const label=recordNode('label'),target=recordNode('select');target.append(new Option('Alpha',id(1)),new Option('Beta',id(2)));target.value=id(1);label.append(target);library.append(label);const painted=[],calls=[],workspace={entryId:'native-a',capabilities:{boards:[{entry_id:'native-a',shared_board:id(1),name:'Alpha'},{entry_id:'native-b',shared_board:id(2),name:'Beta'}]},session:{entryId:'native-a',ready:true,state:{current:{board:'A'},stale:false}},picker:{value:'native-a'}};
+  workspace.picker.onchange=async()=>{calls.push(workspace.picker.value);workspace.entryId=workspace.picker.value;workspace.session.entryId=workspace.entryId;workspace.session.state={current:{board:workspace.entryId},stale:false};};
+  const editor={active:true,target,owner:{workspace,library,board:(_host,message)=>painted.push(message)}};const preview=new RotationTargetPreview(editor);return {editor,preview,workspace,painted,calls};
+}
+
+test('One hundred editor retire/reopen cycles clear drag state and reject late drops without losing the retained draft',()=>withRecordDom(document=>{
+  const {editor,layout,calls}=composer(document);editor.savedSelect=recordNode('select');editor.browser={clear(){}};editor.sync=()=>layout.sync();const entries=editor.entries;let disposed=0;
+  for(let index=0;index<100;index++){
+    editor.active=true;editor.dragSource=id(20);editor.dragOccurrence=id(1);editor.dragPreview=()=>disposed++;editor.host.dataset.rotationDraftDrop='true';editor.close();assert.equal(editor.dragSource,null);assert.equal(editor.dragOccurrence,null);assert.equal(editor.host.dataset.rotationDraftDrop,undefined);
+    editor.active=true;editor.host.ondrop(event(editor.host,{dataTransfer:{getData:()=>id(20)}}));assert.equal(editor.entries,entries);assert.equal(calls.length,0);
+  }
+  assert.equal(disposed,100);
+}));
+
+test('Live target uses exact trusted IDs and the existing main selector/session without new polling',()=>withRecordDom(async document=>{
+  const {editor,preview,workspace,painted,calls}=targetFixture(document);preview.update();assert.equal(painted.at(-1),workspace.session.state.current);assert.equal(preview.dot.dataset.state,'connected');
+  editor.target.value=id(2);preview.selecting=true;await preview.select(()=>{});preview.selecting=false;assert.deepEqual(calls,['native-b']);assert.equal(preview.name.textContent,'Beta');workspace.entryId='native-a';preview.update();assert.equal(editor.target.value,id(1));assert.equal(calls.length,1);
+}));
+
+test('Unmapped/ambiguous targets, stale sessions and closing clear live captures without name guesses',()=>withRecordDom(document=>{
+  const {editor,preview,workspace,painted}=targetFixture(document);workspace.capabilities.boards.push({entry_id:'another',shared_board:id(1),name:'Alpha'});preview.update();assert.equal(painted.length,0);assert.match(preview.status.textContent,/unavailable/);workspace.capabilities.boards.pop();workspace.session.state.stale=true;preview.update();assert.equal(preview.dot.dataset.state,'stale');assert.match(preview.dot.title,/stale/);editor.active=false;preview.update();assert.equal(preview.preview.children.length,0);assert.equal(preview.name.textContent,'');
+}));
+
+test('Retiring the editor during main-target selection prevents a late preview paint',()=>withRecordDom(async document=>{
+  const {editor,preview,workspace,painted}=targetFixture(document);let release;workspace.picker.onchange=()=>new Promise(resolve=>release=resolve);editor.target.value=id(2);preview.selecting=true;const pending=preview.select(()=>{if(!editor.active)throw Error('retired');});editor.active=false;release();await assert.rejects(pending,/retired/);assert.equal(painted.length,0);
+}));

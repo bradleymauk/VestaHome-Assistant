@@ -61,12 +61,39 @@ def validate(value):
 _LOGGER = logging.getLogger(__name__)
 
 
-def _io_failure(stage, error):
+def _replacement_attributes(source, destination):
+    """Numeric metadata only; distinguish readonly attributes on a future failure."""
+    attributes = []
+    for path in (source, destination):
+        value = -1
+        if os.name == "nt" and path is not None:
+            try:
+                candidate = getattr(os.stat(path, follow_symlinks=False), "st_file_attributes", -1)
+                if type(candidate) is int and 0 <= candidate <= 0xFFFFFFFF:
+                    value = candidate
+            except OSError:
+                pass  # Diagnostic lookup must not replace the original I/O failure.
+        attributes.append(value)
+    return tuple(attributes)
+
+
+def _io_failure(stage, error, replacement=None):
     # Fixed operation names and numeric codes, never paths/exception text.
     code = error.errno if type(error.errno) is int else 0
     native = getattr(error, "winerror", 0)
     native = native if type(native) is int else 0
-    _LOGGER.error("Policy I/O failure: stage=%s code=%d native=%d", stage, code, native)
+    if replacement is not None:
+        source, destination = _replacement_attributes(*replacement)
+        _LOGGER.error(
+            "Policy I/O failure: stage=%s code=%d native=%d source_attributes=%d destination_attributes=%d",
+            stage,
+            code,
+            native,
+            source,
+            destination,
+        )
+    else:
+        _LOGGER.error("Policy I/O failure: stage=%s code=%d native=%d", stage, code, native)
 
 
 class ComputerPolicyStore:
@@ -157,7 +184,7 @@ class ComputerPolicyStore:
         except BaseException as error:
             failed = True
             if isinstance(error, OSError):
-                _io_failure(stage, error)
+                _io_failure(stage, error, (temporary, self.path) if stage == "replace" else None)
             raise
         finally:
             if temporary is not None:

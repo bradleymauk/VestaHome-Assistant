@@ -38,8 +38,13 @@
     "spec/vbml.md": "51df9a41055d62f09131c9b2206ee8f669eec0ae455eb5e2b106e5d1260a45ff",
     "src/VestaHome.Wpf/Resources/Text/AppLinks.cs": "3b820b030215a70503f8d9657a82694b724e0b56fc726168110139e56b1dd270",
     "src/VestaHome.Wpf/Resources/Text/AppText.About.cs": "1f9337a7af60dc6b48fc07ba735308feb1a3e8d75d526d6f4df61c845a9deb35",
+    "src/VestaHome.Wpf/Resources/Text/AppText.Authors.cs": "86281f4e5b25de14a604f7998d5594cc24dd057f83c5fb051fd80c6d33a942a5",
     "src/VestaHome.Wpf/Resources/Text/AppText.Diagnostics.cs": "1d21cb7ddcb56fffb541310d831590f62d3cb9e1aae46e71f33c7f9e66b4fc15",
+    "src/VestaHome.Wpf/Resources/Text/AppText.LibraryActions.cs": "680be0929d812dfe283b767bbe9536af0e006daf8027d2b66ee0a434d1b038cd",
     "src/VestaHome.Wpf/Resources/Text/AppText.Playground.cs": "63b50b6dd9cf79b40189136c7e4c4ac2c08bd947ec3063b394c5e1b8d47cb436",
+    "src/VestaHome.Wpf/Resources/Text/AppText.QuietHours.cs": "73eff13d5fa4ef9f62cd8ae897078055d25e3e99a46465b8aeb93b7592728ea0",
+    "src/VestaHome.Wpf/Resources/Text/AppText.Refresh.cs": "8e286a4b8a72787582f5b5a1774b51daff5cc657b899244d0d8143cc594daf22",
+    "src/VestaHome.Wpf/Resources/Text/AppText.Rotations.cs": "814c4b44cb7001d87bb26fb791ab27aecd8f68f4cef2329b03271ebd911e40b9",
     "src/VestaHome.Wpf/Resources/Text/AppText.Settings.cs": "73d7808c752267e28f7d57d564c34ce629bba9314908f9c96f9b257ea256d771",
     "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs": "1cb64821232128a45ffa9ad1ad7b2a3aeeaedbeac6d08885a6fafc0dc893f8f9",
     "src/VestaHome.Wpf/Resources/Text/AppText.SpecialBit.cs": "5718a1ceaecad6a1321f23cfb974344629a2d67586d415eaa2cb6930d93bbf68",
@@ -47,11 +52,16 @@
     "src/VestaHome.Wpf/Services/Messages/PlaygroundAssetCatalog.cs": "53e475334e8a2a8a90094cead1924d9504fbca68e295bb27ba3584b815a1d157"
   },
   "textResourceOverrides": {
-    "src/VestaHome.Wpf/Resources/Text/AppText.About.cs": "7d3fb7c012c37d15ee9379c3aec9bbab83c3ce1e4af9fc9ae6a42355d97db8de",
-    "src/VestaHome.Wpf/Resources/Text/AppText.Diagnostics.cs": "d72dec67a5f2d195bb92dd51affe9fcf6e6d6b53fc4ea5aeed76a9a0ee85aaff",
-    "src/VestaHome.Wpf/Resources/Text/AppText.Playground.cs": "b33a846dbe7042011bbc6912333e33459608996bb03a26d5055b579eb7b88b5b",
-    "src/VestaHome.Wpf/Resources/Text/AppText.Settings.cs": "b2f88a40185f511ec40f2e1f7395c02d41987460f74d3b0939ffa37db102cf5d",
-    "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs": "543da954fe2e2dbeec4cd6f3a2cebb492cf36065a5ca0b75f1b6abd7fe7eef8e",
-    "src/VestaHome.Wpf/Resources/Text/AppText.cs": "b97e8e63e36fa104fe059945e6a1dc344566841bed8a397da28b5de24490b955"
+    "src/VestaHome.Wpf/Resources/Text/AppText.About.cs": "f1aac05c4cf9a0e10f3b464cf97db2552828cb61776dd06419d186b4e1138d5b",
+    "src/VestaHome.Wpf/Resources/Text/AppText.Authors.cs": "86281f4e5b25de14a604f7998d5594cc24dd057f83c5fb051fd80c6d33a942a5",
+    "src/VestaHome.Wpf/Resources/Text/AppText.Diagnostics.cs": "030868c504e75ca1d418db8ef3d9ca8cba0bcdcbc51a9fab9d74a2d68e2bc2fa",
+    "src/VestaHome.Wpf/Resources/Text/AppText.LibraryActions.cs": "680be0929d812dfe283b767bbe9536af0e006daf8027d2b66ee0a434d1b038cd",
+    "src/VestaHome.Wpf/Resources/Text/AppText.Playground.cs": "c4538ec03f9190e9c810d3c8a782863acc49dbbc53e44bad8b4153844480be01",
+    "src/VestaHome.Wpf/Resources/Text/AppText.QuietHours.cs": "73eff13d5fa4ef9f62cd8ae897078055d25e3e99a46465b8aeb93b7592728ea0",
+    "src/VestaHome.Wpf/Resources/Text/AppText.Refresh.cs": "8e286a4b8a72787582f5b5a1774b51daff5cc657b899244d0d8143cc594daf22",
+    "src/VestaHome.Wpf/Resources/Text/AppText.Rotations.cs": "814c4b44cb7001d87bb26fb791ab27aecd8f68f4cef2329b03271ebd911e40b9",
+    "src/VestaHome.Wpf/Resources/Text/AppText.Settings.cs": "70c596526e223986f99ed7f40b61c5e63bd86e7731dc238dd0795757febac283",
+    "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs": "feda0119ba9ac3c9663ed8ba396b998eb1aafc912660b049e0c3d4dda3bb03e0",
+    "src/VestaHome.Wpf/Resources/Text/AppText.cs": "50622ae6c44f56bbca1083ad10783c98771648318dd9693602a081ebc2939606"
   }
 }

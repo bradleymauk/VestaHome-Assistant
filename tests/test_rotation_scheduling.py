@@ -361,6 +361,43 @@ class RotationSchedulingTests(ConnectedRotationTests):
         self.assertEqual(row["reason"], "rotation_empty")
         self.assertEqual(self.sends, [])
 
+    async def test_rotation_schedule_uses_saver_captured_before_overwrite(self):
+        from custom_components.vestahome.publication_author import computer_actor
+
+        identity, _, change = await self.add_rotation()
+        board_id = change["definition"]["message"]["definition"]["entries"][0]["board"]
+
+        def overwrite():
+            source = self.request("alice", "get", identity=board_id)
+            self.execute(
+                "controller",
+                "overwrite",
+                self.item_arguments(source) | {"message": self.message},
+                confirmed=True,
+            )
+            return source
+
+        source = await self.worker(overwrite)
+        state = await self.worker(self.store.snapshot)
+        row = next(item for item in state["entries"] if item["id"] == identity)
+        self.assertEqual(
+            set(tuple(value) for value in row["rotation_savers"].values()),
+            {(computer_actor("alice"), source["captured_utc"])},
+        )
+        self.now += timedelta(minutes=5)
+        await self.library.scheduler.tick()
+        self.assertEqual(len(self.sends), 1)
+        host = self.library.connected_rotations
+        run = (await host.call(host.store.history, 1))[0]
+        actors = await host.call(
+            host.transaction,
+            lambda records: records.connection.execute(
+                "SELECT DISTINCT actor,saved_utc FROM rotation_history_savers WHERE run=?",
+                (str(run.id),),
+            ).fetchall(),
+        )
+        self.assertEqual(actors, [(computer_actor("alice"), source["captured_utc"])])
+
     async def test_typed_schedule_is_private_and_executes_once_without_flattening(self):
         identity, page, change = await self.add_rotation(private_source=True)
         row = next(row for row in page["entries"] if row["id"] == identity)

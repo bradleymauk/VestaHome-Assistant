@@ -1,6 +1,7 @@
 """Bound-client display metadata; never a compatibility or authorization grant."""
 
 import re
+import unicodedata
 
 from .gateway_approvals import ApprovalError
 
@@ -27,17 +28,35 @@ def validate_versions(value):
         version(reported)
 
 
-def report(store, access, reported, before_commit):
+def computer_label(value):
+    if (
+        type(value) is not str
+        or not value
+        or value.strip() != value
+        or any(unicodedata.category(char).startswith("C") for char in value)
+        or len(value.encode("utf-8")) > 128
+    ):
+        raise ApprovalError()
+    return value
+
+
+def report(store, access, reported, before_commit, label=None):
     reported = version(reported)
+    if label is not None:
+        label = computer_label(label)
     access.check()
     if access.actor.controller:
         raise ApprovalError()
     current = store.read()
     client = access.actor.client
-    if current.get("client_versions", {}).get(client) != reported:
+    if current.get("client_versions", {}).get(client) != reported or (
+        label is not None and current.get("client_labels", {}).get(client) != label
+    ):
 
         def change(value):
             value.setdefault("client_versions", {})[client] = reported
+            if label is not None:
+                value.setdefault("client_labels", {})[client] = label
 
         def commit():
             access.check()

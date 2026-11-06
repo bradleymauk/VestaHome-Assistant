@@ -1,13 +1,72 @@
 """Publication-owned logical captures and retained local writes; no HA or HTTP."""
 
 import asyncio
+import logging
+import time
+from collections import OrderedDict
 from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
 from .attribution_store import PUBLICATION_ACTOR
 from .domain.history import HistoryError, HistoryRecord, HistorySummary
+from .domain.library import LibraryError
 from .domain.publication import PublishStatus
+from .library_database import LibraryStorageError
+
+_LOGGER = logging.getLogger(__name__)
+_RECENT = OrderedDict()
+_REASONS = frozenset(
+    (
+        "history_not_admitted",
+        "history_unavailable",
+        "invalid_history_registration",
+        "history_store_changed",
+        "stale_history",
+        "history_library_changed",
+        "stale_history_publication",
+        "unsafe_publication_journal",
+        "invalid_history_publication",
+        "library_busy",
+        "library_not_ready",
+        "library_closed",
+        "library_unavailable",
+        "stale_playground",
+        "connected_unauthorized",
+        "connected_policy_changed",
+    )
+)
+
+
+def capture_failure(stage, error):
+    """Closed stages/codes only; one warning per key/minute, at most 32 keys."""
+    if not isinstance(error, Exception):
+        return
+    stage = (
+        stage
+        if stage in {"prepare", "metadata", "virtual_commit", "physical_capture"}
+        else "unknown"
+    )
+    code = error.code if type(error) in (HistoryError, LibraryError, LibraryStorageError) else None
+    reason = code if type(code) is str and code in _REASONS else "unexpected"
+    family = next(
+        (
+            kind.__name__
+            for kind in (HistoryError, LibraryError, LibraryStorageError, TimeoutError, OSError)
+            if isinstance(error, kind)
+        ),
+        "Exception",
+    )
+    now, key = time.monotonic(), (stage, reason, family)
+    last = _RECENT.pop(key, float("-inf"))
+    _RECENT[key] = now if now - last >= 60 else last
+    if len(_RECENT) > 32:
+        _RECENT.popitem(last=False)
+    if now - last >= 60:
+        try:
+            _LOGGER.warning("VH-HISTORY-FAILED stage=%s reason=%s family=%s", *key)
+        except Exception:
+            pass  # Diagnostics cannot replace publication or History outcomes.
 
 
 class PublishHistory:
@@ -45,7 +104,12 @@ class PublishHistory:
             summary = HistorySummary(
                 str(self.new_id()), self.target_id, "Configured board", self.source, self._time()
             )
-        record = HistoryRecord(summary, message, PUBLICATION_ACTOR.get())
+        from .publication_scope import PUBLICATION_SCOPE
+
+        scope = PUBLICATION_SCOPE.get()
+        record = HistoryRecord(
+            summary, message, PUBLICATION_ACTOR.get(), scope.saver if scope else None
+        )
         self._latest = record.summary.identity
         self.status = "idle"
         return record
@@ -59,14 +123,33 @@ class PublishHistory:
                 # Presentation errors cannot reinterpret device acknowledgement.
                 pass
 
-    async def async_virtual(self, record, current_revision):
+    async def async_virtual(self, record, current_revision, *, admission=None):
         self._status(record, "pending")
+        stage = "prepare"
         try:
+            await self.service.async_prepare_history_capture()
+            stage = "metadata"
             state, _ = await self.service.async_history_metadata()
-            result = await self.service.async_publish_with_history(
-                record, current_revision, state.revision
-            )
-        except BaseException:
+            from .publication_scope import PUBLICATION_SCOPE
+
+            stage = "virtual_commit"
+            if PUBLICATION_SCOPE.get() is not None:
+                from .guarded_playground import publish
+
+                result = await publish(
+                    self.service,
+                    record.message,
+                    current_revision,
+                    admission,
+                    record=record,
+                    history_revision=state.revision,
+                )
+            else:
+                result = await self.service.async_publish_with_history(
+                    record, current_revision, state.revision
+                )
+        except BaseException as error:
+            capture_failure(stage, error)
             self._status(record, "failed")
             raise
         self._status(record, "saved")
@@ -107,7 +190,9 @@ class PublishHistory:
         if not capture or previous is None or previous == message:
             return
         record = self.prepare(message)
-        record = replace(record, summary=replace(record.summary, source="observed"), actor_id=None)
+        record = replace(
+            record, summary=replace(record.summary, source="observed"), actor_id=None, saver=None
+        )
         self._status(record, "pending")
         try:
             state, _ = await self.service.async_history_metadata()
@@ -124,11 +209,13 @@ class PublishHistory:
 
     async def _record(self, record):
         try:
+            await self.service.async_prepare_history_capture()
             state, _ = await self.service.async_history_metadata()
             await self.service.async_record_history(
                 record, PublishStatus.ACKNOWLEDGED, state.revision
             )
-        except Exception, asyncio.CancelledError:
+        except (Exception, asyncio.CancelledError) as error:
+            capture_failure("physical_capture", error)
             # A local failure/cancel cannot reinterpret or repeat the device POST.
             self._status(record, "failed")
             return False

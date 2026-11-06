@@ -191,7 +191,53 @@ class PrivatePreviewTests(unittest.TestCase):
             patch.object(builder, "typing_metadata") as metadata,
         ):
             with self.assertRaises(ValueError):
-                builder.main()
+                builder.main([])
             git.assert_called_once_with("status", "--porcelain", "--untracked-files=no")
             package.assert_not_called()
             metadata.assert_not_called()
+
+    def test_reviewed_icons_and_license_are_preserved_and_unknown_binary_bytes_fail(self):
+        sources = synthetic_sources()
+        for name in builder.PUBLIC_BINARY_ASSETS:
+            sources[name] = (builder.ROOT / name).read_bytes()
+        sources["custom_components/vestahome/UNICODE-LICENSE.txt"] = (
+            b"Synthetic license evidence.\n"
+        )
+        with zipfile.ZipFile(io.BytesIO(builder.package_bytes(sources, "a" * 40, {}))) as archive:
+            for name in builder.PUBLIC_BINARY_ASSETS:
+                self.assertEqual(archive.read(name), sources[name])
+            self.assertEqual(
+                archive.read("www/vestahome-preview/icon.png"),
+                sources["custom_components/vestahome/frontend/icon.png"],
+            )
+            self.assertIn("custom_components/vestahome/UNICODE-LICENSE.txt", archive.namelist())
+        sources["custom_components/vestahome/frontend/icon.png"] += b"tampered"
+        with self.assertRaisesRegex(ValueError, "Public asset"):
+            builder.package_bytes(sources, "a" * 40, {})
+
+    def test_working_tree_candidate_uses_snapshot_identity_and_never_claims_a_commit_or_release(
+        self,
+    ):
+        sources = synthetic_sources()
+        identity = builder.snapshot_identity(sources)
+        payload = builder.package_bytes(
+            sources, identity, {}, working_tree=True, base_revision="b" * 40
+        )
+        self.assertEqual(
+            payload,
+            builder.package_bytes(sources, identity, {}, working_tree=True, base_revision="b" * 40),
+        )
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            evidence = json.loads(archive.read("PRIVATE_PREVIEW.json"))
+            self.assertIsNone(evidence["sourceCommit"])
+            self.assertEqual(evidence["baseCommit"], "b" * 40)
+            self.assertEqual(evidence["sourceSnapshot"], identity)
+            self.assertEqual(evidence["purpose"], "working-tree-review-candidate-not-a-release")
+            self.assertTrue(evidence["workingTree"])
+            self.assertFalse(evidence["installAcceptance"])
+            self.assertNotIn("secrets.yaml", archive.namelist())
+        for base, revision in ((None, identity), ("main", identity), ("b" * 40, "c" * 40)):
+            with self.assertRaises(ValueError):
+                builder.package_bytes(sources, revision, {}, working_tree=True, base_revision=base)
+        sources["custom_components/vestahome/__init__.py"] += b"# Changed input.\n"
+        self.assertNotEqual(identity, builder.snapshot_identity(sources))

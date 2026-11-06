@@ -97,7 +97,7 @@ class ActionDispatcher:
         try:
             async with asyncio.timeout(self.timeout):
                 await self.invoke(identity, selected, context)
-            # Service completion is not proof that automation conditions passed.
+            # The start service returned; HA owns the script sequence and its trace.
             status = "completed"
         except asyncio.CancelledError:
             status = "uncertain"

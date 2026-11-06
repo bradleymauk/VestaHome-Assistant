@@ -17,11 +17,9 @@ public static partial class AppText
     public const string AboutLinkNotPublished = "Not published yet";
     public const string AboutPrivacyPending = AboutLinkNotPublished;
     public const string AboutPrivacyPendingHelp = "The privacy policy link has not been published for this build.";
-    public const string AboutSupportLabel = "Support";
     public const string AboutSupportLink = "Contact support";
     public const string AboutSupportHelp = "Opens an email draft. No logs or settings are attached automatically.";
     public const string AboutOpenLogLink = "Open active log";
-    public const string AboutReadmeLabel = "README";
     public const string AboutReadmeLink = "Open README";
     public const string AboutReleaseNotesLabel = "Release notes";
     public const string AboutReleaseNotesPending = AboutLinkNotPublished;

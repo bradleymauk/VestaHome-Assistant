@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {areaGroups,areaPicker,areaPickerStyles} from '../custom_components/vestahome/frontend/area-picker.js';
+
+const areas=[{area_id:'office',name:'Office'},{area_id:'master',name:'Master'},{area_id:'gym',name:'Gym'},{area_id:'living',name:'Living room'}];
+const hass={floors:{upper:{floor_id:'upper',name:'Upstairs',icon:'mdi:home-floor-2'},main:{floor_id:'main',name:'Main Floor',icon:'mdi:home-floor-1'}},areas:{living:{area_id:'living',floor_id:'main',icon:'mdi:sofa'},master:{area_id:'master',floor_id:'upper',icon:'mdi:bed'},office:{area_id:'office',floor_id:'main',icon:'mdi:laptop'},gym:{area_id:'gym',floor_id:null,icon:'mdi:dumbbell'},private:{area_id:'not-admitted',floor_id:'upper',name:'Excluded'}}};
+
+test('HA configured registry order and icons survive grouping, independently of snapshot name order',()=>{
+  const groups=areaGroups(hass,areas);
+  assert.deepEqual(groups.map(row=>row.name),['Upstairs','Main Floor','Unassigned areas']);
+  assert.deepEqual(groups.map(row=>row.areas.map(area=>area.id)),[['master'],['living','office'],['gym']]);
+  assert.equal(groups[0].icon,'mdi:home-floor-2');assert.equal(groups[1].areas[1].icon,'mdi:laptop');
+  assert.equal(areaGroups({...hass,floors:{upper:{floor_id:'upper',name:'Upper',level:2}}},areas)[0].icon,'mdi:home-floor-2');
+  assert.deepEqual(areaGroups(null,areas)[0].areas.map(row=>row.id),areas.map(row=>row.area_id));
+  assert.match(areaPickerStyles,/padding:7px 12px 7px 32px/);
+});
+
+class Element extends EventTarget{
+  constructor(tag){super();this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.style={};this.disabled=false;this.value='';}
+  append(...nodes){this.children.push(...nodes);}
+  replaceChildren(...nodes){this.children=[...nodes];}
+  setAttribute(key,value){this.attributes[key]=value;}
+  getAttribute(key){return this.attributes[key]??null;}
+  removeAttribute(key){delete this.attributes[key];}
+  getBoundingClientRect(){return {left:40,top:50,bottom:94,width:400};}
+  focus(){this.focused=true;}
+  contains(node){return node===this||this.children.some(child=>child.contains?.(node));}
+}
+function fixture(run){const previous=globalThis.document;globalThis.document={createElement:tag=>new Element(tag),defaultView:new EventTarget()};try{return run();}finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}}
+const descendants=node=>node.children.flatMap(child=>[child,...descendants(child)]);
+
+test('Only rooms and No Area are selectable; keyboard navigation skips headings and choice updates the original field',()=>fixture(()=>{
+  const select=new Element('select');select.value='office';const host=areaPicker(select,{hass,areas}),[trigger,popup]=host.children;
+  const choices=descendants(popup).filter(node=>node.getAttribute('role')==='option'),headings=descendants(popup).filter(node=>node.dataset.floorHeading!==undefined);
+  assert.equal(headings.length,3);assert.ok(headings.every(node=>!node.onclick&&!node.tabIndex));assert.equal(choices.length,5);
+  assert.equal(trigger.children[0].getAttribute('icon'),'mdi:laptop');
+  trigger.onclick();assert.equal(popup.hidden,false);assert.equal(choices[3].focused,true);
+  popup.onkeydown({key:'Home',target:choices[3],preventDefault(){}});assert.equal(choices[0].focused,true);
+  let changes=0;select.addEventListener('change',()=>changes++);choices[1].onclick();assert.equal(select.value,'master');assert.equal(changes,1);assert.equal(popup.hidden,true);assert.equal(trigger.children[0].getAttribute('icon'),'mdi:bed');
+  trigger.onclick();let stopped=false;popup.onkeydown({key:'Escape',preventDefault(){},stopPropagation(){stopped=true;}});assert.equal(stopped,true);assert.equal(popup.hidden,true);
+  select.disposeAreaPicker();assert.equal(select.syncAreaPicker,undefined);
+}));
+
+test('Disabled fields and uncertain owner locks cannot be bypassed by the custom picker',()=>fixture(()=>{
+  const select=new Element('select');select.value='office';const host=areaPicker(select,{hass,areas}),[trigger,popup]=host.children;
+  trigger.disabled=true;select.syncAreaPicker();assert.equal(trigger.disabled,true);trigger.onclick();assert.equal(popup.hidden,true);
+  trigger.disabled=false;select.disabled=true;select.syncAreaPicker();assert.equal(trigger.disabled,true);descendants(popup).find(row=>row.dataset.areaValue==='master').onclick();assert.equal(select.value,'office');
+  select.disabled=false;select.syncSelectionPicker();assert.equal(trigger.disabled,false);
+  select.disposeAreaPicker();
+}));
+
+test('Closing the owning dialog hides an open picker and disposal removes the close listener',()=>fixture(()=>{
+  const dialog=new EventTarget(),select=new Element('select');select.closest=()=>dialog;select.value='office';
+  const [trigger,popup]=areaPicker(select,{hass,areas}).children;trigger.onclick();assert.equal(popup.hidden,false);
+  dialog.dispatchEvent(new Event('close'));assert.equal(popup.hidden,true);assert.equal(trigger.getAttribute('aria-expanded'),'false');
+  select.disposeAreaPicker();popup.hidden=false;dialog.dispatchEvent(new Event('close'));assert.equal(popup.hidden,false);
+}));

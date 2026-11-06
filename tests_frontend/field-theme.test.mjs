@@ -12,6 +12,7 @@ import {readFileSync,readdirSync} from 'node:fs';
 class Element{
   constructor(tag='div'){this.tagName=tag;this.dataset={};this.children=[];this.attributes={};this.handlers={};this.value='';this.textContent='';}
   append(...children){this.children.push(...children);}
+  replaceChildren(...children){this.children=[...children];}
   setAttribute(name,value){this.attributes[name]=value;}
   getAttribute(name){return this.attributes[name]??null;}
   addEventListener(event,handler){(this.handlers[event]??=[]).push(handler);}
@@ -85,11 +86,12 @@ test('Semantic colors have one owner and all filled action foregrounds meet norm
   const folder=new URL('../custom_components/vestahome/frontend/',import.meta.url);
   for(const file of readdirSync(folder).filter(name=>name.endsWith('.js'))){
     const source=readFileSync(new URL(file,folder),'utf8');
-    assert.doesNotMatch(source,/--(?:primary-color|primary-text-color|secondary-text-color|error-color|text-primary-color)\b/,file);
+    assert.doesNotMatch(source,/--(?:primary-text-color|secondary-text-color|error-color|text-primary-color)\b/,file);
+    if(file!=='text-theme.js')assert.doesNotMatch(source,/--primary-color\b/,file);
     if(file!=='text-theme.js')assert.doesNotMatch(source,/--vh-text-[a-z-]+\s*:/,file);
   }
   const tokens=Object.fromEntries([...textThemeStyles.matchAll(/(--[a-z-]+):([^;}\n]+)/g)].map(([,name,value])=>[name,value]));
-  const resolve=name=>tokens[name].startsWith('var(')?resolve(tokens[name].slice(4,-1)):tokens[name];
+  const resolve=name=>{const value=tokens[name],variable=/^var\((--[a-z-]+)(?:,([^)]*))?\)$/.exec(value);return variable?(tokens[variable[1]]?resolve(variable[1]):variable[2]):value;};
   const luminance=hex=>hex.slice(1).match(/../g).map(value=>parseInt(value,16)/255).map(value=>value<=.04045?value/12.92:((value+.055)/1.055)**2.4).reduce((sum,value,index)=>sum+value*[.2126,.7152,.0722][index],0);
   const contrast=(a,b)=>{const values=[luminance(resolve(a)),luminance(resolve(b))].sort((x,y)=>y-x);return (values[0]+.05)/(values[1]+.05);};
   for(const [foreground,background]of [['--vh-text-on-accent','--vh-text-accent'],['--vh-text-on-accent','--vh-text-error'],['--vh-text-primary','--vh-success-fill']])assert.ok(contrast(foreground,background)>=4.5,foreground+' on '+background);

@@ -90,6 +90,10 @@ class Peer:
 
     async def command(self, value):
         operation = value["op"]
+        if value == {"op": "connected-setup"}:
+            from tests.gateway_interop_connected import setup
+
+            return await setup(self)
         fixture = self.fixture
         if operation == "exchange":
             raw = base64.b64decode(value["payload"], validate=True)
@@ -325,6 +329,12 @@ async def main():
         await peer.close()
 
 
+def deny_network(event, _arguments):
+    if event.startswith("socket."):
+        raise PermissionError("fixture_network_denied")
+
+
 if __name__ == "__main__":
+    sys.addaudithook(deny_network)
     with asyncio.Runner(loop_factory=PollingWorkerLoop) as runner:
         runner.run(main())

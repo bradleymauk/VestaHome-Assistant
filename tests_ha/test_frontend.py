@@ -50,6 +50,7 @@ async def test_registration_serves_code_only_and_admin_panel():
     hass = SimpleNamespace(
         data={"vestahome_frontend": {"registered": False}},
         http=SimpleNamespace(async_register_static_paths=static),
+        async_add_executor_job=AsyncMock(return_value="synthetic-revision"),
     )
     with patch(
         "custom_components.vestahome.frontend_setup.async_register_panel", new=AsyncMock()
@@ -58,7 +59,7 @@ async def test_registration_serves_code_only_and_admin_panel():
         await async_register_frontend(hass, "frontend")
     static.assert_awaited_once()
     resource = static.call_args.args[0][0]
-    assert resource.url_path == STATIC_URL
+    assert resource.url_path == f"{STATIC_URL}/synthetic-revision"
     assert resource.path.endswith("frontend")
     assert not resource.cache_headers
     panel.assert_awaited_once_with(
@@ -66,8 +67,8 @@ async def test_registration_serves_code_only_and_admin_panel():
         frontend_url_path="vestahome",
         webcomponent_name="vestahome-workspace",
         sidebar_title="VestaHome",
-        sidebar_icon="mdi:view-dashboard",
-        module_url=f"{STATIC_URL}/index.js",
+        sidebar_icon="mdi:alpha-v-box-outline",
+        module_url=f"{STATIC_URL}/synthetic-revision/index.js",
         require_admin=True,
     )
 

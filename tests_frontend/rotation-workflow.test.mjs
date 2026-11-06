@@ -7,8 +7,8 @@ const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 
 test('Rotation scheduling captures the explicitly selected target rather than the first shared board',async()=>{
   let captured;
-  const definition={version:1,entries:[{id:id(3)}]},panel={epoch:0,dialog:{open:true},page:{state:'ready',connected:true,targets:[{id:id(1)},{id:id(2)}]},async open(){},beginEdit(value){captured=value;}};
-  const editor={owner:{workspace:{schedulePanel:panel}},entries:definition.entries,target:{value:id(2)},definition:()=>definition,run:action=>action(()=>{})};
+  const definition={version:1,entries:[{id:id(3)},{id:id(4)}]},panel={epoch:0,dialog:{open:true},page:{state:'ready',connected:true,targets:[{id:id(1)},{id:id(2)}]},async open(){},beginEdit(value){captured=value;}};
+  const editor={owner:{workspace:{schedulePanel:panel}},entries:definition.entries,target:{value:id(2)},activateTarget(){return this.target.value;},definition:()=>definition,run:action=>action(()=>{})};
   await RotationEditor.prototype.schedule.call(editor);
   assert.equal(captured.definition.target_id,id(2));assert.equal(captured.definition.message.kind,'rotation');assert.deepEqual(captured.definition.message.definition,definition);
   editor.target.value='';captured=null;await RotationEditor.prototype.schedule.call(editor);assert.equal(captured,null);
@@ -17,9 +17,9 @@ test('Rotation scheduling captures the explicitly selected target rather than th
 test('A closed rotation must not open a late schedule draft',async()=>{
   let release,captured=0;
   const panel={epoch:0,dialog:{open:true},page:{state:'ready',connected:true,targets:[{id:id(1)}]},open:()=>new Promise(resolve=>{release=resolve;}),beginEdit(){captured++;}};
-  const editor={epoch:0,active:true,owner:{workspace:{schedulePanel:panel}},entries:[{}],target:{value:id(1)},definition:()=>({entries:[{}]})};
+  const editor={epoch:0,active:true,owner:{workspace:{schedulePanel:panel}},entries:[{},{}],target:{value:id(1)},activateTarget(){return this.target.value;},definition:()=>({entries:[{},{}]})};
   editor.run=action=>action(()=>{if(!editor.active)throw new Error('retired');});
-  const work=RotationEditor.prototype.schedule.call(editor);editor.active=false;editor.epoch++;release();
+  const work=RotationEditor.prototype.schedule.call(editor);await Promise.resolve();editor.active=false;editor.epoch++;release();
   await work.catch(()=>{});assert.equal(captured,0);
 });
 
@@ -27,15 +27,15 @@ test('Schedule handoff refuses a closed or replaced panel, target change and ret
   for(const change of [panel=>{panel.dialog.open=false;},panel=>{panel.epoch++;},(panel,editor)=>{editor.target.value=id(2);},(panel,editor)=>{editor.owner.workspace.schedulePanel={};}]){
     let release,captured=0;
     const panel={epoch:0,dialog:{open:true},page:{state:'ready',connected:true,targets:[{id:id(1)},{id:id(2)}]},open:()=>new Promise(resolve=>{release=resolve;}),beginEdit(){captured++;}};
-    const editor={owner:{workspace:{schedulePanel:panel}},entries:[{}],target:{value:id(1)},definition:()=>({entries:[{}]}),run:action=>action(()=>{})};
-    const work=RotationEditor.prototype.schedule.call(editor);change(panel,editor);release();await work;assert.equal(captured,0);
+    const editor={owner:{workspace:{schedulePanel:panel}},entries:[{},{}],target:{value:id(1)},activateTarget(){return this.target.value;},definition:()=>({entries:[{},{}]}),run:action=>action(()=>{})};
+    const work=RotationEditor.prototype.schedule.call(editor);await Promise.resolve();change(panel,editor);release();await work;assert.equal(captured,0);
   }
 });
 
 test('Schedule handoff uses the existing operation owner to observe loading errors',async()=>{
   let observed=false;
   const panel={open:async()=>{throw new Error('synthetic load failure');}};
-  const editor={owner:{workspace:{schedulePanel:panel}},entries:[{}],target:{value:id(1)},definition:()=>({entries:[{}]}),run:async action=>{try{await action(()=>{});}catch{observed=true;}}};
+  const editor={owner:{workspace:{schedulePanel:panel}},entries:[{},{}],target:{value:id(1)},activateTarget(){return this.target.value;},definition:()=>({entries:[{},{}]}),run:async action=>{try{await action(()=>{});}catch{observed=true;}}};
   await RotationEditor.prototype.schedule.call(editor);assert.equal(observed,true);
 });
 
@@ -49,9 +49,9 @@ test('Category navigation filters saved metadata and never loads another draft o
     const categories=[{id:id(1),name:'Rotations',parent:null},{id:id(2),name:'Family',parent:id(1)},{id:id(3),name:'Birthdays',parent:id(2)}];
     navigation.update(categories,[{id:id(4),name:'Parent rotation',category_id:id(2)},{id:id(5),name:'Birthday',category_id:id(3)}]);
     navigation.select(id(3));assert.deepEqual(selector.options.map(option=>option.text),['Saved rotations','Birthday']);
-    assert.deepEqual(changes,[id(3)]);assert.equal(host.children.find(button=>button.attributes['aria-label']==='Rotations / Family / Birthdays').attributes['aria-pressed'],'true');
+    assert.deepEqual(changes,[id(3)]);assert.equal(host.children.find(button=>button.attributes['aria-label']==='Rotations / Family / Birthdays (1)').attributes['aria-pressed'],'true');
     navigation.sync(true);assert.equal(selector.disabled,true);assert.ok(host.children.every(button=>button.disabled));
-    navigation.update(categories.slice(0,2),[]);assert.equal(navigation.selected,id(1));
+    navigation.update(categories.slice(0,2),[]);assert.equal(navigation.selected,'');assert.equal(host.children[0].children[0].textContent,'All Rotations');
   }finally{globalThis.document=oldDocument;globalThis.Option=oldOption;}
 });
 

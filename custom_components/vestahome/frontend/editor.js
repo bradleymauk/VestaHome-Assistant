@@ -34,15 +34,8 @@ function selectionDocument(text) {
 export const PREVIEW_FLAP_MS = 18;
 export const PREVIEW_GROUP_MS = 75;
 export const COLOR_VALUES = Object.freeze(['Red','Orange','Yellow','Green','Blue','Violet','White','Black','Blank']);
-export const TRANSITIONS = Object.freeze([
-  {value:'',name:'Classic',description:'Use the board default. No transition overrides.'},
-  {value:'column',name:'Wave',description:'Smooth left-to-right, one step at a time.'},
-  {value:'reverse-column',name:'Drift',description:'Smooth right-to-left, one step at a time.'},
-  {value:'edges-to-center',name:'Curtain',description:'Smooth outside-in as columns meet at the center.'},
-  {value:'row',name:'Row',description:'Reveal the message one row step at a time.'},
-  {value:'diagonal',name:'Diagonal',description:'Reveal the message diagonally.'},
-  {value:'random',name:'Random',description:'Reveal bits in a randomized order.'},
-].map(item=>Object.freeze(item)));
+import {TRANSITIONS} from './transition-catalog.js';
+export {TRANSITIONS};
 
 // Match Windows' static 6x11 ordering illustrations, not motor timing or frames.
 export function transitionIntensity(strategy,row,column) {

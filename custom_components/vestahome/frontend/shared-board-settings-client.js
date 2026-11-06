@@ -1,18 +1,6 @@
 export const SHARED_BOARD_TEXT=Object.freeze({
-  registrationTitle:'Register another board',registrationFind:'find additional boards',registrationReview:'Register this shared board?',registrationConfirm:'register board',
-  registrationHelp:'Configure the physical board in Home Assistant, then find it here. Review its shared identity before registration. Afterward, associate a matching local board in VestaHome.',
-  registrationReviewHelp:'Register this captured profile and its HA association. Existing boards, Quiet Hours, preferences and schedules are preserved.',
-  registrationNone:'No additional boards are available. Check HA setup and resolve duplicate board names or Board IDs, then refresh.',registrationSaved:'Board registered. Connected computers can now associate a matching local board.',
-  title:'Shared board settings',help:'Shared names, locations, connection addresses, colors and Bit choices are managed by Home Assistant. Monitoring, subscriptions and startup selection stay local.',
   unavailable:'Shared board settings are unavailable. Refresh after checking the HA connection and setup.',
-  enable:'enable shared board settings',enableTitle:'Enable shared board settings?',enableHelp:'Register the current physical boards for shared configuration. This creates durable board identities without copying credentials, changing local preferences or publishing.',
-  empty:'No physical boards have been registered for shared settings.',edit:'edit shared settings',apply:'apply to this HA board',applyTitle:'Apply shared board settings?',applyHelp:'Apply this revision to the explicitly associated HA board. Connection changes can reload that board. Local credentials, monitoring and subscriptions are preserved. Nothing is published.',
-  save:'save shared settings',saveTitle:'Save shared board settings?',saveHelp:'This changes the shared configuration. Each computer applies it through its explicit board association. Quiet Hours and local preferences stay unchanged.',
-  refresh:'refresh shared settings',original:'check original result',cancel:'cancel',confirm:'confirm',
-  uncertain:'The outcome is not confirmed. Check the original result before making another change. Nothing will be sent again.',
-  missing:'The original result is not available. The change has not been sent again.',session:'Return to the original HA connection to check this pending result.',
-  saved:'Shared settings saved.',savedRefresh:'Shared settings saved. Refresh to review current configuration.',applied:'Shared settings applied.',needsCredentials:'Shared metadata saved. This board needs local credentials before it can connect.',
-  name:'Name',boardId:'Board ID',address:'Address',color:'Color',bit:'Bit',location:'Location',invalid:'Review the name, location and connection address before saving.',unavailableBoard:'This shared board is currently unavailable.'
+  missing:'The original result is not available. The change has not been sent again.',session:'Return to the original HA connection to check this pending result.'
 });
 const T=SHARED_BOARD_TEXT;
 const exact=(value,keys)=>value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join()===keys.slice().sort().join();

@@ -154,6 +154,7 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
                 await self.send(actor, "computer_status")
 
     async def test_version_report_is_bound_to_current_computer_and_survives_reopen(self):
+        original_groups = (await self.worker(self.roles.read))["groups"]
         before = (await self.send("alice", "policy"))["policy_revision"]
         reply = await self.send("alice", "client_version", app_version="1.2.3")
         self.assertGreater(int(reply["policy_revision"]), int(before))
@@ -167,10 +168,29 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         self.assertIsNone(rows["bob"]["app_version"])
         reopened = ConnectedRoleStore(self.roles.path)
         self.assertEqual((await self.worker(reopened.read))["client_versions"], {"alice": "1.2.3"})
+        labelled = await self.send(
+            "alice", "client_version", app_version="1.2.3", label="Office PC"
+        )
+        self.assertGreater(int(labelled["policy_revision"]), int(reply["policy_revision"]))
+        self.assertEqual(
+            labelled,
+            await self.send("alice", "client_version", app_version="1.2.3", label="Office PC"),
+        )
+        current = await self.worker(reopened.read)
+        self.assertEqual(current["client_labels"], {"alice": "Office PC"})
+        self.assertEqual(current["groups"], original_groups)
+        rows = {
+            row["client"]: row
+            for row in (await self.send("controller", "computer_status"))["computers"]
+        }
+        self.assertEqual(rows["alice"]["label"], "Office PC")
+        self.assertNotIn("label", rows["bob"])
         for actor, fields in (
             ("controller", {}),
             ("alice", {"client": "bob"}),
             ("alice", {"app_version": "<unsafe>"}),
+            ("alice", {"label": " Office PC"}),
+            ("alice", {"label": "\ud800"}),
         ):
             with self.assertRaises(LibraryError):
                 await self.send(actor, "client_version", **({"app_version": "1.2.3"} | fields))

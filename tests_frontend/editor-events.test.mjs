@@ -14,9 +14,28 @@ try {({renderBoard}=await import('../custom_components/vestahome/frontend/index.
 finally {for(const [name,descriptor] of saved){if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}}
 function workspace(){
   const w=Object.create(Workspace.prototype);w.draft=new Draft({A:'A',R:'R',' ':'Blank'});w.capabilities={display:{}};w.shadowRoot={querySelector:()=>null};
+  w.removeAttribute=()=>{};
+  w.settingsLinkHandler=()=>{};
   w.error={textContent:''};w.copyNotice={textContent:''};w.edit=fn=>{try{fn();w.error.textContent='';}catch(error){w.error.textContent=error.message;}};return w;
 }
 function key(w,value,modifiers={}){let prevented=false;w.key({key:value,...modifiers,preventDefault(){prevented=true;}});return prevented;}
+
+test('Clear cannot stop a transition preview or change its retained draft',()=>{
+  const w=workspace();w.player={active:true};w.draft.cells[0]='A';w.input={focus:()=>assert.fail('A blocked clear cannot move focus.')};
+  w.clearDraft();assert.equal(w.draft.cells[0],'A');assert.equal(w.copyNotice.textContent,'');
+  w.player.active=false;w.input.focus=()=>{};w.clearDraft();assert.ok(w.draft.cells.every(value=>value==='Blank'));assert.equal(w.copyNotice.textContent,'');
+});
+
+test('Ctrl+A selects all 132 editor cells without changing the draft content',()=>{
+  const w=workspace();w.draft.cells[44]='A';w.draft.select(44);
+  const before=[...w.draft.cells];
+  assert.equal(key(w,'a',{ctrlKey:true}),true);
+  assert.equal(w.draft.indices().length,132);
+  assert.deepEqual(w.draft.cells,before);
+  w.draft.select(44);
+  assert.equal(key(w,'a',{ctrlKey:true,altKey:true}),false);
+  assert.equal(w.draft.indices().length,1);
+});
 
 test('Detached previews use the explicit board variant and style Heart as a red glyph, not a red face',()=>{
   const original=globalThis.document;globalThis.document={createElement:()=>({dataset:{}})};
@@ -33,7 +52,7 @@ test('Detached previews use the explicit board variant and style Heart as a red 
 test('Playground context menu removes Blank and offers a working Heart only for Heart boards',()=>{
   const names=['document','innerWidth','innerHeight'],saved=names.map(name=>Object.getOwnPropertyDescriptor(globalThis,name));
   const rect=()=>({left:0,bottom:40,width:200,height:200});
-  const node=tag=>({tag,children:[],dataset:{},style:{},append(...children){this.children.push(...children);},setAttribute(){},focus(){},close(){this.open=false;},showModal(){this.open=true;},getBoundingClientRect:rect,querySelectorAll(){return this.children.flatMap(child=>[...(child.tag==='button'&&child.dataset.bitChoice?[child]:[]),...child.querySelectorAll()]);}});
+  const node=tag=>({tag,children:[],dataset:{},style:{},addEventListener(){},append(...children){this.children.push(...children);},setAttribute(){},focus(){},close(){this.open=false;},showModal(){this.open=true;},getBoundingClientRect:rect,querySelectorAll(){return this.children.flatMap(child=>[...(child.tag==='button'&&child.dataset.bitChoice?[child]:[]),...child.querySelectorAll()]);}});
   globalThis.document={createElement:node};globalThis.innerWidth=1200;globalThis.innerHeight=800;
   try{
     for(const variant of ['Heart','Degree']){
@@ -78,7 +97,7 @@ test('Startup default is used only without an explicit or active target; missing
     for(const [explicit,active,preferred,expected] of [[null,null,'board-b','board-b'],['board-a',null,'board-b','board-a'],[null,'board-a','board-b','board-a'],[null,null,'removed',null]]){
       const w=workspace(),connected=[];let finish='Black';w.entryId=active;w.config=explicit?{entry_id:explicit}:null;w.isConnected=true;w.loadGeneration=0;
       w._hass={connection:{},callWS:async()=>({logical_values:['Blank','A'],glyphs:{A:'A'},boards:[{entry_id:'board-a',name:'A'},{entry_id:'board-b',name:'B',appearance:'White'}],preferred_entry_id:preferred})};
-      w.session={connect:async(_hass,id)=>connected.push(id),disconnect(){}};w.name={textContent:''};w.build=()=>{};w.startCurrentMotion=()=>{};w.stopCurrentMotion=()=>{};w.stopPreview=()=>{};w.update=()=>{};
+      w.session={connect:async(_hass,id)=>connected.push(id),disconnect(){},setNotice(text,error=false){this.notice=text;this.noticeIsError=error;}};w.name={textContent:''};w.build=()=>{};w.startCurrentMotion=()=>{};w.stopCurrentMotion=()=>{};w.stopPreview=()=>{};w.update=()=>{};
       w.getAttribute=()=>finish;w.setAttribute=(_name,value)=>{finish=value;};await w.load();
       assert.deepEqual(connected,expected?[expected]:[]);if(expected==='board-b')assert.equal(finish,'White');
     }
@@ -138,7 +157,7 @@ test('Production Copy failure leaves board unchanged and clears previous success
 test('Clear returns focus to the editor so immediate keyboard undo restores content and selection',()=>{
   const w=workspace();let focused=0;w.input={focus(){focused++;}};
   w.draft.select(22);w.draft.fill('Red');const before=w.draft.snapshot();w.clearDraft();
-  assert.equal(focused,1);assert.equal(w.draft.caret,22);assert.equal(w.draft.cells[22],'Blank');assert.equal(w.copyNotice.textContent,EDIT_TEXT.cleared);
+  assert.equal(focused,1);assert.equal(w.draft.caret,22);assert.equal(w.draft.cells[22],'Blank');assert.equal(w.copyNotice.textContent,'');
   key(w,'z',{ctrlKey:true});assert.deepEqual(w.draft.snapshot(),before);
 });
 

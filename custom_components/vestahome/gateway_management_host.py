@@ -5,6 +5,8 @@ import asyncio
 from .gateway_approvals import ApprovalError
 from .gateway_management import GatewayManagement
 from .gateway_pairing_context import inspect_context
+from .guided_enrollment import STATE_KEY as ENROLLMENT_KEY
+from .guided_enrollment import EnrollmentConsent, EnrollmentRequestError, PendingEnrollments
 
 COMMAND = "vestahome/gateway/manage"
 STATE_KEY = "vestahome_gateway_management"
@@ -70,6 +72,8 @@ async def async_manage(hass, connection, message, *, bind):
     extras = {
         "status": set(),
         "context": set(),
+        "enrollment-list": set(),
+        "enrollment-approve": {"request", "confirmed"},
         "review": {"request", "scopes", "boards"},
         "approve": {"request", "confirmation"},
         "reject": {"request"},
@@ -134,6 +138,28 @@ async def async_manage(hass, connection, message, *, bind):
             }
         elif action == "status":
             result = manager.status(browser.principal)
+        elif action == "enrollment-list":
+            enrollments = hass.data.get(ENROLLMENT_KEY)
+            if type(enrollments) is not PendingEnrollments:
+                raise ApprovalError()
+            result = {"state": "enrollment-requests", "requests": enrollments.reviewable()}
+        elif action == "enrollment-approve":
+            enrollments = hass.data.get(ENROLLMENT_KEY)
+            policy = manager.computers.snapshot if manager.computers is not None else None
+            if (
+                type(enrollments) is not PendingEnrollments
+                or policy is None
+                or policy["restore_pending"]
+                or message["confirmed"] is not True
+            ):
+                raise ApprovalError()
+            manager._pairing()
+            principal = browser.principal
+            enrolled = enrollments.approve(
+                message["request"],
+                EnrollmentConsent(principal.user_id, principal.token_id, policy["revision"]),
+            )
+            result = {"state": "enrollment-approved", "request": str(enrolled.request_id)}
         elif action == "review":
             result = await manager.review(
                 browser.principal,
@@ -174,3 +200,38 @@ async def async_manage(hass, connection, message, *, bind):
             browser.principal is None or not browser.active or not current(manager.owner)
         ):
             browser.close()
+
+
+async def capture_guided_standing_consent(hass, records, pending):
+    """Reuse live standing admin consent to approve one proved request."""
+    manager = hass.data.get(STATE_KEY)
+    computers = (
+        manager.computers if type(manager) is GatewayManagement and not manager.closed else None
+    )
+    policy = computers.snapshot if computers is not None else None
+    if (
+        policy is None
+        or not policy["auto_approve"]
+        or policy["restore_pending"]
+        or pending.consent is not None
+        or not pending.proved
+        or hass.data.get(ENROLLMENT_KEY) is not records
+    ):
+        return
+    try:
+        manager._pairing()
+        reviewer = await computers.standing_consent(manager, policy)
+        if hass.is_stopping or hass.data.get(ENROLLMENT_KEY) is not records:
+            return
+        manager._pairing()
+        reviewer.check_owner(manager.owner)
+        consent = policy.get("auto_approval", policy)
+        user = consent["user"] if computers.role_bound else consent["approver_user"]
+        token = consent["token"] if computers.role_bound else consent["approver_token"]
+        records.approve(
+            str(pending.request_id),
+            EnrollmentConsent(user, token, policy["revision"], automatic=True),
+        )
+    except ApprovalError, EnrollmentRequestError:
+        # Loss of standing authority leaves the request eligible for explicit review.
+        return

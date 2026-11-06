@@ -3,8 +3,8 @@
   "source_state": "reviewed-working-tree",
   "source_hash_format": "UTF-8 with LF line endings",
   "sources": {
-    "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs": "543da954fe2e2dbeec4cd6f3a2cebb492cf36065a5ca0b75f1b6abd7fe7eef8e",
-    "src/VestaHome.Wpf/Resources/Text/AppText.cs": "b97e8e63e36fa104fe059945e6a1dc344566841bed8a397da28b5de24490b955"
+    "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs": "feda0119ba9ac3c9663ed8ba396b998eb1aafc912660b049e0c3d4dda3bb03e0",
+    "src/VestaHome.Wpf/Resources/Text/AppText.cs": "50622ae6c44f56bbca1083ad10783c98771648318dd9693602a081ebc2939606"
   },
   "labels": {
     "authentication": {
@@ -112,7 +112,7 @@
       "symbol": "SetupDiscoverHelp",
       "value": "Checks whether the Vestaboard can be reached at this address."
     },
-    "addressHelp": {
+    "networkAddressHelp": {
       "source": "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs",
       "symbol": "SetupAddressHelp",
       "value": "Wi-Fi: use the board's IP address. Ethernet: use its IP address or .local hostname. Find network details in the Vestaboard app's Advanced Settings. A successful check confirms connectivity, not the entered Board ID."

@@ -13,6 +13,7 @@ class PublishActionError(ValueError):
 
 
 def selection(value):
+    """Read retained v1 options/baselines; only scripts may be saved or resolved."""
     if value is None:
         return None
     if (
@@ -38,12 +39,10 @@ def resolve(registry, states, value):
     value = selection(value)
     if value is None:
         return None
+    if not value["entity_id"].startswith("script."):
+        raise PublishActionError("publish_action_unavailable")
     entry = registry.async_get(value["registry_id"])
-    if (
-        entry is None
-        or entry.disabled_by is not None
-        or entry.entity_id.split(".", 1)[0] != value["entity_id"].split(".", 1)[0]
-    ):
+    if entry is None or entry.disabled_by is not None or not entry.entity_id.startswith("script."):
         raise PublishActionError("publish_action_unavailable")
     state = states.get(entry.entity_id)
     if state is None or state.state in ("unavailable", "unknown"):
@@ -51,16 +50,21 @@ def resolve(registry, states, value):
     return entry.entity_id
 
 
+def action_state(state):
+    """Describe HA on/off semantics without treating an idle script as disabled."""
+    if state is None or state.state not in ("on", "off"):
+        return "unavailable"
+    return "running" if state.state == "on" else "ready"
+
+
 def discover(registry, states):
     rows = []
     for entry in registry.entities.values():
-        if (
-            entry.entity_id.split(".", 1)[0] not in ("script", "automation")
-            or entry.disabled_by is not None
-        ):
+        if entry.entity_id.split(".", 1)[0] != "script" or entry.disabled_by is not None:
             continue
         value = selection(dict(version=1, registry_id=entry.id, entity_id=entry.entity_id))
         state = states.get(entry.entity_id)
+        status = action_state(state)
         name = (
             getattr(entry, "name", None) or getattr(entry, "original_name", None) or entry.entity_id
         )
@@ -68,7 +72,8 @@ def discover(registry, states):
             {
                 **value,
                 "name": name[:256],
-                "available": state is not None and state.state not in ("unavailable", "unknown"),
+                "available": status != "unavailable",
+                "state": status,
             }
         )
         if len(rows) > 4096:

@@ -16,6 +16,7 @@ from custom_components.vestahome.domain.presentation import review_metadata  # n
 from custom_components.vestahome.library_database import LibraryStorageError  # noqa: E402
 from custom_components.vestahome.library_receipts import REQUEST_BYTES  # noqa: E402
 from custom_components.vestahome.library_wire import parse  # noqa: E402
+from custom_components.vestahome.source_preview import SourcePreviewError  # noqa: E402
 from tools.build_private_preview import MODULES  # noqa: E402
 from tools.review_library import ReviewLibrary  # noqa: E402
 
@@ -47,6 +48,9 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 .encode()
             )
             content_type = "text/html; charset=utf-8"
+        elif self.path == "/icon.png":
+            data = (ASSETS / "icon.png").read_bytes()
+            content_type = "image/png"
         elif self.path in {"/" + name for name in MODULES}:
             data = (ASSETS / self.path[1:]).read_bytes()
             content_type = "text/javascript; charset=utf-8"
@@ -89,7 +93,13 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 raise LibraryError("invalid_library_request")
             reply = self.server.review_library.request(parse(raw.decode("utf-8")))
             status = 200
-        except (LibraryError, LibraryStorageError, LibraryNameError, BoardSettingsError) as error:
+        except (
+            LibraryError,
+            LibraryStorageError,
+            LibraryNameError,
+            BoardSettingsError,
+            SourcePreviewError,
+        ) as error:
             reply = {"error": str(error)}
             status = 400
         except OSError, UnicodeError, ValueError:

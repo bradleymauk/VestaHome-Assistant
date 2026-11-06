@@ -34,7 +34,14 @@ class ConnectedManagement:
             from .connected_client_version import report
 
             result = await host._call(
-                partial(report, host.authority.store, access, request["app_version"], fence.claim)
+                partial(
+                    report,
+                    host.authority.store,
+                    access,
+                    request["app_version"],
+                    fence.claim,
+                    request.get("label"),
+                )
             )
             admission()
             self.changed.set()
@@ -76,6 +83,11 @@ class ConnectedManagement:
                                 group=canonical(value, row["group"]),
                                 role=value["groups"][canonical(value, row["group"])],
                                 app_version=value.get("client_versions", {}).get(client),
+                                **(
+                                    {"label": value["client_labels"][client]}
+                                    if client in value.get("client_labels", {})
+                                    else {}
+                                ),
                             )
                             for client, row in sorted(value["computers"].items())
                         ],

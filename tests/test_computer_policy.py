@@ -106,7 +106,10 @@ class ComputerBackupTests(unittest.IsolatedAsyncioTestCase):
             config=SimpleNamespace(path=lambda *parts: str(Path(root.name).joinpath(*parts))),
         )
         owner = Computers(
-            hass, SimpleNamespace(service=SimpleNamespace(_call=call, async_pause_for_backup=pause))
+            hass,
+            SimpleNamespace(
+                service=SimpleNamespace(_call=call, _backup_call=call, async_pause_for_backup=pause)
+            ),
         )
         from unittest.mock import AsyncMock, Mock
 

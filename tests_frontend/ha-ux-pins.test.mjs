@@ -1,0 +1,28 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {withRecordDom} from './record-test-dom.mjs';
+import {boardIdentity} from '../custom_components/vestahome/frontend/board-identity.js';
+import {UI_LABELS} from '../custom_components/vestahome/frontend/shared-labels.js';
+import {ACTION_ICON_PATHS,actionIcon} from '../custom_components/vestahome/frontend/action-icons.js';
+import {publishActionCard} from '../custom_components/vestahome/frontend/publish-action-cards.js';
+test('Shared board identity uses the board initial, preserves finish and never substitutes the product V',()=>withRecordDom(()=>{
+ for(const [name,initial] of [['Playground Assistant','P'],['Living Room','L'],['office','O'],['💡 room',''],['ß room','']]){const identity=boardIdentity({name,appearance:'White'},null),bit=identity.querySelector('.board-identity-bit');assert.equal(bit.textContent,initial);assert.equal(bit.dataset.finish,'White');assert.equal(identity.querySelector('.brand-mark'),null);}
+}));
+test('Script cards keep their state badge and primary action without last-start subtext',()=>withRecordDom(()=>{
+ const selection={registry_id:'one',entity_id:'script.one'},card=publishActionCard({entry_id:'board',name:'Board',available:true,selection,outcome:'accepted'},[{...selection,name:'Selected script',available:true,state:'ready'}],{choose(){},inspect(){},remove(){},text:{missing:'Missing',unsupported:'Unsupported',remove:'remove',replace:'replace script',attach:'attach script'},hass:null});
+ assert.equal(card.querySelector('.publish-action-outcome'),null);assert.equal(card.querySelector('.publish-action-name').textContent,'Selected script');assert.equal(card.querySelector('.script-state-badge').getAttribute('aria-label'),'Ready');assert.equal(card.querySelector('.publish-action-card-actions').children[1].dataset.buttonFamily,'Primary');
+}));
+
+test('Empty Schedule/History text is read from the authenticated WPF label subset without local overrides',()=>{
+ const source=readFileSync(new URL('../contracts/src/VestaHome.Wpf/Resources/Text/AppText.Playground.cs',import.meta.url),'utf8');
+ for(const key of ['NoScheduledMessages','NoHistoryMessages'])assert.equal(UI_LABELS[key],JSON.parse(source.match(new RegExp(`public const string ${key} = ("[^"\\n]*");`))[1]));
+ assert.equal(UI_LABELS.NoScheduledMessages,'no scheduled publishes');assert.equal(UI_LABELS.NoHistoryMessages,'no board publishes yet');
+});
+test('Action icons retain reviewed WPF geometry and portable information/settings counterparts',()=>{
+ assert.equal(ACTION_ICON_PATHS.save,'M2,2 L19,2 22,5 22,22 2,22 Z M7,2 L7,9 17,9 17,2 M7,22 L7,14 17,14 17,22');
+ assert.equal(ACTION_ICON_PATHS.history,'M12,3 A9,9 0 1 1 5.5,5.8 M3,3 L3,9 9,9 M12,7 L12,12 16,15');
+ assert.equal(ACTION_ICON_PATHS.manage,'M3,5 L21,5 21,21 3,21 Z M7,2 L7,8 M17,2 L17,8 M3,10 L21,10 M7,14 L10,17 16,12');
+ assert.equal(ACTION_ICON_PATHS.about,'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 10v7 M12 7v.2');
+ assert.match(actionIcon('settings'),/data-action-icon="settings"/);assert.ok(Object.isFrozen(ACTION_ICON_PATHS));
+});

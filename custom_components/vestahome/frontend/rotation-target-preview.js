@@ -1,0 +1,46 @@
+import {ROTATION_LABELS} from './board-labels.js';
+import {libraryError} from './library-client.js';
+import {selectionPicker} from './area-picker.js';
+import {boardIdentity} from './board-identity.js';
+
+// Borrow the main page's exact native target and current session. No polling,
+// extra subscription or name-based correspondence is introduced.
+export class RotationTargetPreview{
+  constructor(editor){
+    this.editor=editor;const label=editor.target.parentElement;label.classList.add('rotation-target');if(label.firstChild?.nodeType===3)label.firstChild.remove();
+    const frame=document.createElement('span');frame.className='rotation-live-container';this.preview=document.createElement('span');this.preview.className='board rotation-live-preview';this.dot=document.createElement('span');this.dot.className='rotation-connectivity';this.dot.setAttribute('role','img');frame.append(this.preview,this.dot);this.identity=document.createElement('span');this.identity.className='rotation-target-identity text-primary';this.bit=document.createElement('span');this.bit.className='history-initial rotation-target-bit';this.name=document.createElement('span');this.identity.append(this.bit,this.name);this.status=document.createElement('span');this.status.className='rotation-target-status text-secondary';this.status.setAttribute('role','status');
+    this.identity.hidden=true;label.insertBefore(frame,editor.target);label.insertBefore(this.identity,editor.target);label.append(this.status);
+  }
+  key(board){return board.shared_board||board.entry_id;}
+  native(){const workspace=this.editor.owner.workspace,matches=(workspace.capabilities?.boards||[]).filter(row=>this.key(row)===this.editor.target.value);return matches.length===1?matches[0]:null;}
+  populate(selected=''){
+    const rows=this.editor.owner.workspace.capabilities?.boards||[];
+    this.editor.target.replaceChildren(new Option('choose a board',''),...rows.map(row=>new Option(row.name,this.key(row))));
+    this.editor.target.value=rows.some(row=>this.key(row)===selected)?selected:'';
+    this.picker?.remove();this.picker=selectionPicker(this.editor.target,{groups:[{areas:rows.map(row=>({...row,id:this.key(row)}))}],label:'Publish to board',renderItem:row=>boardIdentity(row,this.editor.owner.workspace.hass)});this.picker.classList.add('rotation-target-picker');this.editor.target.after(this.picker);
+  }
+  async refreshTargets(check){
+    const workspace=this.editor.owner.workspace,hass=workspace._hass,connection=hass?.connection;
+    const capabilities=await hass.callWS({type:'vestahome/capabilities'});check();
+    if(workspace._hass?.connection!==connection||connection?.connected===false)throw libraryError('library_session_changed');
+    if(!Array.isArray(capabilities?.boards)||capabilities.boards.length>256)throw libraryError('invalid_library_response');
+    // Refresh only native target metadata; do not rebuild the workspace or draft.
+    workspace.capabilities={...workspace.capabilities,boards:capabilities.boards};
+  }
+  async select(check){
+    const editor=this.editor,workspace=editor.owner.workspace,board=this.native(),target=editor.target.value;
+    if(board&&workspace.entryId!==board.entry_id&&workspace.picker?.onchange){workspace.picker.value=board.entry_id;await workspace.picker.onchange();check();if(target!==editor.target.value)throw new Error('Board changed.');}
+    this.update();
+  }
+  update(){
+    if(!this.editor.active||!this.editor.owner.library.open){this.clear();return;}
+    const editor=this.editor,workspace=editor.owner.workspace,board=this.native(),session=workspace.session;
+    const current=workspace.capabilities?.boards?.find(row=>row.entry_id===workspace.entryId);
+    const currentKey=current&&this.key(current);
+    if(editor.active&&!this.selecting&&currentKey&&Array.from(editor.target.options).some(option=>option.value===currentKey)&&editor.target.value!==currentKey){editor.target.value=currentKey;return this.update();}
+    this.editor.target.syncSelectionPicker?.();this.preview.replaceChildren();this.bit.replaceChildren();this.name.textContent=board?.name||'';this.status.textContent='';this.preview.removeAttribute('title');this.dot.dataset.state='unavailable';this.dot.title=ROTATION_LABELS.LiveTargetUnavailable;this.dot.setAttribute('aria-label',this.dot.title);
+    if(!board||workspace.entryId!==board.entry_id||session?.entryId!==board.entry_id||!session?.ready||!session.state){this.status.textContent=ROTATION_LABELS.LiveTargetUnavailable;return;}
+    editor.owner.board(this.preview,session.state.current);const initial=[...board.name][0]?.toUpperCase();if(editor.owner.renderer&&workspace.values)editor.owner.renderer(this.bit,[workspace.values.has(initial)?initial:'Blank'],editor.owner.metadata.display);this.dot.dataset.state=session.state.stale?'stale':'connected';this.dot.title=this.preview.title=session.state.stale?ROTATION_LABELS.LiveTargetStale:ROTATION_LABELS.LiveTargetConnected;this.dot.setAttribute('aria-label',this.dot.title);this.status.textContent=session.state.stale?ROTATION_LABELS.LiveTargetStale:'';
+  }
+  clear(){this.preview.replaceChildren();this.preview.removeAttribute('title');this.bit.replaceChildren();this.name.textContent=this.status.textContent='';this.dot.dataset.state='unavailable';this.dot.title='';this.dot.setAttribute('aria-label',ROTATION_LABELS.LiveTargetUnavailable);}
+}

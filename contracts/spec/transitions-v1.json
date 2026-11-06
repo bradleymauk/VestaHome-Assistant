@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "transitions": [
+    { "strategy": null, "apiCode": null, "name": "Classic", "description": "Clear all at once, then build the new characters." },
+    { "strategy": "Column", "apiCode": "column", "name": "Wave", "description": "Smooth left-to-right, one step at a time." },
+    { "strategy": "ReverseColumn", "apiCode": "reverse-column", "name": "Drift", "description": "Smooth right-to-left, one step at a time." },
+    { "strategy": "EdgesToCenter", "apiCode": "edges-to-center", "name": "Curtain", "description": "Smooth outside-in as columns meet at the center." },
+    { "strategy": "Row", "apiCode": "row", "name": "Rows", "description": "Reveal the message one row step at a time." },
+    { "strategy": "Diagonal", "apiCode": "diagonal", "name": "Diagonal", "description": "Reveal the message diagonally." },
+    { "strategy": "Random", "apiCode": "random", "name": "Random", "description": "Reveal bits in a randomized order." }
+  ]
+}

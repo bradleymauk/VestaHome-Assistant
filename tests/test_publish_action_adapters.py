@@ -129,6 +129,39 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(self.host.dispatcher.tasks)
             self.assertEqual(self.hass.services.calls, [])
 
+    async def test_quiet_hours_or_policy_admission_failure_never_sends_or_starts_script(self):
+        for reason in ("quiet_hours", "policy_denied"):
+            owner = self.coordinator()
+
+            def blocked(reason=reason):
+                raise PermissionError(reason)
+
+            with self.assertRaises(PermissionError):
+                await owner._async_publish_captured(LogicalMessage.blank(), admission=blocked)
+            self.assertEqual(self.sends, 0)
+            self.assertFalse(self.host.dispatcher.tasks)
+            self.assertEqual(self.hass.services.calls, [])
+
+    async def test_physical_publish_returns_after_ack_without_waiting_for_script_start(self):
+        owner = self.coordinator()
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def starting():
+            self.assertEqual(owner.publish_status, PublishStatus.ACKNOWLEDGED)
+            entered.set()
+            await release.wait()
+
+        self.hass.services.callback = starting
+        try:
+            await asyncio.wait_for(owner._async_publish_captured(LogicalMessage.blank()), 1)
+            await asyncio.wait_for(entered.wait(), 1)
+            self.assertEqual(self.sends, 1)
+            self.assertFalse(release.is_set())
+            self.assertTrue(self.host.dispatcher.tasks)
+        finally:
+            release.set()
+            await self.drain(owner)
+
     async def test_action_origin_service_uses_real_publisher_without_recursive_action(self):
         owner = self.coordinator()
         owner.async_publish = owner._async_publish_captured
@@ -176,7 +209,13 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
         slot = NS(entry_index=0, entry=member, slot=3)
-        binding = NS(coordinator=owner, check=lambda _host: None)
+        checks = []
+        binding = NS(
+            coordinator=owner,
+            check_target=lambda host: checks.append(host),
+            access=object(),
+            scheduled=False,
+        )
         runtime = object.__new__(ConnectedRotationHost)
         runtime.bindings = {run_id: binding}
         runtime.available_for = lambda _run: {board_id}
@@ -186,8 +225,9 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
 
         runtime.call = call
         await runtime.publish(run, slot)
+        self.assertTrue(checks)
         await self.drain(owner)
-        metadata = self.hass.services.calls[0][2]["vestahome"]
+        metadata = self.hass.services.calls[0][2]["variables"]["vestahome"]
         self.assertEqual(metadata["rotation_id"], str(run_id))
         self.assertEqual(metadata["member_id"], str(member))
         self.assertEqual(metadata["occurrence"], 3)

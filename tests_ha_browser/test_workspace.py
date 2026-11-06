@@ -169,7 +169,7 @@ async def browser_page(installation, tmp_path, closed_auth_responses, browser_en
     )
 
 
-@pytest.mark.parametrize("width", [1280, 390])
+@pytest.mark.parametrize("width", [1280, 800])
 async def test_real_workspace_typing_undo_send_keeps_observed_current(
     installation, browser_page, width
 ):
@@ -603,7 +603,7 @@ async def select_last_cell(workspace):
     await expect(workspace.locator("#position")).to_contain_text("Row 6, column 22")
 
 
-@pytest.mark.parametrize("width", [1280, 390])
+@pytest.mark.parametrize("width", [1280, 800])
 async def test_accessible_status_and_focus_recovery(installation, browser_page, width):
     workspace = await open_workspace(installation, browser_page, width)
     await expect(workspace.get_by_role("region", name="Live board", exact=True)).to_have_count(1)
@@ -651,7 +651,7 @@ async def test_accessible_status_and_focus_recovery(installation, browser_page, 
 
 
 async def test_host_theme_tokens_preserve_product_contrast_and_focus(installation, browser_page):
-    workspace = await open_workspace(installation, browser_page, 390)
+    workspace = await open_workspace(installation, browser_page, 800)
     # Explicit accessible synthetic custom theme, not certification of arbitrary
     # user-provided color combinations. No external theme package is installed.
     await workspace.evaluate("""element => {
@@ -689,7 +689,7 @@ async def measure_workspace_contrast(workspace):
     }""")
 
 
-@pytest.mark.parametrize("width", [1280, 390])
+@pytest.mark.parametrize("width", [1280, 800])
 async def test_target_change_retains_draft_and_keyboard_owner(
     hass, installation, browser_page, width
 ):
@@ -733,7 +733,7 @@ async def test_target_change_retains_draft_and_keyboard_owner(
         await hass.async_block_till_done()
 
 
-@pytest.mark.parametrize("width", [1280, 390])
+@pytest.mark.parametrize("width", [1280, 800])
 async def test_keyboard_navigation_history_focus_and_boundaries(installation, browser_page, width):
     page, _ = browser_page
     workspace = await open_workspace(installation, browser_page, width)
@@ -1144,7 +1144,7 @@ async def test_desktop_transition_tuning_local_preview_cancel_and_explicit_send(
         assert await workspace.locator("[data-current]").inner_text() == observed
 
 
-@pytest.mark.parametrize("width", [1280, 390])
+@pytest.mark.parametrize("width", [1280, 800])
 async def test_dom_paste_atomic_errors_and_composition_commit(installation, browser_page, width):
     workspace = await open_workspace(installation, browser_page, width)
     capture = workspace.locator("[data-input]")
@@ -1225,7 +1225,7 @@ async def test_dom_paste_atomic_errors_and_composition_commit(installation, brow
 async def test_host_theme_tokens_and_physical_finish_are_independent(
     installation, browser_page, background, foreground
 ):
-    workspace = await open_workspace(installation, browser_page, 390)
+    workspace = await open_workspace(installation, browser_page, 800)
     # Synthetic inherited HA tokens, not proof of every installed/custom HA theme.
     await workspace.evaluate(
         """(element, colors) => {

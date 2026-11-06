@@ -17,10 +17,11 @@ export const buttonFamilyStyles=`
   .publish-mode>button,.sharing-tabs>button,.guide-tabs>button,.manage-tabs>button,button[data-button-family="SegmentedChoice"]{color:var(--vh-text-secondary);}
   .publish-mode>button[aria-pressed="true"],.sharing-tabs>button[aria-selected="true"],.guide-tabs>button[aria-selected="true"],.manage-tabs>button[aria-selected="true"],button[data-button-family="SegmentedChoice"][aria-pressed="true"]{border-color:var(--vh-text-accent);color:var(--vh-text-primary);}
   .board-setup-options>button,button[data-button-family="Tile"]{background:var(--vh-surface-card);border-color:var(--vh-text-accent);color:var(--vh-text-primary);}
-  button:focus-visible{outline:2px solid var(--vh-text-accent);outline-offset:3px;}
+  button:is(:focus,:focus-visible){outline:2px solid var(--vh-accent-color);outline-offset:-2px;border-color:var(--vh-accent-color);}
+  button::-moz-focus-inner{border:0;}
   button:disabled{cursor:not-allowed;opacity:.45;}
   button:not(:disabled):hover{border-color:var(--vh-text-accent);}
-  button:not(:disabled):active{outline-color:var(--vh-text-accent);}
+  button:not(:disabled):active{outline-color:var(--vh-accent-color);}
   :host button.delete-button>svg{color:var(--vh-text-primary);}
   :host .settings-category-actions button[data-inline-cancel]{background:var(--vh-surface-window);border:1px solid var(--vh-surface-action);color:var(--vh-text-primary);}
   :host .settings-board-card[data-selected="true"] :is(.edit-button,.settings-board-default),:host .settings-category-row:focus-within .edit-button,:host .saved-board-row:has([data-item][aria-pressed="true"]) :is([data-saved-action="edit"],[data-deleted-action="restore"]){border-color:var(--vh-text-accent);background:var(--vh-surface-window);}

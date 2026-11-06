@@ -159,6 +159,7 @@ class ContentAdminTests(unittest.TestCase):
         self.assertEqual(sum(not result["ok"] for result in report["checks"]), 2)
         self.assertIn("custom_components/vestahome/content_admin.py", report["sourceFiles"])
         self.assertIn("custom_components/vestahome/services.yaml", report["sourceFiles"])
+        self.assertIn("custom_components/vestahome/frontend/icon.png", report["sourceFiles"])
         self.assertIn("custom_components/vestahome/UNICODE-LICENSE.txt", report["sourceFiles"])
         self.assertTrue(report["checks"][7]["execution_held"])
         self.assertFalse(report["checks"][10]["schedules"]["execution_held"])

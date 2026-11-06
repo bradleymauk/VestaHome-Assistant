@@ -7,6 +7,7 @@ worker boundary never grants management rights to a calling computer.
 """
 
 import json
+import unicodedata
 from types import MappingProxyType
 from uuid import uuid4
 
@@ -32,6 +33,7 @@ def initial():
 def validate(value):
     if type(value) is not dict or set(value) - {
         "client_versions",
+        "client_labels",
         "customizations",
         "customization_operations",
         "auto_approval",
@@ -44,6 +46,21 @@ def validate(value):
     if any(type(value[key]) is not bool for key in ("auto_approve", "restore_pending")):
         raise ApprovalError()
     groups, computers = value["groups"], value["computers"]
+    if type(groups) is not dict or type(computers) is not dict:
+        raise ApprovalError()
+    labels = value.get("client_labels", {})
+    if type(labels) is not dict or len(labels) > 256:
+        raise ApprovalError()
+    for client, label in labels.items():
+        if (
+            client not in computers
+            or type(label) is not str
+            or not label
+            or label.strip() != label
+            or any(unicodedata.category(char).startswith("C") for char in label)
+            or len(label.encode("utf-8")) > 128
+        ):
+            raise ApprovalError()
     if (
         type(groups) is not dict
         or type(computers) is not dict

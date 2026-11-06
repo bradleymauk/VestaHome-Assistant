@@ -112,6 +112,40 @@ class ConnectedLibraryFixture:
 
 
 class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_deleter_is_separate_from_saver_and_archive_has_no_explicit_deleter(self):
+        original = self.create()
+        self.execute("controller", "delete", self.item_arguments(original), confirmed=True)
+        deleted = self.request("controller", "get", identity=original["id"])
+        self.assertEqual(deleted["deleted_by"]["name"], "VestaHome Assistant")
+        self.assertEqual(deleted["last_saver"], original["last_saver"])
+        self.repository.validate_startup()
+
+    def test_last_saver_changes_on_overwrite_and_stays_with_archived_content(self):
+        original = self.create()
+        self.assertEqual(original["last_saver"]["saved_utc"], original["captured_utc"])
+        self.assertIsNone(original["last_saver"]["name"])
+        result = self.execute(
+            "controller",
+            "overwrite",
+            self.item_arguments(original) | {"message": self.message},
+            confirmed=True,
+        )
+        current, archived = (
+            self.request("controller", "get", identity=reference[0])
+            for reference in result["references"]
+        )
+        self.assertEqual(current["last_saver"]["name"], "VestaHome Assistant")
+        self.assertEqual(archived["last_saver"], original["last_saver"])
+        self.assertEqual(current["ownership"], original["ownership"])
+        self.execute(
+            "alice",
+            "rename",
+            self.item_arguments(current) | {"name": "Renamed"},
+        )
+        self.repository.validate_startup()
+        refreshed = self.request("alice", "get", identity=original["id"])
+        self.assertEqual(refreshed["last_saver"], current["last_saver"])
+
     def test_duplicate_category_execute_proves_rollback_without_committed_receipt(self):
         self.execute("controller", "add_category", {"name": "Synthetic category"})
         arguments = {"name": "SYNTHETIC CATEGORY"}

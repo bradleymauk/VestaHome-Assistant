@@ -13,7 +13,7 @@ remain readable. Source deletion stops runs below two without clearing the last
 display: one member is interrupted and zero is empty. Claimed delivery settles
 before termination; unknown delivery retains its target hold. Pending schedules
 pruned to one become Missed with rotation_minimum, and restoration never resumes
-them. This backend rule does not resume the owner-deferred Rotation UX parity.
+them. Parent TODO BACK-130 tracks the separately resumed Rotation UX parity.
 
 The first client release is LAN-only. Local HTTP/WS and optional HTTPS/WSS use
 the same origin/identity model; HTTPS keeps normal certificate validation.
@@ -37,18 +37,19 @@ the original publisher; source deletion, foreign-run conflict, startup-overdue
 and uncertain-delivery rules remain in force. Installed HA and physical-board
 acceptance are separate from the offline fixture evidence in the parent TODO.
 
-Home Assistant publish actions are configured per physical Vestaboard under
-Settings > Home Assistant. Select a registered script or automation, or clear
+Home Assistant scripts are configured per physical Vestaboard or Playground under
+Settings > Home Assistant. Select one registered script, or clear
 the selection to disable it. Manual, scheduled, connected-computer and rotation
-member publications use the same physical acknowledgement hook. Automations
-respect conditions. Action outcomes appear separately in this Settings page;
+member publications use the existing acknowledgement/virtual-commit hook.
+The script starts through `script.turn_on` without waiting for its sequence.
+Start outcomes appear separately in this Settings page;
 they never change a successful board publication or stop its rotation.
 
 Actions receive only the `vestahome` identity namespace: `board_id` (configured
 hardware ID, or entry identity for a legacy entry), `entry_id`, `publisher_id`,
 `publication_id`, nullable `rotation_id`/`member_id` and nullable zero-based
 `occurrence`. No message, saved name, tag or credential is included. A script
-service is resolved through its stable registry/unique identity after renames.
+entity is resolved through its stable registry identity after renames.
 Removed/unavailable selections remain visible for explicit replacement/clearing.
 
 For an action that itself publishes, call `vestahome.publish_from_action` with
@@ -63,10 +64,15 @@ Selections and the last metadata-only action outcome live in native config-entry
 options, so normal HA configuration backup/restore retains them. Content-only
 Library archives do not copy HA-specific entity selections. Restored pending
 outcomes become uncertain; startup, History import and original lookup never run
-an action. Calls have a 30-second bound and retain/cancel/drain their own tasks;
+an action. Start calls have a 30-second bound and retain/cancel/drain their own tasks;
 timeout or interrupted shutdown is uncertain and never automatically retried.
 The 32-call concurrency budget and bounded active-context index fail closed with
-separate feedback. HA script/automation modes still govern their own execution.
+separate feedback. HA script modes still govern their own execution. A completed
+start means HA accepted the start, not that the sequence finished; later failures
+are visible in HA's script trace. Failed or policy/Quiet Hours-blocked publications
+never start the script. The owner confirmed no automation assignments exist, so
+no migration workflow or automatic options rewrite is included. Retained old
+automation IDs are never converted into script IDs or executed.
 Offline tests do not replace the authored real-HA registry/service tests in
 tests_ha/test_publish_actions.py or installed backup/runtime acceptance.
 
@@ -443,7 +449,8 @@ first-use/stop behavior is tested in disposable stores. An admin-only Library
 command exposes bounded reads and receipted mutations without a board entry.
 The permanent workspace now uses it for Save, collision review, paged selection,
 rename/move, deletion/undo and recovery. The hosted demo remains memory-only.
-No private store has been installed on the owner's HA Green.
+Offline checks do not establish owner installation or physical-board acceptance;
+TODO records deployment and installed validation separately.
 
 ## Contract delivery
 

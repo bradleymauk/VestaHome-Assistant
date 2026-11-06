@@ -29,6 +29,7 @@ from custom_components.vestahome.domain.configuration import (
 )
 from custom_components.vestahome.errors import LocalApiError
 from custom_components.vestahome.native_removals import FILENAME, NativeRemovals
+from tests.storage_failure_evidence import storage_failure_evidence
 from tests.test_animation_player import SocketFreeTestLoop
 from tests.test_board_save import NativeOwner, intent
 from tests.test_schedule_authority import production_body
@@ -171,6 +172,7 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cleaned, [])
         self.assertEqual(removals.path.read_bytes(), raw)
 
+    @storage_failure_evidence
     async def test_native_save_failure_retains_original_actor_for_explicit_restart_recovery(self):
         value = replace(intent(), actor_id="original-user", operation_id=str(uuid4()))
         store = BoardSettingsStore(self.root / "settings")
@@ -204,6 +206,7 @@ class NativeAttributionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await self.execute(journal.load)).completed)
         self.assertEqual(len(rows), len(set(rows)))
 
+    @storage_failure_evidence
     async def test_completion_journal_replace_failure_preserves_pending_actor_and_explicit_recovery(
         self,
     ):

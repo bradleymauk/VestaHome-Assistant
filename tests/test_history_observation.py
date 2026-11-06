@@ -171,6 +171,7 @@ class ObservationCaptureTests(unittest.IsolatedAsyncioTestCase):
             calls.append((record, revision))
 
         service = SimpleNamespace(
+            async_prepare_history_capture=metadata,
             async_history_metadata=metadata,
             async_observe_history=observe,
             async_record_history=publish,

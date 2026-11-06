@@ -6,6 +6,7 @@ import {LibraryPanel} from '../custom_components/vestahome/frontend/library-pane
 import {styles} from '../custom_components/vestahome/frontend/styles.js';
 import {UI_LABELS} from '../custom_components/vestahome/frontend/shared-labels.js';
 import {BOARD_LABELS} from '../custom_components/vestahome/frontend/board-labels.js';
+import {BOARD_TEXT} from '../custom_components/vestahome/frontend/board-management-text.js';
 import {EDIT_TEXT,EDIT_HISTORY_CAPACITY} from '../custom_components/vestahome/frontend/editor.js';
 import {SchedulePanel} from '../custom_components/vestahome/frontend/schedule-panel.js';
 import {permanentBoardDeletePrompt} from '../custom_components/vestahome/frontend/board-labels.js';
@@ -23,7 +24,7 @@ test('Permanent-delete and overwrite reviews use pinned titles and singular boar
 test('Overwrite review stages the parent Save collision error without losing its draft',()=>{
   const input={setAttribute(name,value){this[name]=value;}},error={textContent:''},save={open:true,dataset:{},querySelector:key=>key==='[data-library-name],[data-category-name]'?input:error};
   const nodes=new Map(),overwrite={dataset:{},querySelectorAll:()=>[],querySelector:key=>{if(!nodes.has(key))nodes.set(key,{textContent:''});return nodes.get(key);},showModal(){this.open=true;}};
-  const panel=Object.assign(Object.create(LibraryPanel.prototype),{save,overwrite,epoch:0,markNameError:LibraryPanel.prototype.markNameError,cancelLibraryHover(){},closeLibraryContext(){},closeInlineCategory(){},closeInlineSaved(){},buttons(){}});
+  const panel=Object.assign(Object.create(LibraryPanel.prototype),{save,overwrite,epoch:0,client:{cancelReads(){}},markNameError:LibraryPanel.prototype.markNameError,cancelLibraryHover(){},closeLibraryContext(){},closeInlineCategory(){},closeInlineSaved(){},buttons(){}});
   LibraryPanel.prototype.show.call(panel,overwrite);
   assert.equal(error.textContent,BOARD_LABELS.SaveMessageNameExists);assert.equal(save.open,true);assert.equal(overwrite.open,true);
   assert.equal(save.dataset.validationError,'duplicate_name');
@@ -84,6 +85,14 @@ test('Random color mode reserves swatch geometry without exposing hidden control
 
 test('Reviewed WPF board labels preserve current owner wording, casing and punctuation',()=>{
   assert.deepEqual(BOARD_LABELS,{
+    RetryRead:'Retry',
+    RefreshLibrary:'Refresh Library',
+    RefreshCurrentBoard:'Refresh current board',
+    RefreshNeedsSavedDraft:'Save or cancel your changes before refreshing.',
+    DeletedDatePrefix:'deleted: ',
+    DeletedDateUnavailable:'date unavailable',
+    KeepBoardsInSaved:'Keep boards in Saved',
+    DeleteAllBoards:'Delete all boards',
     EditLibraryBoard:'edit board',
     SaveMessageRenameCollision:'This name is already used by another saved board',
     ProtectedLibraryBoardName:'This built-in board name is protected, including while deleted',
@@ -103,7 +112,6 @@ test('Reviewed WPF board labels preserve current owner wording, casing and punct
     RestoreSelectedBoardsHeading:'Restore deleted boards?',
     RestoreSelectedBoardsHelp:'Restore the selected boards in one action. Bundled originals return with their bundled names. Active replacements stay in Saved as name - revised, with a sequence number if needed; their contents, category and position are unchanged. Selected saved boards are restored after originals, with unused names. Newer boards are never overwritten. Already-deleted replacements stay in Deleted unless selected.',
     RestoreOriginalHelp:'Restore the bundled original with its bundled name. Any active saved replacement stays in Saved as name - revised, with a sequence number if needed. Its contents, category and position are unchanged. Already-deleted replacements stay in Deleted.',
-    ScheduleEmpty:'No boards are scheduled.',
     DeleteSavedMessages:'Delete saved boards',
     DeleteSavedMessagesConfirmationTitle:'Delete saved boards?',
     DeleteManageItems:'Delete selected boards',
@@ -112,9 +120,9 @@ test('Reviewed WPF board labels preserve current owner wording, casing and punct
     Overwrite:'overwrite',
     SaveMessageNameExists:'A saved board with this name already exists',
     PermanentlyDeleteItem:'Permanently delete board',
+    BundledRestoreOnly:'Bundled boards can be restored; permanent deletion is unavailable.',
     NoTemplatesAvailable:'no templates are available',
     NoGraphicsAvailable:'no boards are available in this category',
-    NoHistoryMessages:'no board publishes yet',
     NoSavedMessages:'no saved boards',
     NoDeletedItems:'no deleted boards',
   });
@@ -124,7 +132,14 @@ test('Reviewed WPF board labels preserve current owner wording, casing and punct
 test('Library omits its redundant catalog/storage description without bypassing admission',()=>{
   const source=readFileSync(new URL('../custom_components/vestahome/frontend/library-panel.js',import.meta.url),'utf8');
   assert.doesNotMatch(source,/data-library-kind|Bundled graphics and saved boards\. Changes are stored|Checking bundled catalog availability/);
-  assert.match(source,/async admitted\(valid\) \{const status=await this\.client\.status\(\);valid\(\);if\(status\.state!=='ready'\)throw libraryError\(status\.error\);\}/);
+  assert.match(source,/async admitted\(valid\) \{const status=await this\.client\.statusWhenIdle\(valid\);valid\(\);if\(status\.state!=='ready'\)throw libraryError\(status\.error\);\}/);
+});
+
+test('Workspace header uses the rendered V bit instead of a sidebar menu button',()=>{
+  const source=readFileSync(new URL('../custom_components/vestahome/frontend/index.js',import.meta.url),'utf8');
+  assert.match(source,/brandMark\('workspace-brand'\)/);
+  assert.doesNotMatch(source,/<img class="workspace-brand"/);
+  assert.doesNotMatch(source,/data-menu|hass-toggle-menu|mdi:menu/);
 });
 
 test('Board-only bulk delete actions and confirmations use shared board labels while mixed recovery remains generic',()=>{
@@ -142,7 +157,7 @@ test('Board-only bulk delete actions and confirmations use shared board labels w
 
 test('Shared fields, alignment and clipboard validation retain WPF wording',()=>{
   assert.equal(UI_LABELS.Category,'Category');assert.equal(UI_LABELS.Recurrence,'Recurrence');
-  assert.equal(UI_LABELS.BoardAppearanceLabel,'Board appearance');
+  assert.equal(BOARD_TEXT.appearance,'Board appearance');
   assert.equal(UI_LABELS.SaveMessageNamePlaceholder,'Name');assert.equal(UI_LABELS.AddLibraryCategory,'add category');
   assert.equal(UI_LABELS.DeletedHeading,'Deleted');assert.equal(UI_LABELS.Overwrite,'overwrite');
   for(const direction of ['Left','Center','Right','Top','Middle','Bottom'])assert.equal(UI_LABELS['Align'+direction],'Align '+direction.toLowerCase());
@@ -153,11 +168,11 @@ test('Schedule empty state uses its pinned WPF message, not initialization guida
   const nodes=new Map(),value=Object.create(SchedulePanel.prototype);
   value.q=selector=>{if(!nodes.has(selector))nodes.set(selector,{dataset:{},replaceChildren(){this.textContent='';}});return nodes.get(selector);};
   value.adopt({state:'ready',entries:[],quiet:{enabled:false,periods:[]}});
-  assert.equal(value.q('[data-rows]').textContent,BOARD_LABELS.ScheduleEmpty);
+  assert.equal(value.q('[data-rows]').textContent,UI_LABELS.NoScheduledMessages);
   assert.equal(value.q('[data-rows]').dataset.listState,'empty');
   value.adopt({state:'uninitialized'});
   assert.match(value.q('[data-rows]').textContent,/Existing or damaged stores will not be overwritten/);
-  assert.notEqual(value.q('[data-rows]').textContent,BOARD_LABELS.ScheduleEmpty);
+  assert.notEqual(value.q('[data-rows]').textContent,UI_LABELS.NoScheduledMessages);
   assert.equal(value.q('[data-rows]').dataset.listState,'not-enabled');
 });
 
@@ -176,7 +191,8 @@ test('Settings headings share one reserved row and Diagnostics/About retain WPF 
     const section=source.match(new RegExp('<section id="settings-'+page+'"[^>]*>([\\s\\S]*?)</section>'));
     assert.ok(section,page);assert.match(section[1],/^<div class="settings-section-heading"><h3>/);
   }
-  assert.match(styles,/\.settings-section-heading\{[^}]*align-items:center;[^}]*min-height:44px;flex:none;margin:0 0 12px/);
+  assert.match(styles,/--settings-title-subtitle-gap:6px/);
+  assert.match(styles,/\.settings-section-heading\{[^}]*align-items:center;[^}]*min-height:44px;flex:none;margin:0 0 var\(--settings-title-subtitle-gap\)/);
   assert.match(styles,/\.settings-section-heading h3\{margin:0\}/);
   assert.match(styles,/--settings-diagnostics-inset:50px;--settings-about-inset:24px/);
   assert.match(source,/class="settings-diagnostics-content"/);assert.match(source,/class="settings-about-content"/);
@@ -216,9 +232,9 @@ test('Managed Schedule and History use the same centered card treatment and rese
   assert.match(styles,/\.manage-panel \.manage-collection\{[^}]*border:1px solid var\(--divider-color\);border-radius:12px;padding:20px/);
   assert.match(styles,/\.manage-panel \[data-managed-panel\]>footer\{margin:0/);
   assert.doesNotMatch(styles,/\.manage-panel \[data-managed-panel\]\{border:1px solid/);
-  assert.equal(BOARD_LABELS.NoHistoryMessages,'no board publishes yet');
+  assert.equal(UI_LABELS.NoHistoryMessages,'no board publishes yet');
   assert.match(styles,/\.manage-panel :is\(\[data-rows\],\[data-entries\]\)\{border:1px solid/);
-  assert.match(styles,/\.manage-panel \[data-list-state="empty"\],\.manage-panel \[data-list-state="not-enabled"\]\{display:flex;align-items:center;justify-content:center;text-align:center;color:var\(--vh-text-secondary\)/);
+  assert.match(styles,/\.manage-panel :is\(\[data-list-state="empty"\],\[data-list-state="not-enabled"\],\[data-list-state="loading"\]\)\{display:flex;align-items:center;justify-content:center;text-align:center;color:var\(--vh-text-secondary\)/);
   assert.match(styles,/\.manage-panel footer :is\(\[data-status\],\[data-notice\]\)\{flex:1 1 180px;min-width:0;max-height:44px/);
 });
 
@@ -242,10 +258,10 @@ test('All HA dialog action rows share fixed geometry and avoid footer wrapping o
   assert.doesNotMatch(styles,/\.schedule-editor footer[^}]*flex-wrap:wrap|\.history-panel footer[^}]*flex-wrap:wrap/);
 });
 
-test('HA surfaces use WPF neutral tiers with HA blue without recoloring physical boards',()=>{
+test('HA surfaces use WPF neutral tiers with the HA primary theme without recoloring physical boards',()=>{
   for(const tier of ['window','card','inset','action','selected'])assert.ok(styles.includes('--vh-surface-'+tier+':'));
   for(const [name,color]of Object.entries({window:'#111315',card:'#1b1e21',inset:'#262a2e',action:'#3a3f44'}))assert.ok(styles.includes(`--vh-surface-${name}:${color};`));
-  assert.ok(styles.includes('--vh-accent-color:#18bcf2;'));assert.ok(styles.includes('--vh-text-accent:var(--vh-accent-color);'));assert.ok(styles.includes('color-scheme:dark;'));
+  assert.ok(styles.includes('--vh-accent-color:var(--primary-color,#18bcf2);'));assert.ok(styles.includes('--vh-text-accent:var(--vh-accent-color);'));assert.ok(styles.includes('color-scheme:dark;'));
   assert.match(styles,/\.panel,\.card-shell,\.settings-layout nav,\.settings-body,[^}]*background:var\(--vh-surface-card\)/);
   assert.match(styles,/\.transition-controls \[data-play\]\[data-preview-active="true"\]\{background:var\(--vh-text-error/);
   assert.doesNotMatch(styles,/\.board\s*\{[^}]*background:var\(--vh-surface/);
@@ -316,7 +332,7 @@ test('Both workspace boards reserve the same action rail without reducing the co
   assert.match(styles,/\.workspace-board\s*\{[^}]*grid-template-columns:54px minmax\(0,1fr\) 54px/);
   assert.match(styles,/\.workspace-board::before\s*\{[^}]*height:calc\(\(100cqw - 70px - 60px\)/);
   assert.match(styles,/\.workspace-board>\.board-action-rail\s*\{[^}]*grid-column:3;grid-row:1/);
-  assert.match(styles,/\.board-action-rail button\s*\{[^}]*width:44px/);
+  assert.match(styles,/\.board-action-rail button,\.action-rail :is\(button,a\)\s*\{[^}]*width:36px;height:36px;min-width:36px;min-height:36px/);
   assert.match(styles,/\.guide-keymap\{[^}]*repeat\(3,minmax\(0,1fr\)\)/);
 });
 

@@ -20,6 +20,7 @@ from .library_database import LibraryStorageError
 from .library_installation import InstallationRepository
 from .library_pages import PageCursor
 from .library_receipts import ORDER_IDS, OperationToken
+from .library_work import LibraryWork
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -146,7 +147,9 @@ def _backup_content(
     return backup(directory, destination, timeout=timeout, require_adoption=adoption is not None)
 
 
-def _history_request(history, payload, attribution=None, resolve_actor=None):
+def _history_request(
+    history, payload, attribution=None, resolve_actor=None, *, include_saver=False
+):
     from .author_presentation import present
     from .history_wire import dispatch
     from .owned_merge_history import authors
@@ -154,7 +157,13 @@ def _history_request(history, payload, attribution=None, resolve_actor=None):
     encoded = dispatch(history, payload)
     repository = getattr(history, "repository", history)
     imported = authors(repository) if hasattr(repository, "_run") else {}
-    return present(encoded, attribution, resolve_actor=resolve_actor, imported_actors=imported)
+    return present(
+        encoded,
+        attribution,
+        resolve_actor=resolve_actor,
+        imported_actors=imported,
+        include_saver=include_saver,
+    )
 
 
 def _freeze(value):
@@ -208,7 +217,7 @@ def _freeze(value):
 
 
 class LibraryService:
-    """Own at most one executor operation with no waiting queue.
+    """Own bounded queued work, four parallel readers and one exclusive writer.
 
     executor(callable) must return an awaitable completing only when that callable
     finishes (for example HA's async_add_executor_job). The host owns the executor.
@@ -235,6 +244,12 @@ class LibraryService:
         self.attribution_store = None
         self._loop = None
         self._worker = None
+        self._work = LibraryWork(
+            self._perform,
+            lambda code, storage=True: _Outcome(failure=code, storage=storage),
+            self._work_completed,
+            self._work_idle,
+        )
         self._state = "new"
         self._shutdown_tasks = None
         self._publication_tasks = set()
@@ -369,7 +384,7 @@ class LibraryService:
         outcome = task.result()
         if self._worker is task:
             self._worker = None
-        if self._state == "closing":
+        if self._state == "closing" and self._worker is None:
             self._state = "closed"
         elif self._state == "starting":
             self._state = "ready" if outcome.failure is None else "failed"
@@ -394,7 +409,11 @@ class LibraryService:
             return _Outcome(failure="library_unavailable")
 
     async def _wait(self, task):
-        outcome = await asyncio.shield(task)
+        try:
+            outcome = await asyncio.shield(task)
+        except asyncio.CancelledError:
+            self._work.cancel_queued(task)
+            raise
         if outcome.failure is not None:
             if outcome.history:
                 raise HistoryError(outcome.failure)
@@ -402,11 +421,54 @@ class LibraryService:
             raise failure(outcome.failure)
         return outcome.value
 
-    def _launch(self, call):
-        task = asyncio.create_task(self._perform(call), name="vestahome-library", eager_start=False)
-        self._worker = task
-        task.add_done_callback(self._finish)
-        return task
+    def _queued_ready(self, owner, *, maintenance=False):
+        if self.backup_paused and not maintenance:
+            raise LibraryStorageError("library_busy")
+        if self._state in ("closing", "closed") or (
+            self._shutdown_tasks is not None and owner not in self._shutdown_tasks
+        ):
+            raise LibraryStorageError("library_closed")
+        if self._state not in ("ready", "starting"):
+            raise LibraryStorageError("library_not_ready")
+
+    def _work_completed(self, outcome):
+        if outcome is None:
+            self._state = "closing"
+        elif self._state == "starting":
+            self._state = "ready" if outcome.failure is None else "failed"
+        elif outcome.failure is not None and outcome.storage and self._state == "ready":
+            self._state = "failed"
+
+    def _work_idle(self):
+        if self._worker is not None and not self._worker.done():
+            self._worker.set_result(_Outcome())
+
+    def _launch(self, call, *, read=False, ready=None, maintenance=False):
+        if self._work.full_for(maintenance):
+            raise LibraryStorageError("library_busy")
+        if self._worker is None or self._worker.done():
+            self._worker = asyncio.get_running_loop().create_future()
+            self._worker.add_done_callback(self._finish)
+        owner = asyncio.current_task()
+
+        def admitted():
+            self._queued_ready(owner, maintenance=maintenance)
+            if ready is not None:
+                ready()
+
+        return self._work.submit(call, admitted, read=read, maintenance=maintenance)
+
+    async def _backup_call(self, call):
+        """Trusted backup-marker writer; reserved admission never bypasses closed storage."""
+        self._on_loop()
+        self._check_shutdown()
+        if self._state != "ready":
+            raise LibraryStorageError("library_not_ready")
+        return await self._wait(self._launch(call, maintenance=True))
+
+    async def _scheduled(self, call, *, read=False, ready=None):
+        self._admit()
+        return await self._wait(self._launch(call, read=read, ready=ready))
 
     async def async_start(self):
         """Validate an existing store off-loop; failed admission can be retried."""
@@ -414,21 +476,31 @@ class LibraryService:
         self._check_shutdown()
         if self._state in ("closing", "closed"):
             raise LibraryStorageError("library_closed")
-        if self._worker is not None:
-            raise LibraryStorageError("library_busy")
         if self._state == "ready":
             return
+        if self._worker is not None:
+            raise LibraryStorageError("library_busy")
         self._state = "starting"
         metadata = await self._wait(self._launch(partial(_start_repository, self._repository)))
         self._startup_collection = metadata.collection_id
 
     async def _call(self, method, *args, **kwargs):
+        return await self._typed_call(method, args, kwargs, read=False)
+
+    async def _read(self, method, *args, **kwargs):
+        return await self._typed_call(method, args, kwargs, read=True)
+
+    async def _typed_call(self, method, args, kwargs, *, read):
         self._admit()
         if len(args) + len(kwargs) > 8:
             raise LibraryError("invalid_operation")
         args = tuple(_freeze(value) for value in args)
         kwargs = {key: _freeze(value) for key, value in kwargs.items()}
-        return await self._wait(self._launch(partial(method, *args, **kwargs)))
+        return await self._wait(self._launch(partial(method, *args, **kwargs), read=read))
+
+    async def async_startup_read(self, method):
+        """Startup shares normal bounded scheduling; no special retry loop."""
+        return await self._call(method)
 
     def _admit(self):
         """One shared gate for typed callers and bounded serialized UI requests."""
@@ -438,7 +510,7 @@ class LibraryService:
         self._check_shutdown()
         if self._state in ("closing", "closed"):
             raise LibraryStorageError("library_closed")
-        if self._worker is not None:
+        if self._work.full:
             raise LibraryStorageError("library_busy")
         if self._state != "ready":
             raise LibraryStorageError("library_not_ready")
@@ -488,7 +560,9 @@ class LibraryService:
         self._admit()
         validate_inputs(identity, request, expected)
         return await self._wait(
-            self._launch(partial(read_snapshot, self._repository, identity, request, expected))
+            self._launch(
+                partial(read_snapshot, self._repository, identity, request, expected), read=True
+            )
         )
 
     async def async_gateway_portable_read(self, identity, request, expected=None):
@@ -498,7 +572,9 @@ class LibraryService:
         self._admit()
         validate_portable_inputs(identity, request, expected)
         return await self._wait(
-            self._launch(partial(read_portable, self._repository, identity, request, expected))
+            self._launch(
+                partial(read_portable, self._repository, identity, request, expected), read=True
+            )
         )
 
     async def async_gateway_mutation(self, identity, binding, request, phase, token, fence):
@@ -539,15 +615,15 @@ class LibraryService:
 
     async def async_reconcile(self, token):
         """Retrieve an original receipt after detached/unknown acknowledgement."""
-        return await self._call(self._repository.reconcile, token)
+        return await self._read(self._repository.reconcile, token)
 
     async def async_get(self, identity):
         """Retrieve one immutable complete item off-loop."""
-        return await self._call(self._repository.get, identity)
+        return await self._read(self._repository.get, identity)
 
     async def async_page_items(self, *, category_id=None, trashed=False, limit=32, cursor=None):
         """Retrieve one bounded immutable metadata page off-loop."""
-        return await self._call(
+        return await self._read(
             self._repository.page_items,
             category_id=category_id,
             trashed=trashed,
@@ -557,11 +633,11 @@ class LibraryService:
 
     async def async_page_categories(self, *, limit=32, cursor=None):
         """Retrieve a bounded category metadata page off-loop."""
-        return await self._call(self._repository.page_categories, limit=limit, cursor=cursor)
+        return await self._read(self._repository.page_categories, limit=limit, cursor=cursor)
 
     async def async_get_playground(self):
         """Read one durable virtual board without any provider operation."""
-        return await self._call(self._repository.get_playground)
+        return await self._read(self._repository.get_playground)
 
     async def async_publish_playground(self, message, revision):
         """Commit one revision-checked virtual Current update, never a device send."""
@@ -578,7 +654,25 @@ class LibraryService:
 
     async def async_history_metadata(self):
         """Read bounded summaries on the shared worker, without board payloads."""
-        return await self._call(self._history_owner().list_metadata)
+        return await self._read(self._history_owner().list_metadata)
+
+    async def async_prepare_history_capture(self):
+        """Reserve first-use History only for an explicit publication capture."""
+        history = self._history_owner()
+
+        def prepare():
+            repository = self._repository
+            if type(repository) is InstallationRepository:
+                repository = repository.repository
+            from .connected_library_repository import ConnectedLibraryRepository
+            from .native_playground_storage import access
+
+            if type(repository) is ConnectedLibraryRepository:
+                access(repository).check()
+            if type(history) is HistoryInstallation:
+                history.prepare_capture()
+
+        await self._call(prepare)
 
     async def async_history_request(self, payload):
         """Bounded parse/read/explicit initialization on the retained SQL worker."""
@@ -599,7 +693,7 @@ class LibraryService:
 
     async def async_history_get(self, identity, revision):
         """Read one captured logical message at the displayed History revision."""
-        return await self._call(self._history_owner().get, identity, revision)
+        return await self._read(self._history_owner().get, identity, revision)
 
     async def async_templates_request(self, payload):
         """Read/render or explicitly mutate starter metadata on the shared worker."""

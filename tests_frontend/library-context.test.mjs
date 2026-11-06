@@ -256,7 +256,7 @@ test('Saved and unresolved menus do no reads; failed opening clears an old selec
 test('Category Edit stays inline, captures its identity/revision, and saves without changing the filter',()=>withDocument(async()=>{
   const {value,row,category}=fixture('category'),parent=node();parent.append(row);await value.openLibraryContext(row);assert.equal(value.selected.id,'old');
   await value.chooseLibraryContext('edit');const editing=value.inlineCategory;assert.equal(editing.input.value,category.name);assert.equal(editing.input.attributes['aria-label'],'Category name');assert.equal(editing.save.textContent,'save');assert.equal(row.draggable,false);assert.equal(value.focusAfterElement,editing.input);
-  assert.equal(row.hidden,true);assert.equal(editing.element.parentElement,parent);assert.deepEqual(editing.element.children,[editing.input,editing.save]);
+  assert.equal(row.hidden,true);assert.equal(editing.element.parentElement,parent);assert.equal(editing.element.children[0],editing.input);assert.equal(editing.element.children[1].dataset.categoryInlineCancel,'');assert.equal(editing.element.children[1].dataset.buttonFamily,'Secondary');assert.equal(editing.element.children[2],editing.save);assert.equal(editing.save.dataset.buttonFamily,'Primary');
   editing.input.value=' Renamed ';await value.saveInlineCategory();assert.deepEqual(value.events,[{command:'rename_category',args:{identity:'category',revision:'2',name:'Renamed'}}]);assert.equal(value.inlineCategory,null);assert.equal(value.railFocus,'category');assert.equal(row.hidden,false);
 }));
 
@@ -294,6 +294,7 @@ test('Category selection refresh retains the row for a native double-click, whic
   value.categoryPage={generation:'9',entries:[{id:'category',name:'Birthday',revision:'2',active_count:'3',deleted_count:'0'},{id:'saved',name:'Saved',revision:'1',active_count:'0',deleted_count:'0'}],counts:{active:'3',deleted:'0',saved_active:'0',saved_deleted:'0'}};
   library.querySelector=selector=>selector==='[data-category-rail]'?host:select;
   value.drawCategoryRail(true);const row=host.children[1].children[0],label=row.children[0];value.drawCategoryRail(false);value.drawCategoryRail(true);assert.equal(host.children[1].children[0],row);assert.equal(row.children[0],label);
+  assert.equal(row.title,'Birthday');
   const events=[];value.run=()=>events.push('selection');value.openLibraryContext=(source,event,action)=>events.push([source,event,action]);
   row.onclick({detail:2});assert.deepEqual(events,[]);row.ondblclick();assert.deepEqual(events,[[row,undefined,'edit']]);
 }));

@@ -1,10 +1,19 @@
-"""HA-hosted, credential-free product presence, not a pairing endpoint."""
+"""Host the public discovery marker and isolated pending enrollment intake."""
 
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.setup import async_when_setup
 
 from .discovery import PATH, RESPONSE
+from .guided_enrollment import STATE_KEY as ENROLLMENT_KEY
+from .guided_enrollment import PendingEnrollments
+from .guided_enrollment_http import (
+    EnrollmentClaimView,
+    EnrollmentIdentityView,
+    EnrollmentProofView,
+    PendingEnrollmentView,
+)
+from .guided_gateway_http import GuidedGatewayView
 
 _KEY = "vestahome_discovery"
 
@@ -21,12 +30,23 @@ async def _async_register(hass, _component):
     state = hass.data[_KEY]
     if not state["registered"]:
         hass.http.register_view(DiscoveryView(hass))
+        hass.http.register_view(PendingEnrollmentView(hass, lambda: hass.data.get(ENROLLMENT_KEY)))
+        hass.http.register_view(EnrollmentProofView(hass, lambda: hass.data.get(ENROLLMENT_KEY)))
+        hass.http.register_view(EnrollmentIdentityView(hass, lambda: hass.data.get(ENROLLMENT_KEY)))
+        hass.http.register_view(EnrollmentClaimView(hass, lambda: hass.data.get(ENROLLMENT_KEY)))
+        hass.http.register_view(GuidedGatewayView(hass, lambda: hass.data.get(ENROLLMENT_KEY)))
         state["registered"] = True
 
 
 def async_set_discovery_ready(hass, ready):
     """Only completed integration setup may expose presence; stop always denies."""
-    hass.data[_KEY]["ready"] = ready
+    state = hass.data[_KEY]
+    if ready != state["ready"]:
+        if ready:
+            hass.data[ENROLLMENT_KEY] = PendingEnrollments()
+        else:
+            hass.data.pop(ENROLLMENT_KEY, None)
+    state["ready"] = ready
 
 
 class DiscoveryView(HomeAssistantView):

@@ -125,6 +125,15 @@ class BoardSaveIntent:
     actor_id: str | None = None
     operation_id: str | None = None
 
+    def retains_native_values(self, rows):
+        """Completed receipts fence changed values, not later registry membership.
+
+        Config-entry deletion/addition is independently owned by HA. Surviving
+        entries must still match, preserving recovery of lost debounced writes.
+        """
+        expected = {row.entry_id: row for row in self.native_after}
+        return all(row == expected.get(row.entry_id, row) for row in rows)
+
     @classmethod
     def from_document(cls, value):
         if type(value) is not dict or set(value) not in (

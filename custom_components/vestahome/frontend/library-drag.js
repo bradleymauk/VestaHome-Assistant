@@ -17,7 +17,7 @@ export class LibraryDrag {
     const plan=event=>{
       const source=this.source,target=event.target.closest('[data-item],[data-category-id],[data-add-category]');
       if(!source||!target||!event.dataTransfer?.types.includes(DRAG_TYPE)||this.api.working||this.api.client.unresolved||source.epoch!==this.api.epoch||source.session!==this.api.librarySession||source.view!==this.api.view||!this.api.library.open||!this.api.workspace.isConnected)return null;
-      const box=target.getBoundingClientRect(),after=source.kind==='category'?event.clientY>box.y+box.height/2:this.api.view==='graphics'?event.clientX>box.x+box.width/2:event.clientY>box.y+box.height/2;
+      const box=target.getBoundingClientRect(),rail=target.closest('[data-category-rail]'),horizontal=source.kind==='category'?rail?.ownerDocument?.defaultView?.getComputedStyle(rail).display==='flex':this.api.view==='graphics',after=horizontal?event.clientX>box.x+box.width/2:event.clientY>box.y+box.height/2;
       if(target.hasAttribute('data-add-category'))return source.kind==='item'?{kind:'new',element:target}:null;
       if(target.hasAttribute('data-category-id')){const id=target.dataset.categoryId;if(!id)return null;if(source.kind==='item')return id!==source.category_id?{kind:'move',id,element:target}:null;if(id===source.id||(id===this.api.savedId&&after))return null;return {kind:'category',id,after,element:target};}
       const entry=this.api.pageEntries.find(item=>item.id===target.dataset.item);return source.kind==='item'&&source.scope&&entry?.category_id===source.scope&&entry.id!==source.id?{kind:'item',id:entry.id,revision:entry.revision,after,element:target}:null;
@@ -26,6 +26,7 @@ export class LibraryDrag {
     this.api.library.addEventListener('dragleave',event=>{if(!this.api.library.contains(event.relatedTarget))this.clearDropMark();});
     this.api.library.addEventListener('drop',event=>{const target=plan(event),source=this.source;this.clearDrag();if(!target)return;event.preventDefault();event.stopPropagation();if(target.kind==='new')this.api.openNewCategory(source);else this.api.applyDrop(source,target);});
     this.api.library.addEventListener('dragend',()=>this.clearDrag());
+    this.api.library.addEventListener('keydown',event=>{if(event.key==='Escape'&&this.source){event.preventDefault();this.clearDrag();}});
     this.api.library.addEventListener('close',()=>{this.clearDrag();this.api.cancelPolicy();});
   }
   clearDropMark() {for(const row of this.api.library.querySelectorAll?.('[data-drop-position]')||[])delete row.dataset.dropPosition;}

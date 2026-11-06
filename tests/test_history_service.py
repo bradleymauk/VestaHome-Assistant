@@ -24,6 +24,7 @@ from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_repository import SqliteLibrary
 from custom_components.vestahome.library_service import LibraryService
+from tests.queued_work import assert_queued
 from tests.test_animation_player import SocketFreeTestLoop
 
 
@@ -119,8 +120,7 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await task
-                with self.assertRaisesRegex(LibraryStorageError, "library_busy"):
-                    await self.service.async_get_playground()
+                await assert_queued(self, self.service.async_get_playground())
                 self.assertFalse(self.service._worker.cancelled())
             finally:
                 release.set()
@@ -203,8 +203,7 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
                     self.service.async_get_playground,
                     self.service.async_start_history,
                 ):
-                    with self.assertRaisesRegex(LibraryStorageError, "library_busy"):
-                        await operation()
+                    await assert_queued(self, operation())
                 self.assertEqual(self.calls, before)
                 self.assertFalse(self.service._worker.cancelled())
             finally:
@@ -343,8 +342,7 @@ class HistoryServiceTests(unittest.IsolatedAsyncioTestCase):
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await task
-                with self.assertRaisesRegex(LibraryStorageError, "library_busy"):
-                    await host.service.async_history_metadata()
+                await assert_queued(self, host.service.async_history_metadata())
                 with self.assertRaisesRegex(LibraryStorageError, "library_shutdown_incomplete"):
                     await host.service.async_close(timeout=0.01)
                 self.assertFalse(host.service._worker.cancelled())

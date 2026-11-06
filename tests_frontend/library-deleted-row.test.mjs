@@ -40,9 +40,9 @@ function fixture(original=false) {
 test('Deleted rows use shared WPF type/restore labels and sibling permanent-delete then restore controls',()=>withDocument(async()=>{
   assert.equal(UI_LABELS.RestoreMessage,'restore');assert.equal(BOARD_LABELS.PermanentlyDeleteItem,'Permanently delete board');
   for(const original of [false,true]){
-    const {value,row,item}=fixture(original);item.category_name=original?'Holidays':'Custom category';const wrapper=value.deletedBoardRow(item,row),type=row.children[2],actions=wrapper.children[1];
+    const {value,row,item}=fixture(original);item.category_name=original?'Holidays':'Custom category';const wrapper=value.deletedBoardRow(item,row),type=row.children[1].children[1],actions=wrapper.children[1];
     const buttons=actions.children.filter(control=>control.tag==='button');
-    assert.equal(wrapper.dataset.deletedRow,item.id);assert.equal(type.textContent,'');assert.equal(wrapper.children[0].children[1].textContent,item.category_name);assert.equal(row.attributes['aria-describedby'],type.id);assert.equal(row.children[1].textContent,item.name);assert.equal(row.children[1].innerHTML,undefined);
+    assert.equal(wrapper.dataset.deletedRow,item.id);assert.equal(type.textContent,'deleted: date unavailable');assert.equal(wrapper.children[0].children[1].textContent,item.category_name);assert.equal(row.attributes['aria-describedby'],type.id);assert.equal(row.children[1].children[0].textContent,item.name);assert.equal(row.children[1].innerHTML,undefined);
     assert.deepEqual(buttons.map(control=>control.dataset.deletedAction),['purge','restore']);assert.equal(buttons[1].textContent,'restore');assert.equal(buttons[0].attributes['aria-label'],'Permanently delete board — '+item.name);assert.ok(row.children.every(child=>child.tag!=='button'));
     const calls=[];value.activateDeletedRow=(source,command)=>calls.push([source,command]);let stopped=0;for(const control of buttons){control.onclick({stopPropagation(){stopped++;}});control.ondblclick({stopPropagation(){stopped++;}});}assert.deepEqual(calls,[[row,'purge'],[row,'restore']]);assert.equal(stopped,4);
   }
@@ -52,6 +52,14 @@ test('Restoring an unselected user row targets that row even if a different orig
   const {value,row,events,nodes}=fixture();await value.activateDeletedRow(row,'restore');
   assert.deepEqual(events.slice(0,3),[{id:'target',op:'get'},{op:'page_items',args:{category_id:null,trashed:true,limit:1}},{command:'restore',args:{identity:'target',revision:'3'}}]);assert.equal(events.includes('review'),false);assert.equal(nodes.get('[data-status]').textContent,'');assert.equal(value.selected,null);assert.equal(value.deletedActionCapture,null);
 });
+
+test('Native bundled recovery permits restore but cannot offer or start a denied purge',()=>withDocument(async()=>{
+  const {value,row,item,library,events}=fixture(true);value.client.owned=true;
+  const wrapper=value.deletedBoardRow(item,row);library.replaceChildren(wrapper);value.syncDeletedRowActions();
+  const [purge,restore]=wrapper.children[1].children.filter(control=>control.tag==='button');
+  assert.equal(purge.disabled,true);assert.equal(purge.title,BOARD_LABELS.BundledRestoreOnly);assert.equal(restore.disabled,false);
+  await value.activateDeletedRow(row,'purge');assert.deepEqual(events,[]);
+}));
 
 test('Uncontested originals restore directly, while stale conflict reads never mutate',async()=>{
   for(const linked of [null,'already-deleted']){const {value,row,events,nodes}=fixture(true);value.client.originalReview=async()=>({generation:'9',overlay_revision:'3',linked_id:linked,target_id:null});await value.activateDeletedRow(row,'restore');assert.equal(events.includes('review'),false);assert.equal(events.find(event=>event.command)?.command,'restore_original');assert.equal(nodes.get('[data-status]').textContent,'');}

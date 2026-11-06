@@ -147,6 +147,22 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(self.entries.writes[0]), {"title", "pref_disable_polling"})
         self.assertEqual(self.devices.writes, [{"area_id": "area-a"}])
 
+    async def test_confirmed_native_removal_after_completed_save_is_not_interrupted_save(self):
+        await self.request("save", await self.edit())
+        self.entries.rows.clear()
+        current = await self.request()
+        self.assertEqual(current["boards"], [])
+        self.assertIsNone(current["recovery"])
+        self.assertTrue(self.owner.ready)
+        # Keep retired profile/default references; deletion does not erase content.
+        self.assertEqual(current["preferred_entry_id"], "board-a")
+
+    async def test_completed_save_still_requires_recovery_for_changed_surviving_values(self):
+        await self.request("save", await self.edit())
+        self.entries.entry.title = "Native rename"
+        current = await self.request()
+        self.assertIsNotNone(current["recovery"])
+
     async def test_legacy_read_and_save_use_same_gate_and_journal(self):
         state = await self.owner.save(draft(), {"board-a"})
         self.assertEqual(state.preferred, "board-a")

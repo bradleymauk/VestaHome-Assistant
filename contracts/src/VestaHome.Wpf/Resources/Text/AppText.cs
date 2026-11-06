@@ -74,7 +74,6 @@ public static partial class AppText
         $"Preview updated with {count} unsupported character replacement{(count == 1 ? string.Empty : "s")}.";
 
     public static string FormatSelectedBitPosition(int row, int column) => $"Selected: row {row}, column {column}";
-    public const string BoardAppearanceLabel = "Board appearance";
     public const string Ready = "Ready";
     public const string Offline = "Offline";
     public const string Connected = "Connected";
@@ -102,7 +101,7 @@ public static partial class AppText
     public const string UnexpectedErrorWithoutLogMessage =
         ApplicationName + " encountered an unexpected problem and could not write diagnostic details.";
 
-    public static string FormatDiagnosticsLogSize(long bytes) => $"Active log size: {bytes:N0} bytes";
+    public static string FormatDiagnosticsLogSize(long bytes) => $"Active log size: {FormatFileSize(bytes)}";
     public const string BoardSetupHeading = "Set up your Vestaboard";
     public const string BoardSetupDescription =
         "Name your board, choose its appearance, and enable the Local API with your emailed token. You can also save an existing API key.";
@@ -117,8 +116,8 @@ public static partial class AppText
     public const string TransitionTypeLabel = "Type";
     public const string TransitionsHeading = "Transitions";
     public const string PreviewTransition = "Preview transition";
-    public const string PreviewTransitionTooltip = "Preview transition in the playground";
-    public const string StopTransitionPreview = "Stop / reset";
+    public const string PreviewTransitionTooltip = "Preview transition in Playground";
+    public const string StopTransitionPreview = "Stop / Reset";
     public const string TransitionIntervalLabel = "Step delay (ms)";
     public const string TransitionIntervalTooltip =
         "Time the physical board waits between transition steps. Use Device default to let the board choose the timing; a larger value makes the transition slower.";
@@ -128,17 +127,8 @@ public static partial class AppText
     public const string TransitionDeviceDefault = "device default";
     public const string TransitionClassic = "Classic";
     public const string TransitionClassicDescription = "Clear all at once, then build the new characters.";
-    public const string TransitionWave = "Wave";
     public const string TransitionWaveDescription = "Smooth left-to-right, one step at a time.";
-    public const string TransitionDrift = "Drift";
-    public const string TransitionDriftDescription = "Smooth right-to-left, one step at a time.";
     public const string TransitionCurtain = "Curtain";
-    public const string TransitionCurtainDescription = "Smooth outside-in as columns meet at the center.";
-    public const string TransitionRow = "Rows";
-    public const string TransitionRowDescription = "Reveal the message one row step at a time.";
-    public const string TransitionDiagonal = "Diagonal";
-    public const string TransitionDiagonalDescription = "Reveal the message diagonally.";
-    public const string TransitionRandomDescription = "Reveal bits in a randomized order.";
 
     public static string FormatBoardMessage(string boardName, object deviceType, object providerKind, string message) =>
         $"{boardName} ({deviceType} / {providerKind}): {message}";

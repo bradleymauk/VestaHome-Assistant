@@ -77,7 +77,7 @@ class CombinedBoardSave:
             if previous is not None and (
                 not previous.completed
                 or state != previous.after
-                or tuple(current) != previous.native_after
+                or not previous.retains_native_values(current)
             ):
                 raise BoardSettingsError("board_save_recovery_required")
             if state != admitted.before or tuple(current) != admitted.native_before:

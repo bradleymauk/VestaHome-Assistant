@@ -147,6 +147,86 @@ class JournalTests(unittest.TestCase):
                 self.journal.replace(None, intent())
         self.assertFalse(self.journal.directory.exists())
 
+    def test_failed_read_stream_construction_closes_descriptor_and_preserves_journal(self):
+        value = intent()
+        self.journal.replace(None, value)
+        original = self.journal.path.read_bytes()
+        descriptor = os.open(self.journal.path, os.O_RDONLY)
+        try:
+            with (
+                patch(
+                    "custom_components.vestahome.board_save_journal.os.open",
+                    return_value=descriptor,
+                ),
+                patch(
+                    "custom_components.vestahome.board_save_journal.os.fdopen",
+                    side_effect=OSError(5, "synthetic stream construction"),
+                ),
+            ):
+                with self.assertRaisesRegex(BoardSettingsError, "^settings_unavailable$"):
+                    self.journal.load()
+            with self.assertRaises(OSError):
+                os.fstat(descriptor)
+        finally:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+        self.assertEqual(self.journal.path.read_bytes(), original)
+        self.assertEqual(self.journal.load(), value)
+
+    def test_failed_write_stream_closes_descriptor_and_preserves_prepare_or_completion(self):
+        value = intent()
+        original_stream, original_temporary = os.fdopen, tempfile.mkstemp
+        for prepared in (False, True):
+            with self.subTest(prepared=prepared):
+                journal = BoardSaveJournal(Path(self.temporary.name) / str(prepared))
+                if prepared:
+                    journal.replace(None, value)
+                before = journal.path.read_bytes() if prepared else None
+                descriptors = []
+
+                def temporary(*args, captured=descriptors, **kwargs):
+                    descriptor, path = original_temporary(*args, **kwargs)
+                    captured.append(descriptor)
+                    return descriptor, path
+
+                def stream(descriptor, mode):
+                    if mode == "wb":
+                        raise OSError(5, "synthetic write stream construction")
+                    return original_stream(descriptor, mode)
+
+                try:
+                    with (
+                        patch(
+                            "custom_components.vestahome.board_save_journal.os.fdopen",
+                            side_effect=stream,
+                        ),
+                        patch(
+                            "custom_components.vestahome.board_save_journal.tempfile.mkstemp",
+                            side_effect=temporary,
+                        ),
+                    ):
+                        with self.assertRaisesRegex(BoardSettingsError, "^settings_unavailable$"):
+                            journal.replace(
+                                value if prepared else None, replace(value, completed=True)
+                            )
+                    self.assertEqual(len(descriptors), 1)
+                    with self.assertRaises(OSError):
+                        os.fstat(descriptors[0])
+                finally:
+                    for descriptor in descriptors:
+                        try:
+                            os.close(descriptor)
+                        except OSError:
+                            pass
+                if prepared:
+                    self.assertEqual(journal.path.read_bytes(), before)
+                    self.assertEqual(journal.load(), value)
+                    self.assertEqual(list(journal.directory.glob(".pending-*")), [])
+                else:
+                    self.assertFalse(journal.directory.exists())
+
     def test_existing_settings_schema_is_not_migrated_by_journal(self):
         store = BoardSettingsStore(Path(self.temporary.name) / "appearance")
         value = intent()

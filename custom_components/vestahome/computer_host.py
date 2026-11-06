@@ -9,6 +9,8 @@ from .computer_policy import ComputerPolicyStore, allows
 from .gateway_approvals import ApprovalError
 from .gateway_commit_fence import CommitFence
 from .gateway_trusted_review import PairingReviewOwner
+from .guided_enrollment import GUIDED_TOKEN_PREFIX
+from .guided_enrollment import STATE_KEY as ENROLLMENT_KEY
 
 KEY = "vestahome_computers"
 
@@ -52,13 +54,19 @@ class Computers:
     def snapshot(self, value):
         self._snapshot = value
 
-    async def load(self):
+    async def load(self, *, startup=False):
         def read():
             if self.role_bound and not self.store.path.is_file():
                 raise ApprovalError()
             return self.store.read()
 
-        self.snapshot = await self.library.service._call(partial(policy_call, read))
+        connected = getattr(self.library, "connected_library", None)
+        call = partial(policy_call, read)
+        participant = (
+            connected if self.role_bound and connected is not None else self.library.service
+        )
+        run = participant.async_startup_read if startup else participant._call
+        self.snapshot = await run(call)
 
     def manager(self):
         return self.hass.data.get("vestahome_gateway_management")
@@ -100,7 +108,7 @@ class Computers:
         if manager is not None:
             manager.sessions.retire()
 
-    async def change(self, revision, mutate, check=None):
+    async def change(self, revision, mutate, check=None, *, maintenance=False):
         if self.work is not None and not self.work.done():
             raise ApprovalError()
         self.retire()
@@ -116,7 +124,10 @@ class Computers:
 
         async def retained():
             try:
-                self.snapshot = await self.library.service._call(
+                run = (
+                    self.library.service._backup_call if maintenance else self.library.service._call
+                )
+                self.snapshot = await run(
                     partial(policy_call, self.store.change, revision, mutate, fence.claim)
                 )
                 return self.snapshot
@@ -151,7 +162,9 @@ class Computers:
             ],
         )
 
-    async def approved(self, client, principal, *, check=None):
+    async def approved(
+        self, client, principal, *, check=None, label=None, customization=None, app_version=None
+    ):
         value = self.snapshot
         if value is None or value["restore_pending"]:
             raise ApprovalError()
@@ -175,8 +188,18 @@ class Computers:
                     document["computers"][client] = dict(
                         user=principal.user_id, token=principal.token_id, group=group, approved=True
                     )
+                    if customization is not None:
+                        from .connected_customization import profile
+
+                        document.setdefault("customizations", {})[group] = profile(customization)
                 else:
                     previous["approved"] = True
+                if label is not None:
+                    document.setdefault("client_labels", {})[client] = label
+                if app_version is not None:
+                    from .connected_client_version import version
+
+                    document.setdefault("client_versions", {})[client] = version(app_version)
                 return
             for row in document["computers"].values():
                 if row["token"] == principal.token_id:
@@ -191,6 +214,45 @@ class Computers:
 
         await self.change(value["revision"], update, check)
         self.tokens = self.tokens | {principal.token_id}
+
+    async def standing_consent(self, manager, value):
+        consent = value.get("auto_approval", value)
+        user = await self.hass.auth.async_get_user(
+            consent["user"] if self.role_bound else consent["approver_user"]
+        )
+        reviewer = StandingConsent(self, manager, value, user)
+        reviewer.check_owner(manager.owner)
+        return reviewer
+
+    async def approve_guided(self, manager, identity):
+        """Consume only consent bound to this credential and initial content request."""
+        pending = manager._request(identity)
+        request = pending.submission.request
+        principal = pending.client.principal
+        token = self.hass.auth.async_get_refresh_token(principal.token_id)
+        label = getattr(token, "client_name", None)
+        if not isinstance(label, str) or not label.startswith(GUIDED_TOKEN_PREFIX):
+            return False
+        records = self.hass.data.get(ENROLLMENT_KEY)
+        enrollment = records and records.pairing_delivery(
+            pending.submission.operation_id, request.client, principal.token_id, principal.user_id
+        )
+        if enrollment is None:
+            manager._discard()
+            raise ApprovalError()
+        value = self.snapshot
+        if (
+            request.operation != "pair"
+            or tuple(request.scopes) != ("content",)
+            or request.boards
+            or value is None
+            or request.client in value["computers"]
+            or any(row["token"] == principal.token_id for row in value["computers"].values())
+        ):
+            raise ApprovalError()
+        reviewer = GuidedConsent(self, manager, value, records, enrollment)
+        await self._commit_initial(manager, identity, pending, reviewer, enrollment.request)
+        return True
 
     async def auto_approve(self, manager, identity):
         value = self.snapshot
@@ -209,11 +271,11 @@ class Computers:
             )
         ):
             return
-        consent = value.get("auto_approval", value)
-        user = await self.hass.auth.async_get_user(
-            consent["user"] if self.role_bound else consent["approver_user"]
-        )
-        reviewer = StandingConsent(self, manager, value, user)
+        reviewer = await self.standing_consent(manager, value)
+        await self._commit_initial(manager, identity, pending, reviewer)
+
+    async def _commit_initial(self, manager, identity, pending, reviewer, display=None):
+        request = pending.submission.request
         reviewer.check_owner(manager.owner)
         ledger = await manager.host.snapshot(pending.client.principal)
         reviewer.check_owner(manager.owner)
@@ -237,6 +299,11 @@ class Computers:
                 request.client,
                 pending.client.principal,
                 check=lambda: reviewer.check_owner(manager.owner, check_snapshot=False),
+                label=display.label if display is not None else None,
+                customization=dict(zip(("name", "accent", "preview"), display.profile, strict=True))
+                if display is not None and display.profile is not None
+                else None,
+                app_version=display.app_version if display is not None else None,
             )
             manager._discard()
         except BaseException:
@@ -285,6 +352,57 @@ class StandingConsent:
                 "token", self.snapshot.get("approver_token")
             ),
             fence.retire,
+        )
+
+
+class GuidedConsent:
+    """Fence commit with the live consent, computer credential and policy snapshot."""
+
+    def __init__(self, computers, manager, snapshot, records, enrollment):
+        self.computers, self.manager, self.snapshot = computers, manager, snapshot
+        self.records, self.enrollment = records, enrollment
+
+    def check_owner(self, owner, *, check_snapshot=True):
+        hass = self.computers.hass
+        consent = self.enrollment.consent
+        token = hass.auth.async_get_refresh_token(consent.token)
+        computer = hass.auth.async_get_refresh_token(self.enrollment.delivered_token)
+        if (
+            hass.is_stopping
+            or owner is not self.manager.owner
+            or self.manager.closed
+            or self.computers.manager() is not self.manager
+            or (check_snapshot and self.computers.snapshot is not self.snapshot)
+            or self.snapshot["restore_pending"]
+            or self.snapshot["revision"] != consent.policy_revision
+            or hass.data.get(ENROLLMENT_KEY) is not self.records
+            or not self.records.current(self.enrollment)
+            or token is None
+            or token.token_type != "normal"
+            or token.expire_at is not None
+            and token.expire_at <= time.time()
+            or token.user.id != consent.user
+            or not token.user.is_active
+            or not token.user.is_admin
+            or computer is None
+            or computer.token_type != "long_lived_access_token"
+            or computer.user is not token.user
+        ):
+            raise ApprovalError()
+        self.manager._pairing()
+        if consent.automatic:
+            StandingConsent(self.computers, self.manager, self.snapshot, token.user).check_owner(
+                owner, check_snapshot=check_snapshot
+            )
+
+    def commit_deadline(self):
+        self.check_owner(self.manager.owner)
+        return min(self.enrollment.expires, time.monotonic() + 30)
+
+    def watch_commit(self, fence):
+        self.check_owner(self.manager.owner)
+        return self.computers.hass.auth.async_register_revoke_token_callback(
+            self.enrollment.consent.token, fence.retire
         )
 
 

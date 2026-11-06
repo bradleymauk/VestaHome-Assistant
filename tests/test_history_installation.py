@@ -22,6 +22,23 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class HistoryInstallationTests(unittest.TestCase):
+    def test_capture_never_replaces_partial_or_corrupt_existing_storage(self):
+        for database, marker in ((True, False), (False, True), (True, True)):
+            with self.subTest(database=database, marker=marker):
+                directory = self.root / f"partial-{database}-{marker}"
+                directory.mkdir()
+                owner = HistoryInstallation(directory / "history.sqlite3")
+                if database:
+                    owner._store._path.write_bytes(b"Existing private database")
+                if marker:
+                    owner._marker.write_bytes(b"Existing private registration")
+                before = {path.name: path.read_bytes() for path in directory.iterdir()}
+                with self.assertRaises(HistoryError):
+                    owner.prepare_capture()
+                self.assertEqual(
+                    {path.name: path.read_bytes() for path in directory.iterdir()}, before
+                )
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="vestahome-history-crash-")
         self.addCleanup(directory.cleanup)

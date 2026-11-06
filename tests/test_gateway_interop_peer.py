@@ -16,6 +16,20 @@ class InteropPeerTests(unittest.IsolatedAsyncioTestCase):
         self.ready = await self.peer.start()
         self.addAsyncCleanup(self.peer.close)
 
+    async def test_connected_setup_attaches_actual_role_bound_owner_once_without_granting_resume(
+        self,
+    ):
+        setup = await self.peer.command({"op": "connected-setup"})
+        self.assertIsNotNone(self.peer.library.connected_library)
+        self.assertEqual(set(setup), {"collection", "first", "second", "hidden", "rotation"})
+        with self.assertRaisesRegex(ValueError, "fixture_connected_already_initialized"):
+            await self.peer.command({"op": "connected-setup"})
+        request = dict(version=2, op="metadata_capabilities", collection=setup["collection"])
+        denied = await self.peer.command(
+            {"op": "exchange", "payload": base64.b64encode(json.dumps(request).encode()).decode()}
+        )
+        self.assertEqual(denied, {"error": "unconfirmed"})
+
     async def test_unresumed_client_cannot_read_seeded_private_library(self):
         request = {
             "version": 1,
