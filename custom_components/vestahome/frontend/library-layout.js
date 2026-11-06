@@ -214,12 +214,13 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .desktop-library .graphic-colors input[type="range"]{display:block;box-sizing:border-box;width:calc(100% - 40px);max-width:100%;min-width:0;margin:0 20px;padding:0}
     .desktop-library[data-library-view="graphics"] [data-library-detail]{grid-row:4;container-type:size;min-height:0;margin:0;gap:10px;padding-inline:30px;box-sizing:border-box;overflow:hidden}
     .desktop-library[data-library-view="graphics"] [data-library-detail]>.board{width:min(100%,max(0px,calc((100cqh - 40px) * 3.4)))}
-    .desktop-library[data-library-view="graphics"] [data-empty]{position:absolute;inset:var(--library-carousel-top-gap) 0 auto;display:grid;place-items:center;height:clamp(60px,25%,190px);margin:0;padding:8px;pointer-events:none}
+    .desktop-library[data-library-view="graphics"] [data-empty]{position:absolute;inset:var(--library-carousel-top-gap) 0 auto;display:grid;place-items:center;height:clamp(60px,25%,190px);margin:0;padding:8px;pointer-events:none;color:var(--vh-text-secondary)}
     .desktop-library details.library-utilities{font-size:12px}.desktop-library .library-utilities .paging{margin:8px 0;gap:4px}
     .desktop-library .library-organization-controls{display:none!important}
     .desktop-library footer{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--vh-action-gap) var(--vh-action-feedback-gap);height:var(--vh-action-height);min-height:var(--vh-action-height);max-height:var(--vh-action-height);margin-top:0;overflow:auto;}
     .desktop-library [data-library-footer-info]{grid-column:1/3;display:flex;align-items:center;gap:12px;min-width:0;max-height:var(--vh-action-height);overflow:auto;font-size:12px;overflow-wrap:anywhere}.desktop-library [data-library-footer-info] p{margin:0}.desktop-library [data-library-footer-info] p:empty{display:none}
     .desktop-library [data-library-footer-actions]{grid-column:3;display:flex;gap:var(--vh-action-gap);align-items:center;justify-content:end;flex-wrap:nowrap}.desktop-library>.outcome:has(button:not([hidden])){flex:none}
+    .desktop-library>footer:has(>.screen-recovery-actions:not([hidden]))>[data-library-footer-info]{grid-row:1;grid-column:2}
     dialog[data-compact-category]{width:min(420px,calc(100% - 40px));max-width:420px;height:fit-content;max-height:90vh;overflow:auto}
   `;root.append(style);
   // Hidden dialogs may not be measurable; Graphics admission/resize reapplies

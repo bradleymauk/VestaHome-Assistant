@@ -11,6 +11,18 @@ empty Board categories, while controls remain busy. Fresh authority/generation
 checks still precede adoption; denial or failed reads retire the old projection.
 Bundled V marks use the WPF tooltip text, "bundled".
 
+Category activation selects and previews the first freshly verified Board without
+loading it into the editable Playground or changing a Rotation draft. Empty
+categories remain unselected and use secondary text. A source-page read inside
+Rotations cannot mark the outer Boards tab active while Rotation checks await.
+
+Owned Saved/Deleted metadata and Deleted Rotations admit retained Python
+microseconds or .NET ticks without rewriting their timestamps. Other malformed
+dates/fraction lengths still fail admission; legacy timestamp rules stay strict.
+Read failures use the dedicated Refresh Library action in one footer row. The
+older Retry control remains available for unresolved outcomes, whose original
+operation recovery must never be replaced with an automatic resend.
+
 Saved/user board carousel thumbnails show their recorded author badge with the
 record's captured date formatted without time. Reuse the existing author/date
 tooltip and attribution rules; do not infer missing authors. Bundled originals

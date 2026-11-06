@@ -1,5 +1,22 @@
 # VestaHome Assistant work status
 
+2026-11-06, HA-003/BACK-130/BACK-137 interruption and category follow-through:
+Reproduced/fixed transient dual Boards/Rotations highlight, retained seven-digit
+Saved/Deleted timestamp rejection and the read-failure footer's second/clipped
+Retry row. Category activation previews its first verified Board; empty category
+text uses the secondary brush. Exact HA host tests cancel before/after SQLite
+commit and reopen the same disposable store: rollback has no original; lost reply
+recovers one actor-bound canonical record by lookup without invoking Apply.
+Frontend 975, relevant HA recovery 55 and package 12 pass with no failed/skipped
+cases; source policy passes. Desktop actual components verify first selection
+and healthy/failed Deleted footer height/scroll height both 44 pixels. Deployed
+frontend de509e37cb5a1f445bcc81bb (four JS changes, no Python runtime changes);
+all changed modules match over HTTP, entry/Library are ready, ten History records
+remain readable/admitted. Code backup/one restart, no pairing reset or publication.
+Evidence: parent artifacts/ha-deleted-pass. WPF reconnect implementation continues
+separately; HA retains its existing actor-bound original protocol. CI stays blocked
+until December by the owner-confirmed billing hold.
+
 2026-11-06, HA-003/BACK-130 naming, badges and category refresh:
 Settings retains Playground Assistant across open/cancel/Save and preserves native
 before-images for journal/recovery. The virtual name is read-only; explicit Save

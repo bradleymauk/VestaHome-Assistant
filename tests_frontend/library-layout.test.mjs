@@ -148,6 +148,13 @@ test('Recovery chrome is absent when healthy but returns for errors or unresolve
   value.client.unresolved=false;value.syncRecoveryControls(dialog);assert.equal(nodes.get('.outcome').hidden,true);
 });
 
+test('Library read failure uses its dedicated Refresh action while unresolved outcomes retain their recovery controls',()=>{
+  const value=Object.create(LibraryPanel.prototype),retry={},outcome={},error={textContent:'Unavailable'};
+  value.client={unresolved:false};value.refreshRecovery={};value.library={querySelector:selector=>selector==='[data-retry-library]'?retry:selector==='.outcome'?outcome:error};
+  value.syncRecoveryControls(value.library);assert.equal(retry.hidden,true);assert.equal(outcome.hidden,true);
+  value.client.unresolved=true;value.syncRecoveryControls(value.library);assert.equal(retry.hidden,false);assert.equal(outcome.hidden,false);
+});
+
 test('Small category pickers omit pagination while larger or later pages retain safe controls',()=>{
   const value=Object.create(LibraryPanel.prototype),host={},first={parentElement:host},next={};value.client={unresolved:false};
   const dialog={querySelector:key=>key==='[data-category-first]'?first:next};

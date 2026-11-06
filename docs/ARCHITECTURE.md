@@ -1,5 +1,13 @@
 # Python foundation and boundaries
 
+An interrupted client merge retains its exact operation receipt and canonical
+origin in the same SQLite transaction as the imported content. Losing delivery
+after commit cannot erase that proof. On a fresh admitted session, original lookup
+is read-only and actor-bound; a precommit disconnect instead retires the fence and
+rolls back. Absence of a receipt is not permission to replay an uncertain write.
+The isolated host restart regressions cover both sides of the actual commit,
+retained worker drainage, fresh host/policy reconstruction and no duplicate row.
+
 Gateway provisioning reads the Library collection identity through the admitted
 storage family's read-only transaction. Existing user-only stores do not expose
 catalog admission fields and must not be dispatched through a catalog-only base

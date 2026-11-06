@@ -23,14 +23,15 @@ export function capturedTime(value) {
   if(typeof value!=='string'||! /^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(?!000000)\d{6})?Z$/.test(value))return false;
   const date=new Date(value);return Number.isFinite(date.valueOf())&&date.toISOString().slice(0,19)===value.slice(0,19);
 }
-// History preserves canonical .NET ticks as well as Python microseconds. Admit
-// the original string without rounding it or relaxing Library timestamp rules.
-export function historyCapturedTime(value){
+// Retained records can originate in .NET or Python. Keep their original precision;
+// accepting ticks must not normalize dates or admit shorter/longer fractions.
+export function retainedCapturedTime(value){
   if(typeof value!=='string')return false;
   const match=/^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d{6,7}))?Z$/.exec(value);
   if(!match||match[1]==='000000')return false;
   const date=new Date(value);return Number.isFinite(date.valueOf())&&date.toISOString().slice(0,19)===value.slice(0,19);
 }
+export const historyCapturedTime=retainedCapturedTime;
 function identity(value) {require(object(value)&&id(value.id)&&count(value.revision,true));}
 function token(value) {require(object(value)&&id(value.collection_id)&&count(value.sequence,true)&&id(value.nonce));return Object.freeze({...value});}
 function result(value) {require(object(value)&&['committed','pending'].includes(value.status));if(value.status==='committed'){require(count(value.generation)&&Array.isArray(value.references)&&value.references.length<=2&&(value.affected===null||count(value.affected)));value.references.forEach(identity);}return value;}
@@ -141,7 +142,7 @@ export class LibraryClient {
     if(op==='page_items')page.entries.forEach(entry=>require(this.catalog?typeof entry.is_original==='boolean':entry.is_original===undefined));
     if(this.owned&&op==='page_items')page.entries.forEach(entry=>{if(entry.is_original)require(entry.ownership===null);else controllerOwnership(entry.ownership);});
     if(op==='page_items'&&usersOnly)page.entries.forEach(entry=>require(entry.is_original===false));
-    if(options.include_details)page.entries.forEach(entry=>require((options.trashed===true||capturedTime(entry.captured_utc))&&(!Object.hasOwn(entry,'deleted_utc')||capturedTime(entry.deleted_utc))&&name(entry.category_name)&&!Object.hasOwn(entry,'message')));
+    if(options.include_details){const timestamp=this.owned?retainedCapturedTime:capturedTime;page.entries.forEach(entry=>require((options.trashed===true||timestamp(entry.captured_utc))&&(!Object.hasOwn(entry,'deleted_utc')||timestamp(entry.deleted_utc))&&name(entry.category_name)&&!Object.hasOwn(entry,'message')));}
     if(op==='page_categories'&&options.include_counts){require(object(page.counts)&&['active','deleted','saved_active','saved_deleted'].every(key=>count(page.counts[key])));page.entries.forEach(entry=>require(count(entry.active_count)&&count(entry.deleted_count)));}
     for(const cursor of [page.next_cursor,page.previous_cursor??null])if(cursor!==null){const scope=(this.catalog?(usersOnly?'catalog-user-':'catalog-'):'')+(op==='page_items'?(options.recent?'items-recent':'items'):'categories');require(object(cursor)&&id(cursor.collection_id)&&count(cursor.generation)&&cursor.generation===page.generation&&count(cursor.position,op==='page_items')&&id(cursor.identity)&&Array.isArray(cursor.scope)&&cursor.scope.length===3&&cursor.scope[0]===scope&&cursor.scope[1]===(op==='page_items'?(options.category_id??null):null)&&cursor.scope[2]===(op==='page_items'?(options.trashed??false):false));}
     return page;

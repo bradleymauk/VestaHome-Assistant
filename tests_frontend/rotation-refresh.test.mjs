@@ -6,6 +6,15 @@ import {libraryError} from '../custom_components/vestahome/frontend/library-clie
 
 const run=action=>withRecordDom(()=>withRefreshClock(action));
 
+test('Category refresh keeps only Rotations highlighted while admitted source checks are held',()=>run(async()=>{
+  const {panel,editor,state}=await refreshFixture();let release,entered;
+  state.sourceGate=new Promise(resolve=>{release=resolve;});const started=new Promise(resolve=>{entered=resolve;});
+  state.hook=request=>{if(request.op==='get')entered();};
+  const work=panel.run(panel.library,check=>panel.items(null,check));await started;
+  try{assert.equal(panel.library.querySelector('[data-view]').attributes['aria-pressed'],'false');assert.equal(editor.tab.attributes['aria-pressed'],'true');}
+  finally{release();await work;panel.policyWatch?.cancel();}
+}));
+
 test('An admitted empty Board category retains the Rotation composer through a held refresh and still clears on denial',()=>run(async()=>{
   const {panel,editor,state}=await refreshFixture();editor.entries=[];editor.cleanDraft=null;editor.saved=null;editor.render();
   assert.equal(panel.pageEntries.length,0);assert.equal(editor.browser.records.size,0);

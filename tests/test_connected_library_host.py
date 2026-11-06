@@ -59,6 +59,92 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         )
         return json.loads(result)["result"]
 
+    async def merge_interruption(self, *, committed):
+        """Lose one transport waiter around the actual SQLite commit boundary."""
+        policy = await self.send("alice", "policy")
+        payload = dict(
+            version=2,
+            op="merge_apply",
+            collection=policy["collection"],
+            source=str(uuid4()),
+            identity=str(uuid4()),
+            operation=str(uuid4()),
+            kind="board",
+            entry=dict(
+                name="Interrupted import",
+                category="Saved",
+                category_origin=None,
+                captured_utc="2026-11-06T12:00:00.0000000Z",
+                deleted=False,
+                deleted_utc=None,
+                creator="self",
+                message=self.message,
+            ),
+        )
+        started, release = Event(), Event()
+
+        def boundary(*_args):
+            started.set()
+            if not release.wait(5):
+                raise OSError("synthetic deadline")
+
+        repository = self.library.connected_library.repository
+        hook = "_after_commit" if committed else "_before_commit"
+        with patch.object(repository, hook, boundary):
+            pending = asyncio.create_task(
+                self.library.connected_library.request(
+                    self.actors["alice"], json.dumps(payload), live
+                )
+            )
+            try:
+                async with asyncio.timeout(5):
+                    while not started.is_set():
+                        await asyncio.sleep(0.001)
+                pending.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await pending
+                self.assertIsNotNone(self.library.service._worker)
+            finally:
+                release.set()
+            await self.library.async_stop(None)
+
+        # Reconstruct the host and policy owner from the same disposable files,
+        # as on HA startup. Recovery is a read on a fresh admitted actor only.
+        self.library = LibraryHost(
+            InstallationRepository(self.repository.database._path), self.worker
+        )
+        self.addAsyncCleanup(self.library.async_stop, None)
+        await self.library.async_start()
+        await self.library.async_attach_connected_library(self.roles, live)
+        from dataclasses import replace
+
+        self.actors["alice"] = replace(self.actors["alice"])
+        original = {
+            key: payload[key] for key in ("collection", "source", "kind", "identity", "operation")
+        }
+        with patch("custom_components.vestahome.owned_merge.apply", side_effect=AssertionError):
+            result = await self.send("alice", "merge_original", **original)
+        items = await self.send("alice", "items", presentation=True, users_only=True)
+        self.assertEqual(len(items["entries"]), int(committed))
+        if committed:
+            self.assertEqual(result["operation"], payload["operation"])
+            self.assertEqual(result["state"], "committed")
+            self.assertEqual(result["canonical"], items["entries"][0]["id"])
+            self.assertEqual(result, await self.send("alice", "merge_original", **original))
+            with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                await self.send("bob", "merge_original", **original)
+        else:
+            self.assertIsNone(result)
+        self.assertEqual(self.library.service.state, "ready")
+
+    async def test_restart_after_lost_merge_reply_reads_original_without_replaying_write(self):
+        await self.merge_interruption(committed=True)
+
+    async def test_disconnect_before_merge_commit_rolls_back_and_restart_does_not_invent_receipt(
+        self,
+    ):
+        await self.merge_interruption(committed=False)
+
     async def test_attach_and_requests_share_normal_service_and_decline_legacy_payloads(self):
         value = await self.send("alice", "policy")
         self.assertEqual(value["role"], "User")

@@ -5,6 +5,18 @@ import {LibraryPanel} from '../custom_components/vestahome/frontend/library-pane
 
 const id='11111111-1111-4111-8111-111111111111';
 const entry={id,name:'Public board',revision:'1',category_id:id,is_original:false,ownership:{owner_group:null,creator_computer:null,private:false,lineage:id}};
+
+test('Merged Saved and Deleted pages preserve seven-digit timestamps and still reject malformed dates',async()=>{
+  for(const trashed of [false,true]){
+    let row={...entry,category_name:'Saved',captured_utc:'2026-11-05T12:00:00.0000000Z',...(trashed?{deleted_utc:'2026-11-06T12:00:00.1234567Z'}:{})};
+    const {client}=fixture(()=>({version:2,result:{generation:'1',entries:[row],next_cursor:null}}));await client.status();
+    const options={trashed,include_details:true,...(!trashed?{users_only:true}:{})};
+    assert.equal((await client.page('page_items',options)).entries[0].captured_utc,row.captured_utc);
+    for(const stamp of ['2026-02-30T12:00:00.1234567Z','2026-11-06T12:00:00.123Z','2026-11-06T12:00:00.12345678Z']){
+      row={...row,[trashed?'deleted_utc':'captured_utc']:stamp};await assert.rejects(client.page('page_items',options),{code:'invalid_library_response'});
+    }
+  }
+});
 function fixture(handler){
   const calls=[],client=new LibraryClient(new Set(['Blank']));
   client.connect({connection:{connected:true},async callWS(message){calls.push(message);if(message.action!=='request')return {state:'ready',error:null,catalog:true,connected:true};return {payload:JSON.stringify(await handler(JSON.parse(message.payload)))};}});
