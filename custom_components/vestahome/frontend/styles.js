@@ -210,7 +210,7 @@ export const styles = `
   :host{--divider-color:#30353a;--primary-background-color:#111315;--secondary-background-color:#171a1d;--card-background-color:#1b1e21;--app-header-background-color:#111315;--vh-surface-window:#111315;--vh-surface-card:#1b1e21;--vh-surface-inset:#262a2e;--vh-surface-action:#3a3f44;--vh-surface-selected:var(--vh-surface-action);background:var(--vh-surface-window);color-scheme:dark;}
   :host{--vh-bit-red:#d8292f;--vh-bit-orange:#ee7722;--vh-bit-yellow:#f9cb24;--vh-bit-green:#258c4b;--vh-bit-blue:#2267b2;--vh-bit-violet:#794098;--vh-bit-white:#f5f3ec;--vh-bit-black:#151617;}
   :host([hidden]) { display:none; }
-  :host([workspace]) { height:100%;overflow:hidden;display:flex;flex-direction:column;min-height:0; }
+  :host([workspace]) { height:100vh;height:100dvh;overflow:hidden;display:flex;flex-direction:column;min-height:0; }
   :host([workspace])>header{flex:none;padding-block:8px;}
   :host([workspace])>main{flex:1;min-height:0;width:100%;overflow:auto;padding-block:8px;overscroll-behavior:contain;}
   :host([workspace])>main>.panel{padding-block:16px;margin-bottom:14px;}

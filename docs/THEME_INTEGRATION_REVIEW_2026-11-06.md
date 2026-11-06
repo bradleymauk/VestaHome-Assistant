@@ -24,10 +24,12 @@ The supplied screenshot measures Window #111315 and lower surrounding surface
 #111111. Any seam correction must stay within the fixed dark palette: review
 panel height/background coverage rather than inherit HA light surfaces.
 The versioned [HA custom panel owner](https://raw.githubusercontent.com/home-assistant/frontend/20261028.4/src/panels/custom/ha-panel-custom.ts)
-sets its own surrounding background to the host primary background. VestaHome's
-workspace already requests 100% height. Installed geometry is needed to determine
-whether the exposed strip belongs to the parent container or a height mismatch;
-the screenshot alone does not justify changing either application's global CSS.
+sets its own surrounding background to the host primary background. Read-only
+inspection of the installed Firefox workspace reproduced the strip below the
+content edge. The workspace now uses desktop viewport height rather than relying
+on percentage resolution through its parent; main content still scrolls internally.
+No parent/global CSS, host theme or dashboard-card sizing is changed. Installed
+verification of the new sizing remains pending because this pass is commit-only.
 
 ## Verified HA boundary
 

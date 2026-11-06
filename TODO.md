@@ -1,5 +1,15 @@
 # VestaHome Assistant work status
 
+2026-11-06, HA-003/BACK-125 fixed-dark workspace coverage:
+Read-only inspection of the installed Firefox workspace reproduced the exposed
+lower background strip. Workspace sizing now uses desktop viewport height rather
+than an unresolved parent percentage; main content retains internal scrolling.
+Dashboard card sizing and the fixed dark palette are unchanged. Actual-component
+checks at 1100x800, 1440x900 and 2000x1200 confirm full viewport coverage, internal
+scrolling and contained Library popups, with no JavaScript errors. Frontend981 and
+source/toolchain checks pass. Installed acceptance remains pending; commit only,
+no deployment. Evidence: parent artifacts/text-consistency/ha-workspace-height.json.
+
 2026-11-06, BACK-125 fixed-dark accent contrast follow-through:
 Corrected shared accent text/title contrast to cover Window/Card/Inset/Action,
 including selected controls. Refresh tracks all four tiers; primary accent fills

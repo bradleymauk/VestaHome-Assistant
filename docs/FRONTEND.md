@@ -8,6 +8,12 @@ Shared accent text/title contrast is checked against Window, Card, Inset and
 Action surfaces. Raw primary accent fills keep their separate foreground role;
 surface changes invalidate the coalesced refresh even when the accent is stable.
 
+The standalone HA workspace fills the desktop viewport with its fixed dark Window
+surface and scrolls its main content internally. It uses viewport height rather
+than relying on a percentage height resolving through HA's custom-panel wrapper;
+otherwise short content can expose the wrapper's different background below it.
+Dashboard cards retain their existing content-based sizing.
+
 Board and shared Rotation carousels explicitly use the dark control color scheme,
 thin scrollbars, action-surface thumbs and inset-surface tracks. Browser/native
 scrollbar defaults must not introduce a bright white thumb into the dark workspace.
