@@ -43,6 +43,12 @@ test('Hover paints only its separate tooltip after point and generation validati
   for(const view of ['saved','deleted']){const {value,rows,host,events,entries}=fixture(view),selected={id:'selected'};value.selected=selected;await value.requestLibraryHover(rows[0]);assert.equal(host.hidden,false);assert.equal(value.selected,selected);assert.equal(value.savedSelection.size,0);assert.equal(value.deletedSelection.size,0);assert.equal(events.filter(event=>typeof event==='string'&&event.startsWith('get:')).length,1);assert.ok(events.includes(entries[0].message));assert.ok(Number.parseInt(host.style.left)>=12);assert.equal(value.hoverTask,null);value.cancelLibraryHover();assert.equal(host.hidden,true);}
 }));
 
+test('Library hover wakes deferred observation only after its complete point and page read releases ownership',()=>authorDocument(async()=>{
+  const {value,rows,events}=fixture();let wakeups=0;
+  value.policyWatch={poke(){assert.equal(value.hoverTask,null);assert.ok(events.some(event=>typeof event==='string'&&event.startsWith('get:')));wakeups++;}};
+  await value.requestLibraryHover(rows[0]);assert.equal(wakeups,1);
+}));
+
 test('Visible hover owns and releases its viewport callback when resized or cancelled',()=>authorDocument(async()=>{
   const {value,rows,host}=fixture(),listeners=new Map(),viewport=value.workspace.ownerDocument.defaultView;viewport.addEventListener=(event,callback)=>listeners.set(event,callback);viewport.removeEventListener=(event,callback)=>{if(listeners.get(event)===callback)listeners.delete(event);};
   await value.requestLibraryHover(rows[0]);assert.equal(listeners.size,1);listeners.get('resize')();assert.equal(host.hidden,true);assert.equal(listeners.size,0);assert.equal(value.getLibraryHover().viewport,null);

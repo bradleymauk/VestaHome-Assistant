@@ -8,7 +8,7 @@ import {withRecordDom,recordNode} from './record-test-dom.mjs';
 
 function schedule(){
   const panel=Object.create(SchedulePanel.prototype),nodes=new Map();panel.q=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};
-  panel.client={connected:true,pending:null};panel.workspace={capabilities:{display:{}},values:new Set(['B','Blank'])};panel.renderer=()=>{};panel.syncConnected=()=>{};panel.connectedWatch=1;
+  panel.client={connected:true,pending:null};panel.workspace={capabilities:{display:{}},values:new Set(['B','Blank'])};panel.renderer=()=>{};panel.syncConnected=()=>{};panel.connectedWatch={resume(){}};
   panel.dialog={querySelectorAll:()=>panel.q('[data-rows]').querySelectorAll('.schedule-select')};
   panel.page={state:'ready',connected:true,store_id:'store',generation:'1',policy_revision:'1',targets:[{id:'target',name:'Board'}],entries:[]};
   panel.page.entries=Array.from({length:8},(_,index)=>({id:String(index),target_id:'target',local:'2030-01-02T03:04',zone:'UTC',repeat:'weekly',state:index===1?'missed':'active',reason:index===1?'late':'',redacted:index===7,can_edit:index!==7,can_cancel:index!==7}));

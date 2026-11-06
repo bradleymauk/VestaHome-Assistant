@@ -48,6 +48,10 @@ class SqliteLibrary:
                             attribution_store.commit(connection, metadata.collection_id, result)
                         self._before_commit(connection)
                         connection.execute("COMMIT")
+                        if records.changed:
+                            from .refresh_changes import changed
+
+                            changed(self, "library")
                         self._after_commit()
                     return result
                 except BaseException:

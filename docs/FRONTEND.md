@@ -1,5 +1,35 @@
 # HA-003 frontend implementation and validation boundary
 
+BACK-150 uses the existing HA connection for a shared, values-free observation
+subscription negotiated by observation_version in native capabilities. A WeakMap
+multiplexes Library, Schedule, History, Boards and Computers listeners across
+cards/panels, retaining actual subscription/unsubscribe drainage across owner
+replacement. Strict sequence validation and one outstanding server event bound
+backpressure. ACK confirms a retained dirty bit, never mutation permission.
+
+Views coalesce authorized reads without entering foreground working state.
+Hidden/blocked views retain dirty state until visible or their explicit action
+settles; actions drain existing observations before dispatch. Old servers retain
+the existing visible-owner read fallback, while a supported failed subscription
+fails closed. Reconnect takes a new snapshot; a successful foreground read can
+renew a failed stream. Terminal authority changes clear protected panels and
+review dialogs immediately, including while a read or confirmation is pending.
+Unresolved operation receipts survive; no mutation is replayed.
+
+Library changed-generation reads stage board/category/thumbnail metadata before
+adoption and preserve surviving selection, focus and authorized dirty Rotation
+drafts. Actual Rotation source revalidation temporarily guards its affected
+controls and validates cached/baseline sources before retaining them. An open
+inline editor defers content adoption while bounded presentation reads revalidate
+every captured/visible source. A prepared confirmation is retired on an incoming
+change signal so it cannot hold stale private previews indefinitely. The large
+Deleted catalog hides its cached surface until its usual bounded read commits.
+Authority loss is never deferred. Hover owners explicitly wake retained dirty
+observations after their complete preview pipeline drains. Schedule
+and History keep surviving selection/previews when their exact record metadata
+is unchanged. Native board refresh retains dirty Settings drafts with the existing
+changed-state guidance. Manual refresh UX remains deferred under BACK-151.
+
 Managed History/Schedule help is linked with aria-describedby rather than a
 container title, so child controls and author badges do not inherit an extra
 native tooltip. HA loading copy uses lowercase platform labels without rewriting

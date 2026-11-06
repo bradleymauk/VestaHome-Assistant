@@ -19,7 +19,7 @@ export class LibraryHoverPreview {
     const owner=this.api.capture(row);if(!owner)return;
     this.cancel();this.owner=owner;
     const task=this.read(owner);this.task=task;
-    task.then(()=>{if(this.task===task)this.task=null;});return task;
+    task.then(()=>{if(this.task===task)this.task=null;this.api.settled?.();});return task;
   }
   async read(owner) {
     const valid=()=>this.owner===owner&&this.api.current(owner);

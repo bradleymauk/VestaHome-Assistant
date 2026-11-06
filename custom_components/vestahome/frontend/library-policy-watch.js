@@ -1,26 +1,42 @@
 // Owns the timer and pending reply, never DOM or private Library records.
 export class LibraryPolicyWatch {
-  constructor({read,current,blocked,revoked,changed}) {
+  constructor({read,current,blocked,revoked,changed,subscribe,contentBlocked=blocked,validateDeferred=async()=>{}}) {
     this.read=read;this.current=current;this.blocked=blocked;this.revoked=revoked;this.changed=changed;
     this.ticket=0;this.timer=null;this.pending=false;this.context=null;this.busyFailures=0;
+    this.subscribe=subscribe;
+    this.contentBlocked=contentBlocked;
+    this.validateDeferred=validateDeferred;
   }
   start(context) {
     const old=this.context;
-    if(old&&old.epoch===context.epoch&&old.session===context.session&&old.scope===context.scope)return;
-    this.cancel();this.context=context;this.schedule(this.ticket,context);
+    if(old&&old.epoch===context.epoch&&old.session===context.session&&old.scope===context.scope){this.subscription?.resume();return;}
+    this.cancel();this.context=context;const ticket=this.ticket;
+    this.subscription=this.subscribe?.({read:()=>this.poll(ticket,context),blocked:()=>!this.valid(ticket,context)||this.blocked(),closed:()=>{if(this.valid(ticket,context)){this.cancel();this.revoked();}}});
+    this.schedule(ticket,context);
   }
   cancel() {
     this.ticket++;if(this.timer!==null)clearTimeout(this.timer);
+    this.subscription?.stop();this.subscription=null;this.deferred=null;
     this.timer=null;this.context=null;this.pending=false;this.busyFailures=0;
   }
-  async drain(){try{await this.reading;}catch{/* The policy owner handles revocation; no write is retried. */}}
+  async drain(){try{await this.reading;await this.validation;}catch{/* The policy owner handles revocation; no write is retried. */}}
   valid(ticket,context) {return ticket===this.ticket&&this.context===context&&this.current(context);}
-  schedule(ticket,context) {
-    if(!this.valid(ticket,context))return;
+  poke(){
+    const deferred=this.deferred;
+    if(this.pending)return;
+    if(deferred&&this.valid(deferred.ticket,deferred.context)&&!this.contentBlocked()){
+      this.cancel();Promise.resolve(this.changed(deferred.context,deferred.policy)).catch(()=>this.revoked());return;
+    }
+    if(deferred&&!deferred.validated&&this.valid(deferred.ticket,deferred.context)&&!this.blocked()){this.poll(deferred.ticket,deferred.context);return;}
+    this.subscription?.poke();
+  }
+  schedule(ticket,context,retry=false) {
+    if(!this.valid(ticket,context)||this.pending)return;
+    if(this.subscription&&!retry)return;
     this.timer=setTimeout(()=>this.poll(ticket,context),1000);
   }
   async poll(ticket,context) {
-    if(!this.valid(ticket,context))return;
+    if(!this.valid(ticket,context)||this.pending)return;
     this.timer=null;
     if(this.blocked()){this.schedule(ticket,context);return;}
     this.pending=true;
@@ -34,6 +50,15 @@ export class LibraryPolicyWatch {
       if(authority&&(policy.collection!==authority.collection||policy.policy_revision!==authority.policy_revision)){this.cancel();this.revoked();return;}
       if(policy.generation!==context.scope.generation){
         if(authority&&this.changed){
+          if(this.contentBlocked()){
+            const deferred=this.deferred={ticket,context,policy,validated:false};
+            if(!this.blocked()){
+              const validation=this.validation=this.validateDeferred(context,policy);
+              try{await validation;if(this.valid(ticket,context))deferred.validated=true;}
+              finally{if(this.validation===validation)this.validation=null;}
+            }
+            if(this.valid(ticket,context)){this.pending=false;this.schedule(ticket,context);}return;
+          }
           if(this.blocked()){this.pending=false;this.schedule(ticket,context);return;}
           this.cancel();await this.changed(context,policy);
         }else{this.cancel();this.revoked();}
@@ -45,7 +70,7 @@ export class LibraryPolicyWatch {
       // A single exhausted contention window is not evidence of revocation.
       // Keep the verified view for one scheduled probe; repeated failures still
       // fail closed and fresh server authority remains mandatory for writes.
-      if(error?.code==='library_busy'&&++this.busyFailures<2){this.pending=false;this.schedule(ticket,context);return;}
+      if(error?.code==='library_busy'&&++this.busyFailures<2){this.pending=false;this.schedule(ticket,context,true);return;}
       this.cancel();this.revoked();
     }finally{if(this.reading===reading)this.reading=null;}
   }

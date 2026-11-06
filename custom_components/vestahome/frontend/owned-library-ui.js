@@ -9,7 +9,7 @@ export function installOwnedLibraryWrites(panel){
   const style=document.createElement('style');style.textContent='dialog.owned-library-review{width:min(680px,calc(100% - 40px));max-width:680px}.owned-library-review .owned-confirm{display:flex;gap:8px;align-items:center}.owned-library-review [data-confirm]{width:auto}.owned-library-review [data-current-review] details{padding:8px 0}.owned-library-review summary{cursor:pointer}.owned-library-review [data-current-review] .board{margin-top:8px}';panel.workspace.shadowRoot.append(style);
   panel.workspace.shadowRoot.append(dialog);dialogChrome(dialog);
   let settle=null;
-  const finish=value=>{const resolve=settle;settle=null;if(dialog.open)dialog.close();resolve?.(value);};
+  const finish=value=>{const resolve=settle;settle=null;if(dialog.open)dialog.close();for(const selector of ['[data-before]','[data-after]','[data-current-review]'])q(dialog,selector).replaceChildren();q(dialog,'[data-summary]').textContent='';resolve?.(value);};
   q(dialog,'[data-close]').onclick=()=>finish(false);dialog.addEventListener('cancel',event=>{event.preventDefault();finish(false);});dialog.addEventListener('close',()=>{if(!dialog.open)finish(false);});
   q(dialog,'[data-confirm]').onchange=()=>{q(dialog,'[data-submit]').disabled=!q(dialog,'[data-confirm]').checked;};
   q(dialog,'[data-submit]').onclick=()=>{if(q(dialog,'[data-confirm]').checked)finish(true);};

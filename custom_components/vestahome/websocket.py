@@ -75,6 +75,7 @@ def websocket_capabilities(hass, connection, msg):
     """Supply logical typing/display metadata, never native protocol mappings."""
     entries = hass.config_entries.async_entries(DOMAIN)
     from .board_settings_host import DATA_KEY as SETTINGS_KEY
+    from .library_host import DATA_KEY as LIBRARY_KEY
     from .playground_room_setup import required as room_setup_required
     from .workspace_status import workspace_status
 
@@ -98,6 +99,15 @@ def websocket_capabilities(hass, connection, msg):
         {
             "setup_status": workspace_status(
                 entries, lambda entry: _loaded_board(hass, entry.entry_id)
+            ),
+            **(
+                {"observation_version": 1}
+                if getattr(
+                    getattr(hass.data.get(LIBRARY_KEY), "refresh_changes", None),
+                    "enabled",
+                    False,
+                )
+                else {}
             ),
             "boards": [
                 {

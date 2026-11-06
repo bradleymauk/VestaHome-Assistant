@@ -179,6 +179,9 @@ class CombinedBoardSave:
                 if token is None:
                     raise BoardSettingsError("invalid_board_settings")
                 await self.execute(lambda: self.journal.replace(intent, None))
+                from .refresh_changes import changed
+
+                changed(self, "boards")
                 return state
             return await self._finish(intent, admission)
 
@@ -219,6 +222,9 @@ class CombinedBoardSave:
         # restart can detect/recover a lost native write. An in-memory readback
         # is not a native filesystem durability fence.
         await self.execute(lambda: self.journal.replace(intent, replace(intent, completed=True)))
+        from .refresh_changes import changed
+
+        changed(self, "boards")
         return state
 
     async def async_stop(self, _event=None):

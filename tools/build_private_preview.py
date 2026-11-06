@@ -128,6 +128,8 @@ MODULES = (
     "template-client.js",
     "template-panel.js",
     "history-panel.js",
+    "quiet-observation.js",
+    "refresh-subscription.js",
     "board-hover.js",
     "playground-guide.js",
     "guide-bit-hover.js",

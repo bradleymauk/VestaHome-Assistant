@@ -25,6 +25,66 @@ class VestaHomeConfigFlow(BoardSetupFlow, ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
+    async def async_step_import(self, user_input=None):
+        """Only the retained approved-computer import owner supplies this source."""
+        from .physical_import import OPTION, take_flow
+        from .physical_import_wire import profile as validate_profile
+        from .shared_board_application import PENDING
+
+        supplied = take_flow(self.hass, self.context.get("vestahome_import_permit"))
+        if supplied is None:
+            return self.async_abort(reason="configuration_changed")
+        user_input, admission = supplied.payload, supplied.admission
+        profile = validate_profile(user_input["profile"])
+        credential, receipt = user_input["credential"], user_input["receipt"]
+        admission()
+        room = profile["room"]
+        from homeassistant.helpers import area_registry
+
+        from .domain.hardware_identity import identity_key
+
+        if profile["room_selection"] == "unresolved" or (
+            room is not None
+            and area_registry.async_get(self.hass).async_get_area(room["id"]) is None
+        ):
+            return self.async_abort(reason="configuration_changed")
+        self._check_import_unique(profile["endpoint"], profile["name"], profile["board_id"])
+        draft = ConnectionDraft(profile["endpoint"], credential["local_api_key"])
+        await async_verify_connection(self.hass, draft)
+        admission()
+        self._setup_alive()
+        self._check_import_unique(profile["endpoint"], profile["name"], profile["board_id"])
+        await self.async_set_unique_id(identity_key(profile["board_id"]))
+        admission()
+        self._abort_if_unique_id_configured()
+        if (
+            room is not None
+            and area_registry.async_get(self.hass).async_get_area(room["id"]) is None
+        ):
+            return self.async_abort(reason="configuration_changed")
+        return self.async_create_entry(
+            title=profile["name"],
+            data={
+                CONF_ORIGIN: draft.origin,
+                CONF_API_KEY: draft.api_key,
+                "board_id": profile["board_id"],
+                **(
+                    {"enablement_token": credential["enablement_token"]}
+                    if credential["enablement_token"] is not None
+                    else {}
+                ),
+            },
+            options={
+                PENDING: True,
+                OPTION: [receipt],
+                "setup_appearance": profile["appearance"],
+                "special_bit": profile["special_bit"],
+                "initial_area_id": None if room is None else room["id"],
+                "initial_polling": True,
+                "subscribe_to_updates": True,
+            },
+        )
+
     def async_create_entry(self, *, title, data, options=None, **kwargs):
         """Capture the trusted principal in the native entry's persistence unit."""
         from .native_attribution import options as attributed_options

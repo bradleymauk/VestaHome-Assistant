@@ -193,6 +193,16 @@ test('An uncertain History deletion survives reconnect and only checks the exact
   await assert.rejects(c.delete(historyDeletion(scope,[second],second)),{code:'history_action_pending'});
   c.disconnect();c.connect(hass);fail=false;await c.delete(c.pending);assert.deepEqual(requests,[payload,payload]);assert.equal(c.pending,null);
 });
+
+test('A late deletion response after observation retirement retains its original instead of consuming the receipt',async()=>{
+  for(const mode of ['retire','disconnect']){
+    const payload=historyDeletion(scope,[identity],operation),c=client({});let release;
+    const connection={connected:true};c.connect({connection,callWS:()=>new Promise(resolve=>release=resolve)});
+    const pending=c.delete(payload);if(mode==='retire')c.retire();else connection.connected=false;
+    release({payload:JSON.stringify({schema_version:2,store_id:store,revision:'4',entries:[],deletion:{operation_id:operation,revision:'4',deleted_count:1}})});
+    await assert.rejects(pending,{code:'history_session_changed'});assert.equal(c.pending,payload);assert.equal(c.busy,false);
+  }
+});
 test('An expired original History request is refused, not retried at a new generation',async()=>{
   const payload=historyDeletion(scope,[identity],operation),c=client({});let count=0;
   c.connect({connection:{connected:true},callWS:async()=>{count++;throw Object.assign(new Error('safe'),{code:'stale_history'});}});

@@ -113,3 +113,9 @@ async def attach(hass, library):
     native_owner = hass.data.get(DATA_KEY)
     if native_owner is not None and native_owner.management is not None:
         attach_room_observer(hass, library, native_owner.management.native, rooms)
+        from .physical_import import PhysicalBoardImport
+
+        library.physical_board_import = PhysicalBoardImport(library, native_owner.management.native)
+        from .native_board_edit import NativeBoardEdit
+
+        library.native_board_edit = NativeBoardEdit(library, native_owner.management.native)

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {BoardHover} from '../custom_components/vestahome/frontend/board-hover.js';
+import {HistoryPanel} from '../custom_components/vestahome/frontend/history-panel.js';
+import {ManagePanel} from '../custom_components/vestahome/frontend/manage-panel.js';
 import {ScheduleClient,schedulePage} from '../custom_components/vestahome/frontend/schedule-panel.js';
 import {UI_LABELS} from '../custom_components/vestahome/frontend/shared-labels.js';
 
@@ -36,6 +38,18 @@ test('Shared board hover admits only a current read, never changes selection, an
   const wait=deferred(),task=hover.show(row,()=>wait.promise,()=>true);hover.cancel();wait.resolve({name:'Stale',message});await task;assert.equal(paints.length,1);
   await hover.show(row,async()=>({name:'History',message}),()=>false);assert.equal(paints.length,1);
   await hover.show(row,async()=>({name:'History',message}),()=>true);let stopped=0;dialog.listeners.get('keydown')({key:'Escape',preventDefault(){stopped++;},stopPropagation(){stopped++;}});assert.equal(stopped,2);assert.equal(hover.host.hidden,true);
+}));
+
+test('A History push received during hover waits for the complete preview and wakes when it settles',()=>documentFixture(async()=>{
+  let receive,reads=0;const connection={connected:true,addEventListener(){},removeEventListener(){},async subscribeMessage(callback){receive=callback;return ()=>{};},async sendMessagePromise(){}};
+  const workspace={isConnected:true,_hass:{connection},capabilities:{observation_version:1}},dialog=node(),row=node(),scope={revision:'1',entries:[]};
+  row.ownerDocument={defaultView:{innerWidth:1000,innerHeight:600,addEventListener(){},removeEventListener(){}}};
+  const manager=Object.assign(Object.create(ManagePanel.prototype),{workspace,dialog:{open:true},active:'history'});
+  const panel=manager.history=Object.assign(Object.create(HistoryPanel.prototype),{workspace,scope,dialog,confirm:{open:false},client:{busy:false,pending:null,list:async()=>{reads++;return scope;}},epoch:1,working:false});
+  const hover=panel.hover=new BoardHover(dialog,()=>{},{settled:()=>manager.historyWatch.poke()});manager.watchHistory();await new Promise(resolve=>setImmediate(resolve));
+  const gate=deferred(),preview=hover.show(row,async()=>{panel.client.busy=true;try{await gate.promise;return {name:'History',message};}finally{panel.client.busy=false;}},()=>true);
+  receive({version:1,subscription:1,sequence:'1',scopes:['history']});await Promise.resolve();assert.equal(reads,0);
+  gate.resolve();await preview;await manager.historyWatch.drain();assert.equal(reads,1);manager.stopHistoryWatch();
 }));
 
 test('Saved, Deleted and History hover never cover row actions or duplicate an inline preview',()=>documentFixture(async()=>{

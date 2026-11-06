@@ -142,19 +142,20 @@ export class RotationEditor{
     if(this.navigationDivider)this.navigationDivider.hidden=!sections;
     q(this.owner.library,'.library-detail').hidden=this.active;
     if(this.active)for(const button of this.owner.library.querySelectorAll('footer [data-load],footer [data-delete],footer [data-owned-copy]'))button.hidden=true;
-    for(const selector of ['now','schedule'])rotationControl(this,'[data-'+selector+']').disabled=this.owner.working||this.owner.client.unresolved||!!this.pending||this.entries.length<2;
+    const refreshing=!!this.refreshPending;
+    for(const selector of ['now','schedule'])rotationControl(this,'[data-'+selector+']').disabled=this.owner.working||refreshing||this.owner.client.unresolved||!!this.pending||this.entries.length<2;
     rotationControl(this,'[data-now]').disabled=rotationControl(this,'[data-now]').disabled||!this.target.value;
     rotationControl(this,'[data-schedule]').disabled=rotationControl(this,'[data-schedule]').disabled||!this.target.value;
     rotationControl(this,'[data-original]').hidden=rotationControl(this,'[data-acknowledge]').hidden=!this.pending;
-    for(const surface of [this.host,this.layout?.footer].filter(Boolean))for(const control of surface.querySelectorAll('input,select,button:not([data-now]):not([data-schedule])'))control.disabled=this.owner.working||this.owner.client.unresolved;
-    this.navigation?.sync(this.owner.working||this.owner.client.unresolved);
+    for(const surface of [this.host,this.layout?.footer].filter(Boolean))for(const control of surface.querySelectorAll('input,select,button:not([data-now]):not([data-schedule])'))control.disabled=this.owner.working||refreshing||this.owner.client.unresolved;
+    this.navigation?.sync(this.owner.working||refreshing||this.owner.client.unresolved);
     this.browser?.sync();
     this.categories?.sync();
     this.layout?.sync();this.targetPreview?.update();
-    rotationControl(this,'[data-save]').disabled=this.owner.working||this.owner.client.unresolved||this.entries.length<2;
-    rotationControl(this,'[data-rotation-delete]').disabled=this.owner.working||this.owner.client.unresolved||!this.saved||!!this.showDeleted;
-    for(const control of this.host.querySelectorAll('[data-left],[data-right],[data-remove]'))control.disabled=this.owner.working||this.owner.client.unresolved||!this.selected;
-    this.transition?.setDisabled(!this.active||!!this.opening||this.owner.working||this.owner.client.unresolved||!this.selected);
+    rotationControl(this,'[data-save]').disabled=this.owner.working||refreshing||this.owner.client.unresolved||this.entries.length<2;
+    rotationControl(this,'[data-rotation-delete]').disabled=this.owner.working||refreshing||this.owner.client.unresolved||!this.saved||!!this.showDeleted;
+    for(const control of this.host.querySelectorAll('[data-left],[data-right],[data-remove]'))control.disabled=this.owner.working||refreshing||this.owner.client.unresolved||!this.selected;
+    this.transition?.setDisabled(!this.active||!!this.opening||this.owner.working||refreshing||this.owner.client.unresolved||!this.selected);
     this.carousel?.setDisabled(this.owner.working||this.owner.client.unresolved||!!this.refreshPending);
     if(this.pending)for(const selector of ['original','acknowledge'])rotationControl(this,'[data-'+selector+']').disabled=this.owner.working;
   }

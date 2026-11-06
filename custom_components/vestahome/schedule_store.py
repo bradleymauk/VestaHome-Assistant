@@ -118,7 +118,11 @@ class ScheduleStore:
                 if before_commit is not None:
                     before_commit()
                 connection.execute("COMMIT")
-            return self.snapshot()
+            result = self.snapshot()
+            from .refresh_changes import changed
+
+            changed(self, "schedules")
+            return result
         except sqlite3.Error, OSError:
             raise ScheduleError("schedules_unavailable") from None
 
@@ -320,6 +324,9 @@ class ScheduleStore:
                         before_commit()
                 connection.execute("COMMIT")
                 if write:
+                    from .refresh_changes import changed
+
+                    changed(self, "schedules")
                     self._after_commit()
                 return result
         except ScheduleError:

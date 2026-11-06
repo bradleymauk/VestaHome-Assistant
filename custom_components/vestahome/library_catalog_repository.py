@@ -84,6 +84,10 @@ class CatalogRepository:
                         if before_commit is not None:
                             before_commit()
                     connection.execute("COMMIT")
+                    if records.changed:
+                        from .refresh_changes import changed
+
+                        changed(self, "library")
                     if write:
                         self._after_commit()
                     return result

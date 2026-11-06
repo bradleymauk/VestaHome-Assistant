@@ -30,6 +30,7 @@ async def async_setup(hass, config):
     from .profile_websocket import websocket_profile
     from .publish_actions_host import setup_publish_actions
     from .publish_actions_websocket import websocket_publish_actions
+    from .refresh_websocket import setup_observation, websocket_observe, websocket_observe_ack
     from .schedule_websocket import setup_schedules, websocket_schedules
     from .setup_diagnostics import report_setup_issue, setup_stage
     from .source_preview_websocket import websocket_source_preview
@@ -45,6 +46,8 @@ async def async_setup(hass, config):
     setup_stage("commands")
     setup_publish_actions(hass)
     websocket_api.async_register_command(hass, websocket_publish_actions)
+    websocket_api.async_register_command(hass, websocket_observe)
+    websocket_api.async_register_command(hass, websocket_observe_ack)
     connection_state = begin_setup(hass)
     setup_adoption_control(hass)
     setup_gateway_management(hass)
@@ -80,6 +83,7 @@ async def async_setup(hass, config):
         report_setup_issue(error)  # Unreadable policy stays unavailable.
     setup_stage("board_settings")
     await async_setup_board_settings(hass)
+    setup_observation(hass, library)
     setup_stage("gateway")
     await async_setup_gateway(hass, config.get(DOMAIN, {}))
     if library.connected_library is not None:

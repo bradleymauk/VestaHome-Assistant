@@ -392,6 +392,9 @@ class LibraryService:
             self._state = "failed"
 
     async def _perform(self, call):
+        changes = getattr(self, "refresh_changes", None)
+        if changes is not None:
+            changes.bind_sources()
         try:
             return _Outcome(await self._executor(call))
         except HistoryError as error:

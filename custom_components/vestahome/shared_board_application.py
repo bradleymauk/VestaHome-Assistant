@@ -9,6 +9,7 @@ from .domain.shared_board_configuration import project
 from .domain.shared_settings import SharedSettingsError
 
 PENDING = "shared_configuration_pending"
+KEEP_ROOM = object()
 
 
 class SharedBoardApplication:
@@ -35,6 +36,21 @@ class SharedBoardApplication:
         if error:
             raise SharedSettingsError(error)
         return result
+
+    async def run_owned(self, operation):
+        """Share the existing native configuration backup/shutdown admission owner."""
+        if self.closed or self.busy or self.backup_held or self.library.service.backup_paused:
+            raise SharedSettingsError("shared_board_application_unavailable")
+        self.pending = asyncio.create_task(operation(), name="vestahome-physical-import")
+
+        def finished(task):
+            if not task.cancelled():
+                task.exception()
+            if self.pending is task:
+                self.pending = None
+
+        self.pending.add_done_callback(finished)
+        return await asyncio.shield(self.pending)
 
     async def _retained(self, hass, target, admission, metadata_only):
         try:
@@ -103,7 +119,9 @@ class SharedBoardApplication:
             await asyncio.shield(self.pending)
 
 
-async def apply_entry(hass, management, target, proposed, check, *, metadata_only=False):
+async def apply_entry(
+    hass, management, target, proposed, check, *, metadata_only=False, room=KEEP_ROOM
+):
     """Use native config-entry persistence and the existing secret-free metadata journal."""
     from homeassistant.const import CONF_API_KEY
 
@@ -135,7 +153,12 @@ async def apply_entry(hass, management, target, proposed, check, *, metadata_onl
     native_before = management.native.capture()
     management.native.validate(
         tuple(
-            replace(row, name=proposed.name, special_bit=proposed.special_bit)
+            replace(
+                row,
+                name=proposed.name,
+                special_bit=proposed.special_bit,
+                **({"area_id": room} if room is not KEEP_ROOM else {}),
+            )
             if row.entry_id == target
             else row
             for row in native_before
@@ -164,12 +187,17 @@ async def apply_entry(hass, management, target, proposed, check, *, metadata_onl
     state = await management.snapshot(current)
     before = management.native.capture()
     after = tuple(
-        replace(row, name=proposed.name, special_bit=proposed.special_bit)
+        replace(
+            row,
+            name=proposed.name,
+            special_bit=proposed.special_bit,
+            **({"area_id": room} if room is not KEEP_ROOM else {}),
+        )
         if row.entry_id == target
         else row
         for row in before
     )
-    profiles = {row["entry_id"]: row["appearance"] for row in state["boards"]}
+    profiles = {row["entry_id"]: row["appearance"] or "Black" for row in state["boards"]}
     profiles[target] = proposed.appearance
     request = dict(
         revision=state["revision"],

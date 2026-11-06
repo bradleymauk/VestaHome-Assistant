@@ -23,6 +23,7 @@ import {ThemedTitles} from './themed-tooltip.js';
 import {scheduleAccentRefresh,cancelAccentRefresh} from './text-theme.js';
 import {NativeRoomRefresh} from './native-room-refresh.js';
 import {PlaygroundRoomSetup} from './playground-room-setup.js';
+import {watchRefresh} from './refresh-subscription.js';
 
 const COLORS = new Set(COLOR_VALUES.filter(value=>value!=='Blank'));
 import {transitionPicker,wireTransitionTuning,syncTransitionTuning} from './transition-controls.js';
@@ -66,14 +67,14 @@ class VestaHomeView extends HTMLElement {
     const changed = this._hass?.connection !== value.connection;
     if (changed) { this.settingsPanel?.disconnect();this.boardSettings=null;this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.stopPreview?.();this.loadGeneration++; this.loading=false; this.session.disconnect(); this.capabilities=null; }
     this._hass = value;
-    if(changed){this.nativeRoomRefresh?.disconnect();this.initialRoomSetup?.disconnect();}
+    if(changed){this.metadataWatch?.stop();this.metadataWatch=null;this.nativeRoomRefresh?.disconnect();this.initialRoomSetup?.disconnect();}
     else this.nativeRoomRefresh?.changed(previous,value);
     if(this.isConnected)scheduleAccentRefresh(this);
     if (this.isConnected && (changed || !this.capabilities)) this.load();
   }
   get hass() { return this._hass; }
   connectedCallback() { scheduleAccentRefresh(this);globalThis.addEventListener?.('hashchange',this.settingsLinkHandler);this.startCurrentMotion();if (this._hass) this.load();this.settingsLinkHandler(); }
-  disconnectedCallback() { this.nativeRoomRefresh?.disconnect();this.initialRoomSetup?.disconnect();cancelAccentRefresh(this);globalThis.removeEventListener?.('hashchange',this.settingsLinkHandler);this.settingsPanel?.disconnect();this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.loadGeneration++; this.copyGeneration=(this.copyGeneration||0)+1; this.copyDialog?.close(); if(this.copyText) this.copyText.value=''; this.loading = false; this.session.disconnect(); }
+  disconnectedCallback() { this.metadataWatch?.stop();this.metadataWatch=null;this.nativeRoomRefresh?.disconnect();this.initialRoomSetup?.disconnect();cancelAccentRefresh(this);globalThis.removeEventListener?.('hashchange',this.settingsLinkHandler);this.settingsPanel?.disconnect();this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.loadGeneration++; this.copyGeneration=(this.copyGeneration||0)+1; this.copyDialog?.close(); if(this.copyText) this.copyText.value=''; this.loading = false; this.session.disconnect(); }
   async load() {
     if (!this._hass || !this.isConnected || this.loading) return;
     this.loading = true;
@@ -103,6 +104,8 @@ class VestaHomeView extends HTMLElement {
       if(this.hasAttribute('workspace')){
         this.nativeRoomRefresh??=new NativeRoomRefresh(this);this.initialRoomSetup??=new PlaygroundRoomSetup(this);
         this.nativeRoomRefresh.refresh().then(()=>this.initialRoomSetup.check());
+        this.metadataWatch??=watchRefresh(this,{scope:'boards',read:()=>this.nativeRoomRefresh.refresh(),closed:()=>{this.nativeRoomRefresh.disconnect();this.boardSettings=null;this.settingsPanel?.boards?.close();}});
+        this.metadataWatch.resume();
       }
     } catch {
       if (generation === this.loadGeneration) {

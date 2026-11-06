@@ -127,7 +127,11 @@ class SharedSettingsStore:
                     before_commit()
                 connection.commit()
             self._marker()
-            return self.read()
+            result = self.read()
+            from .refresh_changes import changed
+
+            changed(self, "boards", "schedules")
+            return result
         except OSError, sqlite3.Error, BoardSettingsError:
             raise SharedSettingsError("shared_settings_unavailable") from None
 
@@ -207,6 +211,31 @@ class SharedSettingsStore:
     def read(self):
         return self._run(lambda _connection, current: current)
 
+    def _native_edit_revision(self, revision):
+        """Internal original proof for native-only edits; never creates a receipt."""
+        if type(revision) is not int or revision < 1:
+            raise SharedSettingsError("shared_settings_unavailable")
+
+        def read(connection, current):
+            if revision == current.revision:
+                return current
+            if revision == 1:
+                row = connection.execute(
+                    "SELECT expected FROM receipts WHERE revision=2"
+                ).fetchone()
+            else:
+                row = connection.execute(
+                    "SELECT proposed FROM receipts WHERE revision=?", (revision,)
+                ).fetchone()
+            if row is None:
+                raise SharedSettingsError("shared_settings_unavailable")
+            snapshot = SharedSettings(row[0])
+            if snapshot.context != self.context or snapshot.revision != revision:
+                raise SharedSettingsError("shared_settings_unavailable")
+            return snapshot
+
+        return self._run(read)
+
     def snapshot(self):
         """Admit complete settings and every original within one read transaction."""
         return self._run(
@@ -269,6 +298,9 @@ class SharedSettingsStore:
             )
             fence.claim()
             connection.commit()
+            from .refresh_changes import changed
+
+            changed(self, "boards", "schedules")
             return proposed
 
         return self._run(update, write=True)

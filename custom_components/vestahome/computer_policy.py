@@ -172,6 +172,9 @@ class ComputerPolicyStore:
                     os.fsync(marker.fileno())
             stage = "replace"
             os.replace(temporary, self.path)
+            from .refresh_changes import changed
+
+            changed(self, "computers", "library", "schedules", "history", "boards")
             self.observed = True
             stage = "directory_sync"
             if os.name == "posix":

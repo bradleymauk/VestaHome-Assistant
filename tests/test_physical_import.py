@@ -1,0 +1,550 @@
+"""Owned import over real shared SQL and native metadata, fake HA creation/network."""
+
+import ast
+import asyncio
+import json
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+from uuid import uuid4
+
+from custom_components.vestahome.board_management import BoardManagement
+from custom_components.vestahome.board_save_journal import BoardSaveJournal
+from custom_components.vestahome.board_save_transaction import CombinedBoardSave
+from custom_components.vestahome.board_settings_host import DATA_KEY, BoardSettingsHost
+from custom_components.vestahome.board_settings_store import BoardSettingsStore
+from custom_components.vestahome.connected_library_wire import parse as parse_connected
+from custom_components.vestahome.domain.configuration import ConnectionDraft
+from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.physical_import import (
+    OPTION,
+    PhysicalBoardImport,
+    configuration_admission,
+    reserve_flow,
+    take_flow,
+)
+from custom_components.vestahome.physical_import_wire import parse
+from custom_components.vestahome.shared_board_application import PENDING
+from tests import test_connected_board_settings as settings_tests
+from tests.test_board_management import native_fixture
+from tests.test_board_setup import flow_fixture
+from tests.test_connected_library import ConnectedLibraryFixture
+from tests.test_gateway_guarded_ledger import PollingWorkerLoop
+
+
+class PhysicalImportFixture(ConnectedLibraryFixture):
+    loop_factory = PollingWorkerLoop
+    asyncSetUp = settings_tests.ConnectedBoardSettingsTests.asyncSetUp
+    worker = settings_tests.ConnectedBoardSettingsTests.worker
+    send = settings_tests.ConnectedBoardSettingsTests.send
+    call = settings_tests.ConnectedBoardSettingsTests.call
+    initialize = settings_tests.ConnectedBoardSettingsTests.initialize
+    setup_settings = settings_tests.ConnectedBoardSettingsTests.setup_settings
+
+    async def setup_import(self, *, playground_only=False):
+        self.setup_settings()
+        self.hardware, self.entries, self.devices = native_fixture()
+        self.entries.entry.data = dict(
+            board_id="hardware-board", origin="http://192.0.2.1", api_key="existing-private-key"
+        )
+        self.entries.entry.options = dict(setup_appearance="Black")
+        self.entries.entry.title = "Shared board"
+        self.devices.device.area_id = "area-a"
+        self.device_rows = {"board-a": self.devices.device}
+        self.devices.async_get_device_by_identifier = lambda _identifier, key: self.device_rows.get(
+            key
+        )
+        self.library.connected_board_settings.capture = self.capture
+        self.library.connected_board_settings.rooms = lambda: dict(
+            floors=[],
+            rooms=[
+                dict(id="area-a", name="Living room", floor=None, icon=None),
+                dict(id="area-b", name="Office", floor=None, icon=None),
+            ],
+        )
+        self.coordinators = {"board-a": SimpleNamespace(closed=False, virtual=False)}
+        self.library.connected_library.publications.resolve = self.coordinators.get
+        self.importer = self.library.physical_board_import = PhysicalBoardImport(
+            self.library, self.hardware
+        )
+        native_store = BoardSettingsStore(self.directory / "native-settings")
+        self.native_journal = BoardSaveJournal(self.directory / "native-save")
+        native_owner = BoardSettingsHost(native_store, self.worker)
+        await native_owner.read()
+        transaction = CombinedBoardSave(
+            native_store, self.native_journal, self.worker, self.hardware
+        )
+        native_owner.management = BoardManagement(native_owner, transaction, self.hardware)
+        self.hardware.hass.data = {DATA_KEY: native_owner}
+        if playground_only:
+            self.entries.entry.title = "Playground"
+            self.entries.entry.data = {"playground": True}
+            self.entries.entry.options = {}
+            self.coordinators["board-a"].virtual = True
+        await self.initialize()
+        self.collection = (await self.send("alice", "policy"))["collection"]
+        self.source = dict(
+            board_id="second-hardware",
+            name="Second board",
+            location="Office",
+            endpoint="http://192.0.2.2",
+            appearance="White",
+            special_bit="Degree",
+            room=None,
+            room_selection="unresolved",
+        )
+        self.creations = []
+
+        async def flow(_domain, *, context, data):
+            self.assertIsNone(data)
+            self.assertNotIn("synthetic-source-key", json.dumps(context))
+            supplied = take_flow(self.hardware.hass, context["vestahome_import_permit"])
+            supplied.admission()
+            data = supplied.payload
+            self.creations.append(data)
+            profile = data["profile"]
+            entry = SimpleNamespace(
+                entry_id="created-board",
+                title=profile["name"],
+                domain="vestahome",
+                data=dict(
+                    board_id=profile["board_id"],
+                    origin=profile["endpoint"],
+                    api_key=data["credential"]["local_api_key"],
+                ),
+                options={
+                    OPTION: [data["receipt"]],
+                    PENDING: True,
+                    "setup_appearance": profile["appearance"],
+                    "special_bit": profile["special_bit"],
+                },
+                pref_disable_polling=False,
+                modified_at=0,
+            )
+            self.entries.rows[entry.entry_id] = entry
+            self.device_rows[entry.entry_id] = SimpleNamespace(
+                id="created-device",
+                area_id=None if profile["room"] is None else profile["room"]["id"],
+            )
+            return dict(type="create_entry", result=entry)
+
+        async def reload(key):
+            self.coordinators[key] = SimpleNamespace(closed=False, virtual=False)
+            self.entries.reloads.append(key)
+            return True
+
+        self.entries.flow = SimpleNamespace(async_init=flow)
+        self.entries.async_reload = reload
+
+    def capture(self):
+        names = {row["area_id"]: row["name"] for row in self.hardware.areas()}
+        return [
+            dict(
+                native=row.entry_id,
+                board_id=row.board_id,
+                name=row.name,
+                location=names.get(row.area_id, "Not set"),
+                endpoint=row.origin,
+                appearance=self.hardware.appearance(row.entry_id),
+                special_bit=row.special_bit,
+                provider="Local",
+                device_type="Flagship",
+            )
+            for row in self.hardware.capture()
+            if not row.virtual
+        ]
+
+    async def review(self, actor="alice", operation=None, profile=None):
+        return await self.send(
+            actor,
+            "physical_board_import_review",
+            collection=self.collection,
+            operation=operation or str(uuid4()),
+            profile=profile or self.source,
+        )
+
+    async def commit(self, reviewed, actor="alice", credential="synthetic-source-key"):
+        with patch("custom_components.vestahome.board_native.apply_initial_settings"):
+            return await self.send(
+                actor,
+                "physical_board_import_commit",
+                collection=self.collection,
+                operation=reviewed["operation"],
+                review=reviewed["review"],
+                profile=reviewed["profile"],
+                credential=None
+                if credential is None
+                else dict(local_api_key=credential, enablement_token=None),
+            )
+
+
+class PhysicalImportTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCase):
+    async def test_all_approved_roles_review_without_key_or_writes_and_auto_match_room(self):
+        await self.setup_import()
+        before = {path: path.read_bytes() for path in self.directory.rglob("*") if path.is_file()}
+        for actor in ("alice", "owner", "admin"):
+            result = await self.review(actor)
+            self.assertEqual(result["mode"], "create")
+            self.assertFalse(result["requires_room"])
+            self.assertEqual(result["profile"]["room"]["id"], "area-b")
+            self.assertNotIn("key", json.dumps(result))
+        self.assertEqual(
+            before,
+            {path: path.read_bytes() for path in self.directory.rglob("*") if path.is_file()},
+        )
+        self.assertEqual(self.creations, [])
+
+    async def test_user_creates_real_profile_binding_and_private_key_then_ready_original(self):
+        await self.setup_import()
+        reviewed = await self.review()
+        result = await self.commit(reviewed)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(len(self.creations), 1)
+        self.assertNotIn(PENDING, self.entries.rows["created-board"].options)
+        private = await self.library.board_provisioning.host.read(lambda: None)
+        self.assertEqual(private.bindings[result["target"]], "created-board")
+        self.assertEqual(private.resolve("created-board", "local_api_key"), "synthetic-source-key")
+        original = await self.send(
+            "alice",
+            "physical_board_import_original",
+            collection=self.collection,
+            operation=reviewed["operation"],
+        )
+        self.assertEqual(original, result)
+        self.assertNotIn("synthetic-source-key", json.dumps(result))
+        self.assertEqual(await self.commit(reviewed), result)
+        self.assertEqual(len(self.creations), 1)
+
+    async def test_matching_native_associates_without_overwriting_any_credentials_or_metadata(self):
+        await self.setup_import()
+        source = self.source | dict(board_id="hardware-board")
+        reviewed = await self.review(profile=source)
+        self.assertEqual(reviewed["mode"], "associate")
+        self.assertEqual(reviewed["profile"]["name"], "Shared board")
+        before = dict(self.entries.entry.data)
+        result = await self.commit(reviewed, credential=None)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(self.entries.entry.data, before)
+        self.assertEqual(self.entries.entry.title, "Shared board")
+        self.assertEqual(self.creations, [])
+        self.assertEqual(self.entries.reloads, [])
+
+    async def test_room_rename_policy_change_collision_and_controller_are_refused(self):
+        await self.setup_import()
+        reviewed = await self.review()
+        self.library.connected_board_settings.rooms = lambda: dict(floors=[], rooms=[])
+        with self.assertRaises(LibraryError):
+            await self.commit(reviewed)
+        with self.assertRaises(LibraryError):
+            await self.review("controller")
+        self.assertEqual(self.creations, [])
+
+    async def test_unknown_original_does_not_create_or_retry_and_foreign_actor_cannot_read(self):
+        await self.setup_import()
+        operation = str(uuid4())
+        unknown = await self.send(
+            "alice",
+            "physical_board_import_original",
+            collection=self.collection,
+            operation=operation,
+        )
+        self.assertEqual(unknown["status"], "unknown")
+        reviewed = await self.review(operation=operation)
+        await self.commit(reviewed)
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.send(
+                "owner",
+                "physical_board_import_original",
+                collection=self.collection,
+                operation=operation,
+            )
+        self.assertEqual(len(self.creations), 1)
+
+    async def test_failed_native_reload_keeps_held_receipt_without_replaying(self):
+        await self.setup_import()
+
+        async def failed(_key):
+            return False
+
+        self.entries.async_reload = failed
+        reviewed = await self.review()
+        result = await self.commit(reviewed)
+        self.assertEqual(result["status"], "held")
+        self.assertTrue(self.entries.rows["created-board"].options[PENDING])
+        self.assertEqual(await self.commit(reviewed), result)
+        self.assertEqual(len(self.creations), 1)
+
+    async def test_room_reconciliation_and_actor_bound_review_reject_changed_source(self):
+        await self.setup_import()
+        reviewed = await self.review(profile=self.source | dict(location="Unmatched"))
+        self.assertTrue(reviewed["requires_room"])
+        with self.assertRaises(LibraryError):
+            await self.commit(reviewed)
+        selected = reviewed["profile"] | dict(
+            room=dict(id="area-b", revision=reviewed["rooms"]["revision"]),
+            room_selection="selected",
+        )
+        reviewed = await self.review(operation=reviewed["operation"], profile=selected)
+        self.assertFalse(reviewed["requires_room"])
+        with self.assertRaises(LibraryError):
+            await self.commit(reviewed, actor="owner")
+        changed = reviewed | dict(profile=reviewed["profile"] | dict(name="Changed"))
+        with self.assertRaises(LibraryError):
+            await self.commit(changed)
+        self.assertEqual(self.creations, [])
+
+    async def test_backup_hold_and_revoked_source_block_before_native_creation(self):
+        await self.setup_import()
+        reviewed = await self.review()
+        self.library.board_configuration.backup_held = True
+        with self.assertRaises(LibraryError):
+            await self.commit(reviewed)
+        self.library.board_configuration.backup_held = False
+        await self.worker(
+            lambda: self.roles.change(
+                self.roles.read()["revision"],
+                lambda value: value["computers"]["alice"].update(approved=False),
+                lambda: None,
+            )
+        )
+        with self.assertRaises(LibraryError):
+            await self.commit(reviewed)
+        self.assertEqual(self.creations, [])
+
+    async def test_lost_commit_waiter_retains_native_hold_and_never_replays_creation(self):
+        await self.setup_import()
+        reviewed = await self.review()
+        created, release = asyncio.Event(), asyncio.Event()
+        original = self.importer.create_native
+
+        async def held(*args):
+            entry = await original(*args)
+            created.set()
+            await release.wait()
+            return entry
+
+        self.importer.create_native = held
+        task = asyncio.create_task(self.commit(reviewed))
+        await asyncio.wait_for(created.wait(), 3)
+        retained = self.library.board_configuration.pending
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertFalse(retained.done())
+        release.set()
+        await asyncio.wait_for(asyncio.shield(retained), 3)
+        original = await self.send(
+            "alice",
+            "physical_board_import_original",
+            collection=self.collection,
+            operation=reviewed["operation"],
+        )
+        self.assertEqual(original["status"], "held")
+        self.assertEqual(len(self.creations), 1)
+        self.assertTrue(self.entries.rows["created-board"].options[PENDING])
+        self.assertEqual(len((await self.call())["snapshot"]["boards"]), 1)
+
+    async def test_explicit_no_room_is_distinct_from_unresolved_and_can_create(self):
+        await self.setup_import()
+        unresolved = await self.review(profile=self.source | dict(location="Unmatched"))
+        self.assertTrue(unresolved["requires_room"])
+        reviewed = await self.review(profile=self.source | dict(room_selection="none"))
+        self.assertFalse(reviewed["requires_room"])
+        self.assertIsNone(reviewed["profile"]["room"])
+        self.assertEqual(reviewed["profile"]["location"], "Not set")
+        result = await self.commit(reviewed)
+        self.assertEqual(result["status"], "ready")
+        self.assertIsNone(self.device_rows["created-board"].area_id)
+
+    async def test_first_physical_import_with_only_native_playground_preserves_virtual_target(self):
+        await self.setup_import(playground_only=True)
+        self.assertEqual((await self.call())["snapshot"]["boards"], [])
+        result = await self.commit(await self.review())
+        self.assertEqual(result["status"], "ready")
+        snapshot = (await self.call())["snapshot"]
+        self.assertEqual(len(snapshot["boards"]), 1)
+        self.assertEqual(snapshot["boards"][0]["board_id"], "second-hardware")
+        self.assertEqual(self.entries.entry.data, {"playground": True})
+        journal = await self.worker(self.native_journal.load)
+        self.assertTrue(journal.completed)
+        self.assertEqual(dict(journal.after.profiles)["board-a"], "Black")
+
+    async def test_ready_original_detects_lost_native_area_on_fresh_owner_without_repair(self):
+        await self.setup_import()
+        reviewed = await self.review()
+        result = await self.commit(reviewed)
+        self.assertEqual(result["status"], "ready")
+        owner = self.hardware.hass.data[DATA_KEY]
+        owner.management = BoardManagement(
+            owner,
+            CombinedBoardSave(owner.store, self.native_journal, self.worker, self.hardware),
+            self.hardware,
+        )
+        self.device_rows["created-board"].area_id = None
+        writes = list(self.entries.writes)
+        original = await self.send(
+            "alice",
+            "physical_board_import_original",
+            collection=self.collection,
+            operation=reviewed["operation"],
+        )
+        self.assertEqual(original["status"], "held")
+        self.assertEqual(self.entries.writes, writes)
+        self.assertEqual(len(self.creations), 1)
+
+    async def test_native_flow_body_requires_unforgeable_owner_and_verifies_key_before_held_entry(
+        self,
+    ):
+        await self.setup_import()
+        flow, _progress, _areas, _resolve, activate, _verify = flow_fixture()
+        path = Path(__file__).parents[1] / "custom_components/vestahome/config_flow.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        cls = next(
+            row
+            for row in tree.body
+            if isinstance(row, ast.ClassDef) and row.name == "VestaHomeConfigFlow"
+        )
+        method = next(row for row in cls.body if getattr(row, "name", "") == "async_step_import")
+        verify = AsyncMock()
+        namespace = dict(
+            __package__="custom_components.vestahome",
+            ConnectionDraft=ConnectionDraft,
+            async_verify_connection=verify,
+            CONF_ORIGIN="origin",
+            CONF_API_KEY="api_key",
+        )
+        exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), "exec"), namespace)
+        body = namespace["async_step_import"]
+        flow.context = dict(vestahome_import_permit="forged")
+        self.assertEqual((await body(flow, {}))["type"], "abort")
+        verify.assert_not_awaited()
+        reviewed = await self.review()
+        payload = dict(
+            profile=reviewed["profile"],
+            credential=dict(local_api_key="synthetic-source-key", enablement_token=None),
+            receipt={"public": "receipt"},
+        )
+        flow.context = dict(vestahome_import_permit=reserve_flow(flow.hass, lambda: None, payload))
+        registry = SimpleNamespace(async_get_area=lambda key: key if key == "area-b" else None)
+        with patch.dict(
+            sys.modules,
+            {
+                "homeassistant.helpers": SimpleNamespace(
+                    area_registry=SimpleNamespace(async_get=lambda _hass: registry)
+                )
+            },
+        ):
+            result = await body(flow, None)
+        self.assertEqual(result["type"], "create_entry")
+        self.assertTrue(result["options"][PENDING])
+        self.assertEqual(result["options"]["initial_area_id"], "area-b")
+        self.assertEqual(result["data"]["api_key"], "synthetic-source-key")
+        self.assertNotIn("synthetic-source-key", json.dumps(result["options"]))
+        verify.assert_awaited_once()
+        activate.assert_not_awaited()
+
+    async def test_role_epoch_change_during_native_verification_denies_creation(self):
+        await self.setup_import()
+        flow, _progress, _areas, _resolve, _activate, _verify = flow_fixture()
+        path = Path(__file__).parents[1] / "custom_components/vestahome/config_flow.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        cls = next(
+            row
+            for row in tree.body
+            if isinstance(row, ast.ClassDef) and row.name == "VestaHomeConfigFlow"
+        )
+        method = next(row for row in cls.body if getattr(row, "name", "") == "async_step_import")
+        access = await self.worker(
+            lambda: self.library.connected_library.authority.capture(self.actors["alice"])
+        )
+        admission = configuration_admission(self.library, access, lambda: None, lambda _check: None)
+
+        async def revoke(_hass, _draft):
+            await self.worker(
+                lambda: self.roles.change(
+                    self.roles.read()["revision"],
+                    lambda value: value["computers"]["alice"].update(approved=False),
+                    lambda: None,
+                )
+            )
+
+        namespace = dict(
+            __package__="custom_components.vestahome",
+            ConnectionDraft=ConnectionDraft,
+            async_verify_connection=revoke,
+            CONF_ORIGIN="origin",
+            CONF_API_KEY="api_key",
+        )
+        exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), "exec"), namespace)
+        reviewed = await self.review()
+        payload = dict(
+            profile=reviewed["profile"],
+            credential=dict(local_api_key="synthetic-source-key", enablement_token=None),
+            receipt={"public": "receipt"},
+        )
+        flow.context = dict(vestahome_import_permit=reserve_flow(flow.hass, admission, payload))
+        registry = SimpleNamespace(async_get_area=lambda key: key if key == "area-b" else None)
+        with (
+            patch.dict(
+                sys.modules,
+                {
+                    "homeassistant.helpers": SimpleNamespace(
+                        area_registry=SimpleNamespace(async_get=lambda _hass: registry)
+                    )
+                },
+            ),
+            self.assertRaisesRegex(LibraryError, "connected_policy_changed"),
+        ):
+            await namespace["async_step_import"](flow, None)
+        flow.async_create_entry.assert_not_called()
+        self.assertIsNone(take_flow(flow.hass, flow.context["vestahome_import_permit"]))
+
+    def test_wire_rejects_playground_keys_in_review_and_asserted_native_authority(self):
+        request = dict(
+            version=2,
+            op="physical_board_import_review",
+            collection=str(uuid4()),
+            operation=str(uuid4()),
+            profile=dict(
+                board_id="hardware",
+                name="Physical",
+                location="Office",
+                endpoint="http://192.0.2.1",
+                appearance="Black",
+                special_bit="Heart",
+                room=None,
+                room_selection="unresolved",
+            ),
+        )
+        for extra in (dict(native="native"), dict(actor="admin"), dict(credential="private")):
+            with self.assertRaises(LibraryError):
+                parse(request | extra)
+        with self.assertRaises(LibraryError):
+            parse(request | dict(profile=request["profile"] | dict(name="Playground")))
+
+    def test_import_raw_utf8_limit_counts_whitespace_before_canonicalization(self):
+        request = dict(
+            version=2,
+            op="physical_board_import_review",
+            collection=str(uuid4()),
+            operation=str(uuid4()),
+            profile=dict(
+                board_id="hardware",
+                name="Café",
+                location="Office",
+                endpoint="http://192.0.2.1",
+                appearance="Black",
+                special_bit="Heart",
+                room=None,
+                room_selection="unresolved",
+            ),
+        )
+        payload = json.dumps(request, ensure_ascii=False, separators=(",", ":"))
+        bounded = payload + " " * (16384 - len(payload.encode("utf-8")))
+        self.assertEqual(len(bounded.encode("utf-8")), 16384)
+        self.assertEqual(parse_connected(bounded)["op"], "physical_board_import_review")
+        self.assertEqual(len(bounded + " "), 16384)
+        with self.assertRaisesRegex(LibraryError, "invalid_library_request"):
+            parse_connected(bounded + " ")

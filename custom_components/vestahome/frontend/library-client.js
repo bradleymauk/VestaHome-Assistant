@@ -55,6 +55,7 @@ export function ownedLibraryRead(request){
 export class LibraryClient {
   constructor(values) {this.values=values;this.hass=null;this.generation=0;this.busy=false;this.pending=null;this.catalog=false;this.owned=false;this.reads=new Map();this.readEpoch=0;this.cancelReads();this.ownedWriter=new OwnedLibraryWriter(this,libraryError,code=>ROLLED_BACK.has(code));}
   cancelReads(){this.readEpoch++;this.retireRead?.();this.reads.clear();this.readRetirement=new Promise(resolve=>{this.retireRead=resolve;});}
+  retire(){this.generation++;}
   connect(hass) {if(this.hass?.connection!==hass?.connection){this.generation++;this.cancelReads();this.catalog=false;this.owned=false;}this.hass=hass;}
   disconnect() {this.generation++;this.cancelReads();this.hass=null;this.catalog=false;this.owned=false;}
   async waitForIdle() {
@@ -78,7 +79,7 @@ export class LibraryClient {
       const request={type:'vestahome/library',action};
       if(payload!==undefined){request.payload=JSON.stringify(this.owned&&payload.version!==2?ownedLibraryRead(payload):payload);if(bytes(request.payload)>MAX_BYTES)throw libraryError('operation_too_large');}
       const reply=await hass.callWS(request);
-      if(generation!==this.generation||hass.connection!==this.hass?.connection)throw libraryError('library_session_changed');
+      if(generation!==this.generation||hass.connection!==this.hass?.connection||hass.connection?.connected===false)throw libraryError('library_session_changed');
       if(action!=='request'){require(object(reply)&&['new','starting','ready','failed','closing','closed'].includes(reply.state)&&(reply.error===null||typeof reply.error==='string')&&(reply.catalog===undefined||typeof reply.catalog==='boolean')&&(reply.connected===undefined||typeof reply.connected==='boolean')&&(!this.owned||reply.connected===true));this.catalog=reply.catalog===true;this.owned=reply.connected===true;return reply;}
       require(object(reply)&&typeof reply.payload==='string'&&bytes(reply.payload)<=MAX_BYTES);
       try{const decoded=JSON.parse(reply.payload);if(this.owned){require(object(decoded)&&Object.keys(decoded).length===2&&decoded.version===2&&Object.hasOwn(decoded,'result'));return decoded.result;}return decoded;}catch{throw libraryError('invalid_library_response');}

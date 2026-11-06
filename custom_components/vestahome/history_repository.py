@@ -130,7 +130,11 @@ class HistoryRepository:
                 connection.execute(f"PRAGMA application_id={APPLICATION_ID}")
                 connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
                 connection.execute("COMMIT")
-            return self.validate_startup()
+            state = self.validate_startup()
+            from .refresh_changes import changed
+
+            changed(self, "history")
+            return state
         except sqlite3.Error, OSError:
             raise HistoryError("history_unavailable") from None
 
@@ -354,6 +358,9 @@ class HistoryRepository:
                         before_commit()
                 connection.execute("COMMIT")
                 if write:
+                    from .refresh_changes import changed
+
+                    changed(self, "history")
                     self._after_commit()
                 return result
         except sqlite3.Error, OSError:

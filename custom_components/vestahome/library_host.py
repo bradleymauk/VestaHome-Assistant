@@ -63,6 +63,10 @@ class LibraryHost:
         self.history_error = None
         self._stop_task = None
         self._started = False
+        from .refresh_changes import RefreshChanges
+
+        self.refresh_changes = RefreshChanges(self)
+        self.service.refresh_changes = self.refresh_changes
 
     async def async_attach_connected_library(self, store, admission):
         """Attach existing schema-seven content and group policy; never create/upgrade."""

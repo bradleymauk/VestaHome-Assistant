@@ -7,8 +7,8 @@ export function rowHoverPosition(anchor,bounds,viewport){
 }
 
 export class BoardHover {
-  constructor(dialog,paint,{escapeThrough=()=>false}={}) {
-    this.dialog=dialog;this.paint=paint;this.epoch=0;
+  constructor(dialog,paint,{escapeThrough=()=>false,settled=()=>{}}={}) {
+    this.dialog=dialog;this.paint=paint;this.epoch=0;this.settled=settled;
     this.host=document.createElement('div');this.host.className='library-hover';this.host.hidden=true;this.host.setAttribute('role','tooltip');
     this.caption=document.createElement('div');this.caption.hidden=true;this.board=document.createElement('div');this.board.className='board';this.host.append(this.caption,this.board);dialog.append(this.host);
     dialog.addEventListener('close',()=>this.cancel());dialog.addEventListener('scroll',()=>this.cancel(),true);dialog.addEventListener('pointerdown',()=>this.cancel(),true);
@@ -33,6 +33,6 @@ export class BoardHover {
       else{this.host.style.left=Math.max(8,Math.min(box.right+8,view.innerWidth-bounds.width-8))+'px';this.host.style.top=Math.max(8,Math.min(box.top,view.innerHeight-bounds.height-8))+'px';}
       this.viewport=view;this.resize=()=>this.cancel();view.addEventListener('resize',this.resize);
     } catch { /* Hover cannot change selection or mutation outcomes. */ }
-    finally {this.busy=false;}
+    finally {this.busy=false;this.settled();}
   }
 }

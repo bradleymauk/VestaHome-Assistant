@@ -11,7 +11,18 @@ from .library_database import _off_loop
 
 
 def register(
-    store, private, expected, profile, native, available, zones, operation, publisher, fence
+    store,
+    private,
+    expected,
+    profile,
+    native,
+    available,
+    zones,
+    operation,
+    publisher,
+    fence,
+    *,
+    credential=None,
 ):
     _off_loop()
     identity(operation)
@@ -44,6 +55,21 @@ def register(
                 if current.revision >= 257 or profile["board"] in bindings.bindings:
                     raise SharedSettingsError("shared_settings_receipt_limit")
                 changed = bindings.bind(profile["board"], native, available)
+                if credential is not None:
+                    # Initial own-source import only. Existing registration callers
+                    # never pass credentials and cannot replace a bound native key.
+                    from uuid import UUID, uuid5
+
+                    for kind, value in credential.items():
+                        if value is not None:
+                            changed, _receipt = changed.receive(
+                                str(uuid5(UUID(operation), kind)),
+                                publisher,
+                                profile["board"],
+                                kind,
+                                "1",
+                                value,
+                            )
                 value = current.document()
                 value["revision"] = str(current.revision + 1)
                 value["boards"] = sorted([*value["boards"], profile], key=lambda row: row["board"])

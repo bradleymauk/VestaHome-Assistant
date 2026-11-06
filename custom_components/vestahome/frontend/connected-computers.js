@@ -3,6 +3,7 @@ import {dialogChrome} from './dialog-chrome.js';
 import {boardFeedback} from './board-feedback.js';
 import {validatedField,setFieldError} from './field-validation.js';
 import {authorBadge} from './author-badge.js';
+import {watchRefresh} from './refresh-subscription.js';
 
 const ROLES=['User','Owner','Admin'],KINDS=['role','link','replace','approve','revoke'];
 const id=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
@@ -49,27 +50,25 @@ const button=(text,action)=>{const node=element('button',text);node.type='button
 export class ConnectedComputers{
   constructor(panel){this.panel=panel;this.epoch=0;this.busy=false;this.state=null;this.pending=null;}
   active(){return this.panel.gateway.active();}
-  close(){this.epoch++;this.busy=false;this.state=null;this.selected=null;this.updateHeader(null);this.confirmation?.close();this.confirmation?.remove();this.confirmation=null;}
+  close(){this.refreshWatch?.stop();this.refreshWatch=null;this.epoch++;this.busy=false;this.state=null;this.selected=null;this.updateHeader(null);this.confirmation?.close();this.confirmation?.remove();this.confirmation=null;}
   adopt(value){this.state=connectedComputerState(value);this.draw();}
-  async watch(){
-    if(this.watching===this.epoch)return;const epoch=this.epoch;this.watching=epoch;
-    try{
-      while(epoch===this.epoch&&this.active()&&this.state){
-        if(!this.busy&&!this.panel.busy){const value=connectedComputerState(await this.call('computer_status'));require(BigInt(value.revision)>=BigInt(this.state.revision));if(value.revision!==this.state.revision)this.adopt(value);}
-        if(epoch===this.epoch&&this.active())await new Promise(resolve=>setTimeout(resolve,1000));
-      }
-    }catch{if(epoch===this.epoch&&this.active()){this.state=null;this.draw();}}
-    finally{if(epoch===this.epoch)this.watching=null;}
+  watch(){
+    if(this.refreshWatch){this.refreshWatch.resume();return;}let epoch=this.epoch;
+    this.refreshWatch=watchRefresh(this.panel.workspace,{scope:'computers',
+      blocked:()=>epoch!==this.epoch||!this.active()||this.busy||this.panel.busy||!!this.pending||!!this.panel.confirmation?.open||!!this.confirmation?.open,
+      read:async()=>{const state=this.state,readEpoch=epoch,value=connectedComputerState(await this.call('computer_status'));if(readEpoch!==this.epoch||!this.active()||state!==this.state||this.busy||this.panel.busy)return false;if(state)require(BigInt(value.revision)>=BigInt(state.revision));if(!state||value.revision!==state.revision)this.adopt(value);},
+      closed:()=>{if(epoch===this.epoch&&this.active()){const watch=this.refreshWatch;this.refreshWatch=null;this.close();this.panel.confirmation?.close();this.refreshWatch=watch;epoch=this.epoch;this.draw();}}});
   }
   async call(op,fields={}){
     const hass=this.panel.workspace.hass,connection=hass?.connection,epoch=this.epoch;
-    require(this.active()&&hass?.callWS&&connection?.connected!==false);
+    if(op!=='computer_status'&&this.refreshWatch)await this.refreshWatch.drain();
+    require(epoch===this.epoch&&this.active()&&hass?.callWS&&connection?.connected!==false);
     const reply=await hass.callWS({type:'vestahome/library',action:'request',payload:JSON.stringify({version:2,op,...fields})});
     require(this.active()&&epoch===this.epoch&&this.panel.workspace.hass===hass&&hass.connection===connection&&connection?.connected!==false);
     require(exact(reply,['payload'])&&typeof reply.payload==='string'&&new TextEncoder().encode(reply.payload).length<=256*1024);
     const decoded=JSON.parse(reply.payload);require(exact(decoded,['version','result'])&&decoded.version===2);return decoded.result;
   }
-  lock(){if(this.host)for(const node of this.host.querySelectorAll('button,select,input'))node.disabled=node.dataset.unavailable==='true'||this.busy||this.panel.busy||this.panel.gateway.busy||(!this.state&&node!==this.originalButton)||(Boolean(this.pending)&&node!==this.originalButton&&!(this.state?.restore_pending&&node===this.restoreButton))||(this.state?.restore_pending&&node!==this.restoreButton&&node!==this.originalButton);}
+  lock(){if(this.host)for(const node of this.host.querySelectorAll('button,select,input'))node.disabled=node.dataset.unavailable==='true'||this.busy||this.panel.busy||this.panel.gateway.busy||(!this.state&&node!==this.originalButton)||(Boolean(this.pending)&&node!==this.originalButton&&!(this.state?.restore_pending&&node===this.restoreButton))||(this.state?.restore_pending&&node!==this.restoreButton&&node!==this.originalButton);this.refreshWatch?.poke();}
   reviewAuto(enabled){
     if(this.busy||this.panel.busy||this.panel.gateway.busy||this.pending||!this.active()||!this.state||this.state.restore_pending||enabled===this.state.auto_approve)return;
     const state=this.state,epoch=this.epoch;
@@ -116,7 +115,7 @@ export class ConnectedComputers{
     if(proposal.revokes_source){const warning=element('p',T.replaceWarning);warning.className='text-warning';body.append(warning);}
     const cancel=button(T.cancel,()=>dialog.close()),apply=button(T.confirm,()=>{dialog.close();if(this.state===state){if(primary&&primary.value!==proposal.primary_group)this.commitPrimary(proposal,state,primary.value);else this.commit(proposal);}});
     cancel.dataset.close='';apply.className='primary';footer.append(cancel,apply);dialog.append(heading,body,footer);this.panel.workspace.shadowRoot.append(dialog);dialogChrome(dialog);
-    dialog.onclose=()=>{dialog.remove();if(this.confirmation===dialog)this.confirmation=null;};dialog.showModal();cancel.focus();
+    dialog.onclose=()=>{dialog.remove();if(this.confirmation===dialog)this.confirmation=null;this.refreshWatch?.poke();};dialog.showModal();cancel.focus();
   }
   async commitPrimary(proposal,state,primary){
     if(this.busy||this.pending||this.state!==state||!this.active())return;

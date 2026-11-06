@@ -28,7 +28,7 @@ export async function refreshFixture({browsing=false,active=true}={}){
     switch(request.op){
       case 'targets_activate':result={format:1,collection:state.collection,targets:[{id:refreshId(200),name:'Playground',special_bit:'Heart'}]};break;
       case 'policy':result={collection:state.collection,generation:state.generation,policy_revision:state.revision,group:null,role:null,aliases:{}};break;
-      case 'items':result={generation:state.generation,entries:[],next_cursor:null};break;
+      case 'items':await state.metadataGate;result={generation:state.generation,entries:[],next_cursor:null};break;
       case 'categories':result={generation:state.generation,entries:[{id:root,name:'Saved',revision:'1',category_id:null,active_count:'0',deleted_count:'0'}],counts:{active:'0',deleted:'0',saved_active:'0',saved_deleted:'0'},next_cursor:null};break;
       case 'get_category':if(state.filterMissing)throw libraryError('category_missing');result={id:request.identity,name:'Saved',revision:'1'};break;
       case 'get':{

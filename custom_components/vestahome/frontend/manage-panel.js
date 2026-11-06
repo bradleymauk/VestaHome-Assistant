@@ -1,6 +1,7 @@
 import {dialogChrome} from './dialog-chrome.js';
 import {UI_LABELS} from './board-labels.js';
 import {installRefreshMenu} from './refresh-menu.js';
+import {watchRefresh} from './refresh-subscription.js';
 
 // Keep all existing nodes under their panel owner so its scoped handlers and
 // live regions continue to work; only the bordered content surface is nested.
@@ -52,10 +53,13 @@ export class ManagePanel {
   syncRefresh(){const panel=this[this.active];if(this.refreshAction)this.refreshAction.disabled=!panel||panel.working||panel.q('[data-refresh]').disabled;this.refreshMenu?.sync();if(this.refreshFooter)this.refreshFooter.hidden=this.refreshAction.hidden;}
   refreshFocus(){return !this.refreshAction.hidden?this.refreshAction:this.dialog.querySelector(`[data-manage-tab="${this.active}"]`);}
   watchHistory(){
-    const view=this.workspace?.ownerDocument?.defaultView;if(this.historyWatch||!view)return;
-    this.historyWatch=view.setInterval(()=>{if(this.dialog.open&&this.active==='history'&&this.workspace.isConnected)this.history.observe();},2000);
+    if(!this.dialog.open||!this.workspace||this.workspace.isConnected===false)return;
+    if(this.historyWatch){this.historyWatch.resume();this.historyWatch.poke();return;}
+    this.historyWatch=watchRefresh(this.workspace,{scope:'history',
+      blocked:()=>!this.dialog.open||this.active!=='history'||this.history.working||this.history.hover?.busy||this.history.client?.busy||this.history.confirm?.open||!!this.history.client?.pending,
+      read:()=>this.history.scope?this.history.observe():this.history.refresh(),closed:()=>{this.history.epoch++;this.history.client.retire();this.history.confirm.close();this.history.readFailed();this.history.controls();}});
   }
-  stopHistoryWatch(){if(this.historyWatch)this.workspace.ownerDocument.defaultView.clearInterval(this.historyWatch);this.historyWatch=null;}
+  stopHistoryWatch(){this.historyWatch?.stop();this.historyWatch=null;}
   cancelKey(event){if(event.key!=='Escape'||event.defaultPrevented||event.isComposing)return false;event.preventDefault();event.stopPropagation();this.dismiss();return true;}
   dismiss(){const owner=this[this.active];const inner=owner?.confirm?.open?owner.confirm:owner?.edit?.open?owner.edit:null;if(inner){inner.querySelector('[data-cancel]').click();return;}if(owner?.dialog.open)owner.q('[data-close]').click();else this.dialog.close();}
   async open(view) {

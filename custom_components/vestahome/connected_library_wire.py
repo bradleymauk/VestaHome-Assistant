@@ -63,6 +63,18 @@ class HistoryRequest:
     request: dict
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class PhysicalImportRequest:
+    access: AccessContext
+    request: dict
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class NativeBoardEditRequest:
+    access: AccessContext
+    request: dict
+
+
 def is_request(payload):
     if type(payload) is not bytes or len(payload) > wire.REQUEST_BYTES:
         return False
@@ -121,6 +133,16 @@ def parse(payload):
     if type(op) is not str:
         raise LibraryError("invalid_operation")
     result = dict(op=op)
+    if op.startswith("physical_board_import_"):
+        if len(payload.encode("utf-8")) > 16384:
+            raise LibraryError("invalid_library_request")
+        from .physical_import_wire import parse as physical_parse
+
+        return physical_parse(value)
+    if op.startswith("native_board_edit_"):
+        from .native_board_edit_wire import parse as native_parse
+
+        return native_parse(value)
     if op in {"schedule_rotation_change", "schedule_rotation_get"}:
         from .rotation_schedule_wire import parse as parse_rotation_schedule
 
@@ -513,6 +535,17 @@ def dispatch(repository, authority, actor, payload, fence, attribution=None):
         actor, restore_review=request["op"] in {"computer_restore_review", "computer_status"}
     )
     op = request.pop("op")
+    if op.startswith("physical_board_import_"):
+        if access.actor.controller:
+            raise LibraryError("connected_unauthorized")
+        return PhysicalImportRequest(access, request | {"op": op})
+    if op.startswith("native_board_edit_"):
+        if (
+            op != "native_board_edit_original"
+            and evaluate(access.principal, "ManageDevices", Resource("SharedSettings")) != "Allowed"
+        ):
+            raise LibraryError("connected_unauthorized")
+        return NativeBoardEditRequest(access, request | {"op": op})
     if op in {"targets", "targets_activate", "target_current"}:
         return TargetRequest(access, request | {"op": op})
     if op in {

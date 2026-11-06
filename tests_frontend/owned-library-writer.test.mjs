@@ -34,6 +34,15 @@ test('Owned creation uses a current policy and translates strict v2 committed me
   assert.equal(await client.find('New name'),null);assert.equal(await client.originalReview('New name',true),null);
 });
 
+test('Authority retirement while execute is admitted preserves the unknown original despite a late success reply',async()=>{
+  const {client,state}=fixture();await client.status();let release,entered;
+  const gate=new Promise(resolve=>release=resolve),admitted=new Promise(resolve=>entered=resolve),call=client.hass.callWS;
+  client.hass.callWS=async message=>{const reply=await call(message);if(JSON.parse(message.payload).op==='execute'){entered();await gate;}return reply;};
+  const operation=client.mutate('add_category',{name:'Retained'});await admitted;const pending=client.pending;client.retire();client.cancelReads();release();
+  await assert.rejects(operation,{code:'library_session_changed'});assert.equal(client.pending,pending);assert.equal(pending.phase,'unknown');assert.equal(state.executes,1);
+  await assert.rejects(client.mutate('add_category',{name:'Never replayed'}),{code:'library_action_pending'});assert.equal(state.executes,1);
+});
+
 test('Captured collection and authority revision fence prepare without adding wire fields',async()=>{
   for(const options of [{expectedCollection:'33333333-3333-4333-8333-333333333333'},{expectedPolicyRevision:'2'}]){
     const {client,state}=fixture();await client.status();await assert.rejects(client.mutate('rotation_add_category',{identity,name:'New',parent:identity},options),{code:'library_session_changed'});assert.deepEqual(state.frames.map(frame=>frame.op),['policy']);assert.equal(client.pending,null);

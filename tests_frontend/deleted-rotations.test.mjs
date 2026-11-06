@@ -17,6 +17,12 @@ test('Same-authority Deleted refresh retains inert rows, selection and unchanged
 test('Retained Deleted projection cannot be admitted under changed authority',()=>fixture(async({view,owner,state})=>{
   view.begin({retainPixels:true});state.revision='5';const policy=await owner.client.ownedPolicy();await assert.rejects(view.prepare(policy,()=>{}),{code:'connected_unauthorized'});view.clear();assert.equal(view.rows.size,0);assert.equal(view.payloads.size,0);
 }));
+
+test('Deferred editor visibility hides the old Deleted payload window until its normal authorized refresh commits',()=>fixture(async({view,owner})=>{
+  view.selectSection('rotations');const retained=view.payloads.size;view.deferVisibility();assert.equal(view.host.hidden,true);assert.equal(view.nav.hidden,true);assert.equal(view.blocked(),true);assert.equal(view.payloads.size,retained);
+  await owner.run(owner.library,async check=>{view.begin({retainPixels:true});const policy=await owner.client.ownedPolicy();view.commit(await view.prepare(policy,check),check);});
+  assert.equal(view.visibilityPending,false);assert.equal(view.host.hidden,false);assert.equal(view.blocked(),false);
+}));
 test('Deleted category End/Home navigation waits for admitted data and focuses the resulting category',()=>fixture(async({view})=>{
   view.selectSection('rotations');const first=view.categories.querySelector('[data-deleted-rotation-category]'),lastId=[...view.categories.querySelectorAll('[data-deleted-rotation-category]')].at(-1).dataset.deletedRotationCategory;await view.categoryKey(event(first,{key:'End'}));assert.equal(view.category,lastId);const last=[...view.categories.querySelectorAll('[data-deleted-rotation-category]')].at(-1);assert.equal(last.focused,true);assert.equal(view.rows.size,view.filtered().length);await view.categoryKey(event(last,{key:'Home'}));assert.equal(view.category,'');assert.ok(view.rows.size>0);assert.equal(view.categories.querySelector('[data-deleted-rotation-category]').focused,true);
 }));

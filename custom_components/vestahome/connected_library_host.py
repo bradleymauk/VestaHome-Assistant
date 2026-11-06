@@ -10,6 +10,8 @@ from .connected_library_wire import (
     HistoryRequest,
     ManagementRequest,
     MergeRequest,
+    NativeBoardEditRequest,
+    PhysicalImportRequest,
     PublicationRequest,
     QuietRequest,
     ScheduleRequest,
@@ -206,15 +208,44 @@ class ConnectedLibraryHost:
                 read=read_only_request(payload),
                 ready=admitted,
             )
-            if (
-                type(result) is str
-                and library.connected_rotations is not None
-                and json.loads(payload)["op"] == "policy"
-            ):
+            if type(result) is str and json.loads(payload)["op"] == "policy":
                 document = json.loads(result)
-                document["result"]["rotation_execution"] = 1
+                if library.connected_rotations is not None:
+                    document["result"]["rotation_execution"] = 1
+                if getattr(getattr(library, "refresh_changes", None), "enabled", False):
+                    document["result"]["observation_version"] = 1
+                if getattr(library, "physical_board_import", None) is not None:
+                    document["result"]["physical_import_version"] = 1
+                if getattr(library, "native_board_edit", None) is not None:
+                    document["result"]["native_board_edit_version"] = 1
                 result = json.dumps(document, separators=(",", ":"))
-            if type(result) is MergeRequest:
+            if type(result) is PhysicalImportRequest:
+                importer = getattr(library, "physical_board_import", None)
+                if importer is None:
+                    raise LibraryError("physical_import_unavailable")
+                result = json.dumps(
+                    dict(
+                        version=2,
+                        result=await importer.request(
+                            result.access, result.request, current, fence, checks.append
+                        ),
+                    ),
+                    separators=(",", ":"),
+                )
+            elif type(result) is NativeBoardEditRequest:
+                editor = getattr(library, "native_board_edit", None)
+                if editor is None:
+                    raise LibraryError("native_board_edit_unavailable")
+                result = json.dumps(
+                    dict(
+                        version=2,
+                        result=await editor.request(
+                            result.access, result.request, current, fence, checks.append
+                        ),
+                    ),
+                    separators=(",", ":"),
+                )
+            elif type(result) is MergeRequest:
                 from .owned_merge_host import request as merge_request
 
                 result = await merge_request(self, result, current, fence)

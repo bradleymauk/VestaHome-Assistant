@@ -24,11 +24,11 @@ function fixture(){
   return {manager,events,tabs};
 }
 
-test('History observation has one visible-owner timer and closing releases its exact handle',()=>{
+test('Old-server History observation has one visible-owner fallback and closing releases its exact handle',async()=>{
   const {manager}=fixture();let installed=0,cleared=0,reads=0,tick;
   manager.workspace={isConnected:true,ownerDocument:{defaultView:{setInterval(callback,delay){assert.equal(delay,2000);installed++;tick=callback;return 42;},clearInterval(handle){assert.equal(handle,42);cleared++;}}}};
-  manager.dialog.open=true;manager.active='history';manager.history.observe=()=>reads++;
-  manager.watchHistory();manager.watchHistory();assert.equal(installed,1);tick();assert.equal(reads,1);
+  manager.dialog.open=true;manager.active='history';manager.history.scope={};manager.history.observe=()=>reads++;
+  manager.watchHistory();manager.watchHistory();assert.equal(installed,1);tick();await manager.historyWatch.drain();assert.equal(reads,1);
   manager.active='scheduled';tick();assert.equal(reads,1);manager.active='history';manager.workspace.isConnected=false;tick();assert.equal(reads,1);
   manager.stopHistoryWatch();assert.equal(cleared,1);assert.equal(manager.historyWatch,null);
 });

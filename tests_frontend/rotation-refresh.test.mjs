@@ -84,7 +84,36 @@ test('Ordinary generation changes refresh metadata while preserving edited pixel
 }));
 
 test('Admitted draft and browser previews retain inert pixels during source revalidation',()=>run(async clock=>{
-  const {panel,editor,state}=await refreshFixture({browsing:true});const cached=recordNode();cached.textContent='Old source thumbnail';panel.library.querySelector('[data-items]').append(cached);panel.selected={name:'Old cached source'};let release;state.sourceGate=new Promise(resolve=>{release=resolve;});panel.watchOwnedLibrary();const pending=clock.tick();for(let i=0;i<30;i++)await Promise.resolve();assert.equal(editor.refreshPending,true);assert.equal(editor.host.hidden,true);assert.equal(editor.browser.host.hidden,false);assert.equal(editor.browser.records.size,0);assert.equal(editor.carousel.host.querySelectorAll('[data-occurrence]').length,2);assert.equal(panel.library.querySelector('[data-items]').children[0],cached);assert.equal(panel.working,true);assert.equal(editor.target.disabled,true);assert.equal(panel.selected,null);release();await pending;assert.equal(editor.refreshPending,false);assert.equal(editor.browser.host.hidden,false);assert.equal(editor.carousel.host.querySelectorAll('[data-occurrence]').length,2);panel.policyWatch?.cancel();
+  const {panel,editor,state}=await refreshFixture({browsing:true});const cached=recordNode();cached.textContent='Old source thumbnail';panel.library.querySelector('[data-items]').append(cached);panel.selected={name:'Old cached source'};let release;state.sourceGate=new Promise(resolve=>{release=resolve;});panel.watchOwnedLibrary();const pending=clock.tick();for(let i=0;i<200&&!state.requests.some(request=>request.op==='get');i++)await Promise.resolve();assert.ok(state.requests.some(request=>request.op==='get'));assert.equal(editor.refreshPending,true);assert.equal(editor.host.hidden,true);assert.equal(editor.browser.host.hidden,false);assert.equal(editor.browser.records.size,0);assert.equal(editor.carousel.host.querySelectorAll('[data-occurrence]').length,2);assert.equal(panel.library.querySelector('[data-items]').children[0],cached);assert.equal(panel.working,false);assert.equal(editor.target.disabled,true);assert.equal(panel.selected,null);release();await pending;assert.equal(editor.refreshPending,false);assert.equal(editor.browser.host.hidden,false);assert.equal(editor.carousel.host.querySelectorAll('[data-occurrence]').length,2);panel.policyWatch?.cancel();
+}));
+
+test('Quiet metadata staging preserves dirty rotation controls and drains before a foreground action dispatches',()=>run(async clock=>{
+  const {panel,editor,state}=await refreshFixture({browsing:true}),draft=editor.draftSnapshot();let release,actions=0;
+  state.metadataGate=new Promise(resolve=>release=resolve);panel.watchOwnedLibrary();const observation=clock.tick();
+  for(let i=0;i<200&&!state.requests.some(request=>request.op==='items');i++)await Promise.resolve();
+  assert.ok(panel.libraryObservation);assert.equal(panel.working,false);assert.equal(editor.draftSnapshot(),draft);assert.equal(editor.refreshPending,undefined);
+  const action=panel.run(panel.library,async valid=>{valid();actions++;});await Promise.resolve();await Promise.resolve();assert.equal(actions,0);
+  release();await Promise.all([observation,action]);assert.equal(actions,1);assert.equal(editor.draftSnapshot(),draft);assert.equal(panel.libraryObservation,null);panel.policyWatch?.cancel();
+}));
+
+test('An open editor defers adoption but revalidates all old background content, including nonselected private sources',()=>run(async clock=>{
+  for(const denied of [false,true]){
+    const {panel,editor,state,source,client}=await refreshFixture({browsing:true}),draft=editor.draftSnapshot(),receipt={owned:true,phase:'unknown'};
+    panel.edit=recordNode('dialog');panel.edit.open=true;const input=recordNode('input');input.value='Unsaved name';panel.edit.append(input);
+    panel.pageEntries=[{id:source,is_original:false,revision:'2',category_id:refreshId(2)}];panel.selected=null;client.pending=receipt;
+    if(denied)state.sourceMode='denied';panel.watchOwnedLibrary();await clock.tick();
+    assert.ok(state.requests.some(request=>request.op==='get'&&request.identity===source&&request.presentation===true));assert.equal(client.pending,receipt);
+    if(denied){assert.equal(panel.edit.open,false);assert.equal(panel.pageScope,null);assert.equal(editor.entries.length,0);}
+    else{assert.equal(panel.edit.open,true);assert.equal(input.value,'Unsaved name');assert.equal(editor.draftSnapshot(),draft);assert.equal(panel.pageScope.generation,'1');assert.equal(panel.policyWatch.deferred.validated,true);}
+    panel.policyWatch?.cancel();
+  }
+}));
+
+test('Authority retirement during staged metadata prevents late private draft adoption and preserves the original receipt',()=>run(async clock=>{
+  const {panel,editor,state,client}=await refreshFixture({browsing:true}),receipt={owned:true,phase:'unknown'};client.pending=receipt;let release;
+  state.metadataGate=new Promise(resolve=>release=resolve);panel.watchOwnedLibrary();const observation=clock.tick();
+  for(let i=0;i<200&&!state.requests.some(request=>request.op==='items');i++)await Promise.resolve();
+  panel.invalidateOwnedLibrary();release();await observation;assert.equal(panel.pageScope,null);assert.equal(editor.entries.length,0);assert.equal(client.pending,receipt);assert.equal(panel.libraryObservation,null);panel.policyWatch?.cancel();
 }));
 
 test('Policy and collection changes retire cached draft content even when the content generation is unchanged',()=>run(async clock=>{

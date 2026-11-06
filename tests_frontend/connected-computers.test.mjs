@@ -219,9 +219,9 @@ test('A replaced HA connection cannot populate the normal Computers screen with 
 test('An open Users screen refreshes names and badge accents on a newer accepted revision',async()=>{
   const {manager,panel,calls}=fixture(async()=>({...state(),revision:'6',group_customizations:{[group]:{name:'Sam',accent:'#A855F7'}}}));
   manager.adopt=value=>{manager.state=connectedComputerState(value);panel.gateway.active=()=>false;};
-  await manager.watch();assert.equal(manager.state.group_customizations[group].name,'Sam');assert.equal(manager.state.group_customizations[group].accent,'#A855F7');
+  manager.watch();await manager.refreshWatch.invalidate();assert.equal(manager.state.group_customizations[group].name,'Sam');assert.equal(manager.state.group_customizations[group].accent,'#A855F7');manager.refreshWatch.stop();
   assert.deepEqual(calls,[{version:2,op:'computer_status'}]);
 });
 test('Closing Users while watching rejects late metadata without reopening it',async()=>{
-  const wait=deferred(),{manager}=fixture(()=>wait.promise),task=manager.watch();manager.close();wait.resolve({policy_revision:'6'});await task;assert.equal(manager.state,null);
+  const wait=deferred(),{manager}=fixture(()=>wait.promise);manager.watch();const task=manager.refreshWatch.invalidate();await Promise.resolve();manager.close();wait.resolve({policy_revision:'6'});await task;assert.equal(manager.state,null);
 });

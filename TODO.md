@@ -1,5 +1,17 @@
 # VestaHome Assistant work status
 
+2026-11-06, BACK-150/BACK-153 and physical-board import active pass:
+Owner requested WebSocket refreshes in HA and paired WPF, automatic saved physical
+board import for every approved paired role, ordinary linked WPF board editing
+and scheduling to HA Playground Assistant. Windows' local Playground is excluded
+from HA board/device/entity and live-content transfer. Manual refresh UX remains
+backlog-only. Native import/editor workflows and scoped observation have focused
+offline evidence; full consolidated validation is in progress. Shared native
+editing retains Admin authority and keys; room intent distinguishes unresolved,
+explicit No room and selected room. Ready means verified native plus shared
+completion; held/unknown originals never replay. WPF producer/consumer integration
+and installed owner acceptance remain open. No push or browser control.
+
 2026-11-06, owner-requested History UI deployment:
 Commit030ed26 is installed at frontend revision0e8f892421361f0f6550658a.
 All427 integration files verified with prior code backed up; one HA restart.

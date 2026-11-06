@@ -96,7 +96,7 @@ export class RotationBrowser{
     const status=document.createElement('p');status.className='text-secondary';status.setAttribute('role','status');status.dataset.rotationBrowserStatus='';footer.append(status);this.host.append(footer);
   }
   sync(){
-    const busy=this.editor.owner.working||this.editor.owner.client.unresolved||this.host.getAttribute('aria-busy')==='true';
+    const busy=this.editor.owner.working||this.editor.owner.client.unresolved||!!this.editor.refreshPending||this.host.getAttribute('aria-busy')==='true';
     for(const carousel of this.carousels?.values()||[])carousel.setDisabled(busy);
     for(const row of this.host.querySelectorAll('[data-record]')){
       const value=this.records.get(row.dataset.record),choice=row.querySelector('.record-row-select'),selected=value?.id===this.editor.savedSelect.value;choice.disabled=busy;choice.tabIndex=selected||!this.records.has(this.editor.savedSelect.value)&&row===this.host.querySelector('[data-record]')?0:-1;choice.setAttribute('aria-pressed',String(selected));row.dataset.selected=String(selected);

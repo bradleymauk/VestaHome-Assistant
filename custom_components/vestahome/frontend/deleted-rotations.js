@@ -29,8 +29,9 @@ export class DeletedRotations{
   button(text,family='Secondary'){const button=buttonFamily(document.createElement('button'),family);button.type='button';button.textContent=text;return button;}
   header(text,section){const button=this.button('','Link'),label=document.createElement('span');button.innerHTML=LIBRARY_EXPANDER_ICON;label.textContent=text;button.append(label);button.className='deleted-section-header';button.setAttribute('aria-expanded','false');button.onclick=()=>this.selectSection(this.section===section?(section==='boards'?'rotations':'boards'):section);return button;}
   active(){return this.owner.client.owned&&this.owner.view==='deleted'&&this.owner.library.open&&this.workspace.isConnected;}
-  blocked(){return !this.active()||!this.scope||this.refreshing||this.owner.working||this.owner.client.unresolved;}
-  clear(){this.epoch++;this.refreshing=false;this.scheduled=null;this.review?.close();this.scope=null;this.catalog=null;this.payloads.clear();this.rows.clear();this.selection.clear();this.anchor=null;this.list.replaceChildren();this.categories.replaceChildren();this.progress.textContent='';this.pendingWindow=null;this.sync();}
+  blocked(){return !this.active()||!this.scope||this.refreshing||this.visibilityPending||this.owner.working||this.owner.client.unresolved;}
+  clear(){this.epoch++;this.refreshing=false;this.visibilityPending=false;this.scheduled=null;this.review?.close();this.scope=null;this.catalog=null;this.payloads.clear();this.rows.clear();this.selection.clear();this.anchor=null;this.list.replaceChildren();this.categories.replaceChildren();this.progress.textContent='';this.pendingWindow=null;this.sync();}
+  deferVisibility(){if(this.active()&&this.scope){this.visibilityPending=true;this.review?.close();this.sync();}}
   begin({retainPixels=false}={}){if(!retainPixels||!this.scope){this.clear();return;}this.epoch++;this.scheduled=null;this.pendingWindow=null;this.refreshing=true;this.review?.close();this.sync();}
   filtered(catalog=this.catalog,category=this.category){return (catalog?.entries||[]).filter(row=>!category||row.category_id===category);}
   async prepare(policy,check){
@@ -42,7 +43,7 @@ export class DeletedRotations{
   }
   commit(stage,check){
     if(!stage)return;check();if(stage.epoch!==this.epoch||!this.active())throw libraryError('owned_cancelled');
-    this.scope=stage.catalog.scope;this.catalog=stage.catalog;this.category=stage.category;this.pendingCategory=null;this.refreshing=false;this.payloads=stage.payloads;const identities=new Set(this.filtered().map(row=>row.id));this.selection=new Set([...this.selection].filter(id=>identities.has(id)));if(!identities.has(this.anchor))this.anchor=null;this.renderCategories();this.render();this.sync();
+    this.scope=stage.catalog.scope;this.catalog=stage.catalog;this.category=stage.category;this.pendingCategory=null;this.refreshing=false;this.visibilityPending=false;this.payloads=stage.payloads;const identities=new Set(this.filtered().map(row=>row.id));this.selection=new Set([...this.selection].filter(id=>identities.has(id)));if(!identities.has(this.anchor))this.anchor=null;this.renderCategories();this.render();this.sync();
   }
   selectSection(section){
     if(this.blocked()||!['boards','rotations'].includes(section))return;
@@ -150,7 +151,7 @@ export class DeletedRotations{
     });
   }
   sync(){
-    const active=this.active(),rotations=active&&this.section==='rotations',busy=this.blocked(),multiple=this.selection.size>1;this.nav.hidden=!active;this.host.hidden=!rotations||!this.scope;
+    const active=this.active()&&!this.visibilityPending,rotations=active&&this.section==='rotations',busy=this.blocked(),multiple=this.selection.size>1;this.nav.hidden=!active;this.host.hidden=!rotations||!this.scope;
     if(active){if(this.boardRail.parentElement!==this.boardPanel)this.boardPanel.append(this.boardRail);if(this.owner.rotation?.boardsNav)this.owner.rotation.boardsNav.hidden=true;this.owner.library.dataset.deletedCategories='true';this.owner.library.dataset.deletedKind=this.section;}
     else{if(this.boardRail.parentElement===this.boardPanel)this.boardHome.insertBefore(this.boardRail,this.boardAnchor?.parentElement===this.boardHome?this.boardAnchor:null);if(this.owner.rotation?.boardsNav)this.owner.rotation.boardsNav.hidden=false;delete this.owner.library.dataset.deletedCategories;delete this.owner.library.dataset.deletedKind;}
     this.boardPanel.hidden=rotations;this.categories.hidden=!rotations;this.boardHeader.setAttribute('aria-expanded',String(active&&!rotations));this.rotationHeader.setAttribute('aria-expanded',String(rotations));this.boardHeader.disabled=this.rotationHeader.disabled=busy;

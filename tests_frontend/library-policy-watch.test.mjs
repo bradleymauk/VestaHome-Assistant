@@ -63,3 +63,22 @@ test('A late retired read cannot erase the current connection read that mutation
   finishOld({generation:'1',...authority});await old;assert.equal(watcher.reading,reading);
   let drained=false;const drain=watcher.drain().then(()=>{drained=true;});await Promise.resolve();assert.equal(drained,false);finishNew({generation:'1',...authority});await current;await drain;assert.equal(drained,true);assert.equal(c.queue.size,1);watcher.cancel();
 }));
+
+test('Push content changes defer behind a dirty editor while terminal authority retirement remains immediate',async()=>{
+  for(const terminal of [false,true]){
+    let hooks,dirty=true,changes=0,revoked=0,stops=0;
+    const authority={collection:'collection',policy_revision:'7'},watcher=new LibraryPolicyWatch({read:async()=>({...authority,generation:'2'}),current:()=>true,blocked:()=>false,contentBlocked:()=>dirty,changed:()=>changes++,revoked:()=>revoked++,subscribe:value=>{hooks=value;return {stop:()=>stops++,poke(){},resume(){}};}});
+    watcher.start({epoch:1,session:1,scope:{generation:'1',authority}});await hooks.read();assert.equal(changes,0);assert.equal(revoked,0);
+    if(terminal)hooks.closed();else{dirty=false;watcher.poke();await Promise.resolve();}
+    assert.equal(changes,terminal?0:1);assert.equal(revoked,terminal?1:0);assert.equal(stops,1);watcher.cancel();
+  }
+});
+
+test('Deferred visibility validation remains drained through foreground admission and terminal retirement',async()=>{
+  let hooks,finish,revoked=0,changed=0;
+  const authority={collection:'collection',policy_revision:'7'},validation=new Promise(resolve=>finish=resolve);
+  const watcher=new LibraryPolicyWatch({read:async()=>({...authority,generation:'2'}),current:()=>true,blocked:()=>false,contentBlocked:()=>true,validateDeferred:()=>validation,changed:()=>changed++,revoked:()=>revoked++,subscribe:value=>{hooks=value;return {stop(){},poke(){},resume(){}};}});
+  watcher.start({epoch:1,session:1,scope:{generation:'1',authority}});const observation=hooks.read();await Promise.resolve();await Promise.resolve();
+  let drained=false;const drain=watcher.drain().then(()=>drained=true);await Promise.resolve();assert.equal(drained,false);
+  hooks.closed();assert.equal(revoked,1);finish();await Promise.all([observation,drain]);assert.equal(changed,0);assert.equal(watcher.validation,null);
+});

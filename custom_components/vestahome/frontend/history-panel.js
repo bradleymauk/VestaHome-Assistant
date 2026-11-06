@@ -12,6 +12,7 @@ import {recordIdentity} from './record-identity.js';
 import {recordNavigationIndex,recordPageSize} from './record-navigation.js';
 import {buttonFamily} from './button-families.js';
 import {boardFeedback} from './board-feedback.js';
+import {observeQuietly} from './quiet-observation.js';
 
 export function historyCaptureWarning(status){
   return status==='failed'?' History save was not confirmed. Open History to review storage; do not republish solely to repair History.':'';
@@ -54,13 +55,14 @@ function operationId() {
 export class HistoryClient {
   constructor(values) {this.values=values;this.hass=null;this.generation=0;this.busy=false;this.pending=null;}
   connect(hass) {if(hass?.connection!==this.hass?.connection)this.generation++;this.hass=hass;}
+  retire(){this.generation++;}
   disconnect() {this.generation++;this.hass=null;}
   async request(payload) {
     if(this.busy||!this.hass?.callWS||this.hass.connection?.connected===false)throw failure(this.busy?'library_busy':'history_unavailable');
     const hass=this.hass,generation=this.generation;this.busy=true;
     try {
       const reply=await hass.callWS({type:'vestahome/history',payload:JSON.stringify(payload)});
-      if(this.hass?.connection!==hass.connection||this.generation!==generation)throw failure('history_session_changed');
+      if(this.hass?.connection!==hass.connection||hass.connection?.connected===false||this.generation!==generation)throw failure('history_session_changed');
       require(object(reply)&&typeof reply.payload==='string'&&bytes(reply.payload)<=16384);
       const result=JSON.parse(reply.payload);require(object(result)&&id(result.store_id)&&revision(result.revision));
       require([1,2,3,4,5].includes(result.schema_version));
@@ -115,7 +117,7 @@ export class HistoryPanel {
     this.rotationHistory=new RotationHistory(this);
     this.detail=this.q('[data-detail]');this.previewElement=this.q('[data-preview]');this.q('[data-load]').hidden=true;
     trashButton(this.q('[data-delete-selected]'),BOARD_LABELS.DeleteManageItems);
-    this.hover=new BoardHover(this.dialog,(board,message)=>renderer(board,message.bits.flat(),metadata.display,-1,[],'History preview'),{escapeThrough:()=>Boolean(this.manager?.dialog.open)});
+    this.hover=new BoardHover(this.dialog,(board,message)=>renderer(board,message.bits.flat(),metadata.display,-1,[],'History preview'),{escapeThrough:()=>Boolean(this.manager?.dialog.open),settled:()=>this.manager?.historyWatch?.poke()});
     this.confirm=document.createElement('dialog');this.confirm.setAttribute('aria-labelledby','history-initialize-title');
     this.confirm.innerHTML=`<h2 id="history-initialize-title"></h2><p data-confirm-description></p><footer><button data-cancel autofocus>${UI_LABELS.Cancel}</button><button data-confirm></button></footer>`;
     workspace.shadowRoot.append(this.confirm);
@@ -124,7 +126,7 @@ export class HistoryPanel {
     this.q('[data-upgrade]').onclick=()=>this.ask('upgrade');this.q('[data-delete-selected]').onclick=()=>this.ask('delete');this.q('[data-check]').onclick=()=>this.remove(this.client.pending);
     this.confirm.querySelector('[data-cancel]').onclick=()=>this.confirm.close();
     this.confirm.querySelector('[data-confirm]').onclick=()=>this.confirmChoice();
-    this.confirm.onclose=()=>{this.confirmAction=null;if(this.dialog.open)(this.returnFocus?.isConnected?this.returnFocus:this.refreshFocus()).focus();};
+    this.confirm.onclose=()=>{this.confirmAction=null;this.manager?.historyWatch?.poke();if(this.dialog.open)(this.returnFocus?.isConnected?this.returnFocus:this.refreshFocus()).focus();};
     this.dialog.onclose=()=>{if(this.dialog.open)return;this.epoch++;this.operation=null;this.working=false;this.confirmAction=null;this.confirm.close();this.clear();this.selection=new Set();this.anchor=null;this.scope=null;this.q('[data-entries]').replaceChildren();if(workspace.isConnected)this.closeFocus().focus();};
     dialogChrome(this.dialog);dialogChrome(this.confirm,'[data-cancel]');
   }
@@ -177,19 +179,15 @@ export class HistoryPanel {
     let finish;const drain=this.workDrain=new Promise(resolve=>finish=resolve);
     try {if(this.observation)await this.observation;valid();await operation(valid);}
     catch(error) {if(epoch===this.epoch&&this.dialog.open){failed=true;this.readFailed(error);}}
-    finally {finish();if(this.workDrain===drain)this.workDrain=null;if(this.operation===token){this.working=false;const focus=this.focusAfter;this.focusAfter=null;if(epoch===this.epoch&&this.dialog.open){this.controls();if(failed)(this.client.pending?this.q('[data-check]'):this.readRetry?.button||this.q('[data-refresh]')).focus?.();else if(focus&&!focus.disabled)focus.focus?.();}}}
+    finally {finish();if(this.workDrain===drain)this.workDrain=null;if(this.operation===token){this.working=false;const focus=this.focusAfter;this.focusAfter=null;if(epoch===this.epoch&&this.dialog.open){this.controls();if(failed)(this.client.pending?this.q('[data-check]'):this.readRetry?.button||this.q('[data-refresh]')).focus?.();else if(focus&&!focus.disabled)focus.focus?.();}}this.manager?.historyWatch?.poke();}
   }
   observe(){
     if(this.working||this.observation||this.client.busy||!this.dialog.open||this.confirm.open||this.client.pending||!this.scope||!this.workspace.isConnected)return;
     const epoch=this.epoch,scope=this.scope,selection=this.selection,preview=this.preview,generation=this.client.generation,connection=this.workspace._hass?.connection;
     const current=()=>epoch===this.epoch&&scope===this.scope&&selection===this.selection&&preview===this.preview&&generation===this.client.generation&&connection===this.workspace._hass?.connection&&this.dialog.open&&this.workspace.isConnected&&!this.working&&!this.confirm.open&&!this.client.pending;
-    // Observation does not lock controls. An explicit action owns the normal
-    // busy state and drains this read before using the same client/carrier.
-    const task=(async()=>{
-      try{const page=await this.rotationHistory?.page()??await this.client.list();if(current()&&JSON.stringify(page)!==JSON.stringify(scope)){this.adopt(page);this.controls();}}
-      catch(error){if(current()){this.readFailed(error);this.controls();}}
-    })().finally(()=>{if(this.observation===task)this.observation=null;if(this.workDrain===task)this.workDrain=null;});
-    this.observation=task;this.workDrain=task;return task;
+    return observeQuietly(this,{current,read:async()=>await this.rotationHistory?.page()??await this.client.list(),
+      apply:page=>{if(JSON.stringify(page)!==JSON.stringify(scope)){this.adopt(page,{retain:true});this.controls();}},
+      failed:error=>{this.readFailed(error);this.controls();}});
   }
   refresh(initialize=false) {
     if(this.working)return;this.epoch++;this.clear();this.selection=new Set();this.anchor=null;this.scope=null;this.q('[data-initialize]').hidden=true;this.q('[data-upgrade]').hidden=true;const entries=this.q('[data-entries]');entries.replaceChildren();entries.dataset.listState='loading';entries.textContent=UI_LABELS.HistoryLoading;
@@ -199,8 +197,13 @@ export class HistoryPanel {
       this.adopt(page);
     });
   }
-  adopt(page) {
-    this.scope=page;this.selection=new Set();this.anchor=null;this.clear();
+  adopt(page,{retain=false}={}) {
+    const host=this.q('[data-entries]'),focused=this.workspace?.shadowRoot?.activeElement;
+    const focusedRow=retain?focused?.closest?.('.history-row'):null,focusId=focusedRow?.dataset.identity,focusAction=focused?.dataset?.rowAction;
+    const selection=retain?new Set(page.entries.filter(entry=>this.selection?.has(entry.id)).map(entry=>entry.id)):new Set();
+    const selected=retain&&this.selected&&page.entries.find(entry=>entry.id===this.selected.id&&JSON.stringify(entry)===JSON.stringify(this.selected));
+    const anchor=retain&&page.entries.some(entry=>entry.id===this.anchor)?this.anchor:null;
+    this.scope=page;this.selection=selection;this.anchor=anchor;if(!selected)this.clear();else this.selected=selected;
     boardFeedback(this.q('[data-notice]'),this.client.pending?'An original deletion needs its outcome checked.':'',this.client.pending?'error':'idle');
     this.q('[data-initialize]').hidden=page.initialized!==false;this.q('[data-upgrade]').hidden=page.schema_version>=3;
     this.q('[data-entries]').replaceChildren(...page.entries.map((entry,index)=>{
@@ -217,8 +220,13 @@ export class HistoryPanel {
       choice.onclick=event=>{for(const child of this.q('[data-entries]').children)child.querySelector('[data-history-select]').tabIndex=child===row?0:-1;return this.select(entry,event);};choice.onkeydown=event=>this.key(event,entry,index);
       const scope=this.scope,epoch=this.epoch;if(entry.kind!=='rotation')this.hover?.bind(choice,async()=>{const record=await this.client.get(scope,entry);return {name:entry.target_name,message:record.message};},()=>this.scope===scope&&this.epoch===epoch&&!this.working&&!this.client.pending&&!this.confirm.open);return row;
     }));
-    const host=this.q('[data-entries]');host.dataset.listState=page.entries.length?'populated':'empty';
+    host.dataset.listState=page.entries.length?'populated':'empty';
     if(!page.entries.length)host.textContent=UI_LABELS.NoHistoryMessages;
+    if(retain){
+      const rows=[...host.children],row=rows.find(row=>row.dataset.identity===selected?.id);
+      if(row&&this.preview)row.append(this.q('[data-detail]'));
+      if(focusId){const next=rows.find(row=>row.dataset.identity===focusId)?.querySelector(focusAction?`[data-row-action="${focusAction}"]`:'[data-history-select]');if(next){for(const row of rows)row.querySelector('[data-history-select]').tabIndex=row.dataset.identity===focusId?0:-1;next.focus();}}
+    }
   }
   key(event,entry,index) {
     if(event.target!==event.currentTarget||event.defaultPrevented||event.isComposing||event.altKey||this.working)return;

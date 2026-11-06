@@ -169,4 +169,9 @@ class BoardManagement:
             )
         elif action != "read":
             raise BoardSettingsError("invalid_board_settings")
-        return await self.snapshot(admission)
+        result = await self.snapshot(admission)
+        if action in ("save", "finish", "keep_current"):
+            from .refresh_changes import changed
+
+            changed(self.owner, "boards")
+        return result

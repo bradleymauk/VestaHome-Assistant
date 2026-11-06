@@ -13,6 +13,7 @@ from custom_components.vestahome.domain.assistant_playground import (
 from custom_components.vestahome.domain.shared_settings import SharedSettingsError
 from custom_components.vestahome.gateway_approvals import ApprovalError
 from custom_components.vestahome.gateway_management_host import STATE_KEY
+from custom_components.vestahome.library_host import DATA_KEY as LIBRARY_KEY
 from custom_components.vestahome.playground_presentation import (
     assistant_playground_target,
     board_display_name,
@@ -202,6 +203,7 @@ class AssistantPlaygroundTests(unittest.TestCase):
         namespace = dict(
             DOMAIN="vestahome",
             SETTINGS_KEY="absent-settings",
+            LIBRARY_KEY=LIBRARY_KEY,
             native_target_identities=lambda owner: {},
             board_display_name=board_display_name,
             _loaded_board=lambda owner, native: (virtual, object()),

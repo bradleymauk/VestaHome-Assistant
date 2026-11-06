@@ -21,6 +21,9 @@ class LibraryShutdown:
         owner = self.owner
         # Publish completion before callbacks; no caller cancellation owns this task.
         owner._stop_task = asyncio.create_task(self.drain(), name="vestahome-stop")
+        changes = getattr(owner, "refresh_changes", None)
+        if changes is not None:
+            self.call(changes.close)
         self.native_metadata = getattr(owner, "native_room_observer", None)
         if self.native_metadata is not None:
             self.native_metadata_task = self.native_metadata.task
