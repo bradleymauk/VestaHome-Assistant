@@ -105,14 +105,12 @@ class BoardSetupFlow:
                 self._check_import_unique(
                     imported["Endpoint"], imported["Name"], imported["Board ID"]
                 )
-                area = next(
-                    (
-                        area.id
-                        for area in area_registry.async_get(self.hass).async_list_areas()
-                        if area.name.casefold() == imported["Location"].casefold()
-                    ),
-                    "",
-                )
+                matches = [
+                    area.id
+                    for area in area_registry.async_get(self.hass).async_list_areas()
+                    if area.name.strip().casefold() == imported["Location"].strip().casefold()
+                ]
+                area = matches[0] if len(matches) == 1 else ""
                 self._board_details = {
                     "board_id": imported["Board ID"],
                     "origin": imported["Endpoint"],
@@ -167,7 +165,9 @@ class BoardSetupFlow:
                 or special_bit not in ("Heart", "Degree")
             ):
                 errors["base"] = "invalid_response"
-            if area and area_registry.async_get(self.hass).async_get_area(area) is None:
+            if (getattr(self, "_importing", False) and not area) or (
+                area and area_registry.async_get(self.hass).async_get_area(area) is None
+            ):
                 errors["area_id"] = "invalid_area"
             if errors:
                 return self._setup_form(errors)
@@ -287,7 +287,9 @@ class BoardSetupFlow:
         self._setup_alive()
         self._abort_if_unique_id_configured()
         area = details["area_id"]
-        if area and area_registry.async_get(self.hass).async_get_area(area) is None:
+        if (getattr(self, "_importing", False) and not area) or (
+            area and area_registry.async_get(self.hass).async_get_area(area) is None
+        ):
             return self._setup_form({"area_id": "invalid_area"})
         result = self.async_create_entry(
             title=details["name"],

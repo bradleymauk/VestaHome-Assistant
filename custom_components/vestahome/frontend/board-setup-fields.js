@@ -1,6 +1,23 @@
 import {boardDetailsEditor,validateBoardDetails,applyBoardDetailsErrors,setBoardFieldError} from './board-details-editor.js';
 import {BOARD_TEXT as T} from './board-management-text.js';
 import {chooseConfigurationFile,importConfigurationForm,configurationFile} from './board-configuration-file.js';
+import {areaPicker} from './area-picker.js';
+import {dialogChrome} from './dialog-chrome.js';
+
+export function closeRoomReconciliation(actions){const review=actions.roomReview;actions.roomReview=null;if(review){review.select.disposeAreaPicker?.();review.dialog.close();review.dialog.remove();}}
+export function reconcileImportedRoom(actions,area,changed,incoming){
+  closeRoomReconciliation(actions);const parent=actions.dialog,generation=actions.generation,snapshot=actions.panel.snapshot;
+  const dialog=document.createElement('dialog'),heading=document.createElement('h2'),help=document.createElement('p'),label=document.createElement('label'),select=document.createElement('select'),footer=document.createElement('footer'),cancel=document.createElement('button'),confirm=document.createElement('button');
+  dialog.className='configuration-import-error room-reconciliation';dialog.dataset.roomReconciliation='';heading.textContent=T.reconcileRoom;help.textContent=snapshot?.areas?.length?T.reconcileRoomHelp:T.reconcileRoomEmpty;label.textContent=T.area;
+  const source=document.createElement('p');source.className='text-secondary';source.textContent=T.incomingLocation+': '+(incoming||T.noArea);select.dataset.roomChoice='';
+  select.append(new Option(T.noArea,''),...(snapshot?.areas||[]).map(row=>new Option(row.name,row.area_id)));select.value='';label.append(select);label.append(areaPicker(select,{hass:actions.panel.workspace.hass,areas:snapshot?.areas||[]}));
+  cancel.type=confirm.type='button';cancel.textContent=T.cancelImport;cancel.dataset.cancel='';confirm.textContent=T.useRoom;confirm.className='primary';confirm.dataset.roomConfirm='';confirm.disabled=true;
+  const current=()=>actions.roomReview?.dialog===dialog&&actions.dialog===parent&&actions.generation===generation&&actions.panel.snapshot===snapshot&&parent.open;
+  select.addEventListener('change',()=>{confirm.disabled=!select.value;});cancel.onclick=()=>{if(current())actions.close();};dialog.oncancel=event=>{event.preventDefault();event.stopPropagation();if(current())actions.close();};
+  confirm.onclick=()=>{if(!current()||!snapshot.areas.some(row=>row.area_id===select.value))return;area.value=select.value;closeRoomReconciliation(actions);changed();area.syncAreaPicker?.();};
+  footer.append(cancel,confirm);dialog.append(heading,source,help,label,footer);actions.roomReview={dialog,select};actions.panel.workspace.shadowRoot.append(dialog);dialogChrome(dialog,'[data-cancel]');
+  queueMicrotask(()=>{if(current()){dialog.showModal();dialog.querySelector('.area-trigger')?.focus();}else if(actions.roomReview?.dialog===dialog)closeRoomReconciliation(actions);});
+}
 
 export const setupCredentialValid=value=>typeof value==='string'&&value.trim().length<=512&&/^[\x21-\x7e]+$/.test(value.trim());
 
@@ -62,8 +79,8 @@ export function boardSetupFields(actions,result,{title,content,footer,cancel,sub
   auth.className='board-setup-auth';details.append(editor);form.replaceChildren(details,auth);
   const imported=result.description_placeholders?.import_ready==='true',locationField=[...editor.children].find(node=>node.dataset.boardField==='location'),importLocation=document.createElement('div');
   importLocation.className='board-details-fields';
-  if(imported){const name=result.description_placeholders.import_location||'',match=(actions.panel.snapshot?.areas||[]).find(row=>row.name.trim().toLocaleLowerCase()===name.trim().toLocaleLowerCase());if(match)area.value=match.area_id;}
-  const locationMissing=()=>imported&&!area.value&&(result.description_placeholders.import_location||'').trim().toLocaleLowerCase()!=='no area';
+  if(imported){const name=result.description_placeholders.import_location||'',matches=(actions.panel.snapshot?.areas||[]).filter(row=>row.name.trim().toLowerCase()===name.trim().toLowerCase());area.value=matches.length===1?matches[0].area_id:defaults.area_id||'';}
+  const locationMissing=()=>imported&&!area.value;
   const existing=input('checkbox'),token=input('password'),key=input('password'),modeLabel=document.createElement('label'),tokenLabel=document.createElement('label'),keyLabel=document.createElement('label'),help=document.createElement('p'),request=document.createElement('a');
   existing.checked=actions.setupExisting===true;token.autocomplete=key.autocomplete='new-password';token.maxLength=key.maxLength=512;modeLabel.className='board-setup-check';const modeText=document.createElement('span');modeText.textContent=T.existingKey;modeLabel.append(existing,modeText);tokenLabel.textContent=T.token;tokenLabel.append(token,request);keyLabel.textContent=T.key;keyLabel.append(key);help.textContent=T.activationHelp;request.dataset.setupTokenRequest='';request.title=T.requestToken;request.setAttribute('aria-label',T.requestToken);request.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7 M21 3 10 14 M10 5H3v16h16v-7"/></svg>';request.href=T.tokenRequestUrl;request.target='_blank';request.rel='noopener noreferrer';const identity=document.createElement('div'),endpoint=document.createElement('p');identity.className='board-setup-identity';endpoint.className='muted';auth.append(identity,endpoint,modeLabel,tokenLabel,keyLabel,help);
   token.setAttribute('aria-label',T.token);key.setAttribute('aria-label',T.key);const backup=keyBackupActions(actions,key,token,help);keyLabel.className='board-setup-key-field';const keyRow=document.createElement('span');keyRow.className='board-setup-credential-row';keyRow.append(key,backup.commands);keyLabel.append(keyRow);tokenLabel.className='board-setup-token-field';
@@ -84,7 +101,7 @@ export function boardSetupFields(actions,result,{title,content,footer,cancel,sub
   if(imported){
     token.value=defaults.enablement_token||'';key.value=defaults.api_key||'';auth.append(importLocation);
     const locationSync=()=>{setBoardFieldError(area,locationMissing()?'The imported location does not match a Home Assistant room. Select a room to continue.':'');area.syncAreaPicker?.();identity.replaceChildren(actions.panel.thumbnail(appearance.value,{name:name.value,area_id:area.value||null}));sync();};
-    area.addEventListener('change',locationSync);locationSync();
+    area.addEventListener('change',locationSync);locationSync();if(locationMissing())reconcileImportedRoom(actions,area,locationSync,result.description_placeholders.import_location);
   }
   actions.configurationMetadata=()=>({'Name':name.value,'Board ID':boardId.value.trim(),'Location':actions.panel.snapshot?.areas?.find(row=>row.area_id===area.value)?.name||result.description_placeholders?.import_location||'No Area','Product':'Flagship','Color':appearance.value,'Bit':specialBit.value,'API':'Local','Endpoint':origin.value});return true;
 }

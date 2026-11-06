@@ -35,12 +35,13 @@ class SettingsFence:
 class ConnectedBoardSettings:
     """Trusted composition supplies native metadata/context; requests never assign bindings."""
 
-    def __init__(self, library, directory, capture, context, zones, apply=None):
+    def __init__(self, library, directory, capture, context, zones, apply=None, rooms=None):
         self.library, self.directory = library, directory
         self.capture, self.context, self.zones = capture, context, frozenset(zones)
         self.gate = asyncio.Lock()
         self.activation_gate = asyncio.Lock()
         self.apply = apply
+        self.rooms = rooms
 
     def review(self, context):
         return hashlib.sha256(
@@ -226,6 +227,26 @@ class ConnectedBoardSettings:
             if policy["collection"] != request["collection"]:
                 raise LibraryError("connected_library_changed")
             self.current(admission, context)
+            if request["op"] == "board_settings_rooms":
+                from .room_catalog import room_catalog
+
+                if (
+                    evaluate(access.principal, "ManageDevices", Resource("SharedSettings"))
+                    != "Allowed"
+                ):
+                    raise LibraryError("connected_unauthorized")
+                reader = self.rooms
+                if reader is None:
+                    raise LibraryError("shared_settings_unavailable")
+                result = room_catalog(reader(), context[2])
+                await self.library.connected_library._call(access.check)
+                self.current(admission, context)
+                if (
+                    self.rooms is not reader
+                    or room_catalog(reader(), context[2])["revision"] != result["revision"]
+                ):
+                    raise LibraryError("shared_board_registry_changed")
+                return result
             participant = await self.open(context, admission)
             op = request["op"]
             if participant is None:

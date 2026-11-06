@@ -126,6 +126,45 @@ class ConfigurationImportTests(unittest.IsolatedAsyncioTestCase):
             {"base": "address_unreachable"},
         )
 
+    async def test_missing_or_ambiguous_imported_room_cannot_reach_credentials_until_reconciled(
+        self,
+    ):
+        for duplicate in (False, True):
+            with self.subTest(duplicate=duplicate):
+                flow, _progress, activate, verify = self.flow()
+                areas = [SimpleNamespace(id="one", name="Living room")]
+                if duplicate:
+                    areas.append(SimpleNamespace(id="two", name="Living room"))
+                registry = SimpleNamespace(
+                    async_list_areas=lambda areas=areas: areas,
+                    async_get_area=lambda key, areas=areas: next(
+                        (row for row in areas if row.id == key), None
+                    ),
+                )
+                flow._setup_form.__globals__["area_registry"] = SimpleNamespace(
+                    async_get=lambda _hass, registry=registry: registry
+                )
+                imported = values() | {"Location": "Living room" if duplicate else "Missing room"}
+                await flow.async_step_import_configuration(
+                    {"configuration_file": format_configuration_file(imported)}
+                )
+                self.assertEqual(flow._board_details["area_id"], "")
+                result = await flow._async_board_setup(
+                    dict(
+                        board_id=imported["Board ID"],
+                        origin=imported["Endpoint"],
+                        name=imported["Name"],
+                        appearance=imported["Color"],
+                        area_id="",
+                        enablement_token=imported["Enablement Token"],
+                        api_key=imported["Local API Key"],
+                    )
+                )
+                self.assertEqual(result["errors"]["area_id"], "invalid_area")
+                flow.async_create_entry.assert_not_called()
+                activate.assert_not_awaited()
+                verify.assert_not_awaited()
+
     async def test_import_rechecks_duplicates_after_reachability_and_discards_closed_flow(self):
         for closed in (False, True):
             entries = []

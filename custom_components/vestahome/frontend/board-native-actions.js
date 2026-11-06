@@ -1,6 +1,6 @@
 import {BOARD_TEXT as T} from './board-management-text.js';
 import {dialogChrome,savedFeedback} from './dialog-chrome.js';
-import {boardSetupFields,boardTypeChoices} from './board-setup-fields.js';
+import {boardSetupFields,boardTypeChoices,closeRoomReconciliation} from './board-setup-fields.js';
 import {showConfigurationError} from './board-configuration-file.js';
 import {boardFeedback} from './board-feedback.js';
 
@@ -9,7 +9,7 @@ const failed=()=>new Error(T.setupFailed);
 export class BoardNativeActions {
   constructor(panel){this.panel=panel;this.generation=0;this.busy=false;this.flowId=null;}
   active(generation,connection){return generation===this.generation&&this.panel.settings.dialog.open&&this.panel.workspace.isConnected&&connection===this.panel.workspace.hass?.connection;}
-  close(){this.importError?.close();this.generation++;this.pendingImport=null;this.configurationMetadata=null;this.dialog?.close();this.dialog?.remove();this.dialog=null;this.setupFocus=null;this.clearKey();const flow=this.flowId;this.flowId=null;if(flow&&this.hass?.connection===this.panel.workspace.hass?.connection)this.hass.callApi?.('DELETE',`config/config_entries/flow/${flow}`).catch(()=>{});}
+  close(){closeRoomReconciliation(this);this.importError?.close();this.generation++;this.pendingImport=null;this.configurationMetadata=null;this.dialog?.close();this.dialog?.remove();this.dialog=null;this.setupFocus=null;this.clearKey();const flow=this.flowId;this.flowId=null;if(flow&&this.hass?.connection===this.panel.workspace.hass?.connection)this.hass.callApi?.('DELETE',`config/config_entries/flow/${flow}`).catch(()=>{});}
   clearKey(){this.syncSetup=null;if(this.key)this.key.value='';for(const field of this.secretFields||[])field.value='';this.secretFields=[];this.key=null;}
   async begin(entry=null){
     if(this.busy||!this.panel.canNativeAction())return;
@@ -20,6 +20,7 @@ export class BoardNativeActions {
     finally{this.busy=false;this.syncSetup?.();this.panel.lock();}
   }
   show(result,entry){
+    closeRoomReconciliation(this);
     if(!result||!['menu','form','create_entry','abort'].includes(result.type))throw failed();
     this.clearKey();this.setupFocus=null;this.flowId=id(result.flow_id)?result.flow_id:null;
     if(result.type==='create_entry'||result.type==='abort'){

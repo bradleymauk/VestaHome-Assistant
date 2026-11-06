@@ -26,6 +26,7 @@ class Element {
   querySelector(){return null;}
   querySelectorAll(selector){const all=this.children.flatMap(child=>[child,...child.querySelectorAll('*')]);return selector==='*'?all:all.filter(child=>child.tagName===selector);}
   addEventListener(event,handler){((this.handlers??={})[event]??=[]).push(handler);}
+  removeEventListener(event,handler){if(this.handlers?.[event])this.handlers[event]=this.handlers[event].filter(value=>value!==handler);}
   emit(event){for(const handler of this.handlers?.[event]||[])handler({target:this});}
   showModal(){this.open=true;}
   close(){this.open=false;this.onclose?.();}
@@ -167,6 +168,27 @@ test('Imported location resolves a matching room and blocks mismatches until exp
     const area=actions.dialog.querySelectorAll('select')[0],verify=actions.dialog.querySelectorAll('button').find(node=>node.className==='primary');
     assert.equal(area.value,location==='Living room'?'living':'');assert.equal(verify.disabled,location!=='Living room');
     if(location!=='Living room'){assert.equal(area['aria-invalid'],'true');area.value='living';area.emit('change');assert.equal(area['aria-invalid'],'false');assert.equal(verify.disabled,false);}
+  }
+}));
+
+test('Missing and ambiguous imported rooms require a modal room choice before authentication can continue',()=>dom(async()=>{
+  for(const incoming of ['Unknown room','Living room','No Area']){
+    const {panel}=fixture();const rooms=incoming==='Living room'?[{area_id:'living',name:'Living room'},{area_id:'other',name:'Living room'}]:[{area_id:'living',name:'Living room'}];
+    panel.adopt(boardManagementSnapshot(snapshot({areas:rooms})));const actions=panel.native;actions.hass=panel.workspace.hass;
+    actions.show({type:'form',flow_id:'room-import',step_id:'board',data_schema:[{name:'board_id',default:'SYNTHETIC'},{name:'origin',default:'http://synthetic.invalid'},{name:'api_key',default:'synthetic-key'},{name:'enablement_token',default:'synthetic-token'}],description_placeholders:{address_checked_origin:'http://synthetic.invalid',import_ready:'true',import_location:incoming}},null);
+    await Promise.resolve();const review=actions.roomReview,confirm=review.dialog.querySelectorAll('button').find(button=>button.className==='primary');
+    assert.equal(review.dialog.open,true);assert.equal(confirm.disabled,true);const area=actions.dialog.querySelectorAll('select')[0];assert.equal(area.value,'');
+    review.select.value='living';review.select.emit('change');assert.equal(confirm.disabled,false);confirm.onclick();assert.equal(area.value,'living');assert.equal(actions.roomReview,null);assert.equal(review.dialog.removed,true);actions.close();
+  }
+}));
+
+test('Empty-room and obsolete reconciliation cannot submit; cancelling clears transient credentials and the native flow',()=>dom(async()=>{
+  for(const mode of ['empty','obsolete']){
+    const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot({areas:mode==='empty'?[]:[{area_id:'living',name:'Living room'}]})));const actions=panel.native,calls=[];actions.hass=panel.workspace.hass;actions.hass.callApi=async(...args)=>calls.push(args);
+    actions.show({type:'form',flow_id:'held-room',step_id:'board',data_schema:[{name:'board_id',default:'SYNTHETIC'},{name:'origin',default:'http://synthetic.invalid'},{name:'api_key',default:'synthetic-key'},{name:'enablement_token',default:'synthetic-token'}],description_placeholders:{address_checked_origin:'http://synthetic.invalid',import_ready:'true',import_location:'Missing room'}},null);
+    await Promise.resolve();const review=actions.roomReview,credentials=[...actions.secretFields],confirm=review.dialog.querySelectorAll('button').find(button=>button.className==='primary');
+    if(mode==='empty'){assert.equal(confirm.disabled,true);assert.equal(review.dialog.children.some(node=>node.textContent===T.reconcileRoomEmpty),true);}else{panel.snapshot={...panel.snapshot};review.select.value='living';confirm.onclick();assert.equal(actions.dialog.querySelectorAll('select')[0].value,'');assert.deepEqual(calls,[]);}
+    actions.close();assert.equal(actions.roomReview,null);assert.equal(review.dialog.removed,true);assert.ok(credentials.every(field=>field.value===''));assert.deepEqual(calls,[['DELETE','config/config_entries/flow/held-room']]);
   }
 }));
 

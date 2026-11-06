@@ -1,5 +1,18 @@
 # HA-003 frontend implementation and validation boundary
 
+HA labels the board room field Home Assistant Room. Configuration imports select
+a uniquely matching native room name automatically. Missing or ambiguous names
+open a required room-choice modal using the existing floor/icon picker; choosing
+No room does not resolve a physical import. Cancel cancels the transient import
+and clears credentials. Native setup revalidates the selected room before saving;
+frontend presentation alone cannot admit an unresolved room. An empty room
+registry requires room creation in HA before restarting the import. Virtual-board
+first-run room prompts/No room remain owner-deferred under parent BACK-147, and
+the broader Device/Entity lifecycle verification is parent BACK-148.
+
+Escape collapses an editor selection to its original anchor in either selection
+direction, preserving content/history and existing dialog/preview keyboard owners.
+
 Settings and target identities consistently present the HA virtual target as
 Playground Assistant. Native before-images and recovery comparisons retain the
 actual stored title; only an explicit Settings Save updates that title through

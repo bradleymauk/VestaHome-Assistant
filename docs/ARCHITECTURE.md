@@ -1,5 +1,15 @@
 # Python foundation and boundaries
 
+Approved Admin/ManageDevices clients can read board_settings_rooms through the
+existing version-two carrier. The complete bounded floor/room/icon projection
+comes from HA's live registries, with a collection-bound revision hash and fresh
+authority/context/registry checks before delivery. Reading does not initialize
+shared settings/provisioning, register hardware or alter native room assignments.
+Opaque registry IDs remain local metadata, independent of portable board profiles.
+The owning schema and verified HA 2026.11.0 registry sources are in the parent's
+spec/shared-board-profiles.md. Standalone suggestions are not a fallback for a
+failed connected room read.
+
 An interrupted client merge retains its exact operation receipt and canonical
 origin in the same SQLite transaction as the imported content. Losing delivery
 after commit cannot erase that proof. On a fresh admitted session, original lookup

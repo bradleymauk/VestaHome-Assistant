@@ -240,7 +240,7 @@ def parse(payload):
     elif op == "policy_watch":
         wire.fields(value, {"version", "op", "revision"})
         result["revision"] = wire.counter(value["revision"])
-    elif op in {"board_settings", "board_settings_candidates"}:
+    elif op in {"board_settings", "board_settings_candidates", "board_settings_rooms"}:
         wire.fields(value, {"version", "op", "collection"})
         result["collection"] = _identity(value["collection"])
     elif op == "board_settings_register":

@@ -457,7 +457,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     if(event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')) { event.preventDefault(); this.openColors(); return; }
     const movement = {ArrowLeft:-1,ArrowRight:1,ArrowUp:-COLUMNS,ArrowDown:COLUMNS};
     if((event.ctrlKey||event.metaKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='a') {event.preventDefault();this.edit(()=>{this.draft.select(0);this.draft.select(CELL_COUNT-1,true);});}
-    else if (event.key==='Escape') {event.preventDefault();this.edit(()=>this.draft.select(Math.min(this.draft.caret,CELL_COUNT-1)));}
+    else if (event.key==='Escape') {event.preventDefault();this.edit(()=>this.draft.select(Math.min(this.draft.anchor,CELL_COUNT-1)));}
     else if (event.key==='Home'||event.key==='End') { event.preventDefault(); this.edit(()=>this.draft.select(event.key==='Home'?0:CELL_COUNT-1,event.shiftKey)); }
     else if (event.key in movement) { event.preventDefault(); this.edit(()=>this.draft.move(movement[event.key],event.shiftKey)); }
     else if ((event.key==='Backspace'||event.key==='Delete')&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.shiftKey) { event.preventDefault(); this.edit(()=>this.draft.erase(event.key==='Backspace')); }

@@ -71,6 +71,20 @@ async def attach(hass, library):
             if not row.virtual
         ]
 
+    def rooms():
+        from homeassistant.helpers import area_registry, floor_registry
+
+        return dict(
+            floors=[
+                dict(id=row.floor_id, name=row.name, icon=row.icon, level=row.level)
+                for row in floor_registry.async_get(hass).async_list_floors()
+            ],
+            rooms=[
+                dict(id=row.id, name=row.name, floor=row.floor_id, icon=row.icon)
+                for row in area_registry.async_get(hass).async_list_areas()
+            ],
+        )
+
     # Collection reads stay on the existing Library worker; callbacks capture
     # only trusted in-memory HA metadata and the current gateway identity.
     library.connected_board_settings = ConnectedBoardSettings(
@@ -79,6 +93,7 @@ async def attach(hass, library):
         capture,
         context,
         {zone},
+        rooms=rooms,
         apply=lambda target, admission: library.board_configuration.apply(
             hass, target, admission, metadata_only=True
         ),

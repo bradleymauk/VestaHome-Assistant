@@ -1,5 +1,28 @@
 # VestaHome Assistant work status
 
+2026-11-06, HA-003/BACK-054/BACK-130 room/import/editor follow-through:
+Home Assistant Room label is centralized. Imports automatically select one
+matching room, require a modal choice for missing/ambiguous rooms and revalidate
+that choice in native setup before credential verification/final save. Empty and
+obsolete popups cannot submit; cancelling clears transient credentials. The
+existing floor/icon picker is reused. Added bounded read-only board_settings_rooms
+for approved Admin clients, preserving native registry order with fresh context,
+authority and revision checks and no settings/provisioning initialization. Escape
+returns editor focus to the selection anchor in either direction. Focused native
+setup/import tests 20 and room/profile tests 15 pass; actual synthetic desktop
+modal/floor picker and keyboard focus are verified. Frontend 978, relevant backend
+68 and package 12 pass without failures/skips; pinned source checks pass (632
+formatted files). Deployed 419 integration files, frontend revision
+8286afbe95ff84517eed062b. All five changed JS modules match served hashes;
+entry/workspace/Library are ready and ten retained History records remain admitted.
+Fresh native/code backups completed and one restart was requested and verified.
+Evidence: parent artifacts/ha-room-pass. Hosted CI remains billing-blocked until
+December; native browser/controller and full registry lifecycle acceptance remain
+separate from these local checks and read-only deployment verification.
+Parent BACK-147 virtual first-run room choice and BACK-148 registry lifecycle
+verification remain backlog, not implemented/claimed by this pass. Automatic WPF
+physical registration and WPF reconnect/client-room integration remain separate.
+
 2026-11-06, HA-003/BACK-130/BACK-137 interruption and category follow-through:
 Reproduced/fixed transient dual Boards/Rotations highlight, retained seven-digit
 Saved/Deleted timestamp rejection and the read-failure footer's second/clipped

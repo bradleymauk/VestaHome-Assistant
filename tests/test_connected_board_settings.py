@@ -43,6 +43,57 @@ class ConnectedBoardSettingsTests(ConnectedLibraryFixture, unittest.IsolatedAsyn
             {"UTC"},
         )
 
+    async def test_room_catalog_is_current_admin_metadata_without_initializing_settings(self):
+        self.setup_settings()
+        owner = self.library.connected_board_settings
+        data = dict(
+            floors=[dict(id="upstairs", name="Upstairs", level=1, icon="mdi:home-floor-1")],
+            rooms=[dict(id="office", name="Office", floor="upstairs", icon="mdi:desk")],
+        )
+        owner.rooms = lambda: data
+        collection = (await self.send("admin", "policy"))["collection"]
+
+        def files():
+            return {
+                path.name: path.read_bytes() for path in self.directory.iterdir() if path.is_file()
+            }
+
+        before = await self.worker(files)
+        result = await self.send("admin", "board_settings_rooms", collection=collection)
+        self.assertEqual(result["format"], 1)
+        self.assertEqual(result["collection"], collection)
+        self.assertEqual(result["rooms"], data["rooms"])
+        self.assertEqual(result["floors"], data["floors"])
+        self.assertRegex(result["revision"], "^[a-f0-9]{64}$")
+        self.assertEqual(before, await self.worker(files))
+        self.assertFalse((self.directory / "shared-settings").exists())
+        self.assertFalse((self.directory / "board-provisioning").exists())
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.send("alice", "board_settings_rooms", collection=collection)
+        self.assertEqual(self.library.service.state, "ready")
+
+    async def test_room_catalog_turnover_is_refused_without_adopting_a_mixed_snapshot(self):
+        self.setup_settings()
+        reads = 0
+
+        def rooms():
+            nonlocal reads
+            reads += 1
+            return dict(
+                floors=[],
+                rooms=[
+                    dict(
+                        id="office", name="Before" if reads == 1 else "After", floor=None, icon=None
+                    )
+                ],
+            )
+
+        self.library.connected_board_settings.rooms = rooms
+        collection = (await self.send("admin", "policy"))["collection"]
+        with self.assertRaisesRegex(LibraryError, "shared_board_registry_changed"):
+            await self.send("admin", "board_settings_rooms", collection=collection)
+        self.assertEqual(self.library.service.state, "ready")
+
     async def test_normal_settings_initialization_composes_rotation_execution_on_the_existing_timer(
         self,
     ):

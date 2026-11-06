@@ -20,6 +20,13 @@ function workspace(){
 }
 function key(w,value,modifiers={}){let prevented=false;w.key({key:value,...modifiers,preventDefault(){prevented=true;}});return prevented;}
 
+test('Escape collapses forward and reverse multi-bit selections to their starting anchor without changing content or undo',()=>{
+  for(const [start,end] of [[12,49],[49,12],[0,131],[131,0]]){
+    const w=workspace();w.draft.cells[44]='A';w.draft.select(start);w.draft.select(end,true);const cells=[...w.draft.cells],undo=w.draft.undoStack.length;
+    assert.equal(key(w,'Escape'),true);assert.equal(w.draft.caret,start);assert.equal(w.draft.anchor,start);assert.deepEqual(w.draft.indices(),[start]);assert.deepEqual(w.draft.cells,cells);assert.equal(w.draft.undoStack.length,undo);
+  }
+});
+
 test('Clear cannot stop a transition preview or change its retained draft',()=>{
   const w=workspace();w.player={active:true};w.draft.cells[0]='A';w.input={focus:()=>assert.fail('A blocked clear cannot move focus.')};
   w.clearDraft();assert.equal(w.draft.cells[0],'A');assert.equal(w.copyNotice.textContent,'');

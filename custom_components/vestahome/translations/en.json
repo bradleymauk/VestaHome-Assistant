@@ -64,7 +64,7 @@
           "board_id": "Board ID",
           "appearance": "Color",
           "special_bit": "Bit",
-          "area_id": "Home Assistant Area ID (optional)",
+          "area_id": "Home Assistant Room",
           "polling": "Enable monitoring",
           "subscribe_to_updates": "Subscribe to updates",
           "action": "Action"
@@ -79,7 +79,7 @@
     "error": {
       "invalid_name": "Enter a name between 1 and 256 characters.",
       "invalid_board_id": "Enter the Board ID copied from the Vestaboard app.",
-      "invalid_area": "The selected Home Assistant Area no longer exists.",
+      "invalid_area": "Choose an existing Home Assistant Room before continuing.",
       "delivery_uncertain": "Enablement was not confirmed. Do not repeat it automatically. Check the board and retain any returned key before trying again.",
       "invalid_origin": "Enter an HTTP hostname or IPv4 address with no credentials or path.",
       "invalid_key": "Enter a key without whitespace or control characters.",

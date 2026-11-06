@@ -806,6 +806,7 @@ export const styles = `
   :host .schedule-panel button[data-button-family="Primary"]{background:var(--vh-accent-color);border-color:var(--vh-text-accent);color:var(--vh-text-on-accent);}
   .rotation-add-action{justify-content:center;margin-block:15px;}.rotation-add-action>[data-add]{font-size:18px;width:36px;height:36px;min-width:36px;min-height:36px;padding:0;}
   .rotation-empty{white-space:pre-line;text-align:center;min-height:120px;display:grid;place-content:center;}
+  .room-reconciliation>label{display:grid;gap:8px;margin-block:16px;}.room-reconciliation .area-picker{--board-field-inset:0px;margin-inline-start:0;width:100%;}
   .rotation-empty-carousel{display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:100%;min-width:0;min-height:100%;padding:12px;}
   .rotation-preview-caption{text-align:center;margin:6px 0 14px;}.rotation-minimum{margin:8px 0;}
   .rotation-minimum:empty{display:none;}
