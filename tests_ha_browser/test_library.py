@@ -18,11 +18,24 @@ from tests_ha_browser.test_workspace import open_workspace
 
 
 @pytest.fixture(autouse=True)
-async def existing_user_only_library(hass):
+async def existing_user_only_library(hass, monkeypatch):
     """Exercise supported existing-store admission, never replace an active store."""
     await hass.async_add_executor_job(
         InstallationLibrary(Path(hass.config.path("vestahome", "library.sqlite3"))).validate_startup
     )
+    from custom_components.vestahome import library_service
+
+    original = library_service._unexpected_failure
+
+    def diagnostic(error):
+        frames, trace = [], error.__traceback__
+        while trace is not None and len(frames) < 24:
+            frames.append(trace.tb_frame.f_code.co_name)
+            trace = trace.tb_next
+        print("Synthetic legacy admission failure:", type(error).__name__, frames)
+        original(error)
+
+    monkeypatch.setattr(library_service, "_unexpected_failure", diagnostic)
 
 
 async def library_dialog(workspace, view="saved"):

@@ -161,6 +161,8 @@ async def browser_page(installation, tmp_path, closed_auth_responses, browser_en
                 finally:
                     await browser.close()
     assert not blocked, "Browser attempted a destination outside its disposable HA origin."
+    if command_errors:
+        print("Synthetic WebSocket negative replies:", json.dumps(command_errors))
     assert not failures, (
         "Browser JavaScript errors: "
         + "; ".join(failures)
