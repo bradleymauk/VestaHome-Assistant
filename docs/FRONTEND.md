@@ -1,5 +1,12 @@
 # HA-003 frontend implementation and validation boundary
 
+Saved/user board carousel thumbnails show their recorded author badge with the
+record's captured date formatted without time. Reuse the existing author/date
+tooltip and attribution rules; do not infer missing authors. Bundled originals
+retain their bundled identity. HA has no client synchronization badge because it
+reads the canonical Library. Its controller still omits private records entirely;
+a missing private badge is not permission to expose private names or previews.
+
 Shared tooltip and action text is generated from explicitly reviewed, hash-pinned
 WPF AppText snapshots, including Rotation, Quiet Hours, refresh and unknown-author
 wording. Updating these presentation hashes does not move the protocol Git

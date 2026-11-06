@@ -35,6 +35,12 @@ async def loaded(hass, request):
     yield entry.runtime_data, entry
     if entry.state is ConfigEntryState.LOADED:
         await hass.config_entries.async_unload(entry.entry_id)
+    # The entry does not own the domain Library. Drain the fixture's real owner
+    # before upstream HA teardown cancels its stop callback and executor work.
+    owner = hass.data["vestahome_library"]
+    await owner.async_stop(None)
+    assert owner.service.state == "closed"
+    assert owner._stop_task.done() and not owner._stop_task.cancelled()
 
 
 async def test_unchanged_read_is_quiet_but_failure_and_recovery_notify(hass, loaded):
