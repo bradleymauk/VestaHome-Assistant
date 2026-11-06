@@ -1,5 +1,18 @@
 # VestaHome Assistant work status
 
+2026-11-06, owner-requested HA deployment for WPF startup retest:
+Local commit6362dba deployed with the earlier dark-background/accent fixes;
+no Git push. All427 integration files verified, prior code backed up and one
+HA restart requested. HA2026.11.0 reports one loaded entry, ready workspace and
+Library; all118 served frontend modules match revision63bdcb86b38278e4b0db0402.
+Frontend989 and synthetic storage gates pass. Full backend run1954 had only two
+preview module-list subcase failures; the corrected list passes all12 preview
+tests, followed by repository-wide lint/format/source/contracts checks. No full
+backend rerun after that tool-only correction. Native Linux and owner browser/
+WPF startup acceptance remain open. Physical WPF board import and the underlying
+installed Deleted read failure are not claimed resolved by this deployment.
+Evidence: parent artifacts/ha-caption-pass and artifacts/ha-board-fixes.
+
 2026-11-06, BACK-148 focused room path before BACK-147:
 Owner requested device/entity assignment verification first, including changes
 made through HA's native interface. Read-only registry verification reports one
