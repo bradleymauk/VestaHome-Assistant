@@ -1,5 +1,6 @@
 """Restricted inner WebSocket profile for the authenticated gateway carrier."""
 
+import asyncio
 import struct
 
 from .guided_gateway_stream import NETWORK_LIMIT
@@ -14,6 +15,8 @@ class GuidedGatewayWebSocket:
 
     def __init__(self, stream):
         self._stream = stream
+        self._write = asyncio.Lock()
+        self._closed = False
 
     async def _exact(self, size):
         data = bytearray()
@@ -25,6 +28,8 @@ class GuidedGatewayWebSocket:
         return data
 
     async def receive(self):
+        if self._closed:
+            return None
         first, second = await self._exact(2)
         if first not in (_TEXT, _CLOSE) or not second & 0x80:
             raise ValueError("Invalid secure gateway WebSocket frame")
@@ -43,7 +48,9 @@ class GuidedGatewayWebSocket:
         if first == _CLOSE:
             if size == 1:
                 raise ValueError("Invalid secure gateway close payload")
-            await self._stream.write(bytes((_CLOSE, size)) + payload)
+            self._closed = True
+            async with self._write:
+                await self._stream.write(bytes((_CLOSE, size)) + payload)
             return None
         if not payload:
             raise ValueError("Empty secure gateway message")
@@ -60,6 +67,9 @@ class GuidedGatewayWebSocket:
             header = struct.pack("!BBH", _TEXT, 126, size)
         else:
             header = struct.pack("!BBQ", _TEXT, 127, size)
-        await self._stream.write(header)
-        for offset in range(0, size, NETWORK_LIMIT):
-            await self._stream.write(data[offset : offset + NETWORK_LIMIT])
+        async with self._write:
+            if self._closed:
+                raise EOFError("Secure gateway WebSocket closed")
+            await self._stream.write(header)
+            for offset in range(0, size, NETWORK_LIMIT):
+                await self._stream.write(data[offset : offset + NETWORK_LIMIT])

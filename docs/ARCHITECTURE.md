@@ -1,5 +1,30 @@
 # Python foundation and boundaries
 
+The pinned LAN gateway relays scoped observation on the existing authenticated
+inner HA socket after compatibility and client-command admission. Its allowlist
+adds only the four dedicated-client observation scopes and their exact ACKs;
+native Resume/content-grant checks remain authoritative. Browser/controller and
+HA administrator admission are unchanged. No generic HA proxy, second token
+connection or mutation replay is introduced.
+
+One retained reader per direction routes one pending command result and one
+unacknowledged ordinary invalidation; a terminal authority event bypasses ACK.
+Ordinary client reads remain admitted while an invalidation awaits ACK. Slow
+output bounds further command admission rather than building an output queue.
+Authentication/compatibility and command replies retain a 15-second deadline;
+legitimately silent observation does not use that deadline. The outer carrier's
+900-second idle bound remains in force. Both relay tasks cancel and actually
+drain before the TLS owner closes.
+
+TLS/BIO operations and ordered output flushes are serialized. Waiting for input
+releases that ownership so an idle client reader cannot block server push. One
+retained receive/feed task owns raw input; cancellation and close drain actual
+input/output work, including a transport that ignores cancellation. Complete
+inner WebSocket frames, including close echoes, share one writer gate. Foundation
+fake-peer/SSL/BIO tests verify these ownership rules, not a real TLS handshake or
+installed HA acceptance. The parent refresh-observation and client-transport
+specifications own the cross-platform contract.
+
 Native edit review accepts the read-only `room: "current"` prefill intent only
 with an unchanged fresh portable profile. The server resolves the actual native
 device Area ID, returning the usual canonical room/catalog proof independently

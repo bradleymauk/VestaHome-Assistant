@@ -12,6 +12,16 @@ CPython .python-version, Linux x64. It does not access the user's running HA,
 configuration, credentials, devices or network. GitHub's disposable Ubuntu runner
 is the execution environment; WSL was not installed or changed.
 
+The Windows foundation transport controls in test_guided_gateway_observation,
+test_guided_gateway_stream and test_guided_gateway_frames use synthetic peers,
+SSL-operation seams, memory BIOs and controlled cancellation barriers only.
+They cover same-socket observation/ACK routing, terminal bypass, bounded command
+admission, quiet idle input, TLS output ordering, single raw receive ownership,
+complete frame serialization and actual close drainage. Socket audit denial and
+fatal-warning/no-skip rules remain enabled. They do not use real certificates,
+native TLS negotiation, HA authentication, installed pinned routing or physical
+devices; those acceptance boundaries remain separate from offline results.
+
 ## Reproducible setup and execution
 
 BACK-148's tests_ha/test_board_room_lifecycle.py uses the real device/entity/Area

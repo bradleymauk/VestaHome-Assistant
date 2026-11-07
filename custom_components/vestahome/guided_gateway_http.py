@@ -77,6 +77,7 @@ class GuidedGatewayView(HomeAssistantView):
             self._clients -= 1
 
     async def _serve(self, request, generation, port):
+        stream = None
         carrier = web.WebSocketResponse(
             compress=False, max_msg_size=NETWORK_LIMIT, receive_timeout=900, timeout=2
         )
@@ -112,7 +113,9 @@ class GuidedGatewayView(HomeAssistantView):
                 session.ws_connect(
                     f"ws://127.0.0.1:{port}/api/websocket",
                     max_msg_size=MAX_MESSAGE_BYTES,
-                    timeout=ClientWSTimeout(ws_receive=15, ws_close=2),
+                    # Observation may be legitimately silent. The relay still
+                    # bounds each command reply and the outer idle carrier.
+                    timeout=ClientWSTimeout(ws_receive=None, ws_close=2),
                 ) as upstream,
             ):
                 await relay_guided_gateway(GuidedGatewayWebSocket(stream), _NativePeer(upstream))
@@ -127,6 +130,8 @@ class GuidedGatewayView(HomeAssistantView):
             if not carrier.prepared:
                 raise web.HTTPServiceUnavailable() from None
         finally:
+            if stream is not None:
+                await stream.aclose()
             if carrier.prepared:
                 await carrier.close()
         return carrier

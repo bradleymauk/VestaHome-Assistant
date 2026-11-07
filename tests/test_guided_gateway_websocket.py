@@ -1,5 +1,6 @@
 """Synthetic framing tests for the gateway's TLS-only inner profile."""
 
+import asyncio
 import json
 import struct
 import unittest
@@ -52,12 +53,17 @@ class GuidedGatewayWebSocketTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RelayPeer:
-    def __init__(self, incoming):
+    def __init__(self, incoming, *, linger=False):
         self.incoming = iter(incoming)
         self.sent = []
+        self.linger = linger
 
     async def receive(self):
-        return json.dumps(message) if (message := next(self.incoming, None)) is not None else None
+        if (message := next(self.incoming, None)) is not None:
+            return json.dumps(message)
+        if self.linger:
+            await asyncio.Future()
+        return None
 
     async def send(self, raw):
         self.sent.append(json.loads(raw))
@@ -76,7 +82,7 @@ class GuidedGatewayRelayTests(unittest.IsolatedAsyncioTestCase):
             {"id": 1, "type": "result", "success": True},
             {"id": 2, "type": "result", "success": True},
         ]
-        upstream = RelayPeer(replies)
+        upstream = RelayPeer(replies, linger=True)
         client = RelayPeer([auth, compatibility, command, {"id": 3, "type": "get_states"}])
         with self.assertRaisesRegex(ValueError, "out of scope"):
             await relay_guided_gateway(client, upstream)
