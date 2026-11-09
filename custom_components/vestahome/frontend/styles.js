@@ -753,7 +753,7 @@ export const styles = `
   .settings-layout .settings-board-card[data-selected="true"],.settings-layout .settings-category-row[data-editing="true"]{background:var(--vh-surface-selected);}
   .settings-layout .settings-category-row{border-bottom:1px solid var(--vh-collection-divider);}
   .settings-category-row :is(button,input)[data-category-busy]{opacity:1;}
-  .board-connection-dialog [data-setup-token-request]{position:absolute;right:30px;top:4px;width:36px;height:36px;min-width:36px;min-height:36px;padding:6px;border:1px solid var(--vh-text-accent);border-radius:6px;background:var(--vh-accent-color);color:var(--vh-text-on-accent);display:grid;place-items:center;}
+  .board-connection-dialog [data-setup-token-request]{position:absolute;grid-row:2 / 3;inset-inline-end:30px;top:5px;transform:translateY(-100%);width:36px;height:36px;min-width:36px;min-height:36px;padding:6px;border:1px solid var(--vh-text-accent);border-radius:6px;background:var(--vh-accent-color);color:var(--vh-text-on-accent);display:grid;place-items:center;}
   .board-connection-dialog [data-setup-token-request] svg,.board-setup-key-actions button svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;}
   .board-connection-dialog .board-setup-auth label.board-setup-token-field>input{width:calc(100% - 60px);margin-inline:30px;padding-inline-end:50px;}
   .board-connection-dialog .board-import-configuration{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;}
