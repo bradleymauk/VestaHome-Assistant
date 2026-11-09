@@ -135,6 +135,7 @@ MODULES = (
     "board-hover.js",
     "playground-guide.js",
     "guide-bit-hover.js",
+    "schedule-calendar.js",
     "schedule-panel.js",
     "record-navigation.js",
     "color-pattern.js",
