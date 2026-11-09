@@ -4,7 +4,7 @@ import {boardManagementSnapshot,BoardSettingsClient} from '../custom_components/
 import {BoardSettingsPanel,boardIdentityPreview} from '../custom_components/vestahome/frontend/board-settings-panel.js';
 import {BoardNativeActions} from '../custom_components/vestahome/frontend/board-native-actions.js';
 import {BOARD_TEXT as T} from '../custom_components/vestahome/frontend/board-management-text.js';
-import {readFileSync} from 'node:fs';
+import {UI_LABELS as P} from '../custom_components/vestahome/frontend/shared-labels.js';
 import {configurationFile} from '../custom_components/vestahome/frontend/board-configuration-file.js';
 
 const row=(virtual=false)=>({entry_id:virtual?'playground':'physical',name:virtual?'Playground':'Physical',virtual,device_id:virtual?'device-p':'device-a',area_id:null,polling:!virtual,available:true,appearance:'Black'});
@@ -224,12 +224,20 @@ test('Physical setup stages full details before explicit authentication and clea
   existing.checked=true;existing.onchange();actions.secretFields[0].value='synthetic-token';actions.key.value='explicit-synthetic';await actions.dialog.querySelectorAll('button').find(button=>button.className==='primary').onclick();assert.deepEqual(calls[2],['POST','config/config_entries/flow/flow-a',{origin:'http://synthetic.invalid',name:'Studio',appearance:'Black',special_bit:'Heart',area_id:'',polling:true,board_id:'SYNTHETIC-BOARD-ID',subscribe_to_updates:true,enablement_token:'synthetic-token',api_key:'explicit-synthetic'}]);assert.equal(actions.key,null);
 }));
 
-test('Authentication labels retain the exact reviewed WPF source revision and literals',()=>{
-  const pin=JSON.parse(readFileSync(new URL('./fixtures/wpf-board-authentication-labels.json',import.meta.url),'utf8'));
-  const lock=JSON.parse(readFileSync(new URL('../contracts.lock.json',import.meta.url),'utf8'));
-  assert.match(pin.source_revision,/^[a-f0-9]{40}$/);assert.ok(['reviewed-working-tree','reviewed-commit'].includes(pin.source_state));assert.equal(Object.keys(pin.labels).length,22);
-  for(const [source,digest]of Object.entries(pin.sources))assert.equal(digest,lock.textResourceOverrides?.[source]||lock.files[source],source);
-  for(const [key,{source,symbol,value}]of Object.entries(pin.labels)){assert.ok(Object.hasOwn(pin.sources,source));assert.match(pin.sources[source],/^[a-f0-9]{64}$/);assert.match(symbol,/^(Setup|ApiKey)/);assert.equal(T[key],value,key);}
+test('Authentication labels and setup errors use the generated AppText pin',()=>{
+  const labels={
+    authentication:'SetupAuthenticationHeading',existingKey:'SetupExistingKeyChoice',
+    token:'SetupEmailedToken',requestToken:'SetupRequestToken',enable:'SetupActivate',
+    verify:'SetupValidateAndSave',newKey:'ApiKeyLabel',key:'ApiKeyLabel',
+    copyKey:'SetupCopyKey',downloadKey:'SetupSaveKey',keyBackupUnavailable:'SetupKeyBackupAvailabilityHelp',
+    activateHelp:'SetupActivateHelp',keyCopied:'SetupKeyCopied',keyCopyFailed:'SetupKeyCopyUnavailable',
+    keySaveFailed:'SetupKeyExportFailed',next:'SetupNext',back:'SetupBack',
+    credentialHelp:'SetupCredentialHelp',keyBackupWarning:'SetupKeyBackupWarning',
+    verificationFailed:'SetupVerificationFailed',checkAddress:'SetupDiscoverHelp',networkAddressHelp:'SetupAddressHelp',
+  };
+  for(const [key,symbol]of Object.entries(labels)){assert.equal(typeof P[symbol],'string');assert.equal(T[key],P[symbol],key);}
+  assert.equal(T.setupErrors.board_type_mismatch,P.SetupBoardTypeMismatch);
+  assert.notEqual(T.setupErrors.board_type_mismatch,T.verificationFailed);
   assert.equal(T.setupErrors.cannot_connect,T.verificationFailed);assert.equal(T.setupErrors.invalid_auth,T.verificationFailed);
 });
 

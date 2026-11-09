@@ -1,5 +1,4 @@
-// Authentication labels are pinned to the reviewed WPF source hashes in the offline fixture.
-// HA-specific storage warnings remain local; generated/imported labels are unchanged.
+// Shared authentication labels come from AppText. HA-specific warnings are local.
 import {UI_LABELS as P} from './shared-labels.js';
 const verificationFailed=P.SetupVerificationFailed;
 export const BOARD_TEXT=Object.freeze({
@@ -22,23 +21,23 @@ export const BOARD_TEXT=Object.freeze({
   finishHelp:'Finish the recorded changes shown below? This may reload boards whose polling option changed. Nothing will be published.',
   keepHelp:'Keep the currently observed settings and acknowledge the recorded Save? Partial changes are not rolled back. Nothing will be published.',
   unknown:'The result was not confirmed. Refresh Boards before another change; do not repeat the action automatically.',
-  setup:'Board setup',physical:'Flagship',playground:'Playground',origin:'Local API address',key:'Local API key',
+  setup:'Board setup',physical:'Flagship',playground:'Playground',origin:'Local API address',key:P.ApiKeyLabel,
   vestaboard:'Vestaboard',note:'Note',noteArray:'Note Array',usePlayground:'use playground',
   chooseApi:P.SetupApiHeading,localApi:P.SetupLocal,cloudApi:P.SetupCloud,unsupported:P.NotYetSupported,details:P.SetupDetailsHeading,authentication:P.SetupAuthenticationHeading,next:P.SetupNext,back:P.SetupBack,
-  discover:'discover',token:'Emailed enablement token',existingKey:'I already have a Local API key',enable:'get local api key',requestToken:'Request a Local API enablement token',
-  newKey:'Local API key',copyKey:'Copy API key',downloadKey:'Save API key backup',keyBackedUp:'I have saved my new Local API key',
-  keyBackupUnavailable:'Enter both the emailed token and Local API key to enable key backup actions.',
+  discover:'discover',token:P.SetupEmailedToken,existingKey:P.SetupExistingKeyChoice,enable:P.SetupActivate,requestToken:P.SetupRequestToken,
+  newKey:P.ApiKeyLabel,copyKey:P.SetupCopyKey,downloadKey:P.SetupSaveKey,keyBackedUp:'I have saved my new Local API key',
+  keyBackupUnavailable:P.SetupKeyBackupAvailabilityHelp,
   keyCopyUnavailable:'Enter a Local API key to enable Copy.',
-  activateHelp:'Complete the required token and Local API key fields to validate and save the board.',
-  keyCopied:'Copied to clipboard.',keyCopyFailed:'The clipboard is unavailable. Try Copy again.',
-  keySaveFailed:'The backup could not be saved. The key is retained; choose Save to retry.',
+  activateHelp:P.SetupActivateHelp,
+  keyCopied:P.SetupKeyCopied,keyCopyFailed:P.SetupKeyCopyUnavailable,
+  keySaveFailed:P.SetupKeyExportFailed,
   keyExportFailed:'The key could not be copied. Save it before continuing.',
   activationHelp:'Enablement changes the board immediately. Cancelling does not undo enablement. Save the new key before leaving. Keys in HA configuration/backups and Local API HTTP traffic are not encrypted.',
   storageHelp:'The token is not retained; keys in HA configuration/backups and Local API HTTP traffic are not encrypted.',
   credentialHelp:P.SetupCredentialHelp,
-  keyBackupWarning:'Save a backup before exiting if you need this key.',
+  keyBackupWarning:P.SetupKeyBackupWarning,
   activationUnknown:'Local API enablement was not confirmed and may have changed the board. Do not repeat it automatically. Check the board and preserve any new key; refresh Boards before starting again.',
-  verify:'validate and save',verificationFailed,optionalKey:'Leave the key blank to retain the existing key. Stored keys are never displayed.',
+  verify:P.SetupValidateAndSave,verificationFailed,optionalKey:'Leave the key blank to retain the existing key. Stored keys are never displayed.',
   keyHelp:'Only the explicitly entered key is submitted to Home Assistant’s native configuration flow. It is never stored in this page or the recovery journal.',
   setupFailed:'Connection setup was not confirmed. Check the address and key, or refresh Boards before retrying an uncertain save.',
   setupErrors:Object.freeze({invalid_board_id:'Enter the Board ID copied from the Vestaboard app.',duplicate_configuration_board_id:'This Board ID is already configured. Edit the existing board to update its address.',duplicate_configuration_name:P.ImportDuplicateName,duplicate_configuration_endpoint:P.ImportDuplicateEndpoint,invalid_configuration_file:'The configuration could not be imported. Check the file version, board details and connection, then try again.',duplicate_configuration:'A Vestaboard with this name or address already exists. Edit the existing board in Settings, or change the name in the configuration file.',invalid_name:'Enter a board name between 1 and 256 characters.',invalid_area:'Choose an existing Home Assistant Room before continuing.',invalid_origin:'Enter a valid HTTP board address.',address_unreachable:'Unable to reach the board. Check its address, port and network connection.',invalid_key:'Enter a key or enablement token without whitespace or control characters.',invalid_auth:verificationFailed,cannot_connect:verificationFailed,board_type_mismatch:P.SetupBoardTypeMismatch}),

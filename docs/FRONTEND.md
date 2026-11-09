@@ -1,5 +1,28 @@
 # HA-003 frontend implementation and validation boundary
 
+Settings Vestaboard cards reserve fixed delete, edit and startup-default columns,
+with shared action spacing and border-box button sizing. Physical-only actions
+leave their slots empty on virtual boards; edit/default stay vertically aligned
+across cards. The automatic-read status and test-connection rows also retain
+their space when absent. The live-board footer itself reserves one text line
+even before a read or when the virtual target has no label. Desktop resize/zoom
+and installed visual acceptance remain separate from offline checks.
+Rotation recovery feedback occupies a separate footer row beneath the live
+preview, timing and publication controls. A visible refresh action does not move
+the feedback back into the composer row; messages wrap without covering controls.
+
+BACK-155 exposes immutable `blank` only in Rotation's All source category. The
+source uses a dedicated stable identity and the closed `rotation_blank_source`
+read, never ordinary Library get/create/replace. The response supplies canonical
+132 Blank values and generation-fenced exclusion metadata for Color Field. The
+Rotation-only page/count projection adds blank once on the first All page and
+excludes Color Field; ordinary Boards/categories and stored counts stay intact.
+Repeated blank occurrences retain independent occurrence IDs and normal timing,
+transition and two-occurrence rules. Reconnect/observation revalidates the source
+through the same scoped read. Source identity cannot carry nonblank pixels.
+The Library backend reserves the blank board name against new saves, renames,
+replacement and import; retained conflicting content remains readable.
+
 BACK-150 uses the existing HA connection for a shared, values-free observation
 subscription negotiated by observation_version in native capabilities. A WeakMap
 multiplexes Library, Schedule, History, Boards and Computers listeners across
@@ -690,14 +713,12 @@ are not rendered evidence.
 
 ## Shared setup and Save presentation
 
-Local API authentication uses WPF's reviewed checkbox/header/field/action and
-backup wording. `tests_frontend/fixtures/wpf-board-authentication-labels.json`
-pins 22 labels to an explicitly reviewed WPF source revision/state, two
-LF-normalized source SHA-256 hashes and each source symbol. The fixture now tracks
-reviewed working-tree text without claiming it is committed. Frontend tests
-compare actual copy and effective contracts.lock.json text hashes against that
-fixture. Pin updates require explicit source review; normal tests
-never access a sibling checkout, and the authenticated shared-label import advances explicitly.
+Local API authentication uses generated AppText labels for shared controls,
+backup guidance, verification failures and board layout mismatches. The HA
+contract lock records the source commit and file hashes. Frontend tests verify
+the generated labels reach the board setup UI. The deployment candidate command
+refreshes the pin from an approved WPF commit. Regular builds use the existing
+pin.
 
 The token-request external-link icon sits above the token textbox, at its right
 edge. Selecting `I already have a Local API key` preserves and continues requiring

@@ -21,6 +21,19 @@ public static partial class AppText
     public const string ImportConfigurationFailed = "The configuration could not be imported. Check the file version, board details and connection, then try again.";
     public const string ImportDuplicateName = "A Vestaboard with this name already exists. Change its name in the configuration file before importing.";
     public const string ImportDuplicateEndpoint = "This Vestaboard address is already configured. Edit the existing board in Settings instead.";
+    public const string SetupExistingKeyChoice = "I already have a Local API key";
+    public const string SetupEmailedToken = "Emailed enablement token";
+    public const string SetupRequestToken = "Request a Local API enablement token";
+    public const string SetupActivate = "get local api key";
+    public const string SetupValidateAndSave = "validate and save";
+    public const string SetupKeyBackupWarning = "Save a backup before exiting if you need this key.";
+    public const string SetupCopyKey = "Copy API key";
+    public const string SetupSaveKey = "Save API key backup";
+    public const string SetupKeyBackupAvailabilityHelp = "Enter both the emailed token and Local API key to enable key backup actions.";
+    public const string SetupActivateHelp = "Complete the required token and Local API key fields to validate and save the board.";
+    public const string SetupKeyCopied = "Copied to clipboard.";
+    public const string SetupKeyCopyUnavailable = "The clipboard is unavailable. Try Copy again.";
+    public const string SetupKeyExportFailed = "The backup could not be saved. The key is retained; choose Save to retry.";
 
     #endregion
 
@@ -36,14 +49,9 @@ public static partial class AppText
     public const string SetupDiscovering = "Checking the Vestaboard connection...";
     public const string SetupDiscovered = "The address is responding. Continue to authenticate the Vestaboard.";
     public const string SetupNextHelp = "Continue to Local API authentication. No request is sent yet.";
-    public const string SetupExistingKeyChoice = "I already have a Local API key";
     public const string SetupExistingKey = ApiKeyLabel;
-    public const string SetupEmailedToken = "Emailed enablement token";
-    public const string SetupRequestToken = "Request a Local API enablement token";
     public const string SetupRequestTokenFailed = "The token request page could not be opened.";
     public static string FormatSetupLocation(string location) => $"Location: {location}";
-    public const string SetupActivate = "get local api key";
-    public const string SetupValidateAndSave = "validate and save";
     public const string SetupKeyRecovery = "A setup key is retained. Continue to verify without activating again.";
     public const string SetupEditDetailsHelp = "The key is retained. Correct these details, then choose Next to save and verify without activating again.";
     public const string SetupReplaceKeyHelp = "Enter a different existing API key. This does not repeat activation; the current checkpoint remains saved until you submit the replacement.";
@@ -56,17 +64,9 @@ public static partial class AppText
     public const string SetupVerifying = "Validating board access before saving…";
     public const string SetupCompleted = "Connection verified and board registered.";
     public const string SetupKeyReady = "Local API key obtained. Validate board communication and save the board settings.";
-    public const string SetupKeyBackupWarning = "Save a backup before exiting if you need this key.";
-    public const string SetupCopyKey = "Copy API key";
-    public const string SetupSaveKey = "Save API key backup";
-    public const string SetupKeyBackupAvailabilityHelp = "Enter both the emailed token and Local API key to enable key backup actions.";
-    public const string SetupActivateHelp = "Complete the required token and Local API key fields to validate and save the board.";
-    public const string SetupKeyCopied = "Copied to clipboard.";
-    public const string SetupKeyCopyUnavailable = "The clipboard is unavailable. Try Copy again.";
     public const string SetupCopyConfirmationFailed = "Copy confirmation could not be updated.";
     public const string SetupKeyExported = "API key backup saved. Keep the unencrypted file private.";
     public const string SetupKeyExportCancelled = "Backup cancelled. No file was saved.";
-    public const string SetupKeyExportFailed = "The backup could not be saved. The key is retained; choose Save to retry.";
     public const string SetupExportDialogTitle = "Save API key backup (contains a secret)";
     public const string SetupExportTextFilter = "VestaHome configuration (*.vestahome)|*.vestahome";
     public const string ImportErrorClose = "close";

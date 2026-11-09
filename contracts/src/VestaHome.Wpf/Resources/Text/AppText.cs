@@ -53,6 +53,7 @@ public static partial class AppText
         "Number of rows, columns, diagonals, or individual bits the physical board advances in each transition step. A larger value changes more of the board at once.";
     public const string UseFlapAnimationLabel = "Use physical flap animation for previews";
     public const string FlapAnimationSpeedLabel = "Flap animation speed (1–5)";
+    public const string ApiKeyLabel = "Local API key";
 
     #endregion
 
@@ -141,7 +142,6 @@ public static partial class AppText
 
     public static string FormatBoardMessage(string boardName, object deviceType, object providerKind, string message) =>
         $"{boardName} ({deviceType} / {providerKind}): {message}";
-    public const string ApiKeyLabel = "Local API key";
     public const string ToastNotificationsLabel = "Enable toast notifications";
     public const string RunAtStartupLabel = "Start " + ApplicationName + " with Windows";
     public const string ToastDurationLabel = "Toast duration (1–30s)";
