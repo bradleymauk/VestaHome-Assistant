@@ -6,11 +6,12 @@ import json
 from .domain.connected_access import Resource, evaluate
 from .domain.hashtags import HashtagSet
 from .domain.library import LibraryError, LibraryItem
-from .domain.library_names import comparison_key
+from .domain.library_names import comparison_key, mutable_board_identity, saved_board_name
 from .domain.message import LogicalMessage
 from .domain.owned_merge_names import allocate
 from .owned_merge_schema import initialize, present
 from .publication_author import computer_actor, resolve
+from .refresh_changes import changed
 
 
 def _bind(connection, access, source, *, create):
@@ -34,10 +35,36 @@ def _bind(connection, access, source, *, create):
     return True
 
 
+RESOLVE = frozenset({"merge_resolve", "merge_metadata_resolve"})
+CLOSED = "merge_operation_closed"
+# Reserved marker for receipts created without an apply payload.
+CLOSED_FINGERPRINT = "0" * 64
+
+
+def operation_belongs_to(operation, client):
+    from uuid import UUID
+
+    value = UUID(operation)
+    if value.version != 8 or client is None:
+        return False
+    data = bytearray(value.bytes[:8])
+    data[6] = (value.bytes[9] & 0xF0) | (data[6] & 0x0F)
+    digest = hashlib.sha256(("vestahome:merge-operation:v1:" + client).encode()).digest()
+    return data == digest[:8]
+
+
+def check_operation(access, request, *, first_resolution=False):
+    # Legacy IDs may still apply and their existing receipts remain readable.
+    if (first_resolution or request["operation"][14] == "8") and not operation_belongs_to(
+        request["operation"], access.actor.client
+    ):
+        raise LibraryError("connected_unauthorized")
+
+
 def original(connection, access, request):
     if not _bind(connection, access, request["source"], create=False):
         return None
-    if request["op"] in {"merge_original", "merge_metadata_original"}:
+    if request["op"] in {"merge_original", "merge_metadata_original"} | RESOLVE:
         row = connection.execute(
             "SELECT result,actor,source,kind,identity FROM owned_merge_operations WHERE operation=?",
             (request["operation"],),
@@ -59,7 +86,44 @@ def original(connection, access, request):
     return None if row is None else dict(canonical=row[0], name=row[1], state="committed")
 
 
+def closed_receipt(request):
+    result = {
+        key: request[key] for key in ("collection", "source", "kind", "identity", "operation")
+    }
+    result.update(canonical=None, name="Closed operation", state="held", reason=CLOSED)
+    return result
+
+
+def resolve_original(connection, access, request, *, legacy=False):
+    _bind(connection, access, request["source"], create=True)
+    previous = original(connection, access, request)
+    if previous is not None:
+        return previous
+    check_operation(access, request, first_resolution=not legacy)
+    result = closed_receipt(request)
+    if request["kind"] == "history":
+        result["retained"] = False
+    _retain(connection, access, request, CLOSED_FINGERPRINT, result)
+    return result
+
+
+def _retain(connection, access, request, fingerprint, result):
+    connection.execute(
+        "INSERT INTO owned_merge_operations VALUES(?,?,?,?,?,?,?)",
+        (
+            request["operation"],
+            access.actor.digest,
+            request["source"],
+            request["kind"],
+            request["identity"],
+            fingerprint,
+            json.dumps(result, separators=(",", ":")),
+        ),
+    )
+
+
 def apply(connection, access, request, create):
+    check_operation(access, request)
     _bind(connection, access, request["source"], create=True)
     fingerprint = hashlib.sha256(
         json.dumps(request, sort_keys=True, separators=(",", ":")).encode()
@@ -69,7 +133,7 @@ def apply(connection, access, request, create):
         (request["operation"],),
     ).fetchone()
     if previous is not None:
-        if previous[1:] != (access.actor.digest, fingerprint):
+        if previous[2] == CLOSED_FINGERPRINT or previous[1:] != (access.actor.digest, fingerprint):
             raise LibraryError("operation_mismatch")
         return json.loads(previous[0])
     existing = original(connection, access, request | {"op": "merge_origin"})
@@ -106,24 +170,17 @@ def apply(connection, access, request, create):
     result.update(
         canonical=canonical, name=name, state="held" if held else "committed", reason=held
     )
-    connection.execute(
-        "INSERT INTO owned_merge_operations VALUES(?,?,?,?,?,?,?)",
-        (
-            request["operation"],
-            access.actor.digest,
-            request["source"],
-            request["kind"],
-            request["identity"],
-            fingerprint,
-            json.dumps(result, separators=(",", ":")),
-        ),
-    )
+    _retain(connection, access, request, fingerprint, result)
     return result
 
 
-def board(repository, access, request, before_commit):
+def board(repository, access, request, before_commit, *, legacy=False):
+    write = request["op"] in {"merge_apply", "merge_metadata_apply"} | RESOLVE
+
     def operation(catalog):
         repository._collection(catalog, request["collection"])
+        if request["op"] in RESOLVE:
+            return resolve_original(catalog.connection, access, request, legacy=legacy)
         if request["op"] not in {"merge_apply", "merge_metadata_apply"}:
             return original(catalog.connection, access, request)
         if (
@@ -133,6 +190,9 @@ def board(repository, access, request, before_commit):
             raise LibraryError("connected_unauthorized")
 
         def create():
+            if request["kind"] in {"board", "history", "catalog"}:
+                mutable_board_identity(request["identity"])
+                saved_board_name(request["entry"]["name"])
             if request["kind"] in {"rotation", "rotation_category", "rotation_retired"}:
                 from .owned_merge_rotations import create as create_rotation
 
@@ -200,11 +260,13 @@ def board(repository, access, request, before_commit):
 
         return apply(catalog.connection, access, request, create)
 
-    return repository._transaction(
+    result = repository._transaction(
         operation,
-        write=request["op"] in {"merge_apply", "merge_metadata_apply"},
-        before_commit=before_commit
-        if request["op"] in {"merge_apply", "merge_metadata_apply"}
-        else None,
+        write=write,
+        before_commit=before_commit if write else None,
         access=access,
     )
+    if legacy:
+        # Receipt-only writes do not change the catalog generation.
+        changed(repository, "library")
+    return result

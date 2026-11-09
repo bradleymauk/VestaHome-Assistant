@@ -26,6 +26,7 @@ _ERRORS = {
     "invalid_enrollment_request": 400,
     "enrollment_operation_conflict": 409,
     "enrollment_expired": 410,
+    "enrollment_denied": 409,
     "enrollment_capacity": 429,
     "invalid_enrollment_proof": 403,
     "enrollment_claim_unproved": 400,

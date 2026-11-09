@@ -129,7 +129,7 @@ class ConnectedHashtagTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual(
             self.metadata("bob", "metadata_get", identity=public["id"])["tags"], ["approved"]
         )
-        for actor in ("bob", "owner", "admin", "controller"):
+        for actor in ("bob", "owner", "admin"):
             with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
                 self.tags(actor, private, ["secret"])
             with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):

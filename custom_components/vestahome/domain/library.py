@@ -6,7 +6,13 @@ from uuid import UUID, uuid4
 
 from ._library_names import SAVED_CATEGORY_ID
 from .hashtags import HashtagSet
-from .library_names import comparison_key, normalize_name, restored_name
+from .library_names import (
+    comparison_key,
+    mutable_board_identity,
+    normalize_name,
+    restored_name,
+    saved_board_name,
+)
 from .message import LogicalMessage
 
 
@@ -77,6 +83,7 @@ class MemoryLibrary:
 
     def _allocate(self):
         identity = _identity(str(self._new_id()))
+        mutable_board_identity(identity)
         if (
             identity in self._items
             or identity in self._categories
@@ -111,6 +118,7 @@ class MemoryLibrary:
         return item
 
     def _expected(self, identity, revision, *, trashed):
+        mutable_board_identity(identity)
         item = self.get(identity)
         if type(revision) is not int or item.revision != revision or item.trashed != trashed:
             raise LibraryError("stale_revision")
@@ -198,6 +206,8 @@ class MemoryLibrary:
             for item in self._items.values()
             if item.category_id == identity and not item.trashed
         )
+        for item in members:
+            mutable_board_identity(item.id)
         if members and disposition == "empty":
             raise LibraryError("category_not_empty")
         timestamp = self._timestamp() if members and disposition == "delete" else None
@@ -259,6 +269,8 @@ class MemoryLibrary:
         members = tuple(item for item in self.items() if item.category_id == category_id)
         current = tuple(item.id for item in members)
         order = self._permutation(identities, current)
+        for identity in order:
+            mutable_board_identity(identity)
         if order == current:
             return
         # Distinct slots are required when a recovery copy shares an existing
@@ -277,7 +289,7 @@ class MemoryLibrary:
 
     def create(self, name, category_id, message):
         """Create a fresh logical item only after every input has been validated."""
-        normalized = normalize_name(name)
+        normalized = saved_board_name(name)
         category = self._category(category_id)
         self._message(message)
         if self.find_name(normalized):
@@ -293,6 +305,7 @@ class MemoryLibrary:
     def overwrite(self, identity, revision, message):
         """Replace the confirmed revision and retain its previous payload atomically."""
         item = self._expected(identity, revision, trashed=False)
+        saved_board_name(item.name)
         self._message(message)
         timestamp, recovery_id = self._timestamp(), self._allocate()
         recovery = replace(
@@ -313,7 +326,7 @@ class MemoryLibrary:
     def rename(self, identity, revision, name):
         """Rename without changing identity, order, content or category."""
         item = self._expected(identity, revision, trashed=False)
-        normalized = normalize_name(name)
+        normalized = saved_board_name(name)
         if self.find_name(normalized, excluding=item.id):
             raise LibraryError("duplicate_name")
         if normalized == item.name:
@@ -344,6 +357,7 @@ class MemoryLibrary:
     def restore(self, identity, revision):
         """Restore by ID with a collision-safe name; never overwrite a newer item."""
         item = self._expected(identity, revision, trashed=True)
+        saved_board_name(item.name)
         categories, order, removed = self._restored_category(item.category_id)
         name = self._recovery_name(item)
         restored = replace(

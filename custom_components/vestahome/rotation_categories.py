@@ -22,7 +22,8 @@ class RotationCategories:
         return row
 
     def admit(self, command, args):
-        self.owner.require("ManageCategories", Resource("SharedSettings"))
+        action = "CreateCategory" if command == "rotation_add_category" else "ManageCategories"
+        self.owner.require(action, Resource("SharedSettings"))
         identity = args["identity"]
         if identity == ROOT_ID:
             raise LibraryError("protected_name")

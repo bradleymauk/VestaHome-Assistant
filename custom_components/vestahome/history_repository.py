@@ -435,6 +435,17 @@ class HistoryRepository:
             return state
         if expected_revision != state.revision:
             raise HistoryError("stale_history")
+        if record.summary.source == "observed":
+            previous = connection.execute(
+                "SELECT id,source FROM entries WHERE target_id=? ORDER BY sequence DESC LIMIT 1",
+                (record.summary.target_id,),
+            ).fetchone()
+            if (
+                previous is not None
+                and previous[1] == "physical"
+                and self._record(connection, previous[0]).message == record.message
+            ):
+                return state
         if state.revision == 2**63 - 1:
             raise HistoryError("history_exhausted")
         revision = state.revision + 1

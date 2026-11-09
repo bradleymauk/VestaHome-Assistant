@@ -12,7 +12,14 @@ from dataclasses import dataclass, replace
 from ._library_names import SAVED_CATEGORY_ID
 from .graphic_catalog import GraphicCatalog
 from .library import LibraryCategory, LibraryError, LibraryItem, MemoryLibrary, _identity
-from .library_names import comparison_key, normalize_name, restored_name, revised_name
+from .library_names import (
+    comparison_key,
+    mutable_board_identity,
+    normalize_name,
+    restored_name,
+    revised_name,
+    saved_board_name,
+)
 from .message import LogicalMessage
 
 
@@ -156,6 +163,7 @@ class MemoryCatalogLibrary(MemoryLibrary):
             raise LibraryError("stale_catalog_review")
         self._message(message)
         original, state = self._originals[review.original_id], self.overlay(review.original_id)
+        saved_board_name(original.name)
         if self.catalog.asset(review.original_id).preset_key == "FullColorSolid":
             raise LibraryError("protected_name")
         if review.target_id is None:
@@ -223,6 +231,7 @@ class MemoryCatalogLibrary(MemoryLibrary):
         categories, order, removed = self._restored_category(self._original_category(state))
         linked = self.get(state.replacement_id) if state.replacement_id else None
         if linked is not None and not linked.trashed:
+            saved_board_name(linked.name)
             occupied = {comparison_key(asset.name) for asset in self.catalog.assets}
             occupied.update(comparison_key(item.name) for item in self.items())
             name = revised_name(linked.name, lambda key: key in occupied, len(occupied))
@@ -248,7 +257,7 @@ class MemoryCatalogLibrary(MemoryLibrary):
 
     def rename(self, identity, revision, name):
         item = self._expected(identity, revision, trashed=False)
-        normalized = normalize_name(name)
+        normalized = saved_board_name(name)
         original, state = self.original_name_match(normalized), self._linked_original(identity)
         if original is not None and original.preset_key == "FullColorSolid":
             raise LibraryError("protected_name")
@@ -275,6 +284,7 @@ class MemoryCatalogLibrary(MemoryLibrary):
         return result
 
     def _recovery_name(self, item):
+        saved_board_name(item.name)
         state = self._linked_original(item.id)
         allowed = state.original_id if state is not None and state.hidden else None
         occupied = {
@@ -383,6 +393,8 @@ class MemoryCatalogLibrary(MemoryLibrary):
         self._generation(generation)
         current = tuple(item.id for item in self.graphics(category_id))
         order = self._permutation(identities, current)
+        for identity in order:
+            mutable_board_identity(identity)
         if order == current:
             return
         overlays, items = self._overlays.copy(), self._items.copy()

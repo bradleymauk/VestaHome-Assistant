@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ScheduleClient,ownScheduleCancel} from '../custom_components/vestahome/frontend/schedule-panel.js';
+import {ScheduleClient,SchedulePanel,defaultScheduleLocal,ownScheduleCancel} from '../custom_components/vestahome/frontend/schedule-panel.js';
 import {BoardSession} from '../custom_components/vestahome/frontend/session.js';
 import {Draft} from '../custom_components/vestahome/frontend/editor.js';
 
@@ -8,6 +8,33 @@ const identity='00000000-0000-4000-8000-000000000001',requestId='00000000-0000-4
 const message=()=>({version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))});
 const response=outcome=>({payload:JSON.stringify({state:'ready',store_id:identity,generation:'2',operation_id:requestId,publication_outcome:outcome,entries:[],quiet:{enabled:false,periods:Array.from({length:7},()=>({enabled:true,start:'20:30',end:'07:00'}))}})});
 const deferred=()=>{let resolve;return {promise:new Promise(yes=>resolve=yes),resolve};};
+
+test('Default schedule time uses the scheduler zone, rounds up, and carries midnight',()=>{
+  assert.equal(defaultScheduleLocal(new Date('2026-11-10T04:54:01Z'),'America/New_York'),'2026-11-10T00:00');
+  assert.equal(defaultScheduleLocal(new Date('2026-11-09T14:20:00Z'),'America/New_York'),'2026-11-09T09:25');
+});
+
+test('Inline Schedule submits the selected live board and refuses a target switch during the read',async()=>{
+  const calls=[],local={value:'2027-01-01T12:00',reportValidity:()=>true},repeat={value:'weekly'};
+  const workspace={entryId:'selected-board',_hass:{connection:{}},session:{canSend:true},isConnected:true,
+    draft:{cells:Array(132).fill('Blank')},readTransition:()=>({strategy:'classic'}),update(){},error:{}};
+  const page={state:'ready',store_id:identity,generation:'1'};
+  const panel={workspace,scheduledMode:true,epoch:0,dialog:{open:false},
+    inlineTiming:{querySelector:selector=>selector==='[data-local]'?local:repeat},
+    client:{generation:0,pending:null,list:async()=>page,change:async payload=>calls.push(payload)}};
+  await SchedulePanel.prototype.createInline.call(panel);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].definition.target_id,'selected-board');
+  assert.equal(calls[0].definition.local,local.value);
+  assert.equal(calls[0].definition.repeat,'weekly');
+  const wait=deferred();
+  panel.client.list=()=>wait.promise;
+  const submission=SchedulePanel.prototype.createInline.call(panel);
+  workspace.entryId='another-board';
+  wait.resolve(page);
+  await submission;
+  assert.equal(calls.length,1);
+});
 
 test('Escape unwinds only the innermost schedule editor or review, never its management dialog too',()=>{
   const closed=[],dialog=name=>({open:true,close(){this.open=false;closed.push(name);}}),main=dialog('main'),edit=dialog('edit'),confirm=dialog('confirm');let prevented=0;const event={preventDefault(){prevented++;},stopPropagation(){}};

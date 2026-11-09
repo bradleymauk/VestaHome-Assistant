@@ -20,6 +20,8 @@ from custom_components.vestahome.errors import (
     LocalApiError,
     OperationBusy,
 )
+from custom_components.vestahome.history_capture import PublishHistory
+from custom_components.vestahome.publication_scope import ROTATION_SLOT
 from custom_components.vestahome.publish_action_service import publish_from_action
 from custom_components.vestahome.publish_action_settings import PublishActionError, baseline
 from custom_components.vestahome.publish_actions_host import KEY
@@ -128,6 +130,39 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
                 await owner._async_publish_captured(LogicalMessage.blank())
             self.assertFalse(self.host.dispatcher.tasks)
             self.assertEqual(self.hass.services.calls, [])
+
+    async def test_rotation_ack_keeps_matching_physical_read_out_of_observed_history(self):
+        records = []
+
+        async def metadata():
+            return NS(revision=len(records)), []
+
+        async def observe(record, revision):
+            records.append((record, revision))
+
+        owner = self.coordinator()
+        owner._history = PublishHistory(
+            NS(async_history_metadata=metadata, async_observe_history=observe),
+            "synthetic",
+            lambda: "Synthetic",
+            "physical",
+        )
+        published = LogicalMessage.blank()
+        changed = json.loads(published.to_json())
+        changed["bits"][0][0] = "A"
+        external = LogicalMessage.from_json(json.dumps(changed))
+        await owner._history.observed(external)
+        scope = ROTATION_SLOT.set(True)
+        try:
+            await owner._async_publish_captured(published)
+            await self.drain(owner)
+        finally:
+            ROTATION_SLOT.reset(scope)
+        await owner._history.observed(published)
+        self.assertEqual(records, [])
+        await owner._history.observed(external)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0][0].summary.source, "observed")
 
     async def test_quiet_hours_or_policy_admission_failure_never_sends_or_starts_script(self):
         for reason in ("quiet_hours", "policy_denied"):

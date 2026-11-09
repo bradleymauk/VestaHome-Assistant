@@ -109,7 +109,7 @@ export class BoardSession {
       this.state.publish_status !== 'sending' && this.state.readback_status !== 'pending';
   }
   async refresh() {
-    if (this.busy || !this.hass) return false;
+    if (this.busy || !this.hass || this.connection?.connected === false) return false;
     const generation = this.generation;
     this.busy = true; this.changed();
     try {

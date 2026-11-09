@@ -63,6 +63,7 @@ MODULES = (
     "library-navigation.js",
     "library-drag.js",
     "library-recovery.js",
+    "library-recovery-panel.js",
     "library-category-rail.js",
     "library-selection-continuation.js",
     "library-layout.js",

@@ -4,8 +4,9 @@ from datetime import UTC, datetime
 
 from .domain._library_names import SAVED_CATEGORY_ID
 from .domain.library import LibraryCategory, LibraryError, LibraryItem, _identity
-from .domain.library_names import comparison_key, normalize_name
+from .domain.library_names import comparison_key, mutable_board_identity, normalize_name
 from .domain.message import LogicalMessage
+from .domain.rotation_sources import BLANK_SOURCE_ID, is_blank_source
 from .library_database import LibraryStorageError
 
 ITEM_COLUMNS = "id,name,category_id,payload,captured_utc,rank,revision,trashed,deleted_utc,device_type,deleted_category_name,name_key"
@@ -72,6 +73,8 @@ class LibraryRecords:
         self.changed = False
 
     def identity_exists(self, identity):
+        if is_blank_source(identity):
+            return True
         return (
             self.connection.execute(
                 "SELECT id FROM categories WHERE id=? UNION ALL SELECT id FROM items WHERE id=? "
@@ -139,6 +142,7 @@ class LibraryRecords:
         ).fetchone()[0]
 
     def write_item(self, item):
+        mutable_board_identity(item.id)
         from .library_tag_records import write as write_tags
 
         self.connection.execute(
@@ -225,6 +229,12 @@ class LibraryRecords:
         ).fetchone()[0]
 
     def retire_members(self, category, disposition, timestamp):
+        if disposition in {"keep", "delete"}:
+            for (identity,) in self.connection.execute(
+                "SELECT id FROM items WHERE id=? AND category_id=? AND trashed=0",
+                (str(BLANK_SOURCE_ID), category.id),
+            ):
+                mutable_board_identity(identity)
         if disposition == "keep":
             self.connection.execute(
                 "UPDATE items SET category_id=?,revision=revision+1 WHERE category_id=? AND trashed=0",
@@ -256,6 +266,7 @@ class LibraryRecords:
         self.changed = True
 
     def purge(self, identity, revision):
+        mutable_board_identity(identity)
         from .rotation_records import remove_source
 
         remove_source(self, identity)
@@ -284,6 +295,8 @@ class LibraryRecords:
         return -row[0], row[1]
 
     def reorder_items(self, order):
+        for identity in order:
+            mutable_board_identity(identity)
         highest = self.connection.execute(
             "UPDATE collection SET next_order=next_order+? WHERE singleton=1 RETURNING next_order",
             (len(order),),

@@ -27,17 +27,7 @@ class HaPrincipal:
         principal = cls(hass, connection, owner, is_current, now)
         try:
             principal._subscriptions[principal._key] = principal._notification
-            remove = principal._auth.async_register_revoke_token_callback(
-                principal.token_id, principal._invalidate
-            )
-            if not callable(remove):
-                raise GatewayAuthorizationError()
-            principal._remove = remove
-            for event_type in ("user_updated", "user_removed"):
-                unsubscribe = listen(event_type, principal._user_changed)
-                if not callable(unsubscribe):
-                    raise GatewayAuthorizationError()
-                principal._listeners.append(unsubscribe)
+            principal._observe_identity(listen)
             principal.check()
             user = await principal._auth.async_get_user(principal.user_id)
             principal.check()
@@ -59,6 +49,7 @@ class HaPrincipal:
         self._commit_fences = set()
         self._key = object()
         self._notification = self._invalidate
+        self._socket_bound = True
         try:
             self._loop = asyncio.get_running_loop()
             self._hass, self._auth = hass, hass.auth
@@ -72,6 +63,36 @@ class HaPrincipal:
             self._token = self._auth.async_get_refresh_token(self.token_id)
         except Exception:
             raise GatewayAuthorizationError() from None
+
+    def _observe_identity(self, listen):
+        self._listen = listen
+        remove = self._auth.async_register_revoke_token_callback(self.token_id, self._invalidate)
+        if not callable(remove):
+            raise GatewayAuthorizationError()
+        self._remove = remove
+        for event_type in ("user_updated", "user_removed"):
+            unsubscribe = listen(event_type, self._user_changed)
+            if not callable(unsubscribe):
+                raise GatewayAuthorizationError()
+            self._listeners.append(unsubscribe)
+
+    def retain_for_unpair(self):
+        """Capture the same live credential for a single administrator-reviewed removal."""
+        self.check()
+        retained = HaPrincipal(
+            self._hass, self._connection, self._owner, self._is_current, self._now
+        )
+        retained._socket_bound = False
+        try:
+            if retained._token is not self._token or retained._user is not self._user:
+                raise GatewayAuthorizationError()
+            retained._observe_identity(self._listen)
+            retained.check()
+            self.check()
+            return retained
+        except BaseException:
+            retained.close()
+            raise
 
     def _invalidate(self):
         # HA iterates subscription dictionaries and revocation callback sets.
@@ -122,11 +143,16 @@ class HaPrincipal:
                 or (task is not None and task.cancelling())
                 or self._is_current(self._owner) is not True
                 or self._hass.auth is not self._auth
-                or connection.hass is not self._hass
-                or connection.user is not user
-                or connection.refresh_token_id != self.token_id
-                or connection.subscriptions is not self._subscriptions
-                or self._subscriptions.get(self._key) is not self._notification
+                or (
+                    self._socket_bound
+                    and (
+                        connection.hass is not self._hass
+                        or connection.user is not user
+                        or connection.refresh_token_id != self.token_id
+                        or connection.subscriptions is not self._subscriptions
+                        or self._subscriptions.get(self._key) is not self._notification
+                    )
+                )
                 or user.id != self.user_id
                 or user.is_active is not True
                 or user.is_admin is not True
@@ -151,7 +177,26 @@ class HaPrincipal:
             raise GatewayAuthorizationError()
 
     def _check_expiry(self, token):
-        now = self._now()
+        self._require_unexpired(token, self._now())
+
+    @classmethod
+    def check_retained_binding(cls, hass, user_id, token_id):
+        """Revalidate the exact original credential identity during reviewed recovery."""
+        token = hass.auth.async_get_refresh_token(token_id)
+        if token is None or token.id != token_id or token.token_type != cls.required_token_type:
+            raise GatewayAuthorizationError()
+        user = token.user
+        if (
+            user.id != user_id
+            or user.is_active is not True
+            or user.is_admin is not True
+            or user.refresh_tokens.get(token_id) is not token
+        ):
+            raise GatewayAuthorizationError()
+        cls._require_unexpired(token, time.time())
+
+    @staticmethod
+    def _require_unexpired(token, now):
         expiry = token.expire_at
         issued = token.created_at.timestamp()
         duration = token.access_token_expiration.total_seconds()
@@ -172,7 +217,8 @@ class HaPrincipal:
     def close(self):
         """Idempotent release outside HA notification traversal; no raw errors."""
         self._invalidate()
-        self._subscriptions.pop(self._key, None)
+        if self._socket_bound:
+            self._subscriptions.pop(self._key, None)
         remove, self._remove = self._remove, None
         listeners, self._listeners = self._listeners, []
         for cleanup in [*listeners, *([remove] if remove is not None else [])]:

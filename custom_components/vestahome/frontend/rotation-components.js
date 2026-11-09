@@ -6,6 +6,7 @@ import {reconcileCategoryRows} from './library-layout.js';
 import {buttonFamily} from './button-families.js';
 import {transitionPicker,wireTransitionTuning,syncTransitionTuning} from './transition-controls.js';
 import {validateMessage,TRANSITIONS,transitionOptions} from './editor.js';
+import {ROTATION_BLANK_ID} from './rotation-blank-source.js';
 
 export function validateRotation(value,values){
   const require=condition=>{if(!condition)throw new Error('Invalid rotation.');};
@@ -16,6 +17,7 @@ export function validateRotation(value,values){
   const ids=new Set(),uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   for(const entry of value.entries){
     require(uuid.test(entry.id)&&uuid.test(entry.board)&&entry.id!=='00000000-0000-0000-0000-000000000000'&&entry.board!=='00000000-0000-0000-0000-000000000000'&&!ids.has(entry.id));ids.add(entry.id);validateMessage(entry.message,values);
+    if(entry.board===ROTATION_BLANK_ID)require(entry.message.bits.every(row=>row.every(bit=>bit==='Blank')));
     if(entry.transition!==null){const t=entry.transition;transitionOptions(t.strategy,t.step_size??1,t.step_interval_ms??0);}
   }
   return value;
@@ -47,7 +49,7 @@ export class RotationCarousel{
       button.type='button';button.setAttribute('role','option');button.setAttribute('aria-selected',String(entry.id===selected));button.dataset.occurrence=entry.id;
       button.draggable=selected!==null;
       button.disabled=Boolean(this.disabled);
-      preview.className='board';preview.dataset.thumbnail='';const special=this.host.closest?.('[data-special-bit]')?.dataset.specialBit;if(special)preview.dataset.specialBit=special;this.paint(preview,entry.message);label.textContent=rotationOccurrenceCaption(entry,offset+index+1);
+      preview.className='board';preview.dataset.thumbnail='';const special=this.host.closest?.('[data-special-bit]')?.dataset.specialBit;if(special)preview.dataset.specialBit=special;this.paint(preview,entry.message,entry);label.textContent=rotationOccurrenceCaption(entry,offset+index+1);
       if(isBundledSource(entry.board))preview.append(bundledMark());
       button.title=label.textContent+(entry.name?' · '+entry.name:'');
       preview.setAttribute('aria-hidden','true');button.setAttribute('aria-label',button.title);

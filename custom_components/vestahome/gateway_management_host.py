@@ -74,6 +74,7 @@ async def async_manage(hass, connection, message, *, bind):
         "context": set(),
         "enrollment-list": set(),
         "enrollment-approve": {"request", "confirmed"},
+        "enrollment-deny": {"request", "confirmed"},
         "review": {"request", "scopes", "boards"},
         "approve": {"request", "confirmation"},
         "reject": {"request"},
@@ -143,7 +144,7 @@ async def async_manage(hass, connection, message, *, bind):
             if type(enrollments) is not PendingEnrollments:
                 raise ApprovalError()
             result = {"state": "enrollment-requests", "requests": enrollments.reviewable()}
-        elif action == "enrollment-approve":
+        elif action in {"enrollment-approve", "enrollment-deny"}:
             enrollments = hass.data.get(ENROLLMENT_KEY)
             policy = manager.computers.snapshot if manager.computers is not None else None
             if (
@@ -155,11 +156,15 @@ async def async_manage(hass, connection, message, *, bind):
                 raise ApprovalError()
             manager._pairing()
             principal = browser.principal
-            enrolled = enrollments.approve(
-                message["request"],
-                EnrollmentConsent(principal.user_id, principal.token_id, policy["revision"]),
-            )
-            result = {"state": "enrollment-approved", "request": str(enrolled.request_id)}
+            if action == "enrollment-deny":
+                enrolled = enrollments.deny(message["request"])
+                result = {"state": "enrollment-denied", "request": str(enrolled.request_id)}
+            else:
+                enrolled = enrollments.approve(
+                    message["request"],
+                    EnrollmentConsent(principal.user_id, principal.token_id, policy["revision"]),
+                )
+                result = {"state": "enrollment-approved", "request": str(enrolled.request_id)}
         elif action == "review":
             result = await manager.review(
                 browser.principal,

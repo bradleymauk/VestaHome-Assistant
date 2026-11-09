@@ -26,6 +26,7 @@ ACTIONS = frozenset(
         "Schedule",
         "CancelSchedule",
         "EditSchedule",
+        "CreateCategory",
         "ManageCategories",
         "ManageQuietHours",
         "ViewQuietHours",
@@ -102,6 +103,14 @@ def evaluate(principal, action, resource):
     """Authoritative action rule / client presentation decision; unknown facts deny."""
     if not _valid(principal, resource) or type(action) is not str or action not in ACTIONS:
         return "Denied"
+    if action == "CreateCategory":
+        return _allow(
+            resource.kind == "SharedSettings"
+            and not resource.private
+            and not resource.deleted
+            and resource.owner is None
+            and resource.catalog_asset is None
+        )
     admin = principal.controller or principal.role == "Admin"
     if action.startswith("Manage") or action in {"ViewQuietHours", "ApproveQuietHoursOverride"}:
         allowed = (
@@ -123,12 +132,22 @@ def evaluate(principal, action, resource):
         if principal.controller
         else resource.owner == principal.group
     )
+    manage_private = principal.controller and resource.private and resource.kind == "LibraryItem"
     if action == "View":
-        return _presentation(principal, resource, own, admin)
+        return "Allowed" if manage_private else _presentation(principal, resource, own, admin)
     if resource.catalog_asset == COLOR_FIELD and action not in {"Publish", "Schedule"}:
         return "Denied"
     if resource.kind == "Schedule" and action == "CancelSchedule":
         return _allow(not resource.deleted and (own or admin))
+    if manage_private and action in {
+        "Rename",
+        "Recategorize",
+        "Delete",
+        "Overwrite",
+        "Restore",
+        "Purge",
+    }:
+        return _library(principal, action, resource, own, admin)
     if resource.private and (not own or principal.controller):
         return "Denied"
     if action == "Create":

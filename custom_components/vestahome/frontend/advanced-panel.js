@@ -65,7 +65,7 @@ export class AdvancedPanel {
     const style=document.createElement('style');style.textContent=`
       .advanced-workbench{flex:1;min-height:0;display:flex;flex-direction:column;gap:16px;overflow:hidden}.advanced-workbench[hidden]{display:none}
       .advanced-heading{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:4px 20px}.advanced-heading h3{font-size:12px;font-weight:400;color:var(--vh-text-secondary);margin:0}.advanced-heading a{font-size:12px;color:var(--vh-text-accent);text-decoration:none}
-      .advanced-modes{display:flex;gap:8px;border-bottom:1px solid var(--divider-color)}.advanced-modes button{border-radius:0;background:transparent;border-bottom:3px solid transparent}.advanced-modes button[aria-selected="true"]{border-bottom-color:var(--vh-text-accent);color:var(--vh-text-accent)}
+      .advanced-modes{display:flex;flex:none}
       .advanced-columns{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:16px;flex:1;min-height:0}.advanced-source-card,.advanced-preview-card{padding:16px;border:1px solid var(--divider-color);border-radius:12px;background:var(--card-background-color);min-width:0;min-height:0;display:flex;flex-direction:column;gap:12px}.advanced-columns h3,.advanced-columns p{margin:0}
       .advanced-tools{display:flex;gap:8px}.advanced-source-status{display:flex;align-items:center;gap:8px}.advanced-source-status p{flex:1;font-size:12px}.advanced-preview-card{justify-content:center}.advanced-preview-card h3{align-self:start;margin-bottom:auto}.advanced-preview-card .board{width:100%;box-sizing:border-box}.advanced-preview-card>p{margin-top:auto;color:var(--vh-text-secondary);font-size:12px;text-align:center}
       .advanced-template{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px;margin:0;font-size:12px}.advanced-template[hidden]{display:none}.advanced-template select{width:100%;max-width:210px;justify-self:center;min-width:0;min-height:32px;height:32px;padding:4px 8px}.advanced-tools{flex-wrap:wrap}
@@ -73,7 +73,7 @@ export class AdvancedPanel {
       .advanced-caret{margin-left:auto;align-self:center;font-size:12px;color:var(--vh-text-secondary)}
       .advanced-modes{margin:0 20px}.advanced-columns{margin:0 20px 16px;grid-template-columns:minmax(0,calc(60% - 124.6px)) minmax(0,1fr)}
       .advanced-preview-card{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:32px minmax(0,1fr);gap:16px;justify-content:stretch;align-content:stretch}.advanced-preview-card h3{margin:0;align-self:center;justify-self:start}.advanced-preview-card .board{grid-row:2;align-self:center;aspect-ratio:1080/344;max-height:100%;height:auto}.advanced-preview-card>p{display:none}
-      .advanced-source-card>h3{min-height:32px;display:flex;align-items:center}.advanced-source-status p{white-space:pre-line}
+      .advanced-source-card>h3{min-height:32px;display:flex;align-items:center}.advanced-source-status p{white-space:pre-line}.advanced-source-status .success{color:var(--vh-text-success);}
       .desktop-library[data-advanced-active="true"]>[data-library-layout],.desktop-library[data-advanced-active="true"]>.screen-actions-menu{display:none}
       .desktop-library[data-advanced-active="true"] .dialog-titlebar>.screen-actions-menu{display:none}
       .desktop-library[data-advanced-active="true"] [data-library-footer-info],.desktop-library[data-advanced-active="true"] [data-library-footer-actions]>:not([data-advanced-use]),.desktop-library[data-advanced-active="true"]>[data-outcome]{display:none!important}
@@ -105,6 +105,7 @@ export class AdvancedPanel {
     this.use.disabled=!active||!session.valid||!unchanged||this.owner.working||this.owner.client.unresolved||!this.workspace._hass?.connection?.connected;
     this.status.textContent=!unchanged&&active?TEXT.PlaygroundChanged:session.busy?TEXT.Checking:session.failureStage==='presentation'?TEXT.PresentationFailed:session.error?(errors[session.error]||TEXT.Invalid):session.valid?(session.warnings?TEXT.Replacements:TEXT.Valid.replace(/ · ([^·]+)$/,'\n$1')):session.emptyVbml?TEXT.EmptyVbml:TEXT.Ready;
     this.status.classList.toggle('error',Boolean(session.error)||!unchanged&&active);
+    this.status.classList.toggle('success',active&&unchanged&&session.valid&&!session.warnings);
     this.use.title=this.use.disabled?this.status.textContent:UI_LABELS.UseInPlayground;
     if(active){this.owner.board(this.preview,session.message||blankLibraryMessage());this.sourceEditor.update();}else this.preview.replaceChildren();
   }

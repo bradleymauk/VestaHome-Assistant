@@ -48,6 +48,23 @@ def read_document(data):
         return None
 
 
+def read_unpair_review_recovery(data):
+    """Decode a separate request to recover review, never a mutation submission."""
+    if type(data) is not bytes or len(data) > MAX_BYTES:
+        return None
+    try:
+        value = json.loads(data.decode("utf-8"), object_pairs_hook=_pairs, parse_constant=_constant)
+        if type(value) is not dict or value.get("kind") != "recover-unpair-review":
+            return None
+        value["kind"] = "mutation-request"
+        document = _read(value)
+        if document is None or document.request.operation != "unpair":
+            return None
+        return json.dumps(value, separators=(",", ":")).encode(), document
+    except ValueError, RecursionError:
+        return None
+
+
 def _fields(kind, operation):
     if kind == "describe-request":
         return COMMON

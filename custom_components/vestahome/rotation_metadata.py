@@ -81,7 +81,10 @@ def project(access, row):
         private=bool(row[4]),
         ownership=ownership.as_data(),
         created_utc=row[5],
-        available=not deleted and row[12] >= MINIMUM_OCCURRENCES and bool(row[28]),
+        available=not deleted
+        and row[12] >= MINIMUM_OCCURRENCES
+        and bool(row[28])
+        and not (access.principal.controller and ownership.private),
         can_edit=can_edit(access.principal, ownership, deleted=deleted),
         trashed=deleted,
         deleted_utc=row[13],

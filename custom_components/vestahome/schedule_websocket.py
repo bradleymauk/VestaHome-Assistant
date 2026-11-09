@@ -42,7 +42,6 @@ def setup_schedules(hass, owner):
             shared_settings=lambda: owner.shared_settings,
             prepare_shared_settings=prepare_settings,
         )
-        owner.scheduler.start(hass.async_create_background_task)
 
 
 @websocket_api.websocket_command(

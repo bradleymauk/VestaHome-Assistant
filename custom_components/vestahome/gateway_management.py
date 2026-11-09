@@ -1,8 +1,8 @@
 """Trusted independent review owner; no production paths or automatic approval."""
 
 import asyncio
-import time
-from dataclasses import dataclass
+import logging
+from dataclasses import dataclass, field
 from uuid import uuid4
 
 from .gateway_approvals import ApprovalError
@@ -11,6 +11,8 @@ from .gateway_exchange import read_document
 from .gateway_reviewer import HaReviewer
 from .gateway_trusted_review import PairingReviewOwner
 
+_LOGGER = logging.getLogger(__name__)
+
 
 @dataclass(repr=False)
 class _Pending:
@@ -18,12 +20,17 @@ class _Pending:
     client: object
     submission: object
     lease: object
-    deadline: float
+    unpair_principal: object = None
     state: str = "requested"
     reviewer: object = None
     reviews: object = None
     captured: object = None
     confirmation: str | None = None
+    enrollment: dict = field(default_factory=dict)
+
+    @property
+    def principal(self):
+        return self.unpair_principal or self.client.principal
 
 
 class GatewayManagement:
@@ -44,6 +51,7 @@ class GatewayManagement:
         self.clients = set()
         self.checkpoint = CheckpointManagement(self)
         self.computers = None
+        self.notify_unpair = None
 
     def _pairing(self):
         if self.checkpoint.occupied:
@@ -74,6 +82,11 @@ class GatewayManagement:
             raise ApprovalError()
         self._pairing()
         client.check()
+        if self.pending is not None and self.pending.state in ("requested", "reviewed"):
+            try:
+                self._request(self.pending.identity)
+            except ApprovalError:
+                self._discard()
         if client.sessions is not self.sessions or self.pending is not None:
             raise ApprovalError()
         submission = read_document(payload)
@@ -87,8 +100,52 @@ class GatewayManagement:
             lease.identity.history,
         ):
             raise ApprovalError()
-        self.pending = _Pending(uuid4().hex, client, submission, lease, time.monotonic() + 120)
+        unpair = submission.request.operation == "unpair"
+        self.pending = _Pending(uuid4().hex, client, submission, lease)
+        if unpair:
+            try:
+                self.pending.unpair_principal = client.principal.retain_for_unpair()
+            except BaseException:
+                self._discard()
+                raise
+            self._notify_unpair(True)
         return self.pending.identity
+
+    async def recover_unpair_review(self, client, payload, submission):
+        """Restore an exact outstanding review without committing or replaying a mutation."""
+        self.check()
+        client.check()
+        ledger = await self.host.snapshot(client.principal)
+        self.check()
+        client.check()
+        request = submission.request
+        row = next((row for row in ledger.approvals.rows if row.client == request.client), None)
+        if (
+            any(item.operation_id == submission.operation_id for item in ledger.receipts)
+            or row is None
+            or (row.user, row.token) != (client.principal.user_id, client.principal.token_id)
+            or str(row.epoch) != request.epoch
+            or row.scopes != frozenset(request.scopes)
+            or row.boards != frozenset(request.boards)
+            or str(ledger.approvals.revision) != request.revision
+        ):
+            raise ApprovalError()
+        pending = self.pending
+        if pending is not None and pending.submission == submission:
+            if pending.state not in ("requested", "reviewed"):
+                raise ApprovalError()
+            try:
+                pending = self._request(pending.identity)
+            except ApprovalError:
+                self._discard()
+            else:
+                if (pending.principal.user_id, pending.principal.token_id) != (
+                    client.principal.user_id,
+                    client.principal.token_id,
+                ):
+                    raise ApprovalError()
+                return
+        self.stage(client, payload)
 
     def _request(self, identity):
         pending = self.pending
@@ -96,10 +153,10 @@ class GatewayManagement:
             raise ApprovalError()
         if pending.state in ("committing", "uncertain"):
             raise ApprovalError()
-        if time.monotonic() >= pending.deadline:
-            self._discard()
-            raise ApprovalError()
-        pending.client.check()
+        if pending.unpair_principal is None:
+            pending.client.check()
+        else:
+            pending.unpair_principal.check_owner(self.owner)
         pending.lease.check()
         return pending
 
@@ -139,16 +196,16 @@ class GatewayManagement:
         pending = self._request(identity)
         if pending.state != "requested":
             raise ApprovalError()
-        if reviewer.token_id == pending.client.principal.token_id:
+        if reviewer.token_id == pending.principal.token_id:
             raise ApprovalError()
-        ledger = await self.host.snapshot(pending.client.principal)
+        ledger = await self.host.snapshot(pending.principal)
         self.check(reviewer)
         if self._request(identity) is not pending:
             raise ApprovalError()
         reviews = PairingReviewOwner(self.host.coordinator, self.owner, self.host.expected)
         try:
             captured = reviews.capture(
-                pending.client.principal,
+                pending.principal,
                 pending.submission,
                 scopes=scopes,
                 boards=boards,
@@ -173,29 +230,45 @@ class GatewayManagement:
         ):
             raise ApprovalError()
         pending.state = "committing"
+        operation = pending.submission.request.operation
         try:
+            retirement_revision = (
+                self.checkpoint.retirement_revision() if operation == "unpair" else None
+            )
             await self.host.commit(
                 pending.reviews,
-                pending.client.principal,
+                pending.principal,
                 pending.captured,
                 pending.submission,
                 reviewer=reviewer,
+                **(
+                    {"enrollment": {}}
+                    if self.computers is not None and operation in {"pair", "unpair"}
+                    else {}
+                ),
             )
             self.check(reviewer)
             if self.computers is not None and pending.submission.request.operation == "pair":
-                await self.computers.approved(
-                    pending.submission.request.client, pending.client.principal
-                )
+                await self.computers.approved(pending.submission.request.client, pending.principal)
                 self.check(reviewer)
-            elif self.computers is not None and pending.submission.request.operation == "unpair":
-                await self.computers.unpaired(pending.client.principal.token_id)
+                await self.host.finish_enrollment()
+                self.check(reviewer)
+            elif self.computers is not None and operation == "unpair":
+                record, _ = self.host.capture_record()
+                await self.checkpoint.recover_unpair(record, reviewer, retirement_revision)
+                await self.host.finish_enrollment()
                 self.check(reviewer)
             self._discard()
             return {"state": "committed", "pending": None}
         except BaseException:
             pending.state = "uncertain"
             pending.confirmation = None
+            if pending.unpair_principal is not None:
+                self._notify_unpair(False)
             raise
+        finally:
+            if pending.unpair_principal is not None:
+                pending.unpair_principal.close()
 
     def reject(self, reviewer, identity):
         self.check(reviewer)
@@ -204,10 +277,21 @@ class GatewayManagement:
         self._discard()
         return {"state": "rejected", "pending": None}
 
+    def _notify_unpair(self, pending):
+        if self.notify_unpair is not None:
+            try:
+                self.notify_unpair(pending)
+            except Exception:
+                _LOGGER.warning("Could not update the unpair review notification.")
+
     def _discard(self):
         pending, self.pending = self.pending, None
-        if pending is not None and pending.reviews is not None:
-            pending.reviews.close()
+        if pending is not None:
+            if pending.reviews is not None:
+                pending.reviews.close()
+            if pending.unpair_principal is not None:
+                pending.unpair_principal.close()
+                self._notify_unpair(False)
 
     def close(self):
         if asyncio.get_running_loop() is not self._loop:

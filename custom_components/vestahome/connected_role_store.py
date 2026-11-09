@@ -37,6 +37,7 @@ def validate(value):
         "customizations",
         "customization_operations",
         "auto_approval",
+        "category_permissions",
     } != set(initial()):
         raise ApprovalError()
     if type(value["version"]) is not int or value["version"] != 2:
@@ -95,6 +96,11 @@ def validate(value):
     from .connected_auto_approval import validate as validate_auto_approval
 
     validate_auto_approval(value)
+
+    if "category_permissions" in value:
+        from .connected_category_permissions import validate as validate_permissions
+
+        validate_permissions(value["category_permissions"])
     tokens = set()
     for client, row in computers.items():
         _identity(client)
@@ -162,11 +168,19 @@ class ConnectedRoleStore(ComputerPolicyStore):
 
         def presentation_only(value):
             authority = json.dumps(
-                {key: value.get(key) for key in (*initial(), "auto_approval")}, sort_keys=True
+                {
+                    key: value.get(key)
+                    for key in (*initial(), "auto_approval", "category_permissions")
+                },
+                sort_keys=True,
             )
             mutate(value)
             if authority != json.dumps(
-                {key: value.get(key) for key in (*initial(), "auto_approval")}, sort_keys=True
+                {
+                    key: value.get(key)
+                    for key in (*initial(), "auto_approval", "category_permissions")
+                },
+                sort_keys=True,
             ):
                 raise ApprovalError()
 

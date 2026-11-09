@@ -157,7 +157,7 @@ class PublishHistory:
 
     def acknowledged(self, record):
         """Start one retained local capture only after an actual physical ACK."""
-        self._observed = record.message
+        self.seed_acknowledged_readback(record.message)
         try:
             record = replace(record, summary=replace(record.summary, published_utc=self._time()))
         except Exception:
@@ -177,6 +177,10 @@ class PublishHistory:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return task
+
+    def seed_acknowledged_readback(self, message):
+        """Treat a matching read as confirmation of the acknowledged send."""
+        self._observed = message
 
     def reset_observation(self):
         """A newly viewed target starts with a quiet read, like WPF selection."""

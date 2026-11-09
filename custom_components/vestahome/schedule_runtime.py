@@ -1,6 +1,7 @@
 """One standalone executor; reserve before sending and never replay an uncertain run."""
 
 import asyncio
+import logging
 from datetime import UTC, datetime
 from functools import partial
 
@@ -12,6 +13,8 @@ from .domain.scheduling import ScheduleError, instant, is_quiet
 from .errors import DeliveryUncertain, LocalApiError, OperationBusy
 from .rotation_run_records import RotationConflict
 from .schedule_wire import encode, parse, public
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class ScheduleRuntime:
@@ -44,6 +47,7 @@ class ScheduleRuntime:
         self.idle.set()
         self.start_rotation = start_rotation
         self.rotation_tick = None
+        self._tick_stage = "admission"
 
     async def call(self, method, *args, **kwargs):
         return await self.service._call(partial(method, *args, **kwargs))
@@ -119,6 +123,7 @@ class ScheduleRuntime:
         return admit
 
     async def _loop(self):
+        last_failure = None
         while not self.closed:
             # Consume the previous wake before ticking. A signal arriving during
             # the tick remains pending; an activation-fenced tick must still
@@ -126,15 +131,21 @@ class ScheduleRuntime:
             self.wake.clear()
             try:
                 await self.tick()
-            except Exception:
-                # Missing/corrupt/busy stores remain unavailable, never reset.
-                pass
+            except Exception as error:
+                code = error.code if isinstance(error, ScheduleError) else "unexpected"
+                failure = (self._tick_stage, type(error).__name__, code)
+                if failure != last_failure:
+                    _LOGGER.warning("Schedule tick failed: stage=%s type=%s code=%s", *failure)
+                last_failure = failure
+            else:
+                last_failure = None
             try:
                 await asyncio.wait_for(self.wake.wait(), timeout=15)
             except TimeoutError:
                 pass
 
     async def tick(self):
+        self._tick_stage = "admission"
         if self.closed or self.running or self.composing or self.activation_pending:
             return
         self.running = True
@@ -142,9 +153,12 @@ class ScheduleRuntime:
         self.manual_task = asyncio.current_task()
         try:
             if self.rotation_tick is not None:
+                self._tick_stage = "rotation_tick"
                 await self.rotation_tick()
             if self.connected is not None:
+                self._tick_stage = "rotation_sources"
                 await self.connected.reconcile_rotation_sources()
+            self._tick_stage = "schedule_snapshot"
             value = await self.call(self.store.snapshot)
             if value["state"] != "ready":
                 self.startup = False
@@ -154,6 +168,7 @@ class ScheduleRuntime:
                 self.startup = False
                 return
             startup = self.startup
+            self._tick_stage = "schedule_execution"
             for entry in value["entries"]:
                 if self.closed:
                     return

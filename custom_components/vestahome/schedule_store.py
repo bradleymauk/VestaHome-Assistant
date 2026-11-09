@@ -416,12 +416,23 @@ class ScheduleStore:
                     raise ScheduleError("schedule_running")
                 if request["op"] in ("edit", "delete") and entry is None:
                     raise ScheduleError("schedule_missing")
+                if request["op"] == "retime" and (
+                    "connected" not in value
+                    or authorize is None
+                    or entry is None
+                    or entry["revision"] != request["revision"]
+                ):
+                    raise ScheduleError("stale_schedules")
                 if request["op"] == "create" and entry is not None:
                     raise ScheduleError("schedule_identity_reused")
                 if request["op"] == "delete":
                     value["entries"].remove(entry)
                 else:
-                    fields = definition(request["definition"])
+                    fields = definition(
+                        request["timing"] | {key: entry[key] for key in ("message", "options")}
+                        if request["op"] == "retime"
+                        else request["definition"]
+                    )
                     if entry is not None and (
                         fields["message"] != entry["message"]
                         or fields["options"] != entry["options"]

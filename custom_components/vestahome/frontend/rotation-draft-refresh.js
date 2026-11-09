@@ -23,7 +23,7 @@ export class RotationDraftRefresh{
     for(const identity of identities){await editor.owner.client.validateRotationSource(identity);this.current(capture,check);}
     if(capture.saved){
       const value=await editor.owner.client.transport('request',{version:2,op:'rotation_metadata',collection:policy.collection,identity:capture.saved.id});this.current(capture,check);
-      if(value?.id!==capture.saved.id||typeof value.revision!=='string'||!/^[1-9][0-9]{0,18}$/.test(value.revision)||BigInt(value.revision)>=2n**63n||value.private!==false||value.ownership?.private!==false||typeof value.trashed!=='boolean'||typeof value.can_edit!=='boolean')throw libraryError('invalid_library_response');
+      if(value?.id!==capture.saved.id||typeof value.revision!=='string'||!/^[1-9][0-9]{0,18}$/.test(value.revision)||BigInt(value.revision)>=2n**63n||typeof value.private!=='boolean'||value.ownership?.private!==value.private||typeof value.trashed!=='boolean'||typeof value.can_edit!=='boolean')throw libraryError('invalid_library_response');
       if(value.trashed)throw libraryError('connected_unauthorized');
       capture.detach=value.revision!==capture.saved.revision||!value.can_edit;
     }

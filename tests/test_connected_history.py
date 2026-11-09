@@ -73,8 +73,14 @@ class ConnectedHistoryTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
 
     async def send(self, op="history_list", *, caller="alice", admission=live, **values):
         values.setdefault("collection", self.collection)
+        loop = asyncio.get_running_loop()
+
+        def on_loop():
+            self.assertIs(asyncio.get_running_loop(), loop)
+            admission()
+
         result = await self.library.connected_library.request(
-            self.actors[caller], json.dumps(dict(version=2, op=op, **values)), admission
+            self.actors[caller], json.dumps(dict(version=2, op=op, **values)), on_loop
         )
         return json.loads(result)["result"]
 

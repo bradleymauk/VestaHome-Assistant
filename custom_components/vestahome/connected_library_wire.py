@@ -97,6 +97,13 @@ def arguments(command, value):
         return rotation_arguments(command, value)
     if command == "set_tags":
         return wire.arguments(command, value)
+    if command == "overwrite" and type(value) is dict and "transfer_ownership" in value:
+        if value["transfer_ownership"] is not True:
+            raise LibraryError("invalid_operation")
+        result = catalog_wire.arguments(
+            command, {key: part for key, part in value.items() if key != "transfer_ownership"}
+        )
+        return result | {"transfer_ownership": True}
     if command in {"set_privacy", "copy"}:
         required = {"identity", "revision"} | (
             {"private"} if command == "set_privacy" else {"name", "category_id"}
@@ -184,6 +191,18 @@ def parse(payload):
     if op.startswith("merge_"):
         from .owned_merge_wire import parse as merge_parse
 
+        if op in {"merge_legacy_reviews", "merge_legacy_confirm"}:
+            required = {"version", "op"}
+            if op == "merge_legacy_confirm":
+                required.add("review")
+            wire.fields(value, required)
+            if "review" in value:
+                _identity(value["review"])
+            return value
+        if op in {"merge_legacy_close", "merge_metadata_legacy_close"}:
+            from .owned_merge_host import legacy_resolution
+
+            return legacy_resolution(value, merge_parse)
         return merge_parse(value)
     if op in {"history_list", "history_get"}:
         required = {"version", "op", "collection"}
@@ -215,6 +234,7 @@ def parse(payload):
         "schedule_change",
         "schedule_original",
         "schedule_reauthorize",
+        "schedule_retime",
     }:
         result["collection"] = _identity(value.pop("collection", None))
     if op in {"prepare", "execute"}:
@@ -422,7 +442,12 @@ def parse(payload):
             value,
             {"version", "op"}
             | ({"confirmed", "store_id", "generation"} if op == "schedule_initialize" else set()),
+            {"timing_edits"} if op == "schedules" else set(),
         )
+        if "timing_edits" in value:
+            if type(value["timing_edits"]) is not int or value["timing_edits"] != 1:
+                raise LibraryError("invalid_operation")
+            result["timing_edits"] = 1
         if op == "schedule_initialize":
             if value["confirmed"] is not True:
                 raise LibraryError("invalid_operation")
@@ -437,6 +462,45 @@ def parse(payload):
         wire.fields(value, {"version", "op", "store_id", "operation"})
         result.update(
             store_id=_identity(value["store_id"]), operation=_identity(value["operation"])
+        )
+    elif op == "schedule_retime":
+        wire.fields(
+            value,
+            {
+                "version",
+                "op",
+                "id",
+                "revision",
+                "store_id",
+                "generation",
+                "operation",
+                "policy_revision",
+                "target_id",
+                "local",
+                "repeat",
+                "confirmed",
+            },
+        )
+        from .domain.scheduling import REPEAT, local_time
+
+        local_time(value["local"])
+        if (
+            type(value["repeat"]) is not str
+            or value["repeat"] not in REPEAT
+            or type(value["confirmed"]) is not bool
+        ):
+            raise LibraryError("invalid_operation")
+        result.update(
+            id=_identity(value["id"]),
+            revision=wire.counter(value["revision"]),
+            store_id=_identity(value["store_id"]),
+            generation=str(wire.counter(value["generation"])),
+            operation=_identity(value["operation"]),
+            policy_revision=wire.counter(value["policy_revision"]),
+            target_id=_identity(value["target_id"]),
+            local=value["local"],
+            repeat=value["repeat"],
+            confirmed=value["confirmed"],
         )
     elif op == "schedule_reauthorize":
         wire.fields(value, {"version", "op", "id", "generation", "operation", "confirmed"})
@@ -465,7 +529,13 @@ def parse(payload):
             if change["op"] != "create":
                 raise LibraryError("invalid_operation")
             result["source_id"] = _identity(value["source_id"])
-    elif op in {"policy", "quiet_hours", "binding", "deleted_originals"}:
+    elif op == "policy":
+        wire.fields(value, {"version", "op"}, {"category_permissions"})
+        if "category_permissions" in value:
+            if type(value["category_permissions"]) is not int or value["category_permissions"] != 1:
+                raise LibraryError("invalid_operation")
+            result["category_permissions"] = 1
+    elif op in {"quiet_hours", "binding", "deleted_originals"}:
         wire.fields(value, {"version", "op"})
     elif op in {"items", "categories"}:
         optional = {"limit", "cursor", "presentation", "users_only"} | (
@@ -574,6 +644,7 @@ def dispatch(repository, authority, actor, payload, fence, attribution=None):
         "schedule_change",
         "schedule_original",
         "schedule_reauthorize",
+        "schedule_retime",
     }:
         return ScheduleRequest(access, request | {"op": op})
     if op in {"policy_watch", "client_version"} or op.startswith(("computer_", "customization_")):

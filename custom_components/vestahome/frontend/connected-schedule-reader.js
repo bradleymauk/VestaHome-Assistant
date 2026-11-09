@@ -17,6 +17,7 @@ export function connectedScheduleRow(row,{payload=false}={}){
   require(!row.private||row.redacted||row.own_group&&row.creator_computer==='vestahome_assistant'&&row.author==='VestaHome Assistant'&&row.content_kind==='rotation');
   require(optional(row.author,100)&&optional(row.creator_computer,128)&&(row.author_accent===null||/^#[0-9a-fA-F]{6}$/.test(row.author_accent)));
   if(row.redacted)require(row.private&&!row.own_group&&!row.can_edit&&row.author===null&&row.author_accent===null&&row.creator_computer===null&&row.reason==='');
+  if(Object.hasOwn(row,'can_retime'))require(!row.can_edit&&!row.own_group&&typeof row.can_retime==='boolean');
   if(!payload||row.redacted)require(!Object.hasOwn(row,'message')&&!Object.hasOwn(row,'options'));
   return row;
 }
@@ -35,7 +36,7 @@ export class ConnectedScheduleReader{
   async check(before,hass,epoch){const after=await this.policy(hass,epoch);require(after.collection===before.collection&&after.generation===before.generation&&after.policy_revision===before.policy_revision);}
   async list(){
     const hass=this.getHass(),epoch=this.epoch,policy=await this.policy(hass,epoch);
-    const page=await this.exchange({op:'schedules',collection:policy.collection},hass,epoch);
+    const page=await this.exchange({op:'schedules',collection:policy.collection,timing_edits:1},hass,epoch);
     if(page?.state==='uninitialized'){
       require(page.collection===policy.collection&&text(page.time_zone,80)&&typeof page.has_existing_data==='boolean'&&typeof page.can_initialize==='boolean'&&(!page.can_initialize||!page.has_existing_data)&&((page.store_id===null&&page.generation===null)||(id(page.store_id)&&counter(page.generation)))&&!Object.hasOwn(page,'entries')&&!Object.hasOwn(page,'executor'));
       await this.check(policy,hass,epoch);this.scope={page:immutable(page),policy:immutable(policy),connection:hass.connection,epoch};return {...page,entries:[],targets:[],connected:true,policy_revision:policy.policy_revision};
@@ -50,7 +51,10 @@ export class ConnectedScheduleReader{
     const row=scope.page.entries.find(item=>item.id===request.id);require(row&&!row.redacted);
     const result=await this.exchange({op:row.content_kind==='rotation'?'schedule_rotation_get':'schedule_get',collection:scope.policy.collection,generation:scope.page.generation,id:row.id},hass,scope.epoch);
     require(result?.collection===scope.policy.collection&&result.generation===scope.page.generation);const entry=connectedScheduleRow(result.entry,{payload:true});
-    for(const key of Object.keys(row))require(JSON.stringify(entry[key])===JSON.stringify(row[key]));
+    // Retime permission belongs to the timing_edits list projection.
+    for(const key of Object.keys(row)){
+      if(key!=='can_retime')require(JSON.stringify(entry[key])===JSON.stringify(row[key]));
+    }
     if(row.content_kind==='rotation'){require(entry.message?.version===1&&entry.message.kind==='rotation');validateRotation(entry.message.definition,this.values);}else validateMessage(entry.message,this.values);
     await this.check(scope.policy,hass,scope.epoch);require(this.scope===scope);return entry;
   }

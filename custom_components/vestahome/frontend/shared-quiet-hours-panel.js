@@ -30,7 +30,7 @@ export class SharedQuietHoursPanel{
   draw(){
     const intro=element('div');intro.className='shared-quiet-intro';intro.append(element('p',T.help));this.body.replaceChildren(intro);const current=this.client.current;this.rows=[];this.enabled=null;
     if(!current){this.lock();return;}
-    const zone=element('p',`${T.zone}: ${current.quiet_hours.time_zone}`);zone.className='shared-quiet-zone';intro.append(zone);if(!this.client.canEdit)intro.append(element('p',T.readOnly));
+    if(!this.client.canEdit)intro.append(element('p',T.readOnly));
     this.enabled=element('input');this.enabled.type='checkbox';this.enabled.checked=current.quiet_hours.enabled;const enabled=element('label');enabled.className='shared-quiet-enabled';enabled.append(this.enabled,document.createTextNode(T.enabled));intro.append(enabled);
     const week=element('div'),table=element('table'),head=element('thead'),header=element('tr'),days=element('tbody');week.className='shared-quiet-week';week.setAttribute('role','region');week.setAttribute('aria-label',T.title);week.tabIndex=0;table.setAttribute('aria-label',T.title);
     for(const text of ['',T.start,T.end]){const cell=element('th',text);cell.scope='col';header.append(cell);}head.append(header);table.append(head,days);week.append(table);this.body.append(week);
@@ -47,7 +47,7 @@ export class SharedQuietHoursPanel{
     catch{boardFeedback(this.feedback,T.invalid,'error');return;}
     if(!this.dirty())return;
     const dialog=this.confirmation=element('dialog'),values=element('dl'),footer=element('footer');dialog.className='quiet-hours-review';values.className='settings-details';dialog.append(element('h2',T.review),element('p',T.reviewHelp));
-    values.append(element('dt',T.zone),element('dd',proposed.time_zone),element('dt',T.enabled),element('dd',proposed.enabled?T.on:T.off));
+    values.append(element('dt',T.enabled),element('dd',proposed.enabled?T.on:T.off));
     for(const index of [1,2,3,4,5,6,0]){const day=proposed.days[index];values.append(element('dt',dayName(index)),element('dd',day.enabled?`${time(day.start_minute)} – ${time(day.end_minute)}`:T.off));}
     const cancel=button(T.cancel,()=>dialog.close()),confirm=button(T.confirm,async()=>{dialog.close();if(this.active(epoch)&&this.client.current===current)await this.run(()=>this.client.save(proposed),T.saved);});cancel.dataset.close='';confirm.className='primary';footer.append(cancel,confirm);dialog.append(values,footer);this.workspace.shadowRoot.append(dialog);dialogChrome(dialog);dialog.onclose=()=>{dialog.remove();if(this.confirmation===dialog)this.confirmation=null;};dialog.showModal();cancel.focus();
   }

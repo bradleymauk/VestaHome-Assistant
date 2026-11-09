@@ -11,7 +11,7 @@ function schedule(){
   panel.client={connected:true,pending:null};panel.workspace={capabilities:{display:{}},values:new Set(['B','Blank'])};panel.renderer=()=>{};panel.syncConnected=()=>{};panel.connectedWatch={resume(){}};
   panel.dialog={querySelectorAll:()=>panel.q('[data-rows]').querySelectorAll('.schedule-select')};
   panel.page={state:'ready',connected:true,store_id:'store',generation:'1',policy_revision:'1',targets:[{id:'target',name:'Board'}],entries:[]};
-  panel.page.entries=Array.from({length:8},(_,index)=>({id:String(index),target_id:'target',local:'2030-01-02T03:04',zone:'UTC',repeat:'weekly',state:index===1?'missed':'active',reason:index===1?'late':'',redacted:index===7,can_edit:index!==7,can_cancel:index!==7}));
+  panel.page.entries=Array.from({length:8},(_,index)=>({id:String(index),target_id:'target',local:'2030-01-02T03:04',zone:'UTC',repeat:'weekly',state:index===1?'missed':'active',reason:index===1?'late':'',redacted:index===7,can_retime:index===1,can_edit:index!==1&&index!==7,can_cancel:index!==7}));
   const page=panel.page;panel.page=null;panel.adopt(page);return panel;
 }
 const key=(choice,name,extra={})=>({key:name,target:choice,currentTarget:choice,preventDefault(){this.prevented=true;},...extra});
@@ -19,14 +19,24 @@ const key=(choice,name,extra={})=>({key:name,target:choice,currentTarget:choice,
 test('Shared record navigation clamps page and boundary keys without wrapping or accepting commands',()=>{
   assert.equal(recordNavigationIndex('PageDown',2,8,4),6);assert.equal(recordNavigationIndex('PageDown',6,8,4),7);assert.equal(recordNavigationIndex('PageUp',2,8,4),0);assert.equal(recordNavigationIndex('ArrowUp',0,8),0);assert.equal(recordNavigationIndex('End',1,8),7);assert.equal(recordNavigationIndex('Home',7,8),0);assert.equal(recordNavigationIndex('Enter',1,8),null);assert.equal(recordNavigationIndex('Home',0,0),null);
 });
-test('Connected Schedule groups only admitted action kinds, reschedules missed rows and separates their reason',()=>withRecordDom(()=>{
+test('Connected Schedule uses WPF row actions and separates edit permission from cancellation',()=>withRecordDom(()=>{
   const panel=schedule(),rows=panel.q('[data-rows]').children;
   assert.equal(rows[0].querySelector('.schedule-select').getAttribute('role'),'option');
   assert.deepEqual(rows[0].querySelector('.schedule-actions').children.map(button=>button.dataset.scheduleAction),['edit','delete']);
-  assert.equal(rows[1].querySelector('[data-schedule-action="edit"]').textContent,UI_LABELS.ScheduleReschedule);
-  assert.equal(rows[1].querySelector('.schedule-reason').parentElement,rows[1]);
+  const edit=rows[1].querySelector('[data-schedule-action="edit"]');
+  assert.equal(edit.textContent,'edit schedule');
+  assert.equal(edit.disabled,false);
+  assert.equal(edit.title,'Edit timing and target');
+  assert.equal(rows[1].querySelector('[data-schedule-action="delete"]').disabled,false);
+  assert.equal(rows[1].querySelector('.schedule-reason').parentElement,rows[1].querySelector('.record-row-metadata'));
+  assert.equal(rows[1].querySelector('.schedule-device-bit'),null);
+  assert(rows[1].querySelector('[data-board-status="synced"]'));
   assert.equal(rows[0].querySelector('[data-schedule-action="delete"]').getAttribute('aria-label'),UI_LABELS.CancelPublish+': 2030-01-02T03:04');
   assert(rows[7].querySelector('.schedule-actions').children.every(button=>button.disabled));
+  const captures=[];panel.dialog.open=true;panel.run=action=>action();panel.beginEdit=capture=>captures.push(capture);
+  panel.client.request=()=>assert.fail('Retime fetched captured content');
+  edit.click();
+  assert.deepEqual(captures,[{id:'1',timingOnly:true,definition:{target_id:'target',local:'2030-01-02T03:04',repeat:'weekly'}}]);
 }));
 test('Schedule page keys select through the point-read owner; modified arrows move focus only',()=>withRecordDom(()=>{
   const panel=schedule(),rows=panel.q('[data-rows]').children,choice=rows[0].querySelector('.schedule-select'),reads=[];panel.selectEntry=entry=>reads.push(entry.id);

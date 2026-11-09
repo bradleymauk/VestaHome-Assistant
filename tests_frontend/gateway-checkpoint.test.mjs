@@ -2,6 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {GatewayCheckpointPanel,checkpointState} from '../custom_components/vestahome/frontend/gateway-checkpoint-panel.js';
 
+test('Durable enrollment blocks activation and recovery checks both checkpoint advances',()=>fixture(async({panel,parent,q})=>{
+  const pending={pendingGeneration:'1',pendingDigest:'b'.repeat(64),checkpointRevision:'2',enrollmentPending:true};
+  panel.state=checkpointState(state(pending));panel.draw();
+  assert.equal(q('[data-checkpoint-activate]').hidden,true);
+  panel.state=checkpointState(state({...pending,phase:'reviewed',operation:'recover',confirmation:'confirm-a'}));
+  parent.workspace.hass.callWS=async()=>state({phase:'recovered',digest:'b'.repeat(64),generation:'1',checkpointRevision:'4',enrollmentPending:false});
+  await panel.run('confirm','recover');
+  assert.equal(panel.state?.phase,'recovered');
+}));
+
 const state=(change={})=>({state:'checkpoint',checkpoint:{phase:'inspected',origin:'https://synthetic.invalid',coordinator:'coordinator-a',history:'history-a',identityRevision:'1',checkpointRevision:'1',generation:'0',digest:'a'.repeat(64),pendingGeneration:null,pendingDigest:null,operation:null,confirmation:null,...change}});
 function node(){return {textContent:'',checked:false,hidden:false,disabled:false,children:[],replaceChildren(...children){this.children=children;},append(...children){this.children.push(...children);}};}
 async function fixture(action){

@@ -40,6 +40,27 @@ def comparison_key(value):
     return "".join(chr(ORDINAL_UPPER.get(ord(char), ord(char))) for char in name)
 
 
+def saved_board_name(value):
+    """Admit a new saved-board name without invalidating retained read data."""
+    name = normalize_name(value)
+    if comparison_key(name) == "BLANK":
+        from .library import LibraryError
+
+        raise LibraryError("protected_name")
+    return name
+
+
+def mutable_board_identity(identity):
+    """The Rotation-only blank source can never become an ordinary stored board."""
+    from .rotation_sources import is_blank_source
+
+    if is_blank_source(identity):
+        from .library import LibraryError
+
+        raise LibraryError("protected_name")
+    return identity
+
+
 def restored_name(value, occupied):
     """Allocate a non-overwriting bounded recovery name without splitting scalars."""
     return recovery_name(value, lambda key: key in occupied, len(occupied))

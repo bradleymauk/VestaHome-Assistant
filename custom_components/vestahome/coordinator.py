@@ -242,6 +242,10 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
                 await self._send_task
                 self._publish_status = PublishStatus.ACKNOWLEDGED
                 action_acknowledged = True
+                if self._history is not None and not capture_history:
+                    # Rotation history owns the publication row, but matching
+                    # physical readback still belongs to this acknowledged send.
+                    self._history.seed_acknowledged_readback(message)
                 history_task = self._history.acknowledged(capture) if capture_history else None
                 if self._closing or asyncio.current_task().cancelling():
                     raise asyncio.CancelledError()

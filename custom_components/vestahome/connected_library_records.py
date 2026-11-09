@@ -3,6 +3,8 @@
 from .domain.connected_access import Resource
 from .domain.connected_ownership import Ownership
 from .domain.library import LibraryError
+from .domain.library_names import mutable_board_identity
+from .domain.rotation_sources import BLANK_SOURCE_ID
 from .library_database import LibraryStorageError
 from .library_records import LibraryRecords
 
@@ -33,6 +35,13 @@ class ConnectedRecords(LibraryRecords):
         self.connection.execute(
             "INSERT INTO item_ownership VALUES (?,?,?,?,?)",
             (item.id, owner, creator, int(private), lineage or item.id),
+        )
+
+    def transfer(self, item, owner, creator, lineage):
+        """Start a new lineage while the original group retains its recovery archive."""
+        self.connection.execute(
+            "UPDATE item_ownership SET owner_group=?,creator_computer=?,lineage=? WHERE id=?",
+            (owner, creator, lineage, item.id),
         )
 
     def resource(self, catalog, identity):
@@ -85,6 +94,7 @@ class ConnectedRecords(LibraryRecords):
         ).fetchone()[0]
 
     def set_privacy(self, identity, revision, private):
+        mutable_board_identity(identity)
         item = self.item(identity)
         if type(revision) is not int or revision != item.revision:
             raise LibraryError("stale_revision")
@@ -94,6 +104,12 @@ class ConnectedRecords(LibraryRecords):
         if current == int(private):
             return item
         if private and not item.trashed:
+            for (identity,) in self.connection.execute(
+                "SELECT i.id FROM items i JOIN item_ownership o ON o.id=i.id "
+                "WHERE o.lineage=? AND i.id=? AND i.trashed=1 AND o.private=0",
+                (lineage, str(BLANK_SOURCE_ID)),
+            ):
+                mutable_board_identity(identity)
             # Sticky archive privacy: publication of the current version later
             # never declassifies these versions. Explicit release targets one ID.
             self.connection.execute(

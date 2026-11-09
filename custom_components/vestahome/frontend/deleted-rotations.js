@@ -1,5 +1,6 @@
 import {UI_LABELS,ROTATION_LABELS} from './board-labels.js';
 import {recordRow} from './record-row.js';
+import {appendAuthorPreview} from './author-badge.js';
 import {RotationCarousel,rotationTimingCaption} from './rotation-components.js';
 import {rotationCategoryOptions} from './rotation-metadata.js';
 import {rotationCategoryOrder} from './rotation-category-order.js';
@@ -61,11 +62,15 @@ export class DeletedRotations{
       const previous=retained.get(entry.id);if(previous&&JSON.stringify(previous.entry)===JSON.stringify(entry)){previous.entry=entry;this.rows.set(entry.id,previous);return previous.row;}
       const purge=this.button(ROTATION_LABELS.PurgeRotation,'Destructive'),restore=this.button(ROTATION_LABELS.RestoreRotation);trashButton(purge,ROTATION_LABELS.PurgeRotation);
       restore.textContent=UI_LABELS.RestoreMessage;restore.setAttribute('aria-label',ROTATION_LABELS.RestoreRotation);
-      const deleter=entry.deleted_by??null,{row,choice}=recordRow({id:entry.id,name:entry.name,created_utc:entry.deleted_utc},{actor:deleter,dateText:UI_LABELS.DeletedDatePrefix+(entry.deleted_utc?friendlyDateTime(entry.deleted_utc):friendlyDate(null)),select:event=>{if(current())this.select(this.rows.get(entry.id).entry,event);},actions:[purge,restore]});
+      const deletedDate=entry.deleted_utc?friendlyDateTime(entry.deleted_utc):friendlyDate(null);
+      const dateText=UI_LABELS.DeletedDatePrefix+deletedDate;
+      const record={id:entry.id,name:entry.name,created_utc:entry.deleted_utc,ownership:entry.ownership,
+        author:entry.author,author_accent:entry.author_accent};
+      const {row,choice}=recordRow(record,{dateText,select:event=>{if(current())this.select(this.rows.get(entry.id).entry,event);},actions:[purge,restore]});
       const current=()=>this.active()&&this.rows.get(entry.id)?.row===row;
-      row.classList.add('deleted-rotation-row');row.setAttribute('role','option');choice.tabIndex=index===0?0:-1;choice.setAttribute('aria-label',entry.name+' · '+(deleter?.name||ROTATION_LABELS.UnknownDeletedAuthor));
+      row.classList.add('deleted-rotation-row');row.setAttribute('role','option');choice.tabIndex=index===0?0:-1;choice.setAttribute('aria-label',entry.name+' · '+(entry.author||ROTATION_LABELS.UnknownDeletedAuthor));
       purge.onclick=event=>{event.stopPropagation();if(current())return this.lifecycle('purge',[entry.id]);};restore.onclick=event=>{event.stopPropagation();if(current())return this.lifecycle('restore',[entry.id]);};
-      const preview=document.createElement('div');preview.className='deleted-rotation-preview';row.append(preview);this.rows.set(entry.id,{row,choice,preview,purge,restore,entry});return row;
+      const preview=document.createElement('div');preview.className='deleted-rotation-preview rotation-preview-attribution';row.append(preview);this.rows.set(entry.id,{row,choice,preview,purge,restore,entry});return row;
     });reconcileCategoryRows(this.list,nodes);
     if(!entries.length){const empty=document.createElement('p');empty.className='rotation-browser-empty text-secondary';empty.textContent=ROTATION_LABELS.NoDeletedRotations;this.list.append(empty);}
     this.paint();
@@ -79,6 +84,7 @@ export class DeletedRotations{
         value.preview.removeAttribute('aria-label');const carousel=document.createElement('div'),caption=document.createElement('p');
         caption.className='rotation-record-timing';caption.textContent=rotationTimingCaption(payload.definition);value.preview.append(carousel,caption);
         value.carousel=new RotationCarousel(carousel,(host,message)=>this.owner.board(host,message));value.carousel.render(payload.definition.entries);
+        appendAuthorPreview(value.preview,value.entry);
       }else{value.preview.setAttribute('aria-label',ROTATION_LABELS.DeletedPreviewDeferred);value.preview.style.minHeight||='120px';}
     }
   }

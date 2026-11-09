@@ -53,13 +53,13 @@ test('Owned policy changes erase visible rows previews hover and counts; late cl
       const panel=Object.create(LibraryPanel.prototype);
       Object.assign(panel,{epoch:1,librarySession:1,pageScope:{generation:'1'},pageEntries:[entry],categoryPage:{counts:'old'},railReady:true,galleryReady:true,working:false,
         client:{owned:true,busy:false,ownedPolicy:mode==='failed'?async()=>{throw Error('revoked');}:()=>reply},
-        library:{open:true,querySelector(selector){if(!nodes.has(selector))nodes.set(selector,{replaceChildren(){events.push(selector);}});return nodes.get(selector);}},
+        library:{open:true,dataset:{libraryLoading:'true'},removeAttribute(name){events.push(name);},querySelector(selector){if(!nodes.has(selector))nodes.set(selector,{replaceChildren(){events.push(selector);}});return nodes.get(selector);}},
         cancelLibraryHover:()=>events.push('hover'),hoverTitle:{replaceChildren:()=>events.push('hover-name')},clearInlineLibraryPreview:()=>events.push('inline'),clearSelection:()=>events.push('selection'),buttons:()=>events.push('buttons')});
       panel.watchOwnedLibrary();assert.equal(callbacks.length,1);const task=callbacks[0]();
       if(mode==='closed')panel.library.open=false;
       finish({generation:'2'});await task;
       if(mode==='closed'){assert.deepEqual(events,[]);assert.equal(panel.pageEntries.length,1);}
-      else{assert.equal(panel.pageScope,null);assert.equal(panel.categoryPage,null);assert.deepEqual(panel.pageEntries,[]);assert.ok(events.includes('hover-name'));assert.ok(events.includes('[data-items]'));assert.equal(panel.galleryReady,false);}
+      else{assert.equal(panel.pageScope,null);assert.equal(panel.categoryPage,null);assert.deepEqual(panel.pageEntries,[]);assert.ok(events.includes('hover-name'));assert.ok(events.includes('[data-items]'));assert.equal(panel.galleryReady,false);assert.equal(panel.library.dataset.libraryLoading,'false');assert.ok(events.includes('aria-busy'));}
     }
   }finally{globalThis.setTimeout=previous;}
 });

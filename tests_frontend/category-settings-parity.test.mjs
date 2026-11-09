@@ -16,8 +16,8 @@ async function fixture(action){return withRecordDom(async document=>{
     while((match=pattern.exec(value))){const text=value.slice(last,match.index).trim();if(text)stack.at(-1).textContent+=text;last=pattern.lastIndex;if(match[1]){if(stack.length>1)stack.pop();continue;}const child=document.createElement(match[2]);for(const [,name,attribute]of match[3].matchAll(/([\w-]+)(?:="([^"]*)")?/g)){child.setAttribute(name,attribute??'');if(name==='class')child.className=attribute;if(name==='id')child.id=attribute;if(name==='hidden')child.hidden=true;}stack.at(-1).append(child);if(!['input','hr','br','path'].includes(match[2])&&!match[3].endsWith('/'))stack.push(child);}
   }});return node;};
   const host=document.createElement('div'),shadowRoot=document.createElement('div'),dialog=document.createElement('dialog');dialog.open=true;dialog.append(host);shadowRoot.append(dialog);
-  const calls=[],state={generation:'5',revision:'7',categories:[{id:root,name:'Rotations',parent:null,revision:'1'},{id:folder,name:'Weather',parent:root,revision:'2'}],items:[]};
-  const client={owned:true,busy:false,unresolved:false,status:async()=>({state:'ready'}),ownedPolicy:async()=>({collection,generation:state.generation,policy_revision:state.revision}),
+  const calls=[],state={generation:'5',revision:'7',canManage:true,categories:[{id:root,name:'Rotations',parent:null,revision:'1'},{id:folder,name:'Weather',parent:root,revision:'2'}],items:[]};
+  const client={owned:true,busy:false,unresolved:false,status:async()=>({state:'ready'}),ownedPolicy:async()=>({collection,generation:state.generation,policy_revision:state.revision,manage_categories:state.canManage}),
     page:async()=>({generation:state.generation,entries:[{id:'board-folder',revision:'1',name:'Boards category',active_count:'0'}],next_cursor:null}),
     transport:async(type,args)=>{calls.push({type,args});return {format:1,generation:state.generation,entries:args.op==='rotation_categories'?state.categories:state.items,next:null};},
     mutate:async(command,args,options)=>{calls.push({command,args,options});return {status:'committed',references:[]};}};
@@ -56,7 +56,7 @@ test('Rotation add uses the protected root and captured generation without editi
 test('Rotation empty removal rereads active counts and skips confirmation',()=>fixture(async({app,rotations,calls,state})=>{
   await app.switchTo('rotations');const entry=rotations.page.entries.find(row=>row.id===folder);state.generation='6';
   rotations.confirmRemoval=()=>assert.fail('No confirmation for zero items');await rotations.beginRemove(entry);
-  assert.deepEqual(calls.find(call=>call.command),{command:'rotation_delete_category',args:{identity:folder,revision:'2'},options:{expectedGeneration:'6'}});
+  assert.deepEqual(calls.find(call=>call.command),{command:'rotation_delete_category',args:{identity:folder,revision:'2'},options:{expectedGeneration:'6',expectedCollection:collection,expectedPolicyRevision:'7'}});
 }));
 
 test('Rotation nonempty deletion reviews fresh counts; cancel never writes',()=>fixture(async({app,rotations,calls,state})=>{
@@ -84,8 +84,8 @@ test('Closing while a category read waits retires rows and prevents later adopti
   assert.equal(rotations.page,null);assert.equal(rotations.q('[data-category-rows]').children.length,0);
 }));
 
-test('Board deletion uses fresh counts, reviewed disposition and no inline removal panel',()=>fixture(async({app,boards,client,calls})=>{
-  await app.open();client.page=async()=>({generation:'6',entries:[{id:'board-folder',revision:'1',name:'Boards category',active_count:'2'}],next_cursor:null});
+test('Board deletion uses fresh counts, reviewed disposition and no inline removal panel',()=>fixture(async({app,boards,client,calls,state})=>{
+  await app.open();state.generation='6';client.page=async()=>({generation:'6',entries:[{id:'board-folder',revision:'1',name:'Boards category',active_count:'2'}],next_cursor:null});
   boards.confirmRemoval=async entry=>{assert.equal(entry.active_count,'2');return 'delete';};await boards.beginRemove(boards.page.entries[0]);
   assert.deepEqual(calls.find(call=>call.command).args,{identity:'board-folder',revision:'1',generation:'6',disposition:'delete'});
   assert.equal(boards.host.querySelector('.category-removal'),null);
@@ -112,7 +112,7 @@ test('Rotation rename preserves parent/revision, rejects IME submit and cancels 
   await app.switchTo('rotations');const row=rotations.q('[data-category-rows]').children[0];row.children[3].children[0].click();
   let editing=rotations.q('[data-category-rows]').children[0];editing.children[1].value='  Forecast  ';
   editing.children[1].onkeydown({key:'Enter',isComposing:true});assert.equal(calls.filter(call=>call.command).length,0);
-  await editing.children[3].children[1].click();assert.deepEqual(calls.find(call=>call.command),{command:'rotation_update_category',args:{identity:folder,revision:'2',name:'Forecast',parent:root},options:{expectedGeneration:'5'}});
+  await editing.children[3].children[1].click();assert.deepEqual(calls.find(call=>call.command),{command:'rotation_update_category',args:{identity:folder,revision:'2',name:'Forecast',parent:root},options:{expectedGeneration:'5',expectedCollection:collection,expectedPolicyRevision:'7'}});
   assert.equal(rotations.q('[data-category-status]').textContent,'');rotations.q('[data-category-rows]').children[0].children[3].children[0].click();
   settings.dialog.listeners.get('pointerdown')({target:document.createElement('div')});assert.equal(rotations.editing,null);
 }));

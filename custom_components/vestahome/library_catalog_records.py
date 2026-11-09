@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from .domain._library_names import SAVED_CATEGORY_ID
 from .domain.catalog_library import CatalogOverlay
 from .domain.library import LibraryError, _identity
-from .domain.library_names import comparison_key
+from .domain.library_names import comparison_key, mutable_board_identity
 from .library_catalog_schema import CATALOG_ID, CATALOG_SCHEMA_VERSION, asset_row, baseline
 from .library_database import LibraryDatabase, LibraryStorageError, _off_loop
 
@@ -217,6 +217,8 @@ class CatalogRecords:
     def reorder(self, order):
         """Update only metadata for the caller-validated combined permutation."""
         self.guard()
+        for identity in order:
+            mutable_board_identity(identity)
         highest = self.connection.execute(
             "UPDATE collection SET next_order=next_order+? WHERE singleton=1 RETURNING next_order",
             (len(order),),

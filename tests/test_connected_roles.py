@@ -39,7 +39,10 @@ class RoleDecisionTests(unittest.TestCase):
                 "Allowed" if role == "Admin" else "Denied",
             )
         controller = Principal(None, controller=True)
-        self.assertEqual(evaluate(controller, "View", resource), "Denied")
+        self.assertEqual(evaluate(controller, "View", resource), "Allowed")
+        self.assertEqual(evaluate(controller, "Delete", resource), "Allowed")
+        self.assertEqual(evaluate(controller, "SetPrivacy", resource), "Denied")
+        self.assertEqual(evaluate(controller, "Publish", resource), "Denied")
         self.assertEqual(
             evaluate(controller, "View", replace(resource, kind="Schedule")), "Redacted"
         )

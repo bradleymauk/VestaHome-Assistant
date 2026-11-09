@@ -74,6 +74,16 @@ public static partial class AppText
     public const string PlaygroundGuideSelectionBody = "Click a bit to select it.\n\nDrag across bits to select a rectangular range.\n\nShift-click extends the rectangular selection.\n\nAn Arrow key collapses the range and moves one bit from the first selected bit.\n\nShift+Arrow extends the range from its active endpoint.\n\nRight-click a selected bit to choose a value for the complete selection.";
     public const string PlaygroundGuideHistoryHeading = "Edit history";
 
+    public const string ScheduleEdit = "edit schedule";
+    public const string SharedScheduleTarget = "Board";
+    public const string ScheduleDateAndTime = "Date and time";
+    public const string SharedSchedulePrivate = "Private";
+    public const string PrivateSchedulePlaceholder = "Private scheduled message";
+    public const string ConnectedScheduleBoard = "Shared board";
+    public const string ConnectedScheduleRedacted = "Private · timing only; content is unavailable";
+    public const string OwnedLibraryPurge = "delete permanently";
+    public const string DeleteManageItemsConfirmationTitle = "Delete permanently?";
+
     #endregion
 
     #region WPF only
@@ -292,7 +302,6 @@ public static partial class AppText
     public static string FormatCancelPublishConfirmation(int count) => count == 1
         ? CancelSinglePublishConfirmation : $"Cancel the {count} selected publishes?";
 
-    public const string DeleteManageItemsConfirmationTitle = "Delete permanently?";
     public const string EditLibraryBoard = "edit board";
     public const string DeleteHistoryConfirmationTitle = "Delete history?";
     public const string DeleteHistoryConfirmationHelp = "This permanently removes the selected publishes from history";

@@ -126,10 +126,42 @@ class PendingEnrollmentTests(unittest.TestCase):
         self.assertTrue(proved.proved)
         self.assertIs(records.prove(document, verify), proved)
         self.assertEqual(records.begin(payload(operation)).request_id, first.request_id)
-        now = PENDING_SECONDS
-        with self.assertRaisesRegex(EnrollmentRequestError, "^enrollment_expired$"):
-            records.prove(document, verify)
+        now = 30 * 24 * 60 * 60
+        self.assertIs(records.prove(document, verify), proved)
+        self.assertEqual(records.reviewable()[0]["request"], str(first.request_id))
+        self.assertIs(records.begin(payload(operation)), proved)
+        consent = EnrollmentConsent("admin", "browser-token", 1)
+        self.assertIs(records.approve(str(first.request_id), consent).consent, consent)
         self.assertEqual(records.reviewable(), [])
+
+    def test_proved_request_can_be_denied_after_a_long_wait(self):
+        now = 0.0
+        records = PendingEnrollments(lambda: now)
+        operation = uuid.uuid4()
+        first = records.begin(payload(operation))
+        proof = json.dumps(
+            dict(
+                version=1,
+                operation=str(operation),
+                request=str(first.request_id),
+                signature="c3ludGhldGlj",
+            )
+        ).encode()
+        records.prove(proof, lambda *_: True)
+        now = 30 * 24 * 60 * 60
+        denied = records.deny(str(first.request_id))
+        self.assertIs(records.deny(str(first.request_id)), denied)
+        self.assertEqual(records.reviewable(), [])
+        with self.assertRaisesRegex(EnrollmentRequestError, "^enrollment_denied$"):
+            records.begin(payload(operation))
+        with self.assertRaisesRegex(EnrollmentRequestError, "^enrollment_denied$"):
+            records.prove(proof, lambda *_: True)
+        claim = json.loads(proof)
+        claim["delivery_key"] = "A" * 43
+        with self.assertRaisesRegex(EnrollmentRequestError, "^enrollment_denied$"):
+            records.delivery_request(json.dumps(claim).encode())
+        with self.assertRaises(EnrollmentRequestError):
+            records.approve(str(first.request_id), EnrollmentConsent("admin", "browser-token", 1))
 
     def test_delivery_consent_binds_initial_pair_to_operation_computer_token_and_user(self):
         now = 0.0

@@ -6,6 +6,7 @@ import re
 
 from .domain.library import LibraryError, _identity
 from .domain.scheduling import ScheduleError
+from .owned_merge import CLOSED, CLOSED_FINGERPRINT, check_operation, closed_receipt
 
 
 def validate(value):
@@ -106,6 +107,7 @@ def validate_receipt(operation, row):
             "merge_schedule_capacity",
             "merge_schedule_identity",
             "merge_schedule_source",
+            CLOSED,
         }
     ):
         raise ScheduleError("invalid_schedule_store")
@@ -131,7 +133,7 @@ def admit(value, access, request, *, create):
 def lookup(merges, access, request):
     if merges is None:
         return None
-    if request["op"] == "merge_original":
+    if request["op"] in {"merge_original", "merge_resolve"}:
         row = merges["operations"].get(request["operation"])
         if row is None:
             return None
@@ -145,14 +147,35 @@ def lookup(merges, access, request):
     return merges["origins"].get(request["source"] + ":" + request["identity"])
 
 
+def resolve(value, access, request, *, legacy=False):
+    merges = admit(value, access, request, create=True)
+    previous = lookup(merges, access, request)
+    if previous is not None:
+        return previous
+    check_operation(access, request, first_resolution=not legacy)
+    result = closed_receipt(request)
+    result.update(
+        store=value["store_id"],
+        executor=value["connected"]["executor"],
+        generation=str(value["generation"] + 1),
+    )
+    retain(merges, access, request, CLOSED_FINGERPRINT, result)
+    value["generation"] += 1
+    return result
+
+
 def apply(value, access, request, create):
+    check_operation(access, request)
     merges = admit(value, access, request, create=True)
     fingerprint = hashlib.sha256(
         json.dumps(request, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
     previous = merges["operations"].get(request["operation"])
     if previous is not None:
-        if (previous["actor"], previous["fingerprint"]) != (access.actor.digest.hex(), fingerprint):
+        if previous["fingerprint"] == CLOSED_FINGERPRINT or (
+            previous["actor"],
+            previous["fingerprint"],
+        ) != (access.actor.digest.hex(), fingerprint):
             raise LibraryError("operation_mismatch")
         return previous["result"]
     key = request["source"] + ":" + request["identity"]
@@ -185,6 +208,12 @@ def apply(value, access, request, create):
         executor=value["connected"]["executor"],
         generation=str(value["generation"] + 1),
     )
+    retain(merges, access, request, fingerprint, result)
+    value["generation"] += 1
+    return result
+
+
+def retain(merges, access, request, fingerprint, result):
     merges["operations"][request["operation"]] = dict(
         actor=access.actor.digest.hex(),
         fingerprint=fingerprint,
@@ -192,5 +221,3 @@ def apply(value, access, request, create):
         identity=request["identity"],
         result=result,
     )
-    value["generation"] += 1
-    return result

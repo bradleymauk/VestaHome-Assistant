@@ -1,14 +1,24 @@
 """Explicit checkpoint maintenance over isolated stores and synthetic browser principals."""
 
 import asyncio
+import json
+import os
 import sqlite3
+import time
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
+from custom_components.vestahome.computer_host import KEY, Computers
+from custom_components.vestahome.connected_role_store import ConnectedRoleStore
+from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.gateway_approvals import ApprovalError
 from custom_components.vestahome.gateway_authorization import GatewayAuthorizationError
+from custom_components.vestahome.gateway_client_host import _dispatch
 from custom_components.vestahome.gateway_commit_checkpoint import CommitCheckpoint
+from custom_components.vestahome.gateway_management import GatewayManagement
 from custom_components.vestahome.gateway_management_host import COMMAND, async_manage
+from custom_components.vestahome.gateway_sessions import GatewaySessions
 from tests import test_gateway_guarded_ledger as guarded
 from tests import test_gateway_management as management
 
@@ -58,6 +68,240 @@ class CheckpointManagementTests(unittest.IsolatedAsyncioTestCase):
             self.reviewer, operation, confirmation or self.review(operation)
         )
 
+    async def prepare_unpair(
+        self, operation="operation-unpair", *, with_computers=True, disconnect=False
+    ):
+        if with_computers:
+            store = ConnectedRoleStore(self.root / "roles.json")
+            library = SimpleNamespace(
+                connected_library=SimpleNamespace(authority=SimpleNamespace(store=store)),
+                service=SimpleNamespace(_call=self.execute),
+            )
+            self.manager.computers = self.hass.data[KEY] = Computers(self.hass, library)
+            await self.execute(store.read)
+            await self.manager.computers.approved("client-a", self.principal)
+        await self.coordinator.activate()
+        ledger = await self.host.snapshot(self.principal)
+        payload = json.loads(self.payload)
+        payload["operationId"] = operation
+        payload["request"].update(
+            operation="unpair",
+            epoch=str(ledger.approvals.rows[0].epoch),
+            revision=str(ledger.approvals.revision),
+        )
+        if disconnect:
+            with patch.object(Computers, "approve_guided", new_callable=AsyncMock) as guided:
+                await _dispatch(self.manager, self.client, json.dumps(payload).encode())
+                guided.assert_not_awaited()
+            identity = self.manager.pending.identity
+            self.client.close()
+        else:
+            identity = self.manager.stage(self.client, json.dumps(payload).encode())
+        reviewed = await self.manager.review(
+            self.reviewer, identity, scopes=frozenset({"content"}), boards=frozenset({"board-a"})
+        )
+        return identity, reviewed["pending"]["confirmation"]
+
+    async def interrupt_unpair(self):
+        await self.pair()
+        identity, confirmation = await self.prepare_unpair()
+        with patch.object(self.maintenance, "recover_unpair", side_effect=ApprovalError()):
+            with self.assertRaises(ApprovalError):
+                await self.manager.approve(self.reviewer, identity, confirmation)
+        self.assertEqual(self.host.capture_record()[0].enrollment["kind"], "unpair")
+        self.assertTrue(self.manager.computers.snapshot["computers"]["client-a"]["approved"])
+
+    async def test_restart_recovers_unpair_without_replaying_ledger(self):
+        await self.interrupt_unpair()
+        computers = self.manager.computers
+        await self.host.async_stop()
+        self.manager.close()
+        self.checkpoints = self.make_store(first_use=False)
+        self.host = self.make_host()
+        await self.host.read()
+        self.sessions = GatewaySessions(self.host)
+        self.host.retire_grants = self.sessions.retire
+        self.manager = GatewayManagement(self.sessions)
+        self.manager.computers = computers
+        self.maintenance = self.manager.checkpoint
+        await self.inspect()
+        with self.assertRaises(ApprovalError):
+            self.review("activate")
+        with patch.object(self.ledger, "save", side_effect=AssertionError("must not replay")):
+            await self.confirm("recover")
+        self.assertFalse(computers.snapshot["computers"]["client-a"]["approved"])
+        self.assertIsNone(self.host.capture_record()[0].enrollment)
+
+    async def test_unpair_recovery_blocks_reapproval_after_review(self):
+        await self.interrupt_unpair()
+        await self.inspect()
+        nonce = self.review("recover")
+        computers = self.manager.computers
+        await computers.approved("client-a", self.principal)
+        with self.assertRaises(ApprovalError):
+            await self.confirm("recover", nonce)
+        self.assertTrue(computers.snapshot["computers"]["client-a"]["approved"])
+        self.assertIsNotNone(self.host.capture_record()[0].enrollment)
+
+    async def test_unpair_recovery_fences_reapproval_after_receipt_lookup(self):
+        await self.interrupt_unpair()
+        computers = self.manager.computers
+        change = computers.change
+
+        async def reapprove(revision, mutate, check):
+            await self.execute(
+                lambda: computers.store.change(
+                    revision,
+                    lambda value: value["computers"]["client-a"].update(approved=True),
+                    lambda: None,
+                )
+            )
+            await change(revision, mutate, check)
+
+        await self.inspect()
+        with patch.object(computers, "change", side_effect=reapprove):
+            with self.assertRaisesRegex(LibraryError, "computer_change_unconfirmed"):
+                await self.confirm("recover")
+        self.assertTrue(computers.snapshot["computers"]["client-a"]["approved"])
+        self.assertIsNotNone(self.host.capture_record()[0].enrollment)
+
+    async def test_unpair_recovery_fences_checkpoint_change_before_policy_commit(self):
+        await self.interrupt_unpair()
+        computers = self.manager.computers
+        change = computers.change
+
+        async def replace_checkpoint(revision, mutate, check):
+            await self.host.read()
+            await change(revision, mutate, check)
+
+        await self.inspect()
+        with patch.object(computers, "change", side_effect=replace_checkpoint):
+            with self.assertRaisesRegex(LibraryError, "computer_change_unconfirmed"):
+                await self.confirm("recover")
+        self.assertTrue(computers.snapshot["computers"]["client-a"]["approved"])
+
+    async def test_unpair_recovery_fences_reviewer_revocation_before_policy_commit(self):
+        await self.interrupt_unpair()
+        computers = self.manager.computers
+        change = computers.change
+
+        async def revoke_reviewer(revision, mutate, check):
+            self.reviewer.close()
+            await change(revision, mutate, check)
+
+        await self.inspect()
+        with patch.object(computers, "change", side_effect=revoke_reviewer):
+            with self.assertRaisesRegex(LibraryError, "computer_change_unconfirmed"):
+                await self.confirm("recover")
+        self.assertTrue(computers.snapshot["computers"]["client-a"]["approved"])
+
+    async def test_unpair_recovery_after_lost_policy_ack_does_not_write_twice(self):
+        await self.interrupt_unpair()
+        computers = self.manager.computers
+        replace = os.replace
+
+        def lose_ack(source, destination):
+            replace(source, destination)
+            if destination == computers.store.path:
+                raise OSError("synthetic lost acknowledgement")
+
+        await self.inspect()
+        with patch("custom_components.vestahome.computer_policy.os.replace", side_effect=lose_ack):
+            with self.assertRaisesRegex(LibraryError, "computer_change_unconfirmed"):
+                await self.confirm("recover")
+        retired = computers.snapshot["revision"]
+        self.assertFalse(computers.snapshot["computers"]["client-a"]["approved"])
+        await self.inspect()
+        await self.confirm("recover")
+        self.assertEqual(computers.snapshot["revision"], retired)
+        self.assertIsNone(self.host.capture_record()[0].enrollment)
+
+    async def test_unpair_recovery_selects_only_checkpoint_operation(self):
+        await self.pair()
+        identity, confirmation = await self.prepare_unpair("older-unpair", with_computers=False)
+        await self.manager.approve(self.reviewer, identity, confirmation)
+        await self.coordinator.activate()
+        ledger = await self.host.snapshot(self.principal)
+        payload = json.loads(self.payload)
+        payload["operationId"] = "new-pair"
+        payload["request"]["revision"] = str(ledger.approvals.revision)
+        identity = self.manager.stage(self.client, json.dumps(payload).encode())
+        reviewed = await self.manager.review(
+            self.reviewer, identity, scopes=frozenset({"content"}), boards=frozenset({"board-a"})
+        )
+        await self.manager.approve(self.reviewer, identity, reviewed["pending"]["confirmation"])
+        identity, confirmation = await self.prepare_unpair("reviewed-unpair")
+        with patch.object(self.maintenance, "recover_unpair", side_effect=ApprovalError()):
+            with self.assertRaises(ApprovalError):
+                await self.manager.approve(self.reviewer, identity, confirmation)
+        record, _ = self.host.capture_record()
+        original = await self.host.enrollment_receipt(record)
+        self.assertEqual(original.operation_id, "reviewed-unpair")
+        await self.inspect()
+        await self.confirm("recover")
+        self.assertFalse(self.manager.computers.snapshot["computers"]["client-a"]["approved"])
+
+    async def test_normal_unpair_completes_both_participants(self):
+        await self.pair()
+        identity, confirmation = await self.prepare_unpair()
+        await self.manager.approve(self.reviewer, identity, confirmation)
+        self.assertFalse(self.manager.computers.snapshot["computers"]["client-a"]["approved"])
+        self.assertIsNone(self.host.capture_record()[0].enrollment)
+
+    async def test_unpair_can_be_reviewed_and_committed_after_client_disconnect(self):
+        await self.pair()
+        notices = []
+        self.manager.notify_unpair = notices.append
+        identity, confirmation = await self.prepare_unpair(disconnect=True)
+        self.assertEqual(notices, [True])
+        with patch("time.monotonic", return_value=time.monotonic() + 86400):
+            self.assertEqual(self.manager.status(self.reviewer)["pending"]["id"], identity)
+        await self.manager.approve(self.reviewer, identity, confirmation)
+        self.assertEqual(notices, [True, False])
+        self.assertFalse(self.manager.computers.snapshot["computers"]["client-a"]["approved"])
+        self.assertIsNone(self.host.capture_record()[0].enrollment)
+        self.assertEqual(len(self.auth.by_token[self.principal.token_id]), 0)
+
+    async def test_disconnected_unpair_cannot_commit_after_original_token_revocation(self):
+        await self.pair()
+        identity, confirmation = await self.prepare_unpair(disconnect=True)
+        self.auth.revoke_token(self.principal.token_id)
+        with self.assertRaises(GatewayAuthorizationError):
+            await self.manager.approve(self.reviewer, identity, confirmation)
+        self.assertTrue(self.manager.computers.snapshot["computers"]["client-a"]["approved"])
+        self.assertIsNone(self.manager.status(self.reviewer)["pending"])
+
+    async def test_lost_unpair_review_can_be_restored_and_cannot_replay_commit(self):
+        await self.pair()
+        await self.prepare_unpair()
+        pending = self.manager.pending
+        submission = pending.submission
+        original = json.loads(self.payload)
+        original.update(kind="recover-unpair-review", operationId=submission.operation_id)
+        original["request"].update(
+            operation="unpair", epoch=submission.request.epoch, revision=submission.request.revision
+        )
+        recovery = json.dumps(original).encode()
+        self.manager._discard()
+        await _dispatch(self.manager, self.client, recovery)
+        restored = self.manager.pending
+        await _dispatch(self.manager, self.client, recovery)
+        self.assertIs(self.manager.pending, restored)
+        self.assertEqual(restored.state, "requested")
+        self.assertTrue(self.manager.computers.snapshot["computers"]["client-a"]["approved"])
+        reviewed = await self.manager.review(
+            self.reviewer,
+            restored.identity,
+            scopes=frozenset({"content"}),
+            boards=frozenset({"board-a"}),
+        )
+        await self.manager.approve(
+            self.reviewer, restored.identity, reviewed["pending"]["confirmation"]
+        )
+        with self.assertRaises(ApprovalError):
+            await _dispatch(self.manager, self.client, recovery)
+        self.assertIsNone(self.manager.pending)
+
     async def test_inspection_explicitly_retires_admission_and_creates_no_approval(self):
         before = self.checkpoints.path.read_bytes()
         result = await self.inspect()
@@ -100,6 +344,46 @@ class CheckpointManagementTests(unittest.IsolatedAsyncioTestCase):
         await self.confirm()
         self.assertEqual(self.sessions._sessions, {})
 
+    async def test_automatic_approval_lost_ack_recovers_missing_enrollment_without_replay(self):
+        identity = self.manager.stage(self.client, self.payload)
+        pending = self.manager.pending
+        original = self.ledger._commit
+
+        def fail(connection):
+            original(connection)
+            raise sqlite3.OperationalError("synthetic-private")
+
+        computers = SimpleNamespace(
+            hass=self.hass,
+            snapshot={"restore_pending": False, "computers": {}},
+            approved=AsyncMock(),
+        )
+        self.manager.computers = computers
+        try:
+            with patch.object(self.ledger, "_commit", fail), self.assertRaises(ApprovalError):
+                await Computers._commit_initial(
+                    computers, self.manager, identity, pending, self.reviewer
+                )
+            computers.approved.assert_not_awaited()
+            await self.inspect()
+            with (
+                patch(
+                    "custom_components.vestahome.gateway_principal.time.time",
+                    return_value=self.clock,
+                ),
+                patch.object(self.ledger, "save", side_effect=AssertionError("must not replay")),
+            ):
+                await self.confirm("recover")
+            self.assertIsNone(self.manager.pending)
+            self.assertEqual(computers.approved.await_count, 1)
+            binding = computers.approved.await_args.args[1]
+            self.assertEqual(
+                (binding.user_id, binding.token_id),
+                (self.principal.user_id, self.principal.token_id),
+            )
+        finally:
+            self.manager.computers = None
+
     async def test_prepared_old_hash_is_blocked_not_blessed_or_replayed(self):
         identity = self.manager.stage(self.client, self.payload)
         reviewed = await self.manager.review(
@@ -119,6 +403,53 @@ class CheckpointManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.manager.pending.state, "uncertain")
         self.assertIsNone(self.coordinator._active)
         self.assertIsNotNone((await self.host.read()).pending)
+
+    async def test_restart_recovers_exact_pair_receipt_and_durable_enrollment(self):
+        identity = self.manager.stage(self.client, self.payload)
+        pending = self.manager.pending
+        computers = SimpleNamespace(
+            hass=self.hass,
+            snapshot={"restore_pending": False, "computers": {}},
+            approved=AsyncMock(side_effect=ApprovalError()),
+        )
+        self.manager.computers = computers
+        with self.assertRaises(ApprovalError):
+            await Computers._commit_initial(
+                computers, self.manager, identity, pending, self.reviewer
+            )
+        await self.host.async_stop()
+        self.manager.close()
+        self.checkpoints = self.make_store(first_use=False)
+        self.host = self.make_host()
+        record = await self.host.read()
+        self.assertEqual(record.enrollment["operation"], pending.submission.operation_id)
+        self.sessions = GatewaySessions(self.host)
+        self.host.retire_grants = self.sessions.retire
+        self.manager = GatewayManagement(self.sessions)
+        self.manager.computers = computers
+        self.maintenance = self.manager.checkpoint
+        computers.approved.reset_mock(side_effect=True)
+        await self.inspect()
+        with self.assertRaises(ApprovalError):
+            self.review("activate")
+        token = self.auth.tokens.pop(self.principal.token_id)
+        try:
+            with self.assertRaises(GatewayAuthorizationError):
+                await self.confirm("recover")
+            computers.approved.assert_not_awaited()
+            self.assertEqual(self.host.capture_record()[0].enrollment, record.enrollment)
+        finally:
+            self.auth.tokens[token.id] = token
+        await self.inspect()
+        with (
+            patch(
+                "custom_components.vestahome.gateway_principal.time.time", return_value=self.clock
+            ),
+            patch.object(self.ledger, "save", side_effect=AssertionError("must not replay")),
+        ):
+            await self.confirm("recover")
+        computers.approved.assert_awaited_once()
+        self.assertIsNone(self.host.capture_record()[0].enrollment)
 
     async def test_another_browser_cannot_use_confirmation_and_expiry_does_not_replay(self):
         await self.inspect()

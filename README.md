@@ -1,5 +1,14 @@
 # VestaHome Assistant
 
+Rotations offer the immutable public source `blank`, containing exactly 132
+logical Blank cells. It appears only in the Rotation All category, never as a
+stored or ordinary Boards Library row. Its stable source identity survives saved
+rotations, playback, scheduling and imports without a board association. New
+rotations still need two occurrences; repeating blank counts twice. The trimmed,
+case-insensitive Library board name blank is reserved for new writes, while
+retained conflicting data stays readable and can be explicitly renamed away.
+Category, rotation and physical-device names retain their existing rules.
+
 The stable bundled Color Field identity is ineligible for rotations across save,
 publish, schedule and merge services. Roles, display names and captured pixels
 cannot bypass that source rule; a normal saved board with its own identity remains

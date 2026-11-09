@@ -118,6 +118,12 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         deleted = self.request("controller", "get", identity=original["id"])
         self.assertEqual(deleted["deleted_by"]["name"], "VestaHome Assistant")
         self.assertEqual(deleted["last_saver"], original["last_saver"])
+        self.execute("alice", "restore", self.item_arguments(deleted))
+        restored = self.request("alice", "get", identity=original["id"])
+        self.assertEqual(restored["ownership"], original["ownership"])
+        self.execute("controller", "delete", self.item_arguments(restored), confirmed=True)
+        deleted = self.request("alice", "get", identity=original["id"])
+        self.execute("alice", "purge", self.item_arguments(deleted), confirmed=True)
         self.repository.validate_startup()
 
     def test_last_saver_changes_on_overwrite_and_stays_with_archived_content(self):
@@ -127,7 +133,7 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         result = self.execute(
             "controller",
             "overwrite",
-            self.item_arguments(original) | {"message": self.message},
+            self.item_arguments(original) | {"message": self.message, "transfer_ownership": True},
             confirmed=True,
         )
         current, archived = (
@@ -136,12 +142,8 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         )
         self.assertEqual(current["last_saver"]["name"], "VestaHome Assistant")
         self.assertEqual(archived["last_saver"], original["last_saver"])
-        self.assertEqual(current["ownership"], original["ownership"])
-        self.execute(
-            "alice",
-            "rename",
-            self.item_arguments(current) | {"name": "Renamed"},
-        )
+        self.assertIsNone(current["ownership"]["owner_group"])
+        self.assertEqual(archived["ownership"], original["ownership"])
         self.repository.validate_startup()
         refreshed = self.request("alice", "get", identity=original["id"])
         self.assertEqual(refreshed["last_saver"], current["last_saver"])
@@ -199,7 +201,7 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         alice = self.create(private=True)
         raw = self.request("bob", "get", identity=alice["id"])
         self.assertTrue(raw["ownership"]["private"])
-        for actor in ("bob", "owner", "admin", "controller"):
+        for actor in ("bob", "owner", "admin"):
             for command, extras in (
                 ("rename", {"name": "Stolen"}),
                 ("delete", {}),
@@ -214,9 +216,9 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         visible_raw = next(entry for entry in page["entries"] if entry["id"] == alice["id"])
         self.assertTrue(visible_raw["ownership"]["private"])
 
-    def test_owner_overwrite_is_warned_exact_bound_and_keeps_target_and_archive_ownership(self):
+    def test_owner_overwrite_transfers_current_but_keeps_archive_ownership(self):
         alice = self.create()
-        args = self.item_arguments(alice) | {"message": self.message}
+        args = self.item_arguments(alice) | {"message": self.message, "transfer_ownership": True}
         prepared, generation = self.prepare("owner", "overwrite", args)
         self.assertTrue(prepared["confirmation_required"])
         with self.assertRaisesRegex(LibraryError, "connected_confirmation_required"):
@@ -250,7 +252,12 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         )
         current = self.request("owner", "get", identity=alice["id"])
         archived = self.request("owner", "get", identity=result["references"][1][0])
-        self.assertEqual(current["ownership"], alice["ownership"])
+        self.assertEqual(
+            current["ownership"]["owner_group"],
+            self.authority.capture(self.actors["owner"]).principal.group,
+        )
+        self.assertEqual(current["ownership"]["creator_computer"], "owner")
+        self.assertNotEqual(current["ownership"]["lineage"], alice["ownership"]["lineage"])
         self.assertEqual(archived["ownership"], alice["ownership"])
         self.assertTrue(archived["trashed"])
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
@@ -469,9 +476,13 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual(backup.read_bytes(), before)
 
     def test_removed_category_restore_does_not_grant_user_global_category_management(self):
+        category = self.execute("alice", "add_category", {"name": "Temporary"})["references"][0]
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
-            self.prepare("alice", "add_category", {"name": "Not permitted"})
-        category = self.execute("admin", "add_category", {"name": "Temporary"})["references"][0]
+            self.prepare(
+                "alice",
+                "rename_category",
+                dict(identity=category[0], revision=category[1], name="Not permitted"),
+            )
         item = self.create()
         self.execute("alice", "move", self.item_arguments(item) | {"category_id": category[0]})
         item = self.request("alice", "get", identity=item["id"])

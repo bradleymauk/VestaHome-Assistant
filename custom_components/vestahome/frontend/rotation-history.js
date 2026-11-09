@@ -1,5 +1,7 @@
 import {RotationCarousel,validateRotation,rotationTimingCaption} from './rotation-components.js';
 import {historyCapturedTime as capturedTime} from './library-client.js';
+import {appendAuthorPreview} from './author-badge.js';
+import {isBundledSource} from './bundled-source-identities.js';
 
 // The normal History dialog owns selection, focus, confirmation and deletion.
 // This adapter supplies typed run evidence through that same ordered list.
@@ -52,36 +54,40 @@ export class RotationHistory{
   async readAll(scope,row,valid){
     const policy=await this.request({op:'policy'});valid();
     if(policy.collection!==scope.collection||typeof policy.policy_revision!=='string'||!/^(0|[1-9][0-9]{0,18})$/.test(policy.policy_revision)||BigInt(policy.policy_revision)>=2n**63n)throw new Error('History changed.');
-    let cursor=0,first=null,lastSlot=-1;const entries=[],identities=new Set();
+    let cursor=0,first=null,lastSlot=-1;const entries=[],identities=new Set(),savers=new Map();
     do{
       const page=await this.readPage(scope,row,cursor,valid);
+      const pageSavers=page.record.last_savers;
+      if(pageSavers!==undefined&&(!Array.isArray(pageSavers)||pageSavers.length!==page.definition.entries.length))throw new Error('History changed.');
       first??=page;
       if(page.total!==first.total||page.definition.frequency_minutes!==first.definition.frequency_minutes||page.definition.duration_minutes!==first.definition.duration_minutes||page.record.name!==first.record.name||!Array.isArray(page.slots)||page.slots.length!==page.definition.entries.length)throw new Error('History changed.');
       for(const [index,entry]of page.definition.entries.entries()){
         const slot=page.slots[index];
         if(identities.has(entry.id)||!Number.isInteger(slot?.slot)||slot.slot<=lastSlot||slot.slot>119||!capturedTime(slot.at_utc))throw new Error('History changed.');
         identities.add(entry.id);lastSlot=slot.slot;entries.push(entry);
+        if(pageSavers?.[index])savers.set(entry.id,pageSavers[index]);
       }
       cursor=page.next_cursor;
     }while(cursor!==null);
     const after=await this.request({op:'policy'});valid();
     if(this.panel.scope!==scope||after.collection!==policy.collection||after.policy_revision!==policy.policy_revision||entries.length!==first.total||typeof first.record.name!=='string'||!first.record.name.length||first.record.name.length>80)throw new Error('History changed.');
     const definition={version:1,frequency_minutes:first.definition.frequency_minutes,duration_minutes:first.definition.duration_minutes,entries};
-    validateRotation(definition,this.panel.workspace.values);return structuredClone({name:first.record.name,definition});
+    validateRotation(definition,this.panel.workspace.values);return structuredClone({name:first.record.name,definition,savers});
   }
-  async show(scope,row,cursor,valid){
-    const panel=this.panel,result=await this.readPage(scope,row,cursor,valid);
+  async show(scope,row,valid){
+    const panel=this.panel,{definition,savers}=await this.readAll(scope,row,valid);
     const content=panel.q('[data-preview]');content.replaceChildren();content.classList.add('rotation-history-preview');content.setAttribute('role','group');
-    const parameters=document.createElement('p');parameters.className='record-preview-caption';parameters.textContent=rotationTimingCaption(result.definition);
+    const parameters=document.createElement('p');parameters.className='record-preview-caption';
+    const count=definition.entries.length;
+    parameters.textContent=rotationTimingCaption(definition)+' · 1–'+count+' of '+count+' acknowledged boards';
     const carousel=document.createElement('div');content.append(carousel);
-    new RotationCarousel(carousel,(host,message)=>panel.renderer(host,message.bits.flat(),panel.workspace.capabilities.display,-1,[],'Published rotation board')).render(result.definition.entries,null,{offset:cursor});
+    new RotationCarousel(carousel,(host,message,entry)=>{
+      panel.renderer(host,message.bits.flat(),panel.workspace.capabilities.display,-1,[],'Published rotation board');
+      const saver=savers.get(entry.id);
+      if(saver&&!isBundledSource(entry.board))
+        appendAuthorPreview(host,{author:saver.name,author_accent:saver.accent},{date:capturedTime(saver.saved_utc)});
+    }).render(definition.entries);
     content.append(parameters);
-    const paging=document.createElement('p');paging.textContent=(cursor+1)+'–'+(cursor+result.definition.entries.length)+' of '+result.total+' acknowledged boards';content.append(paging);
-    const controls=document.createElement('div');controls.className='record-preview-paging';controls.setAttribute('role','group');controls.setAttribute('aria-label','Published rotation pages');content.append(controls);
-    for(const [label,next] of [['previous',cursor-16],['next',result.next_cursor]]){
-      const button=document.createElement('button');button.type='button';button.textContent=label;button.disabled=next===null||next<0;
-      button.onclick=()=>panel.run(check=>this.show(scope,row,next,check));controls.append(button);
-    }
     panel.selected=row;panel.q('[data-detail]').hidden=false;
     const host=[...panel.q('[data-entries]').children].find(element=>element.dataset?.identity===row.id);host?.append(panel.q('[data-detail]'));
   }

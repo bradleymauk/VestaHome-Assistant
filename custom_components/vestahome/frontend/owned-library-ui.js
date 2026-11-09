@@ -26,7 +26,8 @@ export function installOwnedLibraryWrites(panel){
     const args=descriptor.arguments,identity=args.identity??args.review?.original_id;
     const target=panel.target?.id===identity?panel.target:panel.selected?.id===identity?panel.selected:null;
     const name=target?.name??args.name??'the selected shared or bundled board';
-    return show(`This changes ${name} for everyone who can access it. Review and confirm this prepared change.`,args.review?.message??target?.message??null,args.message??null);
+    const summary=args.transfer_ownership===true?`Replacing ${name} makes a computer-owned public board system-owned. The previous owner keeps the recovery copy.`:`This changes ${name} for everyone who can access it. Review and confirm this prepared change.`;
+    return show(summary,args.review?.message??target?.message??null,args.message??null);
   };
   const reviewButtons=[];
   for(const host of [panel.save,panel.overwrite,panel.library,panel.purge,panel.edit,panel.categoryCreate,panel.categoryEdit,panel.categoryDelete]){

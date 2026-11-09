@@ -31,15 +31,32 @@ export class ThemedTitles{
   connect(){
     if(this.events)return;this.events=new AbortController();const options={signal:this.events.signal,capture:true};
     this.root.addEventListener('pointerover',event=>this.enter(event),options);this.root.addEventListener('focusin',event=>this.enter(event,true),options);
-    this.root.addEventListener('pointerout',event=>{if(this.anchor&&!this.anchor.contains(event.relatedTarget))this.hide();},options);
-    this.root.addEventListener('focusout',()=>this.hide(),options);
+    this.root.addEventListener('pointerout',event=>{
+      if(this.suppressed&&!this.suppressed.contains(event.relatedTarget))this.suppressed=null;
+      if(this.anchor&&!this.anchor.contains(event.relatedTarget))this.hide();
+    },options);
+    this.root.addEventListener('focusout',()=>{this.suppressed=null;this.hide();},options);
+    const dismissForSelect=event=>{
+      const select=event.composedPath().find(node=>node?.matches?.('select[data-dismiss-tooltip-on-open]'));
+      if(!select)return;
+      this.suppressed=select;
+      this.hide();
+    };
+    this.root.addEventListener('pointerdown',dismissForSelect,options);
+    this.root.addEventListener('keydown',event=>{
+      if([' ','Enter','ArrowDown','ArrowUp','F4'].includes(event.key))dismissForSelect(event);
+    },options);
   }
   enter(event,immediate=false){
-    const path=event.composedPath();if(path.some(node=>node.classList?.contains('author-badge')||node.classList?.contains('script-state-badge'))){this.hide();return;}if(this.anchor&&path.includes(this.anchor))return;
-    const anchor=path.find(node=>node?.tagName!=='DIALOG'&&node?.getAttribute?.('title'));
+    const path=event.composedPath();if(path.some(node=>node===this.suppressed||node.classList?.contains('author-badge')||node.classList?.contains('script-state-badge'))){this.hide();return;}
+    // An active anchor has its title temporarily blanked. Keep it in the search
+    // without giving it priority over a nearer title, such as a Library badge.
+    const anchor=path.find(node=>node===this.anchor||node?.tagName!=='DIALOG'&&node?.getAttribute?.('title'));
     if(!anchor||anchor===this.anchor)return;if(typeof this.tooltip.showPopover!=='function')return;
-    this.hide();this.anchor=anchor;this.title=anchor.getAttribute('title');anchor.removeAttribute('title');anchor.setAttribute('aria-describedby',[anchor.getAttribute('aria-describedby'),this.tooltip.id].filter(Boolean).join(' '));
-    this.observer=new MutationObserver(()=>{const updated=anchor.getAttribute('title');if(updated!==null){this.title=updated;anchor.removeAttribute('title');if(this.tooltip.matches(':popover-open'))this.tooltip.textContent=updated;}});this.observer.observe(anchor,{attributes:true,attributeFilter:['title']});
+    this.hide();this.anchor=anchor;this.title=anchor.getAttribute('title');
+    // An empty title also suppresses native titles inherited from parent cards.
+    anchor.setAttribute('title','');anchor.setAttribute('aria-describedby',[anchor.getAttribute('aria-describedby'),this.tooltip.id].filter(Boolean).join(' '));
+    this.observer=new MutationObserver(()=>{this.title=anchor.getAttribute('title');anchor.setAttribute('title','');this.observer.takeRecords();if(this.tooltip.matches(':popover-open'))this.tooltip.textContent=this.title;});this.observer.observe(anchor,{attributes:true,attributeFilter:['title']});
     if(immediate)this.show();else this.timer=setTimeout(()=>this.show(),400);
   }
   show(){
@@ -52,7 +69,7 @@ export class ThemedTitles{
   hide(){
     clearTimeout(this.timer);this.timer=null;this.observer?.disconnect();this.observer=null;this.openEvents?.abort();this.openEvents=null;
     if(this.tooltip.matches?.(':popover-open'))this.tooltip.hidePopover();
-    if(this.anchor){if(this.anchor.getAttribute('title')===null)this.anchor.setAttribute('title',this.title||'');const ids=(this.anchor.getAttribute('aria-describedby')||'').split(/\s+/).filter(id=>id&&id!==this.tooltip.id);if(ids.length)this.anchor.setAttribute('aria-describedby',ids.join(' '));else this.anchor.removeAttribute('aria-describedby');}this.anchor=null;this.title=null;
+    if(this.anchor){if(this.anchor.getAttribute('title')===''){if(this.title===null)this.anchor.removeAttribute('title');else this.anchor.setAttribute('title',this.title);}const ids=(this.anchor.getAttribute('aria-describedby')||'').split(/\s+/).filter(id=>id&&id!==this.tooltip.id);if(ids.length)this.anchor.setAttribute('aria-describedby',ids.join(' '));else this.anchor.removeAttribute('aria-describedby');}this.anchor=null;this.title=null;
   }
-  disconnect(){this.hide();this.events?.abort();this.events=null;}
+  disconnect(){this.hide();this.suppressed=null;this.events?.abort();this.events=null;}
 }

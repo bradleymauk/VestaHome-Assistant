@@ -25,6 +25,8 @@ export const buttonFamilyStyles=`
   :host button.delete-button>svg{color:var(--vh-text-primary);}
   :host .settings-category-actions button[data-inline-cancel]{background:var(--vh-surface-window);border:1px solid var(--vh-surface-action);color:var(--vh-text-primary);}
   :host .settings-board-card[data-selected="true"] :is(.edit-button,.settings-board-default),:host .settings-category-row:focus-within .edit-button,:host .saved-board-row:has([data-item][aria-pressed="true"]) :is([data-saved-action="edit"],[data-deleted-action="restore"]){border-color:var(--vh-text-accent);background:var(--vh-surface-window);}
+  :host .settings-board-actions button.settings-board-test[data-button-family="Secondary"]{border-color:var(--vh-text-secondary);background:var(--vh-surface-window);}
+  :host .settings-board-actions button.settings-board-test:not(:disabled):hover{border-color:var(--vh-text-accent);}
   :host .settings-category-actions button[data-inline-cancel]{border-color:var(--vh-text-accent);}
   .board-details-fields .board-detail-field>button[data-setup-discover][data-button-family="Icon"]{background:var(--vh-accent-color);border-color:var(--vh-text-accent);color:var(--vh-text-on-accent);}
   .dialog-titlebar .board-hardware-id{margin-inline-start:auto;max-width:45%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--vh-text-secondary);font-size:12px;}

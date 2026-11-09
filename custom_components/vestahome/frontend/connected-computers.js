@@ -193,8 +193,8 @@ export class ConnectedComputers{
     this.profileHeader=element('div');this.profileHeader.append(this.detailHeader(selected),this.computerHeading(selected));
     header.append(this.profileHeader);
   }
-  computerHeading(row){const heading=element('header'),status=element('span',row.approved?T.approved:T.revoked);heading.className='connected-computer-heading';status.className='connected-role';heading.append(element('h3',row.label||T.computerUnavailable),status);return heading;}
-  overviewHeader(){const heading=element('header');heading.className='connected-section-heading';heading.append(element('h3',T.computers),element('span',T.oneRole));return heading;}
+  computerHeading(row){const heading=element('header'),status=element('span',row.approved?T.approved:T.revoked);heading.className='connected-computer-heading';status.className=row.approved?'connected-role text-success':'connected-role';heading.append(element('h3',row.label||T.computerUnavailable),status);return heading;}
+  overviewHeader(){const heading=element('header');heading.className='connected-section-heading';heading.append(element('h3',T.computers));return heading;}
   overview(){
     const label=element('label'),toggle=element('input'),before=element('hr'),after=element('hr');
     before.className=after.className='connected-overview-divider';
@@ -208,7 +208,7 @@ export class ConnectedComputers{
     for(const members of groups.values()){
       const group=element('section'),header=element('header'),role=element('span',members[0].role);group.className='connected-group';header.className='connected-group-heading';role.className='connected-role';role.title=T.roleHelp[members[0].role];header.append(this.identity(members[0].group),role);group.append(header);
       for(const row of members){
-        const summary=element('div'),identity=element('div'),status=element('small',row.approved?T.approved:T.revoked),details=button(T.details,()=>this.navigate(row.client));summary.className='connected-computer-summary';status.className='muted';identity.append(element('strong',row.label||T.computerUnavailable),status);details.dataset.buttonFamily='Secondary';details.setAttribute('aria-label',`${T.details} — ${row.label||T.computerUnavailable}`);summary.append(identity,details);group.append(summary);
+        const summary=element('div'),identity=element('div'),status=element('small',row.approved?T.approved:T.revoked),details=button(T.details,()=>this.navigate(row.client));summary.className='connected-computer-summary';status.className=row.approved?'text-success':'muted';identity.append(element('strong',row.label||T.computerUnavailable),status);details.dataset.buttonFamily='Secondary';details.setAttribute('aria-label',`${T.details} — ${row.label||T.computerUnavailable}`);summary.append(identity,details);group.append(summary);
       }
       this.host.append(group);
     }

@@ -128,6 +128,13 @@ export class SettingsPanel {
     if(changed&&this.dialog.open){if(name==='boards')this.boards?.open();if(name==='customization')this.profile?.open();if(name==='scheduling')this.quiet?.open();if(name==='home-assistant')this.actions?.open();if(name==='categories')this.categories?.open();if(name==='diagnostics')this.information?.open();if(name==='vestahome')this.gateway?.open();}
   }
   navigate(event,button){const pages=[...this.dialog.querySelectorAll('[data-page]')].map(tab=>tab.dataset.page),index=pages.indexOf(button.dataset.page);const next=event.key==='Home'?0:event.key==='End'?pages.length-1:event.key==='ArrowDown'||event.key==='ArrowRight'?(index+1)%pages.length:event.key==='ArrowUp'||event.key==='ArrowLeft'?(index+pages.length-1)%pages.length:-1;if(next<0)return;event.preventDefault();this.page(pages[next]);this.q(`[data-page="${pages[next]}"]`).focus();}
+  async openAddBoard(){
+    this.open('boards');
+    const read=this.boards.readWork;
+    await read;
+    if(this.dialog.open&&this.pageName==='boards'&&this.boards.readWork===read)
+      this.boards.q('[data-board-add]').click();
+  }
   open(requested='boards'){const page=requested==='vestahome'?'vestahome':'boards';if(this.dialog.open){this.page(page);return;}this.clearFeedback();this.q('[data-enabled]').checked=this.current.animationEnabled;this.q('[data-speed]').value=String(this.current.animationSpeed);this.syncEnabled();this.page(page);this.dialog.showModal();this.q(`[data-page="${page}"]`).focus();if(page==='vestahome')this.gateway.open();else this.boards.open();}
   syncEnabled(){const disabled=!this.q('[data-enabled]').checked;this.q('[data-speed]').disabled=disabled;for(const button of this.dialog.querySelectorAll('[data-speed-step]'))button.disabled=disabled;}
   apply(value){

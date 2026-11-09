@@ -1,5 +1,35 @@
 # Python foundation and boundaries
 
+Rotation's `blank` source has the dedicated immutable identity
+`0fd4e1d3-afa4-5788-9408-0e1ca5c24eb2` and exactly 132 logical Blank cells.
+The existing version-one occurrence shape is unchanged. Captures claiming this
+identity with any other pixels are rejected. It is public/read-only under the
+normal current Library authority, not a catalog asset, SQL item or HA target.
+Ordinary Boards reads/mutations never resolve it. Rotation source retirement,
+saver attribution and merge association owners handle it explicitly, without
+changing private-source admission for any other identity. An ordinary source
+cannot be canonically remapped to blank. Repeats count independently toward the
+existing two-occurrence minimum; retained originals never publish again.
+
+The closed `rotation_blank_source` read accepts version two and the current
+collection only. Its exact response contains id, name, message, immutable,
+generation and excluded_source. The last field is null or active Color Field's
+id/category_id, projected from metadata without loading that source's content.
+The generation binds this count adjustment to ordinary source/category pages.
+Frontend projection adds blank only to Rotation All; no persistent row, hidden
+ordinary source or schema migration is created. Color Field remains an ordinary
+Boards source with its existing protection and remains ineligible for Rotation.
+
+Library saved-board writes use separate reserved-name/identity admission. Frozen
+outer-whitespace trimming and ordinal-ignore-case comparison reserve blank;
+normal name parsers and retained-record validators stay unchanged. New create,
+rename, overwrite, restore and import/adoption writes cannot claim that name or
+the synthetic identity, including automatic name suffix allocation. Existing
+conflicting rows are never silently deleted or renamed, remain readable and may
+be explicitly renamed away. This reservation does not apply to category,
+rotation or physical-device names. Invalid writes report protected_name through
+the existing rollback-safe wire vocabulary.
+
 The pinned LAN gateway relays scoped observation on the existing authenticated
 inner HA socket after compatibility and client-command admission. Its allowlist
 adds only the four dedicated-client observation scopes and their exact ACKs;
@@ -825,7 +855,8 @@ reapplying a save or resurrecting a purged identity. Backup uses the same actual
 SQLite owner. This is the current unreleased Trash/restore implementation choice.
 
 RotationCategories owns guarded shared-folder add/rename/reparent/removal.
-Existing ManageCategories admission applies. The collection root is immutable,
+CreateCategory admission permits all enrolled roles to add Boards or Rotation
+categories. Changes to existing categories use ManageCategories. The collection root is immutable,
 cycles and sibling name collisions are refused, and removal reparents contained
 definitions (including Trash) and child folders atomically. Content rights are
 checked before removal; an administrator cannot recategorize another group's
@@ -2441,6 +2472,10 @@ initialization, never startup/publish, may reserve a fresh store. Playground com
 Current and History together. Physical ACK starts a retained local capture without
 reinterpreting ACK or replaying POST on History failure. All SQL/wire work shares
 Library's retained worker/shutdown drain, with separate History outcome/status.
+Physical acknowledgements seed readback deduplication for direct publishes and
+rotation slots. The History transaction also skips an observed capture when its
+message matches the latest entry for that target and that entry is a physical
+publish. A different observation can still start a new History entry.
 An optional registered History wrapper now owns explicit first-use marker/store
 binding, guarded native rollback and synthetic multi-file crash recovery. Normal
 startup creates no missing History data. The explicit History backup candidate

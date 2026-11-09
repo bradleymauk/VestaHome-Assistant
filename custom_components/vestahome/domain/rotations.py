@@ -8,6 +8,7 @@ from ..transition_options import validate_transition
 from .connected_access import COLOR_FIELD, group_identity
 from .connected_ownership import Ownership
 from .message import LogicalMessage
+from .rotation_sources import BLANK_SOURCE_MESSAGE, is_blank_source
 
 TICKS_PER_MINUTE = 600_000_000
 MINIMUM_OCCURRENCES = 2
@@ -96,6 +97,8 @@ class RotationEntry:
         if not isinstance(self.message, LogicalMessage) or (
             self.transition is not None and not isinstance(self.transition, RotationTransition)
         ):
+            raise RotationError()
+        if is_blank_source(self.board_id) and self.message != BLANK_SOURCE_MESSAGE:
             raise RotationError()
 
 

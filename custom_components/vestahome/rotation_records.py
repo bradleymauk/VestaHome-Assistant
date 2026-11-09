@@ -92,6 +92,10 @@ def write(records, value, *, creator, lineage):
 
 
 def remove_source(records, identity):
+    from .domain.rotation_sources import is_blank_source
+
+    if is_blank_source(identity):
+        return
     from .rotation_run_records import remove_source as remove_run_source
 
     remove_run_source(records, identity)

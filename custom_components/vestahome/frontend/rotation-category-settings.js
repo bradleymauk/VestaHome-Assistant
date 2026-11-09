@@ -16,7 +16,7 @@ export class RotationCategorySettings extends CategorySettingsPanel{
   get protectedId(){return this.page?.entries.find(row=>row.parent===null)?.id;}
   async snapshot(valid){
     if(!this.client.owned)throw libraryError('unauthorized');
-    const before=await this.client.ownedPolicy();valid();
+    const before=await this.client.ownedPolicy(true);valid();
     const request=(op,args)=>this.client.transport('request',{version:2,op,collection:before.collection,...args});
     const categories=await rotationMetadataPages(request,valid,'rotation_categories');
     const items=await rotationMetadataPages(request,valid,'rotation_items',{trashed:false,tags:[],match_all:false});
@@ -27,7 +27,7 @@ export class RotationCategorySettings extends CategorySettingsPanel{
     const labels=new Map(rotationCategoryOptions(categories.entries).map(row=>[row.id,row.label])),counts=new Map(),ids=new Set(categories.entries.map(row=>row.id));
     for(const item of items.entries){if(!ids.has(item.category_id))throw libraryError('stale_page');counts.set(item.category_id,(counts.get(item.category_id)||0)+1);}
     const byId=new Map(categories.entries.map(row=>[row.id,row])),entries=[...labels.keys()].map(id=>{const row=byId.get(id);return {...row,display_name:row.parent===null?row.name:labels.get(row.id).slice(roots[0].name.length+3),active_count:counts.get(row.id)||0};});
-    return {collection:before.collection,policyRevision:before.policy_revision,generation:categories.generation,orderRevision:this.order.revision(before.collection),entries:this.order.project(before.collection,entries,roots[0].id)};
+    return {collection:before.collection,policyRevision:before.policy_revision,canManage:before.manage_categories,generation:categories.generation,orderRevision:this.order.revision(before.collection),entries:this.order.project(before.collection,entries,roots[0].id)};
   }
   async read(_cursor,valid){
     this.focusId=this.editing||this.focusId;
@@ -38,7 +38,8 @@ export class RotationCategorySettings extends CategorySettingsPanel{
   }
   async commit(command,args,valid,generation=this.page?.generation){
     if(this.client.unresolved)throw libraryError('library_action_pending');
-    const result=await this.client.mutate(command,args,{expectedGeneration:generation});valid();
+    if(command!=='rotation_add_category'&&this.page?.canManage===false)throw libraryError('connected_unauthorized');
+    const result=await this.client.mutate(command,args,{expectedGeneration:generation,expectedCollection:this.page?.collection,expectedPolicyRevision:this.page?.policyRevision});valid();
     if(result.status!=='committed')throw libraryError('library_action_pending');
     this.library.recordResult(command,result);return result;
   }

@@ -2,6 +2,7 @@
 // automatic mutation replay. One unresolved action survives modal close/reconnect.
 import {validateMessage} from './editor.js';
 import {OwnedLibraryWriter} from './owned-library-writer.js';
+import {ROTATION_BLANK_ID,validateRotationBlank} from './rotation-blank-source.js';
 
 const MAX_BYTES=256*1024;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -13,7 +14,7 @@ CODES.add('owned_read_only');
 for(const code of ['owned_cancelled','connected_unauthorized','stale_policy','stale_collection','connected_warning_required'])CODES.add(code);
 for(const code of ['protected_name','catalog_confirmation_required','catalog_reconciliation_required','stale_catalog_review','invalid_catalog_review','original_missing','original_gone','invalid_lifecycle','invalid_recovery_selection','invalid_deleted_selection','invalid_saved_selection']){ROLLED_BACK.add(code);CODES.add(code);}
 export function libraryError(code) {const error=new Error(CODES.has(code)?code:'library_unavailable');error.code=error.message;return error;}
-const READ_OPERATIONS=new Set(['policy','page_categories','page_items','get','get_original','get_category','deleted_originals','get_original_variant','find_name','rotation_categories','rotation_items','rotation_metadata','rotation_get']);
+const READ_OPERATIONS=new Set(['policy','page_categories','page_items','get','get_original','get_category','deleted_originals','get_original_variant','find_name','rotation_categories','rotation_items','rotation_metadata','rotation_get','rotation_blank_source']);
 function require(value) {if(!value)throw libraryError('invalid_library_response');}
 function object(value) {return value!==null&&typeof value==='object'&&!Array.isArray(value);}
 function id(value) {return typeof value==='string'&&UUID.test(value)&&value!=='00000000-0000-0000-0000-000000000000';}
@@ -38,8 +39,8 @@ function result(value) {require(object(value)&&['committed','pending'].includes(
 function bytes(value) {return new TextEncoder().encode(value).length;}
 function freeze(value) {if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;}
 function controllerOwnership(value){
-  require(object(value)&&Object.keys(value).sort().join()==='creator_computer,lineage,owner_group,private'&&value.private===false&&id(value.lineage));
-  require(value.owner_group===null?value.creator_computer===null:id(value.owner_group)&&typeof value.creator_computer==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value.creator_computer));
+  require(object(value)&&Object.keys(value).sort().join()==='creator_computer,lineage,owner_group,private'&&typeof value.private==='boolean'&&id(value.lineage));
+  require(value.owner_group===null?value.creator_computer===null&&!value.private:id(value.owner_group)&&typeof value.creator_computer==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value.creator_computer));
 }
 
 // Explicit read activation; owned writes use a separate retained v2 owner.
@@ -124,10 +125,11 @@ export class LibraryClient {
       }
     }
   }
-  async ownedPolicy(){
+  async ownedPolicy(categoryPermissions=false){
     if(!this.owned)throw libraryError('library_unavailable');
-    const value=await this.readRequest({op:'policy'});
+    const value=await this.readRequest({op:'policy',...(categoryPermissions?{category_permissions:1}:{})});
     require(object(value)&&id(value.collection)&&count(value.generation)&&count(value.policy_revision)&&value.group===null&&value.role===null&&object(value.aliases));
+    if(categoryPermissions)require(typeof value.manage_categories==='boolean');
     return value;
   }
   async page(op,options={}) {
@@ -154,9 +156,15 @@ export class LibraryClient {
     if(op==='get_original')this.validateOriginal(value);else this.validateItem(value,op==='get_category');require(value.id===identity);return value;
   }
   detail(entry) {return this.get(entry.id,entry.is_original===true?'get_original':'get');}
+  async rotationBlankSource(){
+    const policy=await this.ownedPolicy();
+    const value=await this.readRequest({version:2,op:'rotation_blank_source',collection:policy.collection});
+    try{return validateRotationBlank(value);}catch{throw libraryError('invalid_library_response');}
+  }
   async validateRotationSource(identity){
     if(!this.owned||!this.catalog||!id(identity))throw libraryError('invalid_identity');
     if(identity==='b34fa6e0-4d76-4fcb-9f82-51dad74b0001')throw libraryError('invalid_identity');
+    if(identity===ROTATION_BLANK_ID){await this.rotationBlankSource();return;}
     // This goes through the normal presentation:true adapter, never the broader
     // technical snapshot. Do not retain or adopt the current source's pixels.
     const value=await this.readRequest({op:'get',identity});
@@ -200,7 +208,7 @@ export class LibraryClient {
     const value=await this.transport('request',{op:'find_name',name});if(value!==null)this.validateItem(value);return value;
   }
   async mutate(command,args,options={}) {
-    if(this.owned)return this.ownedWriter.mutate(command,args,options);
+    if(this.owned)return this.ownedWriter.mutate(command,command==='overwrite'?{...args,transfer_ownership:true}:args,options);
     if(options.expectedGeneration!==undefined||options.expectedCollection!==undefined||options.expectedPolicyRevision!==undefined)throw libraryError('invalid_library_request');
     if(this.unresolved)throw libraryError('library_action_pending');
     // Clone before the first await: changing the dialog/draft cannot alter the

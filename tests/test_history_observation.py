@@ -18,6 +18,15 @@ from tests.test_animation_player import SocketFreeTestLoop
 
 
 class ObservationStorageTests(unittest.TestCase):
+    def test_matching_read_after_publish_is_quiet_but_external_changes_are_retained(self):
+        with TemporaryDirectory(prefix="vestahome-observed-") as name:
+            store = HistoryRepository(Path(name) / "history.sqlite3")
+            store.create()
+            published = store.append(capture(0), PublishStatus.ACKNOWLEDGED, 0)
+            self.assertEqual(store.observe(capture(0, source="observed"), 1), published)
+            self.assertEqual(store.observe(capture(1, source="observed"), 1).revision, 2)
+            self.assertEqual(store.observe(capture(0, source="observed"), 2).revision, 3)
+
     def test_observation_is_typed_and_cannot_be_claimed_as_acknowledged(self):
         with TemporaryDirectory(prefix="vestahome-observed-") as name:
             path = Path(name) / "history.sqlite3"

@@ -5,7 +5,7 @@ import json
 from dataclasses import dataclass
 
 from .connected_role_store import ConnectedRoleStore, canonical
-from .domain.connected_access import Principal
+from .domain.connected_access import Principal, Resource, evaluate
 from .domain.library import LibraryError
 from .gateway_authorization import _identity
 from .library_database import _off_loop
@@ -66,6 +66,15 @@ class ConnectedAuthority:
                     raise ValueError()
                 group = canonical(value, row["group"])
                 principal = Principal(group, value["groups"][group])
+            category_policy = value.get("category_permissions")
+            category_grant = (
+                category_policy["manage_category"][
+                    "ha_controller" if actor.controller else principal.role.lower()
+                ]
+                == "allow"
+                if category_policy is not None
+                else None
+            )
             return AccessContext(
                 self,
                 actor,
@@ -73,6 +82,7 @@ class ConnectedAuthority:
                 principal,
                 tuple(sorted(value["aliases"].items())),
                 restore_review,
+                category_grant,
             )
         except Exception:
             raise LibraryError("connected_unauthorized") from None
@@ -86,6 +96,16 @@ class AccessContext:
     principal: Principal
     aliases: tuple = ()
     restore_review: bool = False
+    category_grant: bool | None = None
+
+    def decision(self, action, resource):
+        if (
+            self.category_grant is not None
+            and action == "ManageCategories"
+            and resource == Resource("SharedSettings")
+        ):
+            return "Allowed" if self.category_grant else "Denied"
+        return evaluate(self.principal, action, resource)
 
     def owner(self, group):
         return dict(self.aliases).get(group, group)

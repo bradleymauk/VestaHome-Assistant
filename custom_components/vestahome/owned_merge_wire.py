@@ -19,7 +19,7 @@ def parse(value):
     fields = (
         common if op in {"merge_capabilities", "merge_schedule_prepare"} else common | {"source"}
     )
-    if op == "merge_original":
+    if op in {"merge_original", "merge_resolve"}:
         fields |= {"operation", "kind", "identity"}
     elif op in {"merge_origin", "merge_apply"}:
         fields |= {"kind", "identity"}

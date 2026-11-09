@@ -4,9 +4,12 @@ from . import library_wire as wire
 from . import rotation_metadata as metadata
 from . import rotation_records as records
 from .domain import rotation_json
+from .domain.connected_access import COLOR_FIELD
 from .domain.connected_ownership import Ownership
 from .domain.hashtags import HashtagSet, can_edit, can_view
 from .domain.library import LibraryError, _identity
+from .domain.rotation_sources import blank_source
+from .library_database import LibraryStorageError
 from .library_metadata_pages import bounded_page, check_cursor, query_scope
 from .library_tag_filter import tag_filter
 
@@ -14,7 +17,9 @@ from .library_tag_filter import tag_filter
 def parse(value):
     op = value["op"]
     required = {"version", "op", "collection"}
-    if op in {"rotation_get", "rotation_metadata"}:
+    if op == "rotation_blank_source":
+        pass
+    elif op in {"rotation_get", "rotation_metadata"}:
         required.add("identity")
     elif op in {"rotation_items", "rotation_tags", "rotation_categories"}:
         required |= {"limit", "cursor"}
@@ -67,7 +72,9 @@ def _item(catalog, access, identity, *, content=False):
         private=value.private,
         ownership=ownership.as_data(),
         created_utc=value.created_utc,
-        available=not value.deleted and value.definition.can_admit,
+        available=not value.deleted
+        and value.definition.can_admit
+        and not (access.principal.controller and value.private),
         can_edit=can_edit(access.principal, ownership, deleted=value.deleted),
         trashed=value.deleted,
         deleted_utc=value.deleted_utc,
@@ -83,6 +90,10 @@ def query(catalog, access, request):
     collection = catalog.connection.execute("SELECT collection_id FROM collection").fetchone()[0]
     if request["collection"] != collection:
         raise LibraryError("connected_library_changed")
+    if request["op"] == "rotation_blank_source":
+        return blank_source() | dict(
+            generation=str(catalog.records.generation), excluded_source=_excluded_source(catalog)
+        )
     if request["op"] == "rotation_get":
         return _item(catalog, access, request["identity"], content=True)
     if request["op"] == "rotation_metadata":
@@ -118,9 +129,27 @@ def query(catalog, access, request):
     )
 
 
+def _excluded_source(catalog):
+    """Point-read active Color Field placement without any board payload read."""
+    row = catalog.connection.execute(
+        "SELECT category_id,revision,hidden,purged,replacement_id FROM catalog_overlays WHERE id=?",
+        (COLOR_FIELD,),
+    ).fetchone()
+    if row is None:
+        raise LibraryStorageError("invalid_library_store")
+    category, revision, hidden, purged, replacement = row
+    if revision < 1 or hidden not in (0, 1) or purged not in (0, 1) or purged > hidden:
+        raise LibraryStorageError("invalid_library_store")
+    if hidden:
+        return None
+    if replacement is not None or not catalog.records.category_state(_identity(category))[2]:
+        raise LibraryStorageError("invalid_library_store")
+    return dict(id=COLOR_FIELD, category_id=category)
+
+
 def _page(catalog, access, request, last):
     groups = access.owners(access.principal.group) if access.principal.group else ()
-    clause = "r.private=0" + (
+    clause = ("1" if access.principal.controller else "r.private=0") + (
         " OR r.owner_group IN (" + ",".join("?" for _ in groups) + ")" if groups else ""
     )
     clause, parameters = "(" + clause + ")", list(groups)

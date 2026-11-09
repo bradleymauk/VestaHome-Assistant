@@ -7,7 +7,7 @@ from tests.test_connected_library import ConnectedLibraryFixture
 
 
 class ConnectedLibraryProjectionTests(ConnectedLibraryFixture, unittest.TestCase):
-    def test_controller_read_adapter_supports_saved_details_variants_and_denies_private_points(
+    def test_controller_can_review_and_delete_private_saved_boards(
         self,
     ):
         from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
@@ -23,14 +23,20 @@ class ConnectedLibraryProjectionTests(ConnectedLibraryFixture, unittest.TestCase
             include_details=True,
             recent=True,
         )
-        self.assertEqual([entry["id"] for entry in page["entries"]], [public["id"]])
+        self.assertEqual({entry["id"] for entry in page["entries"]}, {public["id"], private["id"]})
         self.assertIn("captured_utc", page["entries"][0])
         self.assertEqual(
             self.request("controller", "get_category", identity=SAVED_CATEGORY_ID)["name"], "Saved"
         )
         self.assertEqual(self.request("controller", "deleted_originals")["entries"], [])
+        current = self.request("controller", "get", identity=private["id"], presentation=True)
+        self.assertEqual(current["ownership"], private["ownership"])
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
-            self.request("controller", "get", identity=private["id"], presentation=True)
+            self.request("admin", "get", identity=private["id"], presentation=True)
+        self.execute("controller", "delete", self.item_arguments(current))
+        self.assertTrue(
+            self.request("controller", "get", identity=private["id"], presentation=True)["trashed"]
+        )
         variant = self.request(
             "controller",
             "get_original_variant",
@@ -119,7 +125,7 @@ class ConnectedLibraryProjectionTests(ConnectedLibraryFixture, unittest.TestCase
         raw = self.request("controller", "items")
         self.assertIn(item["id"], {entry["id"] for entry in raw["entries"]})
         view = self.request("controller", "items", presentation=True)
-        self.assertNotIn(item["id"], {entry["id"] for entry in view["entries"]})
+        self.assertIn(item["id"], {entry["id"] for entry in view["entries"]})
         from custom_components.vestahome.domain.library import LibraryError
 
         for invalid in (None, 1, "true", []):

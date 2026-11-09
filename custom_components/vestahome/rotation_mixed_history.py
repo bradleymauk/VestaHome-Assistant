@@ -112,7 +112,7 @@ def _snapshot(collection, normal, rows):
 
 
 async def request(owner, access, value, admission, fence):
-    if not access.actor.controller:
+    if not access.actor.controller and access.principal.role != "Admin":
         raise LibraryError("connected_unauthorized")
     admission()
 
@@ -158,7 +158,11 @@ async def request(owner, access, value, admission, fence):
                 revision=normal["revision"] if normal else "0",
                 snapshot=snapshot,
                 initialized=normal is not None,
-                entries=rows,
+                entries=rows
+                if access.actor.controller
+                else [
+                    {key: item for key, item in row.items() if key != "target_id"} for row in rows
+                ],
                 **(
                     {
                         "deletion": dict(
@@ -171,6 +175,10 @@ async def request(owner, access, value, admission, fence):
             )
 
         result = owner.transaction(project, write=True)
+        if value["op"] == "rotation_history_hide":
+            changes = getattr(owner.connected.library, "refresh_changes", None)
+            if changes is not None:
+                changes.notify(("history",))
         access.check()
         return result
 
@@ -179,7 +187,7 @@ async def request(owner, access, value, admission, fence):
     return result
 
 
-def connected_page(owner, normal, portable):
+def connected_page(owner, normal, portable, fence):
     """Typed read projection for linked clients; no client deletion capability."""
 
     def project(records):
@@ -194,6 +202,7 @@ def connected_page(owner, normal, portable):
             row.setdefault("author", None)
             row.setdefault("author_accent", None)
             entries.append(row)
+        fence.claim()
         return dict(
             store_id=normal["store_id"],
             revision=normal["revision"],

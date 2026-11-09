@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 from . import library_adoption_receipts as receipts
 from .domain.library import LibraryCategory, LibraryError, LibraryItem
-from .domain.library_names import comparison_key
+from .domain.library_names import comparison_key, mutable_board_identity, saved_board_name
 from .domain.message import LogicalMessage
 from .gateway_approvals import ApprovalError
 from .gateway_library_adoption_wire import AdoptionEnvelope, _document, _request
@@ -67,6 +67,9 @@ def _check_creations(catalog, proposal):
     categories = {entry["id"] for entry in proposal["categories"]}
     for field in ("categories", "boards"):
         for entry in proposal[field]:
+            if field == "boards":
+                mutable_board_identity(entry["id"])
+                saved_board_name(entry["name"])
             if entry["id"] in reserved or records.identity_exists(entry["id"]):
                 raise LibraryError("identity_collision")
             key = comparison_key(entry["name"])

@@ -74,14 +74,22 @@ class LibraryHost:
 
         from .connected_library_host import ConnectedLibraryHost, attach
         from .domain.library import LibraryError
+        from .gateway_commit_fence import CommitFence
 
-        admission()
-        if self._stop_task is not None or self.connected_library is not None:
-            raise LibraryError("connected_unauthorized")
-        repository, authority = await self.service._call(partial(attach, self.service, store))
-        admission()
-        if self._stop_task is not None or self.connected_library is not None:
-            raise LibraryError("connected_unauthorized")
+        def check():
+            admission()
+            if self._stop_task is not None or self.connected_library is not None:
+                raise LibraryError("connected_unauthorized")
+
+        check()
+        fence = CommitFence(check)
+        try:
+            repository, authority = await self.service._call(
+                partial(attach, self.service, store, fence.claim)
+            )
+        finally:
+            fence.retire()
+        check()
         self.connected_library = ConnectedLibraryHost(self, repository, authority)
 
     async def async_attach_existing_connected(self, admission):

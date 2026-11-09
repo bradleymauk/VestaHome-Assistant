@@ -5,7 +5,7 @@ def item_visibility(access):
     """Match the role kernel's Library View rule before paging and counting."""
     principal = access.principal
     if principal.controller:
-        return "EXISTS (SELECT 1 FROM item_ownership o WHERE o.id=items.id AND o.private=0)", ()
+        return "EXISTS (SELECT 1 FROM item_ownership o WHERE o.id=items.id)", ()
     owners = access.owners(principal.group)
     own = "o.owner_group IN (" + ",".join("?" for _ in owners) + ")"
     deleted = "1" if principal.role == "Admin" else "items.trashed=0 OR " + own

@@ -52,11 +52,12 @@ def read_only_request(payload):
             "rotation_items",
             "rotation_metadata",
             "rotation_get",
+            "rotation_blank_source",
         }
     )
 
 
-def attach(service, store):
+def attach(service, store, before_commit):
     repository = service._repository
     if type(repository) is InstallationRepository:
         repository = repository.repository
@@ -69,6 +70,9 @@ def attach(service, store):
     ):
         raise LibraryError("connected_unauthorized")
     store.read()
+    from .connected_category_permissions import activate
+
+    activate(store, before_commit)
     return repository, ConnectedAuthority(store)
 
 
@@ -77,6 +81,7 @@ class ConnectedLibraryHost:
         self.library, self.repository, self.authority = library, repository, authority
         self.backup_snapshot = None
         self.backup_participants = ()
+        self.merge_recovery_reports = {}
         self.management = ConnectedManagement(self)
         from .connected_publication import ConnectedPublication
 
@@ -254,7 +259,9 @@ class ConnectedLibraryHost:
 
                 provider = getattr(library, "assistant_playground", None)
                 virtual = provider() if provider is not None else None
-                result = await self._call(partial(read, self, result, current, virtual))
+                result = await self._call(
+                    partial(read, self, result, fence, virtual), ready=admitted
+                )
                 if (
                     getattr(library, "assistant_playground", None) is not provider
                     or provider is not None

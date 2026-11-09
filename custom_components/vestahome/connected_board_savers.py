@@ -2,6 +2,7 @@
 
 from .attribution_store import valid_actor
 from .domain.library import LibraryError, _identity
+from .domain.rotation_sources import is_blank_source
 from .domain.saved_rotation import _timestamp
 from .library_database import LibraryStorageError
 from .publication_author import ASSISTANT_ACTOR, computer_actor
@@ -46,7 +47,7 @@ def read(connection, identity):
 def capture(catalog, access, identity, message):
     from .domain.connected_access import evaluate
 
-    if identity in catalog._ranks:
+    if is_blank_source(identity) or identity in catalog._ranks:
         return None
     catalog.records.resolve_owner = access.owner
     try:

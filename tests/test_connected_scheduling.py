@@ -181,6 +181,81 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         )
         return self.change["id"]
 
+    async def test_private_retime_admits_admin_and_controller_without_payload_access(self):
+        identity = await self.create(private=True)
+        original = (await self.worker(self.store.snapshot))["entries"][0]
+        for actor, local in (("admin", "2026-11-07T10:00"), ("controller", "2026-11-07T11:00")):
+            page = await self.send(actor, "schedules", timing_edits=1)
+            row = page["entries"][0]
+            self.assertTrue(row["can_retime"])
+            self.assertTrue(row["redacted"])
+            self.assertNotIn("message", row)
+            policy = await self.send(actor, "policy")
+            args = dict(
+                id=identity,
+                revision=str(row["revision"]),
+                store_id=page["store_id"],
+                generation=page["generation"],
+                operation=str(uuid4()),
+                policy_revision=policy["policy_revision"],
+                target_id=BOARD,
+                local=local,
+                repeat="weekly",
+                confirmed=False,
+            )
+            with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                await self.send("bob", "schedule_retime", **args)
+            with self.assertRaisesRegex(LibraryError, "invalid_library_request"):
+                await self.send(actor, "schedule_retime", **args, message=original["message"])
+            result = await self.send(actor, "schedule_retime", **args)
+            self.assertTrue(result["entries"][0]["redacted"])
+            self.assertNotIn("message", result["entries"][0])
+            updated = (await self.worker(self.store.snapshot))["entries"][0]
+            self.assertEqual(updated["local"], local)
+            for key in ("message", "options", "ownership"):
+                self.assertEqual(updated[key], original[key])
+
+    async def test_controller_can_retime_and_cancel_another_groups_public_schedule(self):
+        identity = await self.create()
+        original = (await self.worker(self.store.snapshot))["entries"][0]
+        page = await self.send("controller", "schedules", timing_edits=1)
+        row = page["entries"][0]
+        self.assertTrue(row["can_retime"])
+        self.assertTrue(row["can_cancel"])
+        self.assertFalse(row["can_edit"])
+        admin = await self.send("admin", "schedules", timing_edits=1)
+        self.assertNotIn("can_retime", admin["entries"][0])
+        policy = await self.send("controller", "policy")
+        args = dict(
+            id=identity,
+            revision=str(row["revision"]),
+            store_id=page["store_id"],
+            generation=page["generation"],
+            operation=str(uuid4()),
+            policy_revision=policy["policy_revision"],
+            target_id=BOARD,
+            local="2026-11-07T11:00",
+            repeat="weekly",
+            confirmed=False,
+        )
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.send("admin", "schedule_retime", **args)
+        await self.send("controller", "schedule_retime", **args)
+        state = await self.worker(self.store.snapshot)
+        updated = state["entries"][0]
+        self.assertEqual(updated["local"], args["local"])
+        for key in ("message", "options", "ownership"):
+            self.assertEqual(updated[key], original[key])
+        result = await self.send(
+            "controller",
+            "schedule_change",
+            change=request(state, "delete", id=identity, confirm=True),
+            private=False,
+            confirmed=True,
+        )
+        self.assertEqual(result["entries"], [])
+        self.assertEqual(self.sends, [])
+
     async def test_single_board_schedule_keeps_saver_after_deleting_the_source(self):
         from custom_components.vestahome.publication_author import computer_actor
         from custom_components.vestahome.publication_scope import PUBLICATION_SCOPE

@@ -9,10 +9,23 @@ from uuid import uuid4
 from .connected_library_authority import ServerActor
 from .connected_role_store import canonical
 from .domain.connected_access import Resource, evaluate
-from .domain.connected_scheduling import project, quiet_from_shared, require, signature
+from .domain.connected_scheduling import project, quiet_from_shared, require, resource, signature
 from .domain.scheduling import ScheduleError, definition, instant, is_quiet
 from .publication_author import ASSISTANT_ACTOR, assistant_group
 from .schedule_store import RESTORE_HOLD
+
+
+def _can_retime(access, entry):
+    schedule = resource(access, entry)
+    view = evaluate(access.principal, "View", schedule)
+    if view == "Redacted":
+        return access.actor.controller or access.principal.role == "Admin"
+    return (
+        access.actor.controller
+        and view == "Allowed"
+        and not schedule.private
+        and schedule.owner is not None
+    )
 
 
 @dataclass(repr=False)
@@ -280,7 +293,9 @@ class ConnectedScheduleHost:
                     entry=(await self.project(access, [entry], quiet, payload=True))[0],
                     generation=str(state["generation"]),
                 )
-            if op == "schedule_reauthorize":
+            if op == "schedule_retime":
+                state = await self.retime(access, request, quiet, timezone, current, commit)
+            elif op == "schedule_reauthorize":
                 state = await self.reauthorize(access, request, current, commit)
             elif op == "schedule_change":
                 if request["change"]["op"] == "publish_now":
@@ -293,6 +308,9 @@ class ConnectedScheduleHost:
                 raise ScheduleError("invalid_schedule_request")
         await self.connected._call(access.check)
         admission()
+        entries = await self.project(
+            access, state["entries"], quiet, timing_edits=request.get("timing_edits") == 1
+        )
         return dict(
             collection=value.context[2],
             store_id=state["store_id"],
@@ -300,7 +318,7 @@ class ConnectedScheduleHost:
             executor=state["connected"]["executor"],
             time_zone=timezone,
             targets=self.targets(value),
-            entries=await self.project(access, state["entries"], quiet),
+            entries=entries,
         )
 
     def targets(self, settings):
@@ -329,7 +347,7 @@ class ConnectedScheduleHost:
             raise ScheduleError("target_unavailable")
         return result
 
-    async def project(self, access, entries, quiet, *, payload=False):
+    async def project(self, access, entries, quiet, *, payload=False, timing_edits=False):
         def read():
             access.check()
             from .connected_board_savers import saver_display
@@ -339,6 +357,10 @@ class ConnectedScheduleHost:
             rows = []
             for entry in entries:
                 row = project(access, entry, quiet, payload=payload, profiles=profiles)
+                if timing_edits:
+                    can_retime = _can_retime(access, entry)
+                    if row["redacted"] or can_retime:
+                        row["can_retime"] = can_retime
                 if not row["redacted"]:
                     if "board_saver" in entry:
                         row["last_saver"] = saver_display(entry["board_saver"], role_state)
@@ -422,6 +444,65 @@ class ConnectedScheduleHost:
         finally:
             PUBLICATION_ACTOR.reset(token)
         return await self.connected._call(self.store.snapshot)
+
+    async def retime(self, access, request, quiet, timezone, current, commit):
+        if request["policy_revision"] != access.revision or not (
+            access.actor.controller or access.principal.role == "Admin"
+        ):
+            raise ScheduleError("connected_unauthorized")
+        target = request["target_id"]
+        native = self.native(target)
+        if self.library.scheduler.resolve(native) is None:
+            raise ScheduleError("target_unavailable")
+
+        def authorize(state):
+            current()
+            if self.native(target) != native:
+                raise ScheduleError("target_unavailable")
+            row = next((entry for entry in state["entries"] if entry["id"] == request["id"]), None)
+            if row is None or not _can_retime(access, row):
+                raise ScheduleError("connected_unauthorized")
+            if row["reason"] in {"rotation_empty", "rotation_minimum", "rotation_source"}:
+                raise ScheduleError(row["reason"])
+            state["quiet"] = quiet
+
+        def decorate(entry):
+            owner = entry["ownership"]
+            captured = signature(entry)
+            previous = owner.get("approval")
+            if previous is not None and previous["definition"] == captured:
+                return
+            due = instant(entry["local"], timezone)
+            approval = None
+            if due is not None and is_quiet(quiet, due, timezone):
+                if not request["confirmed"]:
+                    raise ScheduleError("connected_confirmation_required")
+                approval = dict(definition=captured, by=access.actor.digest.hex())
+            entry["ownership"] = {**owner, "approval": approval}
+
+        command = dict(
+            op="retime",
+            id=request["id"],
+            revision=request["revision"],
+            store_id=request["store_id"],
+            generation=request["generation"],
+            request_id=request["operation"],
+            actor=access.actor.digest.hex(),
+            policy_revision=request["policy_revision"],
+            confirmed=request["confirmed"],
+            timing={key: request[key] for key in ("target_id", "local", "repeat")},
+        )
+        return await self.connected._call(
+            partial(
+                self.store.mutate,
+                command,
+                self.library.scheduler.clock(),
+                timezone,
+                authorize=authorize,
+                decorate=decorate,
+                before_commit=commit,
+            )
+        )
 
     async def change(self, access, request, settings, quiet, timezone, current, commit):
         store = self.store

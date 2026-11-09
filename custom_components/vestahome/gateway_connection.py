@@ -16,7 +16,13 @@ def descriptor():
     return {
         "product": PRODUCT,
         "version": 1,
-        "capabilities": [CAPABILITY, "rotation-deliveries-v1", "publication-saver-v1"],
+        "capabilities": [
+            CAPABILITY,
+            "rotation-deliveries-v1",
+            "publication-saver-v1",
+            "category-permissions-v1",
+            "admin-history-delete-v1",
+        ],
     }
 
 

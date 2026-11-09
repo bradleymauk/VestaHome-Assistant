@@ -8,6 +8,7 @@ from . import rotation_records
 from .domain.library import LibraryError
 from .domain.library_names import comparison_key
 from .domain.owned_merge_names import allocate
+from .domain.rotation_sources import is_blank_source
 from .domain.saved_rotation import ROOT_ID, SavedRotation
 from .publication_author import computer_actor, resolve
 
@@ -42,11 +43,13 @@ def remap(catalog, request, definition):
     entries = []
     for occurrence in definition.entries:
         source_id = str(occurrence.board_id)
-        if source_id not in catalog._ranks:
+        if not is_blank_source(source_id) and source_id not in catalog._ranks:
             canonical = association(catalog, request, "board", source_id)
             if canonical is None:
                 raise LibraryError("merge_rotation_source")
             source_id = canonical[0]
+            if is_blank_source(source_id):
+                raise LibraryError("merge_rotation_source")
         if not is_eligible_source(UUID(source_id)):
             raise LibraryError("merge_rotation_source")
         entries.append(replace(occurrence, board_id=UUID(source_id)))

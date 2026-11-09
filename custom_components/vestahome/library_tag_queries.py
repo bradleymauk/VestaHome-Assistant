@@ -45,7 +45,7 @@ def _base(catalog, access, request):
     groups = access.owners(access.principal.group) if access.principal.group else ()
     private = " OR o.owner_group IN (" + ",".join("?" for _ in groups) + ")" if groups else ""
     clause = (
-        "i.trashed=? AND (o.private=0"
+        ("i.trashed=? AND (1" if access.principal.controller else "i.trashed=? AND (o.private=0")
         + private
         + ") AND NOT EXISTS(SELECT 1 FROM catalog_overlays c WHERE c.replacement_id=i.id)"
     )

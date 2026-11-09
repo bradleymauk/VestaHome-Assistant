@@ -267,7 +267,9 @@ class GuardedLedgerHost:
                 raise ApprovalError()
             return result
 
-    async def commit(self, reviews, principal, review, submission, *, reviewer=None):
+    async def commit(
+        self, reviews, principal, review, submission, *, reviewer=None, enrollment=None
+    ):
         """Consume the original trusted review once, then prepare and commit once."""
         self._check()
         if self.busy:
@@ -283,7 +285,14 @@ class GuardedLedgerHost:
         lease = self.coordinator.begin_commit(self.owner)
         after = ExpectedCheckpoint.capture(lease.identity, captured.proposed_ledger)
         record = self._record
-        prepared = record.prepare(expected, after)
+        intent = (
+            None
+            if enrollment is None
+            else dict(operation=submission.operation_id, details=enrollment)
+        )
+        if intent is not None and submission.request.operation == "unpair":
+            intent["kind"] = "unpair"
+        prepared = record.prepare(expected, after, intent)
         generation = self._generation + 1
 
         def recheck():
@@ -334,6 +343,58 @@ class GuardedLedgerHost:
                 for item in captured.proposed_ledger.receipts
                 if item.operation_id == submission.operation_id
             )
+
+    async def finish_enrollment(self):
+        record, _ = self.capture_record()
+
+        def finish():
+            if self._observe() != record.checkpoint:
+                raise ApprovalError()
+            return self.checkpoints.save(record, record.finish_enrollment())
+
+        await self._run(finish)
+
+    async def enrollment_receipt(self, record):
+        """Read the original computer-policy receipt at the exact checkpoint."""
+        if record.enrollment is None or record.pending is not None:
+            raise ApprovalError()
+
+        kind = record.enrollment.get("kind", "pair")
+        state = "unpaired" if kind == "unpair" else "approved"
+        receipt = None
+
+        def load():
+            nonlocal receipt
+            identity = self.coordinator.store.load()
+            ledger = self.ledger.load()
+            if not record.checkpoint.matches(identity, ledger):
+                raise ApprovalError()
+            for original in ledger.receipts:
+                if (
+                    original.operation_id == record.enrollment["operation"]
+                    and original.revision == ledger.revision
+                    and original.result is not None
+                    and original.result.operation == kind
+                    and original.result.state == state
+                ):
+                    rows = [row for row in ledger.approvals.rows if row.client == original.client]
+                    if kind == "unpair":
+                        if rows:
+                            raise ApprovalError()
+                    elif len(rows) != 1 or (rows[0].user, rows[0].token, str(rows[0].epoch)) != (
+                        original.user,
+                        original.token,
+                        original.result.epoch,
+                    ):
+                        raise ApprovalError()
+                    receipt = original
+                    return record
+            raise ApprovalError()
+
+        if self.capture_record()[0] != record:
+            raise ApprovalError()
+        await self._run(load)
+        return receipt
 
     def _release(self):
         with _OWNER_LOCK:

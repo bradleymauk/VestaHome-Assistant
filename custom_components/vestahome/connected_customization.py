@@ -189,7 +189,7 @@ def decorate(result, value):
 
 
 def decorate_rotation_deletions(result, value, rows, collection):
-    """Project admitted native rows from exact committed deletion evidence only."""
+    """Project author and deletion attribution separately on admitted native rows."""
     from .publication_author import ASSISTANT_ACTOR, PREFIX, computer_actor, resolve
 
     deletions = {
@@ -200,6 +200,7 @@ def decorate_rotation_deletions(result, value, rows, collection):
     for entry in result.get("entries", [result]):
         if entry.get("trashed") is not True:
             continue
+        decorate(entry, value)
         actor = deletions.get("record:" + entry["id"] + ":" + entry["revision"])
         if actor is not None and actor != ASSISTANT_ACTOR and not actor.startswith(PREFIX):
             actor = computer_actor(actor)

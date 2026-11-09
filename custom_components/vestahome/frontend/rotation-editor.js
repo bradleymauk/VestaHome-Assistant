@@ -18,6 +18,7 @@ import {libraryError} from './library-client.js';
 import {LIBRARY_EXPANDER_ICON} from './library-icons.js';
 import {boardFeedback} from './board-feedback.js';
 import {savedFeedback} from './dialog-chrome.js';
+import {ROTATION_BLANK_ID} from './rotation-blank-source.js';
 const q=(root,selector)=>root.querySelector(selector);
 const rotationControl=(editor,selector)=>editor.host.querySelector(selector)||editor.layout?.footer.querySelector(selector);
 const uid=()=>scheduleId();
@@ -165,7 +166,7 @@ export class RotationEditor{
     await this.run(async check=>{
       const selected=this.owner.selected?.id===identity?this.owner.selected:null;
       const source=selected||this.owner.pageEntries?.find(row=>row.id===identity);
-      const item=await this.owner.client.get(identity,source?.is_original?'get_original':'get');check();
+      const item=identity===ROTATION_BLANK_ID?await this.owner.client.rotationBlankSource():await this.owner.client.get(identity,source?.is_original?'get_original':'get');check();
       const message=selected?.message??item.message;validateRotation({version:1,frequency_minutes:5,duration_minutes:20,entries:[{id:uid(),board:identity,message,transition:null}]},this.owner.workspace.values);
       const entry={id:uid(),board:identity,message:structuredClone(message),transition:null,name:item.name};validateRotation({...this.definition(),entries:[...this.entries.map(({name,...value})=>value),entry].map(({name,...value})=>value)},this.owner.workspace.values);this.entries.push(entry);this.selected=entry.id;this.render();
       this.owner.focusAfterElement=[...this.carousel.host.querySelectorAll('[data-occurrence]')].find(row=>row.dataset.occurrence===entry.id);

@@ -43,9 +43,10 @@ test('Native recovery flags enable restore independently of active editing and k
   assert.throws(()=>deletedRotationMetadata({...entry,can_purge:1}),{code:'stale_page'});
 }));
 
-test('Deleted headers use the explicit deleter and deletion date, never creator/saver or epoch defaults',()=>fixture(async({view,state})=>{
-  const first=state.entries[0],second=state.entries[1];first.deleted_by={name:'Deleting user',accent:'#f59e0b'};second.deleted_utc=null;await view.owner.run(view.owner.library,async check=>{view.begin();const policy=await view.owner.client.ownedPolicy();view.commit(await view.prepare(policy,check),check);});
-  const known=view.rows.get(first.id),unknown=view.rows.get(second.id);assert.equal(known.row.querySelector('.author-badge').getAttribute('aria-label'),'Deleting user');assert.ok(known.row.querySelector('[role="tooltip"]'));assert.equal(unknown.row.querySelector('.author-badge').title,undefined);assert.match(unknown.choice.getAttribute('aria-label'),/Unknown author/);assert.equal(unknown.row.querySelector('time').textContent,'deleted: date unavailable');assert.match(known.row.querySelector('time').textContent,/^deleted: /);
+test('Deleted headers display the author badge and date without the deleter name',()=>fixture(async({view,state})=>{
+  state.entries[1].author=null;
+  const first=state.entries[0],second=state.entries[1];first.author='Rotation author';first.author_accent='#f59e0b';first.deleted_by={name:'Deleting user',accent:null};second.deleted_utc=null;await view.owner.run(view.owner.library,async check=>{view.begin();const policy=await view.owner.client.ownedPolicy();view.commit(await view.prepare(policy,check),check);});
+  const known=view.rows.get(first.id),unknown=view.rows.get(second.id);assert.equal(known.row.querySelector('.author-badge').getAttribute('aria-label'),'Rotation author');assert.ok(known.row.querySelector('[role="tooltip"]'));assert.equal(unknown.row.querySelector('.author-badge').title,undefined);assert.match(unknown.choice.getAttribute('aria-label'),/Unknown author/);assert.equal(unknown.row.querySelector('time').textContent,'deleted: date unavailable');assert.match(known.row.querySelector('time').textContent,/^deleted: /);assert.doesNotMatch(known.row.querySelector('time').textContent,/Deleting user/);assert.doesNotMatch(known.choice.getAttribute('aria-label'),/Deleting user/);
 }));
 
 test('Carousel clicks support Ctrl/Shift selection and only multi-selection exposes footer recovery controls',()=>fixture(async({view})=>{

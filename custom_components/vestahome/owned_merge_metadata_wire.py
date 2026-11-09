@@ -25,7 +25,7 @@ def _parse(value):
     fields = {"version", "op", "collection", "source", "kind", "identity"}
     if op == "merge_metadata_apply":
         fields |= {"operation", "entry"}
-    elif op == "merge_metadata_original":
+    elif op in {"merge_metadata_original", "merge_metadata_resolve"}:
         fields.add("operation")
     elif op != "merge_metadata_origin":
         raise LibraryError("invalid_operation")

@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import json
 import struct
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -12,13 +13,17 @@ from unittest.mock import patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from custom_components.vestahome.connected_library_wire import dispatch
 from custom_components.vestahome.domain.library import LibraryError
-from custom_components.vestahome.domain.scheduling import default_quiet
+from custom_components.vestahome.domain.scheduling import ScheduleError, default_quiet
+from custom_components.vestahome.history_repository import HistoryRepository
+from custom_components.vestahome.owned_merge_host import request as merge_request
 from custom_components.vestahome.owned_merge_schedule import request
 from custom_components.vestahome.owned_merge_wire import parse
 from custom_components.vestahome.schedule_store import ScheduleStore
 from tests.test_connected_library import ConnectedLibraryFixture, Fence
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
+from tests.test_owned_merge import bound_operation
 
 
 class AutomaticScheduleMergeTests(ConnectedLibraryFixture, unittest.TestCase):
@@ -63,6 +68,7 @@ class AutomaticScheduleMergeTests(ConnectedLibraryFixture, unittest.TestCase):
             return future.result()
 
         self.host = SimpleNamespace(
+            merge_recovery_reports={},
             library=SimpleNamespace(
                 connected_schedules=self.scheduler, connected_rotations=object()
             ),
@@ -80,6 +86,17 @@ class AutomaticScheduleMergeTests(ConnectedLibraryFixture, unittest.TestCase):
         return asyncio.run(
             request(self.host, captured, lambda: None, Fence()), loop_factory=PollingWorkerLoop
         )
+
+    def connected(self, value, actor, fence=None):
+        fence = Fence() if fence is None else fence
+        captured = dispatch(
+            self.repository, self.authority, self.actors[actor], json.dumps(value), fence
+        )
+        response = asyncio.run(
+            merge_request(self.host, captured, lambda: None, fence),
+            loop_factory=PollingWorkerLoop,
+        )
+        return json.loads(response)["result"]
 
     def payload(self, *, local="2040-10-02T09:00"):
         operation = str(uuid4())
@@ -127,6 +144,152 @@ class AutomaticScheduleMergeTests(ConnectedLibraryFixture, unittest.TestCase):
             )
         )
         return value
+
+    def test_resolution_fences_late_schedule_apply_and_preserves_committed_receipt(self):
+        for already_committed in (False, True):
+            with self.subTest(already_committed=already_committed):
+                value = self.payload()
+                value["operation"] = value["entry"]["fence"] = bound_operation()
+                resolution = {key: field for key, field in value.items() if key != "entry"}
+                resolution["op"] = "merge_resolve"
+                committed = self.call(value) if already_committed else None
+                result = self.call(resolution)
+                self.assertEqual(result, self.call(resolution | {"op": "merge_original"}))
+                self.assertEqual(result, self.call(resolution))
+                if committed is not None:
+                    self.assertEqual(committed, result)
+                else:
+                    self.assertEqual("merge_operation_closed", result["reason"])
+                    with self.assertRaisesRegex(ScheduleError, "schedules_unavailable"):
+                        self.call(value)
+                    self.assertFalse(self.snapshot()["entries"])
+
+    def test_controller_closes_legacy_rotation_schedule_and_client_reads_it_after_reopen(self):
+        value = self.rotation_payload()
+        original = {key: field for key, field in value.items() if key != "entry"}
+        original["op"] = "merge_metadata_original"
+        closure = original | {"op": "merge_metadata_legacy_close", "client": "alice"}
+        self.assertIsNone(self.connected(original, "alice"))
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            self.connected(closure, "alice")
+        self.assertEqual({"state": "held"}, self.connected(closure, "controller"))
+
+        self.scheduler.store = ScheduleStore(self.directory / "schedules.sqlite3")
+        receipt = self.connected(original, "alice")
+        self.assertEqual("merge_operation_closed", receipt["reason"])
+        self.assertEqual({"state": "held"}, self.connected(closure, "controller"))
+        self.assertEqual(receipt, self.connected(original, "alice"))
+        with self.assertRaisesRegex(ScheduleError, "schedules_unavailable"):
+            self.connected(value, "alice")
+        self.assertFalse(self.snapshot()["entries"])
+
+    def test_controller_legacy_close_checks_exact_actor_and_preserves_commit(self):
+        value = self.payload()
+        committed = self.connected(value, "alice")
+        original = {key: field for key, field in value.items() if key != "entry"}
+        original["op"] = "merge_original"
+        closure = original | {"op": "merge_legacy_close", "client": "alice"}
+        with self.assertRaisesRegex(ScheduleError, "schedules_unavailable"):
+            self.connected(closure | {"client": "bob"}, "controller")
+        with self.assertRaisesRegex(ScheduleError, "schedules_unavailable"):
+            self.connected(closure | {"identity": str(uuid4())}, "controller")
+        with self.assertRaisesRegex(LibraryError, "invalid_operation"):
+            self.connected(closure | {"operation": bound_operation()}, "controller")
+        self.assertEqual({"state": "committed"}, self.connected(closure, "controller"))
+        self.assertEqual(committed, self.connected(original, "alice"))
+
+    def test_browser_reviews_authenticated_legacy_lookup_and_closes_exact_category(self):
+        original = dict(
+            version=2,
+            op="merge_original",
+            collection=self.collection,
+            source=str(uuid4()),
+            kind="category",
+            operation=str(uuid4()),
+            identity=str(uuid4()),
+        )
+        listing = dict(version=2, op="merge_legacy_reviews")
+        self.assertEqual({"reviews": []}, self.connected(listing, "controller"))
+        self.assertIsNone(self.connected(original | {"operation": bound_operation()}, "alice"))
+        self.assertEqual({"reviews": []}, self.connected(listing, "controller"))
+        self.assertIsNone(self.connected(original, "alice"))
+        (row,) = self.connected(listing, "controller")["reviews"]
+        self.assertEqual(
+            (row["computer"], row["kind"], row["operation"]),
+            ("alice", "category", original["operation"]),
+        )
+        self.assertIsNone(self.connected(original, "alice"))
+        self.assertEqual({"reviews": [row]}, self.connected(listing, "controller"))
+        confirm = dict(version=2, op="merge_legacy_confirm", review=row["review"])
+        for request_value in (listing, confirm):
+            with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                self.connected(request_value, "bob")
+        self.assertEqual({"state": "held", "closed": True}, self.connected(confirm, "controller"))
+        self.assertEqual({"reviews": []}, self.connected(listing, "controller"))
+        self.assertEqual("merge_operation_closed", self.connected(original, "alice")["reason"])
+
+    def test_browser_legacy_review_preserves_receipt_that_arrived_after_listing(self):
+        value = self.payload()
+        original = {key: field for key, field in value.items() if key != "entry"}
+        self.assertIsNone(self.connected(original | {"op": "merge_original"}, "alice"))
+        (row,) = self.connected(dict(version=2, op="merge_legacy_reviews"), "controller")["reviews"]
+        committed = self.connected(value, "alice")
+        confirm = dict(version=2, op="merge_legacy_confirm", review=row["review"])
+        self.assertEqual(
+            {"state": "committed", "closed": False}, self.connected(confirm, "controller")
+        )
+        self.assertEqual(committed, self.connected(original | {"op": "merge_original"}, "alice"))
+
+    def test_controller_legacy_close_rolls_back_when_commit_fence_refuses(self):
+        class RefusedFence:
+            def claim(self):
+                raise LibraryError("connected_policy_changed")
+
+        history = HistoryRepository(self.directory / "history.sqlite3")
+        history.create()
+        self.host.library.service = SimpleNamespace(_history_owner=lambda: history)
+        notices = []
+        self.repository._refresh_notify = history._refresh_notify = notices.append
+        for kind in ("board", "history"):
+            with self.subTest(kind=kind):
+                notices.clear()
+                original = dict(
+                    version=2,
+                    op="merge_original",
+                    collection=self.collection,
+                    source=str(uuid4()),
+                    identity=str(uuid4()),
+                    operation=str(uuid4()),
+                    kind=kind,
+                )
+                closure = original | {"op": "merge_legacy_close", "client": "alice"}
+                with self.assertRaisesRegex(LibraryError, "connected_policy_changed"):
+                    self.connected(closure, "controller", RefusedFence())
+                self.assertFalse(notices)
+                self.assertIsNone(self.connected(original, "alice"))
+                self.assertEqual({"state": "held"}, self.connected(closure, "controller"))
+                self.assertEqual([("history" if kind == "history" else "library",)], notices)
+                receipt = self.connected(original, "alice")
+                self.assertEqual("merge_operation_closed", receipt["reason"])
+                if kind == "history":
+                    self.assertFalse(receipt["retained"])
+                    self.assertFalse(history.list_metadata()[1])
+
+    def test_blank_rotation_schedule_import_requires_no_board_merge_and_never_dispatches(self):
+        from custom_components.vestahome.domain.rotation_sources import BLANK_SOURCE_ID
+
+        value = self.rotation_payload(str(BLANK_SOURCE_ID))
+        result = self.call(value)
+        self.assertEqual(result["state"], "committed")
+        entry = self.snapshot()["entries"][0]
+        self.assertEqual(
+            [row["board"] for row in entry["message"]["definition"]["entries"]],
+            [str(BLANK_SOURCE_ID), str(BLANK_SOURCE_ID)],
+        )
+        self.assertEqual(value["entry"]["message"], entry["message"])
+        self.assertEqual(result, self.call(value))
+        self.assertEqual(len(self.snapshot()["entries"]), 1)
+        self.assertIsNone(entry["claim"])
 
     def test_rotation_import_reopens_recovers_original_and_never_duplicates_job(self):
         value = self.rotation_payload()

@@ -38,14 +38,15 @@ class CommitCheckpointStore(ApprovalStore):
         return record
 
     def save(self, expected, proposed):
-        """Only explicit first seed or preparation; settlement requires the writer lock."""
+        """Seed, prepare, or clear completed enrollment under the checkpoint CAS."""
         if type(expected) is not CommitCheckpoint or type(proposed) is not CommitCheckpoint:
             raise ApprovalError()
-        valid = (
-            expected.seed(proposed.checkpoint)
-            if expected.revision == 0
-            else expected.prepare(expected.checkpoint, proposed.pending)
-        )
+        if expected.revision == 0:
+            valid = expected.seed(proposed.checkpoint)
+        elif proposed.pending is None:
+            valid = expected.finish_enrollment()
+        else:
+            valid = expected.prepare(expected.checkpoint, proposed.pending, proposed.enrollment)
         if proposed != valid:
             raise ApprovalError()
         return super().save(expected, proposed)

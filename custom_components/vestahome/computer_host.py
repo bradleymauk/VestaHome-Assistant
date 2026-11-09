@@ -290,21 +290,34 @@ class Computers:
                 boards=frozenset(request.boards),
                 ledger=ledger,
             )
+            pending.captured = captured
+            if display is not None:
+                pending.enrollment = dict(
+                    label=display.label,
+                    customization=dict(
+                        zip(("name", "accent", "preview"), display.profile, strict=True)
+                    )
+                    if display.profile is not None
+                    else None,
+                    app_version=display.app_version,
+                )
             pending.state = "committing"
             await manager.host.commit(
-                reviews, pending.client.principal, captured, pending.submission, reviewer=reviewer
+                reviews,
+                pending.client.principal,
+                captured,
+                pending.submission,
+                reviewer=reviewer,
+                enrollment=pending.enrollment,
             )
             reviewer.check_owner(manager.owner)
             await self.approved(
                 request.client,
                 pending.client.principal,
                 check=lambda: reviewer.check_owner(manager.owner, check_snapshot=False),
-                label=display.label if display is not None else None,
-                customization=dict(zip(("name", "accent", "preview"), display.profile, strict=True))
-                if display is not None and display.profile is not None
-                else None,
-                app_version=display.app_version if display is not None else None,
+                **pending.enrollment,
             )
+            await manager.host.finish_enrollment()
             manager._discard()
         except BaseException:
             pending.state, pending.confirmation = "uncertain", None

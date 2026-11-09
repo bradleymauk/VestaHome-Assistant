@@ -10,7 +10,13 @@ from dataclasses import replace
 from .catalog_library import CatalogReview
 from .library import LibraryError, LibraryItem, _identity
 from .library_mutations import LibraryMutations
-from .library_names import comparison_key, normalize_name, recovery_name, revised_name
+from .library_names import (
+    comparison_key,
+    mutable_board_identity,
+    recovery_name,
+    revised_name,
+    saved_board_name,
+)
 
 
 class CatalogMutations(LibraryMutations):
@@ -89,6 +95,7 @@ class CatalogMutations(LibraryMutations):
         self._message(message)
         state = self.catalog.get(review.original_id)
         original = self.catalog.catalog.asset(review.original_id)
+        saved_board_name(original.name)
         if original.preset_key == "FullColorSolid":
             raise LibraryError("protected_name")
         if review.target_id is None:
@@ -125,7 +132,7 @@ class CatalogMutations(LibraryMutations):
         """Edit one saved copy, including rename-away/link effects, atomically."""
         item = self._expected(identity, revision, trashed=False)
         self._category(category_id)
-        normalized = normalize_name(name)
+        normalized = saved_board_name(name)
         original, state = self._original(normalized), self.catalog.linked(identity)
         if original is not None and original.preset_key == "FullColorSolid":
             raise LibraryError("protected_name")
@@ -153,6 +160,7 @@ class CatalogMutations(LibraryMutations):
 
     def restore(self, identity, revision):
         item = self._expected(identity, revision, trashed=True)
+        saved_board_name(item.name)
         state = self.catalog.linked(identity)
         self._restore_category(item.category_id)
         allowed = state.original_id if state is not None and state.hidden else None
@@ -186,6 +194,7 @@ class CatalogMutations(LibraryMutations):
         self._restore_category(state.category_id)
         linked = self.records.item(state.replacement_id) if state.replacement_id else None
         if linked is not None and not linked.trashed:
+            saved_board_name(linked.name)
             reserved = {comparison_key(asset.name) for asset in self.catalog.catalog.assets}
             name = revised_name(
                 linked.name,
@@ -281,6 +290,8 @@ class CatalogMutations(LibraryMutations):
         self._category(category_id)
         count = self.records.member_count(category_id) + self.catalog.visible_count(category_id)
         order = self._order(identities, count, generation)
+        for identity in order:
+            mutable_board_identity(identity)
         previous, changed = None, False
         for identity in order:
             key = self.catalog.member_key(category_id, identity)

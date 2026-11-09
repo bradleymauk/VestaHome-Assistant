@@ -86,7 +86,13 @@ class ConnectionCodecTests(unittest.TestCase):
         first["capabilities"].clear()
         self.assertEqual(
             descriptor()["capabilities"],
-            [CAPABILITY, "rotation-deliveries-v1", "publication-saver-v1"],
+            [
+                CAPABILITY,
+                "rotation-deliveries-v1",
+                "publication-saver-v1",
+                "category-permissions-v1",
+                "admin-history-delete-v1",
+            ],
         )
         self.assertEqual(set(descriptor()), {"product", "version", "capabilities"})
 

@@ -16,7 +16,7 @@ class AuthorPresentationTests(unittest.TestCase):
             aliases={"old": "current"},
             customizations={"current": dict(name="Alice", accent="#FF9900")},
         )
-        entry = dict(id="one", revision="3", trashed=True, author="Creator")
+        entry = dict(id="one", revision="3", trashed=True, ownership={"owner_group": "old"})
         rows = [
             ("library", "create", "record:one:3", "alice"),
             ("library", "rotation_delete", "record:one:2", "alice"),
@@ -24,6 +24,7 @@ class AuthorPresentationTests(unittest.TestCase):
         ]
         decorate_rotation_deletions(entry, value, rows, "library")
         self.assertIsNone(entry["deleted_by"])
+        self.assertEqual((entry["author"], entry["author_accent"]), ("Alice", "#FF9900"))
         rows.append(("library", "rotation_delete", "record:one:3", "alice"))
         decorate_rotation_deletions(entry, value, rows, "library")
         self.assertEqual(entry["deleted_by"], dict(name="Alice", accent="#FF9900"))

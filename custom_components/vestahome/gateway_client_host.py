@@ -10,7 +10,7 @@ from .gateway_approvals import ApprovalError
 from .gateway_board_provisioning import request as read_credential_request
 from .gateway_client_connection import GatewayClientConnection
 from .gateway_client_frame import read_resume
-from .gateway_exchange import MAX_BYTES, read_document
+from .gateway_exchange import MAX_BYTES, read_document, read_unpair_review_recovery
 from .gateway_identity import CoordinatorIdentity
 from .gateway_ledger import _document
 from .gateway_library_adoption_wire import read_request as read_adoption_request
@@ -164,11 +164,31 @@ async def _dispatch(manager, client, payload, library=None, check_current=None):
         if type(library) is not LibraryHost:
             raise ApprovalError()
         return await client.read_library_page(library.service, read)
+    recovery = read_unpair_review_recovery(payload) if b"recover-unpair-review" in payload else None
+    if recovery is not None:
+        original, submission = recovery
+        await manager.recover_unpair_review(client, original, submission)
+        return _encode(
+            {
+                "version": 1,
+                "kind": "failure",
+                "client": submission.client,
+                "challenge": submission.challenge,
+                "operation": "unpair",
+                "operationId": submission.operation_id,
+                "code": "uncertain",
+            },
+            read_document,
+        )
     submission = read_document(payload)
     if submission is not None and submission.kind == "mutation-request":
-        identity = manager.stage(client, payload)
-        if manager.computers is not None:
-            if not await manager.computers.approve_guided(manager, identity):
+        if submission.request.operation == "unpair":
+            await manager.recover_unpair_review(client, payload, submission)
+        else:
+            identity = manager.stage(client, payload)
+            if manager.computers is not None and not await manager.computers.approve_guided(
+                manager, identity
+            ):
                 await manager.computers.auto_approve(manager, identity)
         # Admission is not approval or proof of rollback. The durable original
         # outcome is obtained only by explicit authorized receipt lookup later.

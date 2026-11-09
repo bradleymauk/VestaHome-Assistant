@@ -12,6 +12,7 @@ from .domain.connected_ownership import Ownership
 from .domain.hashtags import HashtagSet
 from .domain.library import LibraryError, _identity
 from .domain.library_names import comparison_key, normalize_name, recovery_name
+from .domain.rotation_sources import is_blank_source
 from .domain.rotations import can_include_source, is_eligible_source
 from .domain.saved_rotation import SavedRotation
 
@@ -172,6 +173,8 @@ class RotationCommands:
         for entry in definition.entries:
             if not is_eligible_source(entry.board_id):
                 raise LibraryError("unavailable_rotation_source")
+            if is_blank_source(entry.board_id):
+                continue
             identity = str(entry.board_id)
             if identity in self.catalog._ranks:
                 state = self.catalog.get(identity)
@@ -188,8 +191,9 @@ class RotationCommands:
                 continue
             owner, creator, restricted, lineage = self.records.ownership(identity)
             ownership = Ownership(self.access.owner(owner), creator, bool(restricted), lineage)
-            if not can_include_source(
-                self.access.principal.group, ownership
+            if (
+                not self.access.principal.controller
+                and not can_include_source(self.access.principal.group, ownership)
             ) or not can_include_source(target_owner, ownership):
                 raise LibraryError("connected_unauthorized")
             private |= ownership.private

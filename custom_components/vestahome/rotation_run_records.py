@@ -87,6 +87,10 @@ def write(records, value):
 
 
 def remove_source(records, source):
+    from .domain.rotation_sources import is_blank_source
+
+    if is_blank_source(source):
+        return
     records.connection.execute(
         "INSERT INTO rotation_source_retirements VALUES(?,?) ON CONFLICT(board) DO UPDATE SET generation=excluded.generation",
         (str(source), records.generation + 1),

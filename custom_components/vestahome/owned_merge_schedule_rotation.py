@@ -3,6 +3,7 @@
 from .connected_library_commands import ConnectedCommands
 from .domain.library import LibraryError
 from .domain.publication_content import decode, encode
+from .domain.rotation_sources import is_blank_source
 from .owned_merge_rotations import remap
 from .rotation_commands import RotationCommands
 
@@ -19,7 +20,7 @@ def capture(host, access, request):
         if present(catalog.connection):
             _bind(catalog.connection, access, request["source"], create=False)
         elif any(
-            str(row.board_id) not in catalog._ranks
+            not is_blank_source(row.board_id) and str(row.board_id) not in catalog._ranks
             for row in decode(request["entry"]["message"]).entries
         ):
             raise LibraryError("merge_schedule_source")

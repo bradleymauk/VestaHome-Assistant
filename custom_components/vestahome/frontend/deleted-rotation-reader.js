@@ -1,13 +1,20 @@
 import {rotationMetadataPages,rotationCategoryOptions} from './rotation-metadata.js';
 import {validateRotation} from './rotation-components.js';
-import {libraryError,retainedCapturedTime} from './library-client.js';
+import {libraryError} from './library-client.js';
 
 export const DELETED_ROTATION_BATCH=8;
 export const DELETED_ROTATION_WINDOW=24;
 const counter=value=>typeof value==='string'&&/^[1-9][0-9]{0,18}$/.test(value)&&BigInt(value)<2n**63n;
+function rotationTimestamp(value){
+  if(typeof value!=='string')return false;
+  const match=/^((?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,7})?(Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))$/.exec(value);
+  if(!match)return false;
+  const local=new Date(match[1]+'Z');
+  return Number.isFinite(local.valueOf())&&local.toISOString().slice(0,19)===match[1];
+}
 export function deletedRotationMetadata(row){
   if(!row||typeof row.name!=='string'||!row.name.length||row.name.length>80||!counter(row.revision)||row.trashed!==true||typeof row.can_edit!=='boolean')throw libraryError('stale_page');
-  if(row.deleted_utc!==null&&row.deleted_utc!==undefined&&!retainedCapturedTime(row.deleted_utc))throw libraryError('stale_page');
+  if(row.deleted_utc!==null&&row.deleted_utc!==undefined&&!rotationTimestamp(row.deleted_utc))throw libraryError('stale_page');
   for(const key of ['can_restore','can_purge'])if(Object.hasOwn(row,key)&&typeof row[key]!=='boolean')throw libraryError('stale_page');
   return row;
 }

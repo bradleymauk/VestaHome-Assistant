@@ -111,10 +111,11 @@ class EnrollmentConsent:
 class PendingEnrollment:
     request_id: uuid.UUID
     request: EnrollmentRequest
-    expires: float
+    expires: float | None
     proved: bool = False
     consent: EnrollmentConsent | None = None
     delivered_token: str | None = None
+    denied: bool = False
 
 
 class PendingEnrollments:
@@ -131,13 +132,15 @@ class PendingEnrollments:
         self._records = {
             operation: record
             for operation, record in self._records.items()
-            if now < record.expires + RETAIN_SECONDS
+            if record.expires is None or now < record.expires + RETAIN_SECONDS
         }
         original = self._records.get(request.operation)
         if original is not None:
             if original.request != request:
                 raise EnrollmentRequestError("enrollment_operation_conflict")
-            if now >= original.expires:
+            if original.denied:
+                raise EnrollmentRequestError("enrollment_denied")
+            if original.expires is not None and now >= original.expires:
                 raise EnrollmentRequestError("enrollment_expired")
             return original
         if len(self._records) >= MAX_PENDING:
@@ -148,7 +151,6 @@ class PendingEnrollments:
 
     def reviewable(self):
         """Return active proved request metadata for an already-authorized reviewer."""
-        now = self._clock()
         return [
             {
                 "request": str(record.request_id),
@@ -164,7 +166,7 @@ class PendingEnrollments:
                 ),
             }
             for record in self._records.values()
-            if record.proved and record.consent is None and now < record.expires
+            if record.proved and record.consent is None and not record.denied
         ]
 
     def approve(self, request_id, consent):
@@ -177,16 +179,31 @@ class PendingEnrollments:
         for operation, record in self._records.items():
             if record.request_id != request_id:
                 continue
-            if not record.proved or now >= record.expires:
+            if not record.proved or record.denied or not self.current(record):
                 break
             if record.consent is not None:
                 if record.consent != consent:
                     raise EnrollmentRequestError("enrollment_operation_conflict")
                 return record
-            approved = replace(record, consent=consent)
+            approved = replace(record, consent=consent, expires=now + PENDING_SECONDS)
             self._records[operation] = approved
             return approved
         raise EnrollmentRequestError("enrollment_expired")
+
+    def deny(self, request_id):
+        """Terminate a proved, undecided request without creating any credential."""
+        try:
+            request_id = _canonical_uuid(request_id)
+        except ValueError:
+            raise EnrollmentRequestError("invalid_enrollment_request") from None
+        for operation, record in self._records.items():
+            if record.request_id == request_id and record.proved and record.consent is None:
+                if record.denied:
+                    return record
+                denied = replace(record, denied=True, expires=self._clock())
+                self._records[operation] = denied
+                return denied
+        raise EnrollmentRequestError("enrollment_not_approved")
 
     def delivery_request(self, payload):
         """Decode the exact claim and capture the current immutable pending row."""
@@ -208,7 +225,9 @@ class PendingEnrollments:
         except ValueError, RecursionError:
             raise EnrollmentRequestError("invalid_enrollment_request") from None
         record = self._records.get(operation)
-        if record is None or record.request_id != request_id or self._clock() >= record.expires:
+        if record is not None and record.request_id == request_id and record.denied:
+            raise EnrollmentRequestError("enrollment_denied")
+        if record is None or record.request_id != request_id or not self.current(record):
             raise EnrollmentRequestError("enrollment_expired")
         if not record.proved:
             raise EnrollmentRequestError("enrollment_claim_unproved")
@@ -250,7 +269,9 @@ class PendingEnrollments:
 
     def current(self, record):
         return (
-            self._records.get(record.request.operation) is record and self._clock() < record.expires
+            self._records.get(record.request.operation) is record
+            and not record.denied
+            and (record.expires is None or self._clock() < record.expires)
         )
 
     def prove(self, payload, verify):
@@ -277,13 +298,15 @@ class PendingEnrollments:
         except ValueError, RecursionError:
             raise EnrollmentRequestError("invalid_enrollment_request") from None
         record = self._records.get(operation)
-        if record is None or record.request_id != request_id or self._clock() >= record.expires:
+        if record is not None and record.request_id == request_id and record.denied:
+            raise EnrollmentRequestError("enrollment_denied")
+        if record is None or record.request_id != request_id or not self.current(record):
             raise EnrollmentRequestError("enrollment_expired")
         transcript = client_proof_message(operation, request_id, record.request.client_key)
         if not verify(record.request.client_key, transcript, signature):
             raise EnrollmentRequestError("invalid_enrollment_proof")
         if not record.proved:
-            record = replace(record, proved=True)
+            record = replace(record, proved=True, expires=None)
             self._records[operation] = record
         return record
 

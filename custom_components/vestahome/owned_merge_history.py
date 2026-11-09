@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from .domain.history import HistoryError
 from .domain.library import LibraryError
-from .owned_merge import apply, original
+from .owned_merge import apply, original, resolve_original
 from .owned_merge_schema import STATEMENTS, initialize
 from .publication_author import computer_actor
 
@@ -55,8 +55,10 @@ def authors(repository):
     )
 
 
-def execute(host, access, request, before_commit):
+def execute(host, access, request, before_commit, *, legacy=False):
     from .history_repository import SCHEMA
+
+    write = request["op"] in {"merge_apply", "merge_resolve"}
 
     try:
         owner = host.library.service._history_owner()
@@ -68,7 +70,7 @@ def execute(host, access, request, before_commit):
         raise LibraryError("history_unavailable") from None
 
     def operation(connection, state):
-        if request["op"] != "merge_apply":
+        if not write:
             result = None if state.schema_version < 4 else original(connection, access, request)
             if result is not None and request["op"] == "merge_origin":
                 result["retained"] = (
@@ -88,6 +90,11 @@ def execute(host, access, request, before_commit):
             initialize(connection)
             connection.execute("PRAGMA user_version=4")
             state = replace(state, schema_version=4)
+
+        if request["op"] == "merge_resolve":
+            result = resolve_original(connection, access, request, legacy=legacy)
+            repository._advance(connection, state, state.revision + 1)
+            return result
 
         def create():
             from uuid import uuid4
@@ -144,6 +151,6 @@ def execute(host, access, request, before_commit):
 
     return repository._run(
         operation,
-        write=request["op"] == "merge_apply",
-        before_commit=commit if request["op"] == "merge_apply" else None,
+        write=write,
+        before_commit=commit if write else None,
     )

@@ -54,12 +54,14 @@ export class CategorySettingsPanel {
   get protectedId(){return this.library.savedId;}
   active(){return this.settings.dialog.open&&this.settings.pageName==='categories'&&this.workspace.isConnected;}
   locked(){return this.busy||this.library.working||this.client.busy||this.client.unresolved;}
+  managementLocked(){return this.locked()||this.page?.canManage===false;}
   close(){this.generation++;if(this.review?.open)this.review.close();this.clearDrag();this.editing=this.removing=null;this.page=null;this.categoryRows?.clear();this.q('[data-category-rows]').replaceChildren();if(this.create.open)this.create.close();this.q('[data-category-error]').textContent=this.q('[data-category-status]').textContent='';}
   clearDropMarkers(){for(const row of this.host.querySelectorAll('[data-category-id]'))delete row.dataset.categoryDrop;}
   clearDrag(){this.dragPreview?.();this.dragPreview=null;this.drag=null;this.clearDropMarkers();for(const row of this.host.querySelectorAll('[data-category-id]'))row.classList?.remove('category-dragging');}
   lock(){
     const locked=this.locked();for(const button of this.host.querySelectorAll('button'))button.disabled=locked;
     this.q('[data-category-add]').disabled=locked;
+    for(const button of this.host.querySelectorAll('.settings-category-actions button'))button.disabled=this.managementLocked();
     for(const input of this.host.querySelectorAll('input'))input.disabled=locked;
     for(const button of this.create.querySelectorAll('button[type="submit"],input'))button.disabled=locked;
     const idle=!this.busy&&!this.library.working&&!this.client.busy;
@@ -70,7 +72,7 @@ export class CategorySettingsPanel {
     this.q('[data-category-outcome]').hidden=!this.client.unresolved||!own;this.q('[data-category-outcome]').disabled=!idle;
     this.q('[data-category-retry]').hidden=!own||this.client.pending?.phase!=='prepared';this.q('[data-category-retry]').disabled=!idle;
     for(const button of this.host.querySelectorAll('[data-protected]'))button.disabled=true;
-    for(const row of this.host.querySelectorAll('[data-category-id]'))row.draggable=this.canReorder!==false&&!locked&&row.dataset.categoryId!==this.protectedId&&row.dataset.categoryId!==this.editing&&row.dataset.categoryId!==this.removing;
+    for(const row of this.host.querySelectorAll('[data-category-id]'))row.draggable=this.canReorder!==false&&!this.managementLocked()&&row.dataset.categoryId!==this.protectedId&&row.dataset.categoryId!==this.editing&&row.dataset.categoryId!==this.removing;
     if(this.client.unresolved&&!own)this.q('[data-category-error]').textContent='Resolve the pending operation in Library before changing categories.';
   }
   async run(operation){
@@ -90,6 +92,7 @@ export class CategorySettingsPanel {
     if(input){setFieldError(input,this.q('[data-category-error]').textContent||ERRORS.invalid_library_name);this.errorInput=input;}
   }
   async metadata(valid){
+    const policy=this.client.owned?await this.client.ownedPolicy(true):null;valid();
     // Adopt one coherent metadata list, without replacing focused rows as each
     // batch arrives. The reorder request budget is not a display capacity cap.
     const entries=[],identities=new Set(),cursors=new Set();let cursor=null,generation;
@@ -102,7 +105,11 @@ export class CategorySettingsPanel {
       if(cursor&&(cursors.has(cursor)||!page.entries.length))throw libraryError('stale_page');
       if(cursor)cursors.add(cursor);
     }while(cursor);
-    return {entries,generation,cursor:null,next_cursor:null};
+    if(policy){
+      const live=await this.client.ownedPolicy(true);valid();
+      if(live.collection!==policy.collection||live.policy_revision!==policy.policy_revision||live.generation!==generation)throw libraryError('stale_generation');
+    }
+    return {entries,generation,cursor:null,next_cursor:null,canManage:policy?.manage_categories,collection:policy?.collection,policyRevision:policy?.policy_revision};
   }
   async read(_cursor,valid,{quiet=false}={}){
     if(!quiet)this.q('[data-category-status]').textContent=UI_LABELS.LoadingCategories;
@@ -124,7 +131,7 @@ export class CategorySettingsPanel {
       const grip=document.createElement('span');grip.className='settings-category-grip';grip.textContent='≡';grip.setAttribute('aria-hidden','true');if(this.canReorder===false)grip.style.visibility='hidden';row.append(grip);
       const name=document.createElement('span');name.className='settings-category-name';name.textContent=entry.display_name||entry.name;const count=document.createElement('span');count.className='muted';count.textContent=entry.active_count;count.setAttribute('aria-label',`${entry.active_count} ${this.noun||'boards'}`);
       const actions=document.createElement('div');actions.className='settings-category-actions';
-      const current=()=>this.active()&&!this.locked()&&this.categoryRows?.get(entry.id)?.row===row;
+      const current=()=>this.active()&&!this.managementLocked()&&this.categoryRows?.get(entry.id)?.row===row;
       const button=(label,call)=>{const value=document.createElement('button');value.type='button';value.textContent=label;value.onclick=()=>{if(current())return call();};actions.append(value);return value;};
       const protectedRow=entry.id===this.protectedId;
       if(this.editing===entry.id){const input=document.createElement('input');input.value=entry.name;input.maxLength=80;input.setAttribute('aria-label',UI_LABELS.CategoryName);input.oninput=()=>{if(!current())return;setFieldError(input);this.q('[data-category-error]').textContent='';};input.onkeydown=event=>{if(current()&&event.key==='Enter'&&!event.isComposing&&!event.repeat){event.preventDefault();this.rename(entry,input.value);}};row.append(input);const cancel=button(UI_LABELS.Cancel,()=>{this.editing=null;this.draw();});cancel.dataset.buttonFamily='Secondary';cancel.dataset.inlineCancel='';const save=button(UI_LABELS.Save,()=>this.rename(entry,input.value));save.className='primary';save.dataset.buttonFamily='Primary';}
@@ -143,7 +150,7 @@ export class CategorySettingsPanel {
     if(!rows.length){const empty=document.createElement('p');empty.className='settings-category-empty';empty.textContent='no categories';rows.push(empty);}
     reconcileCategoryRows(this.q('[data-category-rows]'),rows);this.categoryRows=next;this.lock();
   }
-  async commit(command,args,valid){if(this.client.unresolved)throw libraryError('library_action_pending');const result=await this.client.mutate(command,args);valid();if(result.status!=='committed')throw libraryError('library_action_pending');this.library.recordResult(command,result);return result;}
+  async commit(command,args,valid){if(this.client.unresolved)throw libraryError('library_action_pending');if(command!=='add_category'&&this.page?.canManage===false)throw libraryError('connected_unauthorized');const result=await this.client.mutate(command,args,{expectedCollection:this.page?.collection,expectedPolicyRevision:this.page?.policyRevision});valid();if(result.status!=='committed')throw libraryError('library_action_pending');this.library.recordResult(command,result);return result;}
   beginRemove(entry){if(this.locked()||entry.id===this.protectedId)return;this.editing=null;this.draw();return this.run(async valid=>{
     const page=await this.metadata(valid),fresh=page.entries.find(row=>row.id===entry.id);
     if(!fresh||fresh.revision!==entry.revision)throw libraryError('stale_revision');

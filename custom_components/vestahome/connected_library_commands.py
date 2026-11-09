@@ -4,8 +4,9 @@ from dataclasses import replace
 
 from .domain._library_names import SAVED_CATEGORY_ID
 from .domain.catalog_mutations import CatalogMutations
-from .domain.connected_access import COLOR_FIELD, Resource, evaluate
+from .domain.connected_access import COLOR_FIELD, Resource
 from .domain.library import LibraryError
+from .domain.library_names import mutable_board_identity
 
 ITEM_ACTIONS = {
     "overwrite": "Overwrite",
@@ -43,12 +44,13 @@ class ConnectedCommands:
         self.warning = False
 
     def require(self, action, resource):
-        decision = evaluate(self.context.principal, action, resource)
+        decision = self.context.decision(action, resource)
         if decision not in {"Allowed", "ConfirmationRequired"}:
             raise LibraryError("connected_unauthorized")
         self.warning |= decision == "ConfirmationRequired"
 
     def item(self, identity, action, revision=None):
+        mutable_board_identity(identity)
         resource = self.records.resource(self.catalog, identity)
         if (
             action == "Overwrite"
@@ -91,6 +93,13 @@ class ConnectedCommands:
             )
             if resource.kind != "LibraryItem" and command != "copy":
                 raise LibraryError("invalid_operation")
+            if (
+                command == "overwrite"
+                and arguments.get("transfer_ownership")
+                and self._transfers_ownership(resource)
+            ):
+                self.records.name_owner = principal.group
+                self.commands._free_name(self.records.item(arguments["identity"]).name)
             if command == "edit":
                 self.require("Recategorize", resource)
             if command == "move_to_new_category":
@@ -125,8 +134,9 @@ class ConnectedCommands:
         elif command in BATCH_ACTIONS:
             for identity in arguments["identities"]:
                 self.item(identity, BATCH_ACTIONS[command])
+        elif command == "add_category":
+            self.require("CreateCategory", Resource("SharedSettings"))
         elif command in {
-            "add_category",
             "rename_category",
             "delete_category",
             "reorder_categories",
@@ -169,8 +179,12 @@ class ConnectedCommands:
         private = args.pop("private", None) if command in {"create", "copy"} else None
         deleting = self._deleting_items(command, args)
         previous = None
+        transfer = False
         if command == "overwrite":
             previous = self.records.ownership(args["identity"])
+            transfer = args.pop("transfer_ownership", False) and self._transfers_ownership(
+                self.records.resource(self.catalog, args["identity"])
+            )
         if command == "set_privacy":
             return self.records.set_privacy(**args)
         if command == "copy":
@@ -202,6 +216,10 @@ class ConnectedCommands:
             )
         elif command == "overwrite":
             self.records.assign(result[1], *previous)
+            if transfer:
+                self.records.transfer(
+                    result[0], self.context.principal.group, self.context.actor.client, result[1].id
+                )
         elif command == "replace_original":
             current, archive = result
             if archive is None:
@@ -212,10 +230,23 @@ class ConnectedCommands:
             from .connected_board_savers import record
 
             current, archive = result if type(result) is tuple else (result, None)
-            creator = self.records.ownership(current.id)[1] if archive is not None else None
+            creator = (
+                previous[1]
+                if previous is not None
+                else (self.records.ownership(current.id)[1] if archive is not None else None)
+            )
             record(self.records.connection, current, self.context.actor, archive, creator)
         self._record_deleter(deleting)
         return result
+
+    def _transfers_ownership(self, resource):
+        return (
+            resource.kind == "LibraryItem"
+            and resource.catalog_asset is None
+            and not resource.private
+            and resource.owner is not None
+            and resource.owner != self.context.principal.group
+        )
 
     def _deleting_items(self, command, args):
         if command == "delete":
@@ -279,8 +310,7 @@ class ConnectedCommands:
         item = self.records.item(identity)
         _category, _position, active = self.records.category_state(item.category_id)
         can_manage = (
-            evaluate(self.context.principal, "ManageCategories", Resource("SharedSettings"))
-            == "Allowed"
+            self.context.decision("ManageCategories", Resource("SharedSettings")) == "Allowed"
         )
         if not active and not can_manage:
             # Own restore cannot recreate global categories; recover into Saved.
@@ -291,8 +321,7 @@ class ConnectedCommands:
         state = self.catalog._expected(identity, revision, generation)
         _category, _position, active = self.records.category_state(state.category_id)
         can_manage = (
-            evaluate(self.context.principal, "ManageCategories", Resource("SharedSettings"))
-            == "Allowed"
+            self.context.decision("ManageCategories", Resource("SharedSettings")) == "Allowed"
         )
         if not active and not can_manage:
             self.records.connection.execute(

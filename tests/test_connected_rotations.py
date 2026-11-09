@@ -265,16 +265,16 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
 
     def test_rotation_category_lifecycle_rejects_cycles_and_preserves_trashed_definitions(self):
         parent, child = str(uuid4()), str(uuid4())
+        self.execute(
+            "alice", "rotation_add_category", dict(identity=parent, name="Parent", parent=ROOT_ID)
+        )
         for actor in ("alice", "owner"):
             with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
                 self.prepare(
                     actor,
-                    "rotation_add_category",
-                    dict(identity=parent, name="Parent", parent=ROOT_ID),
+                    "rotation_update_category",
+                    dict(identity=parent, name="Changed", parent=ROOT_ID, revision="1"),
                 )
-        self.execute(
-            "admin", "rotation_add_category", dict(identity=parent, name="Parent", parent=ROOT_ID)
-        )
         self.execute(
             "admin", "rotation_add_category", dict(identity=child, name="Child", parent=parent)
         )
@@ -420,7 +420,7 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
             self.query(
                 "alice", "rotation_items", **(query | {"trashed": False, "cursor": page["next"]})
             )
-        for actor in ("bob", "owner", "admin", "controller"):
+        for actor in ("bob", "owner", "admin"):
             self.assertEqual(self.query(actor, "rotation_items", **query)["entries"], [])
             self.assertEqual(
                 self.query(actor, "rotation_tags", trashed=True, limit=10, cursor=None)["entries"],
@@ -535,11 +535,27 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
         rotation = self.save("alice", public, tags=["Public"])
         private_rotation = self.save("alice", private, name="Private rotation")
         self.assertTrue(private_rotation["private"])
-        for actor in ("bob", "owner", "admin", "controller"):
+        for actor in ("bob", "owner", "admin"):
             with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
                 self.save(actor, private)
             with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
                 self.query(actor, "rotation_get", identity=private_rotation["id"])
+        self.execute(
+            "controller",
+            "rotation_save",
+            dict(
+                identity=private_rotation["id"],
+                revision=private_rotation["revision"],
+                name="Reviewed private rotation",
+                category_id=ROOT_ID,
+                definition=private_rotation["definition"],
+            ),
+            confirmed=True,
+        )
+        reviewed = self.query("controller", "rotation_get", identity=private_rotation["id"])
+        self.assertEqual(reviewed["name"], "Reviewed private rotation")
+        self.assertEqual(reviewed["ownership"], private_rotation["ownership"])
+        self.assertFalse(reviewed["available"])
         with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
             self.retag("bob", rotation, ["No"])
         args = dict(identity=rotation["id"], revision=rotation["revision"], tags=["Owner"])

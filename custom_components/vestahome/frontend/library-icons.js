@@ -20,6 +20,21 @@ const sourceEditorPaths=Object.freeze({
 });
 export function sourceEditorIcon(action){if(!Object.hasOwn(sourceEditorPaths,action))throw new TypeError('Unknown source action.');return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${sourceEditorPaths[action]}"/></svg>`;}
 export const LIBRARY_BUNDLED_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="3" fill="var(--vh-surface-inset)" stroke="var(--vh-text-accent)" stroke-width="1.2"/><path d="M7 7l5 11 5-11" fill="none" stroke="var(--vh-text-primary)" stroke-width="2"/></svg>';
+const boardStatusIcons = {
+  private: ['private', '<path fill="currentColor" d="M12 2 3 6v5c0 5 3.6 9.2 9 11 5.4-1.8 9-6 9-11V6z"/>'],
+  synced: ['synced with VestaHome Assistant', '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m4 12 5 5L20 6"/>'],
+  pending: ['sync pending', '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" d="M12 6v6l4 2"/>'],
+};
+export function boardStatusBadge(state) {
+  const [label, glyph] = boardStatusIcons[state];
+  const badge = document.createElement('span');
+  badge.dataset.boardStatus = state;
+  badge.setAttribute('role', 'img');
+  badge.setAttribute('aria-label', label);
+  badge.title = label;
+  badge.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + glyph + '</svg>';
+  return badge;
+}
 // Shared WPF Theme.Inputs disclosure: 18-DIP circle and centered 4-by-8 chevron.
 export const LIBRARY_EXPANDER_ICON='<svg class="settings-category-expander-icon" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8.5"/><path d="M7 5l4 4-4 4"/></svg>';
 

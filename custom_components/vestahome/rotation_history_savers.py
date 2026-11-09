@@ -3,6 +3,7 @@
 from . import connected_board_savers
 from .attribution_store import valid_actor
 from .domain.library import _identity
+from .domain.rotation_sources import is_blank_source
 from .domain.saved_rotation import _timestamp
 from .library_database import LibraryStorageError
 from .publication_author import resolve
@@ -44,6 +45,8 @@ def capture(records, run, available, captured=None):
         return
     rows = []
     for entry in run.definition.entries:
+        if is_blank_source(entry.board_id):
+            continue
         if entry.board_id not in available:
             continue
         identity = str(entry.board_id)

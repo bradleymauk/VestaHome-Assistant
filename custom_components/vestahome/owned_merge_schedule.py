@@ -6,10 +6,10 @@ from uuid import uuid4
 
 from .domain.library import LibraryError
 from .domain.scheduling import LIMIT, definition, instant, local_time, zone
-from .owned_merge_schedule_records import admit, apply, lookup
+from .owned_merge_schedule_records import admit, apply, lookup, resolve
 
 
-async def request(host, captured, admission, fence):
+async def request(host, captured, admission, fence, *, legacy=False):
     access, value = captured.access, captured.request
     rotation = value["op"].startswith("merge_metadata_")
     if rotation:
@@ -83,6 +83,8 @@ async def request(host, captured, admission, fence):
         current()
         if row.get("connected", {}).get("collection") != value["collection"]:
             raise LibraryError("merge_schedule_unavailable")
+        if value["op"] == "merge_resolve":
+            return resolve(row, access, value, legacy=legacy)
         if value["op"] != "merge_apply":
             return lookup(admit(row, access, value, create=False), access, value)
 
@@ -156,7 +158,7 @@ async def request(host, captured, admission, fence):
 
         return apply(row, access, value, create)
 
-    write = value["op"] == "merge_apply"
+    write = value["op"] in {"merge_apply", "merge_resolve"}
     result = await host._call(
         partial(store._run, operation, write=write, before_commit=commit if write else None)
     )

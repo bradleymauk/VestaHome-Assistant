@@ -1,10 +1,11 @@
 """Shared merge vectors; no HA runtime, device, credential or production data."""
 
+import hashlib
 import json
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from custom_components.vestahome.connected_library_wire import dispatch
 from custom_components.vestahome.domain.library import LibraryError
@@ -16,6 +17,15 @@ from custom_components.vestahome.owned_merge_history import authors, execute
 from tests.test_connected_library import ConnectedLibraryFixture, Fence
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def bound_operation(client="alice"):
+    value = bytearray(uuid4().bytes)
+    digest = hashlib.sha256(("vestahome:merge-operation:v1:" + client).encode()).digest()
+    value[:8] = digest[:8]
+    value[6] = 0x80 | (digest[6] & 0x0F)
+    value[9] = (digest[6] & 0xF0) | (value[9] & 0x0F)
+    return str(UUID(bytes=bytes(value)))
 
 
 class SharedNameTests(unittest.TestCase):
@@ -77,6 +87,24 @@ class OwnedMergeTests(ConnectedLibraryFixture, unittest.TestCase):
             self.repository, self.authority, self.actors[actor], json.dumps(payload), Fence()
         )
         return board(self.repository, captured.access, captured.request, Fence().claim)
+
+    def test_resolution_returns_commit_or_persists_refusal_before_late_apply(self):
+        for already_committed in (False, True):
+            with self.subTest(already_committed=already_committed):
+                value = self.payload(operation=bound_operation())
+                resolution = {key: field for key, field in value.items() if key != "entry"}
+                resolution["op"] = "merge_resolve"
+                committed = self.call(value) if already_committed else None
+                result = self.call(resolution)
+                self.assertEqual(result, self.call(resolution | {"op": "merge_original"}))
+                self.assertEqual(result, self.call(resolution))
+                if committed is not None:
+                    self.assertEqual(committed, result)
+                else:
+                    self.assertEqual("merge_operation_closed", result["reason"])
+                    with self.assertRaisesRegex(LibraryError, "operation_mismatch"):
+                        self.call(value)
+                self.repository.validate_startup()
 
     def test_collision_origin_reconnect_and_purge_do_not_duplicate(self):
         first = self.payload()
@@ -313,6 +341,19 @@ class HistoricalMergeTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual("unknown", rows[0].source)
         self.assertEqual(value["entry"]["captured_utc"], rows[0].published_utc)
         self.assertEqual({result["canonical"]: None}, authors(self.history))
+        self.history.validate_startup()
+
+    def test_resolution_before_first_import_fences_late_history_without_creating_entry(self):
+        value = self.payload(operation=bound_operation())
+        resolution = {key: field for key, field in value.items() if key != "entry"}
+        resolution["op"] = "merge_resolve"
+        result = self.call(resolution)
+        self.assertFalse(result["retained"])
+        self.assertEqual("merge_operation_closed", result["reason"])
+        self.assertEqual(result, self.call(resolution | {"op": "merge_original"}))
+        with self.assertRaisesRegex(LibraryError, "operation_mismatch"):
+            self.call(value)
+        self.assertFalse(self.history.list_metadata()[1])
         self.history.validate_startup()
 
     def test_outside_history_window_has_explicit_retention_outcome(self):

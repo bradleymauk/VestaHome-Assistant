@@ -48,6 +48,15 @@ test('Deleted rows use shared WPF type/restore labels and sibling permanent-dele
   }
 }));
 
+test('Deleted renders Windows timestamp precision without rejecting the row',()=>withDocument(async()=>{
+  const {value,row,item}=fixture();
+  item.deleted_utc='2026-11-08T00:24:57.4652760Z';
+  value.deletedBoardRow(item,row);
+  const date=row.children[1].children[1];
+  assert.equal(date.dateTime,item.deleted_utc);
+  assert.match(date.textContent,/^deleted: .+\d+:\d{2}/);
+}));
+
 test('Restoring an unselected user row targets that row even if a different original was selected',async()=>{
   const {value,row,events,nodes}=fixture();await value.activateDeletedRow(row,'restore');
   assert.deepEqual(events.slice(0,3),[{id:'target',op:'get'},{op:'page_items',args:{category_id:null,trashed:true,limit:1}},{command:'restore',args:{identity:'target',revision:'3'}}]);assert.equal(events.includes('review'),false);assert.equal(nodes.get('[data-status]').textContent,'');assert.equal(value.selected,null);assert.equal(value.deletedActionCapture,null);

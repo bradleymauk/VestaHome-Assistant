@@ -204,7 +204,7 @@ class OwnedReviewLibraryTests(unittest.TestCase):
             current = review.request(dict(type="vestahome/current", entry_id="demo-living"))
             self.assertEqual(current["simulated_sends"], 0)
 
-    def test_owned_preview_uses_real_controller_writes_and_hides_private_source_records(self):
+    def test_owned_preview_shows_private_saved_records_and_redacts_private_schedules(self):
         with ReviewLibrary(owned_library=True) as review:
             status = review.request(dict(type="vestahome/library", action="status"))
             self.assertTrue(status["connected"])
@@ -242,7 +242,10 @@ class OwnedReviewLibraryTests(unittest.TestCase):
                 {"Alex", "Jordan"},
             )
             self.assertIn("Alex public board", {row["name"] for row in page["entries"]})
-            self.assertNotIn("Alex private board", {row["name"] for row in page["entries"]})
+            saved_private = next(
+                row for row in page["entries"] if row["name"] == "Alex private board"
+            )
+            self.assertTrue(saved_private["ownership"]["private"])
             self.assertIsNone(send("find_original", name="Independent copy"))
             self.assertTrue(send("find_original", name="Candle")["original_id"])
             with self.assertRaises(LibraryError):

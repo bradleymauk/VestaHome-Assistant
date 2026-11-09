@@ -151,6 +151,22 @@ class MixedHistoryTests(fixture.ConnectedLibraryFixture, unittest.IsolatedAsynci
             (await self.api("controller", "rotation_history_mixed"))["entries"], page["entries"]
         )
 
+    async def test_admin_can_hide_confirmed_shared_history_without_native_target_ids(self):
+        prepared = await self.prepare_rotation("controller")
+        await self.execute_rotation(prepared, "controller")
+        page = await self.api("admin", "rotation_history_mixed")
+        self.assertNotIn("target_id", page["entries"][0])
+        request = dict(
+            operation=str(uuid4()),
+            snapshot=page["snapshot"],
+            identities=[page["entries"][0]["id"]],
+        )
+        with self.assertRaises(LibraryError):
+            await self.api("admin", "rotation_history_hide", **request, confirmed=False)
+        result = await self.api("admin", "rotation_history_hide", **request, confirmed=True)
+        self.assertEqual(result["entries"], [])
+        self.assertEqual(result["deletion"]["deleted_count"], 1)
+
     async def test_board_and_rotation_with_same_original_id_have_independent_visibility(self):
         prepared = await self.prepare_rotation("controller")
         await self.execute_rotation(prepared, "controller")

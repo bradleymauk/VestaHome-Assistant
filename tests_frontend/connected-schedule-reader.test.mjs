@@ -13,7 +13,11 @@ function fixture(redacted=false){
     const frame=JSON.parse(request.payload);state.frames.push(frame);let result;
     if(frame.op==='policy')result={collection,generation:'1',policy_revision:state.revision,role:null,group:null};
     else if(frame.op==='schedules')result=state.inactive||{collection,store_id:id,generation:'1',executor:id,time_zone:'UTC',entries:[structuredClone(state.entry)]};
-    else if(frame.op==='schedule_get'){if(state.changeDuringGet)state.revision='2';result={collection,generation:'1',entry:{...structuredClone(state.entry),message:message(),options:{}}};}
+    else if(frame.op==='schedule_get'){
+      if(state.changeDuringGet)state.revision='2';
+      const entry=structuredClone(state.entry);delete entry.can_retime;
+      result={collection,generation:'1',entry:{...entry,message:message(),options:{}}};
+    }
     else assert.fail('Only read operations are allowed.');
     return {payload:JSON.stringify({version:2,result})};
   }};
@@ -34,7 +38,9 @@ test('Private placeholders retain timing and cancellation facts but cannot fetch
 });
 
 test('Point payloads require the captured metadata and unchanged policy',async()=>{
-  const {client,state}=fixture();await client.list();assert.deepEqual((await client.request({op:'get',id,generation:'1'})).message,message());
+  const {client,state}=fixture();state.entry.can_retime=true;
+  const page=await client.list();assert.equal(page.entries[0].can_retime,true);
+  assert.deepEqual((await client.request({op:'get',id,generation:'1'})).message,message());
   state.changeDuringGet=true;await assert.rejects(client.request({op:'get',id,generation:'1'}));
 });
 
@@ -53,7 +59,7 @@ test('Malformed dates and payload-bearing metadata fail before display',()=>{
 
 test('HA-owned schedules use the fixed Assistant identity and private rows disclose timing only',()=>{
   assert.equal(connectedScheduleOwnership({...row(),own_group:true}),'VestaHome Assistant');
-  assert.equal(connectedScheduleOwnership(row()),'Other linked group');
+  assert.equal(connectedScheduleOwnership(row()),'Shared schedule');
   assert.equal(connectedScheduleOwnership(row(true)),'Private \u00b7 timing only; content is unavailable');
 });
 test('Inactive connected ledgers are metadata-only and reading never initializes them',async()=>{

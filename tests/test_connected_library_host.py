@@ -59,6 +59,104 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         )
         return json.loads(result)["result"]
 
+    async def restart_with_category_candidate(self, candidate):
+        await self.library.async_stop(None)
+        path = self.directory / "category-permissions.candidate.json"
+        path.write_text(json.dumps(candidate), encoding="utf-8")
+        self.library = LibraryHost(
+            InstallationRepository(self.repository.database._path), self.worker
+        )
+        self.addAsyncCleanup(self.library.async_stop, None)
+        await self.library.async_start()
+        await self.library.async_attach_existing_connected(live)
+
+    async def test_category_revision_survives_invalid_candidate_and_retires_prepared_write(self):
+        policy = await self.send("alice", "policy")
+        generation = policy["generation"]
+        args = {"name": "Reviewed category"}
+        prepared = await self.send(
+            "alice", "prepare", command="add_category", arguments=args, generation=generation
+        )
+        result = await self.send(
+            "alice",
+            "execute",
+            command="add_category",
+            arguments=args,
+            generation=generation,
+            token=prepared["token"],
+            confirmed=False,
+        )
+        identity, revision = result["references"][0]
+        generation = result["generation"]
+        rename = dict(identity=identity, revision=revision, name="Owner managed")
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.send(
+                "owner",
+                "prepare",
+                command="rename_category",
+                arguments=rename,
+                generation=generation,
+            )
+        old = await self.send(
+            "admin",
+            "prepare",
+            command="rename_category",
+            arguments=rename,
+            generation=generation,
+        )
+        projection = dict(
+            schema_version=1,
+            policy_revision=1,
+            manage_category=dict(user="deny", owner="allow", admin="allow", ha_controller="allow"),
+        )
+        await self.restart_with_category_candidate(projection)
+        current = await self.send("alice", "policy")
+        self.assertNotEqual(current["policy_revision"], policy["policy_revision"])
+        self.assertNotIn("manage_categories", current)
+        owner = await self.send("owner", "policy", category_permissions=1)
+        user = await self.send("alice", "policy", category_permissions=1)
+        self.assertTrue(owner["manage_categories"])
+        self.assertFalse(user["manage_categories"])
+        self.assertEqual(owner["policy_revision"], current["policy_revision"])
+        with self.assertRaisesRegex(LibraryError, "connected_policy_changed"):
+            await self.send(
+                "admin",
+                "execute",
+                command="rename_category",
+                arguments=rename,
+                generation=generation,
+                token=old["token"],
+                confirmed=False,
+            )
+
+        for invalid in (
+            projection | {"policy_revision": 2, "manage_category": {"owner": "allow"}},
+            projection | {"manage_category": projection["manage_category"] | {"owner": "deny"}},
+        ):
+            with self.assertLogs(
+                "custom_components.vestahome.connected_category_permissions", "WARNING"
+            ):
+                await self.restart_with_category_candidate(invalid)
+            self.assertEqual(
+                (await self.send("alice", "policy"))["policy_revision"], current["policy_revision"]
+            )
+
+        prepared = await self.send(
+            "owner", "prepare", command="rename_category", arguments=rename, generation=generation
+        )
+        await self.send(
+            "owner",
+            "execute",
+            command="rename_category",
+            arguments=rename,
+            generation=generation,
+            token=prepared["token"],
+            confirmed=False,
+        )
+        self.assertEqual(
+            (await self.send("alice", "get_category", identity=identity))["name"], rename["name"]
+        )
+
     async def merge_interruption(self, *, committed):
         """Lose one transport waiter around the actual SQLite commit boundary."""
         policy = await self.send("alice", "policy")
@@ -179,7 +277,8 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
                 return_exceptions=True,
             )
         self.assertEqual(values[0]["id"], private["id"])
-        for rejected in values[1:]:
+        self.assertEqual(values[3]["id"], private["id"])
+        for rejected in values[1:3]:
             self.assertIsInstance(rejected, LibraryError)
             self.assertEqual(rejected.code, "connected_unauthorized")
         self.assertEqual(self.library.service.state, "ready")
@@ -294,19 +393,19 @@ class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
                 self.send(
                     "alice",
                     "prepare",
-                    command="add_category",
-                    arguments={"name": "Blocked"},
+                    command="rename_category",
+                    arguments={"identity": SAVED_CATEGORY_ID, "revision": "1", "name": "Blocked"},
                     generation="0",
                 )
             )
-            # User cannot manage categories; this also checks preflight denial
+            # User cannot rename categories; this also checks preflight denial
             # does not reach the synthetic commit boundary at all.
             with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
                 await task
             self.assertFalse(started.is_set())
             task = asyncio.create_task(
                 self.send(
-                    "admin",
+                    "alice",
                     "prepare",
                     command="add_category",
                     arguments={"name": "Blocked"},

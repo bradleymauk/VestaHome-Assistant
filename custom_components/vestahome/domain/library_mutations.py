@@ -9,7 +9,13 @@ from datetime import UTC, datetime
 
 from ._library_names import SAVED_CATEGORY_ID
 from .library import LibraryCategory, LibraryError, LibraryItem, _identity
-from .library_names import comparison_key, normalize_name, recovery_name
+from .library_names import (
+    comparison_key,
+    mutable_board_identity,
+    normalize_name,
+    recovery_name,
+    saved_board_name,
+)
 from .message import LogicalMessage
 
 MAX_RECOVERY_SELECTION = 64
@@ -23,6 +29,7 @@ class LibraryMutations:
 
     def _allocate(self):
         identity = _identity(str(self.new_id()))
+        mutable_board_identity(identity)
         if self.records.identity_exists(identity):
             raise LibraryError("identity_collision")
         return identity
@@ -49,6 +56,7 @@ class LibraryMutations:
             raise LibraryError("invalid_message")
 
     def _expected(self, identity, revision, *, trashed):
+        mutable_board_identity(identity)
         item = self.records.item(_identity(identity))
         if type(revision) is not int or revision != item.revision or item.trashed != trashed:
             raise LibraryError("stale_revision")
@@ -64,7 +72,7 @@ class LibraryMutations:
         return category
 
     def _free_name(self, name, *, category=False, excluding=None):
-        normalized = normalize_name(name)
+        normalized = normalize_name(name) if category else saved_board_name(name)
         if self.records.name_exists(
             comparison_key(normalized), category=category, excluding=excluding
         ):
@@ -87,7 +95,7 @@ class LibraryMutations:
         return renamed
 
     def create(self, name, category_id, message):
-        name = normalize_name(name)
+        name = saved_board_name(name)
         category = self._category(category_id)
         self._message(message)
         name = self._free_name(name)
@@ -99,6 +107,7 @@ class LibraryMutations:
 
     def overwrite(self, identity, revision, message):
         item = self._expected(identity, revision, trashed=False)
+        saved_board_name(item.name)
         self._message(message)
         timestamp, recovery_id = self._timestamp(), self._allocate()
         recovery = replace(
@@ -179,6 +188,7 @@ class LibraryMutations:
 
     def restore(self, identity, revision):
         item = self._expected(identity, revision, trashed=True)
+        saved_board_name(item.name)
         category, position, active = self.records.category_state(item.category_id)
         if not active:
             category = replace(
@@ -297,6 +307,8 @@ class LibraryMutations:
     def reorder_items(self, category_id, identities, generation):
         self._category(category_id)
         order = self._order(identities, self.records.member_count(category_id), generation)
+        for identity in order:
+            mutable_board_identity(identity)
         previous, changed = None, False
         for identity in order:
             key = self.records.member_key(category_id, identity)

@@ -8,10 +8,9 @@ from .domain.library import LibraryError
 from .library_service import _history_request
 
 
-def read(host, captured, admission, virtual=None):
+def read(host, captured, fence, virtual=None):
     """Reuse capture owners and typed visibility; never publish or expose native IDs."""
     access, request = captured.access, captured.request
-    admission()
     access.check()
     if request["collection"] != host.library.service._startup_collection:
         raise LibraryError("connected_policy_changed")
@@ -59,7 +58,7 @@ def read(host, captured, admission, virtual=None):
     if request["op"] == "history_list" and rotations is not None:
         from .rotation_mixed_history import connected_page
 
-        result = connected_page(rotations, result, portable)
+        result = connected_page(rotations, result, portable, fence)
         rows = []
     else:
         rows = result.get("entries", [result.get("record")])
@@ -83,5 +82,4 @@ def read(host, captured, admission, virtual=None):
         row.setdefault("author_accent", None)
     result["collection"] = request["collection"]
     access.check()
-    admission()
     return json.dumps(dict(version=2, result=result), ensure_ascii=False, separators=(",", ":"))

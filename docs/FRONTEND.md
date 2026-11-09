@@ -1,5 +1,28 @@
 # HA-003 frontend implementation and validation boundary
 
+Settings Vestaboard cards reserve fixed delete, edit and startup-default columns,
+with shared action spacing and border-box button sizing. Physical-only actions
+leave their slots empty on virtual boards; edit/default stay vertically aligned
+across cards. The automatic-read status and test-connection rows also retain
+their space when absent. The live-board footer itself reserves one text line
+even before a read or when the virtual target has no label. Desktop resize/zoom
+and installed visual acceptance remain separate from offline checks.
+Rotation recovery feedback occupies a separate footer row beneath the live
+preview, timing and publication controls. A visible refresh action does not move
+the feedback back into the composer row; messages wrap without covering controls.
+
+BACK-155 exposes immutable `blank` only in Rotation's All source category. The
+source uses a dedicated stable identity and the closed `rotation_blank_source`
+read, never ordinary Library get/create/replace. The response supplies canonical
+132 Blank values and generation-fenced exclusion metadata for Color Field. The
+Rotation-only page/count projection adds blank once on the first All page and
+excludes Color Field; ordinary Boards/categories and stored counts stay intact.
+Repeated blank occurrences retain independent occurrence IDs and normal timing,
+transition and two-occurrence rules. Reconnect/observation revalidates the source
+through the same scoped read. Source identity cannot carry nonblank pixels.
+The Library backend reserves the blank board name against new saves, renames,
+replacement and import; retained conflicting content remains readable.
+
 BACK-150 uses the existing HA connection for a shared, values-free observation
 subscription negotiated by observation_version in native capabilities. A WeakMap
 multiplexes Library, Schedule, History, Boards and Computers listeners across
@@ -110,6 +133,13 @@ retain the last admitted category counts and Rotation composer geometry, includi
 empty Board categories, while controls remain busy. Fresh authority/generation
 checks still precede adoption; denial or failed reads retire the old projection.
 Bundled V marks use the WPF tooltip text, "bundled".
+The live board and dashboard card each use one action slot. It refreshes the
+board when the session is ready and reconnects when the session is unavailable.
+A stale board reading on a ready session can still be refreshed from that slot.
+Workspace Save and any open save confirmation pause while the Home Assistant
+connection is down. The draft and any pending save outcome are retained.
+Library card names, bundled marks, and privacy and sync status badges use the
+shared themed title tooltip. Hovering a badge takes over from the card title.
 
 Category activation selects and previews the first freshly verified Board without
 loading it into the editable Playground or changing a Rotation draft. Empty
@@ -509,8 +539,10 @@ window; metadata row shells and selection survive window changes. Category
 changes retain current rows until fresh previews pass the owning policy proof.
 There are no rotation record-page controls or outer horizontal scrollbar.
 
-Rows use record-row.js with an explicit deleting-actor slot, deletion date/time
-and real occurrence carousels. An absent actor remains Unknown author and an
+Rows use record-row.js with an attribution badge, deletion date/time and real
+occurrence carousels. The date does not repeat the actor's name. Board and
+rotation previews center independently of the badge, and both lists use the
+same top inset. An absent actor remains Unknown author and an
 absent historical date remains unavailable; creator, last saver and current user
 are never substituted. Rotation deletion-actor persistence is a separate remaining
 backend gap, tracked in the parent TODO. Ctrl/Shift and keyboard selection span
@@ -586,6 +618,11 @@ Folder counts/selections use one metadata index per refresh. These changes
 do not grant content rights, hydrate Trash or own execution/recovery storage.
 
 ## Connected Schedule lists
+
+On the main workspace, Schedule switches the publish controls to inline date,
+time, and recurrence. Submitting schedules the current draft for the selected
+workspace board. Editing an existing schedule uses the workspace-style board
+picker, restricted to the targets admitted for that schedule.
 
 The normal Schedule screen detects connected host status and reads strict v2
 `schedules`/`schedule_get` through the existing controller Library carrier.
@@ -876,6 +913,11 @@ ready store. Initialization stays explicit. Existing live status/uncertain/error
 feedback is moved, not cloned, into reserved footer space with the original
 actions. Background explanatory prose remains accessible without occupying the
 empty collection. No refresh initializes, resets or overwrites a store.
+
+Shared Schedule follows the WPF row layout. The creator and scheduled time sit
+beside recurrence, state, privacy and sync indicators. A missed occurrence shows
+its reason under the state. The Edit schedule action follows edit or timing-only
+permission, and Cancel publish follows the separate cancellation permission.
 
 ### Settings and deferred Templates
 

@@ -3,6 +3,7 @@
 import ast
 import asyncio
 import json
+import time
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -364,13 +365,9 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[1], "invalid_format")
         self.assertNotIn("private", str(self.responses))
 
-    async def test_request_expiry_or_closed_client_removes_only_uncommitted_stage(self):
-        with patch(
-            "custom_components.vestahome.gateway_management.time.monotonic",
-            return_value=self.manager.pending.deadline + 1,
-        ):
-            self.assertIsNone(self.manager.status(self.reviewer)["pending"])
-        self.stage = self.manager.stage(self.client, self.payload)
+    async def test_pair_review_has_no_timer_but_still_requires_current_client(self):
+        with patch("time.monotonic", return_value=time.monotonic() + 86400):
+            self.assertEqual(self.manager.status(self.reviewer)["pending"]["id"], self.stage)
         self.client.close()
         self.assertIsNone(self.manager.status(self.reviewer)["pending"])
 

@@ -1,6 +1,5 @@
 import { Draft, EDIT_TEXT, ROWS, COLUMNS, CELL_COUNT, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionLimit, transitionOptions, applicationPreviewTimeline, PreviewPlayer, CurrentVisual } from './editor.js';
 import {dialogChrome,dismissDialogOnEscape,savedFeedback} from './dialog-chrome.js';
-import {installReadRetry} from './refresh-menu.js';
 import { BoardSession } from './session.js';
 import {actionIcon} from './action-icons.js';
 import { styles } from './styles.js';
@@ -78,6 +77,7 @@ class VestaHomeView extends HTMLElement {
   async load() {
     if (!this._hass || !this.isConnected || this.loading) return;
     this.loading = true;
+    this.updateLiveBoardAction();
     this.syncWorkspaceError?.();
     const generation = ++this.loadGeneration;
     try {
@@ -127,10 +127,11 @@ class VestaHomeView extends HTMLElement {
     this.refresh = this.shadowRoot.querySelector('[data-refresh]');
     this.refresh.title=UI_LABELS.RefreshCurrentBoard;this.refresh.setAttribute('aria-label',UI_LABELS.RefreshCurrentBoard);
     this.refresh.onclick = async () => {
+      if (this.refresh.disabled) return;
+      if (!this.session.ready) { await this.load(); return; }
       const generation=this.session.generation;
       if(await this.session.refresh()&&this.isConnected&&generation===this.session.generation)await savedFeedback(this.refresh,{label:'Board refreshed'});
     };
-    this.liveReadRetry=installReadRetry(this.refresh,this.health,()=>this.session.state?.stale===true);
     this.copyLiveButton = this.shadowRoot.querySelector('[data-copy-live]');
     if(this.copyLiveButton){help(this.copyLiveButton,COPY_LIVE_HELP);this.copyLiveButton.onclick=()=>this.copyLive();}
     this.copyDialog = document.createElement('dialog');
@@ -144,7 +145,6 @@ class VestaHomeView extends HTMLElement {
     this.copyNotice = document.createElement('p');
     this.copyNotice.className='muted';this.copyNotice.dataset.copyNotice=''; this.copyNotice.setAttribute('role','status'); this.copyNotice.setAttribute('aria-atomic','true');
     (this.shadowRoot.querySelector('main')||this.shadowRoot).append(this.copyNotice);
-    this.shadowRoot.querySelector('[data-reconnect]').onclick = () => this.load();
     this.legacyFinish=this.config?.finish || 'Black';this.applyBoardAppearance();
   }
   get specialBit(){return this.boardSettings?.boards?.find(board=>board.entry_id===this.entryId)?.special_bit??this.capabilities?.boards?.find(board=>board.entry_id===this.entryId)?.special_bit??'Heart';}
@@ -162,19 +162,32 @@ class VestaHomeView extends HTMLElement {
     const virtual=state?.virtual===true;
     if(this.isConnected)this.currentVisual.accept(state?state.current.bits.flat():Array(CELL_COUNT).fill('Blank'),{context:`${this.session.generation}:${this.session.stream}:${this.entryId}:${this.getAttribute('finish')}`,animate:virtual&&this.session.ready&&state.read_success&&!state.stale&&!this.motionQuery?.matches,order:this.capabilities.preview_order,finish:this.getAttribute('finish'),options:state?.playground_transition,speed:this.animationSpeed??4,useFlaps:this.animationEnabled!==false});
     setText(this.health,!this.session.ready ? 'Unavailable · last known content may be stale' : state.stale ? 'Last read failed · stale' : virtual ? '' : `Last read: ${state.last_observed_at ? friendlyDateTime(state.last_observed_at) : 'unknown'}`);
-    const reconnect=this.shadowRoot.querySelector('[data-reconnect]');if(reconnect)reconnect.hidden=virtual&&this.session.ready;
     const outcome = state && (virtual ? ({sending:'Publishing to Playground…',acknowledged:'Published locally to Playground · no hardware contacted',failed:'Playground publication failed · refresh before retrying'}[state.publish_status]||'') : (READBACK[state.readback_status] || STATUS[state.publish_status]));
     const historyWarning=historyCaptureWarning(state?.history_status);
     const stateFailed=['failed','delivery_uncertain'].includes(state?.publish_status)||state?.readback_status==='failed';
     const notice=[this.session.noticeIsError?this.session.notice:stateFailed?outcome:'',historyWarning.trim()].filter(Boolean).join(' ');
     const failure=Boolean(notice);
     boardFeedback(this.notice,notice,failure?'error':'idle');this.notice.classList.add('notice');
-    this.setDisabled(this.refresh,this.session.busy || !this.session.hass);
-    this.liveReadRetry?.sync();
+    this.updateLiveBoardAction();
     if(this.copyLiveButton)this.setDisabled(this.copyLiveButton,!this.canCopyLive);
     if (this.compose) this.compose.href = `/vestahome?entry_id=${encodeURIComponent(this.entryId || '')}`;
   }
-  setDisabled(control,disabled,recovery='[data-reconnect]') {
+  updateLiveBoardAction() {
+    if (!this.refresh) return;
+    const reconnect = !this.session.ready;
+    const mode = reconnect ? 'reconnect' : 'refresh';
+    if (this.refresh.dataset.action !== mode) {
+      const label = reconnect ? 'Reconnect' : UI_LABELS.RefreshCurrentBoard;
+      this.refresh.dataset.action = mode;
+      this.refresh.title = label;
+      this.refresh.setAttribute('aria-label', label);
+      this.refresh.querySelector('path').setAttribute('d', reconnect
+        ? 'M8 3v5M16 3v5M5 8h14v3a7 7 0 0 1-14 0V8M12 18v4'
+        : 'M20 4v6h-6M20 10a8 8 0 1 0 0 5');
+    }
+    this.refresh.disabled = this.loading || this.session.busy || !this._hass || this._hass.connection?.connected === false;
+  }
+  setDisabled(control,disabled,recovery='[data-refresh]') {
     // Only recover an action that just disabled its own focused control. Never
     // steal focus back from another control after a late reply or subscription.
     const wasFocused = this.shadowRoot.activeElement === control;
@@ -210,7 +223,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.shadowRoot.innerHTML = `<style>${styles}</style>
       <header><span data-brand></span><h1>VestaHome Assistant</h1></header>
       <main><span data-name hidden></span>
-      <section class="panel" aria-label="${UI_LABELS.LiveBoardHeading}"><div class="heading live-heading"><select data-picker aria-label="${UI_LABELS.WorkspaceBoardLabel}"></select></div><div class="workspace-board"><div class="board" data-current role="img" aria-describedby="read-health"></div><nav class="board-action-rail" aria-label="Live board actions"><button data-refresh title="refresh" aria-label="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M20 10a8 8 0 1 0 0 5"/></svg></button><button data-reconnect title="Reconnect" aria-label="Reconnect"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v5M16 3v5M5 8h14v3a7 7 0 0 1-14 0V8M12 18v4"/></svg></button></nav></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span></div></section>
+      <section class="panel" aria-label="${UI_LABELS.LiveBoardHeading}"><div class="heading live-heading"><select data-picker aria-label="${UI_LABELS.WorkspaceBoardLabel}"></select></div><div class="workspace-board"><div class="board" data-current role="img" aria-describedby="read-health"></div><nav class="board-action-rail" aria-label="Live board actions"><button data-refresh title="refresh" aria-label="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M20 10a8 8 0 1 0 0 5"/></svg></button></nav></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span></div></section>
       <section class="panel"><div class="heading"><h2>${UI_LABELS.Playground}</h2><span class="accent">editable</span></div>
       <div class="workspace-board"><div class="edit"><div class="board" data-draft aria-hidden="true"></div><textarea class="capture" data-input aria-label="Editable preview board. Tap a cell and type. Arrow keys move; Backspace and Delete erase." aria-describedby="position" spellcheck="false" autocapitalize="characters" autocomplete="off"></textarea></div><nav class="board-action-rail" data-guide-host aria-label="Playground help"></nav></div>
       <div id="position" class="sr-only" aria-live="polite"></div>
@@ -277,6 +290,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.send = this.shadowRoot.querySelector('[data-send]');
     const badge=authorBadge(ASSISTANT_AUTHOR);badge.classList.add('main-author-badge');this.picker.parentElement.append(badge);
     this.send.onclick = () => {
+      if (this.schedulePanel?.scheduledMode) return this.schedulePanel.createInline();
       if (!this.session.canSend) return;
       if (this.session.state.publish_status==='delivery_uncertain' && !window.confirm('Previous delivery is uncertain. Send this draft as a new attempt?')) return;
       try {const options=this.readTransition();if(this.session.quietBlocked){if(!window.confirm('Publish this draft once during quiet hours? Approval applies only to this publication.'))return;options.quiet_override=true;}this.stopPreview();this.error.textContent='';this.session.send(this.draft,options.strategy,options);} catch(error) {this.error.textContent=error.message;}
@@ -299,7 +313,11 @@ class VestaHomeWorkspace extends VestaHomeView {
     if(this.picker.parentElement){
       this.boardPicker?.remove();
       const boards=this.capabilities.boards.map(board=>({...board,id:board.entry_id}));
-      this.boardPicker=selectionPicker(this.picker,{groups:[{areas:boards}],label:UI_LABELS.WorkspaceBoardLabel,renderItem:board=>boardIdentity(board,this.hass)});
+      const action=this.hass?.user?.is_admin===true?{
+        label:'add',accessibleLabel:'Add board',run:()=>this.settingsPanel.openAddBoard(),
+      }:null;
+      this.boardPicker=selectionPicker(this.picker,{groups:[{areas:boards}],label:UI_LABELS.WorkspaceBoardLabel,
+        renderItem:board=>boardIdentity(board,this.hass),action});
       this.boardPicker.classList.add('board-target-picker');this.boardPicker.querySelector('.area-options').classList.add('board-target-options');this.picker.after(this.boardPicker);
     }
   }
@@ -479,12 +497,14 @@ class VestaHomeWorkspace extends VestaHomeView {
   update() {
     super.update();
     this.syncWorkspaceError();
+    this.libraryPanel?.syncSaveAvailability();
     this.renderPreview();
     if(!this.send)return;
     const target=this.capabilities?.boards.find(board=>board.entry_id===this.entryId)?.name||'Playground';
-    this.send.title=UI_LABELS.PublishActionTooltip.replace('{0}',target);
+    const scheduled=this.schedulePanel?.scheduledMode;
+    this.send.title=(scheduled?UI_LABELS.ScheduleActionTooltip:UI_LABELS.PublishActionTooltip).replace('{0}',target);
     const schedule=this.shadowRoot.querySelector('[data-schedule]');if(schedule)schedule.title=UI_LABELS.ScheduleActionTooltip.replace('{0}',target);
-    this.setDisabled(this.send,!this.session.canSend);
+    this.setDisabled(this.send,!this.session.canSend||Boolean(scheduled&&(this.schedulePanel.working||this.schedulePanel.client.pending)));
     this.setDisabled(this.picker,this.loading||this.session.busy);
     this.picker.syncSelectionPicker?.();
   }
@@ -519,7 +539,7 @@ class VestaHomeCard extends VestaHomeView {
   getCardSize() { return 4; }
   build() {
     if(this.current) return;
-    this.shadowRoot.innerHTML=`<style>${styles}</style><ha-card><div class="card-shell"><div class="heading"><h2 data-name>Vestaboard</h2><span class="muted">Current board</span></div><div class="board" data-current role="img" aria-describedby="read-health"></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span><button data-refresh>refresh</button><a data-compose class="primary">Compose</a></div><button data-reconnect>Reconnect</button><div data-notice class="muted notice" role="status" aria-atomic="true"></div></div></ha-card>`;
+    this.shadowRoot.innerHTML=`<style>${styles}</style><ha-card><div class="card-shell"><div class="heading"><h2 data-name>Vestaboard</h2><span class="muted">Current board</span></div><div class="board" data-current role="img" aria-describedby="read-health"></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span><nav class="board-action-rail" aria-label="Live board actions"><button data-refresh title="refresh" aria-label="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M20 10a8 8 0 1 0 0 5"/></svg></button></nav><a data-compose class="primary">Compose</a></div><div data-notice class="muted notice" role="status" aria-atomic="true"></div></div></ha-card>`;
     this.wireCommon(); this.compose=this.shadowRoot.querySelector('[data-compose]');
   }
 }

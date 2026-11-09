@@ -34,7 +34,7 @@ export class LibraryHoverPreview {
   show(owner,item) {
     const {host,title,board}=this.api.surface();
     title.replaceChildren(authorBadge(item.author,{accent:item.author_accent}));
-    const created=document.createElement('span');created.textContent=item.is_original===true?'installed':item.captured_utc?new Intl.DateTimeFormat(undefined,{month:'long',day:'numeric',year:'numeric'}).format(new Date(item.captured_utc)):'';
+    const created=document.createElement('span');created.textContent=item.is_original===true?'bundled':item.captured_utc?new Intl.DateTimeFormat(undefined,{month:'long',day:'numeric',year:'numeric'}).format(new Date(item.captured_utc)):'';
     title.append(created);title.hidden=false;host.setAttribute('aria-label',item.name);
     this.api.draw(board,item.message);host.hidden=false;
     const box=owner.row.getBoundingClientRect(),viewport=this.api.viewport(),anchor=owner.group?.getBoundingClientRect()||box;

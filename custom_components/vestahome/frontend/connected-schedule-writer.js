@@ -20,9 +20,9 @@ export class ConnectedScheduleWriter{
   async change(payload){
     if(this.busy||this.pending)throw fail('schedule_action_pending');
     const reader=this.reader,scope=reader.scope,hass=reader.getHass();
-    require(scope&&scope.connection===hass?.connection&&payload.store_id===scope.page.store_id&&payload.generation===scope.page.generation&&['create','edit','delete'].includes(payload.op));
+    require(scope&&scope.connection===hass?.connection&&payload.store_id===scope.page.store_id&&payload.generation===scope.page.generation&&['create','edit','delete','retime'].includes(payload.op));
     const row=scope.page.entries.find(row=>row.id===payload.id);
-    require(payload.op==='create'?!row:row&&row.state!=='claimed'&&(payload.op==='delete'?row.can_cancel:row.can_edit&&!row.redacted));
+    require(payload.op==='create'?!row:row&&row.state!=='claimed'&&(payload.op==='delete'?row.can_cancel:payload.op==='retime'?row.can_retime===true:row.can_edit&&!row.redacted));
     const change=freeze(structuredClone(payload));
     if(change.op==='delete')require(change.confirm===true&&change.confirmed===true);
     require(typeof change.request_id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(change.request_id));
@@ -34,7 +34,10 @@ export class ConnectedScheduleWriter{
       this.pending=freeze({connected:true,collection:scope.page.collection,store_id:scope.page.store_id,operation:change.request_id});
       const {confirmed=false,...command}=change;
       const rotation=command.definition?.message?.kind==='rotation'||row?.content_kind==='rotation';
-      await reader.exchange({op:rotation?'schedule_rotation_change':'schedule_change',collection:scope.page.collection,change:command,private:rotation,confirmed},hass,scope.epoch);
+      const request=change.op==='retime'
+        ? {op:'schedule_retime',collection:scope.page.collection,store_id:change.store_id,generation:change.generation,id:row.id,revision:String(row.revision),operation:change.request_id,policy_revision:scope.policy.policy_revision,target_id:change.definition.target_id,local:change.definition.local,repeat:change.definition.repeat,confirmed}
+        : {op:rotation?'schedule_rotation_change':'schedule_change',collection:scope.page.collection,change:command,private:rotation,confirmed};
+      await reader.exchange(request,hass,scope.epoch);
       const receipt=await this.lookup(hass,scope.epoch);
       require(receipt?.outcome==='committed');
       await reader.check(scope.policy,hass,scope.epoch);

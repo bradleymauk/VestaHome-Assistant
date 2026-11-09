@@ -95,6 +95,9 @@ async def async_setup(hass, config):
         except Exception as error:
             report_setup_issue(error)
             library.error = "shared_settings_unavailable"
+    # The first scheduler pass needs the connected Quiet Hours loader when
+    # reopening an existing shared installation.
+    library.scheduler.start(hass.async_create_background_task)
     async_set_discovery_ready(hass, True)
     finish_setup(hass, connection_state)
     return True

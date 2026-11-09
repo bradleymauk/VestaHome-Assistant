@@ -162,6 +162,21 @@ class GatewayRuntime:
 
         self.provisioning = ProvisioningOwner(self)
 
+    def _notify_unpair_review(self, pending):
+        from homeassistant.components import persistent_notification
+
+        notification_id = "vestahome_unpair_review"
+        if pending:
+            persistent_notification.async_create(
+                self.hass,
+                "A computer requested unpairing. A Home Assistant administrator can "
+                "review it in [VestaHome](/vestahome) → Settings → VestaHome.",
+                "VestaHome unpair request",
+                notification_id,
+            )
+        else:
+            persistent_notification.async_dismiss(self.hass, notification_id)
+
     def retire(self):
         self._revision += 1
         self.provisioning.retire()
@@ -244,13 +259,15 @@ class GatewayRuntime:
             if computers is not None:
                 ledger = await self.hass.async_add_executor_job(self._provider.host.ledger.load)
                 computers.tokens = frozenset(row.token for row in ledger.approvals.rows)
-            if configuration.managed:
+            record, _ = self._provider.host.capture_record()
+            if configuration.managed and record.pending is None and record.enrollment is None:
                 from .gateway_managed import activate
 
                 await activate(self, revision)
             if not self._current(revision):
                 await self._provider.close()
                 return False
+            self._provider.manager.notify_unpair = self._notify_unpair_review
             self.hass.data[STATE_KEY] = self._provider.manager
             self.status = "configured"
             return True

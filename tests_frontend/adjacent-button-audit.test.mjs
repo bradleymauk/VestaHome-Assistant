@@ -56,9 +56,8 @@ test('Deleted name never paints a separate hover rectangle inside the grouped bu
   assert.match(layout,/deleted-row-selection>\[data-item\]\{[^}]*box-shadow:none/);
   assert.match(layout,/deleted-row-selection:hover\{box-shadow:none\}/);
   assert.match(layout,/saved-board-row:hover[^}]*\{box-shadow:inset 0 0 0 1px var\(--vh-accent-color\)\}/);
-  assert.match(layout,/deleted-row-selection\{[^}]*padding-inline-end:8px/);
   assert.match(layout,/deleted-row-selection:has\(>\[data-item\]:focus\)\{outline:none\}/);
-  assert.match(layout,/deleted-row-selection\{[^}]*grid-template-columns:minmax\(0,1fr\) minmax\(100px,150px\)/);
+  assert.match(layout,/deleted-row-selection\{[^}]*grid-template-columns:minmax\(0,1fr\) fit-content\(110px\)/);
 });
 
 test('Alignment glyphs fit WPF geometry bounds rather than a padded icon canvas',()=>{

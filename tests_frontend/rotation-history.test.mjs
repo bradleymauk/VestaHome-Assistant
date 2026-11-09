@@ -31,8 +31,8 @@ test('Mixed History rejects zero identities and incomplete occurrence pages befo
   const scope=page(),panel={scope,workspace:{values:new Set(['Blank'])},q(){assert.fail('Invalid page reached rendering');}},reader=new RotationHistory(panel);
   assert.throws(()=>reader.validate({...scope,store_id:'00000000-0000-0000-0000-000000000000'},collection));
   const message={version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))};
-  reader.request=async()=>({record:{id:run,revision:'3'},cursor:0,next_cursor:16,total:17,definition:{version:1,frequency_minutes:5,duration_minutes:120,entries:[{id:single,board:collection,message,transition:null}]}});
-  await assert.rejects(reader.show(scope,scope.entries[1],0,()=>{}),/History changed/);
+  reader.request=async({op})=>op==='policy'?{collection,policy_revision:'1'}:({record:{id:run,revision:'3'},cursor:0,next_cursor:16,total:17,definition:{version:1,frequency_minutes:5,duration_minutes:120,entries:[{id:single,board:collection,message,transition:null}]}});
+  await assert.rejects(reader.show(scope,scope.entries[1],()=>{}),/History changed/);
 });
 test('Mixed History validates bounded metadata without accepting planned messages or duplicate identities',()=>{
   const reader=new RotationHistory({});assert.equal(reader.validate(page(),collection).entries.length,2);

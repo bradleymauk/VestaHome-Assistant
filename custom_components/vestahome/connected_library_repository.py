@@ -244,7 +244,7 @@ class ConnectedLibraryRepository(CatalogRepository):
                 ).fetchone()[0]
             )
         if op == "policy":
-            return dict(
+            policy = dict(
                 generation=generation,
                 collection=catalog.connection.execute(
                     "SELECT collection_id FROM collection"
@@ -255,6 +255,13 @@ class ConnectedLibraryRepository(CatalogRepository):
                 role=None if access.actor.controller else access.principal.role,
                 aliases=dict(access.aliases),
             )
+            if request.get("category_permissions") == 1:
+                from .domain.connected_access import Resource
+
+                policy["manage_categories"] = (
+                    access.decision("ManageCategories", Resource("SharedSettings")) == "Allowed"
+                )
+            return policy
         if op == "get":
             identity = request["identity"]
             if request.get("presentation", False):

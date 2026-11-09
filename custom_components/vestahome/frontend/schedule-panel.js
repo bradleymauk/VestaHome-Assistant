@@ -6,10 +6,10 @@ import {buttonFamily} from './button-families.js';
 import {boardFeedback} from './board-feedback.js';
 import {UI_LABELS} from './board-labels.js';
 import {BOARD_LABELS,ROTATION_LABELS} from './board-labels.js';
-import {cancelPublishButton,editButton} from './library-icons.js';
+import {boardStatusBadge,cancelPublishButton,editButton} from './library-icons.js';
 import {recordNavigationIndex,recordPageSize} from './record-navigation.js';
 import {dialogChrome,savedFeedback} from './dialog-chrome.js';
-import {friendlyScheduleTime,scheduleZoneLabel,scheduleRecurrenceHelp} from './date-display.js';
+import {friendlyScheduleTime} from './date-display.js';
 import {authorBadge,appendAuthorPreview,ASSISTANT_AUTHOR} from './author-badge.js';
 import {ConnectedScheduleReader} from './connected-schedule-reader.js';
 import {ConnectedScheduleWriter} from './connected-schedule-writer.js';
@@ -17,6 +17,24 @@ import {SharedQuietHoursClient,QUIET_TEXT as Q} from './shared-quiet-hours-clien
 import {reviewScheduleQuietHours} from './quiet-schedule-review.js';
 import {observeQuietly} from './quiet-observation.js';
 import {watchRefresh} from './refresh-subscription.js';
+import {selectionPicker} from './area-picker.js';
+import {boardIdentity} from './board-identity.js';
+import {scheduleCalendar} from './schedule-calendar.js';
+
+const recurrenceSelect = `<select data-repeat aria-label="${UI_LABELS.Recurrence}" title="${UI_LABELS.RecurrenceTooltip}"><option value="once">Once</option><option value="daily">Daily</option><option value="weekly">Weekly</option></select>`;
+const timingFields = () => `<div class="schedule-date-field"><label for="schedule-edit-date">${UI_LABELS.ScheduleDateAndTime}</label><input id="schedule-edit-date" data-local type="datetime-local" required></div><label>${UI_LABELS.Recurrence}${recurrenceSelect}</label>`;
+
+export function defaultScheduleLocal(now, timeZone) {
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone, year:'numeric', month:'2-digit', day:'2-digit',
+    hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23',
+  });
+  const parts = Object.fromEntries(formatter.formatToParts(now).map(({type,value})=>[type,Number(value)]));
+  // Round the scheduler's wall time, as WPF does, without converting the input back to UTC.
+  const wallTime = Date.UTC(parts.year,parts.month-1,parts.day,parts.hour,parts.minute,parts.second,now.getUTCMilliseconds());
+  const step = 5 * 60 * 1000;
+  return new Date(Math.ceil((wallTime + step) / step) * step).toISOString().slice(0,16);
+}
 
 const fail=code=>Object.assign(new Error('Schedules are unavailable. Refresh before continuing.'),{code});
 const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)&&value!=='00000000-0000-0000-0000-000000000000';
@@ -24,7 +42,9 @@ const counter=value=>typeof value==='string'&&/^(0|[1-9][0-9]{0,18})$/.test(valu
 const require=value=>{if(!value)throw fail('invalid_schedule_response');};
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
 function immutable(value){if(value&&typeof value==='object'){for(const child of Object.values(value))immutable(child);Object.freeze(value);}return value;}
-export function connectedScheduleOwnership(entry){return entry.redacted?'Private \u00b7 timing only; content is unavailable':entry.own_group?ASSISTANT_AUTHOR:'Other linked group';}
+export function connectedScheduleOwnership(entry){return entry.redacted?UI_LABELS.ConnectedScheduleRedacted:entry.own_group?ASSISTANT_AUTHOR:'Shared schedule';}
+const EDIT_SCHEDULE=UI_LABELS.ScheduleEdit;
+const canEditSchedule=(page,entry)=>entry.state!=='claimed'&&(!page.connected||entry.can_edit||entry.can_retime===true);
 export function scheduleId(){const bytes=crypto.getRandomValues(new Uint8Array(16));bytes[6]=bytes[6]&15|64;bytes[8]=bytes[8]&63|128;const hex=Array.from(bytes,n=>n.toString(16).padStart(2,'0')).join('');return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;}
 export function schedulePage(value){
   require(object(value)&&['ready','uninitialized'].includes(value.state));if(value.state==='uninitialized')return value;
@@ -54,7 +74,7 @@ export class ScheduleClient {
     catch(error){if(['stale_schedules','schedule_missing','schedule_store_changed','schedule_conflict','schedule_future_required','invalid_schedule_request','invalid_schedule','schedule_running','target_unavailable','schedule_limit','invalid_quiet_hours'].includes(error.code))this.pending=null;throw error;}
   }
 }
-const ERRORS={schedule_conflict:'That board already has a schedule at that time.',schedule_future_required:'Choose a valid future date and time in the displayed time zone.',schedule_running:'This occurrence is being processed. Refresh before editing it.',target_unavailable:'The target board is unavailable. Nothing was scheduled.',stale_schedules:'Schedules changed. Refresh and review before saving again.',schedule_limit:'At most 100 active schedules are supported.',quiet_hours:'Quiet hours blocked publication.'};
+const ERRORS={schedule_conflict:'That board already has a schedule at that time.',schedule_future_required:'Choose a valid future date and time.',schedule_running:'This occurrence is being processed. Refresh before editing it.',target_unavailable:'The target board is unavailable. Nothing was scheduled.',stale_schedules:'Schedules changed. Refresh and review before saving again.',schedule_limit:'At most 100 active schedules are supported.',quiet_hours:'Quiet hours blocked publication.'};
 
 export function ownScheduleCancel(event,dialog,edit=null,confirm=null){event.preventDefault();event.stopPropagation();if(confirm?.open)confirm.close();else if(edit?.open)edit.close();else dialog.close();}
 export class SchedulePanel {
@@ -63,12 +83,48 @@ export class SchedulePanel {
     this.dialog=document.createElement('dialog');this.dialog.className='schedule-panel';this.dialog.setAttribute('aria-label','Schedules');this.dialog.innerHTML='<h2>Schedules</h2><p>Runs on Home Assistant while it is running. Overdue work is marked missed, not silently replayed. Uncertain delivery requires explicit review.</p><p data-status role="status"></p><div data-rows></div><details data-policy><summary>Quiet hours</summary><label><input data-quiet-enabled type="checkbox">Enable for physical boards</label><div data-periods></div><button data-policy-save>save quiet hours</button></details><footer><button data-initialize>Enable scheduling</button><button data-refresh>refresh</button><button data-retry hidden>Check original schedule action</button><button data-review-original hidden>Review current schedules</button><button data-close>Close</button></footer>';
     this.dialog.setAttribute('aria-label',UI_LABELS.ScheduleHeading);this.dialog.querySelector('h2').textContent=UI_LABELS.ScheduleHeading;
     this.q('[data-rows]').setAttribute('role','listbox');this.q('[data-rows]').setAttribute('aria-label',UI_LABELS.ScheduleHeading);
-    this.edit=document.createElement('dialog');this.edit.className='schedule-editor';this.edit.setAttribute('aria-label','Schedule board');this.edit.innerHTML=`<h2 data-title>Schedule board</h2><form><label>Board<select data-target aria-label="Board"></select></label><div class="schedule-fields"><label>Date and time<input data-local type="datetime-local" required></label><label>${UI_LABELS.Recurrence}<select data-repeat aria-label="${UI_LABELS.Recurrence}" title="${UI_LABELS.RecurrenceTooltip}"><option value="once">Once</option><option value="daily">Daily</option><option value="weekly">Weekly</option></select></label></div><p data-zone></p><label data-quiet-approval-label hidden><input data-quiet-approval type="checkbox">Approve this exact schedule during quiet hours</label><p data-error class="error" role="alert"></p><footer><button type="button" data-cancel>Cancel</button><button class="primary" data-submit>${UI_LABELS.ScheduleHeading}</button></footer></form>`;
+    this.edit=document.createElement('dialog');this.edit.className='schedule-editor';this.edit.setAttribute('aria-label','Schedule board');
+    this.edit.innerHTML=`<h2 data-title>Schedule board</h2><form>
+      <div class="schedule-target-field"><label for="schedule-edit-target">${UI_LABELS.SharedScheduleTarget}</label><select id="schedule-edit-target" data-target aria-label="${UI_LABELS.SharedScheduleTarget}"></select></div>
+      <div class="schedule-fields">${timingFields()}</div>
+      <label data-quiet-approval-label hidden><input data-quiet-approval type="checkbox">Approve this exact schedule during quiet hours</label>
+      <p data-error class="error" role="alert"></p>
+      <footer><button type="button" data-cancel>Cancel</button><button class="primary" data-submit>${UI_LABELS.ScheduleHeading}</button></footer></form>`;
     this.confirm=document.createElement('dialog');this.confirm.className='schedule-confirm';this.confirm.setAttribute('aria-label','Review schedule action');this.confirm.innerHTML='<h2 data-title></h2><p data-description></p><label data-override-label><input data-override type="checkbox">Approve this one publication during quiet hours</label><footer><button data-cancel>Cancel</button><button data-confirm>Confirm</button></footer>';
     workspace.shadowRoot.append(this.dialog,this.edit,this.confirm);
     this.capturedPreview=document.createElement('div');this.capturedPreview.className='board';this.capturedPreview.setAttribute('role','img');this.capturedPreview.setAttribute('aria-label','Captured schedule board');this.edit.querySelector('footer').before(this.capturedPreview);
     const button=workspace.shadowRoot.querySelector('[data-history]');this.button=button;
-    workspace.shadowRoot.querySelector('[data-schedule]').disabled=false;workspace.shadowRoot.querySelector('[data-schedule]').title='Schedule a captured board for later publication.';workspace.shadowRoot.querySelector('[data-schedule]').onclick=()=>this.create();workspace.shadowRoot.querySelector('[data-schedule-help]').textContent='Schedules run on Home Assistant.';
+    const schedule=workspace.shadowRoot.querySelector('[data-schedule]');
+    const now=workspace.shadowRoot.querySelector('[data-now]');
+    this.inlineTiming=schedule.closest('.publish-group');
+    this.inlineTiming.dataset.scheduleMode='false';
+    const dateTime=document.createElement('div');
+    dateTime.className='inline-schedule-date';
+    dateTime.innerHTML=`<input data-local type="datetime-local" aria-label="${UI_LABELS.ScheduleDateAndTime}" required>`;
+    const local=dateTime.querySelector('[data-local]');
+    const suggestedDate=()=>defaultScheduleLocal(new Date(),workspace._hass?.config?.time_zone);
+    const locale=()=>workspace._hass?.locale;
+    const inlineCalendar=scheduleCalendar(local,locale,suggestedDate);
+    this.editCalendar=scheduleCalendar(this.edit.querySelector('[data-local]'),locale,suggestedDate);
+    schedule.closest('.publish-mode').parentElement.after(dateTime);
+    const recurrence=document.createElement('div');
+    recurrence.className='inline-schedule-recurrence';
+    recurrence.innerHTML=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m17 2 4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3"/></svg>${recurrenceSelect}`;
+    recurrence.querySelector('select').dataset.dismissTooltipOnOpen='';
+    workspace.send.before(recurrence);
+    const setMode=scheduled=>{
+      if(this.working)return;
+      if(scheduled&&!local.value)local.value=suggestedDate();
+      inlineCalendar.sync();
+      this.scheduledMode=scheduled;
+      this.inlineTiming.dataset.scheduleMode=String(scheduled);
+      schedule.setAttribute('aria-pressed',String(scheduled));
+      now.setAttribute('aria-pressed',String(!scheduled));
+      workspace.send.textContent=scheduled?UI_LABELS.ScheduleHeading:UI_LABELS.PublishNow;
+      workspace.update();
+    };
+    schedule.onclick=()=>setMode(true);
+    now.onclick=()=>setMode(false);
     this.q('[data-close]').onclick=()=>this.dialog.close();this.q('[data-refresh]').onclick=()=>this.open(true);this.q('[data-initialize]').onclick=()=>this.ask('initialize');this.q('[data-retry]').onclick=()=>this.run(()=>this.client.reconcile());this.q('[data-policy-save]').onclick=()=>this.savePolicy();this.q('[data-review-original]').onclick=async()=>{await this.open(true);if(this.page?.connected&&this.client.writer.pending)this.ask('acknowledge_original');};
     this.edit.querySelector('[data-cancel]').onclick=()=>this.edit.close();this.edit.querySelector('form').onsubmit=event=>{event.preventDefault();this.save();};this.confirm.querySelector('[data-cancel]').onclick=()=>this.confirm.close();this.confirm.querySelector('[data-confirm]').onclick=()=>this.confirmChoice();
     this.dialog.onclose=()=>{if(this.dialog.open)return;this.connectedWatch?.stop();this.connectedWatch=null;this.client.reader.clear();this.epoch++;this.page=null;this.edit.close();this.confirm.close();this.capture=null;this.q('[data-rows]').replaceChildren();if(workspace.isConnected)button.focus();};this.edit.onclose=()=>{if(this.edit.open)return;this.dialog.setAttribute('closedby',this.confirm.open?'none':'closerequest');this.quietApproval?.close();this.capture=null;this.capturedPreview.replaceChildren();this.edit.querySelector('[data-local]').value='';this.connectedWatch?.poke();if(workspace.isConnected)(this.dialog.open?this.refreshFocus():workspace.input).focus();};this.confirm.onclose=()=>{if(this.confirm.open)return;this.dialog.setAttribute('closedby',this.edit.open?'none':'closerequest');this.action=null;this.connectedWatch?.poke();if(this.dialog.open)this.refreshFocus().focus();};
@@ -87,8 +143,16 @@ export class SchedulePanel {
       new RotationCarousel(cards,(element,value)=>this.renderer(element,value.bits.flat(),this.workspace.capabilities.display,-1,[],label)).render(message.definition.entries);
     }else this.renderer(host,message.bits.flat(),this.workspace.capabilities.display,-1,[],label);
   }
-  connect(hass){if(this.connection===hass?.connection)return;if(this.connection)this.disconnect();this.connection=hass?.connection;this.onLost=()=>{this.epoch++;this.client.disconnect();this.dialog.close();this.edit.close();this.confirm.close();};this.connection?.addEventListener?.('disconnected',this.onLost);}
-  disconnect(){this.connection?.removeEventListener?.('disconnected',this.onLost);this.connection=null;this.epoch++;this.client.disconnect();this.dialog.close();this.edit.close();this.confirm.close();}
+  connect(hass){if(this.connection===hass?.connection)return;if(this.connection)this.disconnect();this.connection=hass?.connection;this.onLost=()=>this.closeDisconnected();this.connection?.addEventListener?.('disconnected',this.onLost);}
+  disconnect(){this.connection?.removeEventListener?.('disconnected',this.onLost);this.connection=null;this.closeDisconnected();}
+  closeDisconnected(){
+    this.epoch++;
+    this.client.disconnect();
+    this.quietApproval?.close();
+    this.dialog.close();
+    this.edit.close();
+    this.confirm.close();
+  }
   failRead(error){
     this.readFailed=!this.client.pending;if(this.client.connected){this.page=null;this.q('[data-rows]').replaceChildren();this.client.reader.clear();}
     const text=this.client.connected?'Shared schedules are unavailable on this connection. Retry after reconnecting.':this.client.pending?'The original action is unresolved. Check it before another change. Never repeat a physical publication blindly.':ERRORS[error.code]||'Schedules unavailable. Retry to reload.';
@@ -97,6 +161,7 @@ export class SchedulePanel {
   controls(){
     for(const control of [...this.dialog.querySelectorAll('button'),...this.edit.querySelectorAll('button')])control.disabled=control.dataset.scheduleReadOnly==='true'||control.dataset.scheduleClaimed==='true'||Boolean(this.client.pending)&&control.dataset.scheduleMutation==='true';
     this.q('[data-retry]').hidden=!this.client.pending;this.q('[data-review-original]').hidden=!this.client.writer.pending;this.syncConnected();this.readRetry?.sync();this.manager?.syncRefresh?.();
+    if(this.scheduledMode)this.workspace.update();
   }
   observe(){
     if(this.working||this.observation||this.client.busy||!this.dialog.open||this.edit.open||this.confirm.open||this.client.pending||!this.page?.connected||!this.workspace.isConnected)return;
@@ -130,14 +195,47 @@ export class SchedulePanel {
     if(!page.entries.length)host.textContent=UI_LABELS.NoScheduledMessages;
     const selected=page.entries.some(entry=>entry.id===this.selectedId)?this.selectedId:previousIndex>=0?page.entries[Math.min(previousIndex,page.entries.length-1)]?.id:null;this.selectedId=selected;
     for(const [index,entry] of page.entries.entries()){const row=document.createElement('section');row.className='schedule-row';row.dataset.identity=entry.id;row.setAttribute('role','presentation');const label=document.createElement('button');label.type='button';label.className='schedule-select';label.tabIndex=selected?entry.id===selected?0:-1:index===0?0:-1;label.setAttribute('role','option');label.setAttribute('aria-selected',String(entry.id===selected));label.setAttribute('aria-keyshortcuts','ArrowUp ArrowDown Home End PageUp PageDown Delete');label.setAttribute('aria-expanded','false');label.setAttribute('aria-controls','schedule-preview-'+entry.id);label.onkeydown=event=>this.key(event,entry,index);const target=page.connected?page.targets?.find(board=>board.id===entry.target_id):this.workspace.capabilities.boards.find(board=>board.entry_id===entry.target_id);
-      const device=document.createElement('span');device.className='history-initial schedule-device-bit';const initial=[...(target?.name||'V')][0].toUpperCase();this.renderer(device,[this.workspace.values.has(initial)?initial:'Blank'],this.workspace.capabilities.display);device.setAttribute('aria-hidden','true');
-      const {label:identity}=recordIdentity(entry.redacted?'Private scheduled message':target?.name||(page.connected?'Shared board':'Unavailable board'),friendlyScheduleTime(entry.local),{nameClass:'schedule-board-name',dateClass:'schedule-time',dateTime:entry.local,tooltip:entry.zone}),metadata=document.createElement('span'),repeat=document.createElement('span'),state=document.createElement('span');metadata.className='record-row-metadata text-secondary';repeat.className='schedule-repeat';repeat.textContent=entry.repeat[0].toUpperCase()+entry.repeat.slice(1);state.className='schedule-state';state.textContent=entry.state[0].toUpperCase()+entry.state.slice(1);buttonFamily(label,'Secondary');label.append(device);if(!entry.redacted)label.append(authorBadge(entry.author,{accent:entry.author_accent}));const zone=document.createElement('span');zone.className='schedule-zone secondary';zone.textContent=scheduleZoneLabel(entry.zone,page.connected);zone.title=scheduleRecurrenceHelp;metadata.append(zone,repeat,state);label.append(identity,metadata);if(page.connected){const ownership=document.createElement('span');ownership.className='schedule-ownership';ownership.textContent=connectedScheduleOwnership(entry);metadata.append(ownership);label.setAttribute('aria-description',connectedScheduleOwnership(entry));}
-      if(entry.quiet_conflict||entry.quiet_approved){const alert=document.createElement('span');alert.className='quiet-hours-badge';alert.textContent=entry.quiet_conflict?(entry.quiet_approved?Q.conflictApproved:Q.conflict):Q.approved;alert.setAttribute('role','status');metadata.append(alert);}
+      buttonFamily(label,'Secondary');
+      if(page.connected){
+        row.classList.add('connected-schedule-row');
+        label.setAttribute('aria-description',connectedScheduleOwnership(entry));
+      }else{
+        const device=document.createElement('span');device.className='history-initial schedule-device-bit';const initial=[...(target?.name||'V')][0].toUpperCase();this.renderer(device,[this.workspace.values.has(initial)?initial:'Blank'],this.workspace.capabilities.display);device.setAttribute('aria-hidden','true');label.append(device);
+      }
+      const {label:identity}=recordIdentity(entry.redacted?UI_LABELS.PrivateSchedulePlaceholder:target?.name||(page.connected?UI_LABELS.ConnectedScheduleBoard:'Unavailable board'),friendlyScheduleTime(entry.local,undefined,entry.zone),{nameClass:'schedule-board-name',dateClass:'schedule-time',dateTime:entry.local});
+      const metadata=document.createElement('span'),repeat=document.createElement('span'),state=document.createElement('span');
+      metadata.className='record-row-metadata text-secondary';
+      repeat.className='schedule-repeat';repeat.textContent=entry.repeat[0].toUpperCase()+entry.repeat.slice(1);
+      state.className='schedule-state';state.textContent=entry.state[0].toUpperCase()+entry.state.slice(1);
+      if(!entry.redacted)label.append(authorBadge(entry.author,{accent:entry.author_accent}));
+      if(page.connected&&entry.private)metadata.append(boardStatusBadge('private'));
+      metadata.append(repeat,state);
+      if(page.connected)metadata.append(boardStatusBadge('synced'));
+      if(page.connected&&entry.state==='missed'&&entry.reason){const reason=document.createElement('span');reason.className='schedule-reason';reason.textContent=entry.reason.replaceAll('_',' ');metadata.append(reason);}
+      label.append(identity,metadata);
+      if(entry.quiet_conflict||entry.quiet_approved){const alert=document.createElement('span');alert.className='quiet-hours-badge';alert.textContent=entry.quiet_conflict?(entry.quiet_approved?Q.conflictApproved:Q.conflict):Q.approved;alert.setAttribute('role','status');(page.connected?identity:metadata).append(alert);}
       label.onclick=()=>{if(!this.working)label.previewRead=this.selectEntry(entry,row,label);return label.previewRead;};
-      label.ondblclick=async()=>{const epoch=this.epoch;await label.previewRead;if(epoch===this.epoch&&this.page===page&&this.dialog.open&&row.isConnected&&!this.working&&!this.client.pending&&entry.state!=='claimed'&&(!page.connected||entry.can_edit))this.editEntry(entry);};row.append(label);
+      label.ondblclick=async()=>{const epoch=this.epoch;await label.previewRead;if(epoch===this.epoch&&this.page===page&&this.dialog.open&&row.isConnected&&!this.working&&!this.client.pending&&canEditSchedule(page,entry))this.editEntry(entry);};row.append(label);
       const actions=document.createElement('div');actions.className='schedule-actions';actions.setAttribute('role','group');actions.setAttribute('aria-label','Scheduled publish actions');row.append(actions);
-      for(const [action,text] of [['edit',entry.state==='missed'?UI_LABELS.ScheduleReschedule:UI_LABELS.LibraryCategoryEdit],...page.connected?[]:[['publish_now',UI_LABELS.PublishNow]],['delete',UI_LABELS.CancelPublish]]){const button=document.createElement('button');button.type='button';button.textContent=text;button.dataset.scheduleAction=action;if(action==='delete')cancelPublishButton(button,`${text}: ${entry.local}`);else if(action==='edit'&&entry.state!=='missed')editButton(button,`${text}: ${entry.local}`);else if(action==='publish_now'){buttonFamily(button,'Primary');button.classList.add('primary');}button.dataset.scheduleMutation='true';button.dataset.scheduleClaimed=String(entry.state==='claimed');const denied=Boolean(page.connected)&&(action==='edit'?!entry.can_edit:!entry.can_cancel);button.dataset.scheduleReadOnly=String(denied);button.title=page.connected?(action==='edit'&&!entry.can_edit?'Only the creating linked group can edit this schedule.':action==='delete'&&!entry.can_cancel?'Only the creating linked group or an Admin can cancel this schedule.':text):entry.state==='claimed'?'This occurrence is processing; wait and refresh before changing it.':text;button.disabled=denied||entry.state==='claimed'||Boolean(this.client.pending);button.onclick=()=>{this.selectedId=entry.id;return action==='edit'?this.editEntry(entry):this.ask(action,entry);};actions.append(button);}
-      if(entry.reason){const reason=document.createElement('p');reason.className='schedule-reason';reason.textContent=entry.reason.replaceAll('_',' ');row.append(reason);}host.append(row);}
+      const editText=page.connected?EDIT_SCHEDULE:entry.state==='missed'?UI_LABELS.ScheduleReschedule:UI_LABELS.LibraryCategoryEdit;
+      for(const [action,text] of [['edit',editText],...page.connected?[]:[['publish_now',UI_LABELS.PublishNow]],['delete',UI_LABELS.CancelPublish]]){
+        const button=document.createElement('button');button.type='button';button.textContent=text;button.dataset.scheduleAction=action;
+        if(action==='delete')cancelPublishButton(button,`${text}: ${entry.local}`);
+        else if(action==='edit'){
+          if(page.connected)buttonFamily(button,'Secondary');
+          else if(entry.state!=='missed')editButton(button,`${text}: ${entry.local}`);
+        }else{buttonFamily(button,'Primary');button.classList.add('primary');}
+        const claimed=entry.state==='claimed';
+        const denied=Boolean(page.connected)&&(action==='edit'?!entry.can_edit&&entry.can_retime!==true:!entry.can_cancel);
+        const help=claimed?'This occurrence is processing; wait and refresh before changing it.'
+          :denied?(action==='edit'?'Only the creating group can edit this schedule.':'You do not have permission to cancel this schedule.')
+          :action==='edit'&&entry.can_retime===true?'Edit timing and target':text;
+        button.dataset.scheduleMutation='true';button.dataset.scheduleClaimed=String(claimed);button.dataset.scheduleReadOnly=String(denied);
+        button.title=help;button.setAttribute('aria-description',help);
+        button.disabled=denied||claimed||Boolean(this.client.pending);
+        button.onclick=()=>{this.selectedId=entry.id;return action==='edit'?this.editEntry(entry):this.ask(action,entry);};actions.append(button);
+      }
+      if(entry.reason&&!page.connected){const reason=document.createElement('p');reason.className='schedule-reason';reason.textContent=entry.reason.replaceAll('_',' ');row.append(reason);}host.append(row);}
     if(retainedPreview){const row=[...host.children].find(row=>row.dataset.identity===this.selectedId);row?.append(retainedPreview);row?.querySelector('.schedule-select')?.setAttribute('aria-expanded','true');}
     if(focusId){const next=[...host.children].find(row=>row.dataset.identity===focusId)?.querySelector(focusAction?`[data-schedule-action="${focusAction}"]`:'.schedule-select');next?.focus();}
     if(page.connected){this.syncConnected();this.connectedWatch??=watchRefresh(this.workspace,{scope:'schedules',
@@ -145,7 +243,7 @@ export class SchedulePanel {
       read:()=>this.page?this.observe():this.open(true),closed:()=>{this.epoch++;this.client.disconnect();this.edit.close();this.confirm.close();this.quietApproval?.close();this.capture=null;this.capturedPreview.replaceChildren();this.failRead(fail('schedules_unavailable'));this.controls();}});return;}
     this.q('[data-quiet-enabled]').checked=page.quiet.enabled;const periods=this.q('[data-periods]');periods.replaceChildren();for(const [index,period] of page.quiet.periods.entries()){const label=document.createElement('label'),day=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][index];label.textContent=day;label.innerHTML+='<input type="checkbox" data-enabled><input type="time" data-start required><input type="time" data-end required>';label.querySelector('[data-enabled]').checked=period.enabled;label.querySelector('[data-start]').value=period.start;label.querySelector('[data-end]').value=period.end;for(const [key,text] of [['enabled','enabled'],['start','start'],['end','end']])label.querySelector(`[data-${key}]`).setAttribute('aria-label',day+' quiet hours '+text);periods.append(label);}
   }
-  syncConnected(){if(!this.client.connected)return;this.q('[data-initialize]').hidden=this.page?.state!=='uninitialized'||!this.page?.can_initialize;this.q('[data-policy]').hidden=true;this.workspace.shadowRoot.querySelector('[data-schedule]').disabled=Boolean(this.client.pending)||!this.page?.targets?.length;}
+  syncConnected(){if(!this.client.connected)return;this.q('[data-initialize]').hidden=this.page?.state!=='uninitialized'||!this.page?.can_initialize;this.q('[data-policy]').hidden=true;}
   scope(op,extra={}){if(this.client.pending)throw fail('schedule_action_pending');require(this.page?.state==='ready');return Object.freeze({op,store_id:this.page.store_id,generation:this.page.generation,request_id:scheduleId(),...extra});}
   selectEntry(entry,row,choice){
     if(this.working)return;const scope=this.page,epoch=this.epoch;this.selectedId=entry.id;
@@ -157,7 +255,12 @@ export class SchedulePanel {
       const record=await this.client.request({op:'get',store_id:scope.store_id,generation:scope.generation,id:entry.id});
       if(epoch!==this.epoch||this.page!==scope||!this.dialog.open||!row.isConnected)return;
       const preview=document.createElement('div');preview.className='board schedule-inline-preview';preview.id='schedule-preview-'+entry.id;preview.setAttribute('role','img');
-      this.paintContent(preview,record.message,'Scheduled board preview');appendAuthorPreview(preview,entry,{date:entry.local+'Z'});row.append(preview);choice.setAttribute('aria-expanded','true');
+      this.paintContent(preview,record.message,'Scheduled board preview');
+      if(record.message.kind==='rotation'){
+        preview.classList.add('rotation-preview-attribution');
+        appendAuthorPreview(preview,entry);
+      }else appendAuthorPreview(preview,entry,{date:entry.local+'Z'});
+      row.append(preview);choice.setAttribute('aria-expanded','true');
     },true).then(()=>{if(epoch===this.epoch&&this.dialog.open&&choice.isConnected)choice.focus();});
   }
   key(event,entry,index){
@@ -172,19 +275,85 @@ export class SchedulePanel {
     choice.focus();choice.scrollIntoView?.({block:'nearest'});
     if(!event.ctrlKey&&!event.metaKey)this.selectEntry(this.page.entries[next],row,choice);
   }
-  async create(){
-    if(this.working)return;await this.open();if(this.page?.state!=='ready'||this.client.pending)return;
-    const message={version:1,rows:6,columns:22,bits:Array.from({length:6},(_,row)=>this.workspace.draft.cells.slice(row*22,(row+1)*22))};
-    try{this.beginEdit({id:scheduleId(),definition:{target_id:this.page.connected?this.page.targets?.[0]?.id:this.workspace.entryId,message,options:this.workspace.readTransition(),local:'',repeat:'once'}},true);}catch{boardFeedback(this.q('[data-status]'),'Choose valid transition controls first.','error');}
+  async createInline(){
+    const workspace=this.workspace;
+    if(!this.scheduledMode||this.working||this.client.pending||!workspace.session.canSend)return;
+    const local=this.inlineTiming.querySelector('[data-local]'),repeat=this.inlineTiming.querySelector('[data-repeat]');
+    if(!local.reportValidity())return;
+    const epoch=this.epoch,connection=workspace._hass?.connection,generation=this.client.generation;
+    const target=workspace.entryId;
+    const current=()=>epoch===this.epoch&&connection===workspace._hass?.connection
+      &&generation===this.client.generation&&workspace.isConnected;
+    this.working=true;
+    workspace.error.textContent='';
+    workspace.update();
+    try{
+      const message={version:1,rows:6,columns:22,bits:Array.from({length:6},(_,row)=>workspace.draft.cells.slice(row*22,(row+1)*22))};
+      const definition={target_id:target,message,options:workspace.readTransition(),local:local.value,repeat:repeat.value};
+      const page=await this.client.list();
+      const valid=()=>require(current()&&this.scheduledMode&&workspace.entryId===target
+        &&local.value===definition.local&&repeat.value===definition.repeat&&!this.client.pending);
+      valid();
+      if(page.state!=='ready')throw fail('schedules_unavailable');
+      if(page.connected&&!page.targets.some(board=>board.id===target))throw fail('target_unavailable');
+      let confirmed=false;
+      if(page.connected){
+        const quiet=new SharedQuietHoursClient(()=>workspace._hass);
+        confirmed=await reviewScheduleQuietHours(quiet,definition,{valid,review:frozen=>this.reviewQuietSchedule(frozen,page)});
+        if(confirmed===null)return;
+        valid();
+      }
+      const updated=await this.client.change({op:'create',store_id:page.store_id,generation:page.generation,request_id:scheduleId(),
+        id:scheduleId(),definition,...(page.connected?{confirmed}:{})});
+      if(current()){
+        if(this.dialog.open)this.adopt(updated);
+        await savedFeedback(workspace.send);
+      }
+    }catch(error){
+      if(current())workspace.error.textContent=this.client.pending
+        ?'The schedule outcome is unresolved. Open Schedule / History to check the original action.'
+        :ERRORS[error.code]||error.message;
+    }finally{
+      this.working=false;
+      workspace.update();
+    }
   }
-  editEntry(entry){const scope=this.page,epoch=this.epoch;return this.run(async()=>{const record=await this.client.request({op:'get',store_id:scope.store_id,generation:scope.generation,id:entry.id});if(entry.state==='claimed'||epoch!==this.epoch||this.page!==scope||!this.dialog.open)return;this.beginEdit({id:entry.id,definition:{target_id:record.target_id,message:record.message,options:record.options,local:record.local,repeat:record.repeat}},false);});}
+  editEntry(entry){const scope=this.page,epoch=this.epoch;if(!scope||!canEditSchedule(scope,entry)||this.client.pending)return;return this.run(async()=>{
+    if(entry.can_retime===true){
+      if(this.dialog.open)this.beginEdit({id:entry.id,timingOnly:true,definition:{target_id:entry.target_id,local:entry.local,repeat:entry.repeat}},false);
+      return;
+    }
+    const record=await this.client.request({op:'get',store_id:scope.store_id,generation:scope.generation,id:entry.id});if(entry.state==='claimed'||epoch!==this.epoch||this.page!==scope||!this.dialog.open)return;this.beginEdit({id:entry.id,definition:{target_id:record.target_id,message:record.message,options:record.options,local:record.local,repeat:record.repeat}},false);
+  });}
   beginEdit(capture,create){
     // Native close watchers can group dialogs from one activation. Keep the
     // owner out of that group until its child has fully closed.
     this.dialog.setAttribute('closedby','none');
-    const title=capture.definition.message.kind==='rotation'?ROTATION_LABELS.RotationScheduleTitle:'Schedule board';this.edit.setAttribute('aria-label',title);this.edit.querySelector('h2').textContent=title;
-    const renderCapture=target=>{this.capturedPreview.dataset.specialBit=this.workspace.capabilities.boards.find(board=>board.entry_id===target)?.special_bit||'Heart';this.paintContent(this.capturedPreview,capture.definition.message,capture.definition.message.kind==='rotation'?ROTATION_LABELS.RotationSchedulePreview:'Captured schedule board');};renderCapture(capture.definition.target_id);this.edit.querySelector('[data-target]').onchange=event=>renderCapture(event.target.value);
-    this.capture={...capture,create,scope:this.page,connection:this.workspace._hass.connection,epoch:this.epoch};const root=this.edit;root.querySelector('[data-target]').replaceChildren(...this.page.connected?(this.page.targets||[]).map(board=>new Option(board.name,board.id)):this.workspace.capabilities.boards.map(board=>new Option(board.name,board.entry_id)));root.querySelector('[data-target]').value=capture.definition.target_id;root.querySelector('[data-quiet-approval-label]').hidden=true;root.querySelector('[data-quiet-approval]').checked=false;root.querySelector('[data-local]').value=capture.definition.local;root.querySelector('[data-repeat]').value=capture.definition.repeat;root.querySelector('[data-zone]').textContent=scheduleZoneLabel(this.page.time_zone||this.workspace._hass.config?.time_zone||this.page.entries[0]?.zone||'Home Assistant configured zone',this.page.connected);root.querySelector('[data-zone]').title=scheduleRecurrenceHelp;root.querySelector('[data-error]').textContent='';root.querySelector('[data-submit]').textContent=create?UI_LABELS.ScheduleHeading:UI_LABELS.Save;root.showModal();root.querySelector('[data-local]').focus();
+    const title=capture.timingOnly?'Edit schedule timing and target':capture.definition.message.kind==='rotation'?ROTATION_LABELS.RotationScheduleTitle:'Schedule board';this.edit.setAttribute('aria-label',title);this.edit.querySelector('h2').textContent=title;
+    this.capturedPreview.hidden=Boolean(capture.timingOnly);
+    if(capture.timingOnly)this.capturedPreview.replaceChildren();
+    const renderCapture=target=>{if(capture.timingOnly)return;this.capturedPreview.dataset.specialBit=this.workspace.capabilities.boards.find(board=>board.entry_id===target)?.special_bit||'Heart';this.paintContent(this.capturedPreview,capture.definition.message,capture.definition.message.kind==='rotation'?ROTATION_LABELS.RotationSchedulePreview:'Captured schedule board');};renderCapture(capture.definition.target_id);this.edit.querySelector('[data-target]').onchange=event=>renderCapture(event.target.value);
+    this.capture={...capture,create,scope:this.page,connection:this.workspace._hass.connection,epoch:this.epoch};
+    const root=this.edit,target=root.querySelector('[data-target]'),boards=this.workspace.capabilities.boards;
+    const choices=this.page.connected?(this.page.targets||[]).map(row=>({
+      ...boards.find(board=>board.entry_id===row.id),...row,entry_id:row.id
+    })):boards.map(board=>({...board,id:board.entry_id}));
+    target.replaceChildren(...choices.map(board=>new Option(board.name,board.id)));
+    target.value=capture.definition.target_id;
+    this.editBoardPicker?.remove();
+    this.editBoardPicker=selectionPicker(target,{groups:[{areas:choices}],label:UI_LABELS.SharedScheduleTarget,renderItem:board=>boardIdentity(board,this.workspace._hass)});
+    this.editBoardPicker.classList.add('board-target-picker');
+    this.editBoardPicker.querySelector('.area-options').classList.add('board-target-options');
+    target.after(this.editBoardPicker);
+    root.querySelector('[data-quiet-approval-label]').hidden=true;
+    root.querySelector('[data-quiet-approval]').checked=false;
+    root.querySelector('[data-local]').value=capture.definition.local;
+    this.editCalendar.sync();
+    root.querySelector('[data-repeat]').value=capture.definition.repeat;
+    root.querySelector('[data-error]').textContent='';
+    root.querySelector('[data-submit]').textContent=create?UI_LABELS.ScheduleHeading:UI_LABELS.Save;
+    root.showModal();
+    this.editCalendar.button.focus();
   }
   save(){
     const captured=this.capture;if(this.working||!captured||captured.connection!==this.workspace._hass.connection||captured.epoch!==this.epoch||captured.scope!==this.page)return;
@@ -194,17 +363,17 @@ export class SchedulePanel {
       let confirmed=false;
       if(this.page.connected){
         const quiet=new SharedQuietHoursClient(()=>this.workspace._hass),row=this.page.entries.find(row=>row.id===captured.id);
-        confirmed=await reviewScheduleQuietHours(quiet,definition,{approvedDefinition:row?.quiet_approved?captured.definition:null,valid,review:(frozen,zone)=>this.reviewQuietSchedule(frozen,zone)});
+        confirmed=await reviewScheduleQuietHours(quiet,definition,{approvedDefinition:row?.quiet_approved?captured.definition:null,valid,review:frozen=>this.reviewQuietSchedule(frozen)});
         if(confirmed===null)return;valid();
         require(definition.target_id===this.edit.querySelector('[data-target]').value&&definition.local===this.edit.querySelector('[data-local]').value&&definition.repeat===this.edit.querySelector('[data-repeat]').value);
       }
-      const payload=this.scope(captured.create?'create':'edit',{id:captured.id,definition,...(this.page.connected?{confirmed}:{})});
+      const payload=this.scope(captured.timingOnly?'retime':captured.create?'create':'edit',{id:captured.id,definition,...(this.page.connected?{confirmed}:{})});
       const page=await this.client.change(payload);if(captured.epoch===this.epoch&&this.capture===captured){await savedFeedback(this.edit.querySelector('[data-submit]'));if(captured.epoch===this.epoch&&this.capture===captured)this.edit.close();}return page;
     });
   }
-  reviewQuietSchedule(definition,zone){
+  reviewQuietSchedule(definition,page=this.page){
     const dialog=document.createElement('dialog');this.quietApproval=dialog;const title=document.createElement('h2'),help=document.createElement('p'),details=document.createElement('p'),preview=document.createElement('div'),footer=document.createElement('footer'),cancel=document.createElement('button'),approve=document.createElement('button');
-    title.textContent=Q.approvalTitle;help.textContent=Q.approvalHelp;details.textContent=[this.page.targets.find(row=>row.id===definition.target_id)?.name,definition.local,zone,definition.repeat].join(' · ');preview.className='board';preview.setAttribute('role','img');this.paintContent(preview,definition.message,'Captured schedule board');
+    title.textContent=Q.approvalTitle;help.textContent=Q.approvalHelp;details.textContent=[page.targets.find(row=>row.id===definition.target_id)?.name,definition.local,definition.repeat].join(' · ');preview.className='board';preview.hidden=definition.message===undefined;if(!preview.hidden){preview.setAttribute('role','img');this.paintContent(preview,definition.message,'Captured schedule board');}
     cancel.type=approve.type='button';cancel.textContent=Q.cancel;cancel.dataset.close='';approve.textContent=Q.approve;approve.className='primary';footer.append(cancel,approve);dialog.append(title,help,details,preview,footer);this.workspace.shadowRoot.append(dialog);dialogChrome(dialog);
     return new Promise(resolve=>{cancel.onclick=()=>dialog.close();approve.onclick=()=>{dialog.returnValue='approved';dialog.close();};dialog.onclose=()=>{const accepted=dialog.returnValue==='approved';dialog.remove();if(this.quietApproval===dialog)this.quietApproval=null;resolve(accepted);};dialog.showModal();cancel.focus();});
   }
