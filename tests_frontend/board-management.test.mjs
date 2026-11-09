@@ -239,6 +239,7 @@ test('Authentication labels and setup errors use the generated AppText pin',()=>
   assert.equal(T.setupErrors.board_type_mismatch,P.SetupBoardTypeMismatch);
   assert.notEqual(T.setupErrors.board_type_mismatch,T.verificationFailed);
   assert.equal(T.setupErrors.cannot_connect,T.verificationFailed);assert.equal(T.setupErrors.invalid_auth,T.verificationFailed);
+  assert.equal(T.setupErrors.invalid_response,T.verificationFailed);
 });
 
 test('Details Next submits a bare app hostname without secrets and waits for its checked native reply',()=>dom(async()=>{
