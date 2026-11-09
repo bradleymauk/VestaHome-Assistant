@@ -2,11 +2,19 @@ namespace VestaHome.Wpf.Resources.Text;
 
 public static partial class AppText
 {
-    public const string SettingsAddBoardHelp = "Open Vestaboard setup to add a new Vestaboard.";
-    public const string SettingsHeading = "Application settings";
+    #region Pinned to HA
+
     public const string SettingsDescription =
         "Manage your Vestaboards and application preferences.";
     public const string SettingsApplication = "Application";
+    public const string StartupBoard = "Set as startup default";
+
+    #endregion
+
+    #region WPF only
+
+    public const string SettingsAddBoardHelp = "Open Vestaboard setup to add a new Vestaboard.";
+    public const string SettingsHeading = "Application settings";
     public const string SettingsHomeAssistant = HomeAssistantApplicationName;
     public const string SettingsHomeAssistantDescription = "Manage the connection to " + HomeAssistantApplicationName + ".";
     public const string BoardsSettingsDescription =
@@ -22,7 +30,6 @@ public static partial class AppText
     public const string PopOutMonitoringDisabled = "Enable monitoring for this board in Boards settings to open its pop-out.";
     public const string BoardNotificationsHelp =
         "Requires global Vestaboard monitoring, global toast notifications, and this Vestaboard's monitoring. Your subscription choice is retained while disabled. Publish confirmations and operation errors use the global toast setting.";
-    public const string StartupBoard = "Set as startup default";
     public const string BoardFavoriteIndicatorHelp = "Favorite board — used as the startup default.";
     public const string BoardDefaultIndicator = "Default";
     public const string BoardIdentityPreviewHelp = "Vestaboard identity preview.";
@@ -72,4 +79,6 @@ public static partial class AppText
     public const string AiProviderUnavailableHelp = "This provider is not available yet.";
     public const string AiModelConfigured = "A model and protected API key are configured.";
     public const string AiModelNotConfigured = "Complete the model and API key fields to enable live AI generation.";
+
+    #endregion
 }

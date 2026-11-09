@@ -8,43 +8,28 @@ namespace VestaHome.Wpf.Resources.Text;
     Justification = "XAML references centralized application text through x:Static.")]
 public static partial class AppText
 {
+    #region Pinned to HA
+
     // HA imports a literal-only subset by file and symbol; keep those exports literal.
     // The legacy DeleteTitleCase export intentionally carries the approved lowercase copy.
     public const string DeleteTitleCase = "delete";
-    public const string Color = "Color";
-    public const string Location = "Location";
     public const string CategoryName = "Category name";
-    public const string Delete = DeleteTitleCase;
-    public const string Clear = "clear";
     public const string Recurrence = "Recurrence";
     public const string Boards = "Boards";
-    public const string SettingsVestaboards = "Vestaboards";
     public const string About = "About";
     public const string Diagnostics = "Diagnostics";
     public const string History = "History";
     public const string Settings = "Settings";
     public const string Playground = "Playground";
-    public const string UseInPlaygroundTooltip = "Load this reviewed board into the playground.";
     public const string UseInPlayground = "use in playground";
     public const string Cancel = "cancel";
     public const string Category = "Category";
     public const string Save = "save";
     public const string Random = "random";
     public const string Solid = "solid";
-    public const string SearchLabel = "Search";
-    public const string ApplicationName = "VestaHome";
     public const string HomeAssistantApplicationName = "VestaHome Assistant";
-    public const string MainWindowTitle = ApplicationName;
-    public const string Minimize = "Minimize";
     public const string Close = "Close";
-    public const string ProductVestaboard = "Vestaboard";
-    public const string ProductFlagship = "Flagship";
     public const string WorkspaceBoardLabel = "Board";
-    public const string CurrentBoardNotLoaded = "Current board has not been refreshed yet.";
-    public const string ProductNote = "Note";
-    public const string ProductNoteArray = "Note Array";
-    public const string ProductUnavailable = "Setup is not available yet.";
-    public const string UsePlayground = "use playground";
     public const string AlignmentLabel = "Alignment";
     public const string AlignLeft = "Align left";
     public const string AlignCenter = "Align center";
@@ -53,8 +38,44 @@ public static partial class AppText
     public const string AlignMiddle = "Align middle";
     public const string AlignBottom = "Align bottom";
     public const string ClearPlayground = "Clear";
-    public const string ClipboardUnavailable = "The Windows clipboard is currently unavailable.";
     public const string InvalidClipboardBitValue = "The clipboard does not contain a recognized logical bit value.";
+    public const string SelectionPasteOverflow = "The copied selection does not fit from the selected position.";
+    public const string TransitionTypeLabel = "Type";
+    public const string TransitionsHeading = "Transitions";
+    public const string PreviewTransition = "Preview transition";
+    public const string PreviewTransitionTooltip = "Preview transition in Playground";
+    public const string StopTransitionPreview = "Stop / Reset";
+    public const string TransitionIntervalLabel = "Step delay (ms)";
+    public const string TransitionIntervalTooltip =
+        "Time the physical board waits between transition steps. Use Device default to let the board choose the timing; a larger value makes the transition slower.";
+    public const string TransitionStepSizeLabel = "Step size";
+    public const string TransitionStepSizeTooltip =
+        "Number of rows, columns, diagonals, or individual bits the physical board advances in each transition step. A larger value changes more of the board at once.";
+    public const string UseFlapAnimationLabel = "Use physical flap animation for previews";
+    public const string FlapAnimationSpeedLabel = "Flap animation speed (1–5)";
+
+    #endregion
+
+    #region WPF only
+
+    public const string Color = "Color";
+    public const string Location = "Location";
+    public const string Delete = DeleteTitleCase;
+    public const string Clear = "clear";
+    public const string SettingsVestaboards = "Vestaboards";
+    public const string UseInPlaygroundTooltip = "Load this reviewed board into the playground.";
+    public const string SearchLabel = "Search";
+    public const string ApplicationName = "VestaHome";
+    public const string MainWindowTitle = ApplicationName;
+    public const string Minimize = "Minimize";
+    public const string ProductVestaboard = "Vestaboard";
+    public const string ProductFlagship = "Flagship";
+    public const string CurrentBoardNotLoaded = "Current board has not been refreshed yet.";
+    public const string ProductNote = "Note";
+    public const string ProductNoteArray = "Note Array";
+    public const string ProductUnavailable = "Setup is not available yet.";
+    public const string UsePlayground = "use playground";
+    public const string ClipboardUnavailable = "The Windows clipboard is currently unavailable.";
     public const string PopOutVisualization = "Pop out visualization";
     public const string VisualizationAlwaysOnTop = "Always on top";
 
@@ -68,7 +89,6 @@ public static partial class AppText
 
     public static string FormatBitsPasted(int count) => $"Pasted {count} bits at the selected position.";
 
-    public const string SelectionPasteOverflow = "The copied selection does not fit from the selected position.";
 
     public static string FormatReplacementWarning(int count) =>
         $"Preview updated with {count} unsupported character replacement{(count == 1 ? string.Empty : "s")}.";
@@ -113,17 +133,6 @@ public static partial class AppText
     public const string BoardProviderNotAvailable = "That board and API combination is planned but is not implemented yet.";
     public const string TestConnection = "test connection";
     public const string TransitionStrategyLabel = "Transition";
-    public const string TransitionTypeLabel = "Type";
-    public const string TransitionsHeading = "Transitions";
-    public const string PreviewTransition = "Preview transition";
-    public const string PreviewTransitionTooltip = "Preview transition in Playground";
-    public const string StopTransitionPreview = "Stop / Reset";
-    public const string TransitionIntervalLabel = "Step delay (ms)";
-    public const string TransitionIntervalTooltip =
-        "Time the physical board waits between transition steps. Use Device default to let the board choose the timing; a larger value makes the transition slower.";
-    public const string TransitionStepSizeLabel = "Step size";
-    public const string TransitionStepSizeTooltip =
-        "Number of rows, columns, diagonals, or individual bits the physical board advances in each transition step. A larger value changes more of the board at once.";
     public const string TransitionDeviceDefault = "device default";
     public const string TransitionClassic = "Classic";
     public const string TransitionClassicDescription = "Clear all at once, then build the new characters.";
@@ -136,9 +145,9 @@ public static partial class AppText
     public const string ToastNotificationsLabel = "Enable toast notifications";
     public const string RunAtStartupLabel = "Start " + ApplicationName + " with Windows";
     public const string ToastDurationLabel = "Toast duration (1–30s)";
-    public const string UseFlapAnimationLabel = "Use physical flap animation for previews";
-    public const string FlapAnimationSpeedLabel = "Flap animation speed (1–5)";
     public const string TestToast = "test toast";
     public const string TestToastTitle = ApplicationName + " notification";
     public const string TestToastMessage = "Toast notifications are configured and working.";
+
+    #endregion
 }

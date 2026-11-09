@@ -35,6 +35,19 @@ built. Native Linux HA/script runtime and owner device acceptance remain separat
 .\artifacts\tooling\python-3.14.8\python.exe -B -W error tools/build_private_preview.py --working-tree
 ```
 
+For a deployment candidate with updated WPF wording, pass the VestaHome
+checkout and the full approved commit SHA to the same command.
+
+```powershell
+.\artifacts\tooling\python-3.14.8\python.exe -B -W error tools/build_private_preview.py --working-tree --vestahome-source C:\Dev\Vestaboard --label-revision <approved-commit-sha>
+```
+
+Candidate preparation refreshes the AppText snapshots, prints the wording
+diff and records the commit in `contracts.lock.json` before validation.
+The importer checks each `Pinned to HA` region against its allowlist. Commit
+the updated pin, snapshots and generated labels together. Regular builds use
+the recorded pin.
+
 Do not confuse these three review surfaces:
 
 | Surface | What it can establish | What it cannot establish |

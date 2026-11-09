@@ -2,8 +2,16 @@ namespace VestaHome.Wpf.Resources.Text;
 
 public static partial class AppText
 {
-    public const string DiagnosticsLogOpened = "The diagnostic log was opened.";
+    #region Pinned to HA
+
     public const string DiagnosticsHeading = "Diagnostics";
+    public const string DiagnosticsRefresh = "refresh";
+
+    #endregion
+
+    #region WPF only
+
+    public const string DiagnosticsLogOpened = "The diagnostic log was opened.";
     public const string DiagnosticsDescription =
         "Review the local diagnostic log and Library database size. Logs exclude credentials and private message content.";
     public const string DiagnosticsLibraryFileLabel = "Active library file";
@@ -11,7 +19,6 @@ public static partial class AppText
     public static string FormatDiagnosticsLibrarySize(long bytes) => $"Local Library database size: {FormatFileSize(bytes)}";
     public const string DiagnosticsLogPathLabel = "Active log file";
     public const string DiagnosticsOpenFolder = "open log folder";
-    public const string DiagnosticsRefresh = "refresh";
     public const string DiagnosticsFolderOpened = "The diagnostic log folder was opened.";
     public const string DiagnosticsLogNotCreated = "The log file has not been created yet.";
 
@@ -23,4 +30,6 @@ public static partial class AppText
         1 => "1 byte",
         _ => $"{bytes:N0} bytes",
     };
+
+    #endregion
 }

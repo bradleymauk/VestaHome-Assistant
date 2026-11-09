@@ -2,15 +2,88 @@ namespace VestaHome.Wpf.Resources.Text;
 
 public static partial class AppText
 {
+    #region Pinned to HA
+
     public const string CopyLive = "Copy Live";
     public const string CopyLiveHelp = "Copy the current Live board to Playground";
+    public const string LiveBoardHeading = "Live board";
+    public const string GraphicButton = "Library";
+    public const string ClearPlaygroundTooltip = "Clear the playground board";
+    public const string OpenLibraryTooltip = "Open the library";
+    public const string OpenManage = "Open schedules and history";
+    public const string HistoryLoading = "Loading History…";
+    public const string ScheduleLoading = "Loading Schedule…";
+    public const string ScheduleHeading = "Schedule";
+    public const string PublishHeading = "Publish";
+    public const string PublishNow = "Publish";
+    public const string PublishNowOption = "now";
+    public const string PublishScheduledOption = "schedule";
+    public const string PublishActionTooltip = "Publish the current Playground preview to {0}";
+    public const string ScheduleActionTooltip = "Schedule the current Playground preview to {0}";
+    public const string RecurrenceTooltip = "Frequency";
+    public const string ScheduleReschedule = "reschedule";
+    public const string LibraryGraphicsTab = "Boards";
+    public const string LibraryTemplatesTab = "Templates";
+    public const string SaveMessageNamePlaceholder = "Name";
+    public const string SaveBoardHeading = "Save board";
+    public const string LibraryPreviewLabel = "preview";
+    public const string Overwrite = "overwrite";
+    public const string OverwriteRecoveryHelp = "The previous contents will be kept in Deleted\nThe existing category and position will stay unchanged.";
+    public const string LibraryCategoriesHeading = "Categories";
+    public const string LibraryNewCategoryDropHelp = "Click to create a category, or drop a board here to create a category and move it there.";
+    public const string LibraryCategoryAddHelp = "Create a new Library category.";
+    public const string LibraryCategoryEdit = "edit";
+    public const string LibraryCategoryDragHelp = "Drag to reorder category";
+    public const string AddLibraryCategory = "add category";
+    public const string AddLibraryCategoryHeading = "Add Library category";
+    public const string DeletedHeading = "Deleted";
+    public const string RestoreMessage = "restore";
+    public const string RestoreAllBundled = "restore all bundled";
+    public const string RestoreSelectedDeletedItems = "restore all selected";
+    public const string NoScheduledMessages = "no scheduled publishes";
+    public const string NoTemplatesAvailable = "no templates are available";
+    public const string DeleteSavedMessages = "Delete saved boards";
+    public const string CancelPublish = "cancel publish";
+    public const string KeepPublish = "keep publish";
+    public const string CancelPublishConfirmationTitle = "Cancel publish?";
+    public const string CancelSinglePublishConfirmation = "Cancel the 1 selected publish?";
+    public const string PermanentlyDeleteItem = "Permanently delete board";
+    public const string NoHistoryMessages = "no board publishes yet";
+    public const string ApplyGraphicTooltip = "Select a board to load it into the playground.";
+    public const string DeleteGraphicTooltip = "Move this board to Deleted.";
+    public const string DeleteTemplateTooltip = "Move this template to Deleted.";
+    public const string UseTemplateTooltip = "Select a template to load it into the playground.";
+    public const string GraphicRandomColorsTooltip = "Use a random mix of the selected colors.";
+    public const string GraphicSolidColorsTooltip = "Use one selected color.";
+    public const string GraphicDensityTooltip = "Adjust how many board positions the board fills.";
+    public const string LoadSavedMessageTooltip = "Load this saved board into the playground.";
+    public const string GraphicColorMode = "Colors";
+    public const string GraphicDensity = "Density";
+    public const string PreviousGraphics = "previous";
+    public const string NextGraphics = "next";
+    public const string ColorWhite = "White";
+    public const string ColorBlack = "Black";
+    public const string PlaygroundGuideTitle = "Playground guide";
+    public const string PlaygroundGuideKeyboardHeading = "Keyboard Map";
+    public const string PlaygroundGuideBitColumn = "Bit";
+    public const string PlaygroundGuideKeyColumn = "Key / Shortcut";
+    public const string PlaygroundGuideKeyboardBody = "Select a bit or range, then type. Letters, numbers, supported punctuation, and Space (blank) are entered directly. Backspace blanks the previous bit; Delete blanks the selection.";
+    public const string PlaygroundGuideClipboardHeading = "Copy and paste";
+    public const string PlaygroundGuideClipboardBody = "Ctrl+C copies the selected rectangular bit range in Vestaboard format.\n\nCtrl+X copies it and blanks the selection.\n\nCtrl+V pastes a copied range at the selected bit; a single copied bit fills the whole current selection.\n\nPasted ranges must fit on the board.";
+    public const string PlaygroundGuideSelectionHeading = "Mouse and keyboard selection";
+    public const string PlaygroundGuideSelectionBody = "Click a bit to select it.\n\nDrag across bits to select a rectangular range.\n\nShift-click extends the rectangular selection.\n\nAn Arrow key collapses the range and moves one bit from the first selected bit.\n\nShift+Arrow extends the range from its active endpoint.\n\nRight-click a selected bit to choose a value for the complete selection.";
+    public const string PlaygroundGuideHistoryHeading = "Edit history";
+
+    #endregion
+
+    #region WPF only
+
     public const string CopyLiveApplied = "Live board copied to Playground. Nothing published.";
     public const string AllLibraryCategories = "All categories";
     public const string LibraryCategoryResize = "Drag left or right to resize categories";
     public const string PlaygroundHeading = ApplicationName + " playground";
     public const string PlaygroundInitialDraft = "VESTAHOME PLAYGROUND";
     public const string PlaygroundBoardLabel = "Editable Vestaboard preview";
-    public const string LiveBoardHeading = "Live board";
     public const string NoBoardConfigured = "No board configured";
     public const string NoBoardConnected = "No board connected";
     public const string BoardNotConfigured = "Board not configured";
@@ -20,9 +93,6 @@ public static partial class AppText
     public const string PlaygroundUndoApplied = "Undid the last board edit.";
     public const string PlaygroundRedoApplied = "Restored the last undone board edit.";
     public const string PlaygroundVisualizationSource = "Playground preview";
-    public const string GraphicButton = "Library";
-    public const string ClearPlaygroundTooltip = "Clear the playground board";
-    public const string OpenLibraryTooltip = "Open the library";
     public const string AdvancedEditorButton = "Advanced";
     public const string AdvancedEditorText = "Text";
     public const string AdvancedEditorVbml = "VBML";
@@ -58,19 +128,8 @@ public static partial class AppText
     public const string AdvancedEditorApiReference = "Message format";
     public const string MessageLibraryHeading = ApplicationName + " library";
     public const string ManageHeading = ApplicationName + " Schedule";
-    public const string OpenManage = "Open schedules and history";
-    public const string HistoryLoading = "Loading History…";
-    public const string ScheduleLoading = "Loading Schedule…";
-    public const string ScheduleHeading = "Schedule";
-    public const string PublishHeading = "Publish";
-    public const string PublishNow = "Publish";
-    public const string PublishNowOption = "now";
-    public const string PublishScheduledOption = "schedule";
     public const string PublishNowOptionTooltip = "Publish the current playground immediately.";
     public const string PublishScheduledOptionTooltip = "Choose a date, time, and recurrence.";
-    public const string PublishActionTooltip = "Publish the current Playground preview to {0}";
-    public const string ScheduleActionTooltip = "Schedule the current Playground preview to {0}";
-    public const string RecurrenceTooltip = "Frequency";
     public const string PublishRequiresBoardTooltip = "Configure a board before publishing.";
     public const string ScheduleRequiresBoardTooltip = "Configure a board before scheduling.";
     public const string Schedule = ScheduleHeading;
@@ -82,13 +141,10 @@ public static partial class AppText
     public const string ScheduleWeekly = "Schedule Weekly";
     public const string ScheduleConflict = "Another active schedule already uses this board and time.";
     public const string ScheduleDelivered = "The scheduled board was published.";
-    public const string ScheduleReschedule = "reschedule";
     public const string SchedulePublishNow = "publish now";
     public const string StartupMissedScheduleAlertHeading = "Scheduled publish missed";
     public const string StartupMissedScheduleIgnore = "ignore";
     public const string StartupMissedScheduleReview = "go to schedule";
-    public const string LibraryGraphicsTab = "Boards";
-    public const string LibraryTemplatesTab = "Templates";
     public const string LibraryAiTab = "AI Composer";
     public const string LibraryIntegratedAiTab = "AI Composer- Integrated";
     public const string AiComposerHeading = "Compose a board";
@@ -193,9 +249,6 @@ public static partial class AppText
     public const string AiComposerResponseMissingJson = "The response does not contain a JSON object.";
     public const string AiComposerImportedBoard = "Imported board";
     public const string SaveMessageNameLabel = "Save current board as";
-    public const string SaveMessageNamePlaceholder = "Name";
-    public const string SaveBoardHeading = "Save board";
-    public const string LibraryPreviewLabel = "preview";
     public const string SaveCurrentBoardHelp = "Save the current board to the selected category.";
     public const string SaveMessageNameRequired = "Enter a board name of 1–80 characters.";
     public const string ProtectedLibraryBoardName = "This built-in board name is protected, including while deleted";
@@ -203,9 +256,7 @@ public static partial class AppText
     public const string SaveMessageRenameCollision = "This name is already used by another saved board";
     public const string SaveMessageAmbiguousCollision = "More than one existing board of this type has this name. Rename those items in Library before saving; nothing was overwritten.";
     public const string SaveMessageCollisionChanged = "The existing board changed. Save again to review the current match; nothing was overwritten.";
-    public const string Overwrite = "overwrite";
     public const string OverwriteExistingBoardHeading = "Overwrite existing board";
-    public const string OverwriteRecoveryHelp = "The previous contents will be kept in Deleted\nThe existing category and position will stay unchanged.";
     public const string BundledOverwriteRecoveryHelp = "Your board will replace this board in its category. The bundled original stays in Deleted. Restoring it keeps your saved replacement active under a unique revised name.";
     public const string RestoreOriginalHeading = "Restore bundled original?";
     public const string RestoreOriginalAction = "restore original";
@@ -215,15 +266,10 @@ public static partial class AppText
     public static string FormatOverwriteBoard(string name, string category) => $"{name} · {category}";
     public static string FormatRestoredNameSuffix(int number) => $" (restored {number})";
     public const string SavedMessagesHeading = "Saved";
-    public const string LibraryCategoriesHeading = "Categories";
     public const string LibraryNewCategoryDrop = AddLibraryCategory;
-    public const string LibraryNewCategoryDropHelp = "Click to create a category, or drop a board here to create a category and move it there.";
     public const string LibraryCategoryNameRequired = "Enter a category name of 1–80 characters.";
-    public const string LibraryCategoryAddHelp = "Create a new Library category.";
     public const string LibraryCategoryNameExists = "That category already exists";
-    public const string LibraryCategoryEdit = "edit";
     public const string LibraryCategoryReorder = "Reorder category";
-    public const string LibraryCategoryDragHelp = "Drag to reorder category";
     public const string LibraryCategoryKeep = "Keep templates in Saved";
     public const string LibraryCategoryDeleteAll = "Delete all templates";
     public const string AiKeyRequirementsLink = "API key setup requirements";
@@ -232,30 +278,17 @@ public static partial class AppText
     public static string FormatCategoryDeleteTitle(string? name) => $"Delete category '{name}'?";
     public static string FormatCategoryDeletion(int count) =>
         $"It contains {FormatLibraryTemplateCount(count)}. Delete all of them, or keep them in Saved.";
-    public const string AddLibraryCategory = "add category";
     public const string SaveCategoryAdd = "add";
-    public const string AddLibraryCategoryHeading = "Add Library category";
     public const string LibraryCategoryExists = "That category already exists.";
     public const string BundledTemplateTooltip = "bundled";
-    public const string DeletedHeading = "Deleted";
-    public const string RestoreMessage = "restore";
-    public const string RestoreAllBundled = "restore all bundled";
-    public const string RestoreSelectedDeletedItems = "restore all selected";
     public const string LibraryUnsavedChanges = "Library changes are not saved. Retry before exiting; unsaved changes will be lost.";
     public const string RetryLibrarySave = "Retry save";
     public const string DeletedTemplateDetail = "Template";
     public const string NoSavedMessages = "no saved boards";
-    public const string NoScheduledMessages = "no scheduled publishes";
-    public const string NoTemplatesAvailable = "no templates are available";
     public const string NoGraphicsAvailable = "no boards are available in this category";
-    public const string DeleteSavedMessages = "Delete saved boards";
     public const string DeleteSavedMessagesConfirmationTitle = DeleteSavedMessages + "?";
     public const string DeleteManageItems = "Delete selected boards";
-    public const string CancelPublish = "cancel publish";
     public const string CancelSelectedPublishes = "Cancel selected publishes";
-    public const string KeepPublish = "keep publish";
-    public const string CancelPublishConfirmationTitle = "Cancel publish?";
-    public const string CancelSinglePublishConfirmation = "Cancel the 1 selected publish?";
     public static string FormatCancelPublishConfirmation(int count) => count == 1
         ? CancelSinglePublishConfirmation : $"Cancel the {count} selected publishes?";
 
@@ -264,26 +297,12 @@ public static partial class AppText
     public const string DeleteHistoryConfirmationTitle = "Delete history?";
     public const string DeleteHistoryConfirmationHelp = "This permanently removes the selected publishes from history";
     public const string DeleteHistoryItem = "Delete history board";
-    public const string PermanentlyDeleteItem = "Permanently delete board";
-    public const string NoHistoryMessages = "no board publishes yet";
     public const string NoDeletedItems = "no deleted boards";
-    public const string ApplyGraphicTooltip = "Select a board to load it into the playground.";
-    public const string DeleteGraphicTooltip = "Move this board to Deleted.";
-    public const string DeleteTemplateTooltip = "Move this template to Deleted.";
-    public const string UseTemplateTooltip = "Select a template to load it into the playground.";
-    public const string GraphicRandomColorsTooltip = "Use a random mix of the selected colors.";
-    public const string GraphicSolidColorsTooltip = "Use one selected color.";
-    public const string GraphicDensityTooltip = "Adjust how many board positions the board fills.";
-    public const string LoadSavedMessageTooltip = "Load this saved board into the playground.";
     public const string BoardSelectorBusyTooltip = "A board selection change is in progress.";
     public const string BoardSelectorChooseTooltip = "Select a board or the local Playground.";
     public const string BoardSelectorLocalOnlyTooltip = "Only the local Playground is available. Use add board to configure a physical board.";
     public const string GraphicColorField = "Color Field";
     public const string DeletedDatePrefix = "deleted: ";
-    public const string GraphicColorMode = "Colors";
-    public const string GraphicDensity = "Density";
-    public const string PreviousGraphics = "previous";
-    public const string NextGraphics = "next";
     public const string GraphicCategoryBirthday = "Birthday";
     public const string GraphicCategorySports = "Sports";
     public const string GraphicCategoryMusic = "Music";
@@ -337,22 +356,10 @@ public static partial class AppText
     public const string ColorGreen = "Green";
     public const string ColorBlue = "Blue";
     public const string ColorViolet = "Violet";
-    public const string ColorWhite = "White";
-    public const string ColorBlack = "Black";
-    public const string PlaygroundGuideTitle = "Playground guide";
-    public const string PlaygroundGuideKeyboardHeading = "Keyboard Map";
     public const string PlaygroundGuideSelectionTab = "Selection";
     public const string PlaygroundGuideClipboardTab = "Copy/Paste";
-    public const string PlaygroundGuideBitColumn = "Bit";
-    public const string PlaygroundGuideKeyColumn = "Key / Shortcut";
     public const string PlaygroundGuideLettersKey = "A – Z";
     public const string PlaygroundGuideDigitsKey = "0 – 9";
-    public const string PlaygroundGuideKeyboardBody = "Select a bit or range, then type. Letters, numbers, supported punctuation, and Space (blank) are entered directly. Backspace blanks the previous bit; Delete blanks the selection.";
-    public const string PlaygroundGuideClipboardHeading = "Copy and paste";
-    public const string PlaygroundGuideClipboardBody = "Ctrl+C copies the selected rectangular bit range in Vestaboard format.\n\nCtrl+X copies it and blanks the selection.\n\nCtrl+V pastes a copied range at the selected bit; a single copied bit fills the whole current selection.\n\nPasted ranges must fit on the board.";
-    public const string PlaygroundGuideSelectionHeading = "Mouse and keyboard selection";
-    public const string PlaygroundGuideSelectionBody = "Click a bit to select it.\n\nDrag across bits to select a rectangular range.\n\nShift-click extends the rectangular selection.\n\nAn Arrow key collapses the range and moves one bit from the first selected bit.\n\nShift+Arrow extends the range from its active endpoint.\n\nRight-click a selected bit to choose a value for the complete selection.";
-    public const string PlaygroundGuideHistoryHeading = "Edit history";
 
     public static string FormatPlaygroundGuideHistoryBody(int capacity) =>
         $"Ctrl+Z undoes the most recent Playground edit.\n\nCtrl+Y redoes the most recently undone Playground edit.\n\nThe Playground remembers up to {capacity} undo states and {capacity} redo states.";
@@ -381,4 +388,6 @@ public static partial class AppText
     public static string FormatTemplateApplied(string name) => $"{name} template applied locally";
     public static string FormatLibraryAssetDeleted(string name) => $"Removed {name} from the gallery";
     public static string FormatLibraryAssetRestored(string name) => $"Restored {name} to the gallery";
+
+    #endregion
 }

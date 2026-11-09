@@ -1,6 +1,7 @@
 """Explicit offline contract import/check; never fetches or executes source."""
 
 import argparse
+import difflib
 import hashlib
 import json
 import re
@@ -109,6 +110,7 @@ LABEL_NAMES = {
         "SetupDiscoverHelp",
         "SetupAddressHelp",
         "SetupVerificationFailed",
+        "SetupBoardTypeMismatch",
         "SetupCredentialHelp",
         "SetupApiHeading",
         "SetupLocal",
@@ -322,6 +324,7 @@ def generated_ui_labels(contents):
 def load_lock():
     lock = json.loads((ROOT / "contracts.lock.json").read_text(encoding="utf-8"))
     overrides = lock.get("textResourceOverrides", {})
+    text_revision = lock.get("textResourceRevision")
     if (
         lock["schemaVersion"] != 1
         or lock["repository"] != SOURCE
@@ -329,6 +332,13 @@ def load_lock():
         or set(lock["files"]) != PATHS
         or any(not re.fullmatch(r"[a-f0-9]{64}", value) for value in lock["files"].values())
         or not isinstance(overrides, dict)
+        or (
+            text_revision is not None
+            and (
+                not isinstance(text_revision, str)
+                or not re.fullmatch(r"[a-f0-9]{40}", text_revision)
+            )
+        )
         or any(
             path not in PATHS
             or not path.startswith("src/VestaHome.Wpf/Resources/Text/AppText")
@@ -349,6 +359,73 @@ def authenticate(contents, lock):
     for path, data in contents.items():
         if hashlib.sha256(data).hexdigest() != expected[path]:
             raise ValueError("Contract hash mismatch; baseline is not updated automatically.")
+
+
+def git_blob(source, revision, path):
+    result = subprocess.run(
+        ["git", "-C", str(source), "show", f"{revision}:{path}"],
+        capture_output=True,
+        timeout=15,
+        check=False,
+    )
+    if result.returncode:
+        raise ValueError("Pinned source blob unavailable; Git output omitted.")
+    return result.stdout
+
+
+def refresh_ui_labels(source, revision):
+    """Refresh only the AppText export snapshot from an explicitly approved commit."""
+    if not re.fullmatch(r"[a-f0-9]{40}", revision):
+        raise ValueError("Pass the full approved VestaHome commit SHA.")
+    subprocess.run(
+        ["git", "-C", str(source), "cat-file", "-e", revision + "^{commit}"],
+        capture_output=True,
+        timeout=15,
+        check=True,
+    )
+    lock = load_lock()
+    contents = {path: (ROOT / "contracts" / path).read_bytes() for path in PATHS}
+    authenticate(contents, lock)
+    previous = UI_LABELS.read_bytes()
+
+    overrides = {}
+    changed = {}
+    for filename, names in LABEL_NAMES.items():
+        path = "src/VestaHome.Wpf/Resources/Text/" + filename
+        data = git_blob(source, revision, path)
+        regions = re.findall(
+            r"^\s*#region Pinned to HA[ \t]*\n(.*?)^\s*#endregion",
+            data.decode("utf-8"),
+            re.MULTILINE | re.DOTALL,
+        )
+        exports = re.findall(r"public const string (\w+) =", "\n".join(regions))
+        if sorted(exports) != sorted(names):
+            raise ValueError(f"{filename} Pinned to HA region differs from the importer allowlist.")
+        overrides[path] = hashlib.sha256(data).hexdigest()
+        if data != contents[path]:
+            changed[path] = data
+    labels = generated_ui_labels(contents | changed)
+    print(
+        "".join(
+            difflib.unified_diff(
+                previous.decode().splitlines(keepends=True),
+                labels.decode().splitlines(keepends=True),
+                fromfile="previous shared labels",
+                tofile=f"VestaHome {revision}",
+            )
+        )
+        or f"Shared label wording matches VestaHome {revision}.",
+        flush=True,
+    )
+    updated = lock | {"textResourceRevision": revision, "textResourceOverrides": overrides}
+    if updated == lock and not changed and labels == previous:
+        return
+    authenticate(contents | changed, updated)
+    for path, data in changed.items():
+        (ROOT / "contracts" / path).write_bytes(data)
+    if labels != previous:
+        UI_LABELS.write_bytes(labels)
+    (ROOT / "contracts.lock.json").write_bytes((json.dumps(updated, indent=2) + "\n").encode())
 
 
 def generated_values(contents):
@@ -379,6 +456,8 @@ def import_or_check(source=None):
     for path in sorted(PATHS):
         if source is None:
             data = (ROOT / "contracts" / path).read_bytes()
+        elif path in lock.get("textResourceOverrides", {}) and lock.get("textResourceRevision"):
+            data = git_blob(source, lock["textResourceRevision"], path)
         elif path in lock.get("textResourceOverrides", {}):
             # Reviewed uncommitted text is pinned by hash, independently of the
             # unchanged Git baseline. Never accept an automatic source refresh.
@@ -390,15 +469,7 @@ def import_or_check(source=None):
             except OSError:
                 raise ValueError("Reviewed text resource is unavailable.") from None
         else:
-            result = subprocess.run(
-                ["git", "-C", str(source), "show", lock["revision"] + ":" + path],
-                capture_output=True,
-                timeout=15,
-                check=False,
-            )
-            if result.returncode:
-                raise ValueError("Pinned source blob unavailable; Git output omitted.")
-            data = result.stdout
+            data = git_blob(source, lock["revision"], path)
         contents[path] = data
     authenticate(contents, lock)
     values = generated_values(contents)
@@ -522,7 +593,13 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--check", action="store_true")
     group.add_argument("--source", type=Path)
+    parser.add_argument("--label-revision", help="Refresh AppText from this full commit SHA.")
     arguments = parser.parse_args()
+    if arguments.label_revision:
+        if arguments.source is None:
+            parser.error("--label-revision requires --source.")
+        refresh_ui_labels(arguments.source, arguments.label_revision)
+        return
     import_or_check(arguments.source)
     print("Pinned contracts and generated logical vocabulary verified (offline).")
 

@@ -38,6 +38,7 @@ MODULES = (
     "source-editor.js",
     "bundled-source-identities.js",
     "rotation-editor.js",
+    "rotation-blank-source.js",
     "rotation-navigation.js",
     "deleted-rotations.js",
     "deleted-rotation-reader.js",
@@ -184,7 +185,9 @@ def working_tree_sources(root):
     return sources
 
 
-def package_bytes(sources, revision, metadata, *, working_tree=False, base_revision=None):
+def package_bytes(
+    sources, revision, metadata, *, working_tree=False, base_revision=None, label_revision=None
+):
     """Create deterministic committed preview or explicitly labelled working-tree review bytes."""
     if re.fullmatch(r"[0-9a-f]{40}", revision) is None:
         raise ValueError("Use a complete source commit identity.")
@@ -251,6 +254,8 @@ def package_bytes(sources, revision, metadata, *, working_tree=False, base_revis
             purpose="working-tree-review-candidate-not-a-release",
             installAcceptance=False,
         )
+    if label_revision:
+        evidence["appTextSourceCommit"] = label_revision
     files["PRIVATE_PREVIEW.json"] = (json.dumps(evidence, indent=2) + "\n").encode()
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
@@ -278,9 +283,25 @@ def main(argv=None):
         action="store_true",
         help="Build a labelled offline review candidate; never a committed/release artifact.",
     )
+    parser.add_argument("--vestahome-source", type=Path)
+    parser.add_argument("--label-revision", help="Approved full VestaHome commit SHA for AppText.")
     arguments = parser.parse_args(argv)
     if platform.python_version() != (ROOT / ".python-version").read_text().strip():
         raise ValueError("Use the repository-pinned Python to build this preview.")
+    if arguments.vestahome_source is not None or arguments.label_revision is not None:
+        if not (arguments.working_tree and arguments.vestahome_source and arguments.label_revision):
+            parser.error(
+                "Label refresh requires --working-tree, --vestahome-source and --label-revision."
+            )
+        from tools.import_contracts import refresh_ui_labels
+
+        refresh_ui_labels(arguments.vestahome_source, arguments.label_revision)
+        for script in ("validate.py", "validate_frontend.py"):
+            subprocess.run(
+                [sys.executable, "-B", "-W", "error", str(ROOT / "tools" / script)],
+                cwd=ROOT,
+                check=True,
+            )
     if (
         not arguments.working_tree
         and git_output("status", "--porcelain", "--untracked-files=no").strip()
@@ -291,7 +312,12 @@ def main(argv=None):
         sources = working_tree_sources(ROOT)
         snapshot = snapshot_identity(sources)
         payload = package_bytes(
-            sources, snapshot, typing_metadata(), working_tree=True, base_revision=revision
+            sources,
+            snapshot,
+            typing_metadata(),
+            working_tree=True,
+            base_revision=revision,
+            label_revision=arguments.label_revision,
         )
         if sources != working_tree_sources(ROOT):
             raise ValueError("Source changed while preparing the candidate.")
