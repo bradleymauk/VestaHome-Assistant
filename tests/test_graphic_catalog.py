@@ -144,7 +144,8 @@ class GraphicCatalogTests(unittest.TestCase):
                     run.side_effect = [
                         type("Result", (), {"returncode": 0, "stdout": contents[path]})()
                         for path in sorted(import_contracts.PATHS)
-                        if path not in lock.get("textResourceOverrides", {})
+                        if lock.get("textResourceRevision")
+                        or path not in lock.get("textResourceOverrides", {})
                     ]
                     with (
                         patch.object(
