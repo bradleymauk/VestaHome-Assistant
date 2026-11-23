@@ -145,7 +145,8 @@ async def test_pending_endpoint_bounds_origin_and_lifetime_without_exposing_key(
     await async_set_discovery_ready(hass, False)
     assert (await view.post(pending_request(payload))).status == 503
     await async_set_discovery_ready(hass, True)
-    assert (await view.post(pending_request(payload))).body == first.body
+    # Unproved intake is intentionally ephemeral; only proved originals persist.
+    assert (await view.post(pending_request(payload))).body != first.body
 
 
 async def test_pending_proof_checks_the_real_signature_and_still_grants_no_credential(hass):

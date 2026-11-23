@@ -12,6 +12,7 @@ from tests_ha.ws_helpers import connection
 
 
 async def request(hass, action="read", settings=None, *, admin=True):
+    await hass.async_block_till_done()
     client, responses = connection(hass, admin=admin)
     command = {"id": 1, "type": COMMAND, "action": action}
     if settings is not None:

@@ -56,7 +56,9 @@ async def check_lifecycle(hass, entry, existing_entities):
     assert all(registry.async_get(identity).area_id is None for identity in associated)
     assert associated <= selected_in_room(hass, first.id)
 
-    registry.async_update_entity(future.entity_id, area_id=override.id)
+    registry.async_update_entity(
+        future.entity_id, name="Synthetic entity override", area_id=override.id
+    )
     native.apply(current(), replace(current(), area_id=second.id))
     await hass.async_block_till_done()
     assert not associated & selected_in_room(hass, first.id)
