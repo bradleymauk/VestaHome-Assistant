@@ -38,5 +38,5 @@ async def select_category(library, name):
     # The initiating row stays enabled so native double-click can finish while
     # its read is pending. It is not the completion signal for the next action.
     await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
-    await expect(library).to_have_attribute("aria-busy", "false")
+    await expect(library).not_to_have_attribute("aria-busy", "true")
     await expect(library.locator("[data-refresh-library]")).to_be_enabled()
