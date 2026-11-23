@@ -28,7 +28,12 @@ export class LibraryNavigation {
   navigateLibraryCarousel(direction,{selectEdge=false}={}) {
     if(this.api.working||this.api.unresolved||this.api.dragging||this.api.view!=='graphics'||!this.api.galleryReady||![-1,1].includes(direction))return;
     const list=q(this.api.surface,'[data-items]'),scroll=libraryCarouselScrollState(list);
-    if(!selectEdge&&(direction<0?scroll.previous:scroll.next)){this.api.cancelHover();list.scrollLeft=libraryCarouselScrollTarget(list,direction);this.api.syncCarouselButtons();const arrow=q(this.api.surface,direction<0?'[data-carousel-prev]':'[data-carousel-next]');if(arrow.disabled&&this.api.activeElement===arrow)[...list.querySelectorAll('[data-item]')].at(direction<0?0:-1)?.focus();return;}
+    if(!selectEdge&&(direction<0?scroll.previous:scroll.next)){
+      this.api.cancelHover();const before=list.scrollLeft;list.scrollLeft=libraryCarouselScrollTarget(list,direction);
+      // At desktop zoom the browser can clamp below its reported scroll extent
+      // while a card still overhangs. An unmoving edge must not trap navigation.
+      if(Math.abs(list.scrollLeft-before)>1){this.api.syncCarouselButtons();const arrow=q(this.api.surface,direction<0?'[data-carousel-prev]':'[data-carousel-next]');if(arrow.disabled&&this.api.activeElement===arrow)[...list.querySelectorAll('[data-item]')].at(direction<0?0:-1)?.focus();return;}
+    }
     const offset=this.api.galleryOffset+direction*LIBRARY_THUMBNAILS,crossing=offset<0||offset>=this.api.entries.length,cursor=direction<0?this.api.itemPrevious:this.api.itemNext;
     if(crossing&&!cursor)return;
     const focused=this.api.activeElement,scope=this.api.pageScope,epoch=this.api.epoch,session=this.api.session;

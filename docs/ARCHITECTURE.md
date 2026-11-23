@@ -427,6 +427,10 @@ Carousel edge admission prefers measured first/last card rectangles relative
 to the visible frame. Rounded scrollWidth/clientWidth can disagree with actual
 scrollLeft clamping at fractional zoom; empty trailing padding does not require
 another arrow click. Metric-only fallback remains for unrendered geometry.
+If those rectangles still overhang but assigning the next card position cannot
+move scrollLeft, navigation advances through the same admitted bounded-window
+path instead of repeatedly assigning the browser's clamp. This changes no page
+authorization, generation check, selection ownership or receipt recovery.
 
 Explicit frontend timing additionally separates policy/delete wire wait, response
 validation and next-event-loop-turn delay. Backend delete timing separates worker

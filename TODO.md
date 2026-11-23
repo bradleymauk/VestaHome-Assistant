@@ -30,6 +30,16 @@ editor or external control. Browser helpers now wait for actual page completion,
 not the initiating row intentionally kept enabled for a native double-click.
 The updated installed-browser matrix remains required.
 
+Further installed-browser follow-through reproduces a live carousel edge stall:
+clientWidth 277, scrollWidth 938, actual scroll clamp 641.143 leaves a rendered
+card overhang. Navigation now falls through to the normal verified next-window
+path when a measured scroll assignment makes no progress. A fresh native Save
+also encountered uninitialized shared profiles after its native receipt had
+completed; that verified uninitialized state now sends no shared writes and
+does not mislabel the completed native Save. Pending-original recovery and
+invalid/unavailable proof rejection remain intact. These measured fixes pass
+24 focused cases and the complete 1,579-case frontend gate with zero skips.
+
 2026-11-23 publication checkpoint (BACK-150 / BACK-158):
 The complete pending integration passes the pinned offline foundation gate
 (2,358 tests) and frontend gate (1,575 tests). The frontend gate requires the

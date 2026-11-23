@@ -82,6 +82,18 @@ test('Narrow arrows reveal all admitted cards before requesting the next metadat
   await value.navigateLibraryCarousel(1);assert.deepEqual(value.pageEntries,last);assert.equal(list.scrollLeft,0);assert.equal(events.filter(event=>event.op).length,1);
 });
 
+test('An unscrollable zoomed card overhang advances instead of repeating the same clamped position',async()=>{
+  const {value,list,events,last}=narrowFixture();let left=641.1428833;
+  list.clientWidth=277;list.scrollWidth=938;
+  Object.defineProperty(list,'scrollLeft',{configurable:true,get:()=>left,set:position=>{left=Math.max(0,Math.min(641.1428833,position));}});
+  list.getBoundingClientRect=()=>({left:301.9910889,right:600.2857361});
+  list.querySelectorAll=()=>[0,236,472,708].map(position=>({offsetLeft:position,getBoundingClientRect:()=>({left:312.8482361+position-left,right:542.8482513+position-left})}));
+  assert.equal(libraryCarouselScrollState(list).next,true);
+  await value.navigateLibraryCarousel(1);
+  assert.deepEqual(value.pageEntries,last);assert.equal(list.scrollLeft,0);
+  assert.equal(events.filter(event=>event.op==='page_items').length,1);
+});
+
 test('Narrow previous returns to the prior window right edge before scrolling its cards',async()=>{
   const {value,list,events}=narrowFixture();value.galleryOffset=4;value.workspace.shadowRoot.activeElement=null;
   await value.navigateLibraryCarousel(-1);assert.equal(value.galleryOffset,0);assert.equal(list.scrollLeft,338);assert.equal(events.length,1);

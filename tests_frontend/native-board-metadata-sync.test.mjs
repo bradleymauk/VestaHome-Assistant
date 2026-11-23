@@ -19,7 +19,7 @@ function fixture(){
     let result;
     switch(request.op){
       case 'policy':result={collection,group:null,role:null};break;
-      case 'board_settings':result=page();break;
+      case 'board_settings':result=state.uninitialized?{collection,state:'uninitialized',snapshot:null,available:[],can_initialize:true,can_apply:false,review:'a'.repeat(64)}:page();break;
       case 'targets_activate':result={format:1,collection,targets:[]};break;
       case 'board_settings_candidates':result={collection,revision:String(state.revision),candidates:state.candidate&&!state.extra?[state.candidate]:[]};break;
       case 'board_settings_register':state.extra=state.candidate.profile;state.revision++;result=page();break;
@@ -42,6 +42,15 @@ test('Normal board setup/edit synchronizes metadata through existing receipts wi
 test('Lost shared metadata results are looked up before another edit and never replayed',async()=>{
   const {sync,snapshot,state,calls}=fixture();state.fail=true;await assert.rejects(sync.synchronize(snapshot,()=>{}));assert.ok(sync.client.pending);
   await sync.synchronize(snapshot,()=>{});assert.equal(sync.client.pending,null);assert.equal(calls.filter(row=>row.op==='board_settings_original').length,1);assert.equal(calls.filter(row=>row.op==='board_settings_update').length,1);
+});
+
+test('Confirmed native edits do not initialize absent shared settings or emit metadata writes',async()=>{
+  const {sync,snapshot,state,calls}=fixture();state.uninitialized=true;
+  await sync.synchronize(snapshot,()=>{});
+  assert.deepEqual(calls.map(row=>row.op),['policy','board_settings']);
+  assert.equal(state.revision,1);assert.equal(sync.client.pending,null);
+  state.uninitialized=false;await sync.synchronize(snapshot,()=>{});
+  assert.equal(state.row.appearance,'White');assert.equal(state.revision,2);
 });
 
 test('Retired settings and legacy Library cannot initiate shared metadata writes',async()=>{

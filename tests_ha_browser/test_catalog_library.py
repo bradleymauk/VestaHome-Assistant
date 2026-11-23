@@ -593,6 +593,8 @@ async def test_mixed_catalog_carousel_drag_order_move_and_new_category_survive_r
         await expect(edit.locator("[data-library-name]")).to_be_focused()
         await edit.locator("[data-close]").click()
         await expect(destination).to_have_accessible_name("Color (2)")
+        await expect(candle).to_be_enabled()
+        await expect(candle).to_have_attribute("draggable", "true")
         await candle.drag_to(library.locator("[data-add-category]"))
         await edit.locator("[data-library-name]").fill("Catalog moves")
         await edit.locator("[data-submit]").click()

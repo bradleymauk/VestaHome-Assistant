@@ -124,7 +124,12 @@ class VestaHomeView extends HTMLElement {
     this.refresh.title=UI_LABELS.RefreshCurrentBoard;this.refresh.setAttribute('aria-label',UI_LABELS.RefreshCurrentBoard);
     this.refresh.onclick = async () => {
       if (this.refresh.disabled) return;
-      if (!this.session.ready) { await this.load(); return; }
+      if (!this.session.ready) {
+        const generation=this.loadGeneration+1,wasFocused=this.shadowRoot.activeElement===this.refresh;
+        await this.load();
+        if(this.isConnected&&generation===this.loadGeneration)restoreActionFocus(this.shadowRoot,this.refresh,wasFocused);
+        return;
+      }
       const generation=this.session.generation,wasFocused=this.shadowRoot.activeElement===this.refresh;
       try{
         if(await this.session.refresh()&&this.isConnected&&generation===this.session.generation)await savedFeedback(this.refresh,{label:'Board refreshed'});

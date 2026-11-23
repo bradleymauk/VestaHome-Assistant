@@ -287,6 +287,15 @@ before the journal completes. Projection failure leaves explicit recovery with
 the original actor. Recovery by another administrator never transfers authorship.
 Native HA writes remain debounced; readback is not a native durability fence.
 
+After a confirmed native Save, frontend shared-profile synchronization first
+recovers any pending original and reads the current policy/settings proof. If
+that proof says shared settings are uninitialized, no shared profile exists to
+update: the native Save remains confirmed and no activation, registration,
+shared-settings initialization or profile write is sent. Shared initialization
+remains an explicit action. Once initialized, later native edits use the normal
+profile update and original-receipt recovery path. Unavailable or invalid proofs
+still fail; they are never treated as uninitialized.
+
 Removal captures its requesting admin, retains native-removals.json before actor
 projection and always attempts all-state schedule cleanup, even if metadata fails.
 Startup retries retained removal metadata and cleanup without recreating an entry

@@ -23,6 +23,10 @@ export class NativeBoardMetadataSync{
     if(status.state!=='ready')throw new Error('Library is unavailable.');
     check();if(client.pending){await client.original();check();}
     await client.refresh();check();
+    // Until shared settings are explicitly initialized there is no shared
+    // profile to update. The confirmed native edit remains authoritative; do
+    // not initialize shared policy implicitly or misreport that save as lost.
+    if(client.current.state==='uninitialized')return;
     const collection=client.current.collection;
     await client.call('targets_activate',{collection});check();
     await client.refresh();check();

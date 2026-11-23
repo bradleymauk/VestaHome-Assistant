@@ -706,7 +706,9 @@ async def test_accessible_status_and_focus_recovery(installation, browser_page, 
     assert await workspace.locator("[data-draft] .cell").all_text_contents() == draft
     await workspace.get_by_role("button", name="Reconnect", exact=True).click()
     await expect(workspace.locator("[data-send]")).to_be_enabled()
-    await expect(workspace.get_by_role("button", name="Reconnect", exact=True)).to_be_focused()
+    await expect(
+        workspace.get_by_role("button", name="Refresh current board", exact=True)
+    ).to_be_focused()
 
 
 async def test_host_theme_tokens_preserve_product_contrast_and_focus(installation, browser_page):
