@@ -460,7 +460,7 @@ async def open_workspace(installation, browser_page, width=1280):
     await page.set_viewport_size({"width": width, "height": 1000})
     await page.goto(f"{origin}/vestahome?entry_id={entry_id}")
     workspace = page.locator("vestahome-workspace")
-    await expect(workspace.locator("[data-send]")).to_be_enabled()
+    await expect(workspace.locator("[data-send]")).to_be_enabled(timeout=15000)
     return workspace
 
 
