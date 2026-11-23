@@ -11,7 +11,7 @@ from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.library_host import DATA_KEY
 from custom_components.vestahome.library_initialization import InstallationLibrary
 from tests_ha_browser.library_seed import connected_change
-from tests_ha_browser.library_ui import carousel_window, select_category
+from tests_ha_browser.library_ui import carousel_window, select_category, settle_carousel
 from tests_ha_browser.test_workspace import browser_engine as browser_engine
 from tests_ha_browser.test_workspace import browser_page as browser_page
 from tests_ha_browser.test_workspace import open_workspace
@@ -148,6 +148,7 @@ async def test_drag_reorder_cross_category_and_confirmed_new_category(
     await expect(library.locator("[data-items] .item-label")).to_have_text(
         ["First", "Third", "Second"]
     )
+    await settle_carousel(library)
     await library.locator('[data-view="graphics"]').click()
     await expect(library.locator("[data-thumbnail]")).to_have_count(3)
     second = library.get_by_role("button", name="Second", exact=True)
@@ -157,16 +158,36 @@ async def test_drag_reorder_cross_category_and_confirmed_new_category(
     await expect(library.locator("[data-items] .item-label")).to_have_text(
         ["Third", "Second", "First"]
     )
+    await settle_carousel(library)
     destination = library.locator(f'[data-category-id="{category}"]')
+    expected_source = await first.get_attribute("data-item")
+    await workspace.evaluate("""element=>{
+      const dialog=element.shadowRoot.querySelector('[data-permanent-library]');
+      element.syntheticDragSources=[];
+      element.syntheticDragOrigins=[];
+      dialog.addEventListener('pointerdown',event=>{
+        const row=event.target.closest('[data-item]');
+        if(row)element.syntheticDragOrigins.push({event:'pointerdown',id:row.dataset.item});
+      });
+      dialog.addEventListener('dragstart',event=>{
+        const row=event.target.closest('[data-item]');
+        if(row){element.syntheticDragSources.push(row.dataset.item);
+          element.syntheticDragOrigins.push({event:'dragstart',id:row.dataset.item});}
+      });
+    }""")
     await first.drag_to(destination)
+    assert await workspace.evaluate("element=>element.syntheticDragSources") == [expected_source], (
+        await workspace.evaluate("element=>element.syntheticDragOrigins")
+    )
     await expect(destination).to_have_accessible_name("Birthday (1)")
-    await destination.click()
+    await select_category(library, "Birthday")
     await expect(first).to_be_enabled()
     await first.drag_to(library.locator("[data-add-category]"))
     edit = workspace.get_by_role("dialog", name="Add Library category", exact=True)
     await expect(edit.locator("[data-library-name]")).to_be_focused()
     await edit.locator("[data-close]").click()
     await expect(destination).to_have_accessible_name("Birthday (1)")
+    await expect(first).to_have_attribute("draggable", "true")
     await first.drag_to(library.locator("[data-add-category]"))
     await edit.locator("[data-library-name]").fill("Events")
     await edit.locator("[data-submit]").click()

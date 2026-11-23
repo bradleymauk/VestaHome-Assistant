@@ -1,5 +1,7 @@
 """Visible Library navigation shared by browser modules without fixture import cycles."""
 
+import asyncio
+
 from playwright.async_api import expect
 
 
@@ -21,6 +23,19 @@ async def carousel_window(library, direction, position):
         await arrow.click()
         await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
     await expect(status).to_have_text(position)
+
+
+async def settle_carousel(library):
+    """Native follow-up drags target painted rows, not their earlier FLIP positions."""
+    await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
+    await asyncio.wait_for(
+        library.locator("[data-items]").evaluate("""async list=>{
+          const animations=list.getAnimations({subtree:true}).filter(animation=>
+            Number.isFinite(animation.effect?.getComputedTiming().endTime));
+          await Promise.all(animations.map(animation=>animation.finished.catch(()=>{})));
+        }"""),
+        timeout=15,
+    )
 
 
 async def select_category(library, name):

@@ -52,6 +52,10 @@ geometry fact is invalidated by changed rows or viewport metrics. All authority,
 revision and receipt checks remain owned by their existing paths.
 The complete frontend gate passes 1,581 cases with zero skips. Fresh installed
 browser acceptance and promotion of the matching bundle remain required.
+Native chained-drag qualification also waits for finite row-paint animations and
+checks the exact dragstart identity. Pointer-down/dragstart diagnostics distinguish
+a moving native hit target from a controller/persistence error without bypassing
+the normal gesture, authorization or receipt paths.
 
 2026-11-23 publication checkpoint (BACK-150 / BACK-158):
 The complete pending integration passes the pinned offline foundation gate
