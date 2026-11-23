@@ -40,6 +40,19 @@ does not mislabel the completed native Save. Pending-original recovery and
 invalid/unavailable proof rejection remain intact. These measured fixes pass
 24 focused cases and the complete 1,579-case frontend gate with zero skips.
 
+VestaHome validation at 8f7edd8 is now green, including Strict/Debug, the admitted
+checkpoint and all three actual Mac lanes:
+https://github.com/bradleymauk/VestaHome/actions/runs/45236933830.
+Remaining Assistant browser follow-through identified stale drag availability
+after cancelling a child modal and an unchanged registry update replacing an
+open board picker. Close now recomputes controls after retirement without
+focusing a reentrant opening. Equivalent rendered picker projections retain
+their option nodes under the same connection/admin identity. The final-edge
+geometry fact is invalidated by changed rows or viewport metrics. All authority,
+revision and receipt checks remain owned by their existing paths.
+The complete frontend gate passes 1,581 cases with zero skips. Fresh installed
+browser acceptance and promotion of the matching bundle remain required.
+
 2026-11-23 publication checkpoint (BACK-150 / BACK-158):
 The complete pending integration passes the pinned offline foundation gate
 (2,358 tests) and frontend gate (1,575 tests). The frontend gate requires the

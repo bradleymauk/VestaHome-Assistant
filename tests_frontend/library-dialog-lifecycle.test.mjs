@@ -35,6 +35,17 @@ test('Nested child cancellation preserves its parent draft and open state',()=>{
   child.close();assert.equal(parent.open,true);assert.equal(parent.input.value,'private draft');assert.equal(child.input.value,'');assert.equal(focus.calls,1);
 });
 
+test('Settled child close refreshes controls once after retirement and cannot focus a reentrant opening',()=>{
+  for(const reopen of [false,true]){
+    const dialog=surface(),events=[],target={focus:()=>events.push('focus')};let owner;
+    owner=new LibraryDialogLifecycle({state:()=>({connected:true,hasConnection:true}),
+      retire:()=>{events.push('retire');return target;},changed:()=>{events.push('controls');if(reopen)owner.present(dialog);}});
+    owner.present(dialog);dialog.close();
+    assert.deepEqual(events,reopen?['retire','controls']:['retire','controls','focus']);
+    assert.equal(dialog.open,reopen);
+  }
+});
+
 test('Reset disconnected missing-connection or detached origins cannot steal focus',()=>{
   for(const mode of ['resetting','connected','hasConnection','detached','suppressed']){
     const {owner,dialog,state,target,retired}=fixture();owner.present(dialog);

@@ -2,6 +2,13 @@ import {libraryError} from './library-client.js';
 const q=(root,selector)=>root.querySelector(selector);
 
 export const LIBRARY_THUMBNAILS=4;
+const measuredClamps=new WeakMap();
+function rememberClamp(list,direction){
+  const cards=list.querySelectorAll?.('[data-item]'),frame=list.getBoundingClientRect?.();
+  if(!cards?.length||!(list.clientWidth>0)||!Number.isFinite(list.scrollWidth))return;
+  measuredClamps.set(list,{direction,left:list.scrollLeft,width:list.clientWidth,extent:list.scrollWidth,
+    first:cards[0],last:cards[cards.length-1],frameWidth:frame?.right-frame?.left});
+}
 // Scroll the admitted four-card window before fetching another one. Fractional
 // layout rounding must not strand an enabled arrow at a subpixel edge.
 export function libraryCarouselScrollState(list) {
@@ -9,11 +16,14 @@ export function libraryCarouselScrollState(list) {
   if(![width,left,extent].every(Number.isFinite)||width<=0)return {previous:false,next:false};
   const cards=list.querySelectorAll?.('[data-item]'),frame=list.getBoundingClientRect?.();
   const first=cards?.[0]?.getBoundingClientRect?.(),last=cards?.[cards.length-1]?.getBoundingClientRect?.();
+  const known=measuredClamps.get(list),clamp=known&&known.left===left&&known.width===width&&known.extent===extent
+    &&known.first===cards?.[0]&&known.last===cards?.[cards.length-1]
+    &&Object.is(known.frameWidth,frame?.right-frame?.left)?known.direction:0;
   // Zoomed layout can clamp scrollLeft below scrollWidth-clientWidth. Navigate
   // onward once the actual cards fit; trailing padding is not another card.
   if([frame?.left,frame?.right,first?.left,last?.right].every(Number.isFinite)&&frame.right>frame.left)
-    return {previous:first.left<frame.left-1,next:last.right>frame.right+1};
-  return {previous:left>1,next:extent-width-left>1};
+    return {previous:clamp!==-1&&first.left<frame.left-1,next:clamp!==1&&last.right>frame.right+1};
+  return {previous:clamp!==-1&&left>1,next:clamp!==1&&extent-width-left>1};
 }
 export function libraryCarouselScrollTarget(list,direction) {
   const cards=[...list.querySelectorAll('[data-item]')],origin=cards[0]?.offsetLeft??0,positions=cards.map(card=>card.offsetLeft-origin),maximum=Math.max(0,list.scrollWidth-list.clientWidth);
@@ -33,6 +43,7 @@ export class LibraryNavigation {
       // At desktop zoom the browser can clamp below its reported scroll extent
       // while a card still overhangs. An unmoving edge must not trap navigation.
       if(Math.abs(list.scrollLeft-before)>1){this.api.syncCarouselButtons();const arrow=q(this.api.surface,direction<0?'[data-carousel-prev]':'[data-carousel-next]');if(arrow.disabled&&this.api.activeElement===arrow)[...list.querySelectorAll('[data-item]')].at(direction<0?0:-1)?.focus();return;}
+      rememberClamp(list,direction);this.api.syncCarouselButtons();
     }
     const offset=this.api.galleryOffset+direction*LIBRARY_THUMBNAILS,crossing=offset<0||offset>=this.api.entries.length,cursor=direction<0?this.api.itemPrevious:this.api.itemNext;
     if(crossing&&!cursor)return;
@@ -72,6 +83,11 @@ export class LibraryNavigation {
     if(this.api.working||this.api.unresolved||!this.api.galleryReady||this.api.view!=='graphics'||this.api.pageScope!==scope||this.api.epoch!==epoch||this.api.session!==session||!this.api.surface.open||!this.api.connected)return;
     const row=[...this.api.surface.querySelectorAll('[data-item]')].find(value=>value.dataset.item===identity);if(!row?.isConnected||row.disabled)return;
     row.scrollIntoView?.({block:'nearest',inline:'nearest'});
+    const list=this.api.surface.querySelector?.('[data-items]');
+    if((index===0||index===this.api.entries.length-1)&&list?.clientWidth>0&&Number.isFinite(list.scrollWidth)){
+      const direction=index===0?-1:1;
+      list.scrollLeft=direction<0?0:list.scrollWidth;rememberClamp(list,direction);this.api.syncCarouselButtons();
+    }
     if(revealOnly){if(this.api.selected?.id===identity)row.focus?.({preventScroll:true});return;}
     this.api.focusAfterElement=row;return this.api.selectLibraryItem(this.api.entries[index],row,{});
   }

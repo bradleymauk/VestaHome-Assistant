@@ -391,6 +391,17 @@ async def test_virtual_current_external_publish_detach_target_change_and_unload(
     await expect(workspace.locator("[data-current] .cell").first).to_have_text("A")
     await expect(workspace.locator("[data-draft] .cell").first).to_have_text("")
     await workspace.get_by_role("combobox", name="Board", exact=True).click()
+    # Reproduce the retained metadata update that previously replaced the open
+    # popup between pointer-down and selection, using the real read owner.
+    popup = workspace.locator(".board-target-options:popover-open")
+    retained = await popup.element_handle()
+    await workspace.evaluate("""async element=>{
+      const current=element.hass;
+      element.hass={...current,devices:{...current.devices},areas:{...current.areas}};
+      await element.nativeRoomRefresh.task;
+    }""")
+    assert await popup.evaluate("(element,original)=>element===original", retained)
+    await retained.dispose()
     await workspace.locator(f'.board-target-options [data-area-value="{installation[3]}"]').click()
     await expect(workspace.get_by_role("region", name="Live board", exact=True)).to_be_visible()
     await expect(workspace.locator("[data-picker]")).to_have_value(installation[3])

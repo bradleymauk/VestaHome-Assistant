@@ -318,6 +318,13 @@ class VestaHomeWorkspace extends VestaHomeView {
   updatePicker() {
     if (!this.picker) return;
     this.liveFavorite?.sync();
+    // Registry snapshots often change identity without changing this UI. Keep
+    // an open popup and its gesture targets when the rendered projection is
+    // identical. Connection and administrator changes always rebuild it.
+    const selected=this.entryId||this.capabilities.boards[0]?.entry_id||'';
+    const key=JSON.stringify([this.hass?.user?.is_admin===true,selected,
+      this.capabilities.boards.map(board=>[board.entry_id,boardIdentity(board,this.hass).outerHTML])]);
+    if(this.boardPicker?.isConnected&&this.boardPickerKey===key&&this.boardPickerConnection===this.hass?.connection)return;
     this.picker.replaceChildren(...this.capabilities.boards.map(board=>new Option(boardDisplayName(board,this.hass),board.entry_id)));
     this.picker.value=this.entryId||this.capabilities.boards[0]?.entry_id||'';
     if(this.picker.parentElement){
@@ -329,6 +336,7 @@ class VestaHomeWorkspace extends VestaHomeView {
       this.boardPicker=selectionPicker(this.picker,{groups:[{areas:boards}],label:UI_LABELS.WorkspaceBoardLabel,
         renderItem:board=>boardIdentity(board,this.hass),action});
       this.boardPicker.classList.add('board-target-picker');this.boardPicker.querySelector('.area-options').classList.add('board-target-options');this.picker.after(this.boardPicker);
+      this.boardPickerKey=key;this.boardPickerConnection=this.hass?.connection;
     }
   }
   cellAt(event) {

@@ -617,6 +617,7 @@ async def test_settings_categories_diagnostics_about_share_library_and_preserve_
         await expect(row).to_be_visible()
         await row.get_by_role("button", name="edit — Settings category", exact=True).click()
         await row.get_by_role("textbox").fill("Unsaved category")
+        await dismiss_tooltip(workspace, page)
         await row.get_by_role("textbox").press("Escape")
         await expect(settings).to_be_visible()
         await expect(row.get_by_role("textbox")).to_have_count(0)

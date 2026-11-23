@@ -431,6 +431,17 @@ If those rectangles still overhang but assigning the next card position cannot
 move scrollLeft, navigation advances through the same admitted bounded-window
 path instead of repeatedly assigning the browser's clamp. This changes no page
 authorization, generation check, selection ownership or receipt recovery.
+One ephemeral WeakMap remembers a physically measured scroll clamp only while
+scroll position, extent, viewport width and boundary row nodes still match.
+Replacement rows or changed geometry invalidate it. Boundary-key focus settles
+the native scroll limit before updating arrow availability. This is a DOM
+geometry fact, never a cached authority or permission decision.
+
+Native board picker refresh compares its actual rendered identity projection,
+selected entry, administrator flag and connection identity. Equivalent registry
+snapshots retain the open popup and option nodes. Display, selection, connection
+or administrator changes rebuild the picker through the existing path; transport
+authorization and native actions remain current at the backend.
 
 Explicit frontend timing additionally separates policy/delete wire wait, response
 validation and next-event-loop-turn delay. Backend delete timing separates worker

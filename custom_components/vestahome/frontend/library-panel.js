@@ -776,7 +776,7 @@ export class LibraryPanel {
   }
   getDialogLifecycle() {
     return this.dialogLifecycle??=new LibraryDialogLifecycle({state:()=>({working:this.working,resetting:this.resetting,connected:this.workspace.isConnected,hasConnection:Boolean(this.client.hass)}),
-      retire:dialog=>this.retireLibraryDialog(dialog)});
+      retire:dialog=>this.retireLibraryDialog(dialog),changed:()=>{if(this.library?.open)this.buttons();}});
   }
   retireLibraryDialog(dialog) {
     if(dialog===this.library)this.deferredBoardMove=this.deferredBoardDelete=null;

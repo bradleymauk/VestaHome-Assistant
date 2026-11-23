@@ -33,7 +33,10 @@ export class LibraryDialogLifecycle {
     record.retired=true;const suppressed=dialog.suppressClose;dialog.suppressClose=false;
     for(const input of dialog.querySelectorAll('input'))input.value='';
     q(dialog,'[data-error]').textContent=q(dialog,'[data-status]').textContent='';
-    const target=this.api.retire(dialog),state=this.api.state();
+    const target=this.api.retire(dialog);
+    this.api.changed?.();
+    if(dialog.open||!record.retired)return;
+    const state=this.api.state();
     if(!suppressed&&!state.resetting&&state.connected&&state.hasConnection&&target?.isConnected!==false&&!target?.disabled)target?.focus?.();
   }
 }

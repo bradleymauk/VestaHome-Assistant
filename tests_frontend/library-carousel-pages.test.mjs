@@ -94,6 +94,21 @@ test('An unscrollable zoomed card overhang advances instead of repeating the sam
   assert.equal(events.filter(event=>event.op==='page_items').length,1);
 });
 
+test('A measured final clamp disables the arrow until rows or viewport geometry change',async()=>{
+  const {value,list,q}=narrowFixture();let left=641.1428833;
+  value.galleryOffset=0;value.pageEntries=value.pageEntries.slice(0,4);value.itemNext=null;
+  list.clientWidth=277;list.scrollWidth=938;
+  Object.defineProperty(list,'scrollLeft',{configurable:true,get:()=>left,set:position=>{left=Math.max(0,Math.min(641.1428833,position));}});
+  list.getBoundingClientRect=()=>({left:301.9910889,right:600.2857361});
+  const rows=[0,236,472,708].map(position=>({offsetLeft:position,getBoundingClientRect:()=>({left:312.8482361+position-left,right:542.8482513+position-left})}));
+  list.querySelectorAll=()=>rows;
+  await value.navigateLibraryCarousel(1);
+  assert.equal(q('[data-carousel-next]').disabled,true);
+  assert.equal(libraryCarouselScrollState(list).next,false);
+  list.clientWidth=278;assert.equal(libraryCarouselScrollState(list).next,true);
+  list.clientWidth=277;rows[3]={...rows[3]};assert.equal(libraryCarouselScrollState(list).next,true);
+});
+
 test('Narrow previous returns to the prior window right edge before scrolling its cards',async()=>{
   const {value,list,events}=narrowFixture();value.galleryOffset=4;value.workspace.shadowRoot.activeElement=null;
   await value.navigateLibraryCarousel(-1);assert.equal(value.galleryOffset,0);assert.equal(list.scrollLeft,338);assert.equal(events.length,1);
