@@ -39,14 +39,14 @@ async def check_lifecycle(hass, entry, existing_entities):
         "sensor",
         DOMAIN,
         f"{entry.entry_id}_future_room_case",
-        config_entry_id=entry.entry_id,
+        config_entry=entry,
         device_id=original.device_id,
     )
     inherited = registry.async_get_or_create(
         "sensor",
         DOMAIN,
         f"{entry.entry_id}_future_inherited_room_case",
-        config_entry_id=entry.entry_id,
+        config_entry=entry,
         device_id=original.device_id,
     )
     associated = set(existing_entities) | {future.entity_id, inherited.entity_id}

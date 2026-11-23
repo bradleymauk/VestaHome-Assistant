@@ -9,6 +9,14 @@ receipt recovery remain unchanged. The failing setup passed 40 repetitions;
 Fresh hosted validation remains acceptance work. Parent evidence:
 `../Vestaboard/docs/validation/GITHUB_CLEANUP_2026-11-23.md`.
 
+The hosted installed-HA lane also exposed stale test fixtures: discovery readiness
+became asynchronous and pending requests now persist across readiness changes;
+entity registration takes the config-entry object. The isolated tests now await
+readiness using HA's disposable storage/notification owners and preserve the
+same pending original. Board-management drafts include polling cadence, and
+board-settings failures retain their sanitized response in assertion diagnostics.
+These changes affect tests only; fresh installed-HA acceptance remains required.
+
 2026-11-23 publication checkpoint (BACK-150 / BACK-158):
 The complete pending integration passes the pinned offline foundation gate
 (2,358 tests) and frontend gate (1,575 tests). The frontend gate requires the

@@ -1,16 +1,17 @@
 """Real HA view objects with synthetic hosts only; no socket or real configuration."""
 
-import asyncio
 import base64
 import json
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, PropertyMock, patch
 
 import pytest
 from aiohttp import web
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from homeassistant.setup import async_setup_component
 from yarl import URL
 
 from custom_components.vestahome.discovery import PATH, RESPONSE
@@ -28,6 +29,12 @@ from custom_components.vestahome.guided_enrollment_http import (
 )
 
 
+@pytest.fixture(autouse=True)
+async def notifications(hass):
+    """Pairing persistence and notifications use only HA's temporary config."""
+    assert await async_setup_component(hass, "persistent_notification", {})
+
+
 def test_schedule_is_lazy_and_idempotent():
     hass = SimpleNamespace(data={})
     with patch("custom_components.vestahome.discovery_http.async_when_setup") as when:
@@ -37,9 +44,9 @@ def test_schedule_is_lazy_and_idempotent():
     assert not hass.data["vestahome_discovery"]["ready"]
 
 
-async def test_registration_and_presence_require_completed_setup_and_deny_stop():
+async def test_registration_and_presence_require_completed_setup_and_deny_stop(hass):
     register = Mock()
-    hass = SimpleNamespace(data={}, is_stopping=False, http=SimpleNamespace(register_view=register))
+    hass.http = SimpleNamespace(register_view=register)
     with patch("custom_components.vestahome.discovery_http.async_when_setup"):
         async_schedule_discovery(hass)
     await _async_register(hass, "http")
@@ -49,16 +56,16 @@ async def test_registration_and_presence_require_completed_setup_and_deny_stop()
     assert isinstance(view, DiscoveryView)
     assert view.url == PATH and view.requires_auth is False
     assert (await view.get(None)).status == 503
-    async_set_discovery_ready(hass, True)
+    await async_set_discovery_ready(hass, True)
     response = await view.get(None)
     assert response.status == 200 and response.body == RESPONSE
     assert response.content_type == "application/json"
     assert response.headers["Cache-Control"] == "no-store"
-    async_set_discovery_ready(hass, False)
+    await async_set_discovery_ready(hass, False)
     assert (await view.get(None)).status == 503
-    async_set_discovery_ready(hass, True)
-    hass.is_stopping = True
-    assert (await view.get(None)).status == 503
+    await async_set_discovery_ready(hass, True)
+    with patch.object(type(hass), "is_stopping", new_callable=PropertyMock, return_value=True):
+        assert (await view.get(None)).status == 503
 
 
 def pending_request(payload, address="192.168.1.10"):
@@ -75,12 +82,10 @@ def pending_request(payload, address="192.168.1.10"):
     )
 
 
-async def test_secure_gateway_requires_an_active_generation_and_private_nonbrowser_peer():
+async def test_secure_gateway_requires_an_active_generation_and_private_nonbrowser_peer(hass):
     register = Mock()
-    config = SimpleNamespace(api=SimpleNamespace(use_ssl=False, port=8123))
-    hass = SimpleNamespace(
-        data={}, is_stopping=False, config=config, http=SimpleNamespace(register_view=register)
-    )
+    hass.config.api = SimpleNamespace(use_ssl=False, port=8123)
+    hass.http = SimpleNamespace(register_view=register)
     with patch("custom_components.vestahome.discovery_http.async_when_setup"):
         async_schedule_discovery(hass)
     await _async_register(hass, "http")
@@ -88,7 +93,7 @@ async def test_secure_gateway_requires_an_active_generation_and_private_nonbrows
     assert view.url == "/api/vestahome/gateway/secure"
     with pytest.raises(web.HTTPForbidden):
         await view.get(pending_request(b""))
-    async_set_discovery_ready(hass, True)
+    await async_set_discovery_ready(hass, True)
     with pytest.raises(web.HTTPForbidden):
         await view.get(pending_request(b"", "203.0.113.5"))
     browser = pending_request(b"")
@@ -97,13 +102,13 @@ async def test_secure_gateway_requires_an_active_generation_and_private_nonbrows
         await view.get(browser)
 
 
-async def test_http_credential_claim_requires_configured_loopback_before_issuance():
+async def test_http_credential_claim_requires_configured_loopback_before_issuance(hass):
     register = Mock()
-    hass = SimpleNamespace(data={}, is_stopping=False, http=SimpleNamespace(register_view=register))
+    hass.http = SimpleNamespace(register_view=register)
     with patch("custom_components.vestahome.discovery_http.async_when_setup"):
         async_schedule_discovery(hass)
     await _async_register(hass, "http")
-    async_set_discovery_ready(hass, True)
+    await async_set_discovery_ready(hass, True)
     view = register.call_args_list[4].args[0]
     request = pending_request(b"{}")
     request.secure = False
@@ -113,9 +118,9 @@ async def test_http_credential_claim_requires_configured_loopback_before_issuanc
     assert json.loads(result.body) == {"error": "enrollment_unavailable"}
 
 
-async def test_pending_endpoint_bounds_origin_and_lifetime_without_exposing_key():
+async def test_pending_endpoint_bounds_origin_and_lifetime_without_exposing_key(hass):
     register = Mock()
-    hass = SimpleNamespace(data={}, is_stopping=False, http=SimpleNamespace(register_view=register))
+    hass.http = SimpleNamespace(register_view=register)
     with patch("custom_components.vestahome.discovery_http.async_when_setup"):
         async_schedule_discovery(hass)
     await _async_register(hass, "http")
@@ -129,7 +134,7 @@ async def test_pending_endpoint_bounds_origin_and_lifetime_without_exposing_key(
         }
     ).encode()
     assert (await view.post(pending_request(payload))).status == 503
-    async_set_discovery_ready(hass, True)
+    await async_set_discovery_ready(hass, True)
     assert (await view.post(pending_request(payload, "203.0.113.5"))).status == 403
     assert (await view.post(pending_request(b" " * 2049))).status == 413
     first = await view.post(pending_request(payload))
@@ -137,26 +142,24 @@ async def test_pending_endpoint_bounds_origin_and_lifetime_without_exposing_key(
     assert first.headers["Cache-Control"] == "no-store"
     assert set(json.loads(first.body)) == {"version", "request", "state"}
     assert (await view.post(pending_request(payload))).body == first.body
-    async_set_discovery_ready(hass, False)
+    await async_set_discovery_ready(hass, False)
     assert (await view.post(pending_request(payload))).status == 503
-    async_set_discovery_ready(hass, True)
-    assert (await view.post(pending_request(payload))).body != first.body
+    await async_set_discovery_ready(hass, True)
+    assert (await view.post(pending_request(payload))).body == first.body
 
 
-async def test_pending_proof_checks_the_real_signature_and_still_grants_no_credential(tmp_path):
+async def test_pending_proof_checks_the_real_signature_and_still_grants_no_credential(hass):
     register = Mock()
-    hass = SimpleNamespace(data={}, is_stopping=False, http=SimpleNamespace(register_view=register))
+    hass.http = SimpleNamespace(register_view=register)
     with patch("custom_components.vestahome.discovery_http.async_when_setup"):
         async_schedule_discovery(hass)
     await _async_register(hass, "http")
-    async_set_discovery_ready(hass, True)
+    await async_set_discovery_ready(hass, True)
     views = [call.args[0] for call in register.call_args_list]
     intake, proof, identity = (
         next(view for view in views if type(view) is kind)
         for kind in (PendingEnrollmentView, EnrollmentProofView, EnrollmentIdentityView)
     )
-    hass.config = SimpleNamespace(path=lambda name: tmp_path / name)
-    hass.async_add_executor_job = asyncio.to_thread
     key = ec.generate_private_key(ec.SECP256R1())
     public = key.public_key().public_bytes(
         serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
@@ -201,7 +204,7 @@ async def test_pending_proof_checks_the_real_signature_and_still_grants_no_crede
         "installation_key",
         "signature",
     }
-    key_path = tmp_path / "vestahome-guided-identity" / "signing-key.der"
+    key_path = Path(hass.config.path("vestahome-guided-identity")) / "signing-key.der"
     key_path.write_bytes(b"broken")
     assert (await identity.post(signed_request)).status == 503
     assert key_path.read_bytes() == b"broken"

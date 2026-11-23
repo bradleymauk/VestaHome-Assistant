@@ -16,7 +16,10 @@ async def request(hass, action="read", settings=None, *, admin=True):
     command = {"id": 1, "type": COMMAND, "action": action}
     if settings is not None:
         command["settings"] = json.dumps(settings)
-    return await dispatch(hass, client, responses, command)
+    reply = await dispatch(hass, client, responses, command)
+    if action == "read" and admin:
+        assert reply["success"], reply
+    return reply
 
 
 async def test_board_settings_require_admin_before_any_metadata_or_write(hass, loaded):

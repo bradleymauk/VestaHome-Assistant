@@ -35,6 +35,7 @@ def draft(before):
                 "board_id",
                 "origin",
                 "subscribe_to_updates",
+                "poll_interval_minutes",
             )
             if key in board
         }
@@ -74,7 +75,7 @@ async def test_combined_native_name_area_polling_and_preferences_without_publish
         patch("custom_components.vestahome.coordinator.async_publish_message") as publish,
     ):
         saved = await request(hass, "save", edit)
-        assert saved["success"]
+        assert saved["success"], saved
         reload.assert_awaited_once_with(loaded.entry_id)
         publish.assert_not_called()
     assert loaded.title == "Synthetic renamed" and not loaded.pref_disable_polling
