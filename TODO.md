@@ -1,5 +1,14 @@
 # VestaHome Assistant work status
 
+2026-11-23 hosted CI follow-through (ENG-009 / BACK-040):
+The Windows Foundation failure occurred during synthetic session setup, at the
+test bridge's five-second worker completion bound. The test-only bound is now
+30 seconds; production CommitFence deadlines, authority/revision checks and
+receipt recovery remain unchanged. The failing setup passed 40 repetitions;
+46 session/guarded-ledger tests and the full 2,358-test pinned offline gate pass.
+Fresh hosted validation remains acceptance work. Parent evidence:
+`../Vestaboard/docs/validation/GITHUB_CLEANUP_2026-11-23.md`.
+
 2026-11-23 publication checkpoint (BACK-150 / BACK-158):
 The complete pending integration passes the pinned offline foundation gate
 (2,358 tests) and frontend gate (1,575 tests). The frontend gate requires the

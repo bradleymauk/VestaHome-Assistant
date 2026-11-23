@@ -143,7 +143,10 @@ class GuardedLedgerTests(unittest.IsolatedAsyncioTestCase):
             self.entered.set()
             await self.release.wait()
             future = self.pool.submit(call)
-            async with asyncio.timeout(5):
+            # Hosted Windows storage can take more than five seconds. This is
+            # only the test bridge's completion bound: the real CommitFence
+            # still independently rejects expired or revoked authorization.
+            async with asyncio.timeout(30):
                 while not future.done():
                     await asyncio.sleep(0.001)
             return future.result()
