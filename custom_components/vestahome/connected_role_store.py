@@ -11,10 +11,11 @@ import unicodedata
 from types import MappingProxyType
 from uuid import uuid4
 
-from .computer_policy import ComputerPolicyStore
+from .computer_policy import AUTHORITY_REFRESH_SCOPES, ComputerPolicyStore
 from .domain.connected_access import ROLES, Principal, group_identity
 from .gateway_approvals import ApprovalError
 from .gateway_authorization import _identity
+from .library_read_timing import policy_stage
 
 
 def initial():
@@ -30,6 +31,22 @@ def initial():
     )
 
 
+def _freeze_document(value):
+    if type(value) is dict:
+        return MappingProxyType({key: _freeze_document(part) for key, part in value.items()})
+    if type(value) is list:
+        return tuple(_freeze_document(part) for part in value)
+    return value
+
+
+def _copy_document(value):
+    if type(value) is MappingProxyType:
+        return {key: _copy_document(part) for key, part in value.items()}
+    if type(value) is tuple:
+        return [_copy_document(part) for part in value]
+    return value
+
+
 def validate(value):
     if type(value) is not dict or set(value) - {
         "client_versions",
@@ -38,6 +55,7 @@ def validate(value):
         "customization_operations",
         "auto_approval",
         "category_permissions",
+        "forgotten_computers",
     } != set(initial()):
         raise ApprovalError()
     if type(value["version"]) is not int or value["version"] != 2:
@@ -48,6 +66,15 @@ def validate(value):
         raise ApprovalError()
     groups, computers = value["groups"], value["computers"]
     if type(groups) is not dict or type(computers) is not dict:
+        raise ApprovalError()
+    forgotten = value.get("forgotten_computers", {})
+    if type(forgotten) is not dict or any(
+        client not in computers
+        or retired is not True
+        or type(computers[client]) is not dict
+        or computers[client].get("approved") is not False
+        for client, retired in forgotten.items()
+    ):
         raise ApprovalError()
     labels = value.get("client_labels", {})
     if type(labels) is not dict or len(labels) > 256:
@@ -136,6 +163,8 @@ class ConnectedRoleStore(ComputerPolicyStore):
         self.execution_epoch = 0
         self._snapshot = None
         self._writing = False
+        self._validated_bytes = None
+        self._validated_document = None
         if not self.path.is_absolute():
             raise ApprovalError()
 
@@ -145,32 +174,73 @@ class ConnectedRoleStore(ComputerPolicyStore):
         return self._snapshot
 
     def read(self):
-        value = super().read()
-        if not self._writing and self._snapshot != value:
+        return _copy_document(self.read_authority())
 
-            def freeze(part):
-                return (
-                    MappingProxyType({key: freeze(item) for key, item in part.items()})
-                    if type(part) is dict
-                    else part
-                )
+    def read_authority(self):
+        """Freshly verified immutable input; callers must resolve authority anew."""
+        with policy_stage("role_store"):
+            try:
+                value = super().read()
+            except BaseException:
+                self._clear_document_cache()
+                raise
+            if type(value) is dict:
+                value = _freeze_document(value)
+            if not self._writing and self._snapshot != value:
+                self._publish_snapshot(value)
+            return value
 
-            self._snapshot = freeze(value)
-        return value
+    def _clear_document_cache(self):
+        self._validated_bytes = self._validated_document = None
+
+    def _decode_document(self, data):
+        # The base reader has freshly checked paths, marker and bounded source
+        # bytes. Only identical bytes can reuse pure JSON/schema work; authority
+        # captures and decisions still run. Mutable readers copy at their boundary.
+        if self._validated_document is not None and self._validated_bytes == data:
+            return self._validated_document
+        self._clear_document_cache()
+        value = super()._decode_document(data)
+        self._validated_document = _freeze_document(value)
+        self._validated_bytes = data
+        return self._validated_document
+
+    def _publish_snapshot(self, value):
+        def freeze(part):
+            return (
+                MappingProxyType({key: freeze(item) for key, item in part.items()})
+                if type(part) is dict
+                else part
+            )
+
+        self._snapshot = freeze(value)
+
+    def _after_replace(self, value, refresh_scopes):
+        self._clear_document_cache()
+        # Approval watchers can wake before the worker finishes directory sync.
+        self._publish_snapshot(value)
+        super()._after_replace(value, refresh_scopes)
 
     def change(self, expected, mutate, before_commit=None):
         # Synchronous dispatch guards observe revocation before the worker can commit.
         self.execution_epoch += 1
         return self._change(expected, mutate, before_commit)
 
-    def change_presentation(self, expected, mutate, before_commit):
+    def change_presentation(
+        self, expected, mutate, before_commit, *, refresh_scopes=AUTHORITY_REFRESH_SCOPES
+    ):
         """Commit display metadata without advancing the authority execution fence."""
 
         def presentation_only(value):
             authority = json.dumps(
                 {
                     key: value.get(key)
-                    for key in (*initial(), "auto_approval", "category_permissions")
+                    for key in (
+                        *initial(),
+                        "auto_approval",
+                        "category_permissions",
+                        "forgotten_computers",
+                    )
                 },
                 sort_keys=True,
             )
@@ -178,21 +248,29 @@ class ConnectedRoleStore(ComputerPolicyStore):
             if authority != json.dumps(
                 {
                     key: value.get(key)
-                    for key in (*initial(), "auto_approval", "category_permissions")
+                    for key in (
+                        *initial(),
+                        "auto_approval",
+                        "category_permissions",
+                        "forgotten_computers",
+                    )
                 },
                 sort_keys=True,
             ):
                 raise ApprovalError()
 
-        return self._change(expected, presentation_only, before_commit)
+        return self._change(
+            expected, presentation_only, before_commit, refresh_scopes=refresh_scopes
+        )
 
-    def _change(self, expected, mutate, before_commit):
+    def _change(self, expected, mutate, before_commit, *, refresh_scopes=AUTHORITY_REFRESH_SCOPES):
         if type(expected) is not int or expected < 0 or not callable(before_commit):
             raise ApprovalError()
         self._writing = True
+        self._clear_document_cache()
         self._snapshot = None
         try:
-            return super().change(expected, mutate, before_commit)
+            return super().change(expected, mutate, before_commit, refresh_scopes=refresh_scopes)
         finally:
             self._writing = False
             try:
@@ -239,6 +317,7 @@ class ConnectedRoleStore(ComputerPolicyStore):
                 value["restore_pending"]
                 or type(client) is not str
                 or client not in value["computers"]
+                or client in value.get("forgotten_computers", {})
             ):
                 raise ApprovalError()
             if type(approved) is not bool:

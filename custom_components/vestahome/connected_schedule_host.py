@@ -308,6 +308,12 @@ class ConnectedScheduleHost:
                 raise ScheduleError("invalid_schedule_request")
         await self.connected._call(access.check)
         admission()
+        if op == "schedule_change" and request["change"]["op"] == "delete_selected":
+            return dict(
+                collection=value.context[2],
+                operation_id=request["change"]["request_id"],
+                outcome="committed",
+            )
         entries = await self.project(
             access, state["entries"], quiet, timing_edits=request.get("timing_edits") == 1
         )
@@ -508,13 +514,14 @@ class ConnectedScheduleHost:
         store = self.store
         change = request["change"]
         op = change["op"]
-        if op not in {"create", "edit", "delete"}:
+        if op not in {"create", "edit", "delete", "delete_selected"}:
             raise ScheduleError("invalid_schedule_request")
+        deleting = op in {"delete", "delete_selected"}
         private, confirmed = request["private"], request["confirmed"]
         source_generation = None
         row = None
         native = None
-        if op != "delete":
+        if not deleting:
             fields = definition(change["definition"])
             from .domain.publication_content import decode
             from .domain.rotations import BoardRotation
@@ -533,12 +540,22 @@ class ConnectedScheduleHost:
         def authorize(state):
             nonlocal row, source_generation
             current()
-            if request.get("rotation", False) and op != "delete":
+            if request.get("rotation", False) and not deleting:
                 source_generation = self.library.connected_rotations.validate_sources_on_worker(
                     access, rotation
                 )
             if state.get("connected", {}).get("collection") != settings.context[2]:
                 raise ScheduleError("connected_library_changed")
+            if op == "delete_selected":
+                if not confirmed or not change["confirm"]:
+                    raise ScheduleError("connected_confirmation_required")
+                current_rows = {entry["id"]: entry for entry in state["entries"]}
+                for expected in change["entries"]:
+                    entry = current_rows.get(expected["id"])
+                    if entry is None or entry["revision"] != expected["revision"]:
+                        raise ScheduleError("stale_schedules")
+                    require(access, "CancelSchedule", entry)
+                return
             row = next((entry for entry in state["entries"] if entry["id"] == change["id"]), None)
             if row is not None:
                 require(access, "CancelSchedule" if op == "delete" else "EditSchedule", row)

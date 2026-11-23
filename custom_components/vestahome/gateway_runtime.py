@@ -17,6 +17,7 @@ from .gateway_ledger_store import LedgerStore
 from .gateway_management import GatewayManagement
 from .gateway_management_host import STATE_KEY
 from .gateway_sessions import GatewaySessions
+from .gateway_unpair_store import UnpairReviewStore
 
 RUNTIME_KEY = "vestahome_gateway_runtime"
 STOP_SECONDS = 60
@@ -136,6 +137,8 @@ class _Provider:
     async def close(self):
         self.retire()
         try:
+            if self.manager is not None and self.manager.unpair_store is not None:
+                await self.manager.unpair_store.drain()
             if self.host is not None:
                 await self.host.async_stop()
         finally:
@@ -267,8 +270,34 @@ class GatewayRuntime:
             if not self._current(revision):
                 await self._provider.close()
                 return False
-            self._provider.manager.notify_unpair = self._notify_unpair_review
-            self.hass.data[STATE_KEY] = self._provider.manager
+            provider = self._provider
+            if configuration.managed:
+
+                async def activate_settled():
+                    if not self._current(revision) or self._provider is not provider:
+                        raise ApprovalError()
+                    await provider.coordinator.activate()
+                    if not self._current(revision) or self._provider is not provider:
+                        raise ApprovalError()
+
+                provider.manager.activate_after_commit = activate_settled
+            provider.manager.notify_unpair = self._notify_unpair_review
+            if computers is not None:
+                provider.manager.unpair_store = UnpairReviewStore(
+                    directory / "unpair-review.json", self.hass.async_add_executor_job
+                )
+                await provider.manager.restore_pending_unpair(
+                    self.hass,
+                    lambda owner: (
+                        owner is provider.owner
+                        and self._current(revision)
+                        and self._provider is provider
+                    ),
+                )
+            if not self._current(revision):
+                await provider.close()
+                return False
+            self.hass.data[STATE_KEY] = provider.manager
             self.status = "configured"
             return True
         except Exception:

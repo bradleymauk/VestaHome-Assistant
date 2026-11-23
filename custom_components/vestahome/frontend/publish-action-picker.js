@@ -34,7 +34,10 @@ export class PublishActionPicker{
     const query=this.search.value.trim().toLocaleLowerCase();this.choices.replaceChildren();this.list.replaceChildren();this.buttons=[];let count=0;
     const header=element('div');header.className='script-picker-head';header.append(element('span','Name'),element('span','Area'));this.list.append(header);
     for(const group of scriptGroups(this.current.actions,this.owner.workspace.hass,this.metadata,query)){
-      const section=element('div'),heading=element('h3',group.name);section.setAttribute('role','group');section.setAttribute('aria-label',group.name);heading.className='script-picker-category';section.append(heading);
+      const section=element('div');
+      if(group.name!=='Scripts'){
+        const heading=element('h3',group.name);section.setAttribute('role','group');section.setAttribute('aria-label',group.name);heading.className='script-picker-category';section.append(heading);
+      }
       for(const row of group.rows){
         const option=element('option',row.name);option.value=row.registry_id;option.disabled=!row.available;this.choices.append(option);
         const button=element('button'),icon=element('ha-icon'),name=element('span',row.name),area=element('span',row.area);button.type='button';button.className='script-picker-row';button.dataset.scriptChoice=row.registry_id;button.setAttribute('role','option');button.setAttribute('aria-label',`${row.name} · ${row.area}`);button.disabled=!row.available;icon.setAttribute('icon',row.icon);icon.setAttribute('aria-hidden','true');area.className='script-picker-area';button.append(icon,name,area,actionStateBadge(row));button.onclick=()=>{if(button.disabled||!this.admitted())return;this.key=row.registry_id;this.choices.value=this.key;this.lock();};this.buttons.push(button);section.append(button);count++;

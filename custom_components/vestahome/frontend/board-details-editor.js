@@ -5,6 +5,8 @@ import {specialBitChoices,choiceField} from './special-bit.js';
 import {areaPicker,areaPickerStyles} from './area-picker.js';
 import {validatedField,setFieldError} from './field-validation.js';
 import {buttonFamily} from './button-families.js';
+import {integerStepper} from './integer-stepper.js';
+import {BOARD_POLL_INTERVAL,validBoardPollInterval} from './board-settings-client.js';
 
 export const setBoardFieldError=setFieldError;
 
@@ -20,6 +22,7 @@ export function validateBoardDetails(fields,{adding=false,physical=true}={}){
   const name=fields.name.value.trim();check(fields.name,Boolean(name)&&[...name].length<=256&&!/[\x00-\x1f\x7f]/u.test(name),T.setupErrors.invalid_name);
   if(adding){fields.boardId.value=fields.boardId.value.trim().toUpperCase();check(fields.boardId,/^[A-Z0-9_-]{1,128}$/.test(fields.boardId.value),T.setupErrors.invalid_board_id);}
   if(physical&&fields.origin.required)check(fields.origin,Boolean(fields.origin.value.trim()),T.setupErrors.invalid_origin);
+  if(physical&&fields.pollInterval)check(fields.pollInterval,validBoardPollInterval(Number(fields.pollInterval.value)),T.pollIntervalInvalid);
   return valid;
 }
 
@@ -53,8 +56,16 @@ export function boardDetailsEditor({fields,adding=false,physical=true,thumbnail,
     button.onclick=()=>{if(fields.appearance.disabled)return;fields.appearance.value=finish;bits.dataset.finish=finish;for(const choice of colors.children)choice.setAttribute('aria-pressed',String(choice===button));};colors.append(button);
   }
   fields.appearance.hidden=true;const color=choiceField(T.color,colors),bit=choiceField(UI_LABELS.SpecialBitLabel,bits),pair=document.createElement('div');pair.className='board-color-bit';color.append(fields.appearance);pair.append(color,bit);root.append(pair);
-  const area=field(locationLabel,fields.area);area.dataset.boardField='location';area.append(areaPicker(fields.area,{hass,areas,label:locationLabel}));root.append(area);
-  if(physical&&preferences){const local=document.createElement('div');local.className='board-monitoring-row';local.append(field(T.polling,fields.polling),field(T.subscribe,fields.subscribe));root.append(local);}
+  const area=field(locationLabel,fields.area);area.dataset.boardField='location';area.append(areaPicker(fields.area,{hass,areas,label:locationLabel}));
+  if(physical&&fields.pollInterval){
+    const row=document.createElement('div');row.className='board-location-polling';
+    const interval=field(T.pollInterval,fields.pollInterval);interval.dataset.boardField='poll-interval';
+    fields.pollInterval.setAttribute('aria-label',T.pollInterval);
+    integerStepper(fields.pollInterval,{increment:BOARD_POLL_INTERVAL.increment});
+    for(const button of interval.querySelectorAll('.integer-stepper-buttons button'))button.dataset.boardRowAction='';
+    row.append(area,interval);root.append(row);
+  }else root.append(area);
+  if(physical&&preferences){const local=document.createElement('div');local.className='board-monitoring-row';local.append(field(T.polling,fields.polling));root.append(local);}
   return root;
 }
 
@@ -77,6 +88,9 @@ export const boardDetailsStyles=`
   .board-details-fields .board-detail-field:has([data-setup-discover])>input{width:calc(100% - var(--board-field-inset));margin-inline-end:0;}
   .board-details-fields .board-setup-area-icon{left:40px;top:36px;bottom:auto;}
   .board-details-fields .board-detail-field>select{padding-inline-start:42px;}
+  .board-details-fields .board-location-polling{display:grid;grid-template-columns:minmax(0,1fr) minmax(145px,26%);gap:16px;align-items:start;}
+  .board-details-fields [data-board-field="poll-interval"]>.integer-stepper{margin-inline-start:var(--board-field-inset);}
+  .board-details-fields [data-board-field="poll-interval"]>.integer-stepper>input{min-width:0;margin:0;}
   .board-details-fields .board-monitoring-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;}
   .board-details-fields .board-monitoring-row>label.board-detail-field{display:flex;flex-wrap:wrap;gap:8px;margin:0 var(--board-field-inset);}
   .board-details-fields .board-monitoring-row .field-error{flex-basis:100%;margin:0;}

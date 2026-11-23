@@ -22,6 +22,9 @@ test('Shared record navigation clamps page and boundary keys without wrapping or
 test('Connected Schedule uses WPF row actions and separates edit permission from cancellation',()=>withRecordDom(()=>{
   const panel=schedule(),rows=panel.q('[data-rows]').children;
   assert.equal(rows[0].querySelector('.schedule-select').getAttribute('role'),'option');
+  assert.ok(rows[0].querySelector('.schedule-device-bit'));
+  assert.doesNotMatch(rows[0].className,/schedule-row-error/);
+  assert.match(rows[1].className,/schedule-row-error/);
   assert.deepEqual(rows[0].querySelector('.schedule-actions').children.map(button=>button.dataset.scheduleAction),['edit','delete']);
   const edit=rows[1].querySelector('[data-schedule-action="edit"]');
   assert.equal(edit.textContent,'edit schedule');
@@ -29,7 +32,7 @@ test('Connected Schedule uses WPF row actions and separates edit permission from
   assert.equal(edit.title,'Edit timing and target');
   assert.equal(rows[1].querySelector('[data-schedule-action="delete"]').disabled,false);
   assert.equal(rows[1].querySelector('.schedule-reason').parentElement,rows[1].querySelector('.record-row-metadata'));
-  assert.equal(rows[1].querySelector('.schedule-device-bit'),null);
+  assert.equal(rows[1].querySelector('.schedule-device-bit').getAttribute('aria-hidden'),'true');
   assert(rows[1].querySelector('[data-board-status="synced"]'));
   assert.equal(rows[0].querySelector('[data-schedule-action="delete"]').getAttribute('aria-label'),UI_LABELS.CancelPublish+': 2030-01-02T03:04');
   assert(rows[7].querySelector('.schedule-actions').children.every(button=>button.disabled));
@@ -44,11 +47,21 @@ test('Schedule page keys select through the point-read owner; modified arrows mo
   panel.key(key(choice,'End',{ctrlKey:true}),panel.page.entries[0],0);assert.equal(reads.length,1);assert.equal(rows[7].querySelector('.schedule-select').focused,true);
   assert.equal(rows.filter(row=>row.querySelector('.schedule-select').tabIndex===0).length,1);
 }));
-test('Schedule Delete never publishes or skips cancellation admission and repeated keys do not reopen confirmation',()=>withRecordDom(()=>{
-  const panel=schedule(),calls=[];panel.ask=(op,entry)=>calls.push([op,entry.id]);const choice=panel.q('[data-rows]').children[0].querySelector('.schedule-select');
+test('Schedule Delete dispatches a single eligible cancellation directly and ignores repeated keys',()=>withRecordDom(()=>{
+  const panel=schedule(),calls=[];panel.cancelEntries=entries=>calls.push(entries.map(row=>row.id));const choice=panel.q('[data-rows]').children[0].querySelector('.schedule-select');
   for(const extra of [{isComposing:true},{altKey:true},{repeat:true},{defaultPrevented:true}])panel.key(key(choice,'Delete',extra),panel.page.entries[0],0);
   panel.key(key(choice,'Delete'),panel.page.entries[7],7);assert.equal(calls.length,0);
-  panel.key(key(choice,'Delete'),panel.page.entries[0],0);assert.deepEqual(calls,[['delete','0']]);panel.client.pending={};panel.key(key(choice,'Delete'),panel.page.entries[0],0);assert.equal(calls.length,1);
+  panel.key(key(choice,'Delete'),panel.page.entries[0],0);assert.deepEqual(calls,[['0']]);panel.client.pending={};panel.key(key(choice,'Delete'),panel.page.entries[0],0);assert.equal(calls.length,1);
+}));
+test('Scheduled Shift range and Select All skip entries without cancellation permission',()=>withRecordDom(()=>{
+  const panel=schedule(),entries=panel.page.entries,choices=panel.q('[data-rows]').querySelectorAll('.schedule-select');
+  panel.cancelSelection=new Set();panel.selectedId=entries[1].id;entries[3].can_cancel=false;
+  panel.toggleCancellation(entries[4],{shiftKey:true});
+  assert.deepEqual([...panel.cancelSelection],['1','2','4']);
+  panel.key(key(choices[4],'ArrowDown',{shiftKey:true}),entries[4],4);
+  assert.deepEqual([...panel.cancelSelection],['1','2','4','5']);
+  panel.key(key(choices[5],'a',{ctrlKey:true}),entries[5],5);
+  assert.deepEqual([...panel.cancelSelection],['0','1','2','4','5','6']);
 }));
 test('Private Schedule selection changes focus/selection without fetching or revealing content',()=>withRecordDom(()=>{
   const panel=schedule(),row=panel.q('[data-rows]').children[7],choice=row.querySelector('.schedule-select');panel.client.request=()=>assert.fail('Private row fetched content');panel.run=()=>assert.fail('Private row admitted content');

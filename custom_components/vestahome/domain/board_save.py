@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 from uuid import UUID
 
+from ..const import DEFAULT_POLL_INTERVAL_MINUTES, POLL_INTERVAL_OPTION, valid_poll_interval
 from .board_settings import MAX_BOARDS, BoardSettings, BoardSettingsError, identity
 from .configuration import normalize_setup_origin
 from .hardware_identity import board_identity
@@ -23,6 +24,7 @@ class NativeBoardSettings:
     board_id: str = ""
     origin: str = ""
     subscribe_to_updates: bool = True
+    poll_interval_minutes: int = DEFAULT_POLL_INTERVAL_MINUTES
 
     @classmethod
     def from_document(cls, value):
@@ -31,6 +33,7 @@ class NativeBoardSettings:
             "board_id",
             "origin",
             "subscribe_to_updates",
+            POLL_INTERVAL_OPTION,
         } != {
             "entry_id",
             "name",
@@ -63,6 +66,10 @@ class NativeBoardSettings:
             or any(ord(character) < 32 for character in value["name"])
             or type(value["virtual"]) is not bool
             or type(value["polling"]) is not bool
+            or not valid_poll_interval(
+                value.get(POLL_INTERVAL_OPTION, DEFAULT_POLL_INTERVAL_MINUTES)
+            )
+            or (value["virtual"] and POLL_INTERVAL_OPTION in value)
             or value.get("special_bit", "Heart") not in ("Heart", "Degree")
             or (value["device_id"] is None and value["area_id"] is not None)
         ):
@@ -84,6 +91,11 @@ class NativeBoardSettings:
             **({"board_id": self.board_id} if self.board_id else {}),
             **({"origin": self.origin} if self.origin else {}),
             **({"subscribe_to_updates": False} if not self.subscribe_to_updates else {}),
+            **(
+                {POLL_INTERVAL_OPTION: self.poll_interval_minutes}
+                if not self.virtual and self.poll_interval_minutes != DEFAULT_POLL_INTERVAL_MINUTES
+                else {}
+            ),
         }
 
     def accepts_intermediate(self, current, proposed):
@@ -99,6 +111,8 @@ class NativeBoardSettings:
             and current.name in (self.name, proposed.name)
             and current.area_id in (self.area_id, proposed.area_id)
             and current.polling in (self.polling, proposed.polling)
+            and current.poll_interval_minutes
+            in (self.poll_interval_minutes, proposed.poll_interval_minutes)
             and current.special_bit in (self.special_bit, proposed.special_bit)
         )
 

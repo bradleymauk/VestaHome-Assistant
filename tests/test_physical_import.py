@@ -181,6 +181,21 @@ class PhysicalImportFixture(ConnectedLibraryFixture):
 
 
 class PhysicalImportTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCase):
+    async def test_existing_association_accepts_independent_operations_without_native_overwrite(
+        self,
+    ):
+        await self.setup_import()
+        source = self.source | dict(board_id="hardware-board")
+        before = dict(self.entries.entry.data)
+        for actor in ("alice", "owner", "admin"):
+            reviewed = await self.review(actor=actor, profile=source)
+            result = await self.commit(reviewed, actor=actor, credential=None)
+            self.assertEqual(result["status"], "ready")
+        self.assertEqual(len(self.entries.entry.options[OPTION]), 3)
+        self.assertEqual(self.entries.entry.data, before)
+        self.assertEqual(self.creations, [])
+        self.assertEqual(self.entries.reloads, [])
+
     async def test_all_approved_roles_review_without_key_or_writes_and_auto_match_room(self):
         await self.setup_import()
         before = {path: path.read_bytes() for path in self.directory.rglob("*") if path.is_file()}

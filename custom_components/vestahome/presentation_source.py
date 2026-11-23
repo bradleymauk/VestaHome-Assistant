@@ -17,6 +17,16 @@ class PresentationSource:
         return lambda: None
 
     @callback
+    def _notify_current(self, owner):
+        changes = getattr(owner, "refresh_changes", None)
+        if changes is None or self.closed:
+            return
+        observed = (self.last_update_success, self.data)
+        if observed != getattr(self, "_last_signaled_current", None):
+            self._last_signaled_current = observed
+            changes.notify(("display",))
+
+    @callback
     def async_add_presentation_listener(self, update, close):
         if self.closed or len(self._presentation_listeners) >= MAX_PRESENTATION_LISTENERS:
             raise OperationBusy()

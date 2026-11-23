@@ -7,6 +7,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import call, patch
 
 from custom_components.vestahome import backup
 from custom_components.vestahome.computer_host import KEY, Computers, execution_guard
@@ -28,6 +29,26 @@ class ComputerPolicyTests(unittest.TestCase):
         self.addCleanup(root.cleanup)
         self.path = Path(root.name) / "computers.json"
         self.store = ComputerPolicyStore(self.path)
+
+    def test_role_read_checks_both_files_and_every_parent_without_skipping_ancestor_denial(self):
+        from custom_components.vestahome import computer_policy
+
+        with patch.object(computer_policy, "_plain", wraps=computer_policy._plain) as checked:
+            self.store.read()
+        expected = [call(self.path, directory=False), call(self.store.marker, directory=False)]
+        expected.extend(call(parent, directory=True) for parent in self.path.parents)
+        self.assertEqual(checked.call_args_list, expected)
+        ancestor = self.path.parents[-1]
+
+        def reject_ancestor(path, *, directory):
+            if path == ancestor:
+                raise ApprovalError()
+
+        with (
+            patch.object(computer_policy, "_plain", side_effect=reject_ancestor),
+            self.assertRaises(ApprovalError),
+        ):
+            self.store.read()
 
     def test_default_auto_approval_is_false_and_no_client_access_is_invented(self):
         value = self.store.read()

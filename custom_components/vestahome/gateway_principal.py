@@ -43,26 +43,55 @@ class HaPrincipal:
             raise GatewayAuthorizationError() from None
 
     def __init__(self, hass, connection, owner, is_current, now):
-        self._active = True
-        self._remove = None
-        self._listeners = []
-        self._commit_fences = set()
-        self._key = object()
-        self._notification = self._invalidate
+        self._initialize(hass, owner, is_current, now)
         self._socket_bound = True
         try:
-            self._loop = asyncio.get_running_loop()
-            self._hass, self._auth = hass, hass.auth
             self._connection, self._user = connection, connection.user
-            self._owner, self._is_current, self._now = owner, is_current, now
             self._subscriptions = connection.subscriptions
-            if type(self._subscriptions) is not dict or not callable(is_current):
+            if type(self._subscriptions) is not dict:
                 raise GatewayAuthorizationError()
             self.user_id = _identity(self._user.id)
             self.token_id = _identity(connection.refresh_token_id)
             self._token = self._auth.async_get_refresh_token(self.token_id)
         except Exception:
             raise GatewayAuthorizationError() from None
+
+    def _initialize(self, hass, owner, is_current, now):
+        self._active = True
+        self._remove = None
+        self._listeners = []
+        self._commit_fences = set()
+        self._key = object()
+        self._notification = self._invalidate
+        self._socket_bound = False
+        try:
+            self._loop = asyncio.get_running_loop()
+            self._hass, self._auth = hass, hass.auth
+            self._owner, self._is_current, self._now = owner, is_current, now
+            if not callable(is_current):
+                raise GatewayAuthorizationError()
+        except Exception:
+            raise GatewayAuthorizationError() from None
+
+    @classmethod
+    def restore_unpair(cls, hass, owner, is_current, user_id, token_id, *, now=time.time):
+        """Retain the exact live credential named by a stored unpair request."""
+        retained = cls.__new__(cls)
+        retained._initialize(hass, owner, is_current, now)
+        try:
+            retained.user_id, retained.token_id = _identity(user_id), _identity(token_id)
+            retained._connection = None
+            retained._token = retained._auth.async_get_refresh_token(retained.token_id)
+            if retained._token is None:
+                raise GatewayAuthorizationError()
+            retained._user = retained._token.user
+            retained.check()
+            retained._observe_identity(hass.bus.async_listen)
+            retained.check()
+            return retained
+        except BaseException:
+            retained.close()
+            raise
 
     def _observe_identity(self, listen):
         self._listen = listen

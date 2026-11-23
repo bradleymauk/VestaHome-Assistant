@@ -1,0 +1,94 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {deletedFixture} from './deleted-rotation-fixture.mjs';
+import {withRecordDom} from './record-test-dom.mjs';
+
+async function run(f,command){
+  const work=f.view.lifecycle(command);
+  if(command!=='restore'){
+    for(let index=0;index<300&&!f.view.review?.open;index++)await Promise.resolve();
+    assert.equal(f.view.review?.open,true);f.view.review.querySelector('footer').children.at(-1).click();
+  }
+  await work;
+}
+async function fixture(document,count,command='restore'){
+  const f=await deletedFixture(document,count+1);
+  if(command==='delete'){f.owner.view='saved';for(const row of f.state.entries)Object.assign(row,{trashed:false,deleted_utc:null});}
+  await f.initialize();await f.view.selectSection('rotations');
+  f.owner.pageScope={generation:'100',authority:{collection:f.collection,policy_revision:'4'},category_id:null,trashed:command!=='delete',recent:true,users_only:command==='delete'};
+  f.owner.categoryPage={generation:'100',entries:[],counts:{active:'7',deleted:'8'}};
+  f.owner.deletedOriginalSnapshot={generation:'100',entries:[]};
+  f.owner.itemNext={collection_id:f.collection,generation:'100',scope:[command==='delete'?'catalog-user-items-recent':'catalog-items-recent',null,command!=='delete'],position:'5',identity:f.root};
+  f.owner.watchOwnedLibrary();
+  f.view.selection=new Set(f.view.filtered().slice(0,count).map(row=>row.id));f.state.requests=[];f.view.list.scrollTop=420;
+  return f;
+}
+
+for(const count of [128,129,200])for(const command of ['delete','restore','purge'])test(`${count} rotation ${command} reuses the verified catalog with fresh per-batch proof`,()=>withRecordDom(async document=>{
+  const f=await fixture(document,count,command),survivor=f.view.filtered().at(-1),row=f.view.rows.get(survivor.id).row;
+  await run(f,command);
+  assert.equal(f.state.executions,Math.ceil(count/64));assert.equal(f.owner.refreshes,0);
+  assert.equal(f.view.rows.get(survivor.id).row,row);assert.equal(f.view.list.scrollTop,420);
+  assert.equal(f.owner.pageScope.generation,String(100+f.state.executions));assert.equal(f.owner.categoryPage.generation,f.owner.pageScope.generation);
+  assert.equal(f.owner.itemNext.generation,f.owner.pageScope.generation);assert.equal(f.owner.deletedOriginalSnapshot.generation,f.owner.pageScope.generation);
+  assert.deepEqual(f.owner.categoryPage.counts,{active:'7',deleted:'8'});assert.equal(f.owner.policyWatch.context.scope,f.owner.pageScope);
+  assert.equal(f.state.requests.filter(request=>['rotation_items','rotation_categories'].includes(request.op)).length,0);
+  assert.equal(f.state.requests.filter(request=>request.op==='policy').length,1+3*Math.ceil(count/64));
+  assert.equal(f.q('[data-error]').textContent,'');
+}));
+
+for(const mode of ['cursor','rail','authority','originals'])test(`Unknown board ${mode} proof retains observation refresh fallback`,()=>withRecordDom(async document=>{
+  const f=await fixture(document,129),scope=f.owner.pageScope;
+  if(mode==='cursor')f.owner.itemNext={...f.owner.itemNext,scope:['other',null,true]};
+  if(mode==='rail')f.owner.categoryPage.generation='99';
+  if(mode==='authority')f.owner.pageScope.authority={...scope.authority,policy_revision:'3'};
+  if(mode==='originals')f.owner.deletedOriginalSnapshot.generation='99';
+  await run(f,'restore');assert.equal(f.state.executions,3);assert.equal(f.owner.pageScope,scope);
+  assert.equal(f.owner.pageScope.generation,'100');assert.equal(f.owner.itemNext.generation,'100');
+}));
+
+test('Verified rotation-only settlement retires the old deferred observation context',()=>withRecordDom(async document=>{
+  const f=await fixture(document,129),watch=f.owner.policyWatch,old=watch.context;
+  watch.deferred={ticket:watch.ticket,context:old,policy:{generation:'101'}};
+  await run(f,'restore');assert.equal(f.owner.refreshes,0);assert.equal(watch.deferred,null);
+  assert.equal(watch.current(old),false);assert.equal(watch.context.scope,f.owner.pageScope);
+}));
+
+for(const mode of ['permission','revision','generation','authority','retired'])test(`Catalog ${mode} drift stops before the next rotation transaction`,()=>withRecordDom(async document=>{
+  const f=await fixture(document,200);let changed=false;
+  f.state.hook=request=>{
+    if(changed||request.op!=='policy'||f.state.executions!==1)return;changed=true;
+    if(mode==='generation')f.state.generation++;
+    if(mode==='authority')f.state.revision='5';
+    if(mode==='permission')f.view.catalog.entries.at(-1).can_restore=false;
+    if(mode==='revision')f.view.catalog.entries.at(-1).revision='99';
+    if(mode==='retired')f.owner.librarySession++;
+  };
+  // The last catalog row is the survivor; corrupt an unsubmitted selected row.
+  const remaining=f.view.filtered()[100];
+  if(['permission','revision'].includes(mode))f.state.hook=request=>{
+    if(changed||request.op!=='policy'||f.state.executions!==1)return;changed=true;
+    if(mode==='permission')remaining.can_restore=false;else remaining.revision='99';
+  };
+  await run(f,'restore');assert.equal(f.state.executions,1);
+  if(mode==='retired')assert.equal(f.q('[data-error]').textContent,'');else assert.match(f.q('[data-error]').textContent,/64 of 200/);
+}));
+
+test('Catalog replacement during the fresh proof cancels rather than borrowing another projection',()=>withRecordDom(async document=>{
+  const f=await fixture(document,129);let policies=0;
+  f.state.hook=request=>{if(request.op==='policy'&&++policies===2)f.view.catalog={...f.view.catalog};};
+  await run(f,'restore');assert.equal(f.state.executions,0);
+}));
+
+for(const mode of ['missing','scope','permissions','omitted-delta'])test(`${mode} retains the full metadata-read fallback`,()=>withRecordDom(async document=>{
+  const f=await fixture(document,129);
+  if(mode==='missing')f.view.catalog={...f.view.catalog,entries:f.view.catalog.entries.slice(1)};
+  if(mode==='scope')f.view.catalog={...f.view.catalog,scope:{...f.view.scope,generation:'99'}};
+  if(mode==='permissions'){
+    let removed=false;f.state.hook=request=>{if(!removed&&request.op==='policy'){removed=true;delete f.view.catalog.entries[0].can_edit;}};
+  }
+  if(mode==='omitted-delta')f.state.mode='omit-delta';
+  await run(f,'restore');assert.equal(f.state.executions,3);
+  assert.ok(f.state.requests.some(request=>request.op==='rotation_items'));
+  if(mode==='omitted-delta')assert.equal(f.owner.refreshes,3);
+}));

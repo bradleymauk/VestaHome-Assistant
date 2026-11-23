@@ -22,6 +22,16 @@ fatal-warning/no-skip rules remain enabled. They do not use real certificates,
 native TLS negotiation, HA authentication, installed pinned routing or physical
 devices; those acceptance boundaries remain separate from offline results.
 
+## Installed owner HA access
+
+Use the HA API, the authorized Samba configuration share, or the Codex in-app
+browser for owner-instance work. Firefox is excluded from owner-instance
+deployment and verification. Keep the repository's existing restriction on
+stored HA credentials. The browser route uses an authorized administrator
+session, and the API route requires a key explicitly supplied for that task.
+If those live routes cannot establish administrator readiness, preserve the
+installed component while the owner restores an authorized route.
+
 ## Reproducible setup and execution
 
 BACK-148's tests_ha/test_board_room_lifecycle.py uses the real device/entity/Area

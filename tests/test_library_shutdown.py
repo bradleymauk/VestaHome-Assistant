@@ -2,16 +2,86 @@
 
 import asyncio
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from custom_components.vestahome.library_database import LibraryStorageError
-from custom_components.vestahome.library_host import LibraryHost
-from tests.test_animation_player import SocketFreeTestLoop
+from custom_components.vestahome.library_host import LibraryHost, _retained_executor_job
+from custom_components.vestahome.schedule_runtime import ScheduleRuntime
+from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 
 
 class LibraryShutdownTests(unittest.IsolatedAsyncioTestCase):
-    loop_factory = SocketFreeTestLoop
+    loop_factory = PollingWorkerLoop
+
+    async def test_owned_scheduler_exits_without_ha_background_cancellation(self):
+        owner = self.owner()
+        scheduler = owner.scheduler = ScheduleRuntime(owner.service, lambda _: None, lambda: "UTC")
+        entered = asyncio.Event()
+
+        async def tick():
+            entered.set()
+
+        scheduler.tick = tick
+        scheduler.start()
+        await entered.wait()
+        with patch("custom_components.vestahome.library_host._LOGGER.error") as logged:
+            await owner.async_stop(None)
+        self.assertTrue(scheduler.task.done())
+        self.assertFalse(scheduler.task.cancelled())
+        self.assertEqual(owner.service.state, "closed")
+        logged.assert_not_called()
+
+    async def test_retained_executor_drains_actual_work_after_ha_background_cancellation(self):
+        owner = self.owner()
+        loop = asyncio.get_running_loop()
+        entered, release = Event(), Event()
+        background = {loop.create_future()}
+        executor = ThreadPoolExecutor(max_workers=1)
+        self.addCleanup(executor.shutdown)
+
+        def submit(default, call):
+            self.assertIsNone(default)
+            return loop.run_in_executor(executor, call)
+
+        hass = SimpleNamespace(loop=SimpleNamespace(run_in_executor=submit))
+        owner.service._executor = lambda call: _retained_executor_job(hass, call)
+
+        def work():
+            entered.set()
+            release.wait(5)
+            return "settled"
+
+        caller = asyncio.create_task(owner.service._call(work))
+
+        async def poll():
+            while True:
+                await asyncio.sleep(0.001)
+
+        heartbeat = asyncio.create_task(poll())
+        try:
+            async with asyncio.timeout(2):
+                while not entered.is_set():
+                    await asyncio.sleep(0)
+            for future in background:
+                future.cancel()
+            with patch("custom_components.vestahome.library_host._LOGGER.error") as logged:
+                stop = asyncio.create_task(owner.async_stop(None))
+                await asyncio.sleep(0)
+                self.assertFalse(stop.done())
+                self.assertEqual(owner.service.state, "closing")
+                release.set()
+                self.assertEqual(await caller, "settled")
+                await stop
+                logged.assert_not_called()
+        finally:
+            release.set()
+            await caller
+            heartbeat.cancel()
+            await asyncio.gather(heartbeat, return_exceptions=True)
+        self.assertEqual(owner.service.state, "closed")
 
     def owner(self):
         async def executor(call):

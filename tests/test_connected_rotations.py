@@ -20,6 +20,472 @@ from tests.test_connected_library import ConnectedLibraryFixture
 
 
 class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_pruned_rotation_category_move_preserves_definition_and_save_minimum(self):
+        folder = str(uuid4())
+        self.execute(
+            "admin", "rotation_add_category", dict(identity=folder, parent=ROOT_ID, name="Pruned")
+        )
+        for remaining in (0, 1):
+            with self.subTest(remaining=remaining):
+                removed = self.create(name=f"Removed {remaining}")
+                kept = self.create(name=f"Kept {remaining}") if remaining else removed
+                saved = self.save("alice", removed, kept, name=f"Pruned {remaining}", tags=["Keep"])
+                self.execute("alice", "delete", self.item_arguments(removed))
+                before = self.query("alice", "rotation_get", identity=saved["id"])
+                self.assertEqual(len(before["definition"]["entries"]), remaining)
+                args = self.item_arguments(before) | {"category_id": folder}
+                with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                    self.prepare("bob", "rotation_move", args)
+                self.execute("alice", "rotation_move", args)
+                after = self.query("alice", "rotation_get", identity=saved["id"])
+                self.assertEqual(after["definition"], before["definition"])
+                self.assertEqual(after["category_id"], folder)
+                self.assertEqual(after["tags"], before["tags"])
+                self.assertEqual(int(after["revision"]), int(before["revision"]) + 1)
+                with self.assertRaisesRegex(LibraryError, "stale_revision"):
+                    self.prepare("alice", "rotation_move", args)
+                with self.assertRaisesRegex(LibraryError, "empty_rotation"):
+                    self.prepare(
+                        "alice",
+                        "rotation_save",
+                        self.item_arguments(after)
+                        | {
+                            "name": after["name"],
+                            "category_id": folder,
+                            "definition": after["definition"],
+                        },
+                    )
+
+    def test_restore_available_name_does_not_count_namespace_and_keeps_original(self):
+        board = self.create()
+        saved = self.save("alice", board, name="Available original")
+        self.execute("alice", "rotation_delete", self.item_arguments(saved))
+        deleted = self.query("alice", "rotation_get", identity=saved["id"])
+        prepared, generation = self.prepare(
+            "alice", "rotation_restore", self.item_arguments(deleted)
+        )
+        original_connect = self.repository.database._connect
+        statements = []
+
+        def connect(*args, **kwargs):
+            connection = original_connect(*args, **kwargs)
+            connection.set_trace_callback(statements.append)
+            return connection
+
+        with patch.object(self.repository.database, "_connect", side_effect=connect):
+            outcome = self.request(
+                "alice",
+                "execute",
+                command="rotation_restore",
+                arguments=self.item_arguments(deleted),
+                generation=generation,
+                token=prepared["token"],
+                confirmed=False,
+            )
+        self.assertFalse(any("SELECT COUNT(*) FROM rotations" in sql for sql in statements))
+        restored = self.query("alice", "rotation_get", identity=saved["id"])
+        self.assertEqual(restored["name"], saved["name"])
+        self.assertEqual(restored["definition"], saved["definition"])
+        self.assertEqual(self.request("alice", "reconcile", token=prepared["token"]), outcome)
+
+    def test_rotation_reads_resolve_the_owners_display_profile_without_changing_records(self):
+        board = self.create()
+        rotations = [
+            self.save("alice", board, name=name) for name in ("First Codex", "Second Codex")
+        ]
+        value = self.roles.read()
+        group = value["computers"]["alice"]["group"]
+
+        def customize(current):
+            current.setdefault("customizations", {})[group] = dict(
+                name="Codex", accent="#3B82F6", preview="Realistic"
+            )
+
+        self.roles.change(value["revision"], customize, lambda: None)
+        generation = self.generation()
+        for actor in ("alice", "controller"):
+            for operation in ("rotation_get", "rotation_metadata"):
+                row = self.query(actor, operation, identity=rotations[0]["id"])
+                self.assertEqual((row["author"], row["author_accent"]), ("Codex", "#3B82F6"))
+                self.assertEqual(row["revision"], rotations[0]["revision"])
+            for operation, fields in (
+                ("rotation_items", dict(tags=[], match_all=True, limit=20, cursor=None)),
+                (
+                    "rotation_get_batch",
+                    dict(identities=[row["id"] for row in rotations], generation=generation),
+                ),
+            ):
+                result = self.query(actor, operation, **fields)
+                self.assertEqual(len(result["entries"]), 2)
+                for row in result["entries"]:
+                    self.assertEqual((row["author"], row["author_accent"]), ("Codex", "#3B82F6"))
+        self.assertEqual(self.generation(), generation)
+
+    def test_category_only_move_keeps_content_and_recovers_the_exact_receipt(self):
+        folder = str(uuid4())
+        self.execute(
+            "admin", "rotation_add_category", dict(identity=folder, parent=ROOT_ID, name="Move")
+        )
+        board = self.create()
+        saved = self.save("alice", board, board, tags=["evening"])
+        args = self.item_arguments(saved) | {"category_id": folder}
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            self.prepare("bob", "rotation_move", args)
+        with self.assertRaisesRegex(LibraryError, "stale_revision"):
+            self.prepare("alice", "rotation_move", args | {"revision": "2"})
+        with self.assertRaisesRegex(LibraryError, "unknown_rotation_category"):
+            self.prepare("alice", "rotation_move", args | {"category_id": str(uuid4())})
+
+        prepared, generation = self.prepare("alice", "rotation_move", args)
+        envelope = dict(
+            command="rotation_move",
+            arguments=args,
+            generation=generation,
+            token=prepared["token"],
+            confirmed=False,
+        )
+        with self.assertRaisesRegex(LibraryError, "operation_mismatch"):
+            self.request(
+                "alice", "execute", **(envelope | {"arguments": args | {"category_id": ROOT_ID}})
+            )
+        with patch(
+            "custom_components.vestahome.rotation_records.write",
+            side_effect=AssertionError(
+                "Category move must not rebuild indexes or create an archive"
+            ),
+        ):
+            result = self.request("alice", "execute", **envelope, delta=1)
+        self.assertEqual(result["references"], [[saved["id"], "2"]])
+        self.assertTrue(result["delta"]["definition_unchanged"])
+        self.assertEqual(result["delta"]["rotations"][0]["category_id"], folder)
+        current = self.query("alice", "rotation_get", identity=saved["id"])
+        for name in ("definition", "tags", "private", "ownership", "name", "created_utc"):
+            self.assertEqual(current[name], saved[name])
+        self.assertEqual(
+            self.request("alice", "reconcile", token=prepared["token"]),
+            {key: value for key, value in result.items() if key != "delta"},
+        )
+        self.assertEqual(self.generation(), result["generation"])
+
+    def test_saved_rotation_batch_rejects_stale_member_and_projects_deleted_summaries(self):
+        board = self.create()
+        targets = [
+            self.item_arguments(self.save("alice", board, name=name))
+            for name in ("Delete first", "Delete second")
+        ]
+        generation = self.generation()
+        stale = [targets[0], dict(targets[1], revision="2")]
+        with self.assertRaisesRegex(LibraryError, "stale_revision"):
+            self.prepare("alice", "rotation_delete_selected", dict(targets=stale))
+        self.assertEqual(self.generation(), generation)
+        result = self.execute_with_delta("alice", "rotation_delete_selected", dict(targets=targets))
+        self.assertEqual(result["affected"], 2)
+        self.assertEqual(result["references"], [])
+        self.assertEqual(int(result["generation"]), int(generation) + 1)
+        rows = result["delta"]["rotations"]
+        self.assertEqual([row["id"] for row in rows], [row["identity"] for row in targets])
+        self.assertTrue(all(row["trashed"] and row["deleted_utc"] for row in rows))
+
+    def test_rotation_restore_batch_rejects_stale_target_and_projects_exact_summaries(self):
+        board = self.create()
+        targets = []
+        for name in ("Restore first", "Restore second"):
+            rotation = self.save("alice", board, name=name)
+            identity, revision = self.execute(
+                "alice", "rotation_delete", self.item_arguments(rotation)
+            )["references"][0]
+            targets.append(dict(identity=identity, revision=revision))
+
+        generation = self.generation()
+        stale = [targets[0], dict(targets[1], revision="1")]
+        with self.assertRaisesRegex(LibraryError, "stale_revision"):
+            self.prepare("alice", "rotation_restore_selected", dict(targets=stale))
+        self.assertEqual(self.generation(), generation)
+        result = self.execute_with_delta(
+            "alice", "rotation_restore_selected", dict(targets=targets)
+        )
+        self.assertEqual(result["references"], [])
+        self.assertEqual(result["affected"], 2)
+        self.assertEqual(result["delta"]["entries"], [])
+        summaries = result["delta"]["rotations"]
+        self.assertEqual([row["id"] for row in summaries], [row["identity"] for row in targets])
+        self.assertTrue(all(not row["trashed"] for row in summaries))
+
+    def test_rotation_purge_batch_rejects_stale_member_and_projects_exact_removals(self):
+        board = self.create()
+        targets = []
+        for name in ("First purge", "Second purge"):
+            rotation = self.save("alice", board, name=name)
+            deleted = self.execute("alice", "rotation_delete", self.item_arguments(rotation))
+            identity, revision = deleted["references"][0]
+            targets.append(dict(identity=identity, revision=revision))
+
+        generation = self.generation()
+        stale = [targets[0], dict(targets[1], revision="1")]
+        with self.assertRaisesRegex(LibraryError, "stale_revision"):
+            self.prepare("alice", "rotation_purge_selected", dict(targets=stale))
+        self.assertEqual(self.generation(), generation)
+        result = self.execute_with_delta("alice", "rotation_purge_selected", dict(targets=targets))
+        self.assertEqual(result["affected"], 2)
+        self.assertEqual(result["references"], [])
+        self.assertEqual(
+            result["delta"]["removed"], [[item["identity"], item["revision"]] for item in targets]
+        )
+
+    def test_rotation_folder_rename_and_remove_project_member_counts(self):
+        identity = str(uuid4())
+        self.execute(
+            "admin",
+            "rotation_add_category",
+            dict(identity=identity, parent=ROOT_ID, name="Delta folder"),
+        )
+        renamed = self.execute_with_delta(
+            "admin",
+            "rotation_update_category",
+            dict(identity=identity, revision="1", parent=ROOT_ID, name="Renamed folder"),
+        )
+        self.assertEqual(renamed["delta"]["rotation_category"]["revision"], "2")
+        board = self.create()
+        self.execute(
+            "alice",
+            "rotation_save",
+            dict(
+                identity=str(uuid4()),
+                revision="0",
+                name="Folder member",
+                category_id=identity,
+                definition=self.definition(board),
+            ),
+        )
+        removed = self.execute_with_delta(
+            "admin", "rotation_delete_category", dict(identity=identity, revision="2")
+        )
+        self.assertEqual(removed["delta"]["rotation_category_counts"], dict(folders=0, rotations=1))
+
+    def test_rotation_lifecycle_and_tags_project_only_the_affected_record(self):
+        value = self.save("alice", self.create())
+        for command, fields in (
+            ("rotation_set_tags", {"tags": ["Sample"]}),
+            ("rotation_delete", {}),
+            ("rotation_restore", {}),
+            ("rotation_delete", {}),
+            ("rotation_purge", {}),
+        ):
+            with self.subTest(command=command):
+                result = self.execute_with_delta(
+                    "alice",
+                    command,
+                    dict(self.item_arguments(value), **fields),
+                    confirmed=True,
+                )
+                delta = result["delta"]
+                self.assertEqual(delta["entries"], [])
+                if command == "rotation_purge":
+                    self.assertNotIn("rotations", delta)
+                else:
+                    (value,) = delta["rotations"]
+
+    def test_board_delete_delta_covers_pruned_rotations_and_keeps_single_board_receipt(self):
+        board = self.create()
+        rotation = self.save("alice", board)
+        result = self.execute_with_delta(
+            "alice", "set_privacy", dict(self.item_arguments(board), private=True)
+        )
+        self.assertNotIn("delta", result)
+        updated = self.request("alice", "get", identity=board["id"])
+        result = self.execute_with_delta("alice", "delete", self.item_arguments(updated))
+        (deleted,) = result["delta"]["entries"]
+        self.assertTrue(deleted["trashed"])
+        self.assertEqual(result["references"], [[deleted["id"], deleted["revision"]]])
+        (pruned,) = result["delta"]["rotations"]
+        self.assertEqual(pruned["id"], rotation["id"])
+        self.assertEqual(int(pruned["revision"]), int(rotation["revision"]) + 2)
+
+    def test_saved_board_batch_projects_rotation_pruned_by_distinct_sources(self):
+        board = self.create()
+        other = self.create(name="Second source")
+        survivor = self.create(name="Retained source")
+        rotation = self.save("alice", board, board, other, survivor)
+        args = dict(identities=[other["id"], board["id"]], generation=self.generation())
+        with self.assertNoLogs(
+            "custom_components.vestahome.connected_library_delta", level="DEBUG"
+        ):
+            result = self.execute_with_delta("alice", "delete_selected", args)
+        self.assertEqual(result["affected"], 2)
+        self.assertEqual(result["references"], [])
+        delta = result["delta"]
+        self.assertEqual({row["id"] for row in delta["entries"]}, set(args["identities"]))
+        (pruned,) = delta["rotations"]
+        self.assertEqual(pruned["id"], rotation["id"])
+        self.assertFalse(pruned["available"])
+        self.assertEqual(int(pruned["revision"]), int(rotation["revision"]) + 2)
+        updated = self.query("alice", "rotation_get", identity=rotation["id"])
+        self.assertEqual(updated["revision"], pruned["revision"])
+        self.assertEqual(
+            [entry["board"] for entry in updated["definition"]["entries"]], [survivor["id"]]
+        )
+
+    def test_saved_board_batch_with_too_many_pruned_rotations_keeps_receipt(self):
+        board = self.create()
+        for index in range(33):
+            self.save("alice", board, name=f"Rotation {index}")
+        args = dict(identities=[board["id"]], generation=self.generation())
+        with self.assertLogs(
+            "custom_components.vestahome.connected_library_delta", level="DEBUG"
+        ) as logs:
+            result = self.execute_with_delta("alice", "delete_selected", args)
+        self.assertEqual(len(logs.output), 1)
+        self.assertTrue(logs.output[0].endswith("reason=rotation_limit"))
+        self.assertEqual(result["affected"], 1)
+        self.assertEqual(result["references"], [])
+        self.assertNotIn("delta", result)
+
+    def test_rotation_category_delta_contains_only_created_folder_and_reconciles_plain_receipt(
+        self,
+    ):
+        args = dict(identity=str(uuid4()), name="New folder", parent=ROOT_ID)
+        prepared, generation = self.prepare("alice", "rotation_add_category", args)
+        collection = self.request("alice", "policy")["collection"]
+        request = dict(
+            command="rotation_add_category",
+            arguments=args,
+            generation=generation,
+            collection=collection,
+            token=prepared["token"],
+            confirmed=False,
+            delta=1,
+        )
+        with patch.object(
+            self.repository, "_transaction", wraps=self.repository._transaction
+        ) as run:
+            result = self.request("alice", "execute", **request)
+        run.assert_called_once()
+        self.assertEqual(result["affected"], 1)
+        self.assertEqual(result["references"], [])
+        delta = result["delta"]
+        self.assertEqual(delta["base_generation"], generation)
+        self.assertEqual(delta["generation"], result["generation"])
+        self.assertEqual(delta["entries"], [])
+        self.assertIsNone(delta["category_order"])
+        self.assertEqual(
+            delta["rotation_category"],
+            dict(id=args["identity"], name=args["name"], parent=ROOT_ID, revision="1"),
+        )
+        receipt = {key: value for key, value in result.items() if key != "delta"}
+        self.assertEqual(self.request("alice", "reconcile", token=request["token"]), receipt)
+        self.assertEqual(self.request("alice", "execute", **request), receipt)
+
+    def test_browse_batch_is_ordered_bounded_and_generation_bound(self):
+        board = self.create()
+        first = self.save("alice", board, name="First")
+        second = self.save("alice", board, name="Second")
+        identities = [second["id"], first["id"]]
+        generation = self.generation()
+        result = self.query(
+            "alice", "rotation_get_batch", identities=identities, generation=generation
+        )
+        self.assertEqual(result, {"generation": generation, "entries": [second, first]})
+        with self.assertRaisesRegex(LibraryError, "invalid_library_request"):
+            self.query(
+                "alice", "rotation_get_batch", identities=[first["id"]] * 2, generation=generation
+            )
+        self.create(name="New generation")
+        self.assertEqual(
+            self.query("alice", "rotation_get_batch", identities=identities, generation=generation)[
+                "entries"
+            ],
+            [],
+        )
+
+    def test_browse_batch_accepts_a_complete_twenty_rotation_page(self):
+        board = self.create()
+        rotations = [self.save("alice", board, name=f"Page {index}") for index in range(20)]
+        identities = [row["id"] for row in reversed(rotations)]
+        generation = self.generation()
+        result = self.query(
+            "alice", "rotation_get_batch", identities=identities, generation=generation
+        )
+        self.assertEqual(result, {"generation": generation, "entries": list(reversed(rotations))})
+        with self.assertRaisesRegex(LibraryError, "invalid_library_request"):
+            self.query(
+                "alice",
+                "rotation_get_batch",
+                identities=[*identities, str(uuid4())],
+                generation=generation,
+            )
+
+    def test_peer_rotation_delta_projects_metadata_and_falls_back_for_private_save(self):
+        board = self.create()
+        base = self.generation()
+        value = self.save("alice", board)
+
+        def peer_delta():
+            policy = self.request("bob", "policy")
+            return self.query(
+                "bob",
+                "library_peer_delta",
+                generation=policy["generation"],
+                base_generation=base,
+                policy_revision=policy["policy_revision"],
+            )["delta"]
+
+        delta = peer_delta()
+        self.assertEqual(delta["entries"], [])
+        self.assertEqual(
+            delta["rotations"], [self.query("bob", "rotation_metadata", identity=value["id"])]
+        )
+        self.execute(
+            "alice",
+            "rotation_save",
+            dict(
+                identity=str(uuid4()),
+                revision="0",
+                name="Private rotation",
+                category_id=ROOT_ID,
+                definition=self.definition(board),
+                private=True,
+            ),
+        )
+        self.assertIsNone(peer_delta())
+
+    def test_rotation_save_delta_includes_active_and_recovery_copy(self):
+        board = self.create()
+        other = self.create("alice", "Other source")
+        args = dict(
+            identity=str(uuid4()),
+            revision="0",
+            name="Delta rotation",
+            category_id=ROOT_ID,
+            definition=self.definition(board, board),
+        )
+        replacement = self.definition(other, other)
+        for revision, definition, count in (
+            ("0", args["definition"], 1),
+            ("1", replacement, 2),
+            ("2", replacement, 1),
+        ):
+            args.update(revision=revision, definition=definition)
+            prepared, generation = self.prepare("alice", "rotation_save", args)
+            result = self.request(
+                "alice",
+                "execute",
+                command="rotation_save",
+                arguments=args,
+                generation=generation,
+                token=prepared["token"],
+                confirmed=True,
+                delta=1,
+            )
+            rows = result["delta"]["rotations"]
+            self.assertEqual(result["delta"]["entries"], [])
+            self.assertEqual(len(rows), count)
+            self.assertEqual(result["references"], [[row["id"], row["revision"]] for row in rows])
+            self.assertEqual(rows[0]["id"], args["identity"])
+            self.assertEqual([row["trashed"] for row in rows], [False, True][:count])
+            self.assertIs(
+                result["delta"].get("definition_unchanged"), True if revision == "2" else None
+            )
+
     def test_native_deleted_recovery_flags_preserve_edit_denial_and_match_execution(self):
         value = self.save("alice", self.create())
         self.execute("alice", "rotation_delete", self.item_arguments(value))
@@ -275,8 +741,12 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
                     "rotation_update_category",
                     dict(identity=parent, name="Changed", parent=ROOT_ID, revision="1"),
                 )
+        with self.assertRaisesRegex(LibraryError, "invalid_category_tree"):
+            self.prepare(
+                "admin", "rotation_add_category", dict(identity=child, name="Child", parent=parent)
+            )
         self.execute(
-            "admin", "rotation_add_category", dict(identity=child, name="Child", parent=parent)
+            "admin", "rotation_add_category", dict(identity=child, name="Child", parent=ROOT_ID)
         )
         generation = self.generation()
         with self.assertRaisesRegex(LibraryError, "invalid_category_tree"):
@@ -289,7 +759,7 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
         self.execute(
             "admin",
             "rotation_update_category",
-            dict(identity=child, name="Renamed", parent=parent, revision="1"),
+            dict(identity=child, name="Renamed", parent=ROOT_ID, revision="1"),
         )
         value = self.save("admin", self.create("admin"), tags=["Keep"])
         self.execute(
@@ -323,6 +793,17 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
                 "rotation_add_category",
                 dict(identity=str(uuid4()), name="RENAMED", parent=ROOT_ID),
             )
+        self.assertEqual(
+            self.request(
+                "admin",
+                "prepare",
+                command="rotation_add_category",
+                arguments=dict(identity=str(uuid4()), name="RENAMED", parent=ROOT_ID),
+                generation=self.generation(),
+                rejections=1,
+            ),
+            {"rejection": "duplicate_category"},
+        )
         self.repository.validate_startup()
 
     def test_category_removal_cannot_modify_another_groups_private_rotation(self):
@@ -457,6 +938,23 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
         generation = self.generation()
         with self.assertRaisesRegex(LibraryError, "duplicate_name"):
             self.save("alice", board, name="CAFÉ")
+        self.assertEqual(
+            self.request(
+                "alice",
+                "prepare",
+                command="rotation_save",
+                arguments=dict(
+                    identity=str(uuid4()),
+                    revision="0",
+                    name="CAFÉ",
+                    category_id=ROOT_ID,
+                    definition=self.definition(board, board),
+                ),
+                generation=generation,
+                rejections=1,
+            ),
+            {"rejection": "duplicate_name"},
+        )
         self.assertEqual(self.generation(), generation)
         peer = self.save("bob", board, name="CAFÉ")
         self.assertNotEqual(peer["id"], first["id"])

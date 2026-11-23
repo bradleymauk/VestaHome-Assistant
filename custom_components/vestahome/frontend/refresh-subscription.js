@@ -35,7 +35,9 @@ class RefreshConnection{
     if(terminal){this.close(['authority_changed','unavailable'].includes(event.reason)?event.reason:'unavailable');return;}
     if(!counter(event.sequence)||BigInt(event.sequence)!==this.sequence+1n||!Array.isArray(event.scopes)||!event.scopes.length||new Set(event.scopes).size!==event.scopes.length||event.scopes.some(scope=>!SCOPES.includes(scope))){this.close('unavailable');return;}
     this.sequence=BigInt(event.sequence);
-    for(const listener of [...this.listeners])if(event.scopes.includes(listener.scope))listener.invalidate();
+    for(const listener of [...this.listeners]){
+      if(this.listeners.has(listener)&&event.scopes.includes(listener.scope))listener.invalidate();
+    }
     Promise.resolve().then(()=>{if(epoch===this.epoch)return this.connection.sendMessagePromise({type:'vestahome/observe_ack',subscription:event.subscription,sequence:event.sequence});}).catch(()=>{if(epoch===this.epoch)this.close('unavailable');});
   }
   remove(listener){
@@ -54,23 +56,41 @@ class RefreshConnection{
 export function watchRefresh(workspace,{scope,read,blocked=()=>false,closed=()=>{},invalidated=()=>{}}){
   if(!SCOPES.includes(scope))throw new Error('Invalid refresh scope.');
   const connection=(workspace.hass||workspace._hass)?.connection;
-  const view=workspace.ownerDocument?.defaultView||globalThis;
   const hidden=()=>workspace.ownerDocument?.visibilityState==='hidden';
-  let stopped=false,suspended=false,dirty=false,task=null,timer=null,hub;
-  const watcher={scope,closed:reason=>{if(!stopped){suspended=true;dirty=true;closed(reason);}},invalidate(){invalidated();suspended=false;dirty=true;return watcher.poke();},
+  let stopped=false,suspended=false,dirty=false,task=null,hub;
+  const watcher={scope,closed:reason=>{
+    if(stopped)return;
+    suspended=true;dirty=true;
+    try{closed(reason);}catch{/* A panel failure cannot interrupt shared cleanup. */}
+  },invalidate(){
+    if(stopped)return;
+    try{invalidated();suspended=false;dirty=true;return watcher.poke();}
+    catch{watcher.closed('unavailable');}
+  },
     poke(){
       if(stopped||suspended||!dirty||task||blocked()||hidden()||workspace.isConnected===false||connection?.connected===false)return task;
       dirty=false;
-      task=Promise.resolve().then(async()=>{if(!stopped&&!suspended&&!blocked()&&!hidden()){const consumed=await read();if(consumed===false||blocked()||hidden())dirty=true;}else dirty=true;}).catch(()=>{watcher.closed('unavailable');}).finally(()=>{task=null;if(!stopped&&!suspended&&dirty&&!blocked()&&!hidden())watcher.poke();});
+      let deferred=false;
+      task=Promise.resolve().then(async()=>{
+        if(stopped||suspended||blocked()||hidden()){deferred=true;return;}
+        deferred=await read()===false||blocked()||hidden();
+      }).catch(()=>{watcher.closed('unavailable');}).finally(()=>{
+        task=null;
+        const signaled=dirty;
+        dirty=!stopped&&(signaled||deferred);
+        // A declined read retains its work until a new signal or an explicit wake.
+        if(signaled)watcher.poke();
+      });
       return task;
     },
     drain:()=>task,
+    retry(){if(!stopped){dirty=true;return watcher.poke();}},
     resume(){if(!stopped&&hub?.failed)hub.subscribe();},
-    stop(){stopped=true;dirty=false;if(timer!==null)view.clearInterval(timer);workspace.ownerDocument?.removeEventListener?.('visibilitychange',visible);hub?.remove(watcher);}
+    stop(){stopped=true;dirty=false;workspace.ownerDocument?.removeEventListener?.('visibilitychange',visible);hub?.remove(watcher);}
   };
   const visible=()=>watcher.poke();workspace.ownerDocument?.addEventListener?.('visibilitychange',visible);
   if(connection&&workspace.capabilities?.observation_version===1){
     hub=connections.get(connection);if(!hub){hub=new RefreshConnection(connection);connections.set(connection,hub);}hub.listeners.add(watcher);if(hub.failed||!hub.unsubscribe)hub.subscribe();else if(hub.sequence>0n)watcher.invalidate();
-  }else timer=view.setInterval(()=>watcher.invalidate(),2000);
+  }
   return watcher;
 }

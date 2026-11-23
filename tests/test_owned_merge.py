@@ -52,6 +52,30 @@ class SharedNameTests(unittest.TestCase):
 
 
 class OwnedMergeTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_origin_batch_preserves_order_and_source_authorization(self):
+        payload = self.payload()
+        receipt = self.call(payload)
+        missing = str(uuid4())
+        request = {
+            "version": 2,
+            "op": "merge_origins",
+            "collection": payload["collection"],
+            "source": payload["source"],
+            "entries": [
+                {"kind": "category", "identity": missing, "format": 1},
+                {"kind": "board", "identity": payload["identity"], "format": 2},
+            ],
+        }
+        rows = self.call(request)["entries"]
+        self.assertIsNone(rows[0]["association"])
+        self.assertEqual(receipt["canonical"], rows[1]["association"]["canonical"])
+        self.assertEqual(payload["identity"], rows[1]["identity"])
+        duplicate = request | {"entries": [request["entries"][0]] * 2}
+        with self.assertRaises(LibraryError):
+            self.call(duplicate)
+        with self.assertRaises(LibraryError):
+            self.call(request, "bob")
+
     def payload(
         self,
         *,
@@ -324,11 +348,36 @@ class HistoricalMergeTests(ConnectedLibraryFixture, unittest.TestCase):
             ),
         )
 
-    def call(self, value):
+    def call(self, value, actor="alice"):
         captured = dispatch(
-            self.repository, self.authority, self.actors["alice"], json.dumps(value), Fence()
+            self.repository, self.authority, self.actors[actor], json.dumps(value), Fence()
         )
         return execute(self.host, captured.access, captured.request, Fence().claim)
+
+    def test_history_batch_preserves_retention_order_and_source_authorization(self):
+        value = self.payload()
+        receipt = self.call(value)
+        request = {
+            "version": 2,
+            "op": "merge_origins",
+            "collection": value["collection"],
+            "source": value["source"],
+            "entries": [
+                dict(kind="history", identity=str(uuid4()), format=1),
+                dict(kind="history", identity=value["identity"], format=1),
+            ],
+        }
+        rows = self.call(request)["entries"]
+        self.assertIsNone(rows[0]["association"])
+        self.assertEqual(receipt["canonical"], rows[1]["association"]["canonical"])
+        self.assertTrue(rows[1]["association"]["retained"])
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            self.call(request, "bob")
+        mixed = request | {
+            "entries": [request["entries"][0], request["entries"][1] | {"kind": "board"}]
+        }
+        with self.assertRaisesRegex(LibraryError, "invalid_operation"):
+            self.call(mixed)
 
     def test_unknown_provenance_import_is_idempotent_and_not_a_publication(self):
         value = self.payload()

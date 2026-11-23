@@ -5,7 +5,9 @@ import asyncio
 import json
 import unittest
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 from custom_components.vestahome.gateway_authorization import GatewayAuthorizationError
 from custom_components.vestahome.gateway_client_frame import read_resume
@@ -13,8 +15,10 @@ from custom_components.vestahome.gateway_client_host import COMMAND, async_clien
 from custom_components.vestahome.gateway_exchange import MAX_BYTES, read_document
 from custom_components.vestahome.gateway_ledger import _document
 from custom_components.vestahome.gateway_library_request import read_request
+from custom_components.vestahome.gateway_management import GatewayManagement
 from custom_components.vestahome.gateway_management_host import STATE_KEY, retire_management
 from custom_components.vestahome.gateway_principal import HaPrincipal
+from custom_components.vestahome.gateway_unpair_store import UnpairReviewStore
 from custom_components.vestahome.library_host import DATA_KEY as LIBRARY_KEY
 from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
@@ -32,7 +36,7 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         await management.ManagementTests.asyncSetUp(self)
-        self.manager.reject(self.reviewer, self.stage)
+        await self.manager.reject(self.reviewer, self.stage)
         self.responses = []
         self.connection.send_result = lambda key, result: self.responses.append((key, result))
         self.connection.send_error = lambda key, code, message: self.responses.append(
@@ -79,6 +83,82 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
             "identityRevision": str(self.identity.revision),
             "request": request,
         }
+
+    async def test_revoked_computer_can_retry_only_its_exact_saved_context(self):
+        request = await self.prepare_resume()
+        row = dict(user=self.principal.user_id, token=self.principal.token_id, approved=False)
+        self.manager.computers = SimpleNamespace(
+            snapshot=dict(version=1, restore_pending=False, computers={"client-a": row})
+        )
+        logger = "custom_components.vestahome.gateway_client_host"
+        with self.assertLogs(logger, level="WARNING") as captured:
+            self.assertEqual((await self.send(request))[1], "computer_approval_required")
+            self.assertEqual(
+                (await self.send(dict(request, history="foreign-history")))[1], "unconfirmed"
+            )
+        self.assertEqual(
+            [record.getMessage() for record in captured.records],
+            [
+                "Saved Resume rejected: computer_approval_required",
+                "Saved Resume rejected: installation_context_mismatch",
+            ],
+        )
+        self.manager.computers.snapshot["restore_pending"] = True
+        self.assertEqual((await self.send(request))[1], "unconfirmed")
+        self.manager.computers.snapshot["restore_pending"] = False
+        row["token"] = "other-token"
+        self.assertEqual((await self.send(request))[1], "unconfirmed")
+        row.update(token=self.principal.token_id, approved=True)
+        with self.assertNoLogs(logger, level="DEBUG"):
+            self.assertEqual(json.loads((await self.send(request))[1])["kind"], "resume-result")
+
+    async def test_saved_resume_epoch_rejection_logs_only_a_fixed_reason(self):
+        frame = await self.prepare_resume()
+        frame["request"]["epoch"] = "2"
+        frame["request"]["revision"] = "2"
+        logger = "custom_components.vestahome.gateway_client_host"
+        with self.assertLogs(logger, level="WARNING") as captured:
+            self.assertEqual((await self.send(frame))[1], "unconfirmed")
+        [record] = captured.records
+        self.assertEqual(record.getMessage(), "Saved Resume rejected: approval_epoch_mismatch")
+        self.assertIsNone(record.exc_info)
+
+    async def test_approval_watch_wakes_on_reapproval_without_resuming(self):
+        request = await self.prepare_resume()
+        row = dict(user=self.principal.user_id, token=self.principal.token_id, approved=False)
+        attached = asyncio.Event()
+        listeners = set()
+
+        def add(listener):
+            listeners.add(listener)
+            attached.set()
+            return lambda: listeners.remove(listener)
+
+        self.manager.computers = SimpleNamespace(
+            snapshot=dict(version=1, restore_pending=False, computers={"client-a": row}),
+            library=SimpleNamespace(refresh_changes=SimpleNamespace(add=add, closed=False)),
+        )
+        self.assertEqual(
+            (await self.send(dict(request, kind="approval-watch", history="foreign-history")))[1],
+            "unconfirmed",
+        )
+        self.assertFalse(attached.is_set())
+        watch = asyncio.create_task(self.send(dict(request, kind="approval-watch")))
+        try:
+            await asyncio.wait_for(attached.wait(), 1)
+            self.assertFalse(watch.done())
+            row["approved"] = True
+            for listener in tuple(listeners):
+                listener({"computers"})
+            self.assertEqual(
+                json.loads((await asyncio.wait_for(watch, 1))[1]), {"kind": "approval-ready"}
+            )
+            self.assertEqual(listeners, set())
+            self.assertFalse(self.manager.sessions._sessions)
+            self.assertEqual(json.loads((await self.send(request))[1])["kind"], "resume-result")
+        finally:
+            watch.cancel()
+            await asyncio.gather(watch, return_exceptions=True)
 
     async def test_pairing_context_is_read_only_correlated_and_creates_no_approval(self):
         value = {
@@ -637,9 +717,44 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.manager.clients, set())
         self.assertFalse(self.ledger.directory.exists())
 
+    async def test_denied_unpair_survives_restart_and_cannot_be_restored(self):
+        await self.commit()
+        await self.coordinator.activate()
+        store = UnpairReviewStore(self.root / "unpair-review.json", self.execute)
+        self.manager.unpair_store = store
+        submission = json.loads(self.payload)
+        submission["operationId"] = "remove-a"
+        submission["request"].update(operation="unpair", epoch="1", revision="1")
+        await self.send(submission)
+        query = {key: value for key, value in submission.items() if key != "request"}
+        query.update(kind="reconcile-request", challenge="fresh-lookup")
+        self.assertEqual(json.loads((await self.send(query))[1])["status"], "unknown")
+        await self.manager.reject(self.reviewer, self.manager.pending.identity)
+        self.assertEqual(json.loads((await self.send(query))[1])["status"], "denied")
+        for transport in tuple(self.manager.clients):
+            transport.close()
+        self.manager = self.hass.data[STATE_KEY] = GatewayManagement(self.manager.sessions)
+        self.manager.unpair_store = UnpairReviewStore(store.path, self.execute)
+        self.token.created_at = datetime.now(UTC)
+        await self.manager.restore_pending_unpair(self.hass, lambda owner: owner is self.owner)
+        self.assertIsNone(self.manager.pending)
+        self.assertEqual(json.loads((await self.send(query))[1])["status"], "denied")
+        self.assertEqual(
+            json.loads((await self.send(query | {"client": "different"}))[1])["status"], "unknown"
+        )
+        self.assertEqual((await self.send(submission))[1], "unconfirmed")
+        self.assertIsNone(self.manager.pending)
+        await self.send(submission | {"operationId": "remove-b"})
+        self.assertIsNotNone(self.manager.pending)
+        self.assertEqual(len((await self.execute(self.ledger.load)).approvals.rows), 1)
+
     async def test_unpair_staging_cannot_remove_registration_without_browser_approval(self):
         await self.commit()
         await self.coordinator.activate()
+        store = UnpairReviewStore(self.root / "unpair-review.json", self.execute)
+        self.manager.unpair_store = store
+        notifications = []
+        self.manager.notify_unpair = notifications.append
         submission = json.loads(self.payload)
         submission["operationId"] = "remove-a"
         submission["request"].update(operation="unpair", epoch="1", revision="1")
@@ -648,7 +763,25 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
         ledger = await self.execute(self.ledger.load)
         self.assertEqual(len(ledger.approvals.rows), 1)
         self.assertEqual(len(ledger.receipts), 1)
+        original = self.manager.pending.identity
+        await self.manager.review(
+            self.reviewer,
+            original,
+            scopes=frozenset({"content"}),
+            boards=frozenset({"board-a"}),
+        )
+        self.manager._discard()
+        for transport in tuple(self.manager.clients):
+            transport.close()
+        self.manager = self.hass.data[STATE_KEY] = GatewayManagement(self.manager.sessions)
+        self.manager.unpair_store = UnpairReviewStore(store.path, self.execute)
+        self.manager.notify_unpair = notifications.append
+        self.token.created_at = datetime.now(UTC)
+        await self.manager.restore_pending_unpair(self.hass, lambda owner: owner is self.owner)
         pending = self.manager.pending
+        self.assertNotEqual(pending.identity, original)
+        self.assertIsNone(self.manager.status(self.reviewer)["pending"]["confirmation"])
+        self.assertEqual(notifications, [True, False, True])
         reviewed = await self.manager.review(
             self.reviewer,
             pending.identity,
@@ -661,6 +794,7 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
         ledger = await self.execute(self.ledger.load)
         self.assertEqual(len(ledger.approvals.rows), 0)
         self.assertEqual(len(ledger.receipts), 2)
+        self.assertIsNone(await store.async_load())
 
 
 class ClientFrameTests(unittest.TestCase):

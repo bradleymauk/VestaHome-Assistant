@@ -120,7 +120,7 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         virtual = AssistantPlaygroundTarget(identity, "native_virtual", "Degree")
         self.library.assistant_playground = lambda: virtual
         self.library.target_presentation = lambda: {
-            "synthetic": ("physical", "Native room"),
+            "synthetic": ("physical", "Native room", "mdi:sofa"),
             "native_virtual": ("playground", "Office"),
         }
         current = await self.catalog(format=2)
@@ -129,7 +129,8 @@ class ConnectedTargetsTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTes
         self.assertEqual(rows[identity]["kind"], "playground")
         self.assertEqual(rows[identity]["location"], "Office")
         self.assertEqual(rows[BOARD]["location"], "Native room")
-        self.assertEqual(set(rows[BOARD]), {"id", "name", "special_bit", "kind", "location"})
+        self.assertEqual(rows[BOARD]["location_icon"], "mdi:sofa")
+        self.assertNotIn("location_icon", rows[identity])
         legacy = await self.catalog()
         self.assertEqual(legacy["format"], 1)
         self.assertEqual(set(legacy["targets"][0]), {"id", "name", "special_bit"})

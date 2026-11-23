@@ -132,8 +132,12 @@ class ConnectedCommands:
                 self.require("ManageCategories", Resource("SharedSettings"))
             self.records.name_owner = None
         elif command in BATCH_ACTIONS:
-            for identity in arguments["identities"]:
-                self.item(identity, BATCH_ACTIONS[command])
+            # Admission is read-only and bounded to 64 targets. Share immutable
+            # record decoding within this phase only; clear before reservation,
+            # delta capture or mutation so execution always observes fresh data.
+            with self.records.board_detail_read_scope():
+                for identity in arguments["identities"]:
+                    self.item(identity, BATCH_ACTIONS[command])
         elif command == "add_category":
             self.require("CreateCategory", Resource("SharedSettings"))
         elif command in {
@@ -278,31 +282,40 @@ class ConnectedCommands:
             "restore_selected": "restore",
             "purge_selected": "purge",
         }[command]
+        if command == "restore_selected":
+            with self.commands.restore_name_batch():
+                return self._apply_batch(command, selected, method)
+        return self._apply_batch(command, selected, method)
+
+    def _apply_batch(self, command, selected, method):
         deleted = []
         for identity in selected:
-            resource = self.records.resource(self.catalog, identity)
-            if resource.kind == "CatalogOriginal":
-                if command not in {"restore_selected", "delete_selected"}:
-                    raise LibraryError("invalid_operation")
-                state = self.catalog.get(identity)
-                if command == "restore_selected" and not state.hidden:
-                    raise LibraryError("invalid_lifecycle")
-                original_method = (
-                    self._restore_original
-                    if command == "restore_selected"
-                    else self.commands.hide_original
-                )
-                self.records.name_owner = None
-                original_method(identity, state.revision, self.records.generation)
-            else:
-                self.records.name_owner = resource.owner
-                item = self.records.item(identity)
-                if method == "restore":
-                    self._restore_item(item.id, item.revision)
+            # Bound reuse to one target and retire it after every SQL change.
+            # Linked/original recovery may write before it finishes reading.
+            with self.records.board_mutation_read_scope():
+                resource = self.records.resource(self.catalog, identity)
+                if resource.kind == "CatalogOriginal":
+                    if command not in {"restore_selected", "delete_selected"}:
+                        raise LibraryError("invalid_operation")
+                    state = self.catalog.get(identity)
+                    if command == "restore_selected" and not state.hidden:
+                        raise LibraryError("invalid_lifecycle")
+                    original_method = (
+                        self._restore_original
+                        if command == "restore_selected"
+                        else self.commands.hide_original
+                    )
+                    self.records.name_owner = None
+                    original_method(identity, state.revision, self.records.generation)
                 else:
-                    getattr(self.commands, method)(item.id, item.revision)
-                    if method == "delete":
-                        deleted.append(item.id)
+                    self.records.name_owner = resource.owner
+                    item = self.records.item(identity)
+                    if method == "restore":
+                        self._restore_item(item.id, item.revision)
+                    else:
+                        getattr(self.commands, method)(item.id, item.revision)
+                        if method == "delete":
+                            deleted.append(item.id)
         self._record_deleter(deleted)
         return len(selected)
 

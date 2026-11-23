@@ -256,3 +256,72 @@ class GuidedGatewayObservationTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(TimeoutError):
                 await asyncio.wait_for(relay_guided_gateway(RelayPeer(commands()), upstream), 2)
         self.assertEqual(upstream.sent, commands()[:3])
+
+    async def test_decision_wait_survives_command_deadline_and_drains_on_disconnect(self):
+        for disconnect in (False, True):
+            upstream = NativeObservationPeer()
+            send = upstream.send
+            entered, received = asyncio.Event(), asyncio.Event()
+            context = dict(
+                version=1, coordinator="coordinator", client="computer", challenge="challenge"
+            )
+            payload = dict(
+                context, kind="reconcile-watch", history="history", operationId="operation"
+            )
+            if not disconnect:
+                payload = dict(
+                    context,
+                    kind="approval-watch",
+                    history="history",
+                    identityRevision="1",
+                    request=dict(
+                        context,
+                        kind="request",
+                        operation="resume",
+                        epoch="1",
+                        revision="1",
+                        review="review",
+                        scopes=["content"],
+                        boards=[],
+                    ),
+                )
+            request = dict(
+                id=2,
+                type="vestahome/gateway/client",
+                payload=json.dumps(payload),
+            )
+
+            async def held_send(
+                raw, request=request, upstream=upstream, entered=entered, send=send
+            ):
+                value = json.loads(raw)
+                if value == request:
+                    upstream.sent.append(value)
+                    entered.set()
+                else:
+                    await send(raw)
+
+            async def reply(client, value, received=received):
+                if value.get("id") == 2:
+                    received.set()
+
+            upstream.send = held_send
+            client = InteractiveClient(reply)
+            while not client.incoming.empty():
+                client.incoming.get_nowait()
+            for command in (*commands()[:2], request):
+                client.incoming.put_nowait(command)
+            with patch("custom_components.vestahome.guided_gateway_relay._COMMAND_SECONDS", 0.05):
+                task = asyncio.create_task(relay_guided_gateway(client, upstream))
+                try:
+                    await asyncio.wait_for(entered.wait(), 2)
+                    await asyncio.sleep(0.1)
+                    self.assertFalse(task.done())
+                    if not disconnect:
+                        upstream.incoming.put_nowait(dict(id=2, type="result", success=True))
+                        await asyncio.wait_for(received.wait(), 2)
+                finally:
+                    client.incoming.put_nowait(None)
+                    await asyncio.wait_for(task, 2)
+            self.assertEqual(upstream.sent, [*commands()[:2], request])
+            self.assertEqual(upstream.readers, 0)

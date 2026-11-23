@@ -7,10 +7,12 @@ from . import library_catalog_wire as catalog_wire
 from . import library_wire as wire
 from .attribution_store import attributed
 from .connected_library_authority import AccessContext
+from .connected_library_repository import VERIFIED_REJECTIONS
 from .domain.connected_access import Resource, evaluate
 from .domain.library import LibraryError, _identity
 from .domain.library_names import normalize_name
 from .gateway_approvals import ApprovalError
+from .gateway_library_response import MAX_BYTES
 from .publication_author import ASSISTANT_ACTOR
 from .rotation_publication import RotationPublicationRequest
 
@@ -158,11 +160,12 @@ def parse(payload):
         from .library_tag_queries import parse as parse_metadata
 
         return parse_metadata(value)
-    if op in {"targets", "targets_activate", "target_current"}:
+    if op in {"targets", "targets_activate", "target_current", "target_observed"}:
+        current = op in {"target_current", "target_observed"}
         wire.fields(
             value,
             {"version", "op", "collection"}
-            | ({"target"} if op == "target_current" else set())
+            | ({"target"} if current else set())
             | ({"format"} if op == "targets" and "format" in value else set()),
         )
         result = dict(op=op, collection=_identity(value["collection"]))
@@ -170,7 +173,7 @@ def parse(payload):
             if type(value["format"]) is not int or value["format"] != 2:
                 raise LibraryError("invalid_library_request")
             result["format"] = 2
-        if op == "target_current":
+        if current:
             result["target"] = _identity(value["target"])
         return result
     if op in {
@@ -241,7 +244,11 @@ def parse(payload):
         required = {"version", "op", "command", "arguments", "generation", "collection"}
         if op == "execute":
             required |= {"token", "confirmed"}
-        wire.fields(value, required)
+        wire.fields(value, required, {"rejections", "delta"} if op == "execute" else {"rejections"})
+        if "rejections" in value:
+            if type(value["rejections"]) is not int or value["rejections"] not in (1, 2):
+                raise LibraryError("invalid_operation")
+            result["rejections"] = value["rejections"]
         result.update(
             command=value["command"],
             arguments=arguments(value["command"], value["arguments"]),
@@ -252,9 +259,35 @@ def parse(payload):
             if type(value["confirmed"]) is not bool:
                 raise LibraryError("invalid_operation")
             result.update(token=wire.token(value["token"]), confirmed=value["confirmed"])
+            if "delta" in value:
+                if type(value["delta"]) is not int or value["delta"] != 1:
+                    raise LibraryError("invalid_operation")
+                result["delta"] = 1
     elif op == "reconcile":
         wire.fields(value, {"version", "op", "token"})
         result["token"] = wire.token(value["token"])
+    elif op == "library_peer_delta":
+        wire.fields(
+            value,
+            {"version", "op", "collection", "generation", "base_generation", "policy_revision"},
+        )
+        result["collection"] = _identity(value["collection"])
+        for field in ("generation", "base_generation", "policy_revision"):
+            result[field] = wire.counter(value[field])
+    elif op == "library_metadata":
+        wire.fields(value, {"version", "op", "collection", "generation"})
+        result.update(
+            collection=_identity(value["collection"]), generation=wire.counter(value["generation"])
+        )
+    elif op == "get_boards":
+        wire.fields(value, {"version", "op", "identities", "generation"})
+        identities = value["identities"]
+        if type(identities) is not list or not 1 <= len(identities) <= 64:
+            raise LibraryError("invalid_operation")
+        identities = [_identity(identity) for identity in identities]
+        if len(set(identities)) != len(identities):
+            raise LibraryError("invalid_operation")
+        result.update(identities=identities, generation=wire.counter(value["generation"]))
     elif op in {"get", "get_category", "get_original_variant", "review_original"}:
         required = {"version", "op", "identity"} | (
             {"color"} if op == "get_original_variant" else set()
@@ -383,13 +416,16 @@ def parse(payload):
         wire.fields(value, {"version", "op", "operation"})
         result["operation"] = _identity(value["operation"])
     elif op == "client_version":
-        wire.fields(value, {"version", "op", "app_version"}, {"label"})
+        wire.fields(value, {"version", "op", "app_version"}, {"label", "platform"})
+        from .connected_client_platform import platform
         from .connected_client_version import computer_label, version
 
         try:
             result["app_version"] = version(value["app_version"])
             if "label" in value:
                 result["label"] = computer_label(value["label"])
+            if "platform" in value:
+                result["platform"] = platform(value["platform"])
         except ApprovalError:
             raise LibraryError("invalid_library_request") from None
     elif op == "customization_get":
@@ -397,6 +433,10 @@ def parse(payload):
     elif op == "customization_original":
         wire.fields(value, {"version", "op", "operation"})
         result["operation"] = _identity(value["operation"])
+    elif op == "customization_retire":
+        wire.fields(value, {"version", "op", "operation", "revision", "fingerprint"})
+        result["operation"] = _identity(value["operation"])
+        result.update(revision=value["revision"], fingerprint=value["fingerprint"])
     elif op in {"customization_initialize", "customization_update"}:
         from .connected_customization import field_value, profile
 
@@ -404,8 +444,11 @@ def parse(payload):
             value,
             {"version", "op", "operation"}
             | ({"profile"} if op == "customization_initialize" else {"field", "value"}),
+            {"base_revision"},
         )
         result["operation"] = _identity(value["operation"])
+        if "base_revision" in value:
+            result["base_revision"] = value["base_revision"]
         try:
             if op == "customization_initialize":
                 result["profile"] = profile(value["profile"])
@@ -521,8 +564,8 @@ def parse(payload):
         wire.fields(value, {"version", "op", "change", "private", "confirmed"}, {"source_id"})
         if type(value["private"]) is not bool or type(value["confirmed"]) is not bool:
             raise LibraryError("invalid_operation")
-        change = schedule_parse(json.dumps(value["change"]))
-        if change["op"] not in {"create", "edit", "delete", "publish_now"}:
+        change = schedule_parse(json.dumps(value["change"]), allow_batch=True)
+        if change["op"] not in {"create", "edit", "delete", "delete_selected", "publish_now"}:
             raise LibraryError("invalid_operation")
         result.update(change=change, private=value["private"], confirmed=value["confirmed"])
         if "source_id" in value:
@@ -539,7 +582,15 @@ def parse(payload):
         wire.fields(value, {"version", "op"})
     elif op in {"items", "categories"}:
         optional = {"limit", "cursor", "presentation", "users_only"} | (
-            {"category_id", "trashed", "include_details", "recent", "backwards"}
+            {
+                "category_id",
+                "trashed",
+                "include_details",
+                "recent",
+                "backwards",
+                "include_categories",
+                "include_permissions",
+            }
             if op == "items"
             else set()
         )
@@ -566,13 +617,19 @@ def parse(payload):
             ),
         )
         for key in ("users_only",) + (
-            ("include_details", "recent", "backwards") if op == "items" else ()
+            ("include_details", "recent", "backwards", "include_categories", "include_permissions")
+            if op == "items"
+            else ()
         ):
             default = value.get("trashed", False) if key == "include_details" else False
             if type(value.get(key, default)) is not bool:
                 raise LibraryError("invalid_page")
             result[key] = value.get(key, default)
         if op == "items":
+            if result["include_permissions"] and not presentation:
+                raise LibraryError("invalid_page")
+            if result["include_categories"] and not presentation:
+                raise LibraryError("invalid_page")
             trashed = value.get("trashed", False)
             if type(trashed) is not bool:
                 raise LibraryError("invalid_page")
@@ -599,12 +656,47 @@ def outcome(result):
     )
 
 
+def verified_rejection(error, requested, token=None, *, command=None):
+    code = error.code
+    if code == "protected_name" and command in {"rename", "edit"}:
+        code = "duplicate_name"
+    if (
+        not requested
+        or code not in VERIFIED_REJECTIONS
+        or (requested == 1 and code in {"stale_generation", "stale_revision"})
+    ):
+        raise error
+    result = {"rejection": code}
+    if token is not None:
+        result["token"] = token_data(token)
+    return result
+
+
 def dispatch(repository, authority, actor, payload, fence, attribution=None):
     request = parse(payload)
-    access = authority.capture(
-        actor, restore_review=request["op"] in {"computer_restore_review", "computer_status"}
-    )
     op = request.pop("op")
+    if op == "policy":
+        from .library_read_timing import current_policy, encode
+
+        return encode(op, current_policy(repository, authority, actor, request | {"op": op}))
+    if op == "prepare":
+        from .library_read_timing import encode, prepare
+
+        wants_rejections = request.pop("rejections", 0)
+        try:
+            token, warning = prepare(
+                repository, authority, actor, request, before_commit=fence.claim
+            )
+        except LibraryError as error:
+            return encode(
+                op, verified_rejection(error, wants_rejections, command=request["command"])
+            )
+        return encode(op, dict(token=token_data(token), confirmation_required=warning))
+    access = authority.capture(
+        actor, restore_review=op in {"computer_restore_review", "computer_status"}
+    )
+    if op == "library_metadata" and access.actor.controller:
+        raise LibraryError("connected_unauthorized")
     if op.startswith("physical_board_import_"):
         if access.actor.controller:
             raise LibraryError("connected_unauthorized")
@@ -616,7 +708,7 @@ def dispatch(repository, authority, actor, payload, fence, attribution=None):
         ):
             raise LibraryError("connected_unauthorized")
         return NativeBoardEditRequest(access, request | {"op": op})
-    if op in {"targets", "targets_activate", "target_current"}:
+    if op in {"targets", "targets_activate", "target_current", "target_observed"}:
         return TargetRequest(access, request | {"op": op})
     if op in {
         "rotation_execution",
@@ -662,10 +754,37 @@ def dispatch(repository, authority, actor, payload, fence, attribution=None):
         if evaluate(access.principal, action, Resource("SharedSettings")) != "Allowed":
             raise LibraryError("connected_unauthorized")
         return QuietRequest(access, request | {"op": op})
-    if op == "prepare":
-        token, warning = repository.prepare(access, **request, before_commit=fence.claim)
-        result = dict(token=token_data(token), confirmation_required=warning)
-    elif op == "execute":
+    if op == "execute":
+        from .library_read_timing import encode, execute
+
+        wants_delta = request.pop("delta", None) == 1
+        wants_rejections = request.pop("rejections", 0)
+        category_delta = wants_delta and request["command"] in {
+            "add_category",
+            "rotation_save",
+            "rotation_move",
+            "rotation_add_category",
+            "rotation_delete",
+            "set_privacy",
+            "delete",
+            "restore",
+            "rename",
+            "purge",
+            "set_tags",
+            "rename_category",
+            "delete_category",
+            "rotation_restore",
+            "rotation_purge",
+            "rotation_purge_selected",
+            "purge_selected",
+            "rotation_restore_selected",
+            "rotation_delete_selected",
+            "restore_selected",
+            "delete_selected",
+            "rotation_set_tags",
+            "rotation_update_category",
+            "rotation_delete_category",
+        }
         action = "create" if request["command"] == "copy" else request["command"]
         with attributed(
             attribution,
@@ -673,15 +792,61 @@ def dispatch(repository, authority, actor, payload, fence, attribution=None):
             action,
             request["token"].nonce,
         ):
-            result = outcome(repository.execute(access, **request, before_commit=fence.claim))
+            try:
+                committed = execute(
+                    repository,
+                    access,
+                    request,
+                    before_commit=fence.claim,
+                    include_category_delta=category_delta,
+                )
+            except LibraryError as error:
+                return encode(
+                    op,
+                    verified_rejection(
+                        error, wants_rejections, request["token"], command=request["command"]
+                    ),
+                )
+        receipt, delta = committed if category_delta else (committed, None)
+        result = outcome(receipt)
+        if wants_delta:
+            from .connected_customization import decorate
+            from .connected_library_delta import project
+
+            if delta is None and (not category_delta or request["command"] == "add_category"):
+                delta = project(repository, access, request, receipt)
+            if delta is not None:
+                if not category_delta or request["command"] in {
+                    "delete",
+                    "restore",
+                    "restore_selected",
+                    "rename",
+                    "set_tags",
+                }:
+                    decorate(delta, authority.store.read())
+                result["delta"] = delta
     elif op == "reconcile":
         result = outcome(repository.reconcile(access, **request))
     else:
-        result = repository.query(access, request | {"op": op})
-    if op in {"get", "items"}:
+        from .library_read_timing import query
+
+        result = query(repository, access, request | {"op": op})
+    if op in {
+        "get",
+        "get_boards",
+        "items",
+        "rotation_items",
+        "rotation_get",
+        "rotation_metadata",
+        "rotation_get_batch",
+    }:
         from .connected_customization import decorate
 
         decorate(result, authority.store.read())
+    if op == "library_peer_delta" and result["delta"] is not None:
+        from .connected_customization import decorate
+
+        decorate(result["delta"], authority.store.read())
     if actor.controller and op in {"rotation_items", "rotation_get", "rotation_metadata"}:
         from .connected_customization import decorate_rotation_deletions
 
@@ -691,4 +856,44 @@ def dispatch(repository, authority, actor, payload, fence, attribution=None):
             (attribution.snapshot() or ()) if attribution is not None else (),
             request["collection"],
         )
-    return json.dumps(dict(version=2, result=result), ensure_ascii=True, separators=(",", ":"))
+    from .library_read_timing import encode
+
+    if op == "get_boards":
+        from .connected_board_detail_page import encode_page
+
+        return encode_page(result, request["identities"], MAX_BYTES)
+    response = encode(op, result)
+    if (
+        op in {"rotation_get", "rotation_get_batch"}
+        and request.get("presentation")
+        and len(response) > MAX_BYTES
+    ):
+        # Captured board content stays available; unknown badges are preferable
+        # to exceeding the carrier or inventing a saver from the rotation owner.
+        for entry in result.get("entries", [result]):
+            entry["occurrences"] = None
+        response = encode(op, result)
+    if op == "items" and request.get("include_categories") and len(response) > MAX_BYTES:
+        # The board page is unchanged. A null supplement explicitly requests
+        # separately paged categories under the caller's normal closing proof.
+        result["category_page"] = None
+        response = encode(op, result)
+    if (
+        op == "execute"
+        and request["command"]
+        in {
+            "restore_selected",
+            "rotation_restore_selected",
+            "delete_selected",
+            "rotation_delete_selected",
+        }
+        and len(response) > MAX_BYTES
+        and "delta" in result
+    ):
+        if request["command"] == "delete_selected":
+            from .connected_library_delta import log_saved_delete_delta_omission
+
+            log_saved_delete_delta_omission("response_limit")
+        del result["delta"]
+        return encode(op, result)
+    return response

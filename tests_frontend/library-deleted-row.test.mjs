@@ -1,15 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
 import {UI_LABELS} from '../custom_components/vestahome/frontend/shared-labels.js';
 import {BOARD_LABELS} from '../custom_components/vestahome/frontend/board-labels.js';
 
-test('Deleted groups the name and bundled mark before the original right-hand action group',()=>{
-  const source=readFileSync(new URL('../custom_components/vestahome/frontend/library-panel.js',import.meta.url),'utf8');
-  assert.match(source,/\.deleted-board-row\{grid-template-columns:minmax\(0,1fr\) auto\}/);
-  assert.match(source,/selection\.append\(button,category\);row\.append\(selection,actions\)/);
-});
+test('Deleted uses the common frame and keeps bundled metadata outside its action track',()=>withDocument(()=>{
+  const {value,row,item}=fixture(true),wrapper=value.deletedBoardRow(item,row);
+  assert.equal(wrapper.dataset.recordListRow,'');assert.equal(wrapper.children[0].dataset.recordListSelection,'');
+  assert.equal(wrapper.children[1].dataset.recordListActions,'');assert.equal(row.children.at(-1).className,'deleted-board-origin');
+}));
 
 // Metadata/command ownership doubles, not native layout or browser focus proof.
 function node(tag='div') {
@@ -79,7 +78,7 @@ test('Original restoration and both purge types require exact named Cancel-focus
   for(const [original,command] of [[true,'restore'],[true,'purge'],[false,'purge']]){
     const {value,row,item,events,nodes}=fixture(original);await value.activateDeletedRow(row,command);
     assert.equal(events.some(event=>event.command),false);assert.equal(nodes.get('[data-close]').focused,1);assert.match(nodes.get('[data-recovery-items]').children[0].textContent,/<Recovery target>/);assert.equal(value.purgeTarget.id,'target');
-    if(command==='restore')assert.match(nodes.get('p').textContent,/active saved replacement.*Deleted/);else{assert.equal(nodes.get('p').textContent,'Delete the 1 selected board?');assert.equal(nodes.get('[data-recovery-items]').children[0].textContent,value.purgeTarget.name);}
+    if(command==='restore')assert.match(nodes.get('p').textContent,/active saved replacement.*Deleted/);else{assert.equal(nodes.get('p').textContent,'Delete the 1 selected board? This cannot be undone.');assert.equal(nodes.get('[data-recovery-items]').children[0].textContent,value.purgeTarget.name);}
     value.pageScope.generation='10';await value.confirmItemAction();const mutation=events.find(event=>event.command);assert.deepEqual(mutation,{command:original?command+'_original':command,args:{identity:item.id,revision:item.revision,...(original?{generation:'9'}:{})}});assert.equal(value.purge.open,false);
   }
 }));
@@ -100,7 +99,7 @@ test('Changed type lifecycle revision category generation session or purge state
 
 test('Permanent deletion refresh failure reports committed state and removes only its undo reference without payload reads',async()=>{
   const {value,nodes}=fixture();value.undo=[{id:'target'},{id:'keep'}];value.client.get=()=>assert.fail('No purged payload read');value.categories=async()=>{throw {code:'library_unavailable'};};
-  await value.finishDeletedAction({id:'target',name:'Target',command:'purge',is_original:false},{references:[]},()=>{});assert.deepEqual(value.undo,[{id:'keep'}]);assert.match(nodes.get('[data-status]').textContent,/Permanently deleted: Target/);assert.match(nodes.get('[data-error]').textContent,/committed.*do not repeat/);
+  await value.finishDeletedAction({id:'target',name:'Target',command:'purge',is_original:false},{references:[]},()=>{});assert.deepEqual(value.undo,[{id:'keep'}]);assert.equal(nodes.get('[data-status]').textContent,'');assert.match(nodes.get('[data-error]').textContent,/committed.*do not repeat/);
 });
 
 test('Lost single-action reply uses its retained capture for refresh-only reconciliation, never a new mutation',async()=>{
@@ -114,7 +113,7 @@ test('Deleted groups hide for multiple selection and disable all actions while b
 }));
 
 test('Bundled Deleted rows retain their app mark when collapsed and expanded',()=>withDocument(async()=>{
-  const {value,row,item}=fixture(true),wrapper=value.deletedBoardRow(item,row),origin=wrapper.children[1].children[0];
+  const {value,row,item}=fixture(true);value.deletedBoardRow(item,row);const origin=row.children.at(-1);
   assert.equal(origin.className,'deleted-board-origin');assert.equal(origin.children[0].className,'bundled-row-label');
   assert.match(origin.children[0].innerHTML,/<svg.*viewBox="0 0 24 24"/);assert.equal(origin.children[0].children[0].textContent,'bundled');
   value.deletedSelection.clear();value.syncDeletedRowActions();assert.equal(origin.children[0].children[0].textContent,'bundled');

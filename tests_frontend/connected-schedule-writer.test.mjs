@@ -31,6 +31,19 @@ test('Changed policy, unbound targets, claimed rows and stale scopes deny before
     const f=fixture();mutate(f);await assert.rejects(f.writer.change(f.change));assert.equal(f.state.frames.length,0);assert.equal(f.writer.pending,null);
   }
 });
+test('Connected cancellation batches dispatch once, verify the original receipt and reject an ineligible target',async()=>{
+  const {writer,reader,state,change}=fixture(),other='33333333-3333-4333-8333-333333333333';
+  reader.scope.page.entries[0].revision=1;
+  reader.scope.page.entries.push({id:other,revision:2,can_cancel:false,state:'active'});
+  const batch={op:'delete_selected',store_id:change.store_id,generation:change.generation,request_id:operation,
+    confirm:true,confirmed:true,entries:[{id,revision:1},{id:other,revision:2}]};
+  await assert.rejects(writer.change(batch));assert.equal(state.frames.length,0);
+  reader.scope.page.entries[1].can_cancel=true;
+  reader.exchange=async frame=>{state.frames.push(frame);return {collection:id,operation_id:operation,outcome:'committed'};};
+  await writer.change(batch);
+  assert.deepEqual(state.frames.map(frame=>frame.op),['schedule_change','schedule_original']);
+  assert.deepEqual(state.frames[0].change.entries,batch.entries);assert.equal(writer.pending,null);
+});
 test('Only explicit review of an unchanged current list can acknowledge a missing receipt',async()=>{
   const {writer,state,change,reader}=fixture();state.lost=true;await assert.rejects(writer.change(change));
   const reviewed={...reader.scope.page,policy_revision:'1'};reader.list=async()=>({...reviewed,generation:'2'});

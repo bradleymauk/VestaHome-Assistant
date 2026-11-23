@@ -7,6 +7,12 @@ export const LIBRARY_THUMBNAILS=4;
 export function libraryCarouselScrollState(list) {
   const width=list?.clientWidth,left=list?.scrollLeft,extent=list?.scrollWidth;
   if(![width,left,extent].every(Number.isFinite)||width<=0)return {previous:false,next:false};
+  const cards=list.querySelectorAll?.('[data-item]'),frame=list.getBoundingClientRect?.();
+  const first=cards?.[0]?.getBoundingClientRect?.(),last=cards?.[cards.length-1]?.getBoundingClientRect?.();
+  // Zoomed layout can clamp scrollLeft below scrollWidth-clientWidth. Navigate
+  // onward once the actual cards fit; trailing padding is not another card.
+  if([frame?.left,frame?.right,first?.left,last?.right].every(Number.isFinite)&&frame.right>frame.left)
+    return {previous:first.left<frame.left-1,next:last.right>frame.right+1};
   return {previous:left>1,next:extent-width-left>1};
 }
 export function libraryCarouselScrollTarget(list,direction) {
@@ -29,8 +35,8 @@ export class LibraryNavigation {
     let admittedScope=null;
     const task=this.api.run(async valid=>{
       const current=()=>{valid();if(this.api.view!=='graphics'||(q(this.api.surface,'[data-category]').value||null)!==scope.category_id)throw libraryError('library_session_changed');};
-      if(crossing)await this.api.items(cursor,current,direction<0?Number.MAX_SAFE_INTEGER:0,{backwards:direction<0,expectedGeneration:scope.generation});
-      else{this.api.galleryOffset=offset;await this.api.drawItems(valid);}
+      if(crossing)await this.api.items(cursor,current,direction<0?Number.MAX_SAFE_INTEGER:0,{backwards:direction<0,expectedGeneration:scope.generation,reason:'page'});
+      else{this.api.galleryOffset=offset;await this.api.drawItems(valid,{preserveSelection:true});}
       valid();admittedScope=this.api.pageScope;list.scrollLeft=direction<0?list.scrollWidth:0;const visible=libraryCarouselScrollState(list),edge=focused===q(this.api.surface,'[data-carousel-prev]')&&this.api.galleryOffset===0&&!this.api.itemPrevious&&!visible.previous||focused===q(this.api.surface,'[data-carousel-next]')&&this.api.galleryOffset+LIBRARY_THUMBNAILS>=this.api.entries.length&&!this.api.itemNext&&!visible.next;
       this.api.focusAfterElement=focused?.isConnected&&!edge?focused:this.api.surface.querySelector('[data-item]');
     });
@@ -44,7 +50,7 @@ export class LibraryNavigation {
     let admittedScope=null;
     await this.api.run(async valid=>{
       const current=()=>{valid();if(this.api.view!=='graphics'||(q(this.api.surface,'[data-category]').value||null)!==scope.category_id)throw libraryError('library_session_changed');};
-      await this.api.items(null,current,end?Number.MAX_SAFE_INTEGER:0,{backwards:end,expectedGeneration:scope.generation});current();admittedScope=this.api.pageScope;
+      await this.api.items(null,current,end?Number.MAX_SAFE_INTEGER:0,{backwards:end,expectedGeneration:scope.generation,reason:'page'});current();admittedScope=this.api.pageScope;
     });
     return this.focusCarouselBoundary(end?-1:1,{scope,admittedScope,epoch,session});
   }
@@ -52,29 +58,29 @@ export class LibraryNavigation {
     if(this.api.working||this.api.unresolved||this.api.dragging||!this.api.galleryReady||!this.api.surface.open||!this.api.connected||this.api.view!=='graphics'||this.api.epoch!==epoch||this.api.session!==session||this.api.pageScope!==admittedScope||this.api.pageScope===scope||this.api.pageScope?.generation!==scope.generation||this.api.pageScope?.category_id!==scope.category_id)return;
     const entry=direction<0?this.api.entries.at(-1):this.api.entries[0];if(entry)return this.api.focusCarouselIdentity(entry.id);
   }
-  async focusCarouselIdentity(identity) {
+  async focusCarouselIdentity(identity,{revealOnly=false}={}) {
     if(this.api.working||this.api.unresolved||this.api.dragging||this.api.view!=='graphics'||!this.api.galleryReady)return;
+    if(revealOnly&&this.api.selected?.id!==identity)return;
     const index=this.api.entries.findIndex(entry=>entry.id===identity);if(index<0)return;
     const scope=this.api.pageScope,epoch=this.api.epoch,session=this.api.session,offset=Math.floor(index/LIBRARY_THUMBNAILS)*LIBRARY_THUMBNAILS;
-    if(offset!==this.api.galleryOffset)await this.api.run(async valid=>{this.api.galleryOffset=offset;await this.api.drawItems(valid);});
+    if(offset!==this.api.galleryOffset)await this.api.run(async valid=>{this.api.galleryOffset=offset;await this.api.drawItems(valid,revealOnly?{preserveSelection:true}:null);});
     if(this.api.working||this.api.unresolved||!this.api.galleryReady||this.api.view!=='graphics'||this.api.pageScope!==scope||this.api.epoch!==epoch||this.api.session!==session||!this.api.surface.open||!this.api.connected)return;
     const row=[...this.api.surface.querySelectorAll('[data-item]')].find(value=>value.dataset.item===identity);if(!row?.isConnected||row.disabled)return;
     row.scrollIntoView?.({block:'nearest',inline:'nearest'});
+    if(revealOnly){if(this.api.selected?.id===identity)row.focus?.({preventScroll:true});return;}
     this.api.focusAfterElement=row;return this.api.selectLibraryItem(this.api.entries[index],row,{});
   }
 
-  syncLibraryPaging() {
-    const first=q(this.api.surface,'[data-first]'),previous=q(this.api.surface,'[data-previous]'),next=q(this.api.surface,'[data-next]'),host=q(this.api.surface,'[data-library-paging]');
-    // Reserve the same strip throughout a dialog session, including invalidation
-    // before a page read. Cursor loss must never move the list or preview.
-    host.hidden=this.api.view==='graphics';
-    host.style.visibility=this.api.itemCursor||this.api.itemNext?'visible':'hidden';
-    first.disabled=this.api.working||this.api.unresolved||!this.api.itemCursor;
-    previous.hidden=this.api.view==='graphics';previous.disabled=this.api.working||this.api.unresolved||!this.api.itemPrevious;
-    previous.title=this.api.unresolved?'Check the original outcome before changing pages.':this.api.working?'Wait for the current Library operation.':!this.api.itemPrevious?'Already on the first page.':'Previous items';
-    next.disabled=this.api.working||this.api.unresolved||!this.api.itemNext;
+  scrollLibraryList(event) {
+    if(!['saved','deleted'].includes(this.api.view)||!event.deltaY||event.ctrlKey||event.shiftKey)return;
+    const list=q(this.api.surface,'[data-items]'),direction=Math.sign(event.deltaY);
+    const atEdge=direction<0?list.scrollTop<=1:list.scrollHeight-list.clientHeight-list.scrollTop<=1;
+    if(!atEdge||!(direction<0?this.api.itemPrevious:this.api.itemNext))return;
+    if(this.api.working||this.api.unresolved||this.api.dragging||this.api.modalOpen||this.api.hasInlineEditor||!this.api.pageScope)return;
+    event.preventDefault();
+    return this.navigateLibraryPage(direction,{fromScroll:true});
   }
-  navigateLibraryPage(direction,{selectionOffset=null}={}) {
+  navigateLibraryPage(direction,{selectionOffset=null,fromScroll=false}={}) {
     if(this.api.working||this.api.unresolved||this.api.dragging||!this.api.surface.open||!this.api.connected||!this.api.pageScope||!['graphics','saved','deleted'].includes(this.api.view)||![-1,1].includes(direction))return;
     if(this.api.modalOpen)return;
     if(selectionOffset!==null&&(!Number.isInteger(selectionOffset)||Math.abs(selectionOffset)>64||!['saved','deleted'].includes(this.api.view)))return;
@@ -82,11 +88,12 @@ export class LibraryNavigation {
     const view=this.api.view,scope=this.api.pageScope,epoch=this.api.epoch,session=this.api.session;let admittedScope=null;
     const task=this.api.run(async valid=>{
       const current=()=>{valid();if(this.api.view!==view||(q(this.api.surface,'[data-category]').value||null)!==scope.category_id)throw libraryError('library_session_changed');};
-      await this.api.items(cursor,current,0,{backwards:direction<0,expectedGeneration:scope.generation});current();
+      await this.api.items(cursor,current,0,{backwards:direction<0,expectedGeneration:scope.generation,reason:'page'});current();
       admittedScope=this.api.pageScope;
-      const button=q(this.api.surface,direction<0?'[data-previous]':'[data-next]'),usable=direction<0?this.api.view!=='graphics'&&this.api.itemPrevious:this.api.itemNext;
-      const row=q(this.api.surface,'[data-item]'),fallback=row||q(this.api.surface,'[data-items]');if(!row)fallback.tabIndex=-1;
-      this.api.focusAfterElement=selectionOffset===null?(button.isConnected&&usable?button:fallback):null;
+      const list=q(this.api.surface,'[data-items]'),row=q(this.api.surface,'[data-item]');
+      if(!row)list.tabIndex=-1;
+      if(fromScroll)list.scrollTop=direction<0?list.scrollHeight:0;
+      this.api.focusAfterElement=selectionOffset===null?(fromScroll?list:row||list):null;
     });
     if(selectionOffset===null)return task;
     return Promise.resolve(task).then(()=>this.completeListPageSelection(selectionOffset,{view,scope,admittedScope,epoch,session}));
@@ -99,7 +106,7 @@ export class LibraryNavigation {
     let admittedScope=null;
     await this.api.run(async valid=>{
       const current=()=>{valid();if(this.api.view!==view||(q(this.api.surface,'[data-category]').value||null)!==scope.category_id)throw libraryError('library_session_changed');};
-      await this.api.items(null,current,0,{backwards:end,expectedGeneration:scope.generation});current();admittedScope=this.api.pageScope;this.api.focusAfterElement=null;
+      await this.api.items(null,current,0,{backwards:end,expectedGeneration:scope.generation,reason:'page'});current();admittedScope=this.api.pageScope;this.api.focusAfterElement=null;
     });
     return this.completeListPageSelection(end?-1:0,{view,scope,admittedScope,epoch,session});
   }

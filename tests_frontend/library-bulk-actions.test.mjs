@@ -1,0 +1,152 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {bulkBoardFixture} from './library-bulk-fixture.mjs';
+import {readBulkBoardSelection,VerifiedLibraryBatches} from '../custom_components/vestahome/frontend/library-bulk-actions.js';
+import {withRecordDom,recordNode} from './record-test-dom.mjs';
+import {deletedFixture} from './deleted-rotation-fixture.mjs';
+import {libraryError} from '../custom_components/vestahome/frontend/library-client.js';
+import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
+
+for(const count of [64,128,200])for(const action of ['delete','restore','purge']){
+test(`${count} board ${action}: bounded verified transactions retain the survivor`,async()=>{
+  const f=await bulkBoardFixture(count,{action});await f.recovery.executeOwnedBulk(f.capture,()=>{});
+  assert.equal(f.state.executes,Math.ceil(count/64));assert.equal(f.visible.size,1);assert.equal(f.settled.length,Math.ceil(count/64));
+  const writes=f.state.frames.filter(row=>row.op==='execute');assert.deepEqual(writes.map(row=>row.arguments.identities.length),Array.from({length:Math.ceil(count/64)},(_,index)=>Math.min(64,count-index*64)));
+  assert.equal(new Set(writes.flatMap(row=>row.arguments.identities)).size,count);assert.equal(f.client.unresolved,false);
+});
+}
+test('Lost second reply stops 200-board plan; original recovery settles only that batch',async()=>{
+  const f=await bulkBoardFixture(200,{dropAt:2});
+  await assert.rejects(f.recovery.executeOwnedBulk(f.capture,()=>{}),error=>{assert.deepEqual(error.bulkProgress,{completed:64,total:200,uncertain:true});return true;});
+  assert.equal(f.state.executes,2);assert.equal(f.client.pending.phase,'unknown');assert.equal(f.visible.size,137);
+  const receipt=await f.client.reconcile();await f.recovery.confirmRecovered(f.api.library,receipt,()=>{});
+  assert.equal(f.state.executes,2);assert.equal(f.visible.size,73);assert.equal(f.client.unresolved,false);assert.match(f.api.library.querySelector('[data-error]').textContent,/128 of 200/);
+  assert.equal(f.api.bulkSequence,null);
+});
+
+test('Receipt recovery passes its reload reason separately from ordinary settlement',async()=>{
+  const f=await bulkBoardFixture(200,{action:'restore',dropAt:2}),settle=f.api.finishBulkRecovery,flags=[];
+  f.api.finishBulkRecovery=async function(...args){flags.push(args[3]);return settle.apply(this,args);};
+  await assert.rejects(f.recovery.executeOwnedBulk(f.capture,()=>{}),{code:'library_unavailable'});
+  const original=await f.client.reconcile();await f.recovery.confirmRecovered(f.api.library,original,()=>{});
+  assert.deepEqual(flags,[false,true]);assert.equal(f.state.executes,2);
+});
+
+for(const action of ['delete','restore','purge'])test(`Malformed ${action} receipt holds its original and stops remaining batches`,async()=>{
+  const f=await bulkBoardFixture(200,{action}),call=f.client.hass.callWS;
+  f.client.hass.callWS=async frame=>{const response=await call(frame);if(JSON.parse(frame.payload).op!=='execute')return response;const value=JSON.parse(response.payload);value.result.affected=0;return {payload:JSON.stringify(value)};};
+  await assert.rejects(f.recovery.executeOwnedBulk(f.capture,()=>{}),{code:'invalid_library_response'});assert.equal(f.state.executes,1);assert.equal(f.client.pending.phase,'unknown');
+  const result=await f.client.reconcile();await f.recovery.confirmRecovered(f.api.library,result,()=>{});assert.equal(f.state.executes,1);assert.equal(f.visible.size,137);
+});
+for(const mode of ['permission','revision','policy','generation','cancel','settlement'])test(`Partial completion stops before batch two after ${mode}`,async()=>{
+  const f=await bulkBoardFixture(200);let cancelled=false;
+  f.state.afterCommit=()=>{
+    if(mode==='permission')f.state.entries[64].can_delete=false;
+    if(mode==='revision')f.state.entries[64].revision='2';
+    if(mode==='policy')f.state.revision='2';
+    if(mode==='generation')f.state.generation++;
+    if(mode==='cancel')cancelled=true;
+  };
+  if(mode==='settlement')f.api.finishBulkDeletion=async()=>false;
+  await assert.rejects(f.recovery.executeOwnedBulk(f.capture,()=>{if(cancelled)throw Object.assign(Error('cancelled'),{code:'owned_cancelled'});}),error=>{assert.equal(error.bulkProgress.completed,64);return true;});
+  assert.equal(f.state.executes,1);assert.equal(f.visible.has(f.capture.entries.at(-1).id),true);
+});
+test('Permission projection preflight refuses a denied late target before any writes',async()=>{
+  const f=await bulkBoardFixture(200);f.state.entries[199].can_delete=false;
+  await assert.rejects(f.recovery.executeOwnedBulk(f.capture,()=>{}),{code:'connected_unauthorized'});assert.equal(f.state.executes,0);
+});
+test('Metadata collection rejects duplicate pages and authority turnover',async()=>{
+  for(const mode of ['duplicate','authority']){
+    const f=await bulkBoardFixture(128),page=f.client.page.bind(f.client);let reads=0;
+    f.client.page=async(...args)=>{const result=await page(...args);if(++reads===2){if(mode==='duplicate')result.entries[0]=f.state.entries[0];else f.state.revision='2';}return result;};
+    await assert.rejects(readBulkBoardSelection(f.client,f.capture.scope,f.capture.filters,()=>{}),{code:mode==='duplicate'?'invalid_library_response':'connected_unauthorized'});assert.equal(f.state.executes,0);
+  }
+});
+test('Confirmation is bound to the reviewed subset and cannot approve a different descriptor',async()=>{
+  const f=await bulkBoardFixture(128,{action:'purge'}),original=f.client.confirmOwnedChange;
+  f.client.confirmOwnedChange=async descriptor=>{assert.equal(f.api.bulkSequence.confirms({...descriptor,command:'delete_selected'}),false);assert.equal(f.api.bulkSequence.confirms({...descriptor,arguments:{...descriptor.arguments,identities:[f.state.entries.at(-1).id]}}),false);return original(descriptor);};
+  await f.recovery.executeOwnedBulk(f.capture,()=>{});assert.equal(f.state.executes,2);
+});
+
+test('A no-conflict Restore capture cannot implicitly approve a newly required overwrite warning',async()=>{
+  const f=await bulkBoardFixture(128,{action:'restore'}),call=f.client.hass.callWS;
+  f.client.hass.callWS=async frame=>{const response=await call(frame);if(JSON.parse(frame.payload).op!=='prepare')return response;const value=JSON.parse(response.payload);value.result.confirmation_required=true;return {payload:JSON.stringify(value)};};
+  await assert.rejects(f.recovery.executeOwnedBulk(f.capture,()=>{}),{code:'owned_cancelled'});assert.equal(f.state.executes,0);assert.equal(f.client.unresolved,false);
+});
+for(const count of [128,200])test(`${count} rotation restores use production view continuation and preserve category and scroll`,()=>withRecordDom(async document=>{
+  const f=await deletedFixture(document,count+1);await f.initialize();await f.view.selectSection('rotations');
+  const entries=f.view.filtered().slice(0,count);f.view.selection=new Set(entries.map(row=>row.id));f.view.list.scrollTop=420;
+  await f.view.lifecycle('restore');assert.equal(f.state.executions,Math.ceil(count/64));assert.equal(f.owner.refreshes,0);assert.equal(f.view.filtered().length,1);assert.equal(f.view.category,'');assert.equal(f.view.list.scrollTop,420);
+  assert.equal(f.q('[data-error]').textContent,'');assert.equal(f.owner.bulkSequence,null);
+}));
+test('A continuation object cannot be reused to replay its reviewed selection',async()=>{
+  const client={unresolved:false};let writes=0;
+  const run=new VerifiedLibraryBatches(client,{validate:async()=>{},write:async()=>({status:'committed',generation:String(++writes+1),affected:'1'}),settle:async()=>{},check:()=>{}});
+  await run.run([{id:'one'}],{generation:'1'});await assert.rejects(run.run([{id:'one'}],{generation:'1'}));assert.equal(writes,1);
+});
+
+test('Category-wide board selection collects metadata across pages and preserves focus/scroll without writes',async()=>{
+  const f=await bulkBoardFixture(200);f.state.entries[100].can_delete=false;
+  const p=Object.create(LibraryPanel.prototype),library=recordNode('dialog'),list=recordNode('div');library.open=true;list.dataset.items='';list.scrollTop=420;library.append(list);
+  Object.assign(p,{library,client:f.client,view:'saved',pageScope:{generation:'1',category_id:f.capture.filters.category_id,authority:{collection:f.capture.scope.collection,policy_revision:'1'}},pageEntries:[],workspace:{shadowRoot:{}},async run(_dialog,action){await action(()=>{});},async drawItems(){list.replaceChildren(...this.pageEntries.map(entry=>{const row=recordNode('button');row.dataset.item=entry.id;return row;}));},buttons(){}});
+  await p.selectAllRecordBoards();assert.equal(p.pageEntries.length,201);assert.equal(p.savedSelection.size,200);assert.equal(p.savedSelection.has(f.state.entries[100].id),false);assert.equal(p.itemNext,null);assert.equal(list.scrollTop,420);assert.equal(p.focusAfterElement,list);assert.equal(f.state.executes,0);
+});
+
+test('One immutable 200-board review authorizes the exact sequential batches',()=>withRecordDom(async document=>{
+  const f=await bulkBoardFixture(200),purge=f.api.purge;
+  for(const [tag,key]of [['h2',null],['p',null],['button','submit'],['button','close'],['ul','recoveryItems']]){const node=document.createElement(tag);if(key)node.dataset[key]='';purge.append(node);}
+  Object.assign(f.api,{view:'saved',pageEntries:f.capture.entries,savedSelection:new Set(f.capture.entries.map(row=>row.id)),pageScope:{generation:'1',category_id:f.capture.filters.category_id,authority:{collection:f.capture.scope.collection,policy_revision:'1'}},async run(_dialog,action){await action(()=>{});},show(dialog){dialog.open=true;}});
+  await f.recovery.openSavedDeletion();assert.equal(f.state.executes,0);assert.equal(f.recovery.bulkCapture.entries.length,200);assert.equal(purge.querySelector('[data-recovery-items]').children.length,200);
+  f.api.savedSelection.clear();await f.recovery.deleteBulkSelection();assert.equal(f.state.executes,4);assert.equal(f.visible.size,1);assert.equal(purge.open,false);
+}));
+
+for(const command of ['delete','purge'])test(`200 rotation ${command} confirms once and keeps the surviving row`,()=>withRecordDom(async document=>{
+  const f=await deletedFixture(document,201);if(command==='delete'){f.owner.view='saved';for(const row of f.state.entries)Object.assign(row,{trashed:false,deleted_utc:null});}
+  await f.initialize();await f.view.selectSection('rotations');const survivor=f.view.filtered().at(-1),node=f.view.rows.get(survivor.id).row;
+  f.view.selection=new Set(f.view.filtered().slice(0,200).map(row=>row.id));f.view.list.scrollTop=420;
+  const work=f.view.lifecycle(command);for(let index=0;index<300&&!f.view.review?.open;index++)await Promise.resolve();
+  assert.equal(f.view.review.querySelector('[data-purge-names]').children.length,200);f.view.review.querySelector('footer').children.at(-1).click();await work;
+  assert.equal(f.state.executions,4);assert.equal(f.owner.refreshes,0);assert.equal(f.view.rows.get(survivor.id).row,node);assert.equal(f.view.list.scrollTop,420);assert.equal(f.q('[data-error]').textContent,'');
+}));
+
+test('Production rotation lost-reply recovery resolves one original without continuing the plan',()=>withRecordDom(async document=>{
+  const f=await deletedFixture(document,201);await f.initialize();await f.view.selectSection('rotations');f.owner.purge=recordNode('dialog');
+  f.view.selection=new Set(f.view.filtered().slice(0,200).map(row=>row.id));
+  const call=f.client.hass.callWS;let receipt;
+  f.client.hass.callWS=async frame=>{
+    const request=JSON.parse(frame.payload);
+    if(request.op==='reconcile')return {payload:JSON.stringify({version:2,result:receipt})};
+    const response=await call(frame);
+    if(request.op==='execute'&&f.state.executions===2){const {delta,...committed}=JSON.parse(response.payload).result;receipt=committed;throw libraryError('library_unavailable');}
+    return response;
+  };
+  await f.view.lifecycle('restore');assert.equal(f.state.executions,2);assert.equal(f.client.pending.phase,'unknown');assert.match(f.q('[data-error]').textContent,/64 of 200/);
+  const result=await f.client.reconcile();await f.owner.confirmRecovered(f.owner.library,result,()=>{});
+  assert.equal(f.state.executions,2);assert.equal(f.owner.refreshes,1);assert.match(f.q('[data-error]').textContent,/128 of 200/);assert.equal(f.owner.bulkSequence,null);
+}));
+
+test('A lost large-batch reply validates deferred visibility without treating its own deletions as revocation',async()=>{
+  const f=await bulkBoardFixture(200,{dropAt:2});await assert.rejects(f.recovery.executeOwnedBulk(f.capture,()=>{}));
+  const panel=Object.create(LibraryPanel.prototype),library=recordNode('dialog');library.open=true;
+  const remaining=[...f.capture.entries.slice(64),f.state.entries.at(-1)],scope={category_id:f.capture.filters.category_id,trashed:false,users_only:true,generation:'2',authority:{collection:f.capture.scope.collection,policy_revision:'1'}};
+  for(const entry of remaining){const row=recordNode('div'),button=recordNode('button');row.dataset.savedRow=entry.id;button.dataset.item=entry.id;row.append(button);library.append(row);}
+  Object.assign(panel,{client:f.client,library,pageScope:scope,pageEntries:remaining,bulkSequence:f.api.bulkSequence,epoch:1,librarySession:1,workspace:{isConnected:true},cancelLibraryHover(){},clearInlineLibraryPreview(){}});
+  f.client.get=()=>assert.fail('Deferred visibility must not read individual board payloads');
+  const policy=await f.client.ownedPolicy();await panel.validateDeferredVisibility({epoch:1,session:1,scope},policy);
+  assert.equal(library.children.filter(row=>row.hidden).length,64);assert.equal(library.children.filter(row=>!row.hidden).length,73);assert.equal(panel.bulkSequence,f.api.bulkSequence);assert.equal(f.client.pending.phase,'unknown');assert.equal(f.state.executes,2);
+  f.state.revision='2';await assert.rejects(panel.validateDeferredVisibility({epoch:1,session:1,scope},policy),{code:'connected_unauthorized'});
+});
+
+test('An uncertain rotation batch hides its payloads without scanning or exposing the hidden Boards section',()=>withRecordDom(async document=>{
+  const f=await deletedFixture(document,201);await f.initialize();await f.view.selectSection('rotations');
+  f.view.selection=new Set(f.view.filtered().slice(0,200).map(row=>row.id));f.view.list.scrollTop=420;f.state.mode='unknown';f.state.failAt=2;
+  await f.view.lifecycle('restore');assert.equal(f.state.executions,2);assert.equal(f.client.pending.phase,'unknown');
+  const pending=f.client.pending,sequence=f.owner.bulkSequence,scope={category_id:null,trashed:true,generation:'101',authority:{collection:f.collection,policy_revision:'4'}};
+  Object.assign(f.owner,{pageScope:scope,pageEntries:[{id:'hidden-board'}]});
+  f.client.page=()=>assert.fail('Rotation uncertainty must not enumerate board pages');f.client.get=()=>assert.fail('Hidden Boards must not fetch payloads');
+  const before=f.state.requests.length,policy=await f.client.ownedPolicy();await f.owner.validateDeferredVisibility({epoch:1,session:1,scope},policy);
+  assert.deepEqual(f.state.requests.slice(before).map(row=>row.op),['policy','policy','policy']);
+  assert.equal(f.view.host.hidden,true);assert.equal(f.view.nav.hidden,false);assert.equal(f.view.boardPanel.hidden,true);assert.equal(f.owner.library.dataset.deletedKind,'rotations');assert.equal(f.view.section,'rotations');assert.equal(f.view.list.scrollTop,420);
+  assert.equal(f.client.pending,pending);assert.equal(f.owner.bulkSequence,sequence);assert.equal(f.state.executions,2);assert.equal(f.view.blocked(),true);
+  f.state.revision='5';await assert.rejects(f.owner.validateDeferredVisibility({epoch:1,session:1,scope},policy),{code:'connected_unauthorized'});assert.equal(f.state.executions,2);
+}));

@@ -24,6 +24,7 @@ from .domain.library import LibraryError
 from .domain.shared_settings import SharedSettings, SharedSettingsError
 from .gateway_commit_fence import CommitFence
 from .library_installation import InstallationRepository
+from .library_read_timing import scheduled_read
 from .library_receipts import REQUEST_BYTES
 from .rotation_publication import RotationPublicationRequest
 
@@ -44,6 +45,13 @@ def read_only_request(payload):
             "categories",
             "items",
             "get",
+            "get_boards",
+            "library_metadata",
+            "library_peer_delta",
+            "metadata_capabilities",
+            "metadata_get",
+            "metadata_items",
+            "metadata_tags",
             "get_category",
             "get_original_variant",
             "deleted_originals",
@@ -52,6 +60,7 @@ def read_only_request(payload):
             "rotation_items",
             "rotation_metadata",
             "rotation_get",
+            "rotation_get_batch",
             "rotation_blank_source",
         }
     )
@@ -200,7 +209,8 @@ class ConnectedLibraryHost:
                 raise LibraryError("connected_unauthorized") from None
 
         try:
-            result = await self._call(
+            result = await scheduled_read(
+                self._call,
                 partial(
                     dispatch,
                     self.repository,
@@ -210,6 +220,7 @@ class ConnectedLibraryHost:
                     fence,
                     service.attribution_store,
                 ),
+                payload,
                 read=read_only_request(payload),
                 ready=admitted,
             )
@@ -309,7 +320,9 @@ class ConnectedLibraryHost:
                         self, result.access, result.request, current, fence, checks.append
                     )
                 read_target = (
-                    read_current if result.request["op"] == "target_current" else read_targets
+                    read_current
+                    if result.request["op"] in {"target_current", "target_observed"}
+                    else read_targets
                 )
                 result = json.dumps(
                     dict(

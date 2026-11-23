@@ -17,7 +17,8 @@ class TargetPresentationTests(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            capture(native), {"physical": ("physical", "Office"), "virtual": ("playground", "")}
+            capture(native, {"office": "mdi:sofa"}),
+            {"physical": ("physical", "Office", "mdi:sofa"), "virtual": ("playground", "", None)},
         )
 
     def test_missing_assignment_and_invalid_names_fail_without_truncation(self):

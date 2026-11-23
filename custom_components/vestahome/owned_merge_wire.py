@@ -9,8 +9,41 @@ from .domain.library_names import normalize_name
 from .domain.message import LogicalMessage
 
 
+def _parse_origins(value):
+    wire.fields(value, {"version", "op", "collection", "source", "entries"})
+    _identity(value["collection"])
+    _identity(value["source"])
+    entries = value["entries"]
+    if type(entries) is not list or not 2 <= len(entries) <= 8:
+        raise LibraryError("invalid_operation")
+    keys = set()
+    history = None
+    for entry in entries:
+        wire.fields(entry, {"kind", "identity", "format"})
+        kind, identity, format_version = entry["kind"], entry["identity"], entry["format"]
+        _identity(identity)
+        if type(format_version) is not int or not (
+            (format_version == 1 and kind in ("category", "board", "catalog", "history"))
+            or (
+                format_version == 2
+                and kind in ("board", "rotation", "rotation_category", "rotation_retired")
+            )
+        ):
+            raise LibraryError("invalid_operation")
+        if history is not None and history != (kind == "history"):
+            raise LibraryError("invalid_operation")
+        history = kind == "history"
+        key = (kind, identity, format_version)
+        if key in keys:
+            raise LibraryError("invalid_operation")
+        keys.add(key)
+    return dict(value)
+
+
 def parse(value):
     op = value["op"]
+    if op == "merge_origins":
+        return _parse_origins(value)
     if op.startswith("merge_metadata_"):
         from .owned_merge_metadata_wire import parse as metadata_parse
 

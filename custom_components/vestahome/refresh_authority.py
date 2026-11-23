@@ -56,7 +56,7 @@ async def bind(hass, connection, library, active):
         actor = ServerActor(client._resumed_client, principal.user_id, principal.token_id)
         # Computer management is a normal-browser controller operation. Other
         # scopes are metadata-only notifications for existing role-filtered reads.
-        scopes = frozenset({"library", "schedules", "history", "boards"})
+        scopes = frozenset({"library", "schedules", "history", "boards", "display"})
 
     async def authorize():
         current()

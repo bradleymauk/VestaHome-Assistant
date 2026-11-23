@@ -1,6 +1,6 @@
 // One presentation owner for button, keyboard and integer input behavior.
 // Callers retain validation, disabled state and the event used to commit a draft.
-export function integerStepper(input,{values=null,eventType='input',buttons=null}={}){
+export function integerStepper(input,{values=null,increment=null,eventType='input',buttons=null}={}){
   const choices=values?Object.freeze([...values]):null;
   if(!buttons){
     const wrapper=document.createElement('span'),arrows=document.createElement('span');wrapper.className='integer-stepper';arrows.className='integer-stepper-buttons';input.before(wrapper);wrapper.append(input,arrows);
@@ -10,7 +10,11 @@ export function integerStepper(input,{values=null,eventType='input',buttons=null
   const change=direction=>{
     if(input.disabled)return;
     if(choices){const value=Number(input.value),available=choices.filter(item=>direction>0?item>value:item<value);input.value=String((direction>0?available[0]:available.at(-1))??value);}
-    else input.stepUp(direction);
+    else if(increment!==null){
+      const value=input.value===''?NaN:Number(input.value);
+      const current=Number.isInteger(value)?value:Number(input.defaultValue);
+      input.value=String(Math.max(Number(input.min),Math.min(Number(input.max),current+direction*increment)));
+    }else input.stepUp(direction);
     notify();
   };
   for(const [index,button] of buttons.entries()){

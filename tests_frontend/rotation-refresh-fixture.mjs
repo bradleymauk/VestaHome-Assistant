@@ -11,6 +11,25 @@ import {recordNode} from './record-test-dom.mjs';
 export const refreshId=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 const tagged=(tag,key,value='')=>{const node=recordNode(tag);node.dataset[key]='';node.value=value;return node;};
 
+export function observationConnection(){
+  let receive,sequence=0,subscription=0;
+  return {connected:true,
+    async subscribeMessage(callback){receive=callback;sequence=0;subscription++;return ()=>{if(receive===callback)receive=null;};},
+    async sendMessagePromise(){},
+    async signal(scope){
+      for(let turn=0;!receive&&turn<20;turn++)await Promise.resolve();
+      if(!receive)throw Error('Observation subscription did not start');
+      receive({version:1,subscription,sequence:String(++sequence),scopes:[scope]});
+    }
+  };
+}
+
+export async function observe(panel){
+  const watch=panel.policyWatch.subscription;
+  await panel.workspace._hass.connection.signal('library');
+  await watch.drain();
+}
+
 // Synthetic HA carrier and DOM only; the refresh coordinator, projection client,
 // source validation, editor retirement and real carousel/browser remain product code.
 export async function refreshFixture({browsing=false,active=true}={}){
@@ -20,7 +39,7 @@ export async function refreshFixture({browsing=false,active=true}={}){
   const saved={id:savedId,name:'Stored rotation',revision:'1',category_id:root,private:false,ownership:{...ownership,lineage:savedId},trashed:false,can_edit:true,available:true,created_utc:'2026-11-03T12:00:00Z',definition,tags:[]};
   const state={generation:'2',revision:'7',collection,requests:[],savedRevision:'1',savedPrivate:false,sourceMode:'public',sourceGate:null,hook:null,boards:[{entry_id:'native-playground',name:'Playground',shared_board:refreshId(200)}]};
   const client=new LibraryClient(new Set(['Blank','White']));
-  client.connect({connection:{connected:true},async callWS(command){
+  client.connect({connection:observationConnection(),async callWS(command){
     if(command.type==='vestahome/capabilities')return {boards:structuredClone(state.boards)};
     if(command.action!=='request')return {state:'ready',error:null,catalog:true,connected:true};
     const request=JSON.parse(command.payload);state.requests.push(request);await state.hook?.(request);
@@ -28,7 +47,8 @@ export async function refreshFixture({browsing=false,active=true}={}){
     switch(request.op){
       case 'targets_activate':result={format:1,collection:state.collection,targets:[{id:refreshId(200),name:'Playground',special_bit:'Heart'}]};break;
       case 'policy':result={collection:state.collection,generation:state.generation,policy_revision:state.revision,group:null,role:null,aliases:{}};break;
-      case 'items':await state.metadataGate;result={generation:state.generation,entries:[],next_cursor:null};break;
+      case 'deleted_originals':result={generation:state.generation,entries:[]};break;
+      case 'items':await state.metadataGate;result={generation:state.generation,entries:[],next_cursor:null,...(request.include_categories?{category_page:{generation:state.generation,entries:[{id:root,name:'Saved',revision:'1',category_id:null,active_count:'0',deleted_count:'0'}],counts:{active:'0',deleted:'0',saved_active:'0',saved_deleted:'0'},next_cursor:null}}:{})};break;
       case 'rotation_blank_source':result={id:'0fd4e1d3-afa4-5788-9408-0e1ca5c24eb2',name:'blank',immutable:true,message:{version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))},generation:state.generation,excluded_source:null};break;
       case 'categories':result={generation:state.generation,entries:[{id:root,name:'Saved',revision:'1',category_id:null,active_count:'0',deleted_count:'0'}],counts:{active:'0',deleted:'0',saved_active:'0',saved_deleted:'0'},next_cursor:null};break;
       case 'get_category':if(state.filterMissing)throw libraryError('category_missing');result={id:request.identity,name:'Saved',revision:'1'};break;
@@ -66,7 +86,7 @@ export async function refreshFixture({browsing=false,active=true}={}){
   editor.entries[0].message.bits[0][0]='White';editor.entries[1].transition={strategy:'column',step_size:2,step_interval_ms:75};
   editor.cleanDraft=JSON.stringify({name:saved.name,category:root,frequency:'5',duration:'20',entries:definition.entries});
   editor.navigation=new RotationNavigation(nav,savedSelect,()=>{});editor.navigation.update([{id:root,name:'Rotations',parent:null,revision:'1'}],[saved]);editor.savedSelect.value=savedId;
-  editor.browser=new RotationBrowser(editor,browserHost);editor.carousel=new RotationCarousel(carouselHost,(node,value)=>panel.board(node,value));editor.draftRefresh=new RotationDraftRefresh(editor);panel.rotation=editor;panel.workspace.shadowRoot.activeElement=host.querySelector('[data-name]');panel.workspace._hass=client.hass;panel.workspace.capabilities={boards:[]};editor.targetPreview=new RotationTargetPreview(editor);editor.render();
+  editor.browser=new RotationBrowser(editor,browserHost);editor.carousel=new RotationCarousel(carouselHost,(node,value)=>panel.board(node,value));editor.draftRefresh=new RotationDraftRefresh(editor);panel.rotation=editor;panel.workspace.shadowRoot.activeElement=host.querySelector('[data-name]');panel.workspace._hass=client.hass;panel.workspace.capabilities={boards:[],observation_version:1};editor.targetPreview=new RotationTargetPreview(editor);editor.render();
   return {panel,editor,state,client,source,root,collection,savedId};
 }
 

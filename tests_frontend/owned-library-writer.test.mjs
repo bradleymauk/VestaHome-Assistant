@@ -1,21 +1,48 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {LibraryClient} from '../custom_components/vestahome/frontend/library-client.js';
+import {acceptsPreparedOwnedIntent} from '../custom_components/vestahome/frontend/owned-library-ui.js';
 
 const collection='11111111-1111-4111-8111-111111111111',identity='22222222-2222-4222-8222-222222222222',nonce='33333333-3333-4333-8333-333333333333';
-function fixture({warning=false,drop=false,committed=true,failure=null}={}){
+
+test('An explicit ordinary action accepts only its exact current prepared intent without an extra dialog',async()=>{
+  for(const command of ['overwrite','rotation_move','rotation_save','set_privacy']){
+    const {client,state}=fixture({warning:true,advance:command==='rotation_move'});await client.status();let confirmations=0;
+    client.confirmOwnedChange=descriptor=>{confirmations++;assert.equal(acceptsPreparedOwnedIntent(client,{...descriptor}),false);return acceptsPreparedOwnedIntent(client,descriptor);};
+    await client.mutate(command,{identity,revision:'1',name:'Reviewed action'});
+    assert.equal(confirmations,1);assert.equal(state.executes,1);assert.equal(state.frames.at(-1).confirmed,true);
+    assert.equal(state.frames.at(-1).token.nonce,nonce);
+  }
+});
+
+test('Prepared-intent consent cannot approve a purge, stale authority or a lost original',async()=>{
+  for(const command of ['purge','purge_selected','rotation_purge','rotation_purge_selected']){
+    const descriptor=Object.freeze({command,arguments:{}}),client={pending:{owned:true,phase:'prepared'}};client.pending.descriptor=descriptor;
+    assert.equal(acceptsPreparedOwnedIntent(client,descriptor),false);
+  }
+  const stale=fixture({warning:true});await stale.client.status();
+  stale.client.confirmOwnedChange=descriptor=>{stale.state.revision='2';return acceptsPreparedOwnedIntent(stale.client,descriptor);};
+  await assert.rejects(stale.client.mutate('overwrite',{identity,revision:'1'}),{code:'stale_generation'});assert.equal(stale.state.executes,0);
+  const lost=fixture({warning:true,drop:true});await lost.client.status();let intent;
+  lost.client.confirmOwnedChange=descriptor=>{intent=descriptor;return acceptsPreparedOwnedIntent(lost.client,descriptor);};
+  await assert.rejects(lost.client.mutate('overwrite',{identity,revision:'1'}),{code:'library_unavailable'});
+  assert.equal(acceptsPreparedOwnedIntent(lost.client,intent),false);
+  await assert.rejects(lost.client.mutate('overwrite',{identity,revision:'1'}),{code:'library_action_pending'});assert.equal(lost.state.executes,1);
+});
+function signal(){let release;const promise=new Promise(resolve=>{release=resolve;});return {promise,release};}
+function fixture({warning=false,drop=false,committed=true,failure=null,advance=false}={}){
   const state={generation:'1',revision:'1',frames:[],executes:0,failure},client=new LibraryClient(new Set(['Blank']));let prepared;
   state.prepared=new Promise(resolve=>{prepared=resolve;});
-  const outcome=()=>({generation:state.generation,references:[[identity,'1']],affected:null});
+  const outcome=()=>({generation:state.generation,references:[[identity,advance?'2':'1']],affected:null});
   const hass=()=>({connection:{connected:true},async callWS(message){
     if(message.action!=='request')return {state:'ready',error:null,catalog:true,connected:true};
     const request=JSON.parse(message.payload);state.frames.push(request);let result;
     switch(request.op){
       case 'policy':result={collection,generation:state.generation,policy_revision:state.revision,group:null,role:null,aliases:{}};break;
       case 'prepare':assert.equal(request.version,2);result={token:{collection_id:collection,sequence:'1',nonce},confirmation_required:warning};prepared();break;
-      case 'execute':state.executes++;if(drop||state.failure)throw Object.assign(Error('synthetic rejection'),{code:state.failure||'library_unavailable'});result=outcome();break;
+      case 'execute':state.executes++;if(drop||state.failure)throw Object.assign(Error('synthetic rejection'),{code:state.failure||'library_unavailable'});if(advance)state.generation=String(BigInt(state.generation)+1n);result=outcome();break;
       case 'reconcile':result=committed?outcome():null;break;
-      case 'categories':case 'items':result={generation:state.generation,entries:[],next_cursor:null};break;
+      case 'categories':case 'items':case 'page_categories':case 'page_items':result={generation:state.generation,entries:[],next_cursor:null};break;
       case 'find_name':result={generation:state.generation,ids:[],more:false};break;
       case 'find_original':result=null;break;
       default:assert.fail('Unexpected synthetic owned operation: '+request.op);
@@ -25,6 +52,38 @@ function fixture({warning=false,drop=false,committed=true,failure=null}={}){
   client.connect(hass());return {client,state,reconnect(){client.connect(hass());}};
 }
 
+test('Fenced no-dialog board delete uses transactional execution authority without an extra policy round trip',async()=>{
+  const {client,state}=fixture();await client.status();
+  await client.mutate('delete',{identity,revision:'1'},
+    {requestDelta:true,expectedGeneration:'1',expectedCollection:collection,expectedPolicyRevision:'1'});
+  assert.deepEqual(state.frames.map(frame=>frame.op),['policy','prepare','execute']);
+  assert.equal(state.executes,1);assert.equal(state.frames.at(-1).confirmed,false);
+});
+
+test('Confirmed or incompletely fenced deletes retain their pre-execute policy check',async()=>{
+  for(const mode of ['warning','generation','collection','revision','delta']){
+    const {client,state}=fixture({warning:mode==='warning'});await client.status();client.confirmOwnedChange=async()=>true;
+    const options={requestDelta:true,expectedGeneration:'1',expectedCollection:collection,expectedPolicyRevision:'1'};
+    if(mode==='generation')delete options.expectedGeneration;
+    if(mode==='collection')delete options.expectedCollection;
+    if(mode==='revision')delete options.expectedPolicyRevision;
+    if(mode==='delta')options.requestDelta=false;
+    await client.mutate('delete',{identity,revision:'1'},options);
+    assert.deepEqual(state.frames.map(frame=>frame.op),['policy','prepare','policy','execute']);
+  }
+});
+
+test('Fenced deletes retain unknown originals after lost replies and authority rejections, without replay',async()=>{
+  for(const failure of ['library_unavailable','connected_policy_changed','connected_unauthorized']){
+    const {client,state}=fixture({failure});await client.status();
+    await assert.rejects(client.mutate('delete',{identity,revision:'1'},
+      {requestDelta:true,expectedGeneration:'1',expectedCollection:collection,expectedPolicyRevision:'1'}));
+    assert.equal(client.pending.phase,'unknown');assert.equal(state.executes,1);
+    state.failure=null;assert.equal((await client.reconcile()).status,'committed');
+    assert.equal(state.executes,1);assert.equal(state.frames.filter(frame=>frame.op==='prepare').length,1);
+  }
+});
+
 test('Owned creation uses a current policy and translates strict v2 committed metadata',async()=>{
   const {client,state}=fixture();await client.status();
   const result=await client.mutate('create',{name:'New board',category_id:identity,message:{version:1,bits:[]}});
@@ -32,6 +91,168 @@ test('Owned creation uses a current policy and translates strict v2 committed me
   assert.deepEqual(state.frames.map(frame=>frame.op),['policy','prepare','policy','execute']);
   assert.equal(state.frames.at(-1).confirmed,false);assert.equal(state.frames.at(-1).collection,collection);
   assert.equal(await client.find('New name'),null);assert.equal(await client.originalReview('New name',true),null);
+});
+
+test('Lost reply survives reload as an actor-scoped receipt without redispatching the write',async()=>{
+  const storage=new Map(),previous=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
+  Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{
+    getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key),
+  }});
+  try{
+    const {client,state}=fixture({drop:true});client.hass.user={id:'owner'};await client.status();
+    await assert.rejects(client.mutate('rotation_save',{identity,name:'Private draft',definition:{entries:[]}}),{code:'library_unavailable'});
+    assert.equal(storage.size,1);
+    assert.deepEqual(JSON.parse([...storage.values()][0]),{collection_id:collection,sequence:'1',nonce});
+    const other=new LibraryClient(client.values);
+    other.connect({...client.hass,user:{id:'other'}});await other.status();await other.ownedPolicy();
+    assert.equal(other.pending,null);
+    const reloaded=new LibraryClient(client.values);reloaded.connect(client.hass);await reloaded.status();
+    await assert.rejects(reloaded.mutate('create',{name:'Another draft'}),{code:'library_action_pending'});
+    assert.equal(reloaded.pending.phase,'unknown');
+    assert.equal((await reloaded.reconcile()).status,'committed');
+    assert.equal(state.executes,1);assert.equal(state.frames.filter(frame=>frame.op==='prepare').length,1);
+    assert.equal(storage.size,0);
+  }finally{
+    if(previous)Object.defineProperty(globalThis,'sessionStorage',previous);
+    else delete globalThis.sessionStorage;
+  }
+});
+
+test('A mismatched rotation receipt leaves the original available for lookup',async()=>{
+  const {client,state}=fixture();await client.status();
+  const call=client.hass.callWS;
+  client.hass.callWS=async message=>{
+    const response=await call(message);
+    if(JSON.parse(message.payload).op!=='execute')return response;
+    const envelope=JSON.parse(response.payload);envelope.result.references=[[nonce,'1']];
+    return {payload:JSON.stringify(envelope)};
+  };
+  await assert.rejects(client.mutate('rotation_save',{identity}),{code:'invalid_library_response'});
+  assert.equal(client.pending.phase,'unknown');
+  assert.deepEqual((await client.reconcile()).references,[{id:identity,revision:'1'}]);
+  assert.equal(state.executes,1);
+});
+
+test('A rotation move requires the exact next revision and recovers the original without executing again',async()=>{
+  const {client,state}=fixture();await client.status();
+  const call=client.hass.callWS;
+  client.hass.callWS=async message=>{
+    const response=await call(message),{op}=JSON.parse(message.payload);
+    if(op!=='execute'&&op!=='reconcile')return response;
+    const receipt={generation:'2',references:[[identity,op==='execute'?'3':'2']],affected:null};
+    return {payload:JSON.stringify({version:2,result:receipt})};
+  };
+  await assert.rejects(client.mutate('rotation_move',{identity,revision:'1',category_id:nonce}),{code:'invalid_library_response'});
+  assert.equal(client.pending.phase,'unknown');
+  assert.deepEqual((await client.reconcile()).references,[{id:identity,revision:'2'}]);
+  assert.equal(state.executes,1);
+});
+
+test('A duplicate rotation archive reference cannot settle the original',async()=>{
+  const {client,state}=fixture();await client.status();
+  const call=client.hass.callWS;
+  client.hass.callWS=async message=>{
+    const response=await call(message);
+    if(JSON.parse(message.payload).op!=='execute')return response;
+    const envelope=JSON.parse(response.payload);
+    envelope.result.references.push([identity,'1']);
+    return {payload:JSON.stringify(envelope)};
+  };
+  await assert.rejects(client.mutate('rotation_save',{identity}),{code:'invalid_library_response'});
+  assert.equal(client.pending.phase,'unknown');
+  assert.equal((await client.reconcile()).status,'committed');
+  assert.equal(state.executes,1);
+});
+
+for(const mode of ['review','acknowledgment','lookup'])test('A delayed '+mode+' cannot alter an original resolved by another request',async()=>{
+  const {client,state}=fixture({drop:true});await client.status();
+  await assert.rejects(client.mutate('rotation_save',{identity}),{code:'library_unavailable'});
+  const writer=client.ownedWriter,original=client.pending,review=await writer.review();
+  const held=signal(),entered=signal(),policy=client.ownedPolicy.bind(client);
+  let first=true;
+  client.ownedPolicy=async()=>{
+    const value=await policy();
+    if(first){first=false;entered.release();await held.promise;}
+    return value;
+  };
+  const late=mode==='review'?writer.review():mode==='lookup'?writer.reconcile():writer.acknowledge(review);
+  await entered.promise;
+  try{
+    if(mode==='lookup')await writer.acknowledge(review);
+    else assert.equal((await writer.reconcile()).status,'committed');
+  }finally{held.release();}
+  await assert.rejects(late,{code:'library_action_pending'});
+  if(mode==='lookup'){
+    assert.equal(client.pending,null);
+    assert.equal(state.frames.some(frame=>frame.op==='reconcile'),false);
+  }else{
+    assert.equal(client.pending,original);
+    assert.equal(original.phase,'committed');
+    assert.equal(writer.originals.length,0);
+  }
+  assert.equal(state.executes,1);
+});
+
+test('A rapid mixed write cannot reserve or clear the first review while policy is pending',async()=>{
+  const {client,state}=fixture({warning:true});await client.status();
+  const policy=signal(),confirmation=signal(),reviewing=signal(),call=client.hass.callWS;
+  client.hass.callWS=async message=>{
+    if(JSON.parse(message.payload).op==='policy')await policy.promise;
+    return call(message);
+  };
+  client.confirmOwnedChange=()=>{reviewing.release();return confirmation.promise;};
+  const first=client.mutate('overwrite',{identity,revision:'1',message:{}});
+  await assert.rejects(client.mutate('add_category',{name:'Competing'}),{code:'library_action_pending'});
+  assert.equal(client.pending,null);
+  policy.release();await reviewing.promise;
+  const pending=client.pending;
+  await assert.rejects(client.reconcile(),{code:'library_action_pending'});
+  await assert.rejects(client.mutate('move',{identity,revision:'1',category_id:nonce}),{code:'library_action_pending'});
+  assert.equal(client.pending,pending);
+  confirmation.release(true);
+  assert.equal((await first).status,'committed');
+  assert.deepEqual(state.frames.map(frame=>frame.op),['policy','prepare','policy','execute']);
+});
+
+test('Board and category writes wait for a local read before their one execute dispatch',async()=>{
+  for(const [command,args] of [
+    ['create',{name:'New board',category_id:identity,message:{}}],
+    ['move',{identity,revision:'1',category_id:nonce}],
+    ['add_category',{name:'New category'}],
+    ['reorder_categories',{identities:[identity,nonce],generation:'1'}],
+  ]){
+    for(const disconnect of [false,true]){
+      const {client,state}=fixture();await client.status();
+      const held=signal(),reading=signal(),call=client.hass.callWS,policy=client.ownedPolicy.bind(client);
+      let checks=0,read;
+      client.hass.callWS=async message=>{
+        if(JSON.parse(message.payload).op==='items'){reading.release();await held.promise;}
+        return call(message);
+      };
+      client.ownedPolicy=async()=>{
+        const proof=await policy();
+        if(++checks===2)read=client.transport('request',{version:2,op:'items'},true);
+        return proof;
+      };
+      const write=client.mutate(command,args);
+      await reading.promise;
+      assert.equal(client.pending.phase,'prepared');
+      assert.equal(state.executes,0);
+      if(disconnect)client.disconnect();
+      held.release();
+      if(disconnect){
+        await assert.rejects(read,{code:'library_session_changed'});
+        await assert.rejects(write,{code:'library_session_changed'});
+        assert.equal(client.pending,null);
+        assert.equal(state.executes,0);
+      }else{
+        await read;
+        assert.equal((await write).status,'committed');
+        assert.deepEqual(state.frames.map(frame=>frame.op),['policy','prepare','policy','items','execute']);
+        assert.equal(state.executes,1);
+      }
+    }
+  }
 });
 
 test('Authority retirement while execute is admitted preserves the unknown original despite a late success reply',async()=>{
@@ -68,7 +289,7 @@ test('Definitive owned validation rejections release only their matching pending
 });
 
 test('Uncertain transport, authority and result failures never release an owned original',async()=>{
-  for(const code of ['library_unavailable','connected_unauthorized','invalid_library_response','operation_expired','operation_mismatch']){
+  for(const code of ['library_busy','library_unavailable','connected_unauthorized','invalid_library_response','operation_expired','operation_mismatch']){
     const {client,state}=fixture({failure:code});await client.status();
     await assert.rejects(client.mutate('add_category',{name:'Unknown'}),{code});
     assert.equal(client.pending.phase,'unknown');assert.equal(client.unresolved,true);

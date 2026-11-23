@@ -40,6 +40,8 @@ export const ROTATION_LABELS=Object.freeze({
   LiveTargetConnected:'Connected · current board',
   AllRotations:SHARED_UI_LABELS.AllRotations,
   DeleteRotation:SHARED_UI_LABELS.RotationDelete,
+  DeleteSavedRotations:'Delete saved rotations?',
+  UseInEditor:'use in editor',
   NoSavedRotations:SHARED_UI_LABELS.NoSavedRotations,
   NoDeletedRotations:'no deleted rotations',
   DeletedRotationsHeading:'Deleted rotations',
@@ -126,5 +128,5 @@ export const UI_LABELS=Object.freeze({...SHARED_UI_LABELS,...BOARD_LABELS,
   HistoryLoading:'loading history…',ScheduleLoading:'loading schedule…',LoadingBoards:'loading boards…',LoadingCategories:'loading categories…'});
 
 export function permanentBoardDeletePrompt(count) {
-  return `Delete the ${count} selected board${count===1?'':'s'}?`;
+  return `Delete the ${count} selected board${count===1?'':'s'}? This cannot be undone.`;
 }

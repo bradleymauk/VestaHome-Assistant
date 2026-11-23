@@ -2,6 +2,7 @@
 // automatic mutation replay. One unresolved action survives modal close/reconnect.
 import {validateMessage} from './editor.js';
 import {OwnedLibraryWriter} from './owned-library-writer.js';
+import {beginLibraryTiming,beginLibraryReadTiming,libraryTurnTiming} from './library-timing.js';
 import {ROTATION_BLANK_ID,validateRotationBlank} from './rotation-blank-source.js';
 
 const MAX_BYTES=256*1024;
@@ -14,7 +15,9 @@ CODES.add('owned_read_only');
 for(const code of ['owned_cancelled','connected_unauthorized','stale_policy','stale_collection','connected_warning_required'])CODES.add(code);
 for(const code of ['protected_name','catalog_confirmation_required','catalog_reconciliation_required','stale_catalog_review','invalid_catalog_review','original_missing','original_gone','invalid_lifecycle','invalid_recovery_selection','invalid_deleted_selection','invalid_saved_selection']){ROLLED_BACK.add(code);CODES.add(code);}
 export function libraryError(code) {const error=new Error(CODES.has(code)?code:'library_unavailable');error.code=error.message;return error;}
-const READ_OPERATIONS=new Set(['policy','page_categories','page_items','get','get_original','get_category','deleted_originals','get_original_variant','find_name','rotation_categories','rotation_items','rotation_metadata','rotation_get','rotation_blank_source']);
+CODES.add('library_review_limit');
+CODES.add('bulk_selection_limit');
+const READ_OPERATIONS=new Set(['policy','page_categories','page_items','get','get_boards','get_original','get_category','deleted_originals','get_original_variant','find_name','rotation_categories','rotation_items','rotation_metadata','rotation_get','rotation_get_batch','rotation_blank_source']);
 function require(value) {if(!value)throw libraryError('invalid_library_response');}
 function object(value) {return value!==null&&typeof value==='object'&&!Array.isArray(value);}
 function id(value) {return typeof value==='string'&&UUID.test(value)&&value!=='00000000-0000-0000-0000-000000000000';}
@@ -49,7 +52,7 @@ export function ownedLibraryRead(request){
   if(op==='page_categories'){const {include_counts,...page}=options;return {version:2,op:'categories',...page,presentation:true};}
   if(op==='page_items')return {version:2,op:'items',...options,presentation:true};
   if(op==='get'||op==='get_original')return {version:2,op:'get',...options,presentation:true};
-  if(['get_category','get_original_variant','deleted_originals','policy'].includes(op))return {version:2,op,...options};
+  if(['get_category','get_original_variant','deleted_originals','policy','get_boards'].includes(op))return {version:2,op,...options};
   throw libraryError('owned_read_only');
 }
 
@@ -73,89 +76,128 @@ export class LibraryClient {
   async transport(action,payload,readAdmitted=false) {
     if(!readAdmitted&&action==='request'&&READ_OPERATIONS.has(payload?.op))return this.readRequest(payload);
     if(this.busy){const error=libraryError('library_busy');error.localAdmissionBusy=true;throw error;}
-    if(!this.hass?.callWS||this.hass.connection?.connected===false)throw libraryError('library_unavailable');
+    if(!this.hass?.callWS||this.hass.connection?.connected===false){const error=libraryError('library_unavailable');error.localUndispatched=true;throw error;}
     const generation=this.generation,hass=this.hass;this.busy=true;
-    let release;const idleTask=new Promise(resolve=>{release=resolve;});this.idleTask=idleTask;
+    let release,finishResponse=()=>{};const idleTask=new Promise(resolve=>{release=resolve;});this.idleTask=idleTask;
     try {
       const request={type:'vestahome/library',action};
       if(payload!==undefined){request.payload=JSON.stringify(this.owned&&payload.version!==2?ownedLibraryRead(payload):payload);if(bytes(request.payload)>MAX_BYTES)throw libraryError('operation_too_large');}
-      const reply=await hass.callWS(request);
+      const stage=payload?.command==='delete'&&['prepare','execute'].includes(payload.op)?`delete-${payload.op}-wire`:null;
+      const finishWire=stage?beginLibraryTiming(stage):beginLibraryReadTiming(payload?.op);
+      if(stage||payload?.op==='policy')libraryTurnTiming();
+      let reply;try{reply=await hass.callWS(request);}finally{finishWire();}
+      if(payload?.command==='delete')finishResponse=beginLibraryTiming('delete-response');
       if(generation!==this.generation||hass.connection!==this.hass?.connection||hass.connection?.connected===false)throw libraryError('library_session_changed');
       if(action!=='request'){require(object(reply)&&['new','starting','ready','failed','closing','closed'].includes(reply.state)&&(reply.error===null||typeof reply.error==='string')&&(reply.catalog===undefined||typeof reply.catalog==='boolean')&&(reply.connected===undefined||typeof reply.connected==='boolean')&&(!this.owned||reply.connected===true));this.catalog=reply.catalog===true;this.owned=reply.connected===true;return reply;}
       require(object(reply)&&typeof reply.payload==='string'&&bytes(reply.payload)<=MAX_BYTES);
-      try{const decoded=JSON.parse(reply.payload);if(this.owned){require(object(decoded)&&Object.keys(decoded).length===2&&decoded.version===2&&Object.hasOwn(decoded,'result'));return decoded.result;}return decoded;}catch{throw libraryError('invalid_library_response');}
-    } catch(error) {throw libraryError(error?.code);} finally {this.busy=false;if(this.idleTask===idleTask)this.idleTask=null;release();}
+      const finishDecode=beginLibraryTiming('response-decode');
+      try{const decoded=JSON.parse(reply.payload);if(this.owned){require(object(decoded)&&Object.keys(decoded).length===2&&decoded.version===2&&Object.hasOwn(decoded,'result'));return decoded.result;}return decoded;}catch{throw libraryError('invalid_library_response');}finally{finishDecode();}
+    } catch(error) {throw libraryError(error?.code);} finally {finishResponse();this.busy=false;if(this.idleTask===idleTask)this.idleTask=null;release();}
   }
   status(retry=false) {return this.transport(retry?'retry':'status');}
-  async readRequest(payload){
+  async readRequest(payload,check=null){
     let request,captured;
     try{captured=JSON.stringify(payload);request=JSON.parse(captured);}
     catch{throw libraryError('invalid_library_request');}
     if(bytes(captured)>MAX_BYTES)throw libraryError('operation_too_large');
     if(!READ_OPERATIONS.has(request?.op))throw libraryError('invalid_library_request');
-    const key=JSON.stringify([this.generation,this.readEpoch,captured]);
+    if(check!==null&&typeof check!=='function')throw libraryError('invalid_library_request');
+    // A view-owned guard cannot be shared with an unrelated read owner. The
+    // normal unguarded path still coalesces identical in-flight requests.
+    const key=check?Symbol():JSON.stringify([this.generation,this.readEpoch,captured]);
     let reading=this.reads.get(key);
     if(!reading){
       if(this.reads.size>=32)throw libraryError('library_busy');
-      reading=this.readOperation(request,this.readEpoch,this.readRetirement);this.reads.set(key,reading);
+      reading=this.readOperation(request,this.readEpoch,this.readRetirement,check);this.reads.set(key,reading);
     }
     try{return structuredClone(await reading);}
     finally{if(this.reads.get(key)===reading)this.reads.delete(key);}
   }
-  async readOperation(request,epoch,retired){
+  async readOperation(request,epoch,retired,check=null){
     const generation=this.generation,connection=this.hass?.connection;
     const delays=[50,100,200,400,600,800,800];
     for(let attempt=0;;attempt++){
-      if(this.busy)await Promise.race([this.waitForIdle(),retired]);
+      if(this.busy){const finish=beginLibraryTiming('read-admission');try{await Promise.race([this.waitForIdle(),retired]);}finally{finish();}}
       if(generation!==this.generation||connection!==this.hass?.connection)throw libraryError('library_session_changed');
       if(epoch!==this.readEpoch)throw libraryError('owned_cancelled');
+      check?.();
       try{
         const result=await Promise.race([this.transport('request',request,true),retired]);
         if(generation!==this.generation)throw libraryError('library_session_changed');
         if(epoch!==this.readEpoch)throw libraryError('owned_cancelled');
+        check?.();
         return result;
       }
       catch(error){
         // Only explicitly selected, idempotent reads enter this path. Prepare,
         // execute, setup retry and original writes retain one dispatch attempt.
         if(error?.code!=='library_busy'||attempt===delays.length)throw error;
-        let timer;
+        let timer;const finishBackoff=beginLibraryTiming('read-backoff');
         try{await Promise.race([new Promise(resolve=>{timer=setTimeout(resolve,delays[attempt]);}),retired]);}
-        finally{clearTimeout(timer);}
+        finally{clearTimeout(timer);finishBackoff();}
       }
     }
   }
-  async ownedPolicy(categoryPermissions=false){
+  async ownedPolicy(categoryPermissions=false,check=null,phase='policy-total'){
     if(!this.owned)throw libraryError('library_unavailable');
-    const value=await this.readRequest({op:'policy',...(categoryPermissions?{category_permissions:1}:{})});
+    const finish=beginLibraryTiming(phase);
+    try{
+    const value=await this.readRequest({op:'policy',...(categoryPermissions?{category_permissions:1}:{})},check);
     require(object(value)&&id(value.collection)&&count(value.generation)&&count(value.policy_revision)&&value.group===null&&value.role===null&&object(value.aliases));
     if(categoryPermissions)require(typeof value.manage_categories==='boolean');
+    this.ownedWriter.restoreOriginal(value);
     return value;
+    }finally{finish();}
   }
-  async page(op,options={}) {
+  async page(op,options={},check=null) {
+    if(options.include_permissions!==undefined&&(!this.owned||op!=='page_items'||typeof options.include_permissions!=='boolean'))throw libraryError('invalid_library_request');
+    if(options.include_categories!==undefined&&(!this.owned||op!=='page_items'||typeof options.include_categories!=='boolean'))throw libraryError('invalid_library_request');
     if(options.recent!==undefined&&(typeof options.recent!=='boolean'||op!=='page_items'))throw libraryError('invalid_library_request');
     if(!['page_items','page_categories'].includes(op))throw libraryError('invalid_library_request');
     if(options.backwards!==undefined&&(op!=='page_items'||typeof options.backwards!=='boolean'))throw libraryError('invalid_library_request');
     if(options.users_only!==undefined&&(!this.catalog||typeof options.users_only!=='boolean'))throw libraryError('invalid_library_request');
     const usersOnly=options.users_only===true;
     if(options.include_details!==undefined&&(typeof options.include_details!=='boolean'||op!=='page_items'||options.include_details&&this.catalog&&!usersOnly&&options.trashed!==true))throw libraryError('invalid_library_request');
-    const page=await this.readRequest({op,...options});
+    const page=await this.readRequest({op,...options},check);
+    this.validatePage(op,page,options);
+    if(options.include_categories){
+      require(Object.hasOwn(page,'category_page'));
+      if(page.category_page!==null){this.validatePage('page_categories',page.category_page,{include_counts:true,users_only:usersOnly});require(page.category_page.generation===page.generation);}
+    }
+    return page;
+  }
+  validatePage(op,page,options={}) {
+    const usersOnly=options.users_only===true;
     require(object(page)&&count(page.generation)&&Array.isArray(page.entries)&&page.entries.length<=64);
     page.entries.forEach(entry=>{identity(entry);require(name(entry.name)&&(entry.category_id===null||id(entry.category_id)));});
     if(op==='page_items')page.entries.forEach(entry=>require(this.catalog?typeof entry.is_original==='boolean':entry.is_original===undefined));
     if(this.owned&&op==='page_items')page.entries.forEach(entry=>{if(entry.is_original)require(entry.ownership===null);else controllerOwnership(entry.ownership);});
     if(op==='page_items'&&usersOnly)page.entries.forEach(entry=>require(entry.is_original===false));
     if(options.include_details){const timestamp=this.owned?retainedCapturedTime:capturedTime;page.entries.forEach(entry=>require((options.trashed===true||timestamp(entry.captured_utc))&&(!Object.hasOwn(entry,'deleted_utc')||timestamp(entry.deleted_utc))&&name(entry.category_name)&&!Object.hasOwn(entry,'message')));}
+    if(options.include_permissions)page.entries.forEach(entry=>require(['can_delete','can_restore','can_purge'].every(key=>typeof entry[key]==='boolean')));
     if(op==='page_categories'&&options.include_counts){require(object(page.counts)&&['active','deleted','saved_active','saved_deleted'].every(key=>count(page.counts[key])));page.entries.forEach(entry=>require(count(entry.active_count)&&count(entry.deleted_count)));}
     for(const cursor of [page.next_cursor,page.previous_cursor??null])if(cursor!==null){const scope=(this.catalog?(usersOnly?'catalog-user-':'catalog-'):'')+(op==='page_items'?(options.recent?'items-recent':'items'):'categories');require(object(cursor)&&id(cursor.collection_id)&&count(cursor.generation)&&cursor.generation===page.generation&&count(cursor.position,op==='page_items')&&id(cursor.identity)&&Array.isArray(cursor.scope)&&cursor.scope.length===3&&cursor.scope[0]===scope&&cursor.scope[1]===(op==='page_items'?(options.category_id??null):null)&&cursor.scope[2]===(op==='page_items'?(options.trashed??false):false));}
     return page;
   }
-  async get(identity,op='get') {
+  async get(identity,op='get',check=null) {
     if(!id(identity)||!['get','get_category',...(this.catalog?['get_original']:[])].includes(op))throw libraryError('invalid_identity');
-    const value=await this.readRequest({op,identity});
+    const value=await this.readRequest({op,identity},check);
     if(op==='get_original')this.validateOriginal(value);else this.validateItem(value,op==='get_category');require(value.id===identity);return value;
   }
   detail(entry) {return this.get(entry.id,entry.is_original===true?'get_original':'get');}
+  async boardDetails(entries,generation){
+    if(!this.owned||!count(generation)||!Array.isArray(entries)||entries.length<1||entries.length>16
+      ||entries.some(row=>!id(row?.id))||new Set(entries.map(row=>row.id)).size!==entries.length)throw libraryError('invalid_library_request');
+    const expected=entries.map(row=>({id:row.id,is_original:Boolean(row.is_original)}));
+    const reply=await this.readRequest({op:'get_boards',identities:expected.map(row=>row.id),generation});
+    require(object(reply)&&count(reply.generation)&&Array.isArray(reply.entries)&&reply.entries.length===expected.length);
+    if(reply.generation!==generation)throw libraryError('stale_page');
+    reply.entries.forEach((row,index)=>{
+      if(row?.is_original===true)this.validateOriginal(row);else this.validateItem(row);
+      require(row.id===expected[index].id&&Boolean(row.is_original)===expected[index].is_original);
+    });
+    return reply.entries;
+  }
   async rotationBlankSource(){
     const policy=await this.ownedPolicy();
     const value=await this.readRequest({version:2,op:'rotation_blank_source',collection:policy.collection});

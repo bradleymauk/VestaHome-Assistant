@@ -5,6 +5,16 @@ import {RotationNavigation} from '../custom_components/vestahome/frontend/rotati
 import {wireTransitionTuning,syncTransitionTuning} from '../custom_components/vestahome/frontend/transition-controls.js';
 const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 
+test('A failed full refresh after a verified rotation save asks for a refresh without repeating the save',async()=>{
+  const error={textContent:''};let writes=0,refreshes=0;
+  const editor={entries:[{},{}],owner:{client:{unresolved:false},library:{querySelector:()=>error}},
+    run:action=>action(()=>{}),draftReview:{async save(){writes++;return {projected:false};}},
+    async refreshSources(){refreshes++;throw Error('synthetic refresh failure');}};
+  await RotationEditor.prototype.save.call(editor);
+  assert.equal(writes,1);assert.equal(refreshes,1);
+  assert.match(error.textContent,/^Rotation saved, but the Library could not refresh/);
+});
+
 test('Rotation scheduling captures the explicitly selected target rather than the first shared board',async()=>{
   let captured;
   const definition={version:1,entries:[{id:id(3)},{id:id(4)}]},panel={epoch:0,dialog:{open:true},page:{state:'ready',connected:true,targets:[{id:id(1)},{id:id(2)}]},async open(){},beginEdit(value){captured=value;}};

@@ -1,0 +1,231 @@
+"""Deterministic read timing and privacy; no files, credentials or live service."""
+
+import json
+import unittest
+from unittest.mock import patch
+
+from custom_components.vestahome.library_read_timing import encode, execute, query, scheduled_read
+from tests.test_animation_player import SocketFreeTestLoop
+
+LOGGER = "custom_components.vestahome.library_read_timing"
+
+
+class LibraryReadTimingTests(unittest.IsolatedAsyncioTestCase):
+    loop_factory = SocketFreeTestLoop
+
+    def test_bulk_timing_sink_failure_cannot_replace_result_or_original_failure(self):
+        result = object()
+
+        class Repository:
+            def execute(self, access, **request):
+                return result
+
+        with (
+            patch(f"{LOGGER}._LOGGER.isEnabledFor", return_value=True),
+            patch(f"{LOGGER}._LOGGER.debug", side_effect=RuntimeError("sink failed")),
+        ):
+            for command in (
+                "delete_selected",
+                "restore_selected",
+                "purge_selected",
+                "rotation_delete_selected",
+                "rotation_restore_selected",
+                "rotation_purge_selected",
+            ):
+                self.assertIs(
+                    execute(
+                        Repository(),
+                        None,
+                        {"command": command},
+                        before_commit=None,
+                        include_category_delta=True,
+                    ),
+                    result,
+                )
+            failure = ValueError("private original")
+            with patch.object(Repository, "execute", side_effect=failure):
+                with self.assertRaises(ValueError) as caught:
+                    execute(
+                        Repository(),
+                        None,
+                        {"command": "delete_selected"},
+                        before_commit=None,
+                        include_category_delta=True,
+                    )
+            self.assertIs(caught.exception, failure)
+
+    async def test_bulk_worker_timings_use_closed_labels_only(self):
+        async def schedule(work, **options):
+            return work()
+
+        with self.assertLogs(LOGGER, "DEBUG") as logs:
+            value = await scheduled_read(
+                schedule,
+                lambda: "unchanged",
+                json.dumps(
+                    dict(op="execute", command="rotation_restore_selected", arguments="PRIVATE")
+                ),
+                read=False,
+                ready=None,
+            )
+        self.assertEqual(value, "unchanged")
+        self.assertIn("Library rotation batch restore execution", logs.output[0])
+        self.assertIn("return_to_loop", logs.output[1])
+        self.assertNotIn("PRIVATE", str(logs.output))
+
+    async def test_delete_worker_return_delay_is_separate_from_sql_work(self):
+        result = object()
+
+        async def schedule(work, **_options):
+            return work()
+
+        with (
+            self.assertLogs(LOGGER, "DEBUG") as logs,
+            patch(f"{LOGGER}.perf_counter", side_effect=[1, 1.1, 1.3, 1.5]),
+        ):
+            actual = await scheduled_read(
+                schedule,
+                lambda: result,
+                '{"op":"execute","command":"delete"}',
+                read=False,
+                ready=None,
+            )
+        self.assertIs(actual, result)
+        self.assertIn("worker 200.0 ms", logs.output[0])
+        self.assertIn("return_to_loop 200.0 ms", logs.output[1])
+
+    async def test_delete_reservation_and_execution_are_timed_without_logging_arguments(self):
+        for op in ("prepare", "execute"):
+            result = object()
+
+            async def schedule(work, *, read, ready):
+                self.assertFalse(read)
+                return work()
+
+            with self.assertLogs(LOGGER, "DEBUG") as logs:
+                actual = await scheduled_read(
+                    schedule,
+                    lambda result=result: result,
+                    json.dumps(dict(op=op, command="delete", arguments="PRIVATE")),
+                    read=False,
+                    ready=None,
+                )
+            self.assertIs(actual, result)
+            self.assertIn("queue", logs.output[0])
+            self.assertNotIn("PRIVATE", str(logs.output))
+
+    def test_delete_execution_clock_keeps_receipt_and_wire_unchanged(self):
+        result = object()
+
+        class Repository:
+            def execute(self, access, **request):
+                return result
+
+        with self.assertLogs(LOGGER, "DEBUG") as logs:
+            actual = execute(
+                Repository(),
+                object(),
+                {"command": "delete"},
+                before_commit=lambda: None,
+                include_category_delta=True,
+            )
+            wire = encode("execute", {"safe": True})
+        self.assertIs(actual, result)
+        self.assertEqual(wire, '{"version":2,"result":{"safe":true}}')
+        self.assertIn("commit_and_delta", logs.output[0])
+
+    def test_metadata_continuations_are_scheduled_as_reads_not_writes(self):
+        from custom_components.vestahome.connected_library_host import read_only_request
+
+        for op in ("metadata_capabilities", "metadata_get", "metadata_items", "metadata_tags"):
+            self.assertTrue(read_only_request(json.dumps(dict(op=op))))
+        self.assertFalse(read_only_request('{"op":"metadata_update"}'))
+
+    async def test_queue_and_worker_time_preserve_admission_and_result(self):
+        events = []
+        result = object()
+
+        def ready():
+            events.append("admitted")
+
+        def call():
+            events.append("worker")
+            return result
+
+        async def schedule(work, *, read, ready):
+            self.assertTrue(read)
+            ready()
+            return work()
+
+        with (
+            self.assertLogs(LOGGER, "DEBUG") as logs,
+            patch(f"{LOGGER}.perf_counter", side_effect=[1, 1.2, 1.23]),
+        ):
+            actual = await scheduled_read(
+                schedule, call, '{"op":"library_metadata"}', read=True, ready=ready
+            )
+        self.assertIs(actual, result)
+        self.assertEqual(events, ["admitted", "worker"])
+        self.assertIn("queue 200.0 ms; worker 30.0 ms", logs.output[0])
+
+    async def test_disabled_and_unrecognized_requests_do_not_wrap_work_or_read_clock(self):
+        call, ready = object(), object()
+
+        async def schedule(work, **options):
+            self.assertIs(work, call)
+            self.assertEqual(options, dict(read=True, ready=ready))
+            return "unchanged"
+
+        for enabled, payload in (
+            (False, '{"op":"policy"}'),
+            (True, '{"op":"private-name"}'),
+            (True, '{"op":[]}'),
+            (True, "null"),
+            (True, "malformed-private-content"),
+        ):
+            with (
+                patch(f"{LOGGER}._LOGGER.isEnabledFor", return_value=enabled),
+                patch(f"{LOGGER}.perf_counter", side_effect=AssertionError("Clock used")),
+            ):
+                self.assertEqual(
+                    await scheduled_read(schedule, call, payload, read=True, ready=ready),
+                    "unchanged",
+                )
+
+    async def test_cancellation_and_admission_failure_propagate_without_worker(self):
+        import asyncio
+
+        for error in (asyncio.CancelledError(), ValueError("private-error")):
+
+            async def schedule(work, _error=error, **options):
+                raise _error
+
+            with self.assertRaises(type(error)), self.assertNoLogs(LOGGER, "DEBUG"):
+                await scheduled_read(
+                    schedule,
+                    lambda: self.fail("Worker ran"),
+                    '{"op":"policy"}',
+                    read=True,
+                    ready=None,
+                )
+
+    async def test_authorized_query_and_encoding_keep_exact_wire_bytes_and_hide_content(self):
+        class Repository:
+            def query(self, access, request):
+                self.access, self.request = access, request
+                return {"name": "private-name", "text": "private-content"}
+
+        repository, access = Repository(), object()
+        request = dict(op="get", identity="private-id")
+        with self.assertLogs(LOGGER, "DEBUG") as logs:
+            result = query(repository, access, request)
+            response = encode("get", result)
+        self.assertIs(repository.access, access)
+        self.assertIs(repository.request, request)
+        self.assertEqual(
+            response,
+            json.dumps(dict(version=2, result=result), ensure_ascii=True, separators=(",", ":")),
+        )
+        self.assertIn("query", logs.output[0])
+        self.assertIn("encoding", logs.output[1])
+        self.assertNotIn("private", " ".join(logs.output))

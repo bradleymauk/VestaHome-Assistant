@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {RotationDraftReview} from '../custom_components/vestahome/frontend/rotation-draft-review.js';
+import {RotationEditor} from '../custom_components/vestahome/frontend/rotation-editor.js';
+import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
 
 const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 const flush=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
@@ -76,8 +78,99 @@ test('Uncertain writes reject the save, preserve the draft and never report it c
   editor.owner.client.mutate=async()=>{calls.push('write');throw Error('uncertain');};const pending=review.save(()=>{}),rejected=assert.rejects(pending,/uncertain/);await flush();const controls=form();controls.name.value='Attempt';await controls.save.onclick();await rejected;assert.deepEqual(calls,['write']);assert.equal(editor.cleaned,undefined);assert.equal(fields.get('[data-name]').value,'Draft title');assert.equal(editor.saved,null);
 }));
 
+test('A verified rotation save still completes when the optional projection read fails',()=>fixture(async({review,form,calls,editor})=>{
+  editor.applySavedRotationDelta=async()=>{throw Error('synthetic projection failure');};
+  const pending=review.save(()=>{},{refresh:true});await flush();
+  const controls=form();controls.name.value='Committed';await controls.save.onclick();
+  assert.deepEqual(await pending,{projected:false});
+  assert.equal(calls.length,1);assert.equal(editor.saved.id,calls[0].args.identity);
+  assert.equal(editor.cleaned,true);assert.equal(controls.dialog.removed,true);
+}));
+
 test('Retired authority and changed drafts cannot submit a save',async()=>{
   for(const mode of ['retired','changed'])await fixture(async({review,form,calls,editor})=>{
     let retired=false;const pending=review.save(()=>{if(retired)throw Error('retired');}),rejected=assert.rejects(pending,mode==='retired'?/retired/:/draft changed/);await flush();const controls=form();controls.name.value='Attempt';if(mode==='retired')retired=true;else editor.draftSnapshot=()=> 'changed';await controls.save.onclick();await rejected;assert.deepEqual(calls,[]);
   });
+});
+
+test('Save reuses complete navigation metadata only under matching live authority and generation',()=>fixture(async({review,editor,form,calls})=>{
+  const owned={collection:id(8),policy_revision:'2',generation:'3'};
+  const category={id:id(1),name:'Rotations',parent:null};
+  const existing={id:id(3),revision:'4',name:'Existing',category_id:category.id};
+  editor.navigation={loaded:true,collection:owned.collection,policyRevision:'2',generation:'3',
+    categories:[category],items:[existing]};
+  let policy={...owned};
+  editor.owner.client.ownedPolicy=async()=>{calls.push('policy');return policy;};
+  const request=editor.request;
+  editor.request=(op,args)=>{calls.push(op);return request.call(editor,op,args);};
+  for(const generation of ['3','4']){
+    calls.length=0;
+    policy={...owned,generation};
+    const pending=review.save(()=>{});await flush();
+    const controls=editor.reviewDialog;
+    assert.ok(controls.open);
+    controls.oncancel({preventDefault(){}});
+    assert.equal(await pending,false);
+    assert.deepEqual(calls,generation==='3'?['policy']:['policy','rotation_categories','rotation_items']);
+  }
+  policy={...owned,policy_revision:'3'};
+  calls.length=0;
+  await assert.rejects(review.save(()=>{}),/Library changed/);
+  assert.deepEqual(calls,['policy']);
+}));
+
+test('A commit notification before the overwrite receipt cannot release Library ownership early',()=>fixture(async({review,form,editor})=>{
+  let settle,projected=false,ownsLibrary=true;
+  editor.owner.rotation=editor;
+  editor.owner.client.mutate=(_command,args)=>new Promise(resolve=>{
+    settle=()=>resolve({status:'committed',references:[{id:args.identity,revision:'5'}]});
+  });
+  editor.applySavedRotationDelta=async()=>{assert.equal(ownsLibrary,true);projected=true;return true;};
+  review.overwrite=async()=>'overwrite';
+  const pending=review.save(()=>{assert.equal(ownsLibrary,true);},{refresh:true});
+  void pending.then(()=>{ownsLibrary=false;});
+  await flush();
+  const controls=form();controls.name.value='Existing';
+  const saving=controls.save.onclick();
+  await flush();
+  assert.equal(typeof settle,'function');
+  const unrelated=node('dialog');unrelated.open=true;editor.reviewDialogs=new Set([controls.dialog,unrelated]);
+  LibraryPanel.prototype.retireLibraryReviews.call(editor.owner);
+  await flush();
+  const stayedOpen=controls.dialog.open;
+  settle();
+  await saving;
+  assert.equal(unrelated.open,false);
+  assert.equal(stayedOpen,true);
+  assert.deepEqual(await pending,{projected:true});
+  assert.equal(projected,true);
+  assert.equal(editor.committingSaveDialog,null);
+},{items:[{id:id(3),revision:'4',name:'Existing',category_id:id(1),ownership:{owner_group:null}}]}));
+
+test('An overwrite with a verified archive advances the retained board page without refreshing it',async()=>{
+  const collection=id(1),identity=id(2),archive=id(3),category=id(4),policy_revision='4';
+  const authority={collection,policy_revision},scope={category_id:null,generation:'5',authority};
+  const active={id:identity,revision:'2',name:'Rotation',category_id:category,kind:'rotation',trashed:false,
+    private:false,ownership:{private:false},can_edit:true,available:true};
+  const deleted={...active,id:archive,revision:'1',trashed:true};
+  const result={generation:'6',references:[{id:identity,revision:'2'},{id:archive,revision:'1'}],
+    delta:{format:1,collection,policy_revision,base_generation:'5',generation:'6',entries:[],category_order:null,rotations:[active,deleted]}};
+  const context={categories:{entries:[]},items:{generation:'5',entries:[{...active,revision:'1'}]},
+    categoryScope:{expectedCollection:collection,expectedPolicyRevision:policy_revision},
+    args:{identity,name:active.name,category_id:category}};
+  for(const mismatch of [false,true]){
+    const anchor={collection_id:collection,generation:'5',scope:['catalog-items',null,false],identity:id(7)};
+    const boardRows=[{id:id(8)}];
+    const owner={view:'graphics',pageScope:scope,categoryPage:{generation:'5'},pageEntries:boardRows,
+      itemPageAnchor:anchor,rotationBlank:{generation:'5'},
+      client:{catalog:true,async ownedPolicy(){return {collection,policy_revision,generation:mismatch?'7':'6'};}}};
+    let rows;const editor={owner,saved:{revision:'2'},rotationsNav:{open:false},navigation:{update(_categories,value){rows=value;}},
+      applyCategoryOrder(){},markDraftClean(){},render(){}};
+    assert.equal(await RotationEditor.prototype.applySavedRotationDelta.call(editor,result,context,()=>{}),!mismatch);
+    assert.equal(owner.pageEntries,boardRows);
+    assert.equal(owner.itemPageAnchor.generation,mismatch?'5':'6');
+    assert.equal(owner.categoryPage.generation,mismatch?'5':'6');
+    assert.equal(owner.rotationBlank.generation,mismatch?'5':'6');
+    assert.deepEqual(rows,mismatch?undefined:[active]);
+  }
 });

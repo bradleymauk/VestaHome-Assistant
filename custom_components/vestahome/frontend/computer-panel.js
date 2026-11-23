@@ -18,9 +18,13 @@ export class ComputerPanel{
   page(){
     this.pageName='computers';
     for(const element of this.gateway.host.querySelectorAll('[data-sharing-legacy]'))element.hidden=true;
-    for(const selector of ['[data-gateway-details]','[data-gateway-consent-label]','[data-gateway-summary]']){
-      const element=this.gateway.q(selector);if(element)element.hidden=Boolean(this.loadFailed)||!this.gateway.state?.pending||(selector==='[data-gateway-consent-label]'&&this.gateway.state.pending.state!=='requested');
+    const pending=this.gateway.state?.pending,cardRequest=pending&&(this.gateway.computerUnpair()||this.gateway.computerPair?.());
+    for(const selector of ['[data-gateway-details]','[data-gateway-summary]']){
+      const element=this.gateway.q(selector);
+      const cardOwnsDisplay=cardRequest&&(selector!=='[data-gateway-summary]'||['requested','reviewed'].includes(pending.state));
+      if(element)element.hidden=Boolean(this.loadFailed||!pending||cardOwnsDisplay);
     }
+    const error=this.gateway.q('[data-gateway-error]');if(error)error.hidden=!error.textContent;
     const footer=this.gateway.q('[data-gateway-actions]');
     if(footer){footer.hidden=false;footer.dataset.sharingPage='computers';for(const control of footer.querySelectorAll('button')){
       const recovery=control.hasAttribute('data-checkpoint-inspect')||control.hasAttribute('data-checkpoint-recover')||control.hasAttribute('data-checkpoint-activate')||control.hasAttribute('data-checkpoint-confirm')||control.hasAttribute('data-gateway-context');control.style.display=recovery?'none':'';
@@ -41,7 +45,9 @@ export class ComputerPanel{
     }finally{this.busy=false;if(epoch===this.epoch){this.lock();if(this.roles.state)this.roles.watch?.();}}
   }
   lock(){this.roles.lock();}
-  confirm(title,description,apply){
-    if(this.busy)return;const dialog=this.confirmation=document.createElement('dialog');const heading=document.createElement('h2'),text=document.createElement('p'),footer=document.createElement('footer'),cancel=document.createElement('button'),confirm=document.createElement('button');heading.textContent=title;text.textContent=description;cancel.textContent=UI_LABELS.Cancel;confirm.textContent=T.confirm;confirm.className='primary';cancel.onclick=()=>dialog.close();confirm.onclick=()=>{dialog.close();apply();};footer.append(cancel,confirm);dialog.append(heading,text,footer);this.workspace.shadowRoot.append(dialog);dialogChrome(dialog);dialog.onclose=()=>{dialog.remove();this.confirmation=null;this.roles.refreshWatch?.poke();};dialog.showModal();cancel.focus();
+  confirm(title,description,apply,confirmLabel=T.confirm,{destructive=false}={}){
+    if(this.busy||this.confirmation?.open)return;const dialog=this.confirmation=document.createElement('dialog');const heading=document.createElement('h2'),text=document.createElement('p'),footer=document.createElement('footer'),cancel=document.createElement('button'),confirm=document.createElement('button');heading.textContent=title;text.textContent=description;cancel.textContent=UI_LABELS.Cancel;confirm.textContent=confirmLabel;confirm.className='primary';cancel.onclick=()=>dialog.close();confirm.onclick=()=>{dialog.close();apply();};footer.append(cancel);
+    if(destructive){dialog.className='computer-removal-confirmation';confirm.className='';confirm.dataset.buttonFamily='Destructive';}
+    footer.append(confirm);dialog.append(heading,text,footer);this.workspace.shadowRoot.append(dialog);dialogChrome(dialog);dialog.onclose=()=>{dialog.remove();if(this.confirmation===dialog)this.confirmation=null;this.roles.refreshWatch?.poke();};dialog.showModal();cancel.focus();
   }
 }

@@ -15,6 +15,22 @@ from .gateway_principal import HaPrincipal
 from .gateway_reconciliation import read_document as reconciliation_document
 
 
+class ResumeRejected(ApprovalError):
+    """A fixed diagnostic reason for the server log, never a wire response."""
+
+    def __init__(self, reason):
+        super().__init__()
+        self.reason = reason
+
+
+class ResumeAuthorizationRejected(GatewayAuthorizationError):
+    """A saved approval did not match the authenticated Resume request."""
+
+    def __init__(self, reason):
+        super().__init__()
+        self.reason = reason
+
+
 def _encode(value, reader):
     payload = json.dumps(value, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
     if reader(payload) is None:
@@ -105,15 +121,23 @@ class GatewaySessions:
         request = reconciliation_document(payload)
         if request is None or request.kind != "reconcile-request":
             raise ApprovalError()
-        lease = self.host.coordinator.capture_read(self.owner)
-        if (request.coordinator, request.history) != (
-            lease.identity.coordinator,
-            lease.identity.history,
-        ):
-            raise ApprovalError()
+        return await self.reconcile_request(principal, request)
+
+    async def reconcile_request(self, principal, request):
+        self._check(principal)
         generation = self._generation
-        ledger = await self.host.snapshot(principal)
-        response = ledger.lookup(principal.user_id, principal.token_id, request)
+        if self.host.coordinator._active is None:
+            response = await self.host.settled_unpair_receipt(principal, request)
+        else:
+            lease = self.host.coordinator.capture_read(self.owner)
+            if (request.coordinator, request.history) != (
+                lease.identity.coordinator,
+                lease.identity.history,
+            ):
+                raise ApprovalError()
+            ledger = await self.host.snapshot(principal)
+            response = ledger.lookup(principal.user_id, principal.token_id, request)
+            lease.check()
         value = {
             "version": 1,
             "kind": response.kind,
@@ -132,7 +156,6 @@ class GatewaySessions:
             )
         result = _encode(value, reconciliation_document)
         self._check(principal)
-        lease.check()
         if generation != self._generation:
             raise ApprovalError()
         return result
@@ -142,36 +165,35 @@ class GatewaySessions:
         self._check(principal)
         request = pairing_document(payload)
         if request is None or request.kind != "request" or request.operation != "resume":
-            raise ApprovalError()
+            raise ResumeRejected("invalid_resume_request")
         lease = self.host.coordinator.capture_read(self.owner)
         if (
             type(reviewed_identity) is not CoordinatorIdentity
             or reviewed_identity != lease.identity
             or request.coordinator != reviewed_identity.coordinator
         ):
-            raise ApprovalError()
+            raise ResumeRejected("installation_context_mismatch")
         generation = self._generation
         ledger = await self.host.snapshot(principal)
         rows = [row for row in ledger.approvals.rows if row.token == principal.token_id]
         if len(rows) != 1:
-            raise GatewayAuthorizationError()
+            raise ResumeAuthorizationRejected("token_approval_lookup_mismatch")
         row = rows[0]
-        if (
-            row.user != principal.user_id
-            or row.client != request.client
-            or row.epoch != int(request.epoch)
-            or frozenset(request.scopes) != row.scopes
-            or frozenset(request.boards) != row.boards
-            or int(request.revision) > ledger.approvals.revision
-        ):
-            raise GatewayAuthorizationError()
+        if row.user != principal.user_id or row.client != request.client:
+            raise ResumeAuthorizationRejected("approval_owner_mismatch")
+        if row.epoch != int(request.epoch):
+            raise ResumeAuthorizationRejected("approval_epoch_mismatch")
+        if frozenset(request.scopes) != row.scopes or frozenset(request.boards) != row.boards:
+            raise ResumeAuthorizationRejected("approval_grants_mismatch")
+        if int(request.revision) > ledger.approvals.revision:
+            raise ResumeAuthorizationRejected("approval_revision_ahead")
         result = _encode(
             _document(replace(request, kind="result", state="resumed")), pairing_document
         )
         self._check(principal)
         lease.check()
         if generation != self._generation:
-            raise ApprovalError()
+            raise ResumeRejected("session_generation_changed")
         # A newly authenticated connection must explicitly resume, even if it
         # uses the same token as a retired connection. Replace only its exact row.
         if row.token in self._sessions:
@@ -185,7 +207,7 @@ class GatewaySessions:
             self._generation += 1
         except Exception:
             self.retire()
-            raise ApprovalError() from None
+            raise ResumeRejected("session_activation_failed") from None
         return result
 
     def release(self, principal):

@@ -1,9 +1,15 @@
 """A real scheduler loop must yield even when an activation fences its next tick."""
 
+import asyncio
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+
+from custom_components.vestahome.library_database import LibraryStorageError
+from custom_components.vestahome.schedule_runtime import ScheduleRuntime
+from tests.test_animation_player import SocketFreeTestLoop
 
 ROOT = Path(__file__).resolve().parents[1]
 CHILD = """
@@ -84,3 +90,43 @@ class ScheduleLivenessTests(unittest.TestCase):
                 )
                 self.assertEqual(result.stdout.strip(), "heartbeat and shutdown completed")
                 self.assertEqual(result.stderr, "")
+
+
+class ScheduleDiagnosticTests(unittest.IsolatedAsyncioTestCase):
+    loop_factory = SocketFreeTestLoop
+
+    async def test_rotation_source_backpressure_reports_code_then_complete_tick_recovery(self):
+        snapshot_read = asyncio.Event()
+        failed = False
+
+        async def reconcile():
+            nonlocal failed
+            if not failed:
+                failed = True
+                runtime.wake.set()
+                raise LibraryStorageError("library_busy")
+
+        def snapshot():
+            snapshot_read.set()
+            return {"state": "ready", "connected": {}, "entries": []}
+
+        async def call(method):
+            return method()
+
+        service = SimpleNamespace(
+            _call=call,
+            _schedules=SimpleNamespace(snapshot=snapshot),
+            connected_schedules=SimpleNamespace(reconcile_rotation_sources=reconcile),
+        )
+        runtime = ScheduleRuntime(service, lambda _: None, lambda: "UTC")
+        self.addAsyncCleanup(runtime.close)
+        with self.assertLogs("custom_components.vestahome.schedule_runtime", "INFO") as logs:
+            runtime.start()
+            await asyncio.wait_for(snapshot_read.wait(), timeout=3)
+        self.assertEqual(
+            [record.getMessage() for record in logs.records],
+            [
+                "Schedule tick failed: stage=rotation_sources type=LibraryStorageError code=library_busy",
+                "Schedule tick recovered: previous_stage=rotation_sources",
+            ],
+        )

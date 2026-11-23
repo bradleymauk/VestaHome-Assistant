@@ -5,13 +5,15 @@ import contextvars
 import json
 import re
 
+from .gateway_client_frame import read_resume
+from .gateway_reconciliation import read_document
 from .guided_gateway_websocket import MAX_MESSAGE_BYTES
 
 _COMPATIBILITY = "vestahome/connection/check"
 _CLIENT = "vestahome/gateway/client"
 _OBSERVE = "vestahome/observe"
 _ACK = "vestahome/observe_ack"
-_SCOPES = frozenset({"library", "schedules", "history", "boards"})
+_SCOPES = frozenset({"library", "schedules", "history", "boards", "display"})
 _COMMAND_SECONDS = 15
 
 
@@ -42,6 +44,21 @@ def _scopes(value):
     ):
         raise ValueError("Invalid gateway observation scopes")
     return frozenset(value)
+
+
+def _decision_watch(request):
+    if request["type"] != _CLIENT:
+        return False
+    raw = request["payload"]
+    try:
+        kind = _document(raw).get("kind")
+        if kind == "approval-watch":
+            return read_resume(raw.encode("utf-8")) is not None
+        if kind == "reconcile-watch":
+            return read_document(raw.encode("utf-8")) is not None
+    except ValueError, RecursionError:
+        pass
+    return False
 
 
 class _Relay:
@@ -86,14 +103,34 @@ class _Relay:
         self.previous = identifier
 
     async def clients(self):
-        while (raw := await self.client.receive()) is not None:
-            request = _document(raw)
-            self.command(request)
-            completed = asyncio.get_running_loop().create_future()
-            self.pending = request, completed
-            await self.upstream.send(raw)
-            async with asyncio.timeout(_COMMAND_SECONDS):
-                await completed
+        next_read = None
+        try:
+            raw = await self.client.receive()
+            while raw is not None:
+                request = _document(raw)
+                self.command(request)
+                completed = asyncio.get_running_loop().create_future()
+                self.pending = request, completed
+                await self.upstream.send(raw)
+                if _decision_watch(request):
+                    # Read control frames and notice a disconnected desktop while
+                    # the native handler owns the pending decision.
+                    next_read = asyncio.create_task(self.client.receive())
+                    await asyncio.wait((completed, next_read), return_when=asyncio.FIRST_COMPLETED)
+                    if not completed.done():
+                        if next_read.result() is None:
+                            return
+                        raise ValueError("Gateway command already pending")
+                    raw = await next_read
+                    next_read = None
+                else:
+                    async with asyncio.timeout(_COMMAND_SECONDS):
+                        await completed
+                    raw = await self.client.receive()
+        finally:
+            if next_read is not None:
+                next_read.cancel()
+                await asyncio.gather(next_read, return_exceptions=True)
 
     def event(self, response):
         if (

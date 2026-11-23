@@ -20,7 +20,8 @@ async def read(host, access, request, admission):
     binding = participant.host.current_bindings()
     resolve = host.publications.resolve
     target = capture(library, value.document(), binding, request["target"], resolve)
-    await target.coordinator.async_request_refresh()
+    if request["op"] == "target_current":
+        await target.coordinator.async_request_refresh()
     after = await catalog(host, access, request, admission)
     target.check(library, resolve)
     if (

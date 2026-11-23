@@ -28,6 +28,7 @@ from .library_database import (
     LibraryStorageError,
     _off_loop,
 )
+from .library_read_timing import policy_stage
 from .library_records import LibraryRecords
 from .library_validation import validate
 
@@ -54,25 +55,31 @@ class CatalogRepository:
         if before_commit is not None and not write:
             raise LibraryError("invalid_operation")
         try:
-            with closing(self.database._connect(readonly=not (write or recover))) as connection:
-                if write:
-                    attribution_store.prepare(connection)
-                library_adoption_receipts.prepare(connection, write=write)
-                connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            with policy_stage("sql_open"):
+                connection = self.database._connect(readonly=not (write or recover))
+            with closing(connection):
+                with policy_stage("transaction_setup"):
+                    if write:
+                        attribution_store.prepare(connection)
+                    library_adoption_receipts.prepare(connection, write=write)
+                    connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 try:
-                    metadata = self.database._metadata(
-                        connection, integrity=False, expected_version=self.schema_version
-                    )
+                    with policy_stage("metadata"):
+                        metadata = self.database._metadata(
+                            connection, integrity=False, expected_version=self.schema_version
+                        )
                     if recover:
                         connection.execute("PRAGMA query_only=ON")
                     records = self._records(connection, metadata.generation)
-                    result = operation(
-                        records
-                        if startup
-                        else CatalogRecords(
-                            records, self.text, now=self.now, schema_version=self.schema_version
+                    with policy_stage("catalog_setup"):
+                        catalog = (
+                            records
+                            if startup
+                            else CatalogRecords(
+                                records, self.text, now=self.now, schema_version=self.schema_version
+                            )
                         )
-                    )
+                    result = operation(catalog)
                     if records.changed:
                         connection.execute(
                             "UPDATE collection SET generation=generation+1 WHERE singleton=1"
@@ -83,7 +90,8 @@ class CatalogRepository:
                         self._before_commit(connection)
                         if before_commit is not None:
                             before_commit()
-                    connection.execute("COMMIT")
+                    with policy_stage("commit"):
+                        connection.execute("COMMIT")
                     if records.changed:
                         from .refresh_changes import changed
 

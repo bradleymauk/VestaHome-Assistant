@@ -52,7 +52,7 @@ async def async_setup(hass, config):
     setup_adoption_control(hass)
     setup_gateway_management(hass)
     async_schedule_discovery(hass)
-    async_set_discovery_ready(hass, False)
+    await async_set_discovery_ready(hass, False)
     websocket_api.async_register_command(hass, websocket_send)
     websocket_api.async_register_command(hass, websocket_board_settings)
     websocket_api.async_register_command(hass, websocket_board_management)
@@ -97,8 +97,10 @@ async def async_setup(hass, config):
             library.error = "shared_settings_unavailable"
     # The first scheduler pass needs the connected Quiet Hours loader when
     # reopening an existing shared installation.
-    library.scheduler.start(hass.async_create_background_task)
-    async_set_discovery_ready(hass, True)
+    # LibraryShutdown owns this loop and drains its final receipts. HA cancels
+    # background tasks before delivering the stop event to that owner.
+    library.scheduler.start()
+    await async_set_discovery_ready(hass, True)
     finish_setup(hass, connection_state)
     return True
 
@@ -144,8 +146,9 @@ async def async_setup_entry(hass, entry):
             target_id=entry.entry_id,
             name=lambda: board_display_name(hass, entry),
             action_provider=lambda: hass.data.get(ACTIONS_KEY),
+            hass=hass,
         )
-        setup_stage("first_read")
+        setup_stage("playground_first_read")
         await coordinator.async_start()
         entry.runtime_data = coordinator
         entry.async_on_unload(
@@ -164,10 +167,11 @@ async def async_setup_entry(hass, entry):
         hass, entry, draft, history_owner=await async_setup_library(hass)
     )
     try:
-        setup_stage("first_read")
+        setup_stage("board_first_read")
         await coordinator.async_config_entry_first_refresh()
         from .board_native import apply_initial_settings
 
+        setup_stage("board_initial_settings")
         apply_initial_settings(hass, entry)
         entry.runtime_data = coordinator
         setup_stage("platforms")

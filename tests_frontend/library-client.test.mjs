@@ -1,10 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LibraryClient} from '../custom_components/vestahome/frontend/library-client.js';
+import {LibraryClient,libraryError} from '../custom_components/vestahome/frontend/library-client.js';
 
 const id='00000000-0000-4000-8000-000000000001';
 const receipt={collection_id:id,sequence:'9007199254740993',nonce:'00000000-0000-4000-8000-000000000002'};
 const committed={status:'committed',generation:'9007199254740994',references:[{id,revision:'1'}],affected:null};
+
+test('Owned board details use a bounded, correlated generation batch and freeze the input',async()=>{
+  const held=deferred(),{client,calls}=harness(()=>held.promise);client.owned=true;
+  const validations=[];client.validateItem=row=>validations.push(['item',row.id]);client.validateOriginal=row=>validations.push(['original',row.id]);
+  const entries=[{id},{id:receipt.nonce,is_original:true}],pending=client.boardDetails(entries,'9');
+  entries.reverse();held.resolve({version:2,result:{generation:'9',entries:[{id},{id:receipt.nonce,is_original:true}]}});
+  assert.equal((await pending).length,2);
+  assert.deepEqual(JSON.parse(calls[0].payload),{version:2,op:'get_boards',identities:[id,receipt.nonce],generation:'9'});
+  assert.deepEqual(validations,[['item',id],['original',receipt.nonce]]);
+});
+
+test('Board batch rejects malformed, reordered, stale or denied results without a partial result',async()=>{
+  for(const mode of ['count','order','original','generation','denied']){
+    const {client,calls}=harness(()=>{if(mode==='denied')throw {code:'unauthorized'};return {version:2,result:{generation:mode==='generation'?'10':'9',entries:mode==='count'?[]:[{id:mode==='order'?receipt.nonce:id,is_original:mode==='original'}]}};});
+    client.owned=true;client.validateItem=()=>{};client.validateOriginal=()=>{};
+    await assert.rejects(client.boardDetails([{id}],'9'),{code:mode==='denied'?'unauthorized':mode==='generation'?'stale_page':'invalid_library_response'});
+    assert.equal(calls.length,1);assert.equal(client.unresolved,false);
+  }
+  const {client,calls}=harness(()=>assert.fail('Invalid requests must not reach HA.'));client.owned=true;
+  for(const entries of [[],[{id},{id}],Array.from({length:17},()=>({id})),[{id:'bad'}]])await assert.rejects(client.boardDetails(entries,'9'),{code:'invalid_library_request'});
+  assert.equal(calls.length,0);
+});
 
 test('Identical in-flight reads share one request but receive independent results, without retaining a cache',async()=>{
   const held=deferred(),{client,calls}=harness(()=>held.promise);
@@ -22,6 +44,33 @@ test('Retiring a view cancels queued reads and delivery without cancelling an ad
   client.cancelReads();await Promise.all(checks);assert.equal(calls.length,1);assert.equal(client.busy,true);
   held.resolve({policy:'retired'});await client.waitForIdle();
   assert.deepEqual(await client.readRequest({op:'rotation_items'}),{items:[]});assert.equal(calls.length,2);
+});
+
+test('A retired guarded reader cannot dispatch after waiting behind an admitted exchange',async()=>{
+  const held=deferred(),{client,calls}=harness(request=>request.op==='policy'?held.promise:{kind:request.op});let current=true;
+  const first=client.readRequest({op:'policy'});
+  const preview=client.readRequest({op:'rotation_get_batch'},()=>{if(!current)throw libraryError('owned_cancelled');});
+  const rejected=assert.rejects(preview,{code:'owned_cancelled'}),foreground=client.readRequest({op:'rotation_items'});
+  current=false;held.resolve({policy:true});await first;await rejected;
+  assert.deepEqual(await foreground,{kind:'rotation_items'});assert.deepEqual(calls.map(call=>JSON.parse(call.payload).op),['policy','rotation_items']);
+  assert.equal(client.reads.size,0);
+});
+
+test('Guarded and ordinary identical reads have independent retirement and cannot poison each other',async()=>{
+  const held=deferred(),{client,calls}=harness(()=>held.promise);let current=true;
+  const preview=client.readRequest({op:'policy'},()=>{if(!current)throw libraryError('owned_cancelled');});
+  const rejected=assert.rejects(preview,{code:'owned_cancelled'}),ordinary=client.readRequest({op:'policy'});
+  current=false;held.resolve({policy:'current'});await rejected;assert.deepEqual(await ordinary,{policy:'current'});
+  assert.equal(calls.length,2);assert.equal(client.reads.size,0);assert.equal(client.busy,false);
+  await assert.rejects(client.readRequest({op:'policy'},true),{code:'invalid_library_request'});
+});
+
+test('A guarded preview retired during busy backoff cannot dispatch its retry',async()=>{
+  const timer=globalThis.setTimeout;let current=true,attempts=0;
+  const {client,calls}=harness(()=>{attempts++;throw {code:'library_busy'};});
+  globalThis.setTimeout=callback=>{current=false;queueMicrotask(callback);return 0;};
+  try{await assert.rejects(client.readRequest({op:'rotation_get_batch'},()=>{if(!current)throw libraryError('owned_cancelled');}),{code:'owned_cancelled'});assert.equal(calls.length,1);assert.equal(attempts,1);assert.equal(client.reads.size,0);}
+  finally{globalThis.setTimeout=timer;}
 });
 
 test('Raw rotation tab reads share admission with an overlapping Library read',async()=>{
@@ -74,6 +123,23 @@ test('Saved batch deletion freezes exact identities and rejects mismatched or co
 });
 function harness(handler){const calls=[],client=new LibraryClient(new Set(['Blank']));const hass={connection:{},async callWS(message){assert.equal(message.type,'vestahome/library');calls.push(structuredClone(message));const result=await handler(message.payload?JSON.parse(message.payload):message.action);return message.action==='request'?{payload:JSON.stringify(result)}:result;}};client.connect(hass);return {client,hass,calls};}
 function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}
+
+test('Owned item pages validate a bounded category/count supplement in one exchange',async()=>{
+  const categories={generation:'9',entries:[{id,name:'Folder',revision:'1',category_id:null,active_count:'3',deleted_count:'1'}],counts:{active:'3',deleted:'1',saved_active:'3',saved_deleted:'1'},next_cursor:null};
+  let reply={generation:'9',entries:[],next_cursor:null,category_page:categories};
+  const {client,calls}=harness(()=>({version:2,result:reply}));client.catalog=true;client.owned=true;
+  assert.deepEqual((await client.page('page_items',{include_categories:true,users_only:true})).category_page,categories);
+  assert.equal(calls.length,1);assert.equal(JSON.parse(calls[0].payload).include_categories,true);
+  for(const invalid of [undefined,{}, {...categories,generation:'10'}, {...categories,counts:{...categories.counts,active:3}}, {...categories,entries:Array(65).fill(categories.entries[0])}]){
+    reply={...reply,category_page:invalid};if(invalid===undefined)delete reply.category_page;
+    await assert.rejects(client.page('page_items',{include_categories:true}),{code:'invalid_library_response'});
+  }
+  reply={...reply,category_page:null};assert.equal((await client.page('page_items',{include_categories:true})).category_page,null);
+  const before=calls.length;
+  for(const value of [null,1,'true'])await assert.rejects(client.page('page_items',{include_categories:value}),{code:'invalid_library_request'});
+  await assert.rejects(client.page('page_categories',{include_categories:true}),{code:'invalid_library_request'});
+  client.owned=false;await assert.rejects(client.page('page_items',{include_categories:true}),{code:'invalid_library_request'});assert.equal(calls.length,before);
+});
 
 test('Initial read can drain a previous request without retrying it or crossing a replaced connection',async()=>{
   for(const replace of [false,true]){

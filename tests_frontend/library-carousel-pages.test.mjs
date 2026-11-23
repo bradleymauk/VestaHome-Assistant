@@ -45,7 +45,7 @@ function fixture() {
 function narrowFixture() {
   const f=fixture(),list=f.q('[data-items]');let left=0;
   list.clientWidth=192;list.scrollWidth=530;
-  Object.defineProperty(list,'scrollLeft',{get:()=>left,set:value=>{left=Math.max(0,Math.min(list.scrollWidth-list.clientWidth,value));}});
+  Object.defineProperty(list,'scrollLeft',{configurable:true,get:()=>left,set:value=>{left=Math.max(0,Math.min(list.scrollWidth-list.clientWidth,value));}});
   list.querySelectorAll=()=>Array.from({length:4},(_,index)=>({offsetLeft:100+index*134,focus:()=>f.events.push({focused:index})}));
   return {...f,list};
 }
@@ -58,6 +58,22 @@ test('Narrow card scrolling uses measured card starts and clamps the last card i
   assert.deepEqual(backward,[268,134,0]);
   for(const invalid of [undefined,{}, {clientWidth:0,scrollWidth:530,scrollLeft:0},{clientWidth:192,scrollWidth:NaN,scrollLeft:0}])assert.deepEqual(libraryCarouselScrollState(invalid),{previous:false,next:false});
   assert.deepEqual(libraryCarouselScrollState({clientWidth:192,scrollWidth:192.5,scrollLeft:0}),{previous:false,next:false});
+});
+
+test('Rendered card edges resolve zoomed scroll ranges without stranding the next arrow',async()=>{
+  for(const scale of [.75,1,1.25,1.5]){
+    const {value,list,events}=narrowFixture();let left=0;
+    list.clientWidth=729;list.scrollWidth=938;
+    Object.defineProperty(list,'scrollLeft',{configurable:true,get:()=>left,set:position=>{left=Math.max(0,Math.min(198.857,position));}});
+    list.getBoundingClientRect=()=>({left:100,right:100+729*scale});
+    list.querySelectorAll=()=>[0,236,472,708].map(position=>({offsetLeft:position,getBoundingClientRect:()=>({left:100+(position-left)*scale,right:100+(position-left+219.857)*scale})}));
+    assert.equal(libraryCarouselScrollState(list).next,true);
+    await value.navigateLibraryCarousel(1);
+    assert.equal(list.scrollLeft,198.857);
+    assert.deepEqual(libraryCarouselScrollState(list),{previous:true,next:false});
+    await value.navigateLibraryCarousel(1);
+    assert.ok(events.some(event=>event.op==='page_items'));
+  }
 });
 
 test('Narrow arrows reveal all admitted cards before requesting the next metadata page',async()=>{

@@ -280,7 +280,10 @@ class RefreshAdapterTests(unittest.IsolatedAsyncioTestCase):
 
     def cleanup(self):
         for value in tuple(self.connection.subscriptions.values()):
-            value()
+            if isinstance(value, RefreshObservation):
+                value.close()
+            else:
+                value()
 
     async def start(self, identity=1):
         await self.subscribe(

@@ -114,7 +114,7 @@ class GuidedGatewayView(HomeAssistantView):
                     f"ws://127.0.0.1:{port}/api/websocket",
                     max_msg_size=MAX_MESSAGE_BYTES,
                     # Observation may be legitimately silent. The relay still
-                    # bounds each command reply and the outer idle carrier.
+                    # bounds ordinary command replies and the outer idle carrier.
                     timeout=ClientWSTimeout(ws_receive=None, ws_close=2),
                 ) as upstream,
             ):

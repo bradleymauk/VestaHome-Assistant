@@ -5,15 +5,19 @@ failure and advances generation once after a changed command. Runtime receipts,
 combined paging and deployment admission remain separate.
 """
 
+from contextlib import contextmanager
 from dataclasses import replace
+from itertools import islice
 
 from .catalog_library import CatalogReview
 from .library import LibraryError, LibraryItem, _identity
 from .library_mutations import LibraryMutations
 from .library_names import (
+    LibraryNameError,
     comparison_key,
     mutable_board_identity,
-    recovery_name,
+    normalize_name,
+    recovery_candidates,
     revised_name,
     saved_board_name,
 )
@@ -25,6 +29,18 @@ class CatalogMutations(LibraryMutations):
     def __init__(self, catalog, *, new_id, now):
         super().__init__(catalog.records, new_id=new_id, now=now)
         self.catalog = catalog
+        self._restore_hints = None
+
+    @contextmanager
+    def restore_name_batch(self):
+        """Retain occupied-prefix proofs only while restores add active names."""
+        if self._restore_hints is not None:
+            raise LibraryError("invalid_operation")
+        self._restore_hints = {}
+        try:
+            yield
+        finally:
+            self._restore_hints = None
 
     def _original(self, name):
         key = comparison_key(name)
@@ -68,11 +84,35 @@ class CatalogMutations(LibraryMutations):
             for asset in self.catalog.catalog.assets
             if asset.identity != allowed
         }
-        return recovery_name(
-            name,
-            lambda key: key in reserved or self.records.name_exists(key),
-            self.records.namespace_count() + len(reserved),
+        normalized = normalize_name(name)
+
+        def occupied(key):
+            return key in reserved or self.records.name_exists(key)
+
+        # The count only bounds suffix allocation after a collision. Keep the
+        # normal restore to one fresh, owner-scoped occupancy proof.
+        if not occupied(comparison_key(normalized)):
+            return normalized
+        hint = (self.records.name_namespace, normalized, allowed)
+        start = self._restore_hints.get(hint, 1) if self._restore_hints is not None else 1
+        candidates = recovery_candidates(
+            normalized, self.records.namespace_count() + len(reserved), start=start
         )
+        next(candidates)  # The original name already has a fresh occupancy proof.
+        number = start
+        while block := list(islice(candidates, 8)):
+            keys = [comparison_key(candidate) for candidate in block]
+            query = [key for key in keys if key not in reserved]
+            present = self.records.existing_name_keys(query) if query else frozenset()
+            for candidate, key in zip(block, keys, strict=True):
+                if key not in reserved and key not in present:
+                    if self._restore_hints is not None:
+                        # The successful candidate is not cached as occupied;
+                        # the next restore must prove it again after the write.
+                        self._restore_hints[hint] = number
+                    return candidate
+                number += 1
+        raise LibraryNameError()
 
     def review_original(self, identity):
         state = self.catalog.get(identity)
@@ -230,8 +270,9 @@ class CatalogMutations(LibraryMutations):
         # being restored and immediately archived again by its original.
         for state in originals:
             self.restore_original(state.original_id, state.revision, generation)
-        for item in items:
-            self.restore(item.id, item.revision)
+        with self.restore_name_batch():
+            for item in items:
+                self.restore(item.id, item.revision)
         return len(selected)
 
     def purge_original(self, identity, revision, generation):

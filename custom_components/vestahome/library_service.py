@@ -220,7 +220,8 @@ class LibraryService:
     """Own bounded queued work, four parallel readers and one exclusive writer.
 
     executor(callable) must return an awaitable completing only when that callable
-    finishes (for example HA's async_add_executor_job). The host owns the executor.
+    finishes. The host retains executor futures through shutdown instead of
+    registering them for HA background cancellation. The host owns the executor.
     Caller cancellation never cancels the retained task; host teardown must drain
     this owner before ending the event loop/executor. No forced connection close.
     """

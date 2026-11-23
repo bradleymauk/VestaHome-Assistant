@@ -10,8 +10,10 @@ from .domain.hashtags import HashtagSet, can_edit, can_view
 from .domain.library import LibraryError, _identity
 from .domain.rotation_sources import blank_source
 from .library_database import LibraryStorageError
-from .library_metadata_pages import bounded_page, check_cursor, query_scope
+from .library_metadata_pages import PAGE_BYTES, bounded_page, check_cursor, query_scope
 from .library_tag_filter import tag_filter
+
+ROTATION_BATCH_SIZE = 20
 
 
 def parse(value):
@@ -19,6 +21,8 @@ def parse(value):
     required = {"version", "op", "collection"}
     if op == "rotation_blank_source":
         pass
+    elif op == "rotation_get_batch":
+        required |= {"identities", "generation"}
     elif op in {"rotation_get", "rotation_metadata"}:
         required.add("identity")
     elif op in {"rotation_items", "rotation_tags", "rotation_categories"}:
@@ -34,8 +38,22 @@ def parse(value):
                 required.add("category_id")
     else:
         raise LibraryError("invalid_operation")
+    if op in {"rotation_get", "rotation_get_batch"} and "presentation" in value:
+        required.add("presentation")
+        if type(value["presentation"]) is not bool:
+            raise LibraryError("invalid_library_request")
     wire.fields(value, required)
     result = dict(op=op, collection=_identity(value["collection"]))
+    if "presentation" in required:
+        result["presentation"] = value["presentation"]
+    if op == "rotation_get_batch":
+        identities = value["identities"]
+        if type(identities) is not list or not 2 <= len(identities) <= ROTATION_BATCH_SIZE:
+            raise LibraryError("invalid_library_request")
+        result["identities"] = tuple(_identity(identity) for identity in identities)
+        if len(set(result["identities"])) != len(identities):
+            raise LibraryError("invalid_library_request")
+        result["generation"] = wire.counter(value["generation"])
     if op in {"rotation_items", "rotation_tags"}:
         if type(value.get("trashed", False)) is not bool:
             raise LibraryError("invalid_library_request")
@@ -55,7 +73,7 @@ def parse(value):
     return result
 
 
-def _item(catalog, access, identity, *, content=False):
+def _item(catalog, access, identity, *, content=False, presentation=False, cache=None):
     value = records.read(catalog.records, identity)
     creator, lineage = catalog.connection.execute(
         "SELECT creator,lineage FROM rotations WHERE id=?", (identity,)
@@ -83,10 +101,16 @@ def _item(catalog, access, identity, *, content=False):
     )
     if content:
         result["definition"] = rotation_json.to_data(value.definition)
+        if presentation:
+            from .rotation_occurrences import project
+
+            result["occurrences"] = project(
+                catalog, access, value.definition, cache if cache is not None else {}
+            )
     return result
 
 
-def query(catalog, access, request):
+def query(catalog, access, request, *, page_bytes=PAGE_BYTES):
     collection = catalog.connection.execute("SELECT collection_id FROM collection").fetchone()[0]
     if request["collection"] != collection:
         raise LibraryError("connected_library_changed")
@@ -95,7 +119,37 @@ def query(catalog, access, request):
             generation=str(catalog.records.generation), excluded_source=_excluded_source(catalog)
         )
     if request["op"] == "rotation_get":
-        return _item(catalog, access, request["identity"], content=True)
+        return _item(
+            catalog,
+            access,
+            request["identity"],
+            content=True,
+            presentation=request.get("presentation", False),
+        )
+    if request["op"] == "rotation_get_batch":
+        generation = catalog.records.generation
+        if generation != request["generation"]:
+            return dict(generation=str(generation), entries=[])
+        try:
+            cache = {}
+            rows, _ = bounded_page(
+                request["identities"],
+                lambda identity: _item(
+                    catalog,
+                    access,
+                    identity,
+                    content=True,
+                    presentation=request.get("presentation", False),
+                    cache=cache,
+                ),
+                ROTATION_BATCH_SIZE,
+                page_bytes=112 * 1024,
+            )
+        except LibraryError as error:
+            if str(error) != "metadata_response_too_large":
+                raise
+            rows = []
+        return dict(generation=str(generation), entries=rows)
     if request["op"] == "rotation_metadata":
         return metadata.read(catalog, access, request["identity"])
     generation = catalog.records.generation
@@ -111,9 +165,10 @@ def query(catalog, access, request):
             rows,
             lambda row: dict(id=row[0], name=row[1], parent=row[2], revision=str(row[3])),
             request["limit"],
+            page_bytes=page_bytes,
         )
     else:
-        entries, more = _page(catalog, access, request, last)
+        entries, more = _page(catalog, access, request, last, page_bytes)
     return dict(
         format=1,
         generation=str(generation),
@@ -147,7 +202,7 @@ def _excluded_source(catalog):
     return dict(id=COLOR_FIELD, category_id=category)
 
 
-def _page(catalog, access, request, last):
+def _page(catalog, access, request, last, page_bytes):
     groups = access.owners(access.principal.group) if access.principal.group else ()
     clause = ("1" if access.principal.controller else "r.private=0") + (
         " OR r.owner_group IN (" + ",".join("?" for _ in groups) + ")" if groups else ""
@@ -187,4 +242,6 @@ def _page(catalog, access, request, last):
         + " AND r.id>? ORDER BY r.id LIMIT ?",
         (*parameters, last, request["limit"] + 1),
     ).fetchall()
-    return bounded_page(rows, lambda row: metadata.project(access, row), request["limit"])
+    return bounded_page(
+        rows, lambda row: metadata.project(access, row), request["limit"], page_bytes=page_bytes
+    )

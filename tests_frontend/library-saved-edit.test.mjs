@@ -11,7 +11,7 @@ function node() {
     contains(child){return this===child||this.children.includes(child);}};
 }
 function fixture() {
-  const value=Object.create(LibraryPanel.prototype),library=node(),row=node(),status={},error={},controls=new Map();
+  const value=Object.create(LibraryPanel.prototype),library=node(),row=node(),status={textContent:''},error={textContent:''},controls=new Map();
   row.dataset.item='user';library.append(row);library.querySelector=key=>key==='[data-status]'?status:key==='[data-error]'?error:row;library.querySelectorAll=()=>[row];
   const item={id:'user',revision:'3',name:'Before',category_id:'category',is_original:false,trashed:false,message:{synthetic:true}},events=[];
   Object.assign(value,{library,workspace:{isConnected:true},view:'saved',epoch:1,librarySession:2,savedId:'saved',working:false,railReady:true,pageScope:{generation:'9',category_id:null},categoryPage:{generation:'9'},pageEntries:[item],selected:item,
@@ -22,7 +22,7 @@ function fixture() {
   value.mutation=async(command,args)=>{events.push({command,args});return {references:[{id:'user',revision:'4'}]};};
   value.createSavedEditor=(detail,source)=>{
     const element=node(),input=Object.assign(node(),{value:detail.name,isConnected:true,disabled:false,select(){this.selected=true;}}),select={value:detail.category_id,replaceChildren(){}},save={};
-    for(const key of ['[data-inline-cancel]','[data-category-first]','[data-category-next]'])controls.set(key,{});
+    controls.set('[data-inline-cancel]',{});
     element.querySelector=key=>controls.get(key);
     return {element,input,select,save,row:source,identity:detail.id,revision:detail.revision,generation:'9',epoch:1,session:2};
   };
@@ -81,11 +81,11 @@ test('Category paging that detects a changed generation fences Save until the dr
 }));
 
 
-test('Retired saved editor callbacks cannot save cancel or page a replacement draft',()=>options(async()=>{
+test('Retired saved editor callbacks cannot save or cancel a replacement draft',()=>options(async()=>{
   const {value,row,events,controls}=fixture();await value.beginSavedEdit(row);const old=value.inlineSaved;
-  const cancel=controls.get('[data-inline-cancel]').onclick,page=controls.get('[data-category-next]').onclick;
+  const cancel=controls.get('[data-inline-cancel]').onclick;
   await value.beginSavedEdit(row);const current=value.inlineSaved;current.input.value='Retained replacement';
-  old.save.onclick();cancel();page();old.element.onkeydown({key:'Escape',preventDefault(){},stopPropagation(){}});
+  old.save.onclick();cancel();old.element.onkeydown({key:'Escape',preventDefault(){},stopPropagation(){}});
   assert.equal(value.inlineSaved,current);assert.equal(current.input.value,'Retained replacement');assert.equal(row.hidden,true);
   assert.equal(old.input.value,'');assert.equal(old.select.value,'');assert.deepEqual(events,[]);
 }));
@@ -111,9 +111,27 @@ test('An unrelated edit during category creation cannot rebase the retained boar
   await assert.rejects(value.finishCategoryCreation({generation:'10',references:[{id:'new'}]},()=>{}),{code:'stale_revision'});assert.equal(value.inlineSaved,editing);assert.equal(editing.input.value,'Before');
 }));
 
+test('Verified Saved editing stays silent while refreshing and after restoring row focus',async()=>{
+  const {value,row,status,error,events}=fixture();let release;
+  const waiting=new Promise(resolve=>{release=resolve;});
+  value.categories=async()=>{await waiting;};
+  const refreshing=value.finishSavedEdit({references:[{id:'user',revision:'4'}]},()=>{});
+  assert.equal(status.textContent,'');assert.equal(error.textContent,'');
+  release();await refreshing;
+  assert.equal(status.textContent,'');assert.equal(error.textContent,'');assert.equal(value.focusAfterElement,row);assert.deepEqual(events,[]);
+});
+
+test('Recovered Saved editing refreshes silently without resending its original',async()=>{
+  const {value,status,error,events}=fixture();
+  value.client.pending={descriptor:{command:'edit'}};value.recordResult=(_command,result)=>events.push(result);
+  const result={references:[{id:'user',revision:'4'}]};
+  await value.confirmRecovered(value.library,result,()=>{});
+  assert.deepEqual(events,[result]);assert.equal(status.textContent,'');assert.equal(error.textContent,'');
+});
+
 test('A committed edit refresh failure reports committed state, not a new Save, and receipt recovery is refresh-only',async()=>{
   const {value,status,error,events}=fixture();value.categories=async()=>{throw {code:'library_unavailable'};};
-  await value.finishSavedEdit({references:[{id:'user',revision:'4'}]},()=>{});assert.match(status.textContent,/Changes saved/);assert.match(error.textContent,/Changes committed/);assert.match(error.textContent,/do not repeat/);assert.deepEqual(events,[]);
+  await value.finishSavedEdit({references:[{id:'user',revision:'4'}]},()=>{});assert.equal(status.textContent,'');assert.match(error.textContent,/Changes committed/);assert.match(error.textContent,/do not repeat/);assert.deepEqual(events,[]);
   value.client.pending={descriptor:{command:'edit'}};value.recordResult=()=>{};value.finishSavedEdit=async result=>events.push(result);const result={references:[{id:'user',revision:'4'}]};
   await value.confirmRecovered(value.library,result,()=>{});assert.deepEqual(events,[result]);
 });
@@ -121,7 +139,7 @@ test('A committed edit refresh failure reports committed state, not a new Save, 
 test('Slow saved selection retains one double-click intent but not a failed or obsolete selection',async()=>{
   for(const mode of ['good','generation','session','closed','failure']){
     const {value,row,item}=fixture(),opened=[];let release;const gate=new Promise(resolve=>{release=resolve;});
-    value.run=async(_dialog,operation)=>{value.working=true;try{await operation(()=>{});}catch{assert.equal(mode,'failure');}finally{value.working=false;}};
+    value.run=async(_dialog,operation)=>{value.working=true;try{await operation(()=>{});}catch(error){assert.notEqual(mode,'good');assert.equal(error.code,mode==='failure'?'library_unavailable':'library_session_changed');}finally{value.working=false;}};
     value.client.get=async()=>{await gate;if(mode==='failure')throw {code:'library_unavailable'};return item;};value.beginSavedEdit=source=>opened.push(source);
     const selecting=value.selectLibraryItem(item,row,{detail:1});value.doubleClickSaved(row);value.doubleClickSaved(row);assert.equal(value.itemSelection.pendingEdit,true);
     if(mode==='generation')value.pageScope.generation='10';if(mode==='session')value.librarySession++;if(mode==='closed')value.library.open=false;

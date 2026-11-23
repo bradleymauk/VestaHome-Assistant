@@ -12,7 +12,7 @@ from homeassistant.util.dt import utcnow
 
 from ._protocol import encode_message
 from .connection import async_publish_message, async_verify_connection
-from .const import POLL_INTERVAL_SECONDS, READBACK_DELAY_SECONDS
+from .const import READBACK_DELAY_SECONDS, board_poll_interval
 from .coordinator_shutdown import CoordinatorShutdown, CoordinatorShutdownError
 from .domain.configuration import ConnectionDraft
 from .domain.message import LogicalMessage
@@ -31,6 +31,9 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
         self, hass: HomeAssistant, entry: ConfigEntry, draft: ConnectionDraft, *, history_owner=None
     ):
         self._action_target = entry.entry_id
+        from .publication_events import PublicationEvents
+
+        self.publication_events = PublicationEvents(hass, entry.entry_id)
         self._closing = False
         self._library_owner = history_owner
         self._shutdown_owner = None
@@ -63,7 +66,7 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
             _LOGGER,
             config_entry=entry,
             name="VestaHome board",
-            update_interval=timedelta(seconds=POLL_INTERVAL_SECONDS),
+            update_interval=timedelta(minutes=board_poll_interval(getattr(entry, "options", {}))),
             always_update=False,
         )
 
@@ -151,6 +154,7 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
             ):
                 self.last_update_success, self.last_exception = health, failure
             else:
+                self._notify_current(self._library_owner)
                 self._notify_presentation()
             self._refresh_generation = None
 
@@ -178,6 +182,12 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
     async def async_publish(self, message: LogicalMessage, *, admission=None, **options):
         """Arbitrate every external publisher before entering the provider."""
         encode_message(message, **options)
+        from .publication_events import operation
+
+        with operation(self):
+            return await self._async_publish_arbitrated(message, admission=admission, **options)
+
+    async def _async_publish_arbitrated(self, message, *, admission=None, **options):
         rotations = getattr(self._library_owner, "connected_rotations", None)
         if rotations is not None:
             return await rotations.publish_single(
@@ -188,6 +198,13 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
         return await self._async_publish_captured(message, admission=admission, **options)
 
     async def _async_publish_captured(self, message: LogicalMessage, *, admission=None, **options):
+        encode_message(message, **options)
+        from .publication_events import operation
+
+        with operation(self):
+            return await self._async_publish_admitted(message, admission=admission, **options)
+
+    async def _async_publish_admitted(self, message, *, admission=None, **options):
         """Admit one explicit send, cancel obsolete reads and queue one readback."""
         # Preflight cannot disturb good in-flight work or last-known outcomes.
         encode_message(message, **options)
@@ -234,13 +251,19 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
                     raise asyncio.CancelledError()
                 if admission is not None:
                     admission()
+                from .publication_events import dispatched as event_dispatched
+
+                event_dispatched(self)
                 dispatched = True
                 self._send_task = asyncio.create_task(
                     async_publish_message(self.hass, self._draft, message, **options),
                     name="vestahome-send",
                 )
                 await self._send_task
+                from .publication_events import published
+
                 self._publish_status = PublishStatus.ACKNOWLEDGED
+                published(self)
                 action_acknowledged = True
                 if self._history is not None and not capture_history:
                     # Rotation history owns the publication row, but matching

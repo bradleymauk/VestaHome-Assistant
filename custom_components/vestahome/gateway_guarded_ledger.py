@@ -209,6 +209,57 @@ class GuardedLedgerHost:
                     pass
             raise
 
+    async def settled_unpair_receipt(self, principal, query):
+        """Read one exact historical unpair while live grant admission is suspended."""
+        from .gateway_identity_owner import CoordinatorCommitLease
+
+        record, generation = self.capture_record()
+        checkpoint = record.checkpoint
+        if (
+            checkpoint is None
+            or record.pending is not None
+            or record.enrollment is not None
+            or self.coordinator.busy
+            or (query.coordinator, query.history)
+            != (checkpoint.identity.coordinator, checkpoint.identity.history)
+        ):
+            raise ApprovalError()
+        lease = CoordinatorCommitLease(
+            self.coordinator, checkpoint.identity, self.coordinator._generation
+        )
+        lease.check()
+        principal.check_owner(self.owner)
+        user, token = principal.user_id, principal.token_id
+
+        def load():
+            identity = self.coordinator.store.load()
+            ledger = self.ledger.load()
+            if self.checkpoints.load() != record or not checkpoint.matches(identity, ledger):
+                raise ApprovalError()
+            return ledger.lookup(user, token, query)
+
+        async def retained():
+            try:
+                return await self.execute(load)
+            except Exception:
+                return None
+            finally:
+                if self._closed:
+                    self._release()
+
+        self._pending = asyncio.create_task(retained(), name="vestahome-unpair-receipt")
+        response = await asyncio.shield(self._pending)
+        principal.check_owner(self.owner)
+        lease.check()
+        if (
+            self.capture_record() != (record, generation)
+            or response is None
+            or response.status != "committed"
+            or response.result.operation != "unpair"
+        ):
+            raise ApprovalError()
+        return response
+
     def _observe(self):
         identity = self.coordinator.store.load()
         if identity is None:

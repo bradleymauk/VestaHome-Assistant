@@ -3,6 +3,7 @@ import {buttonFamily} from './button-families.js';
 import {LibraryContextMenu} from './library-context-menu.js';
 import {LIBRARY_SAVE_ICON} from './library-icons.js';
 import {libraryDragPreview} from './library-layout.js';
+import {inlineScheduleControls,defaultScheduleLocal} from './schedule-panel.js';
 
 const COLOR_FIELD='b34fa6e0-4d76-4fcb-9f82-51dad74b0001';
 // Rehost product controls rather than duplicating timing, publication or state.
@@ -15,10 +16,15 @@ export class RotationComposerLayout{
     this.minimum=document.createElement('p');this.minimum.className='rotation-minimum text-secondary';this.minimum.setAttribute('role','status');
     const footer=document.createElement('div'),timing=document.createElement('div'),actions=document.createElement('div');footer.className='rotation-draft-footer';timing.className='rotation-timing-group';actions.className='rotation-save-actions';
     timing.append(q('[data-frequency]').closest('label'),q('[data-duration]').closest('label'));footer.append(editor.target.parentElement,timing,q('[data-publication]'),actions);
+    const workspace=editor.owner.workspace;
+    this.suggestedDate=()=>defaultScheduleLocal(new Date(),workspace._hass?.config?.time_zone);
+    this.scheduleTiming=inlineScheduleControls(footer.querySelector('[data-schedule]'),footer.querySelector('[data-now]'),()=>workspace._hass?.locale,this.suggestedDate);
+    footer.querySelector('[data-publication]').dataset.scheduleMode='false';
     for(const name of ['name','rotation-category'])q('[data-'+name+']').closest('label').hidden=true;
-    const save=q('[data-save]'),old=save.parentElement;save.innerHTML=LIBRARY_SAVE_ICON;save.setAttribute('aria-label',ROTATION_LABELS.SaveRotationHeading);save.title=ROTATION_LABELS.SaveRotationHeading;actions.append(buttonFamily(save,'Icon'));q('[data-new]').hidden=true;q('[data-rotation-delete]').hidden=true;old.hidden=true;
+    const save=q('[data-save]'),old=save.parentElement;save.innerHTML=LIBRARY_SAVE_ICON;save.setAttribute('aria-label',ROTATION_LABELS.SaveRotationHeading);save.title=ROTATION_LABELS.SaveRotationHeading;actions.append(buttonFamily(save,'Icon'));q('[data-rotation-delete]').hidden=true;old.hidden=true;
     for(const name of ['left','right','remove'])q('[data-'+name+']').hidden=true;
     const add=q('[data-add]');add.textContent='⌄';add.setAttribute('aria-label',ROTATION_LABELS.AddOccurrence);add.title=ROTATION_LABELS.AddOccurrence;buttonFamily(add,'Icon');add.parentElement.classList.add('rotation-add-action');
+    this.clear=buttonFamily(q('[data-new]'),'Secondary');this.clear.textContent='clear';this.clear.setAttribute('aria-label','Clear rotation editor');add.before(this.clear);
     // Keep the publication controls outside the scrolling draft rather than
     // painting a sticky footer over its carousel and transition editor.
     const body=document.createElement('div'),preview=document.createElement('div');body.className='rotation-draft-body';preview.className='rotation-draft-preview';
@@ -62,14 +68,26 @@ export class RotationComposerLayout{
   }
   blocked(){return !this.editor.active||!this.editor.owner.library.open||!this.editor.owner.workspace.isConnected||this.editor.owner.working||this.editor.owner.client.unresolved;}
   sync(){
-    const editor=this.editor,minimum=editor.entries.length<2;this.empty.hidden=editor.entries.length!==0;this.minimum.textContent=minimum?ROTATION_LABELS.RotationMinimum:'';
+    const editor=this.editor,browsing=Boolean(editor.active&&editor.rotationsNav?.open),record=browsing?editor.browser?.records.get(editor.savedSelect.value):null,minimum=(browsing?(record?.definition.entries.length??0):editor.entries.length)<2;this.empty.hidden=editor.entries.length!==0;this.minimum.textContent=minimum?ROTATION_LABELS.RotationMinimum:'';
+    if(this.clear)this.clear.disabled=this.blocked()||editor.refreshPending||Boolean(editor.pending)||(!editor.entries.length&&!editor.saved&&editor.draftSnapshot()===editor.cleanDraft);
     if(!editor.entries.length){editor.carousel.items.replaceChildren(this.emptyCarousel);editor.carousel.host.replaceChildren(editor.carousel.previous,editor.carousel.items,editor.carousel.next);editor.carousel.sync();}
     else if(editor.opening&&!editor.carousel.host.contains(editor.carousel.items))editor.carousel.host.replaceChildren(editor.carousel.previous,editor.carousel.items,editor.carousel.next);
     const transition=editor.host.querySelector('[data-transition]');if(transition)transition.hidden=!editor.entries.length;
-    this.footer.hidden=!editor.active||editor.host.hidden;this.footer.inert=Boolean(editor.opening);editor.owner.library.dataset.rotationComposing=String(!this.footer.hidden);
+    const frequency=this.footer.querySelector('[data-frequency]'),duration=this.footer.querySelector('[data-duration]');
+    if(browsing){
+      this.draftTiming??={frequency:frequency.value,duration:duration.value};
+      frequency.value=String(record?.definition.frequency_minutes??this.draftTiming.frequency);duration.value=String(record?.definition.duration_minutes??this.draftTiming.duration);
+    }else this.restoreDraftTiming();
+    this.footer.hidden=!editor.active||!browsing&&editor.host.hidden;this.footer.inert=Boolean(editor.opening);editor.owner.library.dataset.rotationComposing=String(!this.footer.hidden);
+    if(browsing){
+      const blocked=this.blocked()||editor.refreshPending||Boolean(editor.pending)||!record?.available||(record?.definition.entries.length??0)<2||!editor.browser.authorized();
+      for(const key of ['frequency','duration']){const control=this.footer.querySelector('[data-'+key+']');control.disabled=true;for(const button of control.closest('.integer-stepper')?.querySelectorAll('button')||[])button.disabled=true;}
+      this.footer.querySelector('[data-now]').disabled=blocked||!editor.target.value;this.footer.querySelector('[data-schedule]').disabled=blocked;
+    }
     for(const selector of ['save','now','schedule']){const button=this.footer.querySelector('[data-'+selector+']');button.title=minimum?ROTATION_LABELS.RotationMinimum:selector==='save'?ROTATION_LABELS.SaveRotationHeading:'';if(minimum)button.setAttribute('aria-describedby',this.minimum.id);else button.removeAttribute('aria-describedby');}
     for(const row of editor.carousel.host.querySelectorAll('[data-occurrence]'))row.setAttribute('aria-keyshortcuts','Alt+ArrowLeft Alt+ArrowRight Delete');
     if(!editor.active)this.menu.close(false);
   }
   close(){this.menu.close(false);this.clearDrag();}
+  restoreDraftTiming(){if(!this.draftTiming)return;this.footer.querySelector('[data-frequency]').value=this.draftTiming.frequency;this.footer.querySelector('[data-duration]').value=this.draftTiming.duration;this.draftTiming=null;}
 }

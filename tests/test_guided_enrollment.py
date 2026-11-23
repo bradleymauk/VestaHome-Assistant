@@ -1,5 +1,6 @@
 """Synthetic first-contact enrollment admission. No HA instance or credentials."""
 
+import asyncio
 import base64
 import json
 import unittest
@@ -13,6 +14,7 @@ from custom_components.vestahome.guided_enrollment import (
     EnrollmentRequestError,
     PendingEnrollments,
 )
+from tests.test_animation_player import SocketFreeTestLoop
 
 
 def payload(operation=None, **changes):
@@ -24,6 +26,128 @@ def payload(operation=None, **changes):
     }
     request.update(changes)
     return json.dumps(request).encode()
+
+
+class PairNotificationTests(unittest.IsolatedAsyncioTestCase):
+    loop_factory = SocketFreeTestLoop
+
+    async def test_approval_and_delivery_binding_survive_restart_without_renewing_or_issuing(self):
+        class Store:
+            rows = None
+
+            async def async_load(self):
+                return self.rows
+
+            async def async_save(self, rows):
+                self.rows = rows
+
+        store = Store()
+        records = PendingEnrollments(lambda: 0, store=store)
+        pending = records.begin(payload())
+        proof = json.dumps(
+            dict(
+                version=1,
+                operation=str(pending.request.operation),
+                request=str(pending.request_id),
+                signature="c3ludGhldGlj",
+            )
+        ).encode()
+        records.prove(proof, lambda *_: True)
+        consent = EnrollmentConsent("admin", "browser-token", 7)
+        approved = records.approve(str(pending.request_id), consent)
+        await records.flush()
+        restarted = PendingEnrollments(lambda: 9999999, store=store)
+        await restarted.restore()
+        restored = restarted.prove(proof, lambda *_: True)
+        self.assertEqual(restored.consent, consent)
+        self.assertIsNone(restored.expires)
+        self.assertIsNone(restored.delivered_token)
+        restarted.record_delivery(restored, "issued-token-id")
+        await restarted.flush()
+        recovered = PendingEnrollments(lambda: 19999999, store=store)
+        await recovered.restore()
+        original = recovered.pairing_delivery(
+            pending.request.operation.hex, pending.request_id.hex, "issued-token-id", "admin"
+        )
+        self.assertIsNotNone(original)
+        self.assertEqual(original.consent, approved.consent)
+        recovered.deny(str(pending.request_id))
+        await recovered.flush()
+        after_cancel = PendingEnrollments(lambda: 29999999, store=store)
+        await after_cancel.restore()
+        self.assertEqual(after_cancel.reviewable(include_approved=True), [])
+        self.assertIsNone(
+            after_cancel.pairing_delivery(
+                pending.request.operation.hex, pending.request_id.hex, "issued-token-id", "admin"
+            )
+        )
+
+    async def test_decision_wakes_only_claims_for_that_request(self):
+        records = PendingEnrollments(lambda: 0)
+
+        def prove():
+            pending = records.begin(payload())
+            proof = json.dumps(
+                {
+                    "version": 1,
+                    "operation": str(pending.request.operation),
+                    "request": str(pending.request_id),
+                    "signature": "c3ludGhldGlj",
+                }
+            ).encode()
+            return records.prove(proof, lambda *_: True)
+
+        first, second = prove(), prove()
+        async with asyncio.TaskGroup() as tasks:
+            approved = tasks.create_task(records.wait_for_decision(first, timeout=60))
+            denied = tasks.create_task(records.wait_for_decision(second, timeout=60))
+            await asyncio.sleep(0)
+            self.assertFalse(approved.done())
+            self.assertFalse(denied.done())
+            records.approve(str(first.request_id), EnrollmentConsent("admin", "browser-token", 1))
+            async with asyncio.timeout(1):
+                await approved
+            self.assertFalse(denied.done())
+            records.deny(str(second.request_id))
+            async with asyncio.timeout(1):
+                await denied
+
+    async def test_pending_pair_and_notification_return_after_restart(self):
+        class Store:
+            rows = None
+
+            async def async_load(self):
+                return self.rows
+
+            async def async_save(self, rows):
+                self.rows = rows
+
+        store, notices = Store(), []
+        records = PendingEnrollments(lambda: 0, store=store, notify=notices.append)
+        original = records.begin(payload())
+        await records.flush()
+        self.assertEqual(notices, [])
+        proof = json.dumps(
+            {
+                "version": 1,
+                "operation": str(original.request.operation),
+                "request": str(original.request_id),
+                "signature": "c3ludGhldGlj",
+            }
+        ).encode()
+        records.prove(proof, lambda *_: True)
+        await records.flush()
+        await records.flush()
+        self.assertEqual(notices, [True])
+
+        restarted = PendingEnrollments(lambda: 99999, store=store, notify=notices.append)
+        await restarted.restore()
+        self.assertEqual(restarted.reviewable(), records.reviewable())
+        self.assertEqual(notices, [True, True])
+        restarted.deny(str(original.request_id))
+        await restarted.flush()
+        self.assertEqual(store.rows, [])
+        self.assertEqual(notices, [True, True, False])
 
 
 class PendingEnrollmentTests(unittest.TestCase):
@@ -187,5 +311,62 @@ class PendingEnrollmentTests(unittest.TestCase):
             modified = list(args)
             modified[index] = uuid.uuid4().hex
             self.assertIsNone(records.pairing_delivery(*modified))
-        now = PENDING_SECONDS
+        now = 30 * 24 * 60 * 60
+        delivered = records.pairing_delivery(*args)
+        self.assertIsNotNone(delivered)
+        records.complete_pairing(delivered)
         self.assertIsNone(records.pairing_delivery(*args))
+        self.assertEqual(records.reviewable(include_approved=True), [])
+
+    def test_approved_request_survives_arbitrary_delay_and_can_be_explicitly_cancelled(self):
+        now = 0
+        records = PendingEnrollments(lambda: now)
+        pending = records.begin(payload())
+        proof = json.dumps(
+            dict(
+                version=1,
+                operation=str(pending.request.operation),
+                request=str(pending.request_id),
+                signature="c3ludGhldGlj",
+            )
+        ).encode()
+        records.prove(proof, lambda *_: True)
+        consent = EnrollmentConsent("admin", "browser-token", 1)
+        approved = records.approve(str(pending.request_id), consent)
+        self.assertIsNone(approved.expires)
+        now = 365 * 24 * 60 * 60
+        self.assertTrue(records.current(approved))
+        self.assertIs(records.approve(str(pending.request_id), consent), approved)
+        records.deny(str(pending.request_id))
+        self.assertFalse(records.current(approved))
+        with self.assertRaisesRegex(EnrollmentRequestError, "enrollment_denied"):
+            records.prove(proof, lambda *_: True)
+
+    def test_approved_attempts_keep_the_capacity_bound_and_completed_attempts_release_it(self):
+        now = 0
+        records = PendingEnrollments(lambda: now)
+        approved = []
+        for _ in range(MAX_PENDING):
+            pending = records.begin(payload())
+            proof = json.dumps(
+                dict(
+                    version=1,
+                    operation=str(pending.request.operation),
+                    request=str(pending.request_id),
+                    signature="c3ludGhldGlj",
+                )
+            ).encode()
+            records.prove(proof, lambda *_: True)
+            approved.append(
+                records.approve(str(pending.request_id), EnrollmentConsent("admin", "browser", 1))
+            )
+        now = 365 * 24 * 60 * 60
+        with self.assertRaisesRegex(EnrollmentRequestError, "enrollment_capacity"):
+            records.begin(payload())
+        records.record_delivery(approved[0], "issued-token")
+        delivered = records.pairing_delivery(
+            approved[0].request.operation.hex, approved[0].request_id.hex, "issued-token", "admin"
+        )
+        records.complete_pairing(delivered)
+        now += RETAIN_SECONDS
+        self.assertIsNotNone(records.begin(payload()))

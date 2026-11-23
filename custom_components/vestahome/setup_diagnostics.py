@@ -25,7 +25,9 @@ _STAGES = frozenset(
         "gateway",
         "shared_settings",
         "device",
-        "first_read",
+        "playground_first_read",
+        "board_first_read",
+        "board_initial_settings",
         "platforms",
     )
 )
@@ -47,13 +49,15 @@ def setup_stage(stage):
         attempt.stage = stage
 
 
-def _reason(error):
+def _direct_reason(error):
     if type(error) is LibraryStorageError:
         return (
             {
                 "library_busy": "library_busy",
                 "library_not_ready": "library_not_ready",
                 "library_closed": "library_closed",
+                "library_unavailable": "library_unavailable",
+                "invalid_library_store": "invalid_library_store",
             }.get(error.code, "library_storage")
             if type(error.code) is str
             else "library_storage"
@@ -67,7 +71,24 @@ def _reason(error):
     return "unexpected"
 
 
+def _reason(error):
+    # HA may wrap the first refresh failure. Inspect only a short explicit
+    # cause chain and classify known types/codes without formatting any error.
+    for _ in range(4):
+        reason = _direct_reason(error)
+        if reason != "unexpected" or error.__cause__ is None:
+            return reason
+        error = error.__cause__
+    return "unexpected"
+
+
 def _family(error):
+    kind = type(error)
+    if (kind.__module__, kind.__name__) in {
+        ("homeassistant.exceptions", "ConfigEntryNotReady"),
+        ("homeassistant.helpers.update_coordinator", "UpdateFailed"),
+    }:
+        return kind.__name__
     for kind in (
         LibraryStorageError,
         TimeoutError,
@@ -129,7 +150,11 @@ def diagnose_setup(phase):
                 reference = _report(attempt, reason, _family(error))
                 # library_busy is thrown by the local gate before dispatch. HA
                 # retries the existing idempotent entry setup, never a sent command.
-                if phase == "entry" and attempt.stage == "attribution" and reason == "library_busy":
+                if (
+                    phase == "entry"
+                    and attempt.stage == "attribution"
+                    and _direct_reason(error) == "library_busy"
+                ):
                     from homeassistant.exceptions import ConfigEntryNotReady
 
                     raise ConfigEntryNotReady(

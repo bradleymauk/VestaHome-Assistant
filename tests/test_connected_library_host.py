@@ -34,6 +34,186 @@ from tests.test_shared_settings import BOARDS, ZONES, initial, next_state
 class ConnectedLibraryHostTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTestCase):
     loop_factory = PollingWorkerLoop
 
+    async def test_read_timing_uses_normal_worker_and_omits_private_values(self):
+        with self.assertLogs("custom_components.vestahome.library_read_timing", "DEBUG") as logs:
+            result = await self.send("alice", "policy")
+        self.assertIn("collection", result)
+        text = " ".join(logs.output)
+        for phase in ("queue", "worker", "query", "encoding"):
+            self.assertIn(phase, text)
+        self.assertNotIn(result["collection"], text)
+        self.assertNotIn(result["group"], text)
+        self.assertNotIn("alice", text)
+
+    async def test_combined_metadata_read_logs_all_phases_on_the_normal_worker(self):
+        policy = await self.send("alice", "policy")
+        with self.assertLogs("custom_components.vestahome.library_read_timing", "DEBUG") as logs:
+            await self.send(
+                "alice",
+                "library_metadata",
+                collection=policy["collection"],
+                generation=policy["generation"],
+            )
+        for phase in ("queue", "query", "encoding"):
+            self.assertTrue(
+                any(f"Library read library_metadata: {phase}" in row for row in logs.output)
+            )
+
+    async def test_category_prepare_timing_retains_authorized_write_and_recovery(self):
+        policy = await self.send("alice", "policy")
+        name = "Private fixture category"
+        request = dict(
+            command="add_category",
+            arguments={"name": name},
+            generation=policy["generation"],
+            collection=policy["collection"],
+        )
+        repository = self.library.connected_library.repository
+        logger = "custom_components.vestahome.library_read_timing"
+        with (
+            self.assertLogs(logger, "DEBUG") as logs,
+            patch.object(
+                repository,
+                "_run_authorized_transaction",
+                wraps=repository._run_authorized_transaction,
+            ) as transaction,
+            patch.object(
+                self.roles, "read_authority", wraps=self.roles.read_authority
+            ) as policy_read,
+        ):
+            prepared = await self.send("alice", "prepare", **request)
+        self.assertEqual(transaction.call_count, 1)
+        self.assertTrue(transaction.call_args.kwargs["write"])
+        self.assertEqual(policy_read.call_count, 3)  # Entry, before commit, and before delivery.
+        self.assertFalse(prepared["confirmation_required"])
+        self.assertEqual(len(logs.output), 3)
+        self.assertRegex(logs.output[0], r"category preparation: reservation \d+\.\d ms$")
+        self.assertRegex(
+            logs.output[2], r"category preparation: queue \d+\.\d ms; worker \d+\.\d ms$"
+        )
+        self.assertRegex(logs.output[1], r"Library write prepare: encoding \d+\.\d ms$")
+        self.assertNotIn(name, " ".join(logs.output))
+        self.assertNotIn(request["collection"], " ".join(logs.output))
+        token = prepared["token"]
+        self.assertIsNone(await self.send("alice", "reconcile", token=token))
+        receipt = await self.send("alice", "execute", **request, token=token, confirmed=False)
+        self.assertEqual(await self.send("alice", "reconcile", token=token), receipt)
+
+    async def test_category_prepare_rolls_back_if_approval_changes_before_commit(self):
+        policy = await self.send("alice", "policy")
+        request = dict(
+            command="add_category",
+            arguments={"name": "Fixture category"},
+            generation=policy["generation"],
+            collection=policy["collection"],
+        )
+        first = await self.send("alice", "prepare", **request)
+
+        def revoke(_connection):
+            self.roles.set_approval(
+                self.roles.read()["revision"], "alice", False, before_commit=live
+            )
+
+        repository = self.library.connected_library.repository
+        with (
+            patch.object(repository, "_before_commit", side_effect=revoke),
+            self.assertRaisesRegex(LibraryError, "connected_unauthorized"),
+        ):
+            await self.send("alice", "prepare", **request)
+        await self.worker(
+            lambda: self.roles.set_approval(
+                self.roles.read()["revision"], "alice", True, before_commit=live
+            )
+        )
+        following = await self.send("alice", "prepare", **request)
+        self.assertEqual(int(following["token"]["sequence"]), int(first["token"]["sequence"]) + 1)
+        self.assertIsNone(await self.send("alice", "reconcile", token=following["token"]))
+
+    async def test_rejected_category_commit_logs_safe_reason_and_leaves_original_unconfirmed(self):
+        logger = "custom_components.vestahome.library_read_timing"
+        policy = await self.send("alice", "policy")
+        name = "Private fixture category"
+        request = dict(
+            command="add_category",
+            arguments={"name": name},
+            generation=policy["generation"],
+            collection=policy["collection"],
+        )
+        first = await self.send("alice", "prepare", **request)
+        stale = await self.send("alice", "prepare", **request)
+        receipt = await self.send(
+            "alice", "execute", **request, token=first["token"], confirmed=False
+        )
+        current = request | {"generation": receipt["generation"]}
+        duplicate = await self.send("alice", "prepare", **current)
+        for reason, original, change in (
+            ("stale_generation", stale, request),
+            ("duplicate_category", duplicate, current),
+        ):
+            with self.subTest(reason=reason), self.assertLogs(logger, "DEBUG") as logs:
+                with self.assertRaisesRegex(LibraryError, reason):
+                    await self.send(
+                        "alice", "execute", **change, token=original["token"], confirmed=False
+                    )
+                self.assertEqual(
+                    logs.output, [f"DEBUG:{logger}:Library category commit failed: reason={reason}"]
+                )
+                self.assertIsNone(await self.send("alice", "reconcile", token=original["token"]))
+
+        with self.assertRaisesRegex(LibraryError, "stale_generation"):
+            await self.send(
+                "alice", "execute", **request, token=stale["token"], confirmed=False, rejections=1
+            )
+        self.assertEqual(
+            await self.send(
+                "alice", "execute", **request, token=stale["token"], confirmed=False, rejections=2
+            ),
+            dict(rejection="stale_generation", token=stale["token"]),
+        )
+        self.assertEqual(
+            await self.send("alice", "prepare", **request, rejections=2),
+            dict(rejection="stale_generation"),
+        )
+        rejected = await self.send(
+            "alice", "execute", **current, token=duplicate["token"], confirmed=False, rejections=1
+        )
+        self.assertEqual(rejected, dict(rejection="duplicate_category", token=duplicate["token"]))
+        self.assertIsNone(await self.send("alice", "reconcile", token=duplicate["token"]))
+        self.assertEqual((await self.send("alice", "policy"))["generation"], current["generation"])
+
+        repository = self.library.connected_library.repository
+        with (
+            patch.object(repository, "execute", side_effect=LibraryError(name)),
+            self.assertLogs(logger, "DEBUG") as logs,
+            self.assertRaises(LibraryError),
+        ):
+            await self.send(
+                "alice", "execute", **current, token=duplicate["token"], confirmed=False
+            )
+        self.assertEqual(
+            logs.output, [f"DEBUG:{logger}:Library category commit failed: reason=library_error"]
+        )
+        self.assertEqual(await self.send("alice", "reconcile", token=first["token"]), receipt)
+
+    async def test_catalog_merge_origin_uses_one_authorized_read_transaction(self):
+        collection = (await self.send("alice", "policy"))["collection"]
+        repository = self.library.connected_library.repository
+        for op, kind in (("merge_origin", "board"), ("merge_metadata_origin", "rotation")):
+            with (
+                self.subTest(op=op),
+                patch.object(
+                    repository, "_transaction", wraps=repository._transaction
+                ) as transaction,
+            ):
+                request = dict(
+                    collection=collection, source=str(uuid4()), kind=kind, identity=str(uuid4())
+                )
+                self.assertIsNone(await self.send("alice", op, **request))
+                self.assertEqual(transaction.call_count, 1)
+                self.assertFalse(transaction.call_args.kwargs["write"])
+                with self.assertRaisesRegex(LibraryError, "connected_policy_changed"):
+                    await self.send("alice", op, **(request | {"collection": str(uuid4())}))
+
     async def asyncSetUp(self):
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.addCleanup(self.pool.shutdown, wait=True)

@@ -35,7 +35,7 @@ test('Cancel, cancelled saving and failed or uncertain saving preserve the curre
 test('Save-before-Edit waits for a successful save and keeps the captured destination',async()=>{
   const {editor,events,value}=fixture({dirty:true,decision:'save'});let finish;editor.draftReview.save=()=>new Promise(resolve=>{finish=resolve;});
   const pending=editor.load();await Promise.resolve();assert.equal(events.some(event=>event.op==='rotation_get'),false);editor.savedSelect.value='another';finish(true);await pending;
-  assert.deepEqual(editor.saved,{id:value.id,revision:value.revision,category_id:value.category_id});assert.deepEqual(events.find(event=>event.op==='rotation_get').args,{identity:'destination'});
+  assert.deepEqual(editor.saved,{id:value.id,revision:value.revision,category_id:value.category_id});assert.deepEqual(events.find(event=>event.op==='rotation_get').args,{identity:'destination',presentation:true});
 });
 
 test('Stale, deleted, inaccessible and replaced destinations cannot replace the draft',async()=>{

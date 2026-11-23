@@ -89,8 +89,8 @@ test('Graphic solid colors use admitted order, readable tooltips and selection; 
 test('Deleted multi-selection revalidates the pointed item/page without mutation and refuses stale reads',()=>withDocument(async()=>{
   const {value,item}=fixture();value.view='deleted';item.hidden=true;const other={...item,id:'second'};value.pageEntries=[item,other];value.client.get=async id=>id===item.id?item:other;
   await value.selectDeletedItem(item);assert.deepEqual([...value.deletedSelection],[item.id]);await value.selectDeletedItem(other,{ctrlKey:true});assert.deepEqual([...value.deletedSelection],[item.id,other.id]);assert.equal(value.selected,other);assert.deepEqual(value.events,['preview','preview']);
-  value.client.page=async()=>({generation:'10'});await assert.rejects(value.selectDeletedItem(item),{code:'stale_generation'});assert.equal(value.selected,other);assert.deepEqual([...value.deletedSelection],[item.id,other.id]);
-  value.client.unresolved=true;await value.selectDeletedItem(item);assert.equal(value.selected,other);
+  value.client.page=async()=>({generation:'10'});await assert.rejects(value.selectDeletedItem(item),{code:'stale_generation'});assert.equal(value.selected,null);assert.equal(value.deletedSelection.size,0);
+  value.client.unresolved=true;await value.selectDeletedItem(item);assert.equal(value.selected,null);
 }));
 
 test('Bundled recovery reviews an immutable exact global snapshot before one explicitly confirmed batch',()=>withDocument(async()=>{
@@ -114,7 +114,7 @@ test('Bulk permanent deletion reviews immutable current-page names, focuses Canc
   const {value,item}=fixture(),nodes=new Map();value.view='deleted';value.purge=node('dialog');value.purge.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,node());return nodes.get(selector);};
   const entries=[{...item,name:'Candle'},{...item,id:'second',name:'Saved copy',is_original:false},{...item,id:'unselected',name:'Keep'}];value.pageEntries=entries;value.deletedSelection=new Set(['original','second']);value.show=dialog=>{dialog.open=true;};
   await value.openBulkPurge();assert.equal(value.purge.open,true);assert.equal(value.purgeMode,'purge-selected');assert.equal(nodes.get('[data-close]').focused,1);assert.equal(value.bulkCapture.command,'purge_selected');assert.deepEqual(value.bulkCapture.entries.map(entry=>entry.name),['Candle','Saved copy']);assert.deepEqual(value.events,[]);
-  assert.equal(nodes.get('p').textContent,'Delete the 2 selected boards?');assert.deepEqual(nodes.get('[data-recovery-items]').children.map(row=>row.textContent),['Candle','Saved copy']);assert.equal(nodes.get('[data-recovery-items]').children.length,2);
+  assert.equal(nodes.get('p').textContent,'Delete the 2 selected boards? This cannot be undone.');assert.deepEqual(nodes.get('[data-recovery-items]').children.map(row=>row.textContent),['Candle','Saved copy']);assert.equal(nodes.get('[data-recovery-items]').children.length,2);
   entries[0].id='changed';value.deletedSelection.clear();assert.equal(value.bulkCapture.entries[0].id,'original');assert.equal(Object.isFrozen(value.bulkCapture.entries[0]),true);
   value.finishBulkPurge=async(result,_valid,capture)=>value.events.push({count:result.affected,ids:capture.entries.map(entry=>entry.id)});value.mutation=async(command,args)=>{value.events.push({command,args});return {affected:'2',references:[]};};
   await value.restoreBulkSelection();assert.deepEqual(value.events,[]);
@@ -132,7 +132,7 @@ test('Bulk purge rejects stale or empty review and cannot act while an outcome i
 
 test('Committed bulk purge never rereads purged payloads or offers retry after a refresh failure',()=>withDocument(async()=>{
   const {value}=fixture(),nodes=new Map();value.library.querySelector=selector=>{if(!nodes.has(selector))nodes.set(selector,{textContent:''});return nodes.get(selector);};value.undo=[{id:'original',revision:'2'},{id:'keep',revision:'1'}];value.client.get=()=>assert.fail('No read of a purged payload');value.categories=async()=>{throw {code:'library_unavailable'};};
-  await value.finishBulkPurge({affected:'2'},()=>{},{entries:[{id:'original'},{id:'second'}]});assert.deepEqual(value.undo,[{id:'keep',revision:'1'}]);assert.match(nodes.get('[data-status]').textContent,/Permanently deleted 2/);assert.match(nodes.get('[data-error]').textContent,/Deletion committed/);assert.match(nodes.get('[data-error]').textContent,/do not repeat/);
+  await value.finishBulkPurge({affected:'2'},()=>{},{entries:[{id:'original'},{id:'second'}]});assert.deepEqual(value.undo,[{id:'keep',revision:'1'}]);assert.equal(nodes.get('[data-status]').textContent,'');assert.match(nodes.get('[data-error]').textContent,/Deletion committed/);assert.match(nodes.get('[data-error]').textContent,/do not repeat/);
 }));
 
 test('Lost bulk-purge reply reconciles the original count after its dialog/capture was closed',()=>withDocument(async()=>{
@@ -163,7 +163,7 @@ function fixture(kind='item') {
   const category={id:'category',revision:'2',name:'Birthday'},item={id:'original',revision:'3',name:'Candle',is_original:true,category_id:'category',hidden:false,purged:false,message:{synthetic:true}};
   Object.assign(value,{workspace:{isConnected:true,shadowRoot:shadow,ownerDocument:{defaultView:viewport}},library,view:'graphics',epoch:1,librarySession:2,savedId:'saved',working:false,railReady:true,pageScope:{generation:'9',category_id:'category'},categoryPage:{generation:'9',entries:[category]},pageEntries:[item],selected:{id:'old'},client:{unresolved:false,get:async(id,op)=>op==='get_category'?category:item,page:async()=>({generation:'9',entries:[]})},events:[]});
   library.querySelector=selector=>selector==='[data-detail]'?detail:error;library.querySelectorAll=()=>[row];
-  value.run=async(_dialog,operation)=>operation(()=>{});value.board=()=>value.events.push('preview');value.clearSelection=()=>{value.selected=null;};value.buttons=()=>{};value.clearDrag=()=>{};
+  value.run=async(_dialog,operation)=>operation(()=>{});value.board=()=>value.events.push('preview');value.clearSelection=()=>{value.selected=null;value.savedSelection=new Set();value.deletedSelection=new Set();value.savedAnchor=value.deletedAnchor=null;};value.buttons=()=>{};value.clearDrag=()=>{};
   value.client.originalReview=async()=>({generation:'11',overlay_revision:'3',target_id:'replacement'});
   value.mutation=async(command,args)=>{value.events.push({command,args});return {references:[]};};value.categories=value.items=async()=>{};
   value.names={normalize:name=>{if(!name.trim())throw {code:'invalid_library_name'};return name.trim();}};

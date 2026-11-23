@@ -41,6 +41,19 @@ def read(connection, identity):
     return None
 
 
+def read_many(connection, identities):
+    """Read deletion evidence only for authorized Deleted members of this batch."""
+    if not identities or not present(connection):
+        return {}
+    placeholders = ",".join("?" for _ in identities)
+    return dict(
+        connection.execute(
+            "SELECT id,actor FROM connected_board_deletions WHERE id IN (" + placeholders + ")",
+            identities,
+        )
+    )
+
+
 def record(connection, identities, actor):
     if not identities:
         return

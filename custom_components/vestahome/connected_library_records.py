@@ -1,12 +1,14 @@
 """Transaction-local ownership and group-scoped naming over existing records."""
 
+from contextlib import contextmanager
+
 from .domain.connected_access import Resource
 from .domain.connected_ownership import Ownership
 from .domain.library import LibraryError
 from .domain.library_names import mutable_board_identity
 from .domain.rotation_sources import BLANK_SOURCE_ID
 from .library_database import LibraryStorageError
-from .library_records import LibraryRecords
+from .library_records import LibraryRecords, _name_probe_keys
 
 
 class ConnectedRecords(LibraryRecords):
@@ -15,8 +17,68 @@ class ConnectedRecords(LibraryRecords):
         self.name_owner = None
         self.resolve_owner = lambda group: group
         self.owner_scope = lambda group: (group,)
+        self._detail_read_cache = None
+        self._mutation_read_cache = None
+
+    @contextmanager
+    def board_mutation_read_scope(self):
+        """Reuse one target's reads only until any SQL change in this transaction."""
+        if (
+            self._detail_read_cache is not None
+            or self._mutation_read_cache is not None
+            or not self.connection.in_transaction
+        ):
+            raise LibraryStorageError("invalid_library_store")
+        self._mutation_read_cache = (self.connection.total_changes, ({}, {}, {}))
+        try:
+            yield
+        finally:
+            self._mutation_read_cache = None
+
+    def _board_read_cache(self):
+        if self._mutation_read_cache is not None:
+            epoch, cache = self._mutation_read_cache
+            if epoch != self.connection.total_changes or not self.connection.in_transaction:
+                # Retire permanently after the first SQL change. Rewarming here
+                # could retain a row later undone by ROLLBACK TO SAVEPOINT.
+                cache = None
+                self._mutation_read_cache = (self.connection.total_changes, cache)
+            return cache
+        return self._detail_read_cache
+
+    @contextmanager
+    def board_detail_read_scope(self):
+        """Reuse validated immutable values only within one bounded read transaction."""
+        if self._detail_read_cache is not None or self._mutation_read_cache is not None:
+            raise LibraryStorageError("invalid_library_store")
+        self._detail_read_cache = ({}, {}, {})
+        try:
+            yield
+        finally:
+            self._detail_read_cache = None
+
+    def item(self, identity):
+        cache = self._board_read_cache()
+        if cache is None:
+            return super().item(identity)
+        items = cache[0]
+        if identity not in items:
+            items[identity] = super().item(identity)
+        return items[identity]
+
+    def category_state(self, identity):
+        cache = self._board_read_cache()
+        if cache is None:
+            return super().category_state(identity)
+        categories = cache[2]
+        if identity not in categories:
+            categories[identity] = super().category_state(identity)
+        return categories[identity]
 
     def ownership(self, identity):
+        cache = self._board_read_cache()
+        if cache is not None and identity in cache[1]:
+            return cache[1][identity]
         row = self.connection.execute(
             "SELECT owner_group,creator_computer,private,lineage FROM item_ownership WHERE id=?",
             (identity,),
@@ -29,6 +91,8 @@ class ConnectedRecords(LibraryRecords):
             Ownership(row[0], row[1], bool(row[2]), row[3])
         except ValueError, TypeError:
             raise LibraryStorageError("invalid_library_store") from None
+        if cache is not None:
+            cache[1][identity] = row
         return row
 
     def assign(self, item, owner, creator, private, lineage=None):
@@ -82,6 +146,25 @@ class ConnectedRecords(LibraryRecords):
             ).fetchone()
             is not None
         )
+
+    @property
+    def name_namespace(self):
+        return tuple(self.owner_scope(self.name_owner))
+
+    def existing_name_keys(self, keys):
+        """Use the same alias-aware target namespace as scalar name admission."""
+        lookup = _name_probe_keys(keys)
+        scope = self.owner_scope(self.name_owner)
+        rows = self.connection.execute(
+            "SELECT DISTINCT i.name_key FROM items i JOIN item_ownership o ON o.id=i.id "
+            "WHERE i.device_type='Flagship' AND i.trashed=0 AND i.name_key IN ("
+            + ",".join("?" for _ in lookup)
+            + ") AND ("
+            + " OR ".join("o.owner_group IS ?" for _ in scope)
+            + ")",
+            (*lookup, *scope),
+        ).fetchall()
+        return frozenset(lookup[row[0]] for row in rows)
 
     def namespace_count(self, *, category=False):
         if category:

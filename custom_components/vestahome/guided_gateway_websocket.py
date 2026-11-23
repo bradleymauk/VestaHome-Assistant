@@ -8,10 +8,12 @@ from .guided_gateway_stream import NETWORK_LIMIT
 MAX_MESSAGE_BYTES = 512 * 1024
 _TEXT = 0x81
 _CLOSE = 0x88
+_PING = 0x89
+_PONG = 0x8A
 
 
 class GuidedGatewayWebSocket:
-    """One uncompressed final text message per command, plus normal close."""
+    """Uncompressed final text messages and bounded WebSocket control frames."""
 
     def __init__(self, stream):
         self._stream = stream
@@ -28,14 +30,32 @@ class GuidedGatewayWebSocket:
         return data
 
     async def receive(self):
-        if self._closed:
-            return None
+        while not self._closed:
+            opcode, payload = await self._read_frame()
+            if opcode == _PONG:
+                continue
+            if opcode in (_PING, _CLOSE):
+                if opcode == _CLOSE:
+                    if len(payload) == 1:
+                        raise ValueError("Invalid secure gateway close payload")
+                    self._closed = True
+                async with self._write:
+                    await self._stream.write(
+                        bytes((_PONG if opcode == _PING else _CLOSE, len(payload))) + payload
+                    )
+                continue
+            if not payload:
+                raise ValueError("Empty secure gateway message")
+            return payload.decode("utf-8")
+        return None
+
+    async def _read_frame(self):
         first, second = await self._exact(2)
-        if first not in (_TEXT, _CLOSE) or not second & 0x80:
+        if first not in (_TEXT, _CLOSE, _PING, _PONG) or not second & 0x80:
             raise ValueError("Invalid secure gateway WebSocket frame")
         size = second & 0x7F
-        if first == _CLOSE and size >= 126:
-            raise ValueError("Invalid secure gateway close frame")
+        if first != _TEXT and size >= 126:
+            raise ValueError("Invalid secure gateway control frame")
         if size >= 126:
             minimum = 126 if size == 126 else 65536
             size = int.from_bytes(await self._exact(2 if size == 126 else 8), "big")
@@ -45,16 +65,7 @@ class GuidedGatewayWebSocket:
         payload = await self._exact(size)
         for index, value in enumerate(payload):
             payload[index] = value ^ mask[index % 4]
-        if first == _CLOSE:
-            if size == 1:
-                raise ValueError("Invalid secure gateway close payload")
-            self._closed = True
-            async with self._write:
-                await self._stream.write(bytes((_CLOSE, size)) + payload)
-            return None
-        if not payload:
-            raise ValueError("Empty secure gateway message")
-        return payload.decode("utf-8")
+        return first, payload
 
     async def send(self, message):
         data = message.encode("utf-8")

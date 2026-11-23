@@ -150,7 +150,7 @@ export class CategorySettingsPanel {
     if(!rows.length){const empty=document.createElement('p');empty.className='settings-category-empty';empty.textContent='no categories';rows.push(empty);}
     reconcileCategoryRows(this.q('[data-category-rows]'),rows);this.categoryRows=next;this.lock();
   }
-  async commit(command,args,valid){if(this.client.unresolved)throw libraryError('library_action_pending');if(command!=='add_category'&&this.page?.canManage===false)throw libraryError('connected_unauthorized');const result=await this.client.mutate(command,args,{expectedCollection:this.page?.collection,expectedPolicyRevision:this.page?.policyRevision});valid();if(result.status!=='committed')throw libraryError('library_action_pending');this.library.recordResult(command,result);return result;}
+  async commit(command,args,valid,options={}){if(this.client.unresolved)throw libraryError('library_action_pending');if(command!=='add_category'&&this.page?.canManage===false)throw libraryError('connected_unauthorized');const result=await this.client.mutate(command,args,{expectedCollection:this.page?.collection,expectedPolicyRevision:this.page?.policyRevision,...options});valid();if(result.status!=='committed')throw libraryError('library_action_pending');this.library.recordResult(command,result);return result;}
   beginRemove(entry){if(this.locked()||entry.id===this.protectedId)return;this.editing=null;this.draw();return this.run(async valid=>{
     const page=await this.metadata(valid),fresh=page.entries.find(row=>row.id===entry.id);
     if(!fresh||fresh.revision!==entry.revision)throw libraryError('stale_revision');
@@ -160,10 +160,15 @@ export class CategorySettingsPanel {
   confirmRemoval(entry){return categoryDeleteReview(this,ROTATION_LABELS.DeleteCategoryHeading.replace('{0}',entry.name),boardCategoryDeleteHelp(entry.active_count),[[BOARD_LABELS.KeepBoardsInSaved,'keep','Primary'],[BOARD_LABELS.DeleteAllBoards,'delete','Destructive']]);}
   add(){if(this.locked()||!this.create.open)return;return this.run(async valid=>{const name=this.library.names.normalize(this.create.querySelector('input').value);await this.commit('add_category',{name},valid);await this.read(null,valid);this.create.close();});}
   rename(entry,value){if(this.locked()||entry.id===this.library.savedId)return;return this.run(async valid=>{const name=this.library.names.normalize(value),button=[...this.q('[data-category-rows]').querySelectorAll('button')].find(button=>button.textContent===UI_LABELS.Save);await this.commit('rename_category',{identity:entry.id,revision:entry.revision,name},valid);await savedFeedback(button);valid();await this.read(this.page.cursor,valid);});}
-  reorder(entry,direction,drop=null){if(this.locked()||entry.id===this.library.savedId||!this.page)return;const generation=this.page.generation;return this.run(async valid=>{
-    const snapshot=await libraryOrder(this.client,'page_categories',{},valid);valid();if(snapshot.generation!==generation||(drop&&drop.generation!==generation))throw libraryError('stale_generation');
-    const identities=drop?insertLibraryIdentity(snapshot.entries,entry.id,drop.target,drop.after,this.library.savedId):moveLibraryIdentity(snapshot.entries,entry.id,direction,this.library.savedId);
-    if(!identities)return;await this.commit('reorder_categories',{identities,generation},valid);this.focusId=entry.id;await this.read(null,valid,{quiet:true});
+  reorder(entry,direction,drop=null){if(this.locked()||entry.id===this.library.savedId||!this.page)return;const snapshot=this.page;return this.run(async valid=>{
+    const order=this.client.owned?snapshot:await libraryOrder(this.client,'page_categories',{},valid);
+    valid();const {generation}=snapshot;
+    if(this.page!==snapshot||order.generation!==generation||(drop&&drop.generation!==generation))throw libraryError('stale_generation');
+    if(order.entries.length>5000)throw libraryError('operation_too_large');
+    const identities=drop?insertLibraryIdentity(order.entries,entry.id,drop.target,drop.after,this.library.savedId):moveLibraryIdentity(order.entries,entry.id,direction,this.library.savedId);
+    if(!identities)return;
+    await this.commit('reorder_categories',{identities,generation},valid,this.client.owned?{expectedGeneration:generation}:{});
+    this.focusId=entry.id;await this.read(null,valid,{quiet:true});
   });}
   outcome(retry){if(this.busy||!(this.commands||COMMANDS).has(this.client.pending?.descriptor.command))return;return this.run(async valid=>{const result=await (retry?this.client.retryOriginal():this.client.reconcile());valid();if(result.status==='committed'){this.library.recordResult(this.client.pending.descriptor.command,result);await this.read(null,valid);}else this.q('[data-category-status]').textContent='The original action is still pending. Only an explicit retry of that exact action is available.';});}
 }

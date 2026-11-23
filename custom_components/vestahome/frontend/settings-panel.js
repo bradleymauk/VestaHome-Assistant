@@ -114,7 +114,7 @@ export class SettingsPanel {
     const quiet=this.quiet;setup('scheduling',quiet,quiet.refreshButton,()=>Boolean(quiet.client.pending)||quiet.feedback.classList.contains('error'));
     const actions=this.actions;setup('home-assistant',actions,actions.refresh,()=>!actions.current&&actions.feedback.classList.contains('error'));
     const diagnostics=this.information;setup('diagnostics',diagnostics,this.q('[data-diagnostics-refresh]'),()=>diagnostics.readFailed===true);
-    const gateway=this.gateway;setup('vestahome',gateway,gateway.q('[data-gateway-refresh]'),()=>gateway.unresolved||gateway.computers?.loadFailed||!gateway.state&&Boolean(gateway.q('[data-gateway-error]').textContent));
+    const gateway=this.gateway;setup('vestahome',gateway,gateway.q('[data-gateway-refresh]'),()=>gateway.unresolved||gateway.computers?.loadFailed||gateway.computers?.roles?.needsReadRetry||!gateway.state&&Boolean(gateway.q('[data-gateway-error]').textContent));
   }
   q(selector){return this.dialog.querySelector(selector);}
   page(name){

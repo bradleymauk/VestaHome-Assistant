@@ -1,5 +1,5 @@
 import {SharedQuietHoursClient,quietPolicy,QUIET_TEXT as T} from './shared-quiet-hours-client.js';
-import {dialogChrome,savedFeedback} from './dialog-chrome.js';
+import {savedFeedback} from './dialog-chrome.js';
 import {boardFeedback} from './board-feedback.js';
 import {UI_LABELS} from './board-labels.js';
 const element=(tag,text)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;return node;};
@@ -11,15 +11,15 @@ export class SharedQuietHoursPanel{
   constructor(settings){
     this.settings=settings;this.workspace=settings.workspace;this.client=new SharedQuietHoursClient(()=>this.workspace.hass);this.epoch=0;this.busy=false;
     this.host=settings.q('[data-shared-quiet]');this.form=element('form');this.form.className='shared-quiet-hours';this.body=element('div');this.body.className='shared-quiet-body';this.feedback=element('p');this.feedback.dataset.quietFeedback='';boardFeedback(this.feedback);
-    this.refreshButton=button(T.refresh,()=>this.open());this.originalButton=button(T.original,()=>this.run(()=>this.client.original(),T.saved));this.saveButton=button(T.save,()=>this.review());
-    this.refreshButton.dataset.refresh='';this.saveButton.className='primary';const footer=element('footer');footer.append(this.refreshButton,this.originalButton,this.saveButton);this.form.append(this.body,this.feedback,footer);this.host.append(this.form);this.body.oninput=()=>{boardFeedback(this.feedback,this.valid()?'':T.invalid,'error');this.lock();};this.form.onsubmit=event=>{event.preventDefault();this.review();};this.draw();
+    this.refreshButton=button(T.refresh,()=>this.open());this.originalButton=button(T.original,()=>this.run(()=>this.client.original(),T.saved));this.saveButton=button(T.save,()=>this.save());
+    this.refreshButton.dataset.refresh='';this.saveButton.className='primary';const footer=element('footer');footer.append(this.refreshButton,this.originalButton,this.saveButton);this.form.append(this.body,this.feedback,footer);this.host.append(this.form);this.body.oninput=()=>{boardFeedback(this.feedback,this.valid()?'':T.invalid,'error');this.lock();};this.form.onsubmit=event=>{event.preventDefault();this.save();};this.draw();
   }
   active(epoch){return this.epoch===epoch&&this.settings.dialog.open&&this.settings.pageName==='scheduling'&&this.workspace.isConnected;}
   dirty(){const current=this.client.current?.quiet_hours;return Boolean(current&&this.enabled&&(this.enabled.checked!==current.enabled||this.rows.some(row=>{const day=current.days.find(day=>day.day===row.index);return !day||row.check.checked!==day.enabled||minutes(row.start.value)!==day.start_minute||minutes(row.end.value)!==day.end_minute;})));}
   proposal(){return quietPolicy({...this.client.current.quiet_hours,enabled:this.enabled.checked,days:this.rows.map(row=>({day:row.index,enabled:row.check.checked,start_minute:minutes(row.start.value),end_minute:minutes(row.end.value)})).sort((a,b)=>a.day-b.day)});}
   valid(){try{this.proposal();return true;}catch{return false;}}
   open(){if(this.dirty()){boardFeedback(this.feedback,UI_LABELS.RefreshNeedsSavedDraft);this.lock();return;}return this.run(()=>this.client.refresh());}
-  close(){this.epoch++;this.busy=false;this.client.close();this.confirmation?.close();this.confirmation?.remove();this.confirmation=null;boardFeedback(this.feedback);this.draw();}
+  close(){this.epoch++;this.busy=false;this.client.close();boardFeedback(this.feedback);this.draw();}
   async run(action,success){
     if(this.busy)return;const epoch=this.epoch;this.busy=true;boardFeedback(this.feedback);this.lock();
     try{await this.settings.boards?.readWork;if(!this.active(epoch))return;await action();if(this.active(epoch)){this.draw();if(success)savedFeedback(this.saveButton);}}
@@ -40,15 +40,12 @@ export class SharedQuietHoursPanel{
       for(const [text,input]of [[T.start,start],[T.end,end]]){const cell=element('td');input.setAttribute('aria-label',`${dayName(index)} ${text}`);cell.append(input);row.append(cell);}days.append(row);this.rows.push({index,check,start,end});
     }this.lock();
   }
-  async review(){
-    if(this.busy||this.confirmation?.open||this.client.pending||!this.client.canEdit||!this.client.current)return;
+  async save(){
+    if(this.busy||this.client.pending||!this.client.canEdit||!this.client.current)return;
     const current=this.client.current,epoch=this.epoch;let proposed;
     try{proposed=this.proposal();}
     catch{boardFeedback(this.feedback,T.invalid,'error');return;}
     if(!this.dirty())return;
-    const dialog=this.confirmation=element('dialog'),values=element('dl'),footer=element('footer');dialog.className='quiet-hours-review';values.className='settings-details';dialog.append(element('h2',T.review),element('p',T.reviewHelp));
-    values.append(element('dt',T.enabled),element('dd',proposed.enabled?T.on:T.off));
-    for(const index of [1,2,3,4,5,6,0]){const day=proposed.days[index];values.append(element('dt',dayName(index)),element('dd',day.enabled?`${time(day.start_minute)} – ${time(day.end_minute)}`:T.off));}
-    const cancel=button(T.cancel,()=>dialog.close()),confirm=button(T.confirm,async()=>{dialog.close();if(this.active(epoch)&&this.client.current===current)await this.run(()=>this.client.save(proposed),T.saved);});cancel.dataset.close='';confirm.className='primary';footer.append(cancel,confirm);dialog.append(values,footer);this.workspace.shadowRoot.append(dialog);dialogChrome(dialog);dialog.onclose=()=>{dialog.remove();if(this.confirmation===dialog)this.confirmation=null;};dialog.showModal();cancel.focus();
+    return this.run(async()=>{if(!this.active(epoch)||this.client.current!==current)throw Error(T.session);await this.client.save(proposed);},T.saved);
   }
 }

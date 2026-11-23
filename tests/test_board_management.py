@@ -147,6 +147,29 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(self.entries.writes[0]), {"title", "pref_disable_polling"})
         self.assertEqual(self.devices.writes, [{"area_id": "area-a"}])
 
+    async def test_poll_interval_is_per_entry_and_reloads_only_the_changed_board(self):
+        second = copy.copy(self.entries.entry)
+        second.entry_id, second.title = "board-b", "Second"
+        self.entries.rows[second.entry_id] = second
+        read = await self.request()
+        before = [row.document() for row in self.native.capture()]
+        after = [{**before[0], "poll_interval_minutes": 45}, before[1]]
+        result = await self.request(
+            "save",
+            {
+                **draft(keys=("board-a", "board-b")),
+                "baseline": read["baseline"],
+                "native_before": before,
+                "native_after": after,
+            },
+        )
+        self.assertEqual(self.entries.entry.options["poll_interval_minutes"], 45)
+        self.assertFalse(hasattr(second, "options"))
+        self.assertEqual(self.entries.reloads, ["board-a"])
+        self.assertEqual(result["boards"][0]["poll_interval_minutes"], 45)
+        self.assertNotIn("poll_interval_minutes", result["boards"][1])
+        self.assertEqual(self.journal.value.native_after[0].poll_interval_minutes, 45)
+
     async def test_confirmed_native_removal_after_completed_save_is_not_interrupted_save(self):
         await self.request("save", await self.edit())
         self.entries.rows.clear()

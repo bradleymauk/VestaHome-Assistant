@@ -1,8 +1,8 @@
 import {recordNode} from './record-test-dom.mjs';
 import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
 import {LibraryClient,libraryError} from '../custom_components/vestahome/frontend/library-client.js';
-import {DeletedRotations} from '../custom_components/vestahome/frontend/deleted-rotations.js';
-import {deletedRotationPolicy,rotationDeletedScope} from '../custom_components/vestahome/frontend/deleted-rotation-reader.js';
+import {LibraryRecordRotations} from '../custom_components/vestahome/frontend/library-record-rotations.js';
+import {libraryRecordRotationPolicy,rotationRecordScope} from '../custom_components/vestahome/frontend/library-record-rotation-reader.js';
 
 export const deletedId=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 export const deletedFlush=async()=>{for(let i=0;i<160;i++)await Promise.resolve();};
@@ -23,13 +23,42 @@ export async function deletedFixture(document,count=40){
         const all=(request.op==='rotation_categories'?state.categories:state.entries.filter(row=>row.trashed===request.trashed).map(metadata)).filter(row=>row.id>(request.cursor?.last||'')).sort((a,b)=>a.id.localeCompare(b.id)),entries=all.slice(0,request.limit);
         result={format:1,generation:String(state.generation),entries,next:all.length>entries.length?{collection:state.collection,generation:String(state.generation),scope:request.op,last:entries.at(-1).id}:null};break;
       }
+      case 'rotation_get_batch':{
+        const entries=request.identities.slice(0,state.previewLimit).map(id=>state.entries.find(row=>row.id===id));
+        if(state.reversePreviews)entries.reverse();
+        result={generation:String(state.generation),entries};break;
+      }
       case 'rotation_get':result=state.entries.find(row=>row.id===request.identity);if(!result)throw libraryError('unknown_rotation');break;
       case 'rotation_metadata':result=metadata(state.entries.find(row=>row.id===request.identity));break;
-      case 'prepare':result={token:{collection_id:state.collection,sequence:String(++sequence),nonce:deletedId(2000+sequence)},confirmation_required:state.mode==='role-cancel'};break;
+      case 'prepare':{
+        if(request.command==='rotation_restore_selected'&&request.arguments.targets.some(target=>!state.entries.some(row=>row.id===target.identity&&row.trashed&&row.revision===target.revision&&(row.can_restore??row.can_edit))))throw libraryError('stale_revision');
+        result={token:{collection_id:state.collection,sequence:String(++sequence),nonce:deletedId(2000+sequence)},confirmation_required:state.mode==='role-cancel'};break;
+      }
       case 'execute':{
         state.executions++;const entry=state.entries.find(row=>row.id===request.arguments.identity);
         if(state.mode==='deny'&&state.executions===state.failAt)throw libraryError('connected_unauthorized');
-        entry.revision=String(Number(entry.revision)+1);if(request.command==='rotation_restore'){entry.trashed=false;entry.deleted_utc=null;}else if(request.command==='rotation_purge')state.entries=state.entries.filter(row=>row!==entry);else throw Error('Unexpected mutation');state.generation++;
+        if(['rotation_delete_selected','rotation_restore_selected'].includes(request.command)){
+          const deleting=request.command==='rotation_delete_selected';
+          const targets=request.arguments.targets;
+          const rows=targets.map(target=>state.entries.find(row=>row.id===target.identity));
+          if(rows.some((row,index)=>row.trashed===deleting||row.revision!==targets[index].revision))throw libraryError('stale_revision');
+          for(const row of rows)Object.assign(row,{trashed:deleting,deleted_utc:deleting?'2026-11-05T12:00:00Z':null,revision:String(Number(row.revision)+1)});
+          state.generation++;
+          if(state.mode==='unknown'&&state.executions===state.failAt)throw libraryError('library_unavailable');
+          result={generation:String(state.generation),references:[],affected:rows.length};
+          if(request.delta&&state.mode!=='omit-delta')result.delta={format:1,collection:state.collection,base_generation:request.generation,generation:result.generation,policy_revision:state.revision,entries:[],category_order:null,rotations:rows.map(metadata)};
+          break;
+        }
+        if(request.command==='rotation_purge_selected'){
+          const targets=request.arguments.targets,removed=targets.map(row=>[row.identity,row.revision]);
+          state.entries=state.entries.filter(row=>!targets.some(target=>target.identity===row.id));
+          state.generation++;
+          result={generation:String(state.generation),references:[],affected:targets.length};
+          if(state.mode==='bad-delta')removed[0][1]='1';
+          if(request.delta&&state.mode!=='omit-delta')result.delta={format:1,collection:state.collection,base_generation:request.generation,generation:result.generation,policy_revision:state.revision,entries:[],category_order:null,removed};
+          break;
+        }
+        entry.revision=String(Number(entry.revision)+1);if(request.command==='rotation_restore'){entry.trashed=false;entry.deleted_utc=null;}else if(request.command==='rotation_delete'){entry.trashed=true;entry.deleted_utc='2026-11-05T12:00:00Z';}else if(request.command==='rotation_purge')state.entries=state.entries.filter(row=>row!==entry);else throw Error('Unexpected mutation');state.generation++;
         if(state.mode==='unknown'&&state.executions===state.failAt)throw libraryError('library_unavailable');
         result={generation:String(state.generation),references:request.command==='rotation_purge'?[]:[[entry.id,entry.revision]],affected:null};break;
       }
@@ -40,9 +69,9 @@ export async function deletedFixture(document,count=40){
   const library=recordNode('dialog');library.open=true;const sidebar=node('aside','librarySidebar'),home=recordNode(),boardRail=node('nav','categoryRail'),anchor=recordNode('button'),content=node('section','libraryContent'),footer=node('footer','libraryFooterActions');home.append(boardRail,anchor);sidebar.append(home);library.append(sidebar,content,footer,node('p','error'),node('p','status'),node('div','items'));
   const owner=Object.assign(Object.create(LibraryPanel.prototype),{library,client,view:'deleted',epoch:1,librarySession:1,working:false,workspace:{isConnected:true,ownerDocument:document,shadowRoot:recordNode(),values:new Set(['Blank'])},rotation:{boardsNav:home},refreshes:0,invalidations:0,editorDraft:{name:'Keep me',pixels:['White']},
     cancelLibraryHover(){},closeLibraryContext(){},clearDrag(){},markNameError(){},board(host,value){host.dataset.rendered='';host.logical=value;},clearSelection(){this.boardSelectionCleared=true;},
-    buttons(){this.deletedRotations?.sync();},async items(){this.refreshes++;},invalidateOwnedLibrary(){this.invalidations++;this.deletedRotations.clear();},libraryLayout:{view(){}},
+    buttons(){this.recordRotations?.sync();},async items(){this.refreshes++;},invalidateOwnedLibrary(){this.invalidations++;this.recordRotations.clear();},libraryLayout:{view(){}},
   });
-  const view=owner.deletedRotations=new DeletedRotations(owner),q=selector=>library.querySelector(selector);
-  const initialize=async()=>{await owner.run(library,async check=>{view.begin();const policy=await client.ownedPolicy();check();const stage=await view.prepare(policy,check);await deletedRotationPolicy(client,rotationDeletedScope(policy),check);view.commit(stage,check);});};
+  const view=owner.recordRotations=new LibraryRecordRotations(owner),q=selector=>library.querySelector(selector);
+  const initialize=async()=>{await owner.run(library,async check=>{view.begin();const policy=await client.ownedPolicy();check();const stage=await view.prepare(policy,check);await libraryRecordRotationPolicy(client,rotationRecordScope(policy),check);view.commit(stage,check);});};
   return {owner,view,state,client,root,folder,empty,collection,initialize,q,boardRail,home,anchor};
 }

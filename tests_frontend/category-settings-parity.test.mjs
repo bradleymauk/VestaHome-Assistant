@@ -91,6 +91,27 @@ test('Board deletion uses fresh counts, reviewed disposition and no inline remov
   assert.equal(boards.host.querySelector('.category-removal'),null);
 }));
 
+test('Board category sorting reuses the verified complete order and verifies once after commit',()=>fixture(async({app,boards,client,calls,state})=>{
+  const category=(id,name)=>({id,name,revision:'1',active_count:'0'});
+  const rows=[category(folder,'Weather'),category(item,'News'),category('saved','Saved')];
+  let reads=0;
+  client.page=async(_op,{cursor})=>{
+    reads++;
+    return {generation:state.generation,entries:cursor?rows.slice(1):rows.slice(0,1),next_cursor:cursor?null:'next'};
+  };
+  await app.open();
+  assert.equal(reads,2);
+  await boards.reorder(boards.page.entries[0],1);
+  assert.equal(reads,4,'Only the post-commit category verification should reread pages.');
+  assert.deepEqual(calls.find(call=>call.command),{command:'reorder_categories',args:{identities:[item,folder,'saved'],generation:'5'},
+    options:{expectedGeneration:'5',expectedCollection:collection,expectedPolicyRevision:'7'}});
+  const count=calls.length;
+  await boards.reorder(boards.page.entries[0],null,{target:item,after:true,generation:'4'});
+  assert.equal(calls.length,count);
+  assert.equal(reads,4);
+  assert.match(boards.q('[data-category-error]').textContent,/Library changed/);
+}));
+
 test('Shared category deletion modal uses Accent title, separate help and ordered action families',()=>fixture(async({boards})=>{
   const pending=categoryDeleteReview(boards,"Delete category 'Weather'?",'It contains 2 boards.',[['Keep boards in Saved','keep','Primary'],['Delete all boards','delete','Destructive']]);
   const dialog=boards.review;assert.equal(dialog.querySelector('h2').textContent,"Delete category 'Weather'?");assert.equal(dialog.querySelector('p').textContent,'It contains 2 boards.');assert.deepEqual(dialog.querySelector('footer').children.map(button=>button.dataset.buttonFamily),['Primary','Destructive','Secondary']);

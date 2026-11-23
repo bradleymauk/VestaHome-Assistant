@@ -13,11 +13,19 @@ function fixture() {
   navigationRoot(panel.library);return {panel,button:control('[data-restore-bundled]'),events};
 }
 
-test('Restore all bundled follows collection-wide originals, not the selected category or empty visible page',async()=>{
+test('A removed Deleted category falls back to All categories and retains bundled recovery',async()=>{
   const {panel,button,events}=fixture();await panel.items(null,()=>{});panel.syncBundledRecoveryAction();
-  assert.equal(panel.pageEntries.length,0);assert.equal(panel.pageScope.category_id,'user-category');assert.equal(button.hidden,false);assert.equal(button.disabled,false);
+  assert.equal(panel.pageEntries.length,0);assert.equal(panel.pageScope.category_id,null);assert.equal(button.hidden,false);assert.equal(button.disabled,false);
+  assert.deepEqual(events.filter(event=>event[0]==='page_items').map(event=>event[1].category_id),['user-category',null]);
   assert.equal(events.filter(event=>event==='originals').length,1);assert.equal(events[0][0],'page_items');
   assert.equal(events.some(event=>Array.isArray(event)&&event[0]==='get'),false);
+});
+
+test('An existing Deleted category stays selected when its last board is restored',async()=>{
+  const {panel,events}=fixture();panel.categoryPage.entries=[{id:'user-category'}];
+  await panel.items(null,()=>{});
+  assert.equal(panel.pageScope.category_id,'user-category');
+  assert.deepEqual(events.filter(event=>event[0]==='page_items').map(event=>event[1].category_id),['user-category']);
 });
 
 test('Hide and restore refreshes toggle availability; empty and user-save-only Deleted do not offer bundled recovery',async()=>{

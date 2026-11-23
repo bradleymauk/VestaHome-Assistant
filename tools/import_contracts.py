@@ -221,6 +221,7 @@ LABEL_NAMES = {
         "GraphicDensityTooltip",
         "RestoreAllBundled",
         "RestoreSelectedDeletedItems",
+        # Canonical single-row and selected-set lifecycle action caption.
         "RestoreMessage",
         "PermanentlyDeleteItem",
         "LibraryGraphicsTab",
@@ -536,6 +537,9 @@ def import_or_check(source=None):
     from tools.import_transition_catalog import import_or_check as transition_catalog
 
     transition_catalog(source)
+    from tools.import_preview_geometry import import_or_check as preview_geometry
+
+    preview_geometry(source)
 
 
 def generated_library_names(contents):

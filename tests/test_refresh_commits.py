@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from custom_components.vestahome.connected_role_store import ConnectedRoleStore
 from custom_components.vestahome.domain.history import HistoryError
 from custom_components.vestahome.domain.publication import PublishStatus
 from custom_components.vestahome.history_repository import HistoryRepository
@@ -21,6 +22,24 @@ class RefreshCommitOwnerTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.directory, self.signals = Path(directory.name), []
+
+    def test_computer_reapproval_signal_observes_committed_role_snapshot(self):
+        store = ConnectedRoleStore(self.directory / "computers")
+        store.enroll(0, "client-a", "user-a", "token-a", before_commit=lambda: None)
+
+        def observe(scopes):
+            self.signals.append((scopes, store.snapshot))
+
+        store._refresh_notify = observe
+        store.change(
+            1,
+            lambda value: value["computers"]["client-a"].update(approved=True),
+            lambda: None,
+        )
+        ((scopes, snapshot),) = self.signals
+        self.assertIn("computers", scopes)
+        self.assertEqual(snapshot["revision"], 2)
+        self.assertTrue(snapshot["computers"]["client-a"]["approved"])
 
     def test_history_signal_follows_real_commit_even_when_result_is_lost(self):
         store = HistoryRepository(self.directory / "history.sqlite3")

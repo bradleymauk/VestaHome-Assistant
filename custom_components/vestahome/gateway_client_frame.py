@@ -30,7 +30,11 @@ def read_resume(data):
         if type(value) is not dict:
             return None
         kind = value.get("kind")
-        member = {"resume-request": "request", "resume-result": "result"}.get(kind)
+        member = {
+            "resume-request": "request",
+            "approval-watch": "request",
+            "resume-result": "result",
+        }.get(kind)
         if (
             member is None
             or set(value)

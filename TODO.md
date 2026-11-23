@@ -1,5 +1,122 @@
 # VestaHome Assistant work status
 
+2026-11-23 publication checkpoint (BACK-150 / BACK-158):
+The complete pending integration passes the pinned offline foundation gate
+(2,358 tests) and frontend gate (1,575 tests). The frontend gate requires the
+repository-pinned Node runtime; the system runtime was rejected before tests.
+The remaining computer-policy failure diagnostics and Library foreground
+handoff module were installed over Samba with code-only backups and verified
+hashes. The parent publication checkpoint records restart and full installed
+inventory acceptance. No production configuration, credentials or content were
+changed by deployment tooling.
+
+The November 10 stabilization findings and follow-through are maintained in the
+[parent review](../Vestaboard/docs/architecture/STABILIZATION_REVIEW_2026-11-10.md)
+and [parent backlog](../Vestaboard/TODO.md). BACK-150 owns browser observation
+and BACK-156 owns the shared profile receipt decision.
+
+2026-11-22, BACK-142 / BACK-157 feature code qualification:
+Metadata-only publication outcome events and the guided selected-board dashboard
+handoff are implemented. Full pinned foundation: 2,349 tests pass. Final frontend:
+1,573 tests pass; the final JS-only readiness correction also passes 18 affected
+packaging/target tests. No installed deployment or native event-bus/dashboard
+acceptance is claimed. The parent TODO owns remaining qualification and the
+contracts in spec/publication-outcome-events.md and
+spec/home-assistant-dashboard-handoff.md.
+
+2026-11-22, physical-import readiness handoff correction (BACK-150 / BACK-153):
+Unattended WPF startup reproduces delivery/native_board_edit_unavailable after
+receipt retention. Final original/readiness verification now runs after the
+retained import task returns, and native health rechecks a snapshot overtaken
+by another management operation. Two deterministic cases fail before the fix
+and pass after it; 45 focused import/native-edit/recovery cases pass. Revocation
+and actual native changes after commit still deny delivery; receipts survive
+without replay. Full pinned foundation gate passes all 2,328 cases in 260.169s,
+with lint/format, warning, network-prohibition and no-skip gates intact.
+Corrective deployment verifies 466 installed files and 140 served modules after
+one restart. Untouched WPF reconnects automatically: Library verification 34 ms,
+refresh 1,331.5 ms, no new rejection observed. Owner-authorized Debug restart also
+stays connected unattended: startup ready 2,401 ms, initial refresh 699.4 ms,
+no new rejection over a minute. The parent TODO owns current live evidence;
+drag-burst qualification remains open.
+
+2026-11-22, physical-import offline contention/recovery evidence (BACK-150 / BACK-153):
+Five event-gated tests cover native-read admission, revocation, occupied native
+configuration admission, post-ready delivery contention and lost association
+reply recovery through a fresh owner. Focused packet: 24 cases; full pinned foundation:
+2,325 cases pass. A post-proof metadata read can reject delivery while the single
+ready receipt remains recoverable without new writes; this characterizes a
+possible mechanism, not the confirmed live cause or desired permanent behavior.
+Runtime and deployed diagnostics are unchanged. The parent TODO owns active
+diagnosis; see ../Vestaboard/docs/validation/HA_PHYSICAL_IMPORT_REJECTION_2026-11-22.md.
+
+2026-11-22, HA main command density (HA-003):
+Clear, Copy Live, Library and the main Now/Schedule mode buttons use compact
+32px targets. The bordered mode housing is 34px and the shared command label
+row can shrink to 34px while still growing for wrapped labels. Publication,
+date/recurrence, steppers, action rails and Library/Rotation controls keep their
+existing sizes and behavior. The pinned frontend gate passes 1,561 tests;
+15 package/import checks pass. Frontend `f3e84b308e2fb9a25437ae2e` is deployed
+over Samba after one authenticated restart; all 465 installed-file and 140
+served-module hashes match. At native 925x1003, all five buttons are 32px
+(previously 44px), mode housing is 34px (46px), and command bar is 386px (398px).
+Publication group shrinks 189px to 177px; steppers remain 44px and Now Publish
+remains 96px. The three secondary buttons occupy a 112px stack instead of
+148px inside their unchanged shared container. Evidence: parent
+artifacts/ha-command-density-20261122/.
+
+2026-11-22, HA Playground bit hit testing corrected (HA-003 / BACK-150):
+Pointer selection now uses the same fitted measured bit-face centers/pitches as
+rendering, rather than dividing the full housing into a uniform grid. At the
+717.953125px desktop housing, the previous mapper missed 60/132 bit centers and
+324/660 sampled face points; the corrected mapper misses zero. The full pinned
+frontend gate passes 1,559 tests, including every face corner/center over four
+desktop widths and five fractional scales plus actual workspace routing and
+the installed desktop's measured final-face center under pixel rounding.
+Frontend `70281770f778cfc620c548bd` is deployed over Samba after one
+authenticated restart; 465 installed files and all 140 served modules match the
+immutable candidate. The 15 imported-geometry/package checks also pass. Native
+browser clicks select the intended indices 131, 110, 21, 22, 65 and 0 after a
+full document reload; caret 0 and the blank draft were restored. Evidence: parent
+artifacts/ha-bit-hit-testing-20261122/.
+The fix is included unchanged in the later compact-controls frontend above.
+
+2026-11-22, HA integer-stepper and schedule-spacing qualification complete:
+Frontend `9aa52711809790f63fa8f4ac` is deployed after one restart; all 140 served
+module hashes match. The 1,555-case frontend gate and 15 import/package tests
+pass. Native 1394×1060 inspection confirms 44-pixel fields/wrappers, complete
+20×32-pixel buttons separated by four pixels, aligned bottom edges and an
+8-pixel datetime/action gap. Wave draft Up/Down, visible keyboard focus and
+Classic disabled states pass; draft/mode and viewport were restored. Runtime
+changes are CSS only in `styles.js` and `board-details-editor.js`. No publish or
+configuration API write occurred. Evidence is in the parent
+`artifacts/ha-stepper-density-20261122/`; owning behavior is in `docs/FRONTEND.md`.
+
+2026-11-22, HA standalone workspace board sizing qualified:
+Frontend `e81c88926ae5e77a7664c04b` is deployed with all 140 served module hashes
+verified and 1,552 passing frontend tests. Only `styles.js` changes at runtime.
+At the owner's 1394×1060 desktop viewport, native main client/scroll height is
+1000/1000 pixels, compared with 1000/1125 before. Both boards are proportional
+717.953125×265.984375 pixels; all bottom controls are visible without a vertical
+scrollbar. Library preview geometry is unchanged. Evidence is in the parent
+`artifacts/ha-workspace-heightcap-20261122/`; owning behavior is documented in
+`docs/FRONTEND.md`. Native short/narrow fallbacks retain vertical auto-scrolling
+and no horizontal overflow: 1394×800 keeps the 400-pixel housing floor; 1000×768
+fits boards to their natural column. The temporary viewport override was reset.
+No WPF control was used.
+
+2026-11-22, BACK-150 History keyboard/preview qualification complete:
+Frontend `1df60318940b9888a5ea51df` is deployed and all 140 served modules
+verified. The 1,549-case frontend gate and 15 import/package tests pass. Live
+click plus ten immediate Shift+Down gestures now selects eleven rows and focuses
+index ten, compared with one selected/focus zero before. Mixed board/rotation
+preview switching, Ctrl focus/toggles, ranges and close/reopen passed with no stale
+preview, History warning/error, pending original or History mutation. Owning
+behavior and qualification details are in `docs/FRONTEND.md`; closed live
+evidence is in the parent `artifacts/ha-history-navigation-20261122/`. Parent
+TODO remains the active backlog owner. No WPF control, rebuild or redeployment
+was needed for this documentation reconciliation.
+
 2026-11-06, BACK-150/BACK-153 and physical-board import active pass:
 Owner requested WebSocket refreshes in HA and paired WPF, automatic saved physical
 board import for every approved paired role, ordinary linked WPF board editing

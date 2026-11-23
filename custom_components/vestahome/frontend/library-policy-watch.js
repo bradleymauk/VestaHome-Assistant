@@ -1,4 +1,4 @@
-// Owns the timer and pending reply, never DOM or private Library records.
+// Owns subscription reads and one bounded contention retry.
 export class LibraryPolicyWatch {
   constructor({read,current,blocked,revoked,changed,subscribe,contentBlocked=blocked,validateDeferred=async()=>{}}) {
     this.read=read;this.current=current;this.blocked=blocked;this.revoked=revoked;this.changed=changed;
@@ -12,7 +12,6 @@ export class LibraryPolicyWatch {
     if(old&&old.epoch===context.epoch&&old.session===context.session&&old.scope===context.scope){this.subscription?.resume();return;}
     this.cancel();this.context=context;const ticket=this.ticket;
     this.subscription=this.subscribe?.({read:()=>this.poll(ticket,context),blocked:()=>!this.valid(ticket,context)||this.blocked(),closed:()=>{if(this.valid(ticket,context)){this.cancel();this.revoked();}}});
-    this.schedule(ticket,context);
   }
   cancel() {
     this.ticket++;if(this.timer!==null)clearTimeout(this.timer);
@@ -30,15 +29,14 @@ export class LibraryPolicyWatch {
     if(deferred&&!deferred.validated&&this.valid(deferred.ticket,deferred.context)&&!this.blocked()){this.poll(deferred.ticket,deferred.context);return;}
     this.subscription?.poke();
   }
-  schedule(ticket,context,retry=false) {
-    if(!this.valid(ticket,context)||this.pending)return;
-    if(this.subscription&&!retry)return;
-    this.timer=setTimeout(()=>this.poll(ticket,context),1000);
+  retry(ticket,context) {
+    if(!this.valid(ticket,context)||this.pending||!this.subscription)return;
+    this.timer=setTimeout(()=>{this.timer=null;this.subscription?.retry();},1000);
   }
   async poll(ticket,context) {
     if(!this.valid(ticket,context)||this.pending)return;
-    this.timer=null;
-    if(this.blocked()){this.schedule(ticket,context);return;}
+    if(this.timer!==null){clearTimeout(this.timer);this.timer=null;}
+    if(this.blocked())return false;
     this.pending=true;
     let reading;
     try {
@@ -57,20 +55,21 @@ export class LibraryPolicyWatch {
               try{await validation;if(this.valid(ticket,context))deferred.validated=true;}
               finally{if(this.validation===validation)this.validation=null;}
             }
-            if(this.valid(ticket,context)){this.pending=false;this.schedule(ticket,context);}return;
+            if(this.valid(ticket,context))this.pending=false;
+            return;
           }
-          if(this.blocked()){this.pending=false;this.schedule(ticket,context);return;}
+          if(this.blocked()){this.pending=false;return false;}
           this.cancel();await this.changed(context,policy);
         }else{this.cancel();this.revoked();}
         return;
       }
-      this.pending=false;this.schedule(ticket,context);
+      this.pending=false;
     } catch(error) {
       if(!this.valid(ticket,context))return;
       // A single exhausted contention window is not evidence of revocation.
       // Keep the verified view for one scheduled probe; repeated failures still
       // fail closed and fresh server authority remains mandatory for writes.
-      if(error?.code==='library_busy'&&++this.busyFailures<2){this.pending=false;this.schedule(ticket,context,true);return;}
+      if(error?.code==='library_busy'&&++this.busyFailures<2){this.pending=false;this.retry(ticket,context);return;}
       this.cancel();this.revoked();
     }finally{if(this.reading===reading)this.reading=null;}
   }

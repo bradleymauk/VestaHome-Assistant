@@ -71,7 +71,7 @@ export class AdvancedPanel {
       .advanced-template{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px;margin:0;font-size:12px}.advanced-template[hidden]{display:none}.advanced-template select{width:100%;max-width:210px;justify-self:center;min-width:0;min-height:32px;height:32px;padding:4px 8px}.advanced-tools{flex-wrap:wrap}
       .advanced-tools button{height:32px;min-height:32px;width:32px;padding:6px;display:grid;place-items:center}.advanced-tools svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
       .advanced-caret{margin-left:auto;align-self:center;font-size:12px;color:var(--vh-text-secondary)}
-      .advanced-modes{margin:0 20px}.advanced-columns{margin:0 20px 16px;grid-template-columns:minmax(0,calc(60% - 124.6px)) minmax(0,1fr)}
+      .advanced-modes{margin:0 20px}.advanced-columns{margin:0 20px 16px}
       .advanced-preview-card{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:32px minmax(0,1fr);gap:16px;justify-content:stretch;align-content:stretch}.advanced-preview-card h3{margin:0;align-self:center;justify-self:start}.advanced-preview-card .board{grid-row:2;align-self:center;aspect-ratio:1080/344;max-height:100%;height:auto}.advanced-preview-card>p{display:none}
       .advanced-source-card>h3{min-height:32px;display:flex;align-items:center}.advanced-source-status p{white-space:pre-line}.advanced-source-status .success{color:var(--vh-text-success);}
       .desktop-library[data-advanced-active="true"]>[data-library-layout],.desktop-library[data-advanced-active="true"]>.screen-actions-menu{display:none}

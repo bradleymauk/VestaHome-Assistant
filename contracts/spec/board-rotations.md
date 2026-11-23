@@ -1,29 +1,81 @@
 # Board rotations
 
+## Native HA occurrence presentation
+
+HA may explicitly request `presentation: true` on `rotation_get` and
+`rotation_get_batch`. Portable requests and responses retain their existing
+shape. The native supplement `occurrences` follows definition order and binds
+each entry's identity and source board, privacy, sync state and optional saver
+display tuple. It is not part of the rotation definition. Project source metadata
+inside the authorized read snapshot, cache repeated sources only within that
+read, and recheck authority before delivery. A source must be viewable and its
+current message must match the captured occurrence before exposing its saver or
+private marker. Otherwise show an unknown author; never substitute the rotation
+owner. Profiles are display data, not authorization inputs. A null supplement is
+an explicit carrier-budget fallback: retain the verified captured content and
+show unknown attribution. History uses its recorded occurrence savers.
+
 Owner-approved feature (2026-10-31), shared by WPF, independent Home Assistant and
 future macOS, in standalone and integrated modes. TODO BACK-114 owns delivery;
 this document records requirements, not a claim of complete implementation.
 
 ## Library navigation update (2026-11-02)
 
-Remove the Saved tab from Windows and Home Assistant. Saved boards remain in
-Boards with their categories, names, content, ownership and recovery behavior;
-saved rotations remain in the Rotation editor. The Saved category and durable
-Saved collection are retained. This supersedes the older separate Saved-row
-presentation requirements in library.md, not their storage/lifecycle rules.
-Retained Saved navigation links route to Boards. HA Rotation UX parity remains
-separately deferred; removing Saved does not introduce a premature HA editor.
+Pinned owner wording (2026-11-04): the Library tab is **Rotations** in WPF
+and Home Assistant. Keep this plural label in both central text owners.
 
-In WPF Rotation, show Boards/Rotations navigation expanders only when active
-saved rotations exist; otherwise show board categories directly. Expand Boards
-through the available height. Rotation navigation contains All Rotations,
-populated category branches and the default Rotations category, with saved names
-under the selected filter. Refresh on activation and current metadata changes;
-there is no refresh-rotations button. An unchanged draft loads a selected rotation
-directly. A changed draft offers cancel, save or overwrite: cancel preserves it,
+Saved follows Rotations in Windows and Home Assistant. Saved lists visible
+user-created boards and rotations in separate category expanders and uses the
+scrolling row layout shared with Deleted. A single selection can preview the
+record with its author, sync and privacy badges and use the board in Playground
+or the rotation in the editor. Multi-selection hides single-row actions and
+offers a permission-aware delete review. Deletes move the approved records to
+Deleted. Shared selections of up to 64 records use one authorization-checked
+transaction and one original receipt. Successful verified deltas remove only
+the committed identities from Saved. If the delta cannot safely describe the
+change, refresh under the current authority without resending the deletion.
+Keep the category and vertical viewport where the resulting list allows it.
+The Windows Saved Boards pane defers rotation preview requests. A rotation
+preview from a retired Library generation is discarded before presentation.
+Boards and Rotations continue to show their existing content.
+
+Boards has a direct category rail with no enclosing Boards expander. Rotations
+immediately follows Boards in the Library tab order; Deleted remains at the end.
+In Windows Rotation, show both navigation headers from first render, including
+while the Library loads or has no saved rotations. Home Assistant shows board
+categories directly when no active saved rotations exist. Expand Boards through
+the available height. Exactly one section remains open; closing the open section
+opens the other. Rotation navigation contains All Rotations,
+category branches (including empty categories) and the default Rotations category, with saved names
+in the right-hand browse list. Refresh on activation and current metadata changes;
+there is no refresh-rotations button. Category browsing never replaces the editor
+draft. Ordinary background metadata updates likewise preserve draft entry pixels,
+order, timing, name and a still-valid draft category after current collection/authority/source-visibility
+validation. Include sources retained in dirty baselines when revalidating cached
+content. Lost authority or unavailable/private sources retire affected captures;
+refresh never retries a mutation or publication. A changed saved original cannot
+silently replace the draft or rebind its overwrite revision; saving still requires
+an explicit current name/collision decision. Saved rows reuse History
+name/author/date layout, showing only the created
+date as subtext, with trash and pencil actions at the upper right. One selected
+rotation may publish or schedule its captured definition. The rotation browser
+is single-select, including Ctrl/Shift interactions inside a carousel; bulk
+selection remains available in Deleted and History. Pencil explicitly enters
+editing and opens Boards. Double-clicking a browse row invokes that same guarded
+Edit action; nested action buttons retain their own behavior. An
+unchanged draft loads directly; a changed draft offers cancel, save or overwrite:
+overwrite is the primary/default action; save and cancel use the secondary style.
+Cancel preserves the draft,
 save opens its modal and loads the selected rotation only after a successful
 commit, and overwrite replaces the draft with the selected rotation. Failed,
 cancelled, stale, role-review and uncertain writes cannot load the destination.
+Each newly opened rotation save dialog starts with the current draft name,
+including save-before-navigation. A fresh cleared draft has an empty name.
+Closing it discards uncommitted dialog input without changing the draft title.
+Returning from a name-collision review retains
+the current form input. A successful save uses transient button feedback without
+a persistent status message. Fresh board save and add-category dialogs also start
+with an empty name.
 Saving a trimmed, case-insensitive existing name stages a cancel-first overwrite
 modal, preserves the target identity/category and revalidates its exact captured
 revision and authority. Connected names retain their existing ownership namespace
@@ -31,14 +83,91 @@ and normal role confirmation. Changed definitions archive the previous payload
 in Deleted in the same transaction as replacement; original replay creates no
 second archive. Tags, ownership and the private floor survive replacement.
 
-WPF Deleted uses Boards/Rotations category expanders. Boards has a category
-carousel above its selected preview; rotations has a scrollable list of named
-rotation carousels. Show the recorded deletion date and deleting user; missing
+The bottom of the Rotations category rail exposes Add Category and the shared
+naming modal, including when there are no saved rotations. The Boards rail
+on this tab has no Add Category button or new-category drop target. A user with
+category creation permission can open the naming dialog while the Library
+updates. Submitting requires current write authority. Creating a category
+directly keeps the current filter selected. New rotation categories are top-level in
+both the browser and save dialog. Browser creation leaves the editor draft
+as it was. A thumbnail of the first board follows a dragged rotation.
+Dragging a rotation onto a
+category moves that exact current record through its existing revision/permission
+checks. A local generation change refreshes the catalog before the move and
+revalidates the dragged revision, destination and Library identity. The valid
+target receives an Accent outline; hover changes no content.
+After a move commits, including a move into a newly created category, WPF
+keeps the current category selected and updates the rail counts in place
+when the category list is unchanged. The Boards and Rotation tabs keep
+routine background saves quiet and show persistence
+feedback when a save needs attention. Category reordering in Settings uses
+the same quiet save feedback.
+Dragging onto add category uses the same dotted eligible-target and contrasting
+active-hover treatment as Boards, then prompts for the name. Cancel leaves the
+rotation unchanged. After successful creation, the move revalidates the captured
+rotation revision; a stale, denied or uncertain result is held without replay.
+The drop requires category creation permission and access to move the rotation.
+An already-created empty category remains if the subsequent move cannot commit.
+Nested category creation from Save retains the parent's uncommitted input until
+a new category is confirmed. Cancelling Save does not delete that committed
+category. Closing/retiring the editor dismisses every nested review; unknown
+creation never authorizes the dependent save or move.
+Peer confirmation for a category move does not load or replace the editor draft.
+Custom categories drag-sort with an insertion marker; All Rotations and the
+default Rotations category remain fixed. The display order persists by category
+identity as a computer-local preference, independently of shared category parentage.
+HA maps this to a collection-scoped browser-profile preference containing only
+category identities. Settings and Library use the same order, with the draft
+category picker retaining its selected value. Unavailable browser storage keeps
+the order for the session and reports persistence attention without a success
+message. Restoring or changing display order never loads or publishes a rotation.
+Application Settings separates Boards and Rotations into expandable category
+sections under Categories. Exactly one stays open. Clicking the open header
+switches sections. Headers sit 15 px
+from the Categories heading and cards sit 30 px from it. Rotation and board
+counts share a right-aligned numeric column. Each section has its own Add category action and
+indented rows with Edit before Delete. Both sections use the same row control
+for inline renaming, with Cancel and Save in the action slots. Clicking outside
+the row or closing its section cancels the inline edit. Both sections share the drag gesture
+and insertion marker, and rotation ordering is reflected in the Library. The
+Rotation browser's row context menu offers the same Edit and Delete actions
+as the row buttons. Custom rotation categories offer Edit and Delete through
+a shared inline editor also used by the Boards category rails. Deletion uses
+the same confirmation as Settings. The Rotation editor's Boards rail shares the Boards tab's
+category order. WPF keeps the dragged category selected after reordering a
+Board or Rotation category. A board dragged from the source carousel can move to an
+existing category where supported. Removing a rotation category with rotations uses the shared category confirmation
+modal. Empty board and rotation categories skip the local confirmation. Removal moves its
+rotations and subcategories to its parent.
+
+The Deleted view prepares the first rotation page during its initial refresh
+so opening the Rotations expander can display cached rows immediately. Rotation
+category reads retain the current rows and navigation appearance until the new
+rows are ready. Exactly one category expander stays open in Deleted. Clicking
+the open header switches to the other section.
+WPF retains authorized Deleted rows during automatic refresh and after a
+verified restore. Unchanged rotation revisions reuse their existing rows and
+definitions. Retired authority clears the prior projection.
+WPF Deleted uses Boards/Rotations category expanders and History-style scrollable
+rows with shared author badges/tooltips and indented deletion date/time. Boards
+reuse the large History inline board preview, with no carousel or paging controls;
+rotations show their occurrence carousels. Boards/Rotations expander labels use
+the current Accent brush and follow accent changes. Expander focus extends
+outside the header button with a visible gap. Boards, Rotation and Deleted share
+one adjustable category-rail width. Per-row trash and
+restore actions occupy the upper right for single selection. With multiple rows
+selected, individual actions disappear and a footer trash icon and primary Restore
+button act on the captured selection. Each action requires permission for every
+selected row. Restore applies to the selection directly, and the trash icon
+opens permanent-delete confirmation. Row action margins match History. The footer has no delete/restore action for zero or one
+selected row. Show the recorded deleting user; missing
 historical attribution is explicitly Unknown author, never the content creator
 or the currently signed-in user. Full deleted rotation payloads load progressively
 in bounded batches as the list is scrolled, without record-page buttons or an
 outer horizontal scrollbar. Carousel interaction selects its containing rotation;
 Ctrl/Shift selection supports restoring or confirmed purging of the captured set.
+Saved and Deleted show an empty rotation category only after its current row
+projection has loaded.
 Each item retains its existing authority, revision and original-receipt checks;
 changed authority or uncertainty stops the remaining batch without replaying it.
 Existing collision recovery and retained-original behavior apply. Local display
@@ -47,10 +176,25 @@ transaction; historical missing actors remain unknown. Board preview headings us
 one name line and indented deletion details above the rendered board.
 
 The shared publication composer owns Publish and recurrence-qualified Schedule
-captions. Carousels share their tile, dividers, badges, tooltips, spacing and
+captions for the main window and rotation editor. Both action buttons briefly show a white checkmark on green
+after a confirmed publish or saved schedule. Cancelled, failed and uncertain
+actions do not show confirmation. Carousels share their tile, dividers, badges, tooltips, spacing and
 overflow-aware paging; a bundled tooltip is only the V mark plus installed.
-History places its timing summary centered below the carousel. Use in library
-loads the acknowledged occurrences into Rotation, reading every authorized page
+The editor uses the same occurrence ordinal, transition, step and delay captions
+as History. Its rounded Accent frame has balanced horizontal clearance between
+the complete carousel, including previous/next controls, and surrounding pane edges, and equal vertical clearance
+between the add chevron, frame top and destination carousel. Transition controls
+have the same bottom clearance as the carousel's top clearance. The publication
+footer centers its board preview independently of the external connectivity dot,
+aligns the target selector to the preview and reserves dot clearance even at the
+minimum category-rail width. The footer allocates 25 pixels from the timing
+controls to the preview and target selector. History places its timing summary
+centered below the carousel. History destination
+actions use the same width for boards and rotations. Multiple History selection
+shows a footer trash icon for the captured set, including when opened directly
+on History; row focus remains visibly separate from selection. Use in library
+opens the carousel editor after loading the acknowledged occurrences into the
+Rotation draft, reading every authorized page
 at the same revision before replacing a draft; it never loads only the visible
 page or treats planned/uncertain occurrences as published content.
 
@@ -75,6 +219,39 @@ page or treats planned/uncertain occurrences as published content.
   schedules become unavailable rather than publishing, with `rotation_source`
   as the Assistant missed reason. This does not prohibit ordinary Color Field
   publication outside rotations or resume deferred Rotation UX work.
+- The immutable lowercase `blank` source appears only on the first page of
+  Rotations' All board-source category. It replaces Color Field as a Rotation
+  source even when Color Field is hidden or purged. Rotations subtract Color
+  Field from its actual active category and All counts and add one blank to All;
+  the ordinary Boards catalog, counts and actions stay unchanged.
+- `blank` has fixed source identity `0fd4e1d3-afa4-5788-9408-0e1ca5c24eb2`
+  and exactly 132 logical `Blank` values in a 6 by 22 message. It is a public
+  built-in source, not an ordinary catalog row, local hardware target, saved
+  board, or Color Field alias. Never edit, overwrite, delete, retire or set its
+  privacy; individual occurrences can still be removed or reordered. A captured
+  entry using this ID with nonblank content is invalid. Multiple occurrences
+  keep their own identity, transition and timing and satisfy the existing
+  minimum of two. Save, schedules, playback and exact original recovery retain
+  the canonical captured payload. Import bypasses ordinary source association
+  only for an incoming canonical blank occurrence; an ordinary source mapped
+  to the reserved ID is invalid. Other sources still require their existing
+  visibility and privacy checks. Selecting, saving or importing the built-in
+  source creates no ordinary Board or History record. Acknowledged playback
+  still follows the normal History and receipt rules.
+- A new ordinary saved-board write or import must not use the blank identity or
+  the trimmed, case-insensitive `blank` name. This includes save, overwrite and
+  rename. Existing conflicting names remain readable and retain their recovery
+  data; never silently rename/delete them. A deliberate rename to a nonreserved
+  name can resolve such a conflict. Rotation titles, History event titles,
+  categories and physical device names do not reserve this name.
+- HA's authorized owned-v2 `rotation_blank_source` read takes only `version`,
+  `op`, and `collection`. Its exact result has `id`, `name`, `message`,
+  `immutable: true`, canonical decimal Library `generation`, and
+  `excluded_source` (`null` or the exact active Color Field `id` and
+  `category_id`). It has no ordinary catalog payload lookup or write. Recheck
+  current authorization/generation before using the source metadata with a
+  catalog page. WPF projects the same immutable logical source in its already
+  authorized Rotation workspace. Shared cases: [rotation blank vector](test-vectors/rotation-blank-v1.json).
 - Replace the large board preview with a second, initially empty carousel.
   Drag source boards into it and reorder occurrences. No `use in playground`
   action appears on this tab. Provide keyboard-accessible add, move and remove
@@ -138,6 +315,11 @@ requires at least two included occurrences. Disabled actions explain this minimu
 in their tooltips. Repeated boards remain allowed. If source deletion reduces an active run to fewer
 than two included occurrences, stop future members and leave the last displayed
 board. Retained/pruned definitions and originals remain readable for recovery.
+An existing retained rotation may change category even with zero or one remaining
+occurrence. This is a metadata-only operation: preserve its exact definition,
+identity, name, ownership, privacy, tags and creation time, and verify the current
+revision, destination and source access. It does not restore membership or admit
+a new save, publication or schedule. WPF and HA must enforce the same boundary.
 Service admission enforces the minimum independently of UI state. Deletion with
 one remaining occurrence interrupts the run; zero remaining occurrences use the
 existing empty outcome. An already claimed delivery settles before termination:
@@ -212,6 +394,20 @@ already physically displayed is not cleared by membership removal alone.
 History is immutable evidence of actual publications: removing membership cannot
 erase past sends or rewrite the original publisher. History and Schedule use a
 carousel instead of one preview, with timing and per-entry transition information.
+Deleted and Scheduled rotation previews show one author badge beside the
+carousel for the saved rotation author or schedule creator, respectively.
+Individual board attribution stays with each thumbnail.
+WPF Deleted rotation previews align the author badge with the Deleted board
+preview badge. The badge can overlap the carousel so the carousel stays centered.
+The History carousel contains all acknowledged occurrences in a single strip,
+with timing and the acknowledged-board count below it. History rows offer their
+applicable use and delete actions. With multiple rows selected,
+the footer offers one reviewed bulk delete for authorized users.
+Schedule and History use calendar days for display. Tomorrow, Today, Yesterday,
+and 2 days ago include the local time. Other dates include the full date and
+time. History uses the viewer's zone, and Schedule uses the schedule's declared
+zone and authored wall time. Stored timestamps and schedule inputs keep their
+existing formats. This display contract also applies to a future macOS client.
 The History identity bit always identifies the destination Vestaboard, using the
 run's stable target identity and the existing board identity presentation. Never
 derive it from a rotation name or substitute a rotation glyph. An unavailable
@@ -241,6 +437,20 @@ deferred to release 2 under BACK-105/BACK-009. Rotation tags are independent of
 member-board tags. Do not postpone schema/carrier/recovery work with the UX.
 
 ## Saved metadata lifecycle
+
+Native HA metadata may include can_restore/can_purge presentation flags derived
+from the existing trusted controller principal and Restore/Purge action policy.
+They do not redefine can_edit: archived records cannot be edited or published.
+These native flags are absent from portable desktop metadata. Recovery still
+uses the existing captured-revision, authority, prepare/execute and original-
+outcome owners; UI affordances never authorize execution themselves.
+
+Native Deleted rotation badges may project the existing action-attribution
+store's rotation_delete actor only for the same collection, record and deleted
+revision. Resolve current linked display metadata through the established actor
+resolver. A creator, an unrelated revision, or missing historical evidence must
+not be substituted for the person who deleted the record. This presentation
+projection adds no attribution schema or portable desktop metadata fields.
 
 Content created in VestaHome Assistant uses the fixed VestaHome Assistant author
 and owner identity, including its rotations and schedules. The authenticated HA
@@ -324,3 +534,82 @@ An existing extension must retain its exact owned table/index definitions,
 version marker and category root. Missing or weakened objects, additional owned
 triggers/indexes and altered JSON expression paths are corruption. Opening must
 reject them without rebuilding indexes, replacing markers or resetting data.
+
+### WPF publication attribution
+
+For a local single-board publish with no saved source author, History uses the
+publisher and the exact History publication timestamp for its author badge.
+Automatic local scheduled publishes use the recorded schedule creator as the
+publisher. Publish now uses the person who triggers the action.
+
+### WPF Save privacy control
+
+After overwrite confirmation, WPF hides the Save form while verifying and
+saving the captured rotation. It closes the dialog when the save is verified
+and restores the form if the save needs correction. Adding a folder from the
+Save form selects the verified folder and keeps the draft. A verified
+folder-only update can reuse the browse rows from the same authority. After
+a verified save, WPF loads the saved revision into the editor first. Hidden
+browse rows refresh on expansion and can reuse the editor definition when
+the captured Library and authority still match. The saved definition and
+its live policy proof take priority over queued background exchanges.
+WPF defers new automatic merge writes while the Rotation Save form is open
+and while the editor loads the verified saved revision. A write already in
+flight can finish and retained originals still go through normal recovery.
+Pending automatic merge work does not hide authorized rotation reads or
+collapse the workspace. Browse mutations wait for the merge to settle and
+recheck current policy and the selected revision when invoked.
+Saved rotation cards show privacy and connected sync status in the lower
+right of the carousel. Empty category selections show “no rotations in this
+category”. Browse retains a bounded set of verified definitions across
+category switches under the same authority and matches their revisions
+before reuse.
+Rotation cards cannot start a drag while their sync is pending. WPF
+rechecks drag eligibility before accepting a category drop. WPF dims each
+queued or active move or soft delete in the Boards and Rotation Browse
+carousels until it settles or is discarded.
+
+In WPF Rotation Browse, authorized users can copy a readable rotation into
+the editor as a new draft. Copying verifies the captured revision, prepares
+an editable draft in the default rotation category, and preserves any privacy
+requirement from the source rotation or boards. It does not write to the
+Library until the user saves. The editor's compact Clear action sits at the
+left of the add-arrow row and resets the draft without changing the Library.
+
+The paired WPF Rotation Save form offers an explicit private choice using
+SavedRotation.IsPrivate. Standalone Rotation Save omits this control entirely
+while retaining any existing privacy floor. New public drafts start unchecked.
+When editing a saved rotation, Save opens with the current draft name and saves
+back to that rotation. A name belonging to a different rotation still requires
+overwrite review. Connected saves use the verified Library snapshot returned
+by the mutation before loading the saved definition.
+Rotation carousel Delete uses the clicked row's identity and revision, and
+checks current authority before sending the change.
+Rotation Browse accepts up to five waiting category moves and five waiting
+soft deletes for distinct rotations. Before dispatch, it rechecks the captured
+identity, revision, category and authority. An unresolved original or
+confirmation review prevents queued dispatch. Browse preserves its current
+category across moves and keeps passive Library status out of the workspace
+card while showing operation errors and required review. Permanent deletion
+keeps its existing selection and confirmation.
+Queued WPF moves and soft deletes use the workspace-owned background-merge
+deferral and cleanup contract in `library.md`; per-item authorization and receipt
+verification remain independent.
+In WPF, an explicit authorized rotation Save, category move, soft Delete,
+Restore or category-management action supplies affirmative confirmation for
+that exact prepared change without a second other-owner warning or checkbox.
+The adapter matches command, identity, current captured authority and prepared
+review before committing. This grants no additional role permissions. Name
+collision/overwrite review, permanent-delete confirmation and uncertain-original
+recovery remain separate; a stale or unrelated review must not be committed.
+Invalidation marks the rotation catalog for reloading. Reopening the expander,
+or restoring current verified authority while it is open, reloads its contents.
+Same-authority deferred refreshes may retain the last verified same-category
+preview while actions remain fenced. A concurrent policy change while filtering
+metadata cannot be published as a verified empty catalog.
+Private sources and an already-private rotation form a retained floor: the
+checkbox is checked/disabled and cannot lower it. Public drafts can choose
+private only with the existing current connected Create/own-group SetPrivacy
+authority; other owners' public rotations cannot be made private by this popup.
+Cancel/reopen clears only the extra unsaved choice, never the retained floor.
+The checkbox and fixed error region follow spec/library.md; HA UI is unchanged.

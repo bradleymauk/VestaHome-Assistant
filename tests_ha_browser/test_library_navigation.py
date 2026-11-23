@@ -1,4 +1,4 @@
-"""Current Boards/Deleted navigation; replaces retired Saved-tab presentation cases."""
+"""Boards, Saved, and Deleted navigation with isolated Library data."""
 
 from unittest.mock import patch
 
@@ -10,15 +10,13 @@ from tests_ha_browser.test_workspace import browser_page as browser_page
 from tests_ha_browser.test_workspace import open_workspace
 
 
-async def test_saved_boards_are_available_in_boards_without_a_saved_tab(
-    installation, browser_page, hass
-):
+async def test_saved_boards_are_available_in_boards_and_in_saved(installation, browser_page, hass):
     await seed(hass, "Navigation first")
     await seed(hass, "Navigation second")
     workspace = await open_workspace(installation, browser_page)
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
         library = await library_dialog(workspace, view="graphics")
-        await expect(library.locator('[data-view="saved"]')).to_have_count(0)
+        await expect(library.locator('[data-rotation-tab] + [data-view="saved"]')).to_be_visible()
         await expect(library.locator('[data-view="graphics"]')).to_have_attribute(
             "aria-pressed", "true"
         )
@@ -30,6 +28,16 @@ async def test_saved_boards_are_available_in_boards_without_a_saved_tab(
             library.get_by_role("button", name="Navigation second", exact=True)
         ).to_be_visible()
         await expect(library.locator("[data-detail] .cell")).to_have_count(132)
+        await library.locator('[data-view="saved"]').click()
+        await expect(library.locator('[data-view="saved"]')).to_have_attribute(
+            "aria-pressed", "true"
+        )
+        first = library.locator("[data-saved-row]").filter(has_text="Navigation first")
+        await first.locator("[data-item]").click()
+        await expect(first.locator("[data-inline-board-preview] .cell")).to_have_count(132)
+        await expect(first.locator('[data-board-status="synced"]')).to_be_visible()
+        await expect(first.locator('[data-saved-action="load"]')).to_be_enabled()
+        await expect(first.locator('[data-saved-action="delete"]')).to_be_enabled()
         publish.assert_not_called()
 
 
@@ -56,7 +64,7 @@ async def test_boards_deleted_navigation_and_reload_preserve_saved_content_and_d
         await page.reload()
         workspace = page.locator("vestahome-workspace")
         library = await library_dialog(workspace, view="graphics")
-        await expect(library.locator('[data-view="saved"]')).to_have_count(0)
+        await expect(library.locator('[data-view="saved"]')).to_be_visible()
         await select_category(library, "Saved")
         await expect(
             library.get_by_role("button", name="Persistent navigation board", exact=True)

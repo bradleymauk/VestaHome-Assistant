@@ -4,12 +4,30 @@ from datetime import UTC, datetime
 
 from .domain._library_names import SAVED_CATEGORY_ID
 from .domain.library import LibraryCategory, LibraryError, LibraryItem, _identity
-from .domain.library_names import comparison_key, mutable_board_identity, normalize_name
+from .domain.library_names import (
+    MAX_NAME_PROBE_KEYS,
+    comparison_key,
+    mutable_board_identity,
+    normalize_name,
+)
 from .domain.message import LogicalMessage
 from .domain.rotation_sources import BLANK_SOURCE_ID, is_blank_source
 from .library_database import LibraryStorageError
 
 ITEM_COLUMNS = "id,name,category_id,payload,captured_utc,rank,revision,trashed,deleted_utc,device_type,deleted_category_name,name_key"
+
+
+def _name_probe_keys(keys):
+    if (
+        type(keys) not in (tuple, list)
+        or not 1 <= len(keys) <= MAX_NAME_PROBE_KEYS
+        or any(type(key) is not str for key in keys)
+    ):
+        raise LibraryError("invalid_operation")
+    try:
+        return {key.encode("utf-8"): key for key in keys}
+    except UnicodeError:
+        raise LibraryError("invalid_library_name") from None
 
 
 def item_metadata_fields(row):
@@ -71,6 +89,9 @@ class LibraryRecords:
     def __init__(self, connection, generation):
         self.connection, self.generation = connection, generation
         self.changed = False
+        # Only immutable decoded payloads, scoped to this owned transaction.
+        # Every item still rereads and validates its SQL metadata and tags.
+        self._decoded_messages = {}
 
     def identity_exists(self, identity):
         if is_blank_source(identity):
@@ -112,7 +133,13 @@ class LibraryRecords:
             raise LibraryError("item_gone" if gone else "item_missing")
         try:
             metadata = item_metadata_fields(row[:3] + row[4:])
-            message = LogicalMessage.from_json(row[3])
+            payload = row[3]
+            message = self._decoded_messages.get(payload)
+            if message is None:
+                message = LogicalMessage.from_json(payload)
+                if len(self._decoded_messages) >= 8:
+                    self._decoded_messages.pop(next(iter(self._decoded_messages)))
+                self._decoded_messages[payload] = message
             self.category_state(row[2])
             return LibraryItem(**metadata, message=message, tags=read_tags(self, identity))
         except ValueError, TypeError:
@@ -127,6 +154,21 @@ class LibraryRecords:
             self.connection.execute(statement, (key.encode("utf-8"), excluding or "")).fetchone()
             is not None
         )
+
+    @property
+    def name_namespace(self):
+        return ()
+
+    def existing_name_keys(self, keys):
+        """Probe a bounded candidate block inside the caller's transaction."""
+        lookup = _name_probe_keys(keys)
+        rows = self.connection.execute(
+            "SELECT DISTINCT name_key FROM items WHERE trashed=0 AND device_type='Flagship' AND name_key IN ("
+            + ",".join("?" for _ in lookup)
+            + ")",
+            tuple(lookup),
+        ).fetchall()
+        return frozenset(lookup[row[0]] for row in rows)
 
     def namespace_count(self, *, category=False):
         statement = (

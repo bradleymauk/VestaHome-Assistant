@@ -6,13 +6,16 @@ import unittest
 from functools import partial
 from types import SimpleNamespace
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import uuid4, uuid7
 
 from custom_components.vestahome import content_backup
 from custom_components.vestahome.connected_computer_control import async_status
 from custom_components.vestahome.connected_role_store import ConnectedRoleStore
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.gateway_approvals import ApprovalError
+from custom_components.vestahome.library_database import LibraryStorageError
+from custom_components.vestahome.library_host import LibraryHost
+from custom_components.vestahome.library_installation import InstallationRepository
 from tests import test_connected_library_host as host_tests
 from tests.test_connected_library import ConnectedLibraryFixture, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
@@ -24,6 +27,316 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
     asyncSetUp = host_tests.ConnectedLibraryHostTests.asyncSetUp
     worker = host_tests.ConnectedLibraryHostTests.worker
     send = host_tests.ConnectedLibraryHostTests.send
+
+    async def test_forget_revoked_computer_hides_it_and_preserves_content_and_originals(self):
+        await self.send(
+            "alice",
+            "customization_initialize",
+            operation=str(uuid4()),
+            profile=dict(name="Codex", accent="#3B82F6", preview="Realistic"),
+        )
+        board = await self.worker(partial(self.create, "alice", "Retained private board", True))
+        await self.manage("revoke", "alice", "alice")
+        before = await self.worker(self.roles.read)
+        group = before["computers"]["alice"]["group"]
+        proposal, operation, receipt = await self.manage("forget", "alice", "alice")
+        after = await self.worker(self.roles.read)
+        self.assertTrue(after["forgotten_computers"]["alice"])
+        for field in ("computers", "groups", "aliases", "customizations"):
+            self.assertEqual(after[field], before[field])
+        status = await self.send("controller", "computer_status")
+        self.assertNotIn("alice", {row["client"] for row in status["computers"]})
+        self.assertNotIn(group, status["group_customizations"])
+        retained = await self.send("controller", "get", identity=board["id"])
+        for field in ("id", "message", "ownership", "revision"):
+            self.assertEqual(retained[field], board[field])
+        self.assertEqual((retained["author"], retained["author_accent"]), ("Codex", "#3B82F6"))
+        self.assertEqual(
+            receipt, await self.send("controller", "computer_original", operation=operation)
+        )
+        self.assertEqual(
+            receipt,
+            await self.send(
+                "controller",
+                "computer_commit",
+                operation=operation,
+                review=proposal,
+                confirmed=True,
+            ),
+        )
+        self.assertEqual(after, await self.worker(self.roles.read))
+        reopened = await self.worker(lambda: ConnectedRoleStore(self.roles.path).read())
+        self.assertEqual(reopened, after)
+        with self.assertRaises(ApprovalError):
+            await self.worker(
+                partial(
+                    self.roles.set_approval, after["revision"], "alice", True, before_commit=live
+                )
+            )
+        with self.assertRaises(LibraryError):
+            await self.send(
+                "controller", "computer_review", kind="approve", source="alice", target="alice"
+            )
+
+    async def test_forget_requires_revocation_controller_confirmation_and_current_revision(self):
+        with self.assertRaises(LibraryError):
+            await self.send(
+                "controller", "computer_review", kind="forget", source="alice", target="alice"
+            )
+        await self.manage("revoke", "alice", "alice")
+        fields = dict(kind="forget", source="alice", target="alice")
+        for actor in ("bob", "owner", "admin"):
+            with self.assertRaises(LibraryError):
+                await self.send(actor, "computer_review", **fields)
+        proposal = await self.send("controller", "computer_review", **fields)
+        operation = str(uuid4())
+        before = await self.worker(self.roles.read)
+        with self.assertRaises(LibraryError):
+            await self.send(
+                "controller",
+                "computer_commit",
+                operation=operation,
+                review=proposal,
+                confirmed=False,
+            )
+        self.assertEqual(before, await self.worker(self.roles.read))
+        await self.manage("approve", "alice", "alice")
+        with self.assertRaises(LibraryError):
+            await self.send(
+                "controller",
+                "computer_commit",
+                operation=operation,
+                review=proposal,
+                confirmed=True,
+            )
+        self.assertNotIn(
+            "alice", (await self.worker(self.roles.read)).get("forgotten_computers", {})
+        )
+
+    async def test_forgetting_one_linked_computer_keeps_the_other_member_and_profile_visible(self):
+        await self.manage("link", "alice", "bob")
+        await self.send(
+            "bob",
+            "customization_initialize",
+            operation=str(uuid4()),
+            profile=dict(name="Linked", accent="#3B82F6", preview="Realistic"),
+        )
+        await self.manage("revoke", "alice", "alice")
+        await self.manage("forget", "alice", "alice")
+        status = await self.send("controller", "computer_status")
+        bob = next(row for row in status["computers"] if row["client"] == "bob")
+        self.assertTrue(bob["approved"])
+        self.assertEqual(status["group_customizations"][bob["group"]]["name"], "Linked")
+        self.assertEqual((await self.send("bob", "policy"))["group"], bob["group"])
+
+    async def reopen_profile_host(self, directory):
+        await self.library.async_stop(None)
+        self.roles = ConnectedRoleStore(directory / "roles.json")
+        self.library = LibraryHost(
+            InstallationRepository(directory / "library.sqlite3"), self.worker
+        )
+        await self.library.async_start()
+        self.addAsyncCleanup(self.library.async_stop, None)
+        self.assertIsNone(self.library.error)
+        await self.library.async_attach_connected_library(self.roles, live)
+
+    async def drop_profile_reply(self, op, **values):
+        await self.send("alice", op, **values)
+        raise ConnectionError("synthetic reply lost after commit")
+
+    async def test_lost_profile_save_and_retirement_replies_recover_after_restart(self):
+        baseline = await self.send("alice", "customization_get")
+        operation = str(uuid7())
+        draft = dict(
+            operation=operation,
+            base_revision=int(baseline["revision"]),
+            profile=dict(name="Alex", accent="#F59E0B", preview="Realistic"),
+        )
+        with self.assertRaises(ConnectionError):
+            await self.drop_profile_reply("customization_initialize", **draft)
+        await self.reopen_profile_host(self.directory)
+        receipt = await self.send("alice", "customization_original", operation=operation)
+        self.assertEqual(receipt["revision"], draft["base_revision"] + 1)
+        verified = await self.send("alice", "customization_get")
+        self.assertEqual(verified["profile"], draft["profile"])
+        self.assertEqual(int(verified["revision"]), receipt["revision"])
+        ack = dict(
+            operation=operation, revision=receipt["revision"], fingerprint=receipt["fingerprint"]
+        )
+        with self.assertRaises(ConnectionError):
+            await self.drop_profile_reply("customization_retire", **ack)
+        await self.reopen_profile_host(self.directory)
+        after = await self.send("alice", "customization_get")
+        self.assertIsNone(await self.send("alice", "customization_original", operation=operation))
+        await self.send("alice", "customization_retire", **ack)
+        with self.assertRaises(LibraryError):
+            await self.send("alice", "customization_initialize", **draft)
+        self.assertEqual(await self.send("alice", "customization_get"), after)
+        self.assertEqual(after["profile"], draft["profile"])
+
+    async def test_backup_restore_keeps_uncertain_profile_original_and_retired_replay_fence(self):
+        baseline = await self.send("alice", "customization_get")
+        initialized = dict(
+            operation=str(uuid7()),
+            base_revision=int(baseline["revision"]),
+            profile=dict(name="Alex", accent="#F59E0B", preview="Realistic"),
+        )
+        retired = await self.send("alice", "customization_initialize", **initialized)
+        await self.send(
+            "alice",
+            "customization_retire",
+            operation=initialized["operation"],
+            revision=retired["revision"],
+            fingerprint=retired["fingerprint"],
+        )
+        current = await self.send("alice", "customization_get")
+        uncertain = dict(
+            operation=str(uuid7()),
+            base_revision=int(current["revision"]),
+            field="preview",
+            value="Simple",
+        )
+        with self.assertRaises(ConnectionError):
+            await self.drop_profile_reply("customization_update", **uncertain)
+        original = (await self.worker(self.roles.read))["customization_operations"][
+            uncertain["operation"]
+        ]
+        target, restored = self.directory / "bundle", self.directory / "restored"
+        await self.worker(partial(content_backup.backup, self.directory, target))
+        identity = await self.worker(partial(content_backup.restore_backup, target, restored))
+        await self.worker(
+            partial(content_backup.activate_restore, restored, identity, confirm=True)
+        )
+        await self.reopen_profile_host(restored)
+        with self.assertRaises(LibraryError):
+            await self.send("alice", "customization_original", operation=uncertain["operation"])
+        role_state = await self.worker(self.roles.read)
+        await self.send(
+            "controller",
+            "computer_restore_review",
+            revision=str(role_state["revision"]),
+            confirmed=True,
+        )
+        await self.manage("approve", "alice", "alice")
+        self.assertEqual(
+            await self.send("alice", "customization_original", operation=uncertain["operation"]),
+            original,
+        )
+        self.assertIsNone(
+            await self.send("alice", "customization_original", operation=initialized["operation"])
+        )
+        with self.assertRaises(LibraryError):
+            await self.send("alice", "customization_initialize", **initialized)
+        self.assertEqual(
+            (await self.send("alice", "customization_get"))["profile"]["preview"], "Simple"
+        )
+
+    async def test_profile_save_and_receipt_retirement_keep_authority_refresh_separate(self):
+        signals = []
+        delivered = asyncio.Event()
+
+        def observe(scopes):
+            signals.append(scopes)
+            delivered.set()
+
+        await self.send(
+            "alice",
+            "customization_initialize",
+            operation=str(uuid4()),
+            profile=dict(name="Alex", accent="#F59E0B", preview="Realistic"),
+        )
+        remove = self.library.refresh_changes.add(observe)
+        self.addCleanup(remove)
+        baseline = await self.send("alice", "customization_get")
+        operation = str(uuid7())
+        receipt = await self.send(
+            "alice",
+            "customization_update",
+            operation=operation,
+            base_revision=int(baseline["revision"]),
+            field="accent",
+            value="#A855F7",
+        )
+        await asyncio.wait_for(delivered.wait(), 1)
+        profile_scopes = frozenset({"computers", "history", "library", "schedules"})
+        self.assertEqual(signals, [profile_scopes])
+        delivered.clear()
+        await self.send(
+            "alice",
+            "customization_retire",
+            operation=operation,
+            revision=receipt["revision"],
+            fingerprint=receipt["fingerprint"],
+        )
+        self.assertIsNone(await self.send("alice", "customization_original", operation=operation))
+        await asyncio.sleep(0)
+        self.assertEqual(signals, [profile_scopes])
+
+        authority_scopes = profile_scopes | {"boards"}
+        await self.manage("role", "alice", "alice", role="Owner")
+        await asyncio.wait_for(delivered.wait(), 1)
+        self.assertEqual(signals, [profile_scopes, authority_scopes])
+        self.assertEqual((await self.send("alice", "policy"))["role"], "Owner")
+        delivered.clear()
+        await self.manage("revoke", "alice", "alice")
+        await asyncio.wait_for(delivered.wait(), 1)
+        self.assertEqual(signals, [profile_scopes, authority_scopes, authority_scopes])
+        with self.assertRaises(LibraryError):
+            await self.send("alice", "customization_get")
+
+    async def test_verified_profile_receipt_retires_without_allowing_replay(self):
+        probe = await self.send(
+            "alice", "customization_original", operation="00000000-0000-4000-8000-000000000156"
+        )
+        self.assertEqual(probe, {"retirement_version": 1})
+        baseline = await self.send("alice", "customization_get")
+        operation = str(uuid7())
+        draft = dict(
+            operation=operation,
+            base_revision=int(baseline["revision"]),
+            profile=dict(name="Alex", accent="#F59E0B", preview="Realistic"),
+        )
+        receipt = await self.send("alice", "customization_initialize", **draft)
+        self.assertEqual(
+            receipt, await self.send("alice", "customization_original", operation=operation)
+        )
+        ack = dict(
+            operation=operation, revision=receipt["revision"], fingerprint=receipt["fingerprint"]
+        )
+        with self.assertRaises(LibraryError):
+            await self.send("bob", "customization_retire", **ack)
+        with self.assertRaises(LibraryError):
+            await self.send("alice", "customization_retire", **(ack | {"fingerprint": "0" * 64}))
+        self.assertEqual(
+            receipt, await self.send("alice", "customization_original", operation=operation)
+        )
+
+        def fill_receipts():
+            self.roles.change_presentation(
+                self.roles.read()["revision"],
+                lambda value: value["customization_operations"].update(
+                    {str(uuid4()): dict(receipt) for _ in range(255)}
+                ),
+                live,
+            )
+
+        await self.worker(fill_receipts)
+        current = await self.send("alice", "customization_get")
+        update = dict(operation=str(uuid7()), field="preview", value="Simple")
+        with self.assertRaisesRegex(LibraryError, "customization_history_full"):
+            await self.send(
+                "alice", "customization_update", base_revision=int(current["revision"]), **update
+            )
+        await self.send("alice", "customization_retire", **ack)
+        await self.send("alice", "customization_retire", **ack)
+        self.assertIsNone(await self.send("alice", "customization_original", operation=operation))
+        with self.assertRaises(LibraryError):
+            await self.send("alice", "customization_initialize", **draft)
+        current = await self.send("alice", "customization_get")
+        self.assertEqual(current["profile"], draft["profile"])
+        await self.send(
+            "alice", "customization_update", base_revision=int(current["revision"]), **update
+        )
 
     async def test_linked_customizations_use_selected_primary_and_independent_accepted_updates(
         self,
@@ -185,15 +498,91 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         }
         self.assertEqual(rows["alice"]["label"], "Office PC")
         self.assertNotIn("label", rows["bob"])
+        before_rejection = self.roles.path.read_bytes()
         for actor, fields in (
             ("controller", {}),
             ("alice", {"client": "bob"}),
             ("alice", {"app_version": "<unsafe>"}),
+            ("alice", {"platform": "linux"}),
+            ("alice", {"platform": None}),
             ("alice", {"label": " Office PC"}),
             ("alice", {"label": "\ud800"}),
         ):
             with self.assertRaises(LibraryError):
                 await self.send(actor, "client_version", **({"app_version": "1.2.3"} | fields))
+        self.assertEqual(self.roles.path.read_bytes(), before_rejection)
+
+    async def test_platform_report_reopens_separately_and_legacy_report_preserves_it(self):
+        from custom_components.vestahome.connected_client_platform import ClientPlatformStore
+
+        async def computers():
+            status = await self.send("controller", "computer_status")
+            return {row["client"]: row for row in status["computers"]}
+
+        await self.send("alice", "client_version", app_version="1.2.3")
+        before = await self.worker(self.roles.read)
+        for platform in ("Windows", "macOS"):
+            reported = await self.send(
+                "alice", "client_version", app_version="1.2.3", platform=platform
+            )
+            self.assertEqual(set(reported), {"app_version", "policy_revision"})
+            self.assertEqual(
+                reported,
+                await self.send("alice", "client_version", app_version="1.2.3", platform=platform),
+            )
+            rows = await computers()
+            self.assertEqual(rows["alice"]["platform"], platform)
+            self.assertNotIn("platform", rows["bob"])
+
+        await self.send("alice", "client_version", app_version="2.0.0")
+        self.assertEqual((await computers())["alice"]["platform"], "macOS")
+        after = await self.worker(self.roles.read)
+        self.assertEqual(set(before), set(after))
+        self.assertEqual(after["computers"], before["computers"])
+        reopened = ClientPlatformStore(ConnectedRoleStore(self.roles.path))
+        self.assertEqual(await self.worker(lambda: reopened.display(after)), {"alice": "macOS"})
+        changed_binding = {**after, "computers": {**after["computers"]}}
+        changed_binding["computers"]["alice"] = {**after["computers"]["alice"], "token": "new"}
+        self.assertEqual(await self.worker(lambda: reopened.display(changed_binding)), {})
+
+        await self.manage("revoke", "alice", "alice")
+        with self.assertRaises(LibraryError):
+            await self.send("alice", "client_version", app_version="3.0.0", platform="Windows")
+        self.assertEqual((await computers())["alice"]["platform"], "macOS")
+
+    async def test_platform_report_recovers_after_either_file_replace_is_interrupted(self):
+        from os import replace
+
+        from custom_components.vestahome.connected_client_platform import ClientPlatformStore
+
+        sidecar = ClientPlatformStore(self.roles)
+        for destination, platform in ((sidecar.path, "Windows"), (self.roles.path, "macOS")):
+            before = self.roles.path.read_bytes()
+
+            def interrupt(source, target, destination=destination):
+                if target == destination:
+                    raise OSError("synthetic interrupted replacement")
+                return replace(source, target)
+
+            with patch("custom_components.vestahome.computer_policy.os.replace", interrupt):
+                expected = LibraryError if destination == sidecar.path else LibraryStorageError
+                with self.assertRaises(expected):
+                    await self.send(
+                        "alice", "client_version", app_version="1.2.3", platform=platform
+                    )
+            self.assertEqual(self.roles.path.read_bytes(), before)
+            if destination == self.roles.path:
+                await self.reopen_profile_host(self.directory)
+            rows = (await self.send("controller", "computer_status"))["computers"]
+            self.assertNotIn("platform", next(row for row in rows if row["client"] == "alice"))
+            staged = sidecar.path.read_bytes() if destination == self.roles.path else None
+            await self.send("alice", "client_version", app_version="1.2.3", platform=platform)
+            if staged is not None:
+                self.assertEqual(sidecar.path.read_bytes(), staged)
+            roles = await self.worker(self.roles.read)
+            self.assertEqual(
+                await self.worker(partial(sidecar.display, roles)), {"alice": platform}
+            )
 
     async def test_controller_can_inspect_restore_hold_without_releasing_or_approving_it(self):
         def hold():
@@ -281,6 +670,11 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         first_id, second_id = first["id"], second["id"]
         before = self.repository.database._path.read_bytes()
         original = await self.send("alice", "get", identity=first_id)
+        generation = (await self.send("alice", "policy"))["generation"]
+        with self.assertRaises(LibraryError):
+            await self.send(
+                "alice", "get_boards", identities=[first_id, second_id], generation=generation
+            )
         review, operation, result = await self.manage("link", "alice", "bob")
         self.assertTrue(review["shares_private_access"])
         self.assertEqual(review["role"], "User")
@@ -290,6 +684,17 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
         names = await self.send("alice", "find_name", name="Same name")
         self.assertEqual(set(names["ids"]), {first_id, second_id})
         self.assertEqual(await self.send("bob", "get", identity=first_id), original)
+        batch = await self.send(
+            "alice", "get_boards", identities=[first_id, second_id], generation=policy["generation"]
+        )
+        self.assertEqual(batch["generation"], policy["generation"])
+        self.assertEqual(
+            batch["entries"],
+            [
+                await self.send("alice", "get", identity=identity)
+                for identity in (first_id, second_id)
+            ],
+        )
         self.assertEqual(
             await self.send("controller", "computer_original", operation=operation), result
         )

@@ -77,7 +77,7 @@ class SetupDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancelled_setup_is_quiet_and_releases_its_context(self):
         @diagnostics.diagnose_setup("entry")
         async def setup():
-            diagnostics.setup_stage("first_read")
+            diagnostics.setup_stage("board_first_read")
             raise asyncio.CancelledError
 
         with self.assertRaises(asyncio.CancelledError):
@@ -85,6 +85,19 @@ class SetupDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         self.log.assert_not_called()
         self.assertFalse(diagnostics._RECENT)
         self.assertIsNone(diagnostics._CURRENT.get())
+
+    async def test_wrapped_first_read_reports_fixed_cause_without_private_details(self):
+        @diagnostics.diagnose_setup("entry")
+        async def setup():
+            diagnostics.setup_stage("playground_first_read")
+            raise Poison() from LibraryStorageError("library_unavailable")
+
+        with self.assertRaises(Poison):
+            await setup()
+        self.assertEqual(
+            self.log.call_args.args[1:5],
+            ("entry", "playground_first_read", "library_unavailable", "Exception"),
+        )
 
     async def test_logger_failure_cannot_replace_original_setup_failure(self):
         self.log.side_effect = Poison()

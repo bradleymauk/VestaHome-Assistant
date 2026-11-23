@@ -7,6 +7,14 @@ import {roomIcon} from '../custom_components/vestahome/frontend/library-icons.js
 // Source regressions complement rendered review; they do not prove browser paint or focus.
 const source=name=>readFileSync(new URL('../custom_components/vestahome/frontend/'+name,import.meta.url),'utf8');
 
+test('Rotation Publish occupies the same stable date/recurrence area as inline Schedule',()=>{
+  assert.match(styles,/\.desktop-library \.rotation-draft-footer \.rotation-publication\{grid-template-rows:44px 44px 44px;gap:8px;/);
+  assert.match(styles,/\.rotation-publication\[data-schedule-mode="false"\]>\.publish-actions\{grid-row:2\/4;grid-template-columns:minmax\(0,1fr\);/);
+  assert.match(source('rotation-composer-layout.js'),/inlineScheduleControls\(footer.querySelector/);
+  assert.match(styles,/\.rotation-draft-footer \.rotation-publication>div\{grid-column:1;align-self:stretch;/);
+  assert.match(styles,/\.rotation-draft-footer \.rotation-publication>\.publish-actions>\[data-now\]\{height:100%;min-height:44px;max-height:none;width:100%;/);
+});
+
 test('Settings cards keep location at the header edge and counts right aligned without success chatter',()=>{
   assert.match(styles,/\.settings-board-identity\{[^}]*justify-content:space-between/);
   assert.match(styles,/\.settings-category-row>\.muted\{[^}]*text-align:right;[^}]*tabular-nums/);
@@ -57,7 +65,7 @@ test('Deleted name never paints a separate hover rectangle inside the grouped bu
   assert.match(layout,/deleted-row-selection:hover\{box-shadow:none\}/);
   assert.match(layout,/saved-board-row:hover[^}]*\{box-shadow:inset 0 0 0 1px var\(--vh-accent-color\)\}/);
   assert.match(layout,/deleted-row-selection:has\(>\[data-item\]:focus\)\{outline:none\}/);
-  assert.match(layout,/deleted-row-selection\{[^}]*grid-template-columns:minmax\(0,1fr\) fit-content\(110px\)/);
+  assert.match(layout,/saved-row-selection\{[^}]*grid-template-columns:minmax\(0,1fr\) var\(--library-record-category-width\)/);
 });
 
 test('Alignment glyphs fit WPF geometry bounds rather than a padded icon canvas',()=>{

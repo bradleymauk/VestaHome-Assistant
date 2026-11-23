@@ -36,6 +36,19 @@ class Fence:
 
 
 class ConnectedLibraryFixture:
+    def execute_with_delta(self, actor, command, arguments, *, confirmed=False):
+        prepared, generation = self.prepare(actor, command, arguments)
+        return self.request(
+            actor,
+            "execute",
+            command=command,
+            arguments=arguments,
+            generation=generation,
+            token=prepared["token"],
+            confirmed=confirmed,
+            delta=1,
+        )
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -112,6 +125,146 @@ class ConnectedLibraryFixture:
 
 
 class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_saved_board_batch_soft_delete_projects_55_compact_rows_and_preserves_survivor(self):
+        survivor = self.create(name="Keep me")
+        boards = [self.create(name=f"Delete test {index}") for index in range(55)]
+        args = {"identities": [board["id"] for board in boards], "generation": self.generation()}
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            self.prepare("bob", "delete_selected", args)
+        result = self.execute_with_delta("alice", "delete_selected", args)
+        self.assertEqual(result["affected"], 55)
+        self.assertEqual(result["references"], [])
+        self.assertEqual(int(result["generation"]), int(args["generation"]) + 1)
+        rows = result["delta"]["entries"]
+        self.assertEqual([row["id"] for row in rows], args["identities"])
+        self.assertTrue(
+            all(set(row) == {"id", "revision", "deleted_utc", "position"} for row in rows)
+        )
+        self.assertEqual(
+            [int(row["revision"]) for row in rows], [int(row["revision"]) + 1 for row in boards]
+        )
+        self.assertFalse(self.request("alice", "get", identity=survivor["id"])["trashed"])
+
+    def test_oversized_board_restore_delta_keeps_the_committed_receipt(self):
+        board = self.create()
+        self.execute("alice", "delete", self.item_arguments(board))
+        args = {"identities": [board["id"]], "generation": self.generation()}
+        with patch("custom_components.vestahome.connected_library_wire.MAX_BYTES", 512):
+            result = self.execute_with_delta("alice", "restore_selected", args)
+        self.assertNotIn("delta", result)
+        self.assertEqual(result["affected"], 1)
+        self.assertFalse(self.request("alice", "get", identity=board["id"])["trashed"])
+
+    def test_saved_board_delete_response_limit_logs_omission_and_keeps_receipt(self):
+        boards = [self.create(name=f"Limit test {index}") for index in range(4)]
+        args = dict(identities=[board["id"] for board in boards], generation=self.generation())
+        with (
+            patch("custom_components.vestahome.connected_library_wire.MAX_BYTES", 512),
+            self.assertLogs(
+                "custom_components.vestahome.connected_library_delta", level="DEBUG"
+            ) as logs,
+        ):
+            result = self.execute_with_delta("alice", "delete_selected", args)
+        self.assertEqual(
+            logs.output,
+            [
+                "DEBUG:custom_components.vestahome.connected_library_delta:"
+                "Library Saved board batch delete delta unavailable: reason=response_limit"
+            ],
+        )
+        self.assertEqual(result["affected"], 4)
+        self.assertNotIn("delta", result)
+
+    def test_board_restore_batch_projects_the_exact_authorized_selection(self):
+        targets = []
+        for name in ("Restore one", "Restore two"):
+            board = self.create(name=name)
+            deleted = self.execute("alice", "delete", self.item_arguments(board))
+            targets.append(deleted["references"][0])
+        args = {"identities": [row[0] for row in targets], "generation": self.generation()}
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            self.prepare("bob", "restore_selected", args)
+        result = self.execute_with_delta("alice", "restore_selected", args)
+        self.assertEqual(result["references"], [])
+        self.assertEqual(result["affected"], 2)
+        rows = result["delta"]["entries"]
+        self.assertEqual([row["id"] for row in rows], args["identities"])
+        self.assertEqual(
+            [int(row["revision"]) for row in rows], [int(row[1]) + 1 for row in targets]
+        )
+        self.assertTrue(all(not row["trashed"] for row in rows))
+
+    def test_board_purge_batch_projects_the_saved_removal_revisions(self):
+        removed = []
+        for name in ("Purge one", "Purge two"):
+            board = self.create(name=name)
+            deleted = self.execute("alice", "delete", self.item_arguments(board))
+            removed.extend(deleted["references"])
+        result = self.execute_with_delta(
+            "alice",
+            "purge_selected",
+            {
+                "identities": [identity for identity, _ in removed],
+                "generation": self.generation(),
+            },
+        )
+        self.assertEqual(result["references"], [])
+        self.assertEqual(result["affected"], 2)
+        self.assertEqual(result["delta"]["removed"], removed)
+
+    def test_board_category_rename_and_remove_project_member_count(self):
+        identity, revision = self.execute("admin", "add_category", {"name": "Delta folder"})[
+            "references"
+        ][0]
+        renamed = self.execute_with_delta(
+            "admin",
+            "rename_category",
+            dict(identity=identity, revision=revision, name="Renamed folder"),
+        )["delta"]["category"]
+        board = self.create()
+        self.execute("alice", "move", dict(self.item_arguments(board), category_id=identity))
+        result = self.execute_with_delta(
+            "admin",
+            "delete_category",
+            dict(
+                identity=identity,
+                revision=renamed["revision"],
+                generation=self.generation(),
+                disposition="keep",
+            ),
+        )
+        self.assertEqual(result["affected"], 1)
+        self.assertEqual(result["delta"]["entries"], [])
+
+    def test_single_board_edits_project_only_the_affected_record(self):
+        board = self.create()
+        identity = board["id"]
+        revision = board["revision"]
+        for command, fields in (
+            ("rename", {"name": "Renamed"}),
+            ("set_tags", {"tags": ["Sample"]}),
+            ("set_privacy", {"private": True}),
+            ("set_privacy", {"private": False}),
+            ("delete", {}),
+            ("restore", {}),
+            ("delete", {}),
+            ("purge", {}),
+        ):
+            with self.subTest(command=command):
+                result = self.execute_with_delta(
+                    "alice",
+                    command,
+                    dict(identity=identity, revision=revision, **fields),
+                    confirmed=True,
+                )
+                entries = result["delta"]["entries"]
+                if command == "purge":
+                    self.assertEqual(entries, [])
+                else:
+                    self.assertEqual(len(entries), 1)
+                    self.assertEqual(entries[0]["id"], identity)
+                    revision = entries[0]["revision"]
+
     def test_deleter_is_separate_from_saver_and_archive_has_no_explicit_deleter(self):
         original = self.create()
         self.execute("controller", "delete", self.item_arguments(original), confirmed=True)
@@ -430,6 +583,23 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual(changed["ownership"]["creator_computer"], "alice")
         with self.assertRaisesRegex(LibraryError, "duplicate_name"):
             self.create("bob", "Shared own")
+        arguments = dict(name="SHARED OWN", category_id=SAVED_CATEGORY_ID, message=self.message)
+        prepared, generation = self.prepare("bob", "create", arguments)
+        token = prepared["token"]
+        self.assertEqual(
+            self.request(
+                "bob",
+                "execute",
+                command="create",
+                arguments=arguments,
+                generation=generation,
+                token=token,
+                confirmed=False,
+                rejections=1,
+            ),
+            {"rejection": "duplicate_name", "token": token},
+        )
+        self.assertIsNone(self.request("bob", "reconcile", token=token))
 
     def test_failed_precommit_rolls_back_payload_ownership_and_original_outcome(self):
         args = dict(

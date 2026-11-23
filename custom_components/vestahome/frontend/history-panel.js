@@ -8,12 +8,14 @@ import {trashButton} from './library-icons.js';
 import {dialogChrome} from './dialog-chrome.js';
 import {friendlyDateTime,fullDateTime} from './date-display.js';
 import {authorBadge,appendAuthorPreview} from './author-badge.js';
-import {recordIdentity} from './record-identity.js';
+import {recordIdentity,recordTargetBit} from './record-identity.js';
+import {appendRecordListFrame} from './record-row.js';
 import {recordNavigationIndex,recordPageSize} from './record-navigation.js';
 import {buttonFamily} from './button-families.js';
 import {boardFeedback} from './board-feedback.js';
 import {observeQuietly} from './quiet-observation.js';
 import {themedTooltip} from './themed-tooltip.js';
+import {reconcileCategoryRows} from './library-layout.js';
 
 export function historyCaptureWarning(status){
   return status==='failed'?' History save was not confirmed. Open History to review storage; do not republish solely to repair History.':'';
@@ -61,6 +63,8 @@ export class HistoryClient {
   async request(payload) {
     if(this.busy||!this.hass?.callWS||this.hass.connection?.connected===false)throw failure(this.busy?'library_busy':'history_unavailable');
     const hass=this.hass,generation=this.generation;this.busy=true;
+    // Cancelling a hover retires its paint, not the outstanding transport read.
+    let finish;const drain=this.readDrain=new Promise(resolve=>finish=resolve);
     try {
       const reply=await hass.callWS({type:'vestahome/history',payload:JSON.stringify(payload)});
       if(this.hass?.connection!==hass.connection||hass.connection?.connected===false||this.generation!==generation)throw failure('history_session_changed');
@@ -84,7 +88,7 @@ export class HistoryClient {
       }
       return Object.freeze(result);
     } catch(error) {throw failure(typeof error?.code==='string'?error.code:'invalid_history_response');}
-    finally {this.busy=false;}
+    finally {this.busy=false;finish();if(this.readDrain===drain)this.readDrain=null;}
   }
   list() {return this.request({op:'list'});}
   initialize() {return this.request({op:'initialize',confirm:true});}
@@ -121,6 +125,7 @@ export class HistoryPanel {
     this.hover=new BoardHover(this.dialog,(board,message)=>renderer(board,message.bits.flat(),metadata.display,-1,[],'History preview'),{escapeThrough:()=>Boolean(this.manager?.dialog.open),settled:()=>this.manager?.historyWatch?.poke()});
     this.confirm=document.createElement('dialog');this.confirm.setAttribute('aria-labelledby','history-initialize-title');
     this.confirm.innerHTML=`<h2 id="history-initialize-title"></h2><p data-confirm-description></p><footer><button data-cancel autofocus>${UI_LABELS.Cancel}</button><button data-confirm></button></footer>`;
+    this.confirmRecords=document.createElement('ul');this.confirmRecords.className='record-review-list';this.confirmRecords.hidden=true;this.confirm.querySelector('[data-confirm-description]').after(this.confirmRecords);
     workspace.shadowRoot.append(this.confirm);
     this.q('[data-close]').onclick=()=>this.dialog.close();this.q('[data-refresh]').onclick=()=>this.refresh();
     this.q('[data-load]').onclick=()=>this.load();this.q('[data-initialize]').onclick=()=>this.ask('initialize');
@@ -128,14 +133,15 @@ export class HistoryPanel {
     this.confirm.querySelector('[data-cancel]').onclick=()=>this.confirm.close();
     this.confirm.querySelector('[data-confirm]').onclick=()=>this.confirmChoice();
     this.confirm.onclose=()=>{this.confirmAction=null;this.manager?.historyWatch?.poke();if(this.dialog.open)(this.returnFocus?.isConnected?this.returnFocus:this.refreshFocus()).focus();};
-    this.dialog.onclose=()=>{if(this.dialog.open)return;this.epoch++;this.operation=null;this.working=false;this.confirmAction=null;this.confirm.close();this.clear();this.selection=new Set();this.anchor=null;this.scope=null;this.q('[data-entries]').replaceChildren();if(workspace.isConnected)this.closeFocus().focus();};
+    this.dialog.onclose=()=>{if(this.dialog.open)return;this.epoch++;this.operation=null;this.working=false;this.confirmAction=null;this.confirm.close();this.clear();this.selection=new Set();this.anchor=null;this.scope=null;this.historyRows=this.historyContext=this.historyConnection=this.historyRenderer=null;this.q('[data-entries]').replaceChildren();if(workspace.isConnected)this.closeFocus().focus();};
     dialogChrome(this.dialog);dialogChrome(this.confirm,'[data-cancel]');
   }
   q(selector) {if(selector==='[data-detail]'&&this.detail)return this.detail;if(selector==='[data-preview]'&&this.previewElement)return this.previewElement;return this.dialog.querySelector(selector);}
   connect(hass) {this.client.connect(hass);}
   refreshFocus() {return this.manager?.refreshFocus()||this.q('[data-refresh]');}
   disconnect() {this.epoch++;this.operation=null;this.working=false;this.client.disconnect();this.confirm.close();this.dialog.close();this.clear();}
-  clear() {this.hover?.cancel();this.selected=null;this.preview=null;this.q('[data-preview]').replaceChildren();this.q('[data-preview]').classList.remove('rotation-history-preview');this.q('[data-preview]').setAttribute('role','img');this.q('[data-detail]').hidden=true;this.q('[data-load]').disabled=true;}
+  retirePreview(){this.previewVersion=(this.previewVersion||0)+1;this.previewRequest=null;}
+  clear() {this.retirePreview();this.historyCarousel?.dispose();this.historyCarousel=null;this.hover?.cancel();this.selected=null;this.preview=null;this.q('[data-preview]').replaceChildren();this.q('[data-preview]').classList.remove('rotation-history-preview');this.q('[data-preview]').setAttribute('role','img');this.q('[data-detail]').hidden=true;this.q('[data-load]').disabled=true;}
   async open(managed=false) {if(this.manager&&!managed)return this.manager.open('history');if(this.dialog.open)return this.refresh();this.epoch++;const epoch=this.epoch;this.loaded=false;this.rotationDestination=null;if(managed)this.dialog.show();else this.dialog.showModal();await this.workDrain;if(epoch!==this.epoch||!this.dialog.open||!this.workspace.isConnected)return;await this.refresh();if(this.dialog.open&&!this.working)(this.q('[data-entries]').children[0]?.querySelector('[data-history-select]')||this.refreshFocus()).focus();}
   valid(epoch) {if(epoch!==this.epoch||!this.dialog.open||!this.workspace.isConnected)throw failure('history_session_changed');}
   controls() {
@@ -155,11 +161,13 @@ export class HistoryPanel {
   }
   ask(kind,entry=null,focus=null) {
     if(this.working||this.client.pending)return;
+    this.retirePreview();
     if(kind==='delete'&&entry){this.selection=new Set([entry.id]);this.anchor=entry.id;this.clear();this.controls();}
     const identities=this.scope?.entries.filter(value=>this.selection?.has(value.id)).map(value=>value.id)??[];
     if(kind==='delete'&&(!identities.length||!([2,3,4,5].includes(this.scope?.schema_version))))return;
     let payload=kind==='delete'?historyDeletion(this.scope,identities,operationId()):null;if(payload&&this.scope.schema_version===5)payload=this.rotationHistory.deletion(this.scope,payload);
     this.confirmAction={kind,payload,scope:this.scope,epoch:this.epoch,generation:this.client.generation};this.returnFocus=focus??this.q(kind==='delete'?'[data-delete-selected]':kind==='upgrade'?'[data-upgrade]':'[data-initialize]');
+    if(this.confirmRecords){this.confirmRecords.hidden=kind!=='delete';this.confirmRecords.replaceChildren(...(kind==='delete'?this.scope.entries.filter(row=>identities.includes(row.id)).map(row=>{const item=document.createElement('li');item.textContent=[row.target_name,friendlyDateTime(row.published_utc)].join(' · ');return item;}):[]));}
     const text=kind==='delete'?[UI_LABELS.DeleteHistoryConfirmationTitle,UI_LABELS.DeleteHistoryConfirmationHelp,UI_LABELS.DeleteTitleCase]:kind==='upgrade'?['Upgrade History?','Enable observed-board capture and deletion by explicitly upgrading this store. Existing entries, deletion receipts and its identity are preserved. Current and Saved are unchanged. Older integration versions cannot open the upgraded History.','Upgrade History']:['Initialize History?','Create a new empty History only if no store or registration exists. Existing or damaged data will never be overwritten. This does not restore missing History.','Initialize History'];
     this.confirm.querySelector('h2').textContent=text[0];this.confirm.querySelector('[data-confirm-description]').textContent=text[1];const submit=this.confirm.querySelector('[data-confirm]');submit.textContent=text[2];submit.classList.remove('delete-button');submit.removeAttribute('aria-label');submit.removeAttribute('title');if(kind==='delete')submit.classList.add('delete-button');this.confirm.showModal();this.confirm.querySelector('[data-cancel]').focus();
   }
@@ -171,19 +179,20 @@ export class HistoryPanel {
     return this.refresh(true);
   }
   readFailed(error) {
+    this.historyRows=this.historyContext=this.historyConnection=this.historyRenderer=null;
     this.clear();this.selection=new Set();this.anchor=null;this.scope=null;this.q('[data-entries]').replaceChildren();this.q('[data-upgrade]').hidden=true;this.q('[data-initialize]').hidden=true;boardFeedback(this.q('[data-notice]'),this.client.pending?'Deletion outcome is not confirmed. Check the original deletion; do not start another.':error?.code==='stale_history'?'History changed or the original deletion receipt expired. Refresh and review History before a new action. Nothing was replayed.':'History unavailable. Refresh before continuing.','error');
   }
   async run(operation) {
-    if(this.working)return;this.focusAfter=null;this.working=true;const epoch=this.epoch,token=this.operation={};let failed=false;this.controls();
+    if(this.working)return;this.retirePreview();this.focusAfter=null;this.working=true;const epoch=this.epoch,token=this.operation={};let failed=false;this.controls();
     const generation=this.client.generation,connection=this.workspace._hass?.connection;
     const valid=()=>{this.valid(epoch);if(generation!==this.client.generation||connection!==this.workspace._hass?.connection)throw failure('history_session_changed');};
     let finish;const drain=this.workDrain=new Promise(resolve=>finish=resolve);
-    try {if(this.observation)await this.observation;valid();await operation(valid);}
+    try {this.hover?.cancel();if(this.previewRead)await this.previewRead;if(this.observation)await this.observation;if(this.client.readDrain)await this.client.readDrain;valid();await operation(valid);}
     catch(error) {if(epoch===this.epoch&&this.dialog.open){failed=true;this.readFailed(error);}}
     finally {finish();if(this.workDrain===drain)this.workDrain=null;if(this.operation===token){this.working=false;const focus=this.focusAfter;this.focusAfter=null;if(epoch===this.epoch&&this.dialog.open){this.controls();if(failed)(this.client.pending?this.q('[data-check]'):this.readRetry?.button||this.q('[data-refresh]')).focus?.();else if(focus&&!focus.disabled)focus.focus?.();}}this.manager?.historyWatch?.poke();}
   }
   observe(){
-    if(this.working||this.observation||this.client.busy||!this.dialog.open||this.confirm.open||this.client.pending||!this.scope||!this.workspace.isConnected)return;
+    if(this.working||this.previewRead||this.observation||this.client.busy||!this.dialog.open||this.confirm.open||this.client.pending||!this.scope||!this.workspace.isConnected)return;
     const epoch=this.epoch,scope=this.scope,selection=this.selection,preview=this.preview,generation=this.client.generation,connection=this.workspace._hass?.connection;
     const current=()=>epoch===this.epoch&&scope===this.scope&&selection===this.selection&&preview===this.preview&&generation===this.client.generation&&connection===this.workspace._hass?.connection&&this.dialog.open&&this.workspace.isConnected&&!this.working&&!this.confirm.open&&!this.client.pending;
     return observeQuietly(this,{current,read:async()=>await this.rotationHistory?.page()??await this.client.list(),
@@ -191,30 +200,20 @@ export class HistoryPanel {
       failed:error=>{this.readFailed(error);this.controls();}});
   }
   refresh(initialize=false) {
-    if(this.working)return;this.epoch++;this.clear();this.selection=new Set();this.anchor=null;this.scope=null;this.q('[data-initialize]').hidden=true;this.q('[data-upgrade]').hidden=true;const entries=this.q('[data-entries]');entries.replaceChildren();entries.dataset.listState='loading';entries.textContent=UI_LABELS.HistoryLoading;
+    if(!this.working)this.historyRows=this.historyContext=this.historyConnection=this.historyRenderer=null;
+    if(this.working)return;this.epoch++;this.clear();this.selection=new Set();this.anchor=null;this.scope=null;boardFeedback(this.q('[data-notice]'),this.client.pending?'Deletion outcome is not confirmed. Check the original deletion; do not start another.':'',this.client.pending?'error':undefined);this.q('[data-initialize]').hidden=true;this.q('[data-upgrade]').hidden=true;const entries=this.q('[data-entries]');entries.replaceChildren();entries.dataset.listState='loading';entries.textContent=UI_LABELS.HistoryLoading;
     return this.run(async valid=>{
       if(initialize)await this.client.initialize();valid();
       const page=await this.rotationHistory?.page()??await this.client.list();valid();this.scope=page;
       this.adopt(page);
     });
   }
-  adopt(page,{retain=false}={}) {
-    const host=this.q('[data-entries]'),focused=this.workspace?.shadowRoot?.activeElement;
-    const focusedRow=retain?focused?.closest?.('.history-row'):null,focusId=focusedRow?.dataset.identity,focusAction=focused?.dataset?.rowAction;
-    const selection=retain?new Set(page.entries.filter(entry=>this.selection?.has(entry.id)).map(entry=>entry.id)):new Set();
-    const selected=retain&&this.selected&&page.entries.find(entry=>entry.id===this.selected.id&&JSON.stringify(entry)===JSON.stringify(this.selected));
-    const anchor=retain&&page.entries.some(entry=>entry.id===this.anchor)?this.anchor:null;
-    this.scope=page;this.selection=selection;this.anchor=anchor;if(!selected)this.clear();else this.selected=selected;
-    boardFeedback(this.q('[data-notice]'),this.client.pending?'An original deletion needs its outcome checked.':'',this.client.pending?'error':'idle');
-    this.q('[data-initialize]').hidden=page.initialized!==false;this.q('[data-upgrade]').hidden=page.schema_version>=3;
-    this.q('[data-entries]').replaceChildren(...page.entries.map((entry,index)=>{
+  createHistoryRow(binding) {
+      const {entry,index}=binding;
+      const active=()=>this.historyRows?.get(binding.entry.id)===binding&&this.scope===binding.scope&&this.epoch===binding.epoch&&this.client.generation===binding.generation&&this.workspace._hass?.connection===binding.connection&&this.workspace.isConnected&&this.dialog.open;
       const row=document.createElement('div');row.className='history-row';row.dataset.identity=entry.id;row.setAttribute('role','presentation');
       const choice=document.createElement('button');choice.type='button';choice.className='history-select';choice.dataset.historySelect='';choice.tabIndex=index===0?0:-1;choice.setAttribute('role','option');choice.setAttribute('aria-selected','false');choice.setAttribute('aria-keyshortcuts','Delete Control+A Control+Space Shift+ArrowUp Shift+ArrowDown Shift+Home Shift+End');
-      const badge = document.createElement('span');
-      badge.className = 'history-initial';
-      const initial = entry.target_id === null ? 'QuestionMark' : [...entry.target_name][0].toUpperCase();
-      this.renderer(badge, [this.workspace.values.has(initial) ? initial : 'Blank'], this.metadata.display);
-      badge.setAttribute('aria-hidden', 'true');
+      const badge=recordTargetBit(entry.target_id===null?null:entry.target_name,this.renderer,this.workspace.values,this.metadata.display);
       const timestamp = friendlyDateTime(entry.published_utc);
       const {label, date} = recordIdentity((entry.source === 'observed' ? 'Observed on ' : '') + entry.target_name,
         timestamp, {className: 'history-label', dateTime: entry.published_utc});
@@ -223,28 +222,54 @@ export class HistoryPanel {
       tooltipDate.textContent = fullDateTime(entry.published_utc);
       tooltip.append(authorBadge(entry.author, {accent: entry.author_accent, showTooltip: false}), tooltipDate);
       themedTooltip(date, tooltip);
-      choice.setAttribute('aria-description',entry.kind==='rotation'?ROTATION_LABELS.RotationHistoryPublished:entry.source==='playground'?'Playground':entry.source==='observed'?'Observed physical board':'Published physical board');buttonFamily(choice,'Secondary');choice.append(badge,authorBadge(entry.author,{accent:entry.author_accent}),label);
-      const actions=document.createElement('div');actions.className='history-actions';actions.setAttribute('role','group');actions.setAttribute('aria-label',`${entry.target_name} actions`);row.append(choice,actions);
+      choice.setAttribute('aria-description',entry.kind==='rotation'?ROTATION_LABELS.RotationHistoryPublished:entry.source==='playground'?'Playground':entry.source==='observed'?'Observed physical board':'Published physical board');buttonFamily(choice,'Secondary');choice.append(authorBadge(entry.author,{accent:entry.author_accent}),label);
+      const actions=document.createElement('div'),metadata=document.createElement('span');metadata.className='history-record-target';metadata.append(badge);actions.className='history-actions';actions.setAttribute('role','group');actions.setAttribute('aria-label',`${entry.target_name} actions`);appendRecordListFrame(row,choice,metadata,actions,{selectionClass:'record-row-selection'});
       for(const [action,text] of [['delete',UI_LABELS.DeleteTitleCase],['load',entry.kind==='rotation'?ROTATION_LABELS.UseInLibrary:UI_LABELS.UseInPlayground]]) {
         const button=document.createElement('button');button.type='button';button.dataset.rowAction=action;button.textContent=text;button.setAttribute('aria-label',`${text}: ${entry.target_name}`);
         if(action==='delete')trashButton(button,`${text}: ${entry.target_name}`);else{button.className='primary';buttonFamily(button,'Primary');}
-        button.onclick=event=>{event.stopPropagation();if(action==='delete')this.ask('delete',entry,button);else if(entry.kind==='rotation')this.loadRotation(entry);else this.select(entry).then(()=>{if(this.selected===entry&&this.preview)this.load();});};actions.append(button);
+        button.onclick=event=>{event.stopPropagation();if(!active())return;const current=binding.entry;if(action==='delete')this.ask('delete',current,button);else if(current.kind==='rotation')this.loadRotation(current);else this.select(current).then(()=>{if(active()&&this.selected===current&&this.preview)this.load();});};actions.append(button);
       }
-      choice.onclick=event=>{for(const child of this.q('[data-entries]').children)child.querySelector('[data-history-select]').tabIndex=child===row?0:-1;return this.select(entry,event);};choice.onkeydown=event=>this.key(event,entry,index);
-      const scope=this.scope,epoch=this.epoch;if(entry.kind!=='rotation')this.hover?.bind(choice,async()=>{const record=await this.client.get(scope,entry);return {name:entry.target_name,message:record.message};},()=>this.scope===scope&&this.epoch===epoch&&!this.working&&!this.client.pending&&!this.confirm.open);return row;
-    }));
+      choice.onclick=event=>{if(!active())return;for(const child of this.q('[data-entries]').children)child.querySelector('[data-history-select]').tabIndex=child===row?0:-1;return this.select(binding.entry,event);};choice.onkeydown=event=>{if(active())return this.key(event,binding.entry,binding.index);};
+      row.onclick=event=>{if(!active()||event.target.closest('button,input,select,a'))return;if(event.target.closest('[data-detail]')){choice.focus();return;}return choice.onclick(event);};
+      if(entry.kind!=='rotation')this.hover?.bind(choice,async()=>{const entry=binding.entry,record=await this.client.get(binding.scope,entry);return {name:entry.target_name,message:record.message};},()=>active()&&!this.working&&!this.previewRead&&!this.client.pending&&!this.confirm.open);return row;
+  }
+  adopt(page,{retain=false}={}) {
+    const host=this.q('[data-entries]'),focused=this.workspace?.shadowRoot?.activeElement,scrollTop=host.scrollTop,scrollLeft=host.scrollLeft;
+    const context=JSON.stringify([page.store_id,page.schema_version,page.collection,page.policy_revision,this.epoch,this.client.generation,this.metadata.display,[...this.workspace.values],this.workspace.specialBit,new Date().toDateString()]);
+    const sameContext=retain&&this.historyContext===context&&this.historyConnection===this.workspace._hass?.connection&&this.historyRenderer===this.renderer;
+    const focusedRow=retain?focused?.closest?.('.history-row'):null,focusId=focusedRow?.dataset.identity,focusAction=focused?.dataset?.rowAction;
+    const selection=sameContext?new Set(page.entries.filter(entry=>this.selection?.has(entry.id)).map(entry=>entry.id)):new Set();
+    const selected=sameContext&&this.selected&&page.entries.find(entry=>entry.id===this.selected.id&&JSON.stringify(entry)===this.historyRows?.get(entry.id)?.signature);
+    const anchor=sameContext&&page.entries.some(entry=>entry.id===this.anchor)?this.anchor:null;
+    // Retire an in-flight hover's paint before its retained row receives a new scope.
+    this.hover?.cancel();this.scope=page;this.selection=selection;this.anchor=anchor;
+    if(!selected){if(!sameContext||this.selected||this.preview)this.clear();}else this.selected=selected;
+    boardFeedback(this.q('[data-notice]'),this.client.pending?'An original deletion needs its outcome checked.':'',this.client.pending?'error':'idle');
+    this.q('[data-initialize]').hidden=page.initialized!==false;this.q('[data-upgrade]').hidden=page.schema_version>=3;
+    const records=new Map();
+    for(const [index,entry]of page.entries.entries()){
+      const signature=JSON.stringify(entry),prior=sameContext?this.historyRows?.get(entry.id):null;
+      const binding=prior?.signature===signature&&prior.row.parentElement===host?prior:{signature,entry,index,scope:page,epoch:this.epoch};
+      Object.assign(binding,{entry,index,scope:page,epoch:this.epoch,generation:this.client.generation,connection:this.workspace._hass?.connection});
+      binding.row??=HistoryPanel.prototype.createHistoryRow.call(this,binding);records.set(entry.id,binding);
+    }
+    if(!host.children.length)host.textContent='';
+    reconcileCategoryRows(host,[...records.values()].map(binding=>binding.row),{animate:false});
+    this.historyRows=records;this.historyContext=context;this.historyConnection=this.workspace._hass?.connection;this.historyRenderer=this.renderer;
     host.dataset.listState=page.entries.length?'populated':'empty';
     if(!page.entries.length)host.textContent=UI_LABELS.NoHistoryMessages;
     if(retain){
       const rows=[...host.children],row=rows.find(row=>row.dataset.identity===selected?.id);
       if(row&&this.preview)row.append(this.q('[data-detail]'));
-      if(focusId){const next=rows.find(row=>row.dataset.identity===focusId)?.querySelector(focusAction?`[data-row-action="${focusAction}"]`:'[data-history-select]');if(next){for(const row of rows)row.querySelector('[data-history-select]').tabIndex=row.dataset.identity===focusId?0:-1;next.focus();}}
+      if(focusId){const next=rows.find(row=>row.dataset.identity===focusId)?.querySelector(focusAction?`[data-row-action="${focusAction}"]`:'[data-history-select]');if(next){for(const row of rows)row.querySelector('[data-history-select]').tabIndex=row.dataset.identity===focusId?0:-1;next.focus({preventScroll:true});}}
     }
+    if(Number.isFinite(scrollTop))host.scrollTop=scrollTop;if(Number.isFinite(scrollLeft))host.scrollLeft=scrollLeft;
   }
   key(event,entry,index) {
     if(event.target!==event.currentTarget||event.defaultPrevented||event.isComposing||event.altKey||this.working)return;
     const entries=this.scope.entries;
     if(event.key==='Delete'){if(event.repeat)return;event.preventDefault();if(!this.selection?.has(entry.id))this.selection=new Set([entry.id]);this.ask('delete',null,event.currentTarget);return;}
+    if(event.key===' '&&event.repeat)return;
     const modifier=Boolean(event.ctrlKey||event.metaKey);
     if(modifier&&event.key.toLowerCase()==='a'){event.preventDefault();this.selection=new Set(entries.map(value=>value.id));this.anchor=entry.id;this.clear();this.controls();return;}
     const host=this.q('[data-entries]');let next=recordNavigationIndex(event.key,index,entries.length,recordPageSize(host,host.children[index]));
@@ -252,8 +277,9 @@ export class HistoryPanel {
     event.preventDefault();const row=host.children[next];
     for(const child of this.q('[data-entries]').children)child.querySelector('[data-history-select]').tabIndex=child===row?0:-1;row.querySelector('[data-history-select]').focus();
     row.querySelector('[data-history-select]').scrollIntoView?.({block:'nearest'});
-    if(modifier&&event.key!==' ')return;
-    this.select(entries[next],{ctrlKey:modifier&&event.key===' ',shiftKey:event.shiftKey});
+    if(modifier&&!event.shiftKey&&event.key!==' ')return;
+    if(event.shiftKey&&!this.anchor)this.anchor=entry.id;
+    this.select(entries[next],{ctrlKey:modifier&&(event.key===' '||event.shiftKey),shiftKey:event.shiftKey});
   }
   select(entry,event={}) {
     if(this.working)return Promise.resolve();
@@ -261,13 +287,35 @@ export class HistoryPanel {
     this.selection=new Set(selection.identities);this.anchor=selection.anchor;this.clear();this.controls();
     if(this.selection.size!==1)return Promise.resolve();
     const selected=this.scope.entries.find(item=>this.selection.has(item.id));
-    if(selected.kind==='rotation')return this.run(valid=>this.rotationHistory.show(this.scope,selected,valid));
-    return this.run(async valid=>{
-      const record=await this.client.get(this.scope,selected);valid();this.selected=selected;
-      this.preview={record,draftRevision:this.workspace.draft.revision,session:this.workspace.session.generation};
-      this.renderer(this.q('[data-preview]'),record.message.bits.flat(),this.metadata.display,-1,[],'History preview');appendAuthorPreview(this.q('[data-preview]'),entry,{date:entry.published_utc});this.q('[data-detail]').hidden=false;
-      const row=[...this.q('[data-entries]').children].find(row=>row.dataset?.identity===selected.id);if(row)row.append(this.q('[data-detail]'));
-    });
+    this.selected=selected;return this.queuePreview(selected);
+  }
+  queuePreview(selected){
+    // Selection owns metadata immediately. One drained transport read and one
+    // latest intent keep obsolete previews from blocking keys or queuing work.
+    // Foreground run() retires this owner before its normal admission fences.
+    if(this.client.pending||this.confirm?.open||!this.dialog.open||!this.workspace.isConnected||this.workspace._hass?.connection?.connected===false)return Promise.resolve();
+    this.previewRequest={selected,scope:this.scope,selection:this.selection,version:this.previewVersion,epoch:this.epoch,generation:this.client.generation,connection:this.workspace._hass?.connection};
+    if(this.previewRead)return this.previewRead;
+    const drain=Promise.resolve().then(async()=>{
+      while(this.previewRequest){
+        const next=this.previewRequest;this.previewRequest=null;
+        const current=()=>next.version===this.previewVersion&&next.epoch===this.epoch&&next.scope===this.scope&&next.selection===this.selection&&this.selection?.size===1&&this.selection.has(next.selected.id)&&next.generation===this.client.generation&&next.connection===this.workspace._hass?.connection&&next.connection?.connected!==false&&this.dialog.open&&this.workspace.isConnected&&!this.working&&!this.confirm?.open&&!this.client.pending;
+        const valid=()=>{if(!current())throw failure('history_session_changed');};
+        try{
+          this.hover?.cancel();if(this.observation)await this.observation;if(this.client.readDrain)await this.client.readDrain;if(!current())continue;
+          if(next.selected.kind==='rotation'){
+            require(next.scope.schema_version===5&&this.rotationHistory);await this.rotationHistory.show(next.scope,next.selected,valid);valid();
+          }else{
+            const record=await this.client.get(next.scope,next.selected);valid();
+            this.preview={record,draftRevision:this.workspace.draft.revision,session:this.workspace.session.generation};
+            this.renderer(this.q('[data-preview]'),record.message.bits.flat(),this.metadata.display,-1,[],'History preview');appendAuthorPreview(this.q('[data-preview]'),next.selected,{date:next.selected.published_utc});this.q('[data-detail]').hidden=false;
+            const row=[...this.q('[data-entries]').children].find(row=>row.dataset?.identity===next.selected.id);if(row)row.append(this.q('[data-detail]'));
+          }
+          this.controls();
+        }catch(error){if(current()){this.readFailed(error);this.controls();(this.client.pending?this.q('[data-check]'):this.readRetry?.button||this.q('[data-refresh]')).focus?.();}}
+      }
+    }).finally(()=>{if(this.previewRead===drain)this.previewRead=null;this.manager?.historyWatch?.poke();});
+    this.previewRead=drain;return drain;
   }
   remove(payload) {
     if(this.working||!payload)return;

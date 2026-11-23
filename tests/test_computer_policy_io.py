@@ -1,5 +1,6 @@
 """Owned temporary policy files; no HA, credentials or permission relaxation."""
 
+import asyncio
 import errno
 import os
 import tempfile
@@ -13,6 +14,167 @@ from custom_components.vestahome.gateway_approvals import ApprovalError
 
 
 class ComputerPolicyIoTests(unittest.TestCase):
+    def test_two_real_readers_require_both_to_release_before_replace(self):
+        self.change(0)
+        readers = [self.store.path.open("rb"), self.store.path.open("rb")]
+        for reader in readers:
+            self.addCleanup(reader.close)
+        releases = []
+        claims = []
+
+        def release(_delay):
+            readers[len(releases)].close()
+            releases.append(True)
+
+        with patch("custom_components.vestahome.computer_policy.time.sleep", side_effect=release):
+            result = self.store.change(
+                1, lambda value: value.update(auto_approve=False), lambda: claims.append(True)
+            )
+        self.assertEqual(len(releases), 2 if os.name == "nt" else 0)
+        self.assertEqual(claims, [True])
+        for reader in readers:
+            reader.close()
+        self.assertEqual(result, self.store.read())
+        self.assertEqual(list(Path(self.directory.name).glob(".computers-*")), [])
+
+    def test_cancellation_during_replacement_backoff_keeps_original_and_cleans_stage(self):
+        self.change(0)
+        before = self.store.path.read_bytes()
+        claims = []
+        with (
+            patch(
+                "custom_components.vestahome.computer_policy.os.replace",
+                side_effect=PermissionError(),
+            ),
+            patch(
+                "custom_components.vestahome.computer_policy._retryable_replace", return_value=True
+            ),
+            patch(
+                "custom_components.vestahome.computer_policy.time.sleep",
+                side_effect=asyncio.CancelledError,
+            ),
+            self.assertRaises(asyncio.CancelledError),
+        ):
+            self.store.change(
+                1, lambda value: value.update(auto_approve=False), lambda: claims.append(True)
+            )
+        self.assertEqual(claims, [True])
+        self.assertEqual(self.store.path.read_bytes(), before)
+        self.assertEqual(list(Path(self.directory.name).glob(".computers-*")), [])
+
+    def test_unreleased_real_reader_is_bounded_and_never_replaces_the_original(self):
+        self.change(0)
+        before = self.store.path.read_bytes()
+        reader = self.store.path.open("rb")
+        self.addCleanup(reader.close)
+        claims = []
+        with patch("custom_components.vestahome.computer_policy.time.sleep") as sleep:
+            if os.name == "nt":
+                with (
+                    self.assertLogs(
+                        "custom_components.vestahome.computer_policy", level="ERROR"
+                    ) as logs,
+                    self.assertRaises(PermissionError),
+                ):
+                    self.store.change(
+                        1,
+                        lambda value: value.update(auto_approve=False),
+                        lambda: claims.append(True),
+                    )
+                self.assertEqual(self.store.path.read_bytes(), before)
+                self.assertEqual(sleep.call_count, 5)
+                self.assertNotIn(str(self.store.path), "".join(logs.output))
+                self.assertIsNone(logs.records[0].exc_info)
+            else:
+                self.store.change(
+                    1, lambda value: value.update(auto_approve=False), lambda: claims.append(True)
+                )
+                self.assertEqual(sleep.call_count, 0)
+        reader.close()
+        self.assertEqual(claims, [True])
+        self.assertEqual(list(Path(self.directory.name).glob(".computers-*")), [])
+
+    def test_cancellation_after_replace_retains_committed_policy_without_reclaim(self):
+        self.change(0)
+        claims = []
+        with (
+            patch.object(self.store, "_after_replace", side_effect=asyncio.CancelledError),
+            self.assertRaises(asyncio.CancelledError),
+        ):
+            self.store.change(
+                1, lambda value: value.update(auto_approve=False), lambda: claims.append(True)
+            )
+        self.assertEqual(claims, [True])
+        self.assertEqual(self.store.read()["revision"], 2)
+        self.assertFalse(self.store.read()["auto_approve"])
+        self.assertEqual(list(Path(self.directory.name).glob(".computers-*")), [])
+
+    def test_failure_discriminators_distinguish_sharing_from_readonly_without_payloads(self):
+        from custom_components.vestahome.computer_policy import _io_failure
+
+        error = PermissionError(errno.EACCES, "PRIVATE failure")
+        error.winerror = 32
+        with (
+            patch(
+                "custom_components.vestahome.computer_policy._replacement_attributes",
+                return_value=(32, 32),
+            ),
+            self.assertLogs("custom_components.vestahome.computer_policy", level="ERROR") as logs,
+        ):
+            _io_failure("replace", error, ("PRIVATE source", "PRIVATE destination"))
+        self.assertIn("sharing_violation=1 read_only=0", logs.output[0])
+        self.assertNotIn("PRIVATE", logs.output[0])
+        error.winerror = 5
+        with (
+            patch(
+                "custom_components.vestahome.computer_policy._replacement_attributes",
+                return_value=(32, 1),
+            ),
+            self.assertLogs("custom_components.vestahome.computer_policy", level="ERROR") as logs,
+        ):
+            _io_failure("replace", error, ("PRIVATE source", "PRIVATE destination"))
+        self.assertIn("sharing_violation=0 read_only=1", logs.output[0])
+        self.assertNotIn("PRIVATE", logs.output[0])
+
+    def test_real_open_reader_reproduces_windows_replace_denial_without_reclaiming_authority(self):
+        self.change(0)
+        reader = self.store.path.open("rb")
+        self.addCleanup(reader.close)
+        native_replace = os.replace
+        failures = []
+        claims = []
+
+        def replace(source, destination):
+            try:
+                return native_replace(source, destination)
+            except PermissionError as error:
+                failures.append((error.errno, getattr(error, "winerror", 0)))
+                raise
+
+        def release(_delay):
+            reader.close()
+
+        with (
+            patch("custom_components.vestahome.computer_policy.os.replace", side_effect=replace),
+            patch(
+                "custom_components.vestahome.computer_policy.time.sleep", side_effect=release
+            ) as sleep,
+        ):
+            result = self.store.change(
+                1, lambda value: value.update(auto_approve=False), lambda: claims.append(True)
+            )
+        reader.close()
+        self.assertEqual(result, self.store.read())
+        self.assertEqual(claims, [True])
+        if os.name == "nt":
+            self.assertEqual(len(failures), 1)
+            self.assertIn(failures[0][1], (5, 32, 33))
+            self.assertEqual(sleep.call_count, 1)
+        else:
+            self.assertEqual(failures, [])
+            self.assertEqual(sleep.call_count, 0)
+        self.assertEqual(list(Path(self.directory.name).glob(".computers-*")), [])
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -20,6 +182,82 @@ class ComputerPolicyIoTests(unittest.TestCase):
 
     def change(self, revision):
         return self.store.change(revision, lambda value: value.update(auto_approve=True))
+
+    def test_transient_denied_replace_commits_prepared_bytes_with_one_authority_claim(self):
+        self.change(0)
+        original_replace = os.replace
+        failures = []
+        claims = []
+
+        def replace(source, destination):
+            failures.append((source, destination))
+            if len(failures) < 3:
+                raise PermissionError(errno.EACCES, "synthetic denial")
+            original_replace(source, destination)
+
+        with (
+            patch("custom_components.vestahome.computer_policy.os.replace", side_effect=replace),
+            patch(
+                "custom_components.vestahome.computer_policy._retryable_replace", return_value=True
+            ),
+            patch("custom_components.vestahome.computer_policy.time.sleep") as sleep,
+        ):
+            result = self.store.change(
+                1, lambda value: value.update(auto_approve=False), lambda: claims.append(True)
+            )
+        self.assertEqual(result["revision"], 2)
+        self.assertEqual(self.store.read(), result)
+        self.assertEqual(claims, [True])
+        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(len(set(failures)), 1)
+        self.assertEqual(list(Path(self.directory.name).glob(".computers-*")), [])
+
+    def test_denied_replace_never_overwrites_a_policy_changed_during_backoff(self):
+        self.change(0)
+        original_replace = os.replace
+        claims = []
+
+        def changed(_seconds):
+            with patch("custom_components.vestahome.computer_policy.os.replace", original_replace):
+                self.store.change(1, lambda value: value.update(auto_approve=False))
+
+        with (
+            patch(
+                "custom_components.vestahome.computer_policy.os.replace",
+                side_effect=PermissionError(),
+            ) as replace,
+            patch(
+                "custom_components.vestahome.computer_policy._retryable_replace", return_value=True
+            ),
+            patch("custom_components.vestahome.computer_policy.time.sleep", side_effect=changed),
+            self.assertRaises(ApprovalError),
+        ):
+            self.store.change(
+                1, lambda value: value.update(auto_approve=True), lambda: claims.append(True)
+            )
+        self.assertEqual(replace.call_count, 1)
+        self.assertEqual(claims, [True])
+        self.assertFalse(self.store.read()["auto_approve"])
+
+    def test_permanent_denial_is_bounded_and_preserves_original(self):
+        self.change(0)
+        before = self.store.path.read_bytes()
+        with (
+            patch(
+                "custom_components.vestahome.computer_policy.os.replace",
+                side_effect=PermissionError(),
+            ) as replace,
+            patch(
+                "custom_components.vestahome.computer_policy._retryable_replace", return_value=True
+            ),
+            patch("custom_components.vestahome.computer_policy.time.sleep") as sleep,
+            self.assertLogs("custom_components.vestahome.computer_policy", level="ERROR"),
+            self.assertRaises(PermissionError),
+        ):
+            self.change(1)
+        self.assertEqual(replace.call_count, 6)
+        self.assertEqual(sleep.call_count, 5)
+        self.assertEqual(self.store.path.read_bytes(), before)
 
     def test_replacement_diagnostics_use_only_bounded_numeric_attributes(self):
         with (
@@ -119,7 +357,7 @@ class ComputerPolicyIoTests(unittest.TestCase):
                 with self.assertRaises(PermissionError) as raised:
                     self.change(1)
         self.assertIs(raised.exception, failure)
-        self.assertEqual(replace.call_count, 1)
+        self.assertEqual(replace.call_count, 6 if os.name == "nt" else 1)
         self.assertEqual(before, self.store.path.read_bytes())
         self.assertEqual(self.store.read()["revision"], 1)
         self.assertIn("stage=replace code=13 native=32", logs.output[0])

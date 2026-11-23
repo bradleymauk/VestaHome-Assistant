@@ -41,6 +41,7 @@ class ConnectedManagement:
                     request["app_version"],
                     fence.claim,
                     request.get("label"),
+                    request.get("platform"),
                 )
             )
             admission()
@@ -64,15 +65,29 @@ class ConnectedManagement:
                 access.check()
                 store = host.authority.store
                 if op == "computer_status":
+                    from .connected_client_platform import ClientPlatformStore
                     from .connected_customization import headings
 
                     value = store.read()
+                    platforms = ClientPlatformStore(store).display(value)
+                    visible = {
+                        client: row
+                        for client, row in value["computers"].items()
+                        if client not in value.get("forgotten_computers", {})
+                    }
+                    groups = {canonical(value, row["group"]) for row in visible.values()}
                     return dict(
                         revision=str(value["revision"]),
                         auto_approve=value["auto_approve"],
                         restore_pending=value["restore_pending"],
                         **(
-                            {"group_customizations": headings(value)}
+                            {
+                                "group_customizations": {
+                                    group: profile
+                                    for group, profile in headings(value).items()
+                                    if group in groups
+                                }
+                            }
                             if value.get("customizations")
                             else {}
                         ),
@@ -83,13 +98,14 @@ class ConnectedManagement:
                                 group=canonical(value, row["group"]),
                                 role=value["groups"][canonical(value, row["group"])],
                                 app_version=value.get("client_versions", {}).get(client),
+                                **({"platform": platforms[client]} if client in platforms else {}),
                                 **(
                                     {"label": value["client_labels"][client]}
                                     if client in value.get("client_labels", {})
                                     else {}
                                 ),
                             )
-                            for client, row in sorted(value["computers"].items())
+                            for client, row in sorted(visible.items())
                         ],
                     )
                 if op in {"computer_auto", "computer_auto_original"}:

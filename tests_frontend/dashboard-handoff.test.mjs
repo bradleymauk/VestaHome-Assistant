@@ -1,0 +1,137 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DashboardHandoff,prepareDashboardCard,dashboardCardStub,observeDashboardContext,retireDashboardCard,openDashboardRoute,DASHBOARD_RESOURCE,DASHBOARD_ROUTE,DASHBOARD_RESOURCES_ROUTE} from '../custom_components/vestahome/frontend/dashboard-handoff.js';
+
+function hass(boards=[{entry_id:'one',name:'One'}]){
+  const calls=[],value={connection:{connected:true},user:{id:'admin-a',is_admin:true}};
+  value.callWS=async command=>{calls.push(command);return {boards};};return {value,calls};
+}
+test('Explicit selected-board intent uses the documented stub with fresh authorized capabilities only',async()=>{
+  const f=hass();retireDashboardCard();assert.deepEqual(await dashboardCardStub(f.value),{});assert.equal(f.calls.length,0);
+  assert.equal(prepareDashboardCard(f.value,'one','White'),true);
+  assert.deepEqual(await dashboardCardStub(f.value),{entry_id:'one',finish:'White'});
+  assert.deepEqual(await dashboardCardStub(f.value),{entry_id:'one',finish:'White'});
+  assert.deepEqual(f.calls,[{type:'vestahome/capabilities'},{type:'vestahome/capabilities'}]);
+  retireDashboardCard();assert.deepEqual(await dashboardCardStub(f.value),{});
+});
+test('Removed, hidden or denied targets clear the intent instead of carrying a stale board into the picker',async()=>{
+  for(const mode of ['missing','denied']){
+    const f=hass([]);prepareDashboardCard(f.value,'one');
+    if(mode==='denied')f.value.callWS=async()=>{throw new Error('Synthetic private failure');};
+    assert.deepEqual(await dashboardCardStub(f.value),{});
+    f.value.callWS=async()=>({boards:[{entry_id:'one'}]});assert.deepEqual(await dashboardCardStub(f.value),{});
+  }
+});
+test('Connection replacement, sign-out, user change and administrator loss retire the in-memory intent',async()=>{
+  for(const change of [{connection:{connected:true}},{connection:{connected:false}},{user:{id:'other',is_admin:true}},{user:{id:'admin-a',is_admin:false}},{user:null}]){
+    const f=hass();prepareDashboardCard(f.value,'one');observeDashboardContext({...f.value,...change});
+    assert.deepEqual(await dashboardCardStub(f.value),{});
+  }
+  const f=hass();prepareDashboardCard(f.value,'one');assert.equal(prepareDashboardCard({...f.value,user:{id:'admin-a',is_admin:false}},'one'),false);assert.deepEqual(await dashboardCardStub(f.value),{});
+});
+test('Late authorization replies cannot resurrect a replaced, retired or authority-lost intent',async()=>{
+  for(const mode of ['replace','retire','authority']){
+    const f=hass();let release;f.value.callWS=()=>new Promise(resolve=>release=resolve);
+    prepareDashboardCard(f.value,'one');const old=dashboardCardStub(f.value);
+    if(mode==='replace')prepareDashboardCard(f.value,'two');else if(mode==='retire')retireDashboardCard();else observeDashboardContext({...f.value,user:{id:'other',is_admin:true}});
+    release({boards:[{entry_id:'one'},{entry_id:'two'}]});assert.deepEqual(await old,{});
+  }
+});
+test('Dashboard navigation stays on the fixed HA settings route and preserves existing history state',()=>{
+  const state={existing:'router'},calls=[],history={state,pushState:(...args)=>calls.push(args)},host={dispatchEvent:event=>calls.push(event)};
+  assert.equal(openDashboardRoute(history,host),true);assert.deepEqual(calls[0],[state,'',DASHBOARD_ROUTE]);
+  assert.equal(calls[1].type,'location-changed');assert.deepEqual(calls[1].detail,{replace:false});
+  assert.equal(openDashboardRoute(null,host),false);
+});
+test('Authority retirement releases the native picker without waiting for an obsolete capability reply',async()=>{
+  const f=hass();let release;f.value.callWS=()=>new Promise(resolve=>release=resolve);
+  prepareDashboardCard(f.value,'one');const pending=dashboardCardStub(f.value);
+  observeDashboardContext({...f.value,user:{id:'admin-a',is_admin:false}});
+  assert.deepEqual(await pending,{});release({boards:[{entry_id:'one'}]});
+});
+
+class Node{
+  constructor(){this.attrs={};this.children=[];this.style={};this.disabled=false;}
+  setAttribute(key,value){this.attrs[key]=value;}
+  getAttribute(key){return this.attrs[key]??null;}
+  addEventListener(){}
+  append(...children){this.children.push(...children);}
+  prepend(...children){this.children.unshift(...children);}
+  remove(){this.removed=true;}
+  focus(){this.focused=true;}
+  closest(){return this.dialog;}
+  querySelector(){return null;}
+}
+class Dialog extends Node{
+  constructor(){super();this.nodes=new Map();for(const selector of ['h2','[data-board]','[data-resources]','[data-resource]','[data-close]','[data-continue]','[data-error]']){const node=new Node();node.dialog=this;this.nodes.set(selector,node);}}
+  querySelector(selector){return this.nodes.get(selector)??null;}
+  querySelectorAll(selector){return this.nodes.has(selector)?[this.nodes.get(selector)]:[];}
+  showModal(){this.open=true;}
+  close(){this.open=false;this.onclose?.();}
+}
+function workspace(){
+  const f=hass(),button=new Node(),root=new Node();root.querySelector=()=>button;
+  const w={isConnected:true,loading:false,session:{busy:false},entryId:'one',capabilities:{boards:[{entry_id:'one',name:'<private-looking HTML>'}]},hass:f.value,shadowRoot:root,getAttribute:()=> 'White'};
+  return {...f,w,button,owner:new DashboardHandoff(w)};
+}
+test('Workspace action is unavailable to a missing board, offline/non-admin user or in-flight publication',()=>{
+  for(const mode of ['board','offline','user','busy','loading','detached']){
+    const f=workspace();if(mode==='board')f.w.entryId='missing';if(mode==='offline')f.value.connection.connected=false;if(mode==='user')f.value.user.is_admin=false;if(mode==='busy')f.w.session.busy=true;if(mode==='loading')f.w.loading=true;if(mode==='detached')f.w.isConnected=false;
+    f.owner.sync();assert.equal(f.button.disabled,true);assert.equal(f.owner.open(),undefined);
+    assert.ok(f.button.attrs['aria-description']);assert.equal(f.button.title,f.button.attrs['aria-description']);
+    if(mode==='user')assert.match(f.button.attrs['aria-description'],/administrator/);
+  }
+});
+test('Guided dialog uses the selected board as text and explicit native setup/save instructions, without content or persistence writes',async()=>{
+  const saved=Object.getOwnPropertyDescriptor(globalThis,'document');globalThis.document={createElement:tag=>tag==='dialog'?new Dialog():new Node()};
+  try{
+    const f=workspace(),draft={content:'Synthetic draft'},state={current:'Synthetic current'};f.w.draft=draft;f.w.session.state=state;
+    f.owner.open();const dialog=f.owner.dialog;assert.equal(dialog.open,true);assert.equal(dialog.attrs['aria-labelledby'],'dashboard-handoff-title');
+    assert.equal(dialog.querySelector('[data-board]').textContent,'<private-looking HTML>');assert.equal(dialog.innerHTML.includes('<private-looking HTML>'),false);
+    assert.equal(dialog.querySelector('[data-resource]').value,DASHBOARD_RESOURCE);assert.equal(dialog.querySelector('[data-resources]').href,DASHBOARD_RESOURCES_ROUTE);
+    assert.match(dialog.innerHTML,/registered as a/);assert.match(dialog.innerHTML,/Take control/);assert.match(dialog.innerHTML,/Add card → VestaHome board/);assert.match(dialog.innerHTML,/Save/);assert.equal(f.calls.length,0);
+    f.w.entryId='other';f.owner.sync();assert.equal(f.owner.continueButton.disabled,true);assert.match(f.owner.error.textContent,/changed/);
+    f.owner.disconnect();assert.equal(dialog.removed,true);assert.equal(f.w.draft,draft);assert.equal(f.w.session.state,state);assert.equal(f.calls.length,0);
+  }finally{if(saved)Object.defineProperty(globalThis,'document',saved);else delete globalThis.document;retireDashboardCard();}
+});
+test('An open guide pauses for same-context busy/loading without a false or sticky context-change error',()=>{
+  const saved=Object.getOwnPropertyDescriptor(globalThis,'document');globalThis.document={createElement:tag=>tag==='dialog'?new Dialog():new Node()};
+  try{
+    const f=workspace();f.owner.open();
+    for(const property of ['busy','loading']){
+      const target=property==='busy'?f.w.session:f.w;
+      target[property]=true;f.owner.sync();
+      assert.equal(f.owner.continueButton.disabled,true);assert.equal(f.owner.error.textContent,'');assert.equal(f.owner.continue(),false);
+      target[property]=false;f.owner.sync();
+      assert.equal(f.owner.continueButton.disabled,false);assert.equal(f.owner.error.textContent,'');
+    }
+    assert.equal(f.calls.length,0);f.owner.disconnect();
+  }finally{if(saved)Object.defineProperty(globalThis,'document',saved);else delete globalThis.document;retireDashboardCard();}
+});
+
+test('An open guide permanently rejects target/context/authority loss even after the original context returns',()=>{
+  const saved=Object.getOwnPropertyDescriptor(globalThis,'document');globalThis.document={createElement:tag=>tag==='dialog'?new Dialog():new Node()};
+  try{
+    for(const mode of ['entry','connection','offline','user','authority','board']){
+      const f=workspace(),original={entryId:f.w.entryId,connection:f.value.connection,user:f.value.user,boards:f.w.capabilities.boards};f.owner.open();
+      if(mode==='entry')f.w.entryId='other';
+      if(mode==='connection')f.value.connection={connected:true};
+      if(mode==='offline')f.value.connection.connected=false;
+      if(mode==='user')f.value.user={id:'other',is_admin:true};
+      if(mode==='authority')f.value.user={id:'admin-a',is_admin:false};
+      if(mode==='board')f.w.capabilities.boards=[];
+      f.owner.sync();assert.equal(f.owner.continueButton.disabled,true);assert.match(f.owner.error.textContent,/changed/);
+      f.w.entryId=original.entryId;f.value.connection=original.connection;f.value.connection.connected=true;f.value.user=original.user;f.w.capabilities.boards=original.boards;
+      f.owner.sync();assert.equal(f.owner.continueButton.disabled,true);assert.match(f.owner.error.textContent,/changed/);assert.equal(f.owner.continue(),false);assert.equal(f.calls.length,0);
+      f.owner.disconnect();f.owner.open();assert.equal(f.owner.continueButton.disabled,false);assert.equal(f.owner.error.textContent,'');f.owner.disconnect();
+    }
+  }finally{if(saved)Object.defineProperty(globalThis,'document',saved);else delete globalThis.document;retireDashboardCard();}
+});
+
+test('Navigation reentrancy can detach the workspace without erasing the selected-board handoff',async()=>{
+  const saved=new Map(['document','history','window'].map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]));
+  const f=workspace();globalThis.document={createElement:tag=>tag==='dialog'?new Dialog():new Node()};
+  globalThis.history={state:{},pushState:()=>{}};globalThis.window={dispatchEvent:()=>{f.w.isConnected=false;f.owner.disconnect();}};
+  try{f.owner.open();assert.equal(f.owner.continue(),true);assert.deepEqual(await dashboardCardStub(f.value),{entry_id:'one',finish:'White'});assert.deepEqual(f.calls,[{type:'vestahome/capabilities'}]);}
+  finally{for(const [name,descriptor] of saved){if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}retireDashboardCard();}
+});

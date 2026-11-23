@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
+
+test('Owned board overwrite uses one writer review and preserves the captured revision',async()=>{
+  const calls=[],existing={id:'reviewed',revision:'7',name:'Saved title',category_id:'category'},message={bits:[]};
+  const controls={'[data-library-name]':{value:'Saved title'},'[data-category]':{value:'other-category'}};
+  const panel=Object.assign(Object.create(LibraryPanel.prototype),{
+    save:{querySelector:key=>controls[key]},capture:{message},names:{normalize:value=>value},
+    client:{owned:true,find:async()=>existing,get:async()=>({name:'Original category'})},
+    checkCapture(){calls.push('check');},run:(_dialog,action)=>action(()=>{}),
+    mutation:async(command,args)=>{calls.push({command,args});},saved(){calls.push('saved');},
+    show(){assert.fail('The owned writer must not open a redundant overwrite dialog.');}
+  });
+  await panel.saveDraft();
+  assert.deepEqual(calls.find(value=>typeof value==='object'),{command:'overwrite',args:{identity:'reviewed',revision:'7',message}});
+  assert.equal(panel.target.category_name,'Original category');assert.equal(calls.at(-1),'saved');
+});
+
+test('Save review keeps labeled before/after previews, primary confirmation and bounded scrolling',()=>{
+  const root='../custom_components/vestahome/frontend/',ui=readFileSync(new URL(root+'owned-library-ui.js',import.meta.url),'utf8'),styles=readFileSync(new URL(root+'styles.js',import.meta.url),'utf8');
+  assert.match(ui,/data-before-label hidden>Current saved board/);assert.match(ui,/data-after-label hidden>New board content/);
+  assert.match(ui,/data-save-confirm class="primary"/);assert.match(ui,/saveFields\.category/);
+  assert.match(styles,/dialog\.owned-library-review\[data-save-review\][^{]*\{[^}]*max-height:90vh;overflow-y:auto/);
+  assert.match(styles,/shared-quiet-row[^}]*::after\{[^}]*pointer-events:none;background:var\(--vh-text-accent\)/);
+});

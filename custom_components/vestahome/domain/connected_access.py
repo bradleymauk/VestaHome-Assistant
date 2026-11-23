@@ -40,8 +40,11 @@ COLOR_FIELD = "b34fa6e0-4d76-4fcb-9f82-51dad74b0001"
 
 def group_identity(value):
     """Group identifiers are canonical nonempty UUIDs, never friendly names."""
+    if type(value) is not str:
+        return False
     try:
-        return type(value) is str and str(UUID(value)) == value and UUID(value).int != 0
+        identity = UUID(value)
+        return str(identity) == value and identity.int != 0
     except ValueError:
         return False
 

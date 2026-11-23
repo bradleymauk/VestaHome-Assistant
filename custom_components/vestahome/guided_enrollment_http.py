@@ -156,7 +156,9 @@ class EnrollmentProofView(PendingEnrollmentView):
 
     @staticmethod
     async def _admit(records, payload, _request):
-        return _response(records.prove(payload, _verify_client), "proved", 200)
+        pending = records.prove(payload, _verify_client)
+        await records.flush()
+        return _response(pending, "proved", 200)
 
 
 class EnrollmentIdentityView(PendingEnrollmentView):
@@ -189,6 +191,7 @@ class EnrollmentIdentityView(PendingEnrollmentView):
             pending = records.prove(payload, _verify_client)
             signed = sign_installation(key, origin, pending)
             await capture_guided_standing_consent(self._hass, records, pending)
+            await records.flush()
             if self._hass.is_stopping or self._records() is not records:
                 return _error(503, "enrollment_unavailable")
             return web.json_response(signed, headers=_HEADERS)
@@ -214,12 +217,17 @@ class EnrollmentClaimView(PendingEnrollmentView):
             origin = str(request.url.origin()) + "/"
             if not origin.isascii() or len(origin) > 2048:
                 return _error(400, "invalid_enrollment_request")
-            async with self._claim_lock:
-                if self._hass.is_stopping or self._records() is not records:
-                    return _error(503, "enrollment_unavailable")
-                installation = InstallationKey(self._hass.config.path("vestahome-guided-identity"))
-                delivery = EnrollmentDelivery(self._hass, installation)
-                envelope = await delivery.claim(records, payload, origin)
+            if self._hass.is_stopping or self._records() is not records:
+                return _error(503, "enrollment_unavailable")
+            installation = InstallationKey(self._hass.config.path("vestahome-guided-identity"))
+            delivery = EnrollmentDelivery(self._hass, installation)
+            try:
+                envelope = await delivery.claim(records, payload, origin, self._claim_lock)
+            except EnrollmentRequestError as error:
+                if error.code != "enrollment_approval_pending":
+                    raise
+                pending, _, _ = records.delivery_request(payload)
+                return _response(pending, "pending", 202)
             return web.Response(body=envelope, content_type="application/json", headers=_HEADERS)
         except EnrollmentRequestError:
             raise

@@ -1,14 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {SchedulePanel} from '../custom_components/vestahome/frontend/schedule-panel.js';
+import {recordNode} from './record-test-dom.mjs';
 
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 function fixture(){
   const nodes=new Map(),button=close=>({dataset:{},disabled:false,matches:()=>close}),close=button(true),action=button(false),events=[];
-  const node=()=>({textContent:'',hidden:false,disabled:false,setAttribute(){},replaceChildren(){events.push('clear rows');}});
+  const node=()=>{const value=recordNode(),replace=value.replaceChildren.bind(value);value.replaceChildren=(...children)=>{replace(...children);events.push('clear rows');};return value;};
   const panel=Object.assign(Object.create(SchedulePanel.prototype),{epoch:1,working:false,selectedId:'selected',page:{connected:true,state:'ready',store_id:'store',generation:'1',policy_revision:'1',entries:[],targets:[],time_zone:'UTC'},workspace:{isConnected:true,_hass:{connection:{}}},client:{connected:true,generation:1,busy:false,pending:null,writer:{pending:null},reader:{clear:()=>events.push('clear reader')}}});
   panel.dialog={open:true,querySelectorAll:()=>[close,action]};panel.edit={open:false,querySelectorAll:()=>[],querySelector:()=>panel.q('error')};panel.confirm={open:false};
   panel.q=key=>{if(!nodes.has(key))nodes.set(key,node());return nodes.get(key);};panel.syncConnected=()=>events.push('sync');panel.refreshFocus=()=>({focus:()=>events.push('focus')});
+  panel.workspace.capabilities={display:{}};panel.connectedWatch={resume(){},poke(){}};
+  panel.adopt(structuredClone(panel.page));panel.selectedId='selected';events.length=0;
   panel.client.list=async()=>structuredClone(panel.page);return {panel,action,events};
 }
 

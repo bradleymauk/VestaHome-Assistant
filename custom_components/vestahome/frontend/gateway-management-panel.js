@@ -28,7 +28,8 @@ export function enrollmentRequests(value){
   if(!value||Object.keys(value).sort().join()!=='requests,state'||value.state!=='enrollment-requests'||!Array.isArray(value.requests)||value.requests.length>64)throw Error(ERROR);
   const seen=new Set();
   for(const item of value.requests){
-    if(!item||Object.keys(item).sort().join()!==(item.profile===undefined?'label,request':'label,profile,request')||!enrollmentId(item.request)||seen.has(item.request)||typeof item.label!=='string'||!item.label||item.label.trim()!==item.label||new TextEncoder().encode(item.label).length>128||/\p{C}/u.test(item.label))throw Error(ERROR);
+    const keys=['label','request',...(item?.profile===undefined?[]:['profile']),...(item?.approved===undefined?[]:['approved'])].sort().join();
+    if(!item||Object.keys(item).sort().join()!==keys||item.approved!==undefined&&item.approved!==true||!enrollmentId(item.request)||seen.has(item.request)||typeof item.label!=='string'||!item.label||item.label.trim()!==item.label||new TextEncoder().encode(item.label).length>128||/\p{C}/u.test(item.label))throw Error(ERROR);
     if(item.profile!==undefined){const p=item.profile;if(!p||Object.keys(p).sort().join()!=='accent,name,preview'||typeof p.name!=='string'||!p.name.length||p.name.length>100||p.name.trim()!==p.name||/[^\p{L}\p{Nd} ]/u.test(p.name)||!/^#[0-9A-F]{6}$/.test(p.accent)||!['Simple','Realistic'].includes(p.preview))throw Error(ERROR);}
     seen.add(item.request);
   }
@@ -37,27 +38,94 @@ export function enrollmentRequests(value){
 export class GatewayManagementPanel {
   constructor(settings){
     this.settings=settings;this.workspace=settings.workspace;this.host=settings.q('[data-gateway-management]');this.generation=0;this.busy=false;this.state=null;this.unresolved=false;this.enrollments=[];
-    this.host.innerHTML=`<p>Review client pairing requests in this Home Assistant administrator browser. Dedicated client tokens cannot approve themselves. This does not publish, schedule, or activate a client session.</p><section data-gateway-enrollment hidden aria-label="Computer pairing"><h4>${T.pairing}</h4><p>${T.pairingHelp}</p><ul data-gateway-enrollment-requests></ul></section><section aria-label="Installation identity"><h4>Installation identity</h4><p>Use inspect installation to compare this HA installation with the Windows pairing review.</p><dl class="settings-details" data-gateway-installation></dl></section><p data-gateway-summary role="status"></p><dl class="settings-details" data-gateway-details></dl><label class="settings-gateway-consent" data-gateway-consent-label hidden><input type="checkbox" data-gateway-consent>I approve exactly the requested scopes and board grants shown above.</label><section aria-label="Checkpoint management"><h4>Checkpoint management</h4><p data-checkpoint-status role="status"></p><dl class="settings-details" data-checkpoint-details></dl><label data-checkpoint-consent-label class="settings-gateway-consent" hidden><input type="checkbox" data-checkpoint-consent>I reviewed this exact checkpoint. Recovery never trusts an old hash or replays approval; activation does not resume clients.</label></section><p data-gateway-error class="error" role="alert"></p><footer data-gateway-actions><button data-refresh data-gateway-refresh>refresh</button><button data-gateway-context>inspect installation</button><button data-gateway-reject hidden>reject</button><button data-gateway-review hidden>review request</button><button data-gateway-approve class="primary" hidden>approve pairing</button><button data-checkpoint-inspect>inspect checkpoint</button><button data-checkpoint-recover hidden>review recovery</button><button data-checkpoint-activate hidden>review activation</button><button data-checkpoint-confirm class="primary" hidden>confirm activation</button></footer>`;
+    this.host.innerHTML=`<p>Review client pairing requests in this Home Assistant administrator browser. Dedicated client tokens cannot approve themselves. This does not publish, schedule, or activate a client session.</p><section data-gateway-enrollment hidden aria-label="Computer pairing"><h4>${T.pairing}</h4><p>${T.pairingHelp}</p><ul data-gateway-enrollment-requests></ul></section><section aria-label="Installation identity"><h4>Installation identity</h4><p>Use inspect installation to compare this HA installation with the Windows pairing review.</p><dl class="settings-details" data-gateway-installation></dl></section><p data-gateway-summary role="status"></p><dl class="settings-details" data-gateway-details></dl><input type="checkbox" data-gateway-consent hidden><section aria-label="Checkpoint management"><h4>Checkpoint management</h4><p data-checkpoint-status role="status"></p><dl class="settings-details" data-checkpoint-details></dl><label data-checkpoint-consent-label class="settings-gateway-consent" hidden><input type="checkbox" data-checkpoint-consent>I reviewed this exact checkpoint. Recovery never trusts an old hash or replays approval; activation does not resume clients.</label></section><p data-gateway-error class="error" role="alert"></p><footer data-gateway-actions><button data-refresh data-gateway-refresh>refresh</button><button data-gateway-context>inspect installation</button><button data-gateway-reject hidden>reject</button><button data-gateway-review hidden>review request</button><button data-gateway-approve class="primary" hidden>approve pairing</button><button data-checkpoint-inspect>inspect checkpoint</button><button data-checkpoint-recover hidden>review recovery</button><button data-checkpoint-activate hidden>review activation</button><button data-checkpoint-confirm class="primary" hidden>confirm activation</button></footer>`;
     this.checkpoint=new GatewayCheckpointPanel(this);
     this.computers=new ComputerPanel(this);
     this.recovery=new LibraryRecoveryPanel(this);
     this.q('[data-gateway-context]').onclick=()=>this.inspectInstallation();
     this.q('[data-checkpoint-inspect]').onclick=()=>this.checkpoint.run('inspect');for(const operation of ['recover','activate'])this.q(`[data-checkpoint-${operation}]`).onclick=()=>this.checkpoint.run('review',operation);this.q('[data-checkpoint-confirm]').onclick=()=>this.checkpoint.run('confirm',this.checkpoint.operation);this.q('[data-checkpoint-consent]').onchange=()=>this.lock();this.checkpoint.draw();
-    this.q('[data-gateway-refresh]').onclick=()=>this.open();this.q('[data-gateway-review]').onclick=()=>this.act('review');this.q('[data-gateway-approve]').onclick=()=>this.act('approve');this.q('[data-gateway-reject]').onclick=()=>this.act('reject');this.q('[data-gateway-consent]').onchange=()=>this.lock();this.draw();
+    this.q('[data-gateway-refresh]').onclick=()=>this.open();this.q('[data-gateway-review]').onclick=()=>this.confirmReview();this.q('[data-gateway-approve]').onclick=()=>this.act('approve');this.q('[data-gateway-reject]').onclick=()=>this.act('reject');this.q('[data-gateway-consent]').onchange=()=>this.lock();this.draw();
   }
   q(selector){return this.host.querySelector(selector)||this.settings.q(selector);}
   active(){return this.settings.dialog.open&&this.settings.pageName==='vestahome'&&this.workspace.isConnected;}
+  confirmReview(){
+    const request=this.state?.pending,generation=this.generation,connection=this.workspace.hass?.connection;
+    if(request?.state!=='requested'||!this.active()||this.busy||this.opening||this.unresolved)return;
+    this.computers.confirm('Review request','Confirm the requested scopes and board grants shown above.',async()=>{
+      if(generation!==this.generation||connection!==this.workspace.hass?.connection||connection?.connected===false||!sameRequest(request,this.state?.pending)||!this.active())return;
+      const consent=this.q('[data-gateway-consent]');
+      consent.checked=true;
+      try{await this.act('review');}finally{consent.checked=false;}
+    });
+  }
+  async readEnrollments(hass,state){
+    return state.state==='ready'&&!state.pending
+      ?enrollmentRequests(await hass.callWS({type:COMMAND,action:'enrollment-list'})):[];
+  }
+  async refreshPairing(){
+    if(!this.active()||this.busy||this.opening||this.unresolved)return false;
+    const generation=this.generation,hass=this.workspace.hass,connection=hass.connection,original=this.state,enrollments=this.enrollments;
+    const current=()=>this.active()&&generation===this.generation&&connection===this.workspace.hass?.connection
+      &&connection?.connected!==false&&!this.busy&&!this.opening&&!this.unresolved&&original===this.state&&enrollments===this.enrollments;
+    try{
+      const updated=managementState(await hass.callWS({type:COMMAND,action:'status'}));
+      if(!current())return false;
+      const refreshed=await this.readEnrollments(hass,updated);
+      if(!current())return false;
+      const previous=original?.pending,next=updated.pending;
+      const samePending=(!previous&&!next)||sameRequest(previous,next)&&previous.state===next.state&&previous.confirmation===next.confirmation;
+      if(samePending&&original?.state===updated.state&&enrollments.length===refreshed.length
+        &&enrollments.every((entry,index)=>entry.request===refreshed[index].request&&entry.approved===refreshed[index].approved))return;
+      this.state=updated;this.enrollments=refreshed;this.q('[data-gateway-consent]').checked=false;this.draw();
+    }catch{
+      // A quiet read failure leaves the last admitted status available for manual refresh.
+    }
+  }
+  computerPair(client){
+    const pending=this.state?.pending;
+    if(pending?.operation!=='pair'||pending.scopes.length!==1||pending.scopes[0]!=='content'||pending.boards.length)return null;
+    return this.computers.roles?.state?.computers.some(row=>row.client===pending.client&&(client===undefined||row.client===client))?pending:null;
+  }
+  async approveComputerPair(client){
+    const request=this.computerPair(client),generation=this.generation,connection=this.workspace.hass?.connection;
+    const current=()=>generation===this.generation&&connection===this.workspace.hass?.connection&&connection?.connected!==false&&sameRequest(request,this.computerPair(client))&&this.canReviewComputerRequest(this.state?.pending);
+    if(!current())return;
+    if(request.state==='requested')await this.act('review',true);
+    if(current()&&this.state.pending.state==='reviewed')await this.act('approve');
+  }
+  computerUnpair(client){
+    const pending=this.state?.pending;
+    if(pending?.operation!=='unpair')return null;
+    return this.computers.roles?.state?.computers.some(row=>row.client===pending.client&&(client===undefined||row.client===client))?pending:null;
+  }
+  reviewComputerUnpair(client,{deny=false}={}){
+    const request=this.computerUnpair(client),generation=this.generation,connection=this.workspace.hass?.connection;
+    if(!request||!this.canReviewComputerRequest(request))return;
+    const current=()=>generation===this.generation&&connection===this.workspace.hass?.connection&&connection?.connected!==false&&sameRequest(request,this.computerUnpair(client))&&this.canReviewComputerRequest(this.state?.pending);
+    if(deny){
+      this.computers.confirm(T.denyUnpairTitle,T.denyUnpairHelp,()=>{if(current())return this.act('reject');},T.deny,{destructive:true});
+      return;
+    }
+    this.computers.confirm(T.unpairTitle,T.unpairHelp,async()=>{
+      if(!current())return;
+      if(this.state.pending.state==='requested')await this.act('review',true);
+      if(current()&&this.state.pending.state==='reviewed')await this.act('approve');
+    },T.approveUnpair,{destructive:true});
+  }
+  canReviewComputerRequest(pending){
+    return this.active()&&!this.busy&&!this.opening&&!this.unresolved&&['requested','reviewed'].includes(pending?.state);
+  }
   close(){this.generation++;this.opening=false;this.recovery.close();this.computers.close();this.enrollments=[];this.q('[data-gateway-installation]').replaceChildren();this.state=null;this.checkpoint.close();this.q('[data-gateway-consent]').checked=false;this.q('[data-gateway-error]').textContent='';this.draw();}
   lock(){
     this.q('[data-gateway-context]').disabled=this.busy||this.opening===true;
     const pending=this.state?.pending,ready=!this.busy&&!this.opening&&!this.unresolved&&this.state?.state==='ready';
     this.q('[data-gateway-refresh]').disabled=this.busy||this.opening===true;
     this.readRetry?.sync();
-    for(const action of ['review','approve','reject'])this.q(`[data-gateway-${action}]`).hidden=!pending||!['requested','reviewed'].includes(pending.state)||(action==='review'&&pending.state!=='requested')||(action==='approve'&&(pending.state!=='reviewed'||!pending.confirmation));
-    this.q('[data-gateway-review]').disabled=!ready||!this.q('[data-gateway-consent]').checked;
+    for(const action of ['review','approve','reject'])this.q(`[data-gateway-${action}]`).hidden=!pending||Boolean(this.computerUnpair()||(action!=='reject'&&this.computerPair()))||!['requested','reviewed'].includes(pending.state)||(action==='review'&&pending.state!=='requested')||(action==='approve'&&(pending.state!=='reviewed'||!pending.confirmation));
+    this.q('[data-gateway-review]').disabled=!ready;
     this.q('[data-gateway-approve]').disabled=!ready;this.q('[data-gateway-reject]').disabled=!ready;
     this.q('[data-gateway-approve]').textContent=pending?.operation==='unpair'?'approve unpair':'approve pairing';
-    this.q('[data-gateway-consent-label]').hidden=!pending||pending.state!=='requested';this.q('[data-gateway-consent]').disabled=!ready;
+    this.q('[data-gateway-consent]').disabled=!ready;
     for(const button of this.host.querySelectorAll('[data-approve-enrollment],[data-deny-enrollment]'))button.disabled=this.busy;
     this.checkpoint.lock();this.computers?.lock();
   }
@@ -75,12 +143,22 @@ export class GatewayManagementPanel {
       identity.append(authorBadge(entry.profile?.name,{accent:entry.profile?.accent}),name);label.textContent=entry.label;button.textContent=T.approve;button.className='primary';
       button.dataset.approveEnrollment='';button.setAttribute('aria-label','Approve computer '+entry.label);
       button.onclick=()=>this.run('enrollment-approve',{request:entry.request,confirmed:true});
+      button.hidden=entry.approved===true;
       const deny=buttonFamily(document.createElement('button'),'Secondary'),actions=document.createElement('div');
-      deny.textContent=T.deny;deny.dataset.denyEnrollment='';deny.setAttribute('aria-label','Deny computer '+entry.label);
-      deny.onclick=()=>this.run('enrollment-deny',{request:entry.request,confirmed:true});
+      deny.textContent=entry.approved?T.cancelPairing:T.deny;deny.dataset.denyEnrollment='';deny.setAttribute('aria-label',(entry.approved?'Cancel pairing for ':'Deny computer ')+entry.label);
+      deny.onclick=()=>{
+        if(!entry.approved)return this.run('enrollment-deny',{request:entry.request,confirmed:true});
+        const generation=this.generation,connection=this.workspace.hass?.connection;
+        this.computers.confirm(T.cancelPairingTitle,T.cancelPairingHelp,()=>{
+          if(this.active()&&generation===this.generation&&connection===this.workspace.hass?.connection
+            &&this.enrollments.includes(entry))return this.run('enrollment-deny',{request:entry.request,confirmed:true});
+        },T.cancelPairing,{destructive:true});
+      };
+      if(entry.approved)label.textContent+=' · '+T.waitingForClient;
       actions.className='connected-pairing-actions';actions.append(deny,button);
       row.append(identity,label,actions);enrollmentList.append(row);
     }
+    if(this.computers.roles?.state)this.computers.roles.draw();
     this.lock();this.computers.page(this.computers.pageName||'computers');
   }
   async run(action,payload={}){
@@ -96,12 +174,9 @@ export class GatewayManagementPanel {
       }
       const admitted=managementState(result);
       if(action==='status'){
-        this.enrollments=[];
-        if(admitted.state==='ready'&&!admitted.pending){
-          const available=await this.workspace.hass.callWS({type:COMMAND,action:'enrollment-list'});
-          if(!valid())return;
-          this.enrollments=enrollmentRequests(available);
-        }
+        const available=await this.readEnrollments(this.workspace.hass,admitted);
+        if(!valid())return;
+        this.enrollments=available;
       }
       if(action==='review'&&(!sameRequest(original,admitted.pending)||admitted.pending?.state!=='reviewed'||!admitted.pending.confirmation)||action==='approve'&&admitted.state!=='committed'||action==='reject'&&admitted.state!=='rejected'||action==='status'&&!['ready','unavailable'].includes(admitted.state))throw Error(ERROR);
       this.state=admitted;this.unresolved=false;if(action==='approve')this.computers.run('status');this.q('[data-gateway-consent]').checked=false;this.draw();
@@ -123,9 +198,9 @@ export class GatewayManagementPanel {
     finally{this.busy=false;if(valid())this.lock();}
   }
   async open(){if(this.busy||this.opening)return;const generation=++this.generation,connection=this.workspace.hass?.connection;this.opening=true;this.state=null;this.q('[data-gateway-installation]').replaceChildren();this.checkpoint.close();this.q('[data-gateway-consent]').checked=false;this.lock();try{await this.computers.run('status');if(generation===this.generation&&this.active()&&connection===this.workspace.hass?.connection&&connection?.connected!==false){await this.recovery.open();await this.run('status');}}finally{if(generation===this.generation){this.opening=false;this.lock();}}}
-  act(action){
+  act(action,computerConfirmed=false){
     const pending=this.state?.pending;if(this.busy||this.unresolved||!pending)return;
-    if(action==='review'&&(pending.state!=='requested'||!this.q('[data-gateway-consent]').checked))return;
+    if(action==='review'&&(pending.state!=='requested'||!(computerConfirmed&&(this.computerUnpair(pending.client)||this.computerPair(pending.client)))&&!this.q('[data-gateway-consent]').checked))return;
     if(action==='approve'&&(pending.state!=='reviewed'||!pending.confirmation))return;
     if(!['requested','reviewed'].includes(pending.state))return;
     const payload={request:pending.id};if(action==='review'){payload.scopes=[...pending.scopes];payload.boards=[...pending.boards];}if(action==='approve'){payload.confirmation=pending.confirmation;this.unresolved=true;}

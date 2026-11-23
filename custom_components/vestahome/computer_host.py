@@ -166,7 +166,11 @@ class Computers:
         self, client, principal, *, check=None, label=None, customization=None, app_version=None
     ):
         value = self.snapshot
-        if value is None or value["restore_pending"]:
+        if (
+            value is None
+            or value["restore_pending"]
+            or client in value.get("forgotten_computers", {})
+        ):
             raise ApprovalError()
 
         def update(document):
@@ -224,7 +228,7 @@ class Computers:
         reviewer.check_owner(manager.owner)
         return reviewer
 
-    async def approve_guided(self, manager, identity):
+    async def approve_guided(self, manager, identity, payload):
         """Consume only consent bound to this credential and initial content request."""
         pending = manager._request(identity)
         request = pending.submission.request
@@ -238,8 +242,15 @@ class Computers:
             pending.submission.operation_id, request.client, principal.token_id, principal.user_id
         )
         if enrollment is None:
-            manager._discard()
-            raise ApprovalError()
+            # A saved guided credential can also submit a repeat pair after unpair.
+            # Verify the original binding and leave the request for an administrator.
+            try:
+                await manager.recover_pair_review(pending.client, payload, pending.submission)
+            except ApprovalError:
+                if manager.pending is pending:
+                    manager._discard()
+                raise
+            return True
         value = self.snapshot
         if (
             request.operation != "pair"
@@ -252,6 +263,8 @@ class Computers:
             raise ApprovalError()
         reviewer = GuidedConsent(self, manager, value, records, enrollment)
         await self._commit_initial(manager, identity, pending, reviewer, enrollment.request)
+        records.complete_pairing(enrollment)
+        await records.flush()
         return True
 
     async def auto_approve(self, manager, identity):
@@ -318,6 +331,8 @@ class Computers:
                 **pending.enrollment,
             )
             await manager.host.finish_enrollment()
+            await manager.activate_settled()
+            reviewer.check_owner(manager.owner, check_snapshot=False)
             manager._discard()
         except BaseException:
             pending.state, pending.confirmation = "uncertain", None
@@ -410,7 +425,7 @@ class GuidedConsent:
 
     def commit_deadline(self):
         self.check_owner(self.manager.owner)
-        return min(self.enrollment.expires, time.monotonic() + 30)
+        return time.monotonic() + 30
 
     def watch_commit(self, fence):
         self.check_owner(self.manager.owner)

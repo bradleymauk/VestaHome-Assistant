@@ -1,7 +1,5 @@
 import {RotationCarousel,validateRotation,rotationTimingCaption} from './rotation-components.js';
 import {historyCapturedTime as capturedTime} from './library-client.js';
-import {appendAuthorPreview} from './author-badge.js';
-import {isBundledSource} from './bundled-source-identities.js';
 
 // The normal History dialog owns selection, focus, confirmation and deletion.
 // This adapter supplies typed run evidence through that same ordered list.
@@ -76,17 +74,15 @@ export class RotationHistory{
   }
   async show(scope,row,valid){
     const panel=this.panel,{definition,savers}=await this.readAll(scope,row,valid);
+    valid();panel.historyCarousel?.dispose();
     const content=panel.q('[data-preview]');content.replaceChildren();content.classList.add('rotation-history-preview');content.setAttribute('role','group');
     const parameters=document.createElement('p');parameters.className='record-preview-caption';
     const count=definition.entries.length;
     parameters.textContent=rotationTimingCaption(definition)+' · 1–'+count+' of '+count+' acknowledged boards';
     const carousel=document.createElement('div');content.append(carousel);
-    new RotationCarousel(carousel,(host,message,entry)=>{
+    panel.historyCarousel=new RotationCarousel(carousel,(host,message)=>{
       panel.renderer(host,message.bits.flat(),panel.workspace.capabilities.display,-1,[],'Published rotation board');
-      const saver=savers.get(entry.id);
-      if(saver&&!isBundledSource(entry.board))
-        appendAuthorPreview(host,{author:saver.name,author_accent:saver.accent},{date:capturedTime(saver.saved_utc)});
-    }).render(definition.entries);
+    });panel.historyCarousel.render(definition.entries,null,{synced:true,occurrences:definition.entries.map(entry=>({id:entry.id,board:entry.board,private:false,synced:true,last_saver:savers.get(entry.id)??null}))});
     content.append(parameters);
     panel.selected=row;panel.q('[data-detail]').hidden=false;
     const host=[...panel.q('[data-entries]').children].find(element=>element.dataset?.identity===row.id);host?.append(panel.q('[data-detail]'));

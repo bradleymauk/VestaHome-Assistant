@@ -30,3 +30,43 @@ test('Saved-row Schedule hands its captured definition to the existing editor an
 test('A retired or unavailable saved row cannot publish or schedule',async()=>{
   for(const mode of ['retired','unavailable']){const {editor,capture,calls}=fixture();if(mode==='retired')editor.browser.current=()=>false;else capture.available=false;await editor.publish(capture);await editor.schedule(capture);assert.deepEqual(calls,[]);}
 });
+
+test('First Schedule open may advance the panel epoch without discarding the captured rotation',async()=>{
+  const {editor,capture}=fixture();let scheduled;
+  editor.owner.workspace.schedulePanel={epoch:1,dialog:{open:false},page:{state:'ready',connected:true,targets:[{id:'board'}]},async open(){this.epoch++;this.dialog.open=true;},beginEdit(value){scheduled=value;}};
+  await editor.schedule(capture);assert.deepEqual(scheduled.definition.message.definition,capture.definition);
+});
+
+test('Rotation publication mode changes the primary action label without opening Schedule',()=>{
+  const controls=new Map();for(const key of ['[data-mode-now]','[data-schedule]','[data-now]'])controls.set(key,{attributes:{},setAttribute(name,value){this.attributes[name]=value;}});
+  const editor=Object.assign(Object.create(RotationEditor.prototype),{host:{querySelector:selector=>controls.get(selector)}});
+  editor.setPublicationMode(true);assert.equal(editor.scheduleMode,true);assert.equal(controls.get('[data-now]').textContent,'Schedule');assert.equal(controls.get('[data-schedule]').attributes['aria-pressed'],'true');
+  editor.setPublicationMode(false);assert.equal(controls.get('[data-now]').textContent,'Publish');assert.equal(controls.get('[data-mode-now]').attributes['aria-pressed'],'true');
+});
+
+test('Inline rotation modes retain timing and fill the shared publication area without opening a dialog',()=>{
+  const {editor}=fixture(),controls=new Map();
+  for(const key of ['[data-mode-now]','[data-schedule]','[data-now]','[data-publication]'])controls.set(key,{dataset:{},setAttribute(){}});
+  editor.host.querySelector=selector=>controls.get(selector);
+  let syncs=0;const local={value:''};editor.layout={scheduleTiming:{local,calendar:{sync(){syncs++;}}},suggestedDate:()=> '2027-01-01T12:00'};
+  editor.setPublicationMode(true);assert.equal(local.value,'2027-01-01T12:00');assert.equal(controls.get('[data-publication]').dataset.scheduleMode,'true');
+  local.value='2027-01-02T12:00';editor.setPublicationMode(false);editor.setPublicationMode(true);
+  assert.equal(local.value,'2027-01-02T12:00');assert.equal(syncs,3);
+  editor.owner.working=true;editor.setPublicationMode(false);assert.equal(editor.scheduleMode,true);
+});
+
+test('Inline rotation schedule owns the captured draft and rejects changed draft, timing, mode, target or retired editor',async()=>{
+  for(const mode of ['success','draft','date','repeat','mode','target','retired','invalid']){
+    const {editor}=fixture();editor.entries=[{id:'one'},{id:'two'}];editor.definition=()=>({version:1,entries:editor.entries});editor.scheduleMode=true;
+    const local={value:'2027-01-01T12:00',reportValidity:()=>mode!=='invalid'},repeat={value:'weekly'};editor.layout={scheduleTiming:{local,repeat}};
+    let calls=0,created;
+    editor.owner.workspace.schedulePanel={async createRotationInline(definition,valid){
+      if(mode==='draft')editor.entries.push({id:'three'});if(mode==='date')local.value='2027-01-02T12:00';if(mode==='repeat')repeat.value='once';
+      if(mode==='mode')editor.scheduleMode=false;if(mode==='target')editor.target.value='other';if(mode==='retired')editor.retired=true;
+      valid();calls++;created=definition;
+    }};
+    if(['success','invalid'].includes(mode))await editor.schedule();else await assert.rejects(editor.schedule());
+    assert.equal(calls,mode==='success'?1:0,mode);
+    if(created){assert.equal(created.target_id,'board');assert.equal(created.message.kind,'rotation');assert.deepEqual(created.message.definition.entries,[{id:'one'},{id:'two'}]);assert.equal(created.repeat,'weekly');}
+  }
+});

@@ -18,6 +18,13 @@ SHUTDOWN_SECONDS = 60
 _LOGGER = logging.getLogger(__name__)
 
 
+def _retained_executor_job(hass, call):
+    """LibraryShutdown owns completion, including work still running at HA stop."""
+    # Same loop/default executor as HA's helper, without its background-future
+    # cancellation bucket. Cancelling a Future cannot stop its SQLite callable.
+    return hass.loop.run_in_executor(None, call)
+
+
 class LibraryHost:
     """Retain the service through failures, board removal and shutdown drain."""
 
@@ -247,7 +254,7 @@ async def async_setup_library(hass):
     )
     owner = LibraryHost(
         repository,
-        hass.async_add_executor_job,
+        lambda call: _retained_executor_job(hass, call),
         history=HistoryInstallation(hass.config.path(DOMAIN, "history.sqlite3")),
         templates=TemplateStore(hass.config.path(DOMAIN, "templates.sqlite3")),
         schedules=ScheduleStore(hass.config.path(DOMAIN, "schedules.sqlite3")),

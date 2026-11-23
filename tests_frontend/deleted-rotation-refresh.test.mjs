@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
 import {refreshFixture,refreshId,withRefreshClock} from './rotation-refresh-fixture.mjs';
-import {DeletedRotations} from '../custom_components/vestahome/frontend/deleted-rotations.js';
+import {LibraryRecordRotations} from '../custom_components/vestahome/frontend/library-record-rotations.js';
 
 async function fixture(action){return withRecordDom(()=>withRefreshClock(async()=>{
   const base=await refreshFixture({active:false}),{panel,client,root,state,editor}=base;panel.view='deleted';
-  const sidebar=recordNode('aside'),rail=panel.library.querySelector('[data-category-rail]'),content=recordNode(),footer=recordNode();sidebar.dataset.librarySidebar='';content.dataset.libraryContent='';footer.dataset.libraryFooterActions='';sidebar.append(rail);panel.library.append(sidebar,content,footer);
+  const sidebar=recordNode('aside'),rail=panel.library.querySelector('[data-category-rail]'),content=recordNode(),footer=recordNode(),tab=recordNode('button');sidebar.dataset.librarySidebar='';content.dataset.libraryContent='';footer.dataset.libraryFooterActions='';tab.dataset.view='deleted';sidebar.append(rail);panel.library.append(sidebar,content,footer,tab);
   const identity=refreshId(80),entry={id:identity,name:'Deleted',revision:'3',category_id:root,trashed:true,can_edit:true,deleted_utc:'2026-11-04T12:00:00Z'},definition=editor.definition(),original=client.hass;
   client.connect({...original,async callWS(frame){
     if(frame.action==='request'){const request=JSON.parse(frame.payload);let result;
@@ -17,14 +17,27 @@ async function fixture(action){return withRecordDom(()=>withRefreshClock(async()
     }
     return original.callWS(frame);
   }});
-  panel.deletedRotations=new DeletedRotations(panel);const before=editor.draftSnapshot();
+  panel.recordRotations=new LibraryRecordRotations(panel);const before=editor.draftSnapshot();
   try{await action({...base,identity,before});}finally{panel.policyWatch?.cancel();}
 }));}
 
-test('The actual Library refresh stages Deleted first-batch previews under its collection/policy proof and retains the inactive draft',()=>fixture(async({panel,editor,state,identity,before})=>{
-  await panel.items(null,()=>{});assert.equal(panel.deletedRotations.scope.generation,'2');assert.equal(panel.deletedRotations.payloads.has(identity),true);assert.equal(panel.pageScope.authority.policy_revision,'7');assert.equal(editor.draftSnapshot(),before);assert.equal(state.requests.some(row=>['prepare','execute'].includes(row.op)),false);
+test('The Library admits Deleted Boards before requesting any rotation definition and retains the inactive draft',()=>fixture(async({panel,editor,state,identity,before})=>{
+  await panel.items(null,()=>{});assert.equal(panel.recordRotations.scope,null);assert.equal(panel.recordRotations.payloads.size,0);assert.equal(panel.pageScope.authority.policy_revision,'7');
+  assert.equal(state.requests.filter(row=>row.op==='items'&&row.include_categories===true).length,1);
+  assert.equal(state.requests.some(row=>row.op==='categories'),false);
+  assert.equal(state.requests.some(row=>['rotation_items','rotation_categories'].includes(row.op)),false);
+  assert.equal(state.requests.some(row=>row.op.startsWith('rotation_get')),false);
+  await panel.recordRotations.selectSection('rotations');assert.equal(panel.recordRotations.payloads.has(identity),true);
+  assert.equal(editor.draftSnapshot(),before);assert.equal(state.requests.some(row=>['prepare','execute'].includes(row.op)),false);
 }));
 
 test('Authority changes while Deleted payloads are staged cannot reveal rows or leave prior draft captures',()=>fixture(async({panel,state,editor})=>{
-  state.retireDeleted=true;await assert.rejects(panel.items(null,()=>{}),{code:'connected_unauthorized'});assert.equal(panel.deletedRotations.scope,null);assert.equal(panel.deletedRotations.rows.size,0);assert.equal(panel.deletedRotations.payloads.size,0);assert.equal(editor.entries.length,0);assert.equal(panel.pageScope,null);
+  panel.recordRotations.section='rotations';state.retireDeleted=true;await assert.rejects(panel.items(null,()=>{}),{code:'connected_unauthorized'});assert.equal(panel.recordRotations.scope,null);assert.equal(panel.recordRotations.rows.size,0);assert.equal(panel.recordRotations.payloads.size,0);assert.equal(editor.entries.length,0);assert.equal(panel.pageScope,null);
+}));
+
+test('Deferred rotation expansion can refresh the actual page after its generation changes',()=>fixture(async({panel,state,identity})=>{
+  await panel.items(null,()=>{});state.generation='3';
+  await panel.recordRotations.selectSection('rotations');
+  assert.equal(panel.pageScope?.generation,'3');assert.equal(panel.recordRotations.scope?.generation,'3');assert.equal(panel.recordRotations.payloads.has(identity),true);
+  assert.equal(panel.library.querySelector('[data-error]').textContent,'');assert.equal(state.requests.some(row=>['prepare','execute'].includes(row.op)),false);
 }));

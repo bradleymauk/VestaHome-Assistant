@@ -141,14 +141,14 @@ async def websocket_observe(hass, connection, message):
         observation.signal(scopes)
     except asyncio.CancelledError:
         if observation is not None:
-            observation()
+            observation.close()
         else:
             cleanup()
         raise
     except Exception:
         pending()
         if observation is not None:
-            observation()
+            observation.close()
         else:
             cleanup()
         connection.send_error(

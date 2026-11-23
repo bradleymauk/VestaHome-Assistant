@@ -59,6 +59,41 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
     pause = guarded.GuardedLedgerTests.pause
     worker_wait = guarded.GuardedLedgerTests.worker_wait
 
+    async def test_cancel_approved_attempt_revokes_its_delivered_credential(self):
+        from custom_components.vestahome.guided_enrollment import (
+            STATE_KEY as enrollment_key,
+        )
+        from custom_components.vestahome.guided_enrollment import (
+            EnrollmentConsent,
+            PendingEnrollments,
+        )
+        from tests.test_guided_enrollment import payload
+
+        records = self.hass.data[enrollment_key] = PendingEnrollments(lambda: 0)
+        pending = records.begin(payload())
+        proof = json.dumps(
+            dict(
+                version=1,
+                operation=str(pending.request.operation),
+                request=str(pending.request_id),
+                signature="c3ludGhldGlj",
+            )
+        ).encode()
+        records.prove(proof, lambda *_: True)
+        self.manager.computers = SimpleNamespace(snapshot={"revision": 4, "restore_pending": False})
+        approved = records.approve(
+            str(pending.request_id),
+            EnrollmentConsent(self.reviewer.user_id, self.reviewer.token_id, 4),
+        )
+        records.record_delivery(approved, self.token.id)
+        self.auth.async_remove_refresh_token = lambda token: self.auth.revoke_token(token.id)
+        await self.send("enrollment-list")
+        self.assertTrue(self.responses[-1][1]["requests"][0]["approved"])
+        await self.send("enrollment-deny", request=str(pending.request_id), confirmed=True)
+        self.assertEqual(self.responses[-1][1]["state"], "enrollment-denied")
+        self.assertIsNone(self.auth.async_get_refresh_token(self.token.id))
+        self.assertEqual(records.reviewable(include_approved=True), [])
+
     async def asyncSetUp(self):
         await guarded.GuardedLedgerTests.asyncSetUp(self)
         self.principal.close()
@@ -295,7 +330,7 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertFalse(self.ledger.directory.exists())
         await self.review()
-        self.manager.reject(self.reviewer, self.stage)
+        await self.manager.reject(self.reviewer, self.stage)
         self.assertFalse(self.ledger.directory.exists())
 
     async def test_reviewer_revocation_at_worker_boundary_denies_commit(self):
@@ -310,7 +345,7 @@ class ManagementTests(unittest.IsolatedAsyncioTestCase):
             await task
         self.assertEqual(self.manager.pending.state, "uncertain")
         with self.assertRaises((ApprovalError, GatewayAuthorizationError)):
-            self.manager.reject(self.reviewer, self.stage)
+            await self.manager.reject(self.reviewer, self.stage)
 
     async def test_lost_reply_cancellation_retains_write_and_never_replays_approval(self):
         confirmation = (await self.review())["pending"]["confirmation"]

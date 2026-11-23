@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import unicodedata
+from uuid import UUID
 
 from .connected_role_management import operation_id
 from .connected_role_store import canonical
@@ -11,6 +12,8 @@ from .domain.library import LibraryError
 from .gateway_approvals import ApprovalError
 
 FIELDS = frozenset({"name", "accent", "preview"})
+RETIREMENT_PROBE = "00000000-0000-4000-8000-000000000156"
+PROFILE_REFRESH_SCOPES = ("computers", "library", "schedules", "history")
 
 
 def field_value(field, value):
@@ -101,7 +104,45 @@ def request(store, access, message, before_commit):
     if original is not None and original["actor"] != actor:
         raise LibraryError("connected_unauthorized")
     if op == "customization_original":
+        if operation == RETIREMENT_PROBE and original is None:
+            return {"retirement_version": 1}
         return original
+    if operation == RETIREMENT_PROBE:
+        raise LibraryError("invalid_library_request")
+    guarded = UUID(operation).version == 7
+
+    def commit():
+        access.check()
+        before_commit()
+
+    if op == "customization_retire":
+        if (
+            not guarded
+            or type(message["revision"]) is not int
+            or message["revision"] < 1
+            or type(message["fingerprint"]) is not str
+            or re.fullmatch(r"[a-f0-9]{64}", message["fingerprint"]) is None
+            or original is not None
+            and (
+                original["revision"] != message["revision"]
+                or original["fingerprint"] != message["fingerprint"]
+            )
+        ):
+            raise LibraryError("connected_unauthorized")
+        if original is not None:
+            store.change_presentation(
+                current["revision"],
+                lambda value: value["customization_operations"].pop(operation),
+                commit,
+                refresh_scopes=(),
+            )
+        return None
+
+    base_revision = message.get("base_revision")
+    if guarded != ("base_revision" in message) or (
+        guarded and (type(base_revision) is not int or base_revision < 0)
+    ):
+        raise LibraryError("invalid_library_request")
     proposal = {key: value for key, value in message.items() if key not in {"operation", "op"}}
     if op == "customization_initialize":
         proposal = dict(profile=profile(proposal["profile"]))
@@ -111,6 +152,8 @@ def request(store, access, message, before_commit):
         proposal["value"] = field_value(proposal["field"], proposal["value"])
     else:
         raise ApprovalError()
+    if guarded:
+        proposal["base_revision"] = base_revision
     fingerprint = hashlib.sha256(
         json.dumps([op, proposal], sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
@@ -118,6 +161,8 @@ def request(store, access, message, before_commit):
         if original["fingerprint"] != fingerprint:
             raise LibraryError("connected_unauthorized")
         return original
+    if guarded and current["revision"] != base_revision:
+        raise LibraryError("customization_unavailable")
 
     def update(value):
         originals = value.setdefault("customization_operations", {})
@@ -135,13 +180,9 @@ def request(store, access, message, before_commit):
             actor=actor, fingerprint=fingerprint, group=group, revision=value["revision"] + 1
         )
 
-    def commit():
-        access.check()
-        before_commit()
-
-    return store.change_presentation(current["revision"], update, commit)[
-        "customization_operations"
-    ][operation]
+    return store.change_presentation(
+        current["revision"], update, commit, refresh_scopes=PROFILE_REFRESH_SCOPES
+    )["customization_operations"][operation]
 
 
 def merge(value, source, target, primary):
@@ -167,6 +208,9 @@ def decorate(result, value):
     """Resolve admitted ownership references at read time without rewriting originals."""
     for entry in result.get("entries", [result]):
         from .publication_author import resolve
+
+        if "occurrences" in entry:
+            decorate({"entries": entry["occurrences"]}, value)
 
         deleter = entry.pop("_deleter", None)
         if deleter is not None:

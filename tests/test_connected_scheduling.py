@@ -444,6 +444,45 @@ class ConnectedScheduleTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTe
         await self.send("admin", "schedule_change", change=change, private=False, confirmed=True)
         self.assertEqual((await self.send("alice", "schedules"))["entries"], [])
 
+    async def test_batch_cancel_checks_every_row_and_returns_one_original_receipt(self):
+        await self.create()
+        state = await self.worker(self.store.snapshot)
+        fields = definition(target=BOARD)
+        fields["local"] = "2026-11-07T11:00"
+        await self.send(
+            "bob",
+            "schedule_change",
+            change=request(state, id=str(uuid4()), definition=fields),
+            private=True,
+            confirmed=False,
+        )
+        state = await self.worker(self.store.snapshot)
+        targets = [{key: row[key] for key in ("id", "revision")} for row in state["entries"]]
+        change = request(state, "delete_selected", entries=targets, confirm=True)
+        args = dict(change=change, private=False, confirmed=True)
+        with self.assertRaisesRegex((ScheduleError, LibraryError), "connected_unauthorized"):
+            await self.send("alice", "schedule_change", **args)
+        targets[1]["revision"] += 1
+        with self.assertRaisesRegex((ScheduleError, LibraryError), "stale_schedules"):
+            await self.send("admin", "schedule_change", **args)
+        self.assertEqual(await self.worker(self.store.snapshot), state)
+        targets[1]["revision"] -= 1
+        receipt = await self.send("admin", "schedule_change", **args)
+        self.assertEqual(receipt["operation_id"], change["request_id"])
+        self.assertEqual(
+            await self.send(
+                "admin",
+                "schedule_original",
+                store_id=state["store_id"],
+                operation=change["request_id"],
+            ),
+            receipt,
+        )
+        after = await self.worker(self.store.snapshot)
+        self.assertEqual(after["generation"], state["generation"] + 1)
+        self.assertEqual(len(after["receipts"]), len(state["receipts"]) + 1)
+        self.assertEqual(after["entries"], [])
+
     async def enable_quiet(self):
         before = await self.send("admin", "quiet_hours")
         quiet = before["quiet_hours"]

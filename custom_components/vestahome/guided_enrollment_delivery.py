@@ -9,7 +9,7 @@ from homeassistant.auth.models import TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN
 
 from .gateway_management import GatewayManagement
 from .gateway_management_host import STATE_KEY as MANAGEMENT_KEY
-from .guided_enrollment import GUIDED_TOKEN_PREFIX, EnrollmentRequestError
+from .guided_enrollment import CLAIM_WAIT_SECONDS, GUIDED_TOKEN_PREFIX, EnrollmentRequestError
 from .guided_enrollment import STATE_KEY as ENROLLMENT_KEY
 from .guided_enrollment_crypto import _public, seal_credential, verify_claim
 from .guided_enrollment_delivery_store import EnrollmentDeliveryStore
@@ -59,17 +59,24 @@ class EnrollmentDelivery:
         manager._pairing()
         return reviewer.user
 
-    async def claim(self, records, payload, origin):
-        records.delivery_request(payload)
+    async def claim(self, records, payload, origin, delivery_lock):
+        async with delivery_lock:
+            records.delivery_request(payload)
+            key = await self._hass.async_add_executor_job(self._installation.load_or_create)
+            pending, recipient, signature = records.delivery_request(payload)
+            public = _public(key.public_key())
+            claim = verify_claim(origin, pending, public, recipient, signature)
+            if pending.consent is not None:
+                return await self._deliver(records, pending, recipient, claim, key)
+        await records.wait_for_decision(pending, timeout=CLAIM_WAIT_SECONDS)
+        async with delivery_lock:
+            pending, _, _ = records.delivery_request(payload)
+            if pending.consent is None:
+                raise EnrollmentRequestError("enrollment_approval_pending")
+            return await self._deliver(records, pending, recipient, claim, key)
+
+    async def _deliver(self, records, pending, recipient, claim, key):
         hass = self._hass
-        key = await hass.async_add_executor_job(self._installation.load_or_create)
-        pending, recipient, signature = records.delivery_request(payload)
-        public = _public(key.public_key())
-        claim = verify_claim(origin, pending, public, recipient, signature)
-        if not records.current(pending):
-            raise EnrollmentRequestError("enrollment_delivery_uncertain")
-        if pending.consent is None:
-            raise EnrollmentRequestError("enrollment_approval_pending")
         user = self._require(records, pending)
         binding = hashlib.sha256(claim).hexdigest()
         operation = str(pending.request.operation)
@@ -102,7 +109,9 @@ class EnrollmentDelivery:
             body = json.dumps(envelope, separators=(",", ":")).encode("ascii")
             await hass.async_add_executor_job(store.commit, operation, binding, body)
             self._require(records, pending)
-            records.record_delivery(pending, refresh.id)
+            delivered = records.record_delivery(pending, refresh.id)
+            await records.flush()
+            self._require(records, delivered)
         except BaseException:
             if refresh is not None:
                 hass.auth.async_remove_refresh_token(refresh)

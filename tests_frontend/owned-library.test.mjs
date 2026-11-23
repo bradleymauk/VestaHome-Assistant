@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {observationConnection,observe} from './rotation-refresh-fixture.mjs';
 import assert from 'node:assert/strict';
 import {LibraryClient,ownedLibraryRead} from '../custom_components/vestahome/frontend/library-client.js';
 import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
@@ -45,21 +46,20 @@ test('Controller projection rejects private or incomplete ownership and refuses 
 });
 
 test('Owned policy changes erase visible rows previews hover and counts; late closed replies cannot touch the view',async()=>{
-  const previous=globalThis.setTimeout;
-  try{
     for(const mode of ['changed','failed','closed']){
-      const callbacks=[],events=[],nodes=new Map();globalThis.setTimeout=callback=>{callbacks.push(callback);return callbacks.length;};
-      let finish;const reply=new Promise(resolve=>{finish=resolve;});
+      const events=[],nodes=new Map(),connection=observationConnection();
+      let finish,started;const reply=new Promise(resolve=>{finish=resolve;}),reading=new Promise(resolve=>{started=resolve;});
       const panel=Object.create(LibraryPanel.prototype);
       Object.assign(panel,{epoch:1,librarySession:1,pageScope:{generation:'1'},pageEntries:[entry],categoryPage:{counts:'old'},railReady:true,galleryReady:true,working:false,
-        client:{owned:true,busy:false,ownedPolicy:mode==='failed'?async()=>{throw Error('revoked');}:()=>reply},
+        workspace:{isConnected:true,_hass:{connection},capabilities:{observation_version:1}},
+        client:{owned:true,busy:false,ownedPolicy:mode==='failed'?async()=>{started();throw Error('revoked');}:()=>{started();return reply;}},
         library:{open:true,dataset:{libraryLoading:'true'},removeAttribute(name){events.push(name);},querySelector(selector){if(!nodes.has(selector))nodes.set(selector,{replaceChildren(){events.push(selector);}});return nodes.get(selector);}},
         cancelLibraryHover:()=>events.push('hover'),hoverTitle:{replaceChildren:()=>events.push('hover-name')},clearInlineLibraryPreview:()=>events.push('inline'),clearSelection:()=>events.push('selection'),buttons:()=>events.push('buttons')});
-      panel.watchOwnedLibrary();assert.equal(callbacks.length,1);const task=callbacks[0]();
+      panel.watchOwnedLibrary();const task=observe(panel);await reading;
       if(mode==='closed')panel.library.open=false;
       finish({generation:'2'});await task;
       if(mode==='closed'){assert.deepEqual(events,[]);assert.equal(panel.pageEntries.length,1);}
       else{assert.equal(panel.pageScope,null);assert.equal(panel.categoryPage,null);assert.deepEqual(panel.pageEntries,[]);assert.ok(events.includes('hover-name'));assert.ok(events.includes('[data-items]'));assert.equal(panel.galleryReady,false);assert.equal(panel.library.dataset.libraryLoading,'false');assert.ok(events.includes('aria-busy'));}
+      panel.policyWatch.cancel();
     }
-  }finally{globalThis.setTimeout=previous;}
 });

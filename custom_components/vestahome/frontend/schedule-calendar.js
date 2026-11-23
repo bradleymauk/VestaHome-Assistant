@@ -8,6 +8,16 @@ function weekStart(locale, preference) {
   return ((region.getWeekInfo?.() ?? region.weekInfo)?.firstDay ?? 1) % 7;
 }
 
+function scheduleTimeFormat(settings, browserLanguage) {
+  const language = settings?.language || browserLanguage;
+  const preference = settings?.time_format;
+  const hour12 = preference === '12' || (preference !== '24' &&
+    new Intl.DateTimeFormat(preference === 'system' ? browserLanguage : language, {
+      hour:'numeric',
+    }).resolvedOptions().hour12);
+  return {language, hour12};
+}
+
 export function scheduleCalendar(input, getLocale, getDefault) {
   const doc = input.ownerDocument;
   const field = doc.createElement('div');
@@ -18,10 +28,11 @@ export function scheduleCalendar(input, getLocale, getDefault) {
   button.setAttribute('aria-expanded', 'false');
   button.innerHTML = '<span></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v15H4zM4 10h16M8 3v5m8-5v5"/></svg>';
   const caption = button.querySelector('span');
+  const timeFormat = () => scheduleTimeFormat(getLocale(), doc.defaultView.navigator.language);
   const sync = () => {
-    const locale = getLocale()?.language || doc.defaultView.navigator.language;
-    caption.textContent = input.value ? new Intl.DateTimeFormat(locale, {
-      dateStyle:'short', timeStyle:'short', timeZone:'UTC',
+    const {language, hour12} = timeFormat();
+    caption.textContent = input.value ? new Intl.DateTimeFormat(language, {
+      dateStyle:'short', timeStyle:'short', timeZone:'UTC', hour12,
     }).format(new Date(input.value + 'Z')) : 'Choose date and time';
     button.setAttribute('aria-label', 'Choose schedule date and time: ' + caption.textContent);
   };
@@ -43,20 +54,37 @@ export function scheduleCalendar(input, getLocale, getDefault) {
   const timeOptions = doc.createElement('div');
   timeOptions.className = 'schedule-calendar-time-options';
   timeLabel.append(timeOptions);
-  function timePicker(count, label) {
+  function timePicker(container, count, label, formatLabel = value => value) {
     const select = doc.createElement('select');
     const choices = Array.from({length:count}, (_, index) => {
       const value = String(index).padStart(2, '0');
-      return {id:value, name:value};
+      return {id:value, name:formatLabel(value, index)};
     });
     select.append(...choices.map(choice => new Option(choice.name, choice.id)));
-    timeOptions.append(select);
-    timeOptions.append(selectionPicker(select, {groups:[{areas:choices}], label,
+    container.append(select);
+    container.append(selectionPicker(select, {groups:[{areas:choices}], label,
       renderItem:choice=>doc.createTextNode(choice.name)}));
     return select;
   }
-  const hours = timePicker(24, 'Hour');
-  const minutes = timePicker(60, 'Minute');
+  const hourOptions = doc.createElement('div');
+  hourOptions.className = 'schedule-calendar-hour';
+  timeOptions.append(hourOptions);
+  const minutes = timePicker(timeOptions, 60, 'Minute');
+  let hours;
+  let hourFormatKey;
+  function refreshHours() {
+    const {language, hour12} = timeFormat();
+    const key = language + ':' + hour12;
+    if (key === hourFormatKey) return;
+    hours?.disposeAreaPicker();
+    hourOptions.replaceChildren();
+    const formatter = hour12 && new Intl.DateTimeFormat(language, {
+      hour:'numeric', hour12:true, timeZone:'UTC',
+    });
+    hours = timePicker(hourOptions, 24, 'Hour',
+      (value, hour) => formatter ? formatter.format(Date.UTC(2026, 0, 1, hour)) : value);
+    hourFormatKey = key;
+  }
   const apply = doc.createElement('button');
   apply.type = 'button';
   apply.className = 'primary';
@@ -135,6 +163,7 @@ export function scheduleCalendar(input, getLocale, getDefault) {
     if (popup.matches(':popover-open')) { popup.hidePopover(); return; }
     const value = input.value || getDefault();
     selected = value.slice(0, 10);
+    refreshHours();
     hours.value = value.slice(11, 13);
     minutes.value = value.slice(14, 16);
     hours.syncSelectionPicker();

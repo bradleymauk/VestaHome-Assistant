@@ -3,6 +3,7 @@
 import re
 import unicodedata
 
+from .domain.library import LibraryError
 from .gateway_approvals import ApprovalError
 
 
@@ -40,7 +41,7 @@ def computer_label(value):
     return value
 
 
-def report(store, access, reported, before_commit, label=None):
+def report(store, access, reported, before_commit, label=None, client_platform=None):
     reported = version(reported)
     if label is not None:
         label = computer_label(label)
@@ -49,8 +50,18 @@ def report(store, access, reported, before_commit, label=None):
         raise ApprovalError()
     current = store.read()
     client = access.actor.client
-    if current.get("client_versions", {}).get(client) != reported or (
-        label is not None and current.get("client_labels", {}).get(client) != label
+    platforms = None
+    if client_platform is not None:
+        from .connected_client_platform import ClientPlatformStore, platform
+
+        client_platform = platform(client_platform)
+        platform_store = ClientPlatformStore(store)
+        if platform_store.display(current).get(client) != client_platform:
+            platforms = platform_store
+    if (
+        current.get("client_versions", {}).get(client) != reported
+        or (label is not None and current.get("client_labels", {}).get(client) != label)
+        or platforms is not None
     ):
 
         def change(value):
@@ -62,5 +73,14 @@ def report(store, access, reported, before_commit, label=None):
             access.check()
             before_commit()
 
-        current = store.change_presentation(current["revision"], change, commit)
+        def commit_metadata():
+            if platforms is None:
+                commit()
+            else:
+                try:
+                    platforms.record(current, client, client_platform, commit)
+                except ApprovalError, OSError, ValueError:
+                    raise LibraryError("client_platform_unavailable") from None
+
+        current = store.change_presentation(current["revision"], change, commit_metadata)
     return dict(app_version=reported, policy_revision=str(current["revision"]))

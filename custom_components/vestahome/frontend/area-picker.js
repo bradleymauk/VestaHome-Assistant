@@ -25,7 +25,7 @@ export function areaPicker(select,{hass,areas,label=T.area}){
 }
 
 // Shared popover behavior keeps keyboard, theme and owner admission identical.
-export function selectionPicker(select,{groups,label,empty=false,renderItem=null,action=null}){
+export function selectionPicker(select,{groups,label,empty=false,renderItem=null,action=null,popupWidthScale=1}){
   select.disposeAreaPicker?.();select.hidden=true;
   const view=document.defaultView||globalThis.window,host=document.createElement('div'),trigger=document.createElement('button'),popup=document.createElement('div');
   host.className='area-picker';trigger.type='button';trigger.className='area-trigger';trigger.dataset.boardRowAction='';
@@ -56,13 +56,13 @@ export function selectionPicker(select,{groups,label,empty=false,renderItem=null
     const divider=document.createElement('div'),footer=document.createElement('div'),button=document.createElement('button');
     divider.className='area-action-divider';divider.setAttribute('role','presentation');
     footer.className='area-action-footer';footer.setAttribute('role','presentation');
-    button.type='button';button.className='primary';button.textContent=action.label;
+    button.type='button';button.className='area-footer-action';button.textContent=action.label;
     button.setAttribute('role','option');button.setAttribute('aria-label',action.accessibleLabel);
     button.onclick=()=>{if(select.disabled||trigger.disabled)return;close(true);action.run();};
     choices.push(button);footer.append(button);popup.append(divider,footer);
   }
   const place=()=>{
-    const rect=trigger.getBoundingClientRect(),width=Math.min(rect.width,(view?.innerWidth||1200)-16),below=(view?.innerHeight||800)-rect.bottom-12,above=rect.top-12,up=below<160&&above>below,height=Math.max(80,Math.min(360,up?above:below));
+    const rect=trigger.getBoundingClientRect(),width=Math.min(rect.width*popupWidthScale,(view?.innerWidth||1200)-16),below=(view?.innerHeight||800)-rect.bottom-12,above=rect.top-12,up=below<160&&above>below,height=Math.max(80,Math.min(360,up?above:below));
     popup.style.width=`${width}px`;popup.style.left=`${Math.max(8,Math.min(rect.left,(view?.innerWidth||1200)-width-8))}px`;popup.style.top=up?'auto':`${rect.bottom+4}px`;popup.style.bottom=up?`${(view?.innerHeight||800)-rect.top+4}px`:'auto';popup.style.maxHeight=`${height}px`;
   };
   const open=()=>{
@@ -98,6 +98,9 @@ export const areaPickerStyles=`
   .area-options{position:fixed;inset:auto;margin:0;padding:4px 0;overflow:auto;box-sizing:border-box;border:1px solid var(--divider-color);border-radius:8px;background:var(--card-background-color);color:var(--vh-text-primary);box-shadow:0 8px 24px rgb(0 0 0 / .3);}
   .area-action-divider{margin:6px 10px;border-top:1px solid var(--divider-color);}
   .area-action-footer{display:flex;justify-content:center;padding:2px 10px 6px;}
+  .board-target-options .area-action-divider{margin-inline:8px;border-color:var(--vh-text-accent);}
+  :host .board-target-options button.area-footer-action{width:100%;min-height:34px;padding:4px 12px;border:1px solid transparent;background:transparent;color:var(--vh-text-accent);}
+  :host .board-target-options button.area-footer-action:is(:hover,:focus-visible){background:var(--vh-surface-selected);}
   .area-floor{display:flex;align-items:center;gap:8px;padding:10px 12px;color:var(--vh-text-primary);background:color-mix(in srgb,var(--vh-accent-color) 14%,var(--vh-surface-inset));border-block:1px solid var(--vh-border-subtle);font-weight:600;}
   :host .area-picker .area-options button.area-option{display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;min-height:36px;padding:7px 12px 7px 32px;border:0;border-radius:0;background:transparent;color:var(--vh-text-primary);text-align:start;}
   :host .area-picker .area-options button.area-option[data-no-area]{padding-inline-start:12px;}

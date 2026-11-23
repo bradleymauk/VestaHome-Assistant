@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Draft,EDIT_TEXT} from '../custom_components/vestahome/frontend/editor.js';
+import {boardDisplayName} from '../custom_components/vestahome/frontend/board-identity.js';
+import {flagshipPreviewGeometry,previewBitFace} from '../custom_components/vestahome/frontend/preview-geometry.js';
+import {prepareDashboardCard,retireDashboardCard} from '../custom_components/vestahome/frontend/dashboard-handoff.js';
 
 // Exercise production event routing without a DOM package, browser, clipboard or
 // HA server. This supplements, not replaces, the authored actual-browser cases.
@@ -9,9 +12,80 @@ for(const name of ['HTMLElement','customElements','window'])saved.set(name,Objec
 globalThis.HTMLElement=class {};
 globalThis.customElements={get:name=>registry.get(name),define:(name,value)=>registry.set(name,value)};
 globalThis.window={};
-let Workspace,renderBoard;
-try {({renderBoard}=await import('../custom_components/vestahome/frontend/index.js'));Workspace=registry.get('vestahome-workspace');}
+let Workspace,renderBoard,boardCard;
+try {({renderBoard}=await import('../custom_components/vestahome/frontend/index.js'));Workspace=registry.get('vestahome-workspace');boardCard=window.customCards.find(card=>card.type==='vestahome-board-card');}
 finally {for(const [name,descriptor] of saved){if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}}
+
+test('dashboard suggests the exact physical board using its HA device identity',()=>{
+  const entityId='binary_sensor.renamed_connection';
+  const hass={user:{is_admin:true},entities:{[entityId]:{platform:'vestahome',translation_key:'connection',device_id:'device'}},devices:{device:{identifiers:[['vestahome','board-entry']]}}};
+  assert.deepEqual(boardCard.getEntitySuggestion(hass,entityId),{config:{type:'custom:vestahome-board-card',entry_id:'board-entry'}});
+  assert.equal(boardCard.getEntitySuggestion({...hass,user:{is_admin:false}},entityId),null);
+  hass.devices.device.identifiers.push(['vestahome','second-entry']);
+  assert.equal(boardCard.getEntitySuggestion(hass,entityId),null);
+  assert.equal(boardCard.getEntitySuggestion(hass,'binary_sensor.unrelated'),null);
+});
+
+test('dashboard editor discards a board catalog returned after disconnection',async()=>{
+  const Editor=registry.get('vestahome-board-card-editor');
+  const editor=Object.create(Editor.prototype);
+  editor.status={};
+  editor.render=()=>{};
+  let release;
+  const pending=editor.loadBoards({callWS:request=>{
+    assert.deepEqual(request,{type:'vestahome/capabilities'});
+    return new Promise(resolve=>{release=resolve;});
+  }});
+  editor.disconnectedCallback();
+  release({boards:[{entry_id:'old-entry',name:'Old board'}]});
+  await pending;
+  assert.deepEqual(editor.boards,[]);
+});
+
+test('dashboard editor submits a named board choice through HA config-changed',()=>{
+  const Editor=registry.get('vestahome-board-card-editor');
+  const editor=Object.create(Editor.prototype);
+  const initial={type:'custom:vestahome-board-card',finish:'White'};
+  editor.render=()=>{};
+  editor.setConfig(initial);
+  editor.dispatchEvent=event=>{
+    assert.equal(event.type,'config-changed');
+    assert.equal(event.bubbles,true);
+    assert.equal(event.composed,true);
+    assert.deepEqual(event.detail.config,{...initial,entry_id:'board-entry'});
+  };
+  editor.change('entry_id','board-entry');
+  assert.equal(Object.hasOwn(initial,'entry_id'),false);
+});
+
+test('Native card picker uses the verified selected-board stub and its editor consumes that intent',async()=>{
+  const Card=registry.get('vestahome-board-card'),Editor=registry.get('vestahome-board-card-editor'),calls=[];
+  const hass={connection:{connected:true},user:{id:'admin',is_admin:true},callWS:async request=>{calls.push(request);return {boards:[{entry_id:'selected-entry'}]};}};
+  prepareDashboardCard(hass,'selected-entry','White');
+  const config=await Card.getStubConfig(hass);assert.deepEqual(config,{entry_id:'selected-entry',finish:'White'});
+  const editor=Object.create(Editor.prototype);editor.render=()=>{};editor.setConfig({type:'custom:vestahome-board-card',...config});editor.hass=hass;
+  assert.deepEqual(await Card.getStubConfig(hass),{});assert.deepEqual(calls,[{type:'vestahome/capabilities'}]);retireDashboardCard();
+});
+
+test('a device registry rename updates the board label without changing its identity or registration name',()=>{
+  const board={entry_id:'entry-a',name:'Registered name'};
+  const View=registry.get('vestahome-board-card');
+  const view=Object.create(View.prototype);
+  view.entryId=board.entry_id;
+  view.capabilities={boards:[board]};
+  view.name={textContent:''};
+  const connection={};
+  view._hass={connection,devices:{}};
+  const device={identifiers:[['vestahome',board.entry_id]],name_by_user:'Board by the door'};
+  view.hass={connection,devices:{device}};
+  assert.equal(view.name.textContent,'Board by the door');
+  assert.equal(view.entryId,'entry-a');
+  assert.equal(board.name,'Registered name');
+  assert.equal(boardDisplayName({...board,virtual:true},view.hass),'Playground Assistant');
+  assert.equal(boardDisplayName({...board,entry_id:'other-entry'},view.hass),'Registered name');
+  view.hass={connection,devices:{device:{...device,name_by_user:null}}};
+  assert.equal(view.name.textContent,'Registered name');
+});
 function workspace(){
   const w=Object.create(Workspace.prototype);w.draft=new Draft({A:'A',R:'R',' ':'Blank'});w.capabilities={display:{}};w.shadowRoot={querySelector:()=>null};
   w.removeAttribute=()=>{};w.hasAttribute=()=>false;
@@ -19,6 +93,17 @@ function workspace(){
   w.error={textContent:''};w.copyNotice={textContent:''};w.edit=fn=>{try{fn();w.error.textContent='';}catch(error){w.error.textContent=error.message;}};return w;
 }
 function key(w,value,modifiers={}){let prevented=false;w.key({key:value,...modifiers,preventDefault(){prevented=true;}});return prevented;}
+
+test('Playground pointer selection uses the rendered housing rectangle and fitted bit geometry',()=>{
+  const w=workspace(),rect={left:41.125,top:137.625,width:717.953125,height:717.953125*flagshipPreviewGeometry.height/flagshipPreviewGeometry.width};
+  let reads=0;w.preview={getBoundingClientRect:()=>{reads++;return rect;}};
+  for(let row=0;row<6;row++)for(let column=0;column<22;column++){
+    const face=previewBitFace(rect.width,rect.height,row,column);
+    const index=w.cellAt({clientX:rect.left+face.x+face.width/2,clientY:rect.top+face.y+face.height/2});
+    w.draft.select(index);assert.equal(w.draft.caret,row*22+column);
+  }
+  assert.equal(reads,132,'Each selection measures one housing, without scanning 132 DOM faces.');
+});
 
 test('Escape collapses forward and reverse multi-bit selections to their starting anchor without changing content or undo',()=>{
   for(const [start,end] of [[12,49],[49,12],[0,131],[131,0]]){

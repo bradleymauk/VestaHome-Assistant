@@ -1,4 +1,4 @@
-"""Authenticated explicit sends without service events or recorded message state."""
+"""Authenticated explicit sends; no recorded message state or service-call replay."""
 
 import asyncio
 import json
@@ -296,10 +296,17 @@ async def websocket_send(hass, connection, msg):
     entry, coordinator = board
     options = {key: msg[key] for key in _OPTIONS if key in msg}
     admitted_user = connection.user
+    from .publication_events import begin, end
+
+    event_attempt, event_token = None, None
     try:
         from .computer_host import execution_guard
 
         computer_check = execution_guard(hass, connection, "publishing")
+        from .transition_options import validate_transition
+
+        validate_transition(**options)
+        event_attempt, event_token = begin(coordinator)
         from .library_host import DATA_KEY
 
         owner = hass.data.get(DATA_KEY)
@@ -349,6 +356,8 @@ async def websocket_send(hass, connection, msg):
             PUBLICATION_SCOPE.reset(scope)
             PUBLICATION_ACTOR.reset(actor_context)
     except LibraryError as error:
+        if event_attempt is not None:
+            event_attempt.failure(error)
         connection.send_error(
             msg["id"],
             error.code,
@@ -356,11 +365,15 @@ async def websocket_send(hass, connection, msg):
         )
         return
     except LocalApiError as error:
+        if event_attempt is not None:
+            event_attempt.failure(error)
         connection.send_error(
             msg["id"], error.code, "Board send was not confirmed. Do not retry automatically."
         )
         return
-    except asyncio.CancelledError:
+    except asyncio.CancelledError as error:
+        if event_attempt is not None:
+            event_attempt.failure(error)
         # Unload cancels the coordinator's child operation, not necessarily this
         # responder. Preserve actual responder cancellation; otherwise report the
         # conservative outcome without claiming cancellation prevented delivery.
@@ -370,12 +383,17 @@ async def websocket_send(hass, connection, msg):
             msg["id"], str(coordinator.publish_status), "Board send was interrupted."
         )
         return
-    except Exception:
+    except Exception as error:
+        if event_attempt is not None:
+            event_attempt.failure(error)
         # Never hand private exception text/locals to HA's generic WS logger.
         connection.send_error(
             msg["id"], "send_failed", "Board send failed. Delivery may be uncertain."
         )
         return
+    finally:
+        if event_token is not None:
+            end(event_token)
     if connection.user is not admitted_user or admitted_user is None or not admitted_user.is_admin:
         connection.send_error(msg["id"], "unauthorized", "Administrator access is required.")
         return

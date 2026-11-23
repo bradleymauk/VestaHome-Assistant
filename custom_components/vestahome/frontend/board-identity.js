@@ -1,12 +1,18 @@
 import {BOARD_TEXT as T} from './board-management-text.js';
 
 // Public native metadata only; never inspect a connection credential.
-export function boardDisplayName(board){return board.virtual===true?'Playground Assistant':board.name;}
+export function boardDisplayName(board,hass){
+  if(board.virtual===true)return 'Playground Assistant';
+  const device=Object.values(hass?.devices||{}).find(row=>row.identifiers?.some(([domain,id])=>domain==='vestahome'&&id===board.entry_id));
+  const override=typeof device?.name_by_user==='string'?device.name_by_user.trim():'';
+  return override&&override.length<=256?override:board.name;
+}
 export function boardIdentity(board,hass){
   const root=document.createElement('span'),brand=document.createElement('span'),body=document.createElement('span'),name=document.createElement('strong'),room=document.createElement('span'),icon=document.createElement('ha-icon'),details=document.createElement('span');
-  brand.className='board-identity-bit';brand.dataset.finish=board.appearance||'Black';brand.setAttribute('aria-hidden','true');const initial=([...(board.name||'').trim()][0]||'').toUpperCase();brand.textContent=/^[A-Z0-9!?@#$&()+\-=:;,.%/'"]$/.test(initial)?initial:'';
+  const displayName=boardDisplayName(board,hass);
+  brand.className='board-identity-bit';brand.dataset.finish=board.appearance||'Black';brand.setAttribute('aria-hidden','true');const initial=([...(displayName||'').trim()][0]||'').toUpperCase();brand.textContent=/^[A-Z0-9!?@#$&()+\-=:;,.%/'"]$/.test(initial)?initial:'';
   root.className='board-identity';
-  name.textContent=boardDisplayName(board);room.className='board-identity-room';
+  name.textContent=displayName;room.className='board-identity-room';
   const device=Object.values(hass?.devices||{}).find(row=>row.config_entries?.includes(board.entry_id));
   const areaId=Object.hasOwn(board,'area_id')?board.area_id:device?.area_id;
   const area=hass?.areas?.[areaId],roomName=document.createElement('span');roomName.textContent=area?.name||T.noArea;icon.setAttribute('icon',area?.icon||'mdi:map-marker-outline');icon.setAttribute('aria-hidden','true');room.append(icon,roomName);
@@ -21,7 +27,7 @@ export const boardIdentityStyles=`
   .board-identity strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;}
   .board-identity-room{display:flex;align-items:center;gap:6px;min-height:20px;line-height:20px;color:var(--vh-text-secondary);font-weight:400;}
   .board-identity-room ha-icon{--mdc-icon-size:20px;display:inline-flex;align-items:center;justify-content:center;flex:0 0 20px;width:20px;height:20px;line-height:20px;color:var(--vh-text-accent);}
-  .board-identity-details{white-space:pre-line;color:var(--vh-text-secondary);font-weight:400;}
+  .board-identity-details{flex:0 0 64px;width:64px;white-space:pre-line;text-align:start;color:var(--vh-text-secondary);font-weight:400;}
   :host .live-heading>.board-target-picker{--board-field-inset:0px;flex:0 1 360px;width:360px;max-width:calc(100% - 46px);min-width:0;margin:0;}
   .board-target-picker>.area-trigger{min-height:64px;}
   :host .area-picker .area-options.board-target-options button.area-option{padding:10px 12px;}

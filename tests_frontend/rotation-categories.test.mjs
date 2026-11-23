@@ -3,6 +3,15 @@ import assert from 'node:assert/strict';
 import {RotationCategories} from '../custom_components/vestahome/frontend/rotation-categories.js';
 import {recordNode,withRecordDom} from './record-test-dom.mjs';
 const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
+
+test('A category drop outline clears when the next target loses eligibility or its scope is rejected',()=>withRecordDom(document=>{
+  const {controls,editor,row}=fixture(document);editor.scope='scope';
+  editor.browser={drag:{id:id(10),revision:'5',epoch:1,scope:'scope'}};
+  const event={target:row,dataTransfer:{types:['text/vestahome-rotation'],getData:()=> 'scope:'+id(10)},preventDefault(){},stopPropagation(){}};
+  editor.navigation.host.listeners.get('dragover')(event);assert.equal(row.dataset.rotationDrop,'');
+  editor.browser.drag=null;editor.navigation.host.listeners.get('dragover')(event);assert.equal(row.dataset.rotationDrop,undefined);
+  row.dataset.rotationDrop='';editor.navigation.host.listeners.get('drop')(event);assert.equal(row.dataset.rotationDrop,undefined);
+}));
 function fixture(document){
   const root={id:id(1),name:'Rotations',parent:null,revision:'1'},category={id:id(2),name:'Family',parent:root.id,revision:'4'},nested={id:id(3),name:'Nested',parent:category.id,revision:'2'},categories=[root,category,nested],calls=[],library=recordNode('dialog'),rail=recordNode('nav'),host=recordNode(),row=recordNode('button');library.open=true;row.dataset.rotationCategoryId=category.id;rail.append(row);host.append(rail);library.append(host);
   const editor={active:true,epoch:1,rotationsNav:{open:true},navigation:{host:rail,categories,selected:nested.id},owner:{library,librarySession:2,working:false,names:{normalize(value){if(!value.trim())throw Error('invalid name');return value.trim();}},workspace:{isConnected:true,ownerDocument:document,shadowRoot:recordNode()},client:{unresolved:false,async mutate(command,args){calls.push({command,args});return {status:'committed'};}}},draftReview:{async decision(){calls.push('confirmation');return 'remove';}},
@@ -10,7 +19,7 @@ function fixture(document){
     async request(op){return {format:1,generation:'1',entries:op==='rotation_categories'?categories:[],next:null};}};
   editor.owner.client.ownedPolicy=async()=>({collection:id(99),generation:(await editor.request('rotation_categories')).generation,policy_revision:'1'});
   editor.owner.client.transport=(_type,args)=>editor.request(args.op,args);
-  const mutate=editor.owner.client.mutate;editor.owner.client.mutate=async(command,args)=>{const result=await mutate(command,args);if(command==='rotation_add_category'){categories.push({id:args.identity,name:args.name,parent:args.parent,revision:'1'});return {...result,references:[{id:args.identity,revision:'1'}]};}return result;};
+  const mutate=editor.owner.client.mutate;editor.owner.client.mutate=async(command,args)=>{const result=await mutate(command,args);if(command==='rotation_add_category'){categories.push({id:args.identity,name:args.name,parent:args.parent,revision:'1'});return {...result,references:[],affected:'1'};}return result;};
   const controls=new RotationCategories(editor,host);return {controls,editor,root,category,nested,row,calls,categories};
 }
 
@@ -46,6 +55,25 @@ test('Category hover uses local gesture/type evidence without reading the protec
   const {controls,editor,row,category}=fixture(document);editor.scope='scope';const event={target:row,dataTransfer:{types:['text/vestahome-rotation'],getData(){assert.fail('Hover read a protected payload');}}};assert.equal(controls.dropTarget(event),null);editor.browser={drag:{id:id(10),revision:'5',epoch:1,scope:'scope'}};assert.equal(controls.dropTarget(event).category,category);event.dataTransfer.getData=()=> 'foreign';assert.equal(controls.dropTarget(event,true),null);event.dataTransfer.getData=()=> 'scope:'+id(10);assert.equal(controls.dropTarget(event,true).category,category);
 }));
 
-test('Category moves preserve captured content/privacy/tags and only committed outcomes select the destination',()=>withRecordDom(async document=>{
-  for(const mode of ['committed','uncertain','stale']){const {controls,editor,root,category,categories,calls}=fixture(document),draft=[{draft:'preserved'}];editor.entries=draft;editor.scope='scope';editor.savedSelect={value:''};let options;const value={id:id(10),revision:'5',name:'Source',category_id:category.id,can_edit:true,trashed:false,definition:{captured:true},private:true,tags:['saved']};editor.request=async op=>op==='rotation_get'?value:{format:1,generation:'2',entries:op==='rotation_categories'?categories:[{id:value.id,revision:mode==='stale'?'6':'5',category_id:category.id}],next:null};editor.owner.client.mutate=async(command,args,fence)=>{calls.push({command,args});options=fence;return {status:mode};};const pending=controls.move({id:value.id,revision:'5',epoch:1,scope:'scope'},root);if(mode==='stale')await assert.rejects(pending,/changed/);else await pending;assert.equal(editor.entries,draft);if(mode!=='stale'){assert.deepEqual(calls.find(call=>call.command).args,{identity:value.id,revision:'5',name:'Source',category_id:root.id,definition:value.definition,private:true,tags:['saved']});assert.deepEqual(options,{expectedGeneration:'2',expectedCollection:id(99),expectedPolicyRevision:'1'});}assert.equal(editor.navigation.selected===root.id,mode==='committed');assert.equal(calls.includes('refresh'),mode==='committed');}
+test('Category moves preserve captured content/privacy/tags and retain the selected category',()=>withRecordDom(async document=>{
+  for(const mode of ['committed','uncertain','stale','denied']){
+    const {controls,editor,root,category,categories,calls}=fixture(document),draft=[{draft:'preserved'}];
+    editor.entries=draft;editor.scope='scope';editor.savedSelect={value:''};
+    const value={id:id(10),revision:mode==='stale'?'6':'5',category_id:category.id,can_edit:mode!=='denied',trashed:false};
+    editor.request=async op=>{
+      assert.notEqual(op,'rotation_get');
+      return {format:1,generation:'2',entries:op==='rotation_categories'?categories:[value],next:null};
+    };
+    editor.owner.client.mutate=async(command,args,fence)=>{calls.push({command,args,fence});return {status:mode};};
+    const pending=controls.move({id:value.id,revision:'5',epoch:1,scope:'scope'},root);
+    const rejected=mode==='stale'||mode==='denied';
+    if(rejected)await assert.rejects(pending,/changed/);else await pending;
+    assert.equal(editor.entries,draft);
+    assert.deepEqual(calls.filter(call=>call.command),rejected?[]:[{
+      command:'rotation_move',args:{identity:value.id,revision:'5',category_id:root.id},
+      fence:{expectedGeneration:'2',expectedCollection:id(99),expectedPolicyRevision:'1',requestDelta:true},
+    }]);
+    assert.notEqual(editor.navigation.selected,root.id);
+    assert.equal(calls.includes('refresh'),mode==='committed');
+  }
 }));

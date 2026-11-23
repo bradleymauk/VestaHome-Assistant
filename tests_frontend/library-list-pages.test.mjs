@@ -40,10 +40,15 @@ test('Saved and Deleted Previous retain scope/projection and clear all selection
   }
 });
 
-test('Next uses the same generation fence and preserves paging-button focus when another page remains',async()=>{
+test('Wheel navigation crosses only a list edge and preserves the scroll direction',async()=>{
   const {value,events,next,q}=fixture();value.client.page=async(op,args)=>{events.push({op,args});return {generation:'9',entries:[{id:'new'}],previous_cursor:{anchor:'before-new'},next_cursor:{anchor:'after-new'}};};
-  await value.navigateLibraryPage(1);assert.equal(events.find(event=>event.op).args.cursor,next);assert.equal(events.find(event=>event.op).args.backwards,undefined);assert.equal(value.focusAfterElement,q('[data-next]'));
-  await value.navigateLibraryPage(-1);assert.equal(value.focusAfterElement,q('[data-previous]'));
+  const list=q('[data-items]'),navigation=value.getLibraryNavigation();
+  let prevented=0;const wheel=deltaY=>({deltaY,preventDefault(){prevented++;}});
+  Object.assign(list,{scrollTop:40,scrollHeight:200,clientHeight:100});
+  await navigation.scrollLibraryList(wheel(10));assert.equal(prevented,0);assert.deepEqual(events,[]);
+  list.scrollTop=100;await navigation.scrollLibraryList(wheel(10));assert.equal(prevented,1);
+  assert.equal(events.find(event=>event.op).args.cursor,next);assert.equal(list.scrollTop,0);assert.equal(value.focusAfterElement,list);
+  await navigation.scrollLibraryList(wheel(-10));assert.equal(prevented,2);assert.equal(events.at(-1).args.backwards,true);assert.equal(list.scrollTop,list.scrollHeight);
 });
 
 test('Empty page fallback is programmatically focusable without selecting any item',async()=>{
@@ -66,13 +71,6 @@ test('Late generation category tab session and failed page reads cannot retain o
   }
 });
 
-test('Previous metadata control is distinct from Graphics carousel and explains disabled recovery states',()=>{
-  const {value,q}=fixture();value.syncLibraryPaging();assert.equal(q('[data-previous]').hidden,false);assert.equal(q('[data-previous]').disabled,false);
-  value.itemPrevious=value.itemCursor=null;value.syncLibraryPaging();assert.equal(q('[data-previous]').disabled,true);assert.match(q('[data-previous]').title,/first page/);
-  value.client.unresolved=true;value.syncLibraryPaging();assert.match(q('[data-previous]').title,/original outcome/);
-  value.client.unresolved=false;value.working=true;value.syncLibraryPaging();assert.match(q('[data-previous]').title,/Wait/);
-  value.working=false;value.view='graphics';value.syncLibraryPaging();assert.equal(q('[data-previous]').hidden,true);assert.equal(q('[data-library-paging]').hidden,true);
-});
 
 test('Plain arrows cross Saved/Deleted page boundaries, replace old selection and point-validate the new row',async()=>{
   for(const view of ['saved','deleted'])for(const [name,index,identity,reverse] of [['ArrowDown',2,'new0',false],['ArrowUp',0,'new3',true]]){

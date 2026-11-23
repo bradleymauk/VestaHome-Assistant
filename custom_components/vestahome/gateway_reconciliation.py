@@ -42,9 +42,10 @@ def _read(value):
     if type(value) is not dict:
         return None
     kind, status = value.get("kind"), value.get("status")
-    request, committed = kind == "reconcile-request", status == "committed"
+    request = kind in ("reconcile-request", "reconcile-watch")
+    committed = status == "committed"
     if (not request and kind != "reconcile-result") or (
-        not request and status not in ("committed", "unknown", "expired")
+        not request and status not in ("committed", "unknown", "expired", "denied")
     ):
         return None
     fields = (

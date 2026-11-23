@@ -51,7 +51,7 @@ class ConnectedAuthority:
         try:
             if not self.store.path.is_file():
                 raise ValueError()
-            value = self.store.read()
+            value = self.store.read_authority()
             if value["restore_pending"] and not (restore_review and actor.controller):
                 raise ValueError()
             if actor.controller:
@@ -115,5 +115,10 @@ class AccessContext:
 
     def check(self):
         fresh = self.authority.capture(self.actor, restore_review=self.restore_review)
-        if fresh.revision != self.revision or fresh.principal != self.principal:
+        if (
+            fresh.revision != self.revision
+            or fresh.principal != self.principal
+            or fresh.aliases != self.aliases
+            or fresh.category_grant != self.category_grant
+        ):
             raise LibraryError("connected_policy_changed")

@@ -30,7 +30,9 @@ async def attach(hass, library):
         owner = hass.data.get(DATA_KEY)
         if owner is None or owner.management is None or owner.closed:
             raise LibraryError("shared_settings_unavailable")
-        return capture_presentation(owner.management.native)
+        native = owner.management.native
+        icons = {area.id: area.icon for area in native.area_registry.async_list_areas()}
+        return capture_presentation(native, icons)
 
     library.target_presentation = target_presentation
     zone = getattr(hass.config, "time_zone", None)

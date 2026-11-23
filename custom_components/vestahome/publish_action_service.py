@@ -17,7 +17,6 @@ from .publish_action_settings import PublishActionError
 
 
 async def publish_from_action(hass, owner, call):
-    from .library_host import DATA_KEY
     from .websocket import _loaded_board
 
     if (
@@ -34,6 +33,16 @@ async def publish_from_action(hass, owner, call):
     if type(payload) is dict:
         payload = json.dumps(payload, allow_nan=False)
     message = LogicalMessage.from_json(payload)
+    from .publication_events import operation
+
+    with operation(coordinator):
+        return await _publish_validated_action(hass, owner, call, entry, coordinator, message)
+
+
+async def _publish_validated_action(hass, owner, call, entry, coordinator, message):
+    from .library_host import DATA_KEY
+    from .websocket import _loaded_board
+
     library = hass.data.get(DATA_KEY)
     policy = None
     if library is not None and library.scheduler is not None:

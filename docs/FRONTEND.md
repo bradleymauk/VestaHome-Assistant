@@ -1,5 +1,442 @@
 # HA-003 frontend implementation and validation boundary
 
+Library foreground actions capture the predecessor observation before control
+notifications. A separate observation revision retires optional staged refresh
+steps after the active reply drains. It does not cancel the carrier, change the
+authority/session epoch, clear a retained original or authorize a write from the
+old page. Foreground preparation still uses the production authorization and
+receipt path. Obsolete staging returns without publishing an error or adopting
+late rows. Network-denied regressions cover sixteen repeated handoffs, unchanged
+drafts/receipts, failure recovery and authority retirement. The parent BACK-150 /
+BACK-158 report owns measurements and deployment status.
+
+The main workspace's Clear, Copy Live, Library and Now/Schedule mode controls
+use 32px border-box buttons; the mode housing includes its two border pixels
+for a total of 34px. Its owning command label/mode row has a 34px minimum and
+can still grow for wrapped text. This compacts only these five secondary
+desktop controls. Publication, datetime/recurrence, steppers, action rails and
+Library/Rotation controls retain their existing geometry, keyboard focus,
+disabled and semantic state styling. The pinned frontend gate passes 1,561
+tests; native command-row geometry remains separate deployment evidence.
+Frontend `f3e84b308e2fb9a25437ae2e` is deployed with 465 installed-file and
+140 served-module hashes verified after one authenticated restart. At the
+native 925x1003 desktop viewport, all five buttons measure 32px (previously
+44px), the mode housing is 34px (46px), the full command bar is 386px (398px)
+and the publication group is 177px (189px). Other controls still determine
+the 184px shared left container, while its three-button stack shrinks from
+148px to 112px. The 44px steppers and 96px Now Publish area are unchanged.
+Evidence is in the parent `artifacts/ha-command-density-20261122/` and its
+paired pre-change geometry in `artifacts/ha-bit-hit-testing-20261122/`.
+
+Playground pointer selection uses the same fitted Flagship face centers and
+pitches as board rendering. It normalizes viewport pointer coordinates against
+the current housing rectangle, including fractional desktop zoom/size changes;
+it does not divide housing margins into uniform cells or multiply by device
+pixel ratio. Gaps choose the nearest bit, captured drags clamp to the edge, and
+selection/context-menu paths share the same mapper. Each pointer event measures
+one housing rectangle rather than reading every bit face from the DOM.
+Frontend `70281770f778cfc620c548bd` is installed after one authenticated
+restart with all 465 installed-file and 140 served-module hashes verified.
+The pinned frontend gate passes 1,559 cases; 15 package/import cases pass.
+The deployment and synthetic hit comparison are recorded in the parent
+`artifacts/ha-bit-hit-testing-20261122/`; native browser acceptance is separate.
+Native face-center clicks after a full document reload selected the intended
+indices 131, 110, 21, 22, 65 and 0, with caret 0 and the blank draft restored.
+HA SPA navigation alone can retain an older registered custom-element class;
+served asset hashes do not replace a fresh-document acceptance check.
+The mapper is unchanged in the later compact-controls frontend above.
+
+HA integer steppers share one 44-pixel field and a 32-pixel button column.
+Increase/decrease buttons occupy full 20-pixel rows separated by a 4-pixel
+noninteractive spacer, with the decrease button aligned to the value field's
+bottom edge. Border-box sizing, zero margins/padding and line-height one keep
+the existing 16-pixel glyphs inside their complete buttons. Main transitions,
+rotation transitions/timing, animation settings and board polling inherit the
+same geometry; former 18/22/26-pixel overrides are removed. Numeric entry,
+keyboard behavior, labels, disabled state and scoped accent resources retain
+their existing owners. Main publication tracks are 44 pixels too, reducing the
+datetime-to-bottom-actions gap from 16 to 8 pixels without changing recurrence
+or the Publish-now span. Deployed frontend `9aa52711809790f63fa8f4ac` passes the
+1,555-case frontend gate and 15 import/package tests; all 140 served module
+hashes were verified after one restart. Runtime changes are CSS only in
+`styles.js` and `board-details-editor.js`.
+
+Native qualification at 1394×1060 confirms input/wrapper heights reduced from
+52 to 44 pixels, buttons from 26 to complete 20×32-pixel targets with a four-pixel
+gap, and matching value/decrease-button bottom edges. The datetime/action gap is
+eight pixels, down from sixteen. An unpublished Wave draft accepted Up from one
+to two and Down back to one, with visible solid orange keyboard focus. Restoring
+Classic disabled the input/buttons; Now mode, the draft and temporary viewport
+override were restored. No publish or configuration API write occurred.
+Root-owned evidence is `artifacts/ha-stepper-density-20261122/native-geometry.json`
+and the visually reviewed `steppers-1394x1060.jpg` in the parent checkout. These
+native checks supplement, rather than replace, offline fractional-scale vectors.
+
+Saved/Deleted rotation lists accept held Shift+Up/Down and range navigation from
+the currently focused row even before pointer selection. Navigation keeps its
+anchor, filters action-ineligible rows and reveals the endpoint without resetting
+the list. Text inputs, IME composition, row actions and disabled/retired authority
+retain ownership; repeated Delete never starts another destructive action.
+
+Board housing/bit-face geometry derives from the hash-pinned measured Flagship
+profile in `preview-geometry-contracts.lock.json`. The independent JS fit matches
+WPF's 90% measured gaps and halved vertical housing margins, with centered faces
+inside the 888:329 housing. CSS coordinates scale with the housing; author/privacy
+badges remain overlays and do not participate in the board dimensions. Empty
+carousel frames reserve the same aspect before content paints. The normal
+contract check verifies the generated geometry module and authenticated snapshot.
+
+Standalone desktop Live and Playground displays occupy at most 96% of their
+centered board column. Their rows use the actual proportional housing height
+instead of the legacy asymmetric pseudo-element spacer. On desktops at least
+1,100 CSS pixels wide, both displays also share a viewport-height cap, reserving
+528 pixels for the measured header/card/control chrome. That height cap has a
+400-pixel minimum housing width to keep minimum-size glyphs within their bit
+faces. Shorter wide windows retain that floor and normal main-page scrolling;
+narrower desktop windows retain natural column fitting and scrolling for wrapped
+controls. The editable capture stays
+aligned to the full Playground housing; action rails and command controls keep
+their normal sizes. Library and embedded preview geometry is unchanged. The
+offline budget model is based on the native 1394×1060 pre-change measurement.
+Native acceptance of deployed frontend `e81c88926ae5e77a7664c04b` at that same
+desktop viewport measured main client/scroll height **1000/1000 pixels**, down
+from **1000/1125** before: the 125-pixel overflow is eliminated. Both Live and
+Playground housing rectangles measure 717.953125×265.984375 pixels, retaining
+their shared proportions; all bottom controls are visible without a vertical
+scrollbar. Only `styles.js` changed at runtime. The 1,552-case frontend gate
+passes, and all 140 served module hashes match. Root-owned evidence is
+`artifacts/ha-workspace-heightcap-20261122/desktop-fit.json` and the visually
+reviewed `desktop-fit-1394x1060.jpg` in the parent checkout. Native fallback
+checks also passed: at 1394×800, main client/scroll height is 740/753 pixels and
+the housing retains its 400×148.1875-pixel readable floor. At 1000×768, main
+client/scroll height is 708/1015 pixels and the housing naturally fits at
+490.546875×181.734375 pixels. Both keep `overflow-y:auto` and zero horizontal
+overflow (scroll/client widths 1085/1085 and 729/729 respectively), preserving
+access to controls rather than hiding overflow. `desktop-fallbacks.json` records
+these checks; the temporary viewport override was reset. Qualification covers
+these measured desktop cases, not every viewport or zoom combination.
+
+Boards and rotation carousel arrows retain their existing click/keyboard action.
+Pointer holds add repeats after 250 ms and every 50 ms afterward, with one active
+timer. An asynchronous navigation temporarily disables its own arrow while its
+verified thumbnail window loads. The hold waits for that exact Promise before
+scheduling another 50-ms repeat, never overlaps navigation requests and stops if
+the settled endpoint remains disabled. Release, cancellation, capture loss, blur,
+hidden/unmounted controls and teardown retire even an in-flight hold; its late
+completion cannot restart another gesture. The trailing pointer click does not
+add another move.
+Drop targets use a 2px solid primary-accent outline, -2px offset and 4px radius,
+without replacing selection fill or text color. Eligibility and drop authority
+remain product-owned; invalid hover/drop and cancellation clear the outline.
+
+During an uncertain selected-rotation write, the matching bulk original retains
+its exact receipt hold. Deferred visibility hides cached rotation payloads while
+preserving the Rotations section, category and scroll; it does not expose the
+hidden Boards section or enumerate unrelated Board pages. The opening/closing
+policy proofs and other retained draft validations remain mandatory. Actual
+authority loss still retires the projection, and original recovery retains its
+verified-delta/full-refresh fallback.
+
+The existing administrator-only `vestahome_timing=1&vestahome_move_benchmark=1`
+diagnostic also offers **Queue reviewed deletes** for the same at-most-three
+reviewed current-page rows. It ignores the move destination, rechecks each Delete
+permission and context, and calls the ordinary recoverable delete queue. It has
+no permanent-delete, authentication, receipt, artificial-delay or protocol bypass.
+
+Visible lifecycle Restore actions use the already pinned `RestoreMessage`
+caption, `restore`, for single, bulk, bundled and original actions. Descriptive
+scope remains in headings/tooltips; older imported aliases retain their historic
+pins but do not drive the action caption. The separate AI template-master reset
+keeps its descriptive label.
+
+An explicit Save/Move/Edit action supplies consent only for its exact frozen,
+currently prepared writer intent, without the redundant generic shared-change
+popup. Prepare/execute permission/revision/policy checks, reservation-token
+correlation, receipt verification and original-only recovery are unchanged.
+Permanent deletion and explicitly reviewed bulk destructive actions keep their
+confirmation. A different descriptor, purge or unknown original cannot borrow
+ordinary-action consent.
+
+Main Rotations Browse scrolls instead of exposing record-page buttons. Its row
+preview and centered timing span the full record width; Delete/Copy/Edit are
+accessible icon actions. One fixed composer/publication footer remains visible
+for both Boards and Rotations expanders. Saved timing is read-only and does not
+alter draft snapshots. Publishing and inline scheduling use the verified saved
+selection in Browse and the draft in editor mode. Growing the list reads only
+missing definitions through the existing bounded reader and closing proof;
+foreground deferral, stale-read retirement and refresh/recovery remain intact.
+
+Boards, Saved and Deleted can load item metadata plus the first 64 categories
+and counts in one verified presentation request. `LibraryClient` validates both
+page shapes, count types, cursor scopes and matching generations. Remaining
+category pages and explicit null supplements use `readLibraryCategories` under
+the same closing proof. A category cache is reused only at the admitted
+generation and user-only scope. The change does not bypass pending-original
+recovery or alter mutation, thumbnail or authorization paths.
+
+An administrator can explicitly opt into the reviewed move diagnostic with both
+`vestahome_timing=1` and `vestahome_move_benchmark=1` on the workspace URL.
+The diagnostic lists up to three eligible ordinary boards from the verified
+current page, allows excluding rows, and requires choosing a destination and
+clicking **Queue reviewed moves**. It invokes the production carousel queue;
+each write retains its normal authorization, revision, receipt and recovery path.
+It never automatically runs, persists credentials or logs board names/identities.
+For matched measurements only, `vestahome_move_settlement=isolated` disables
+page/thumbnail coalescing; it does not weaken any verification. Without both
+opt-ins and current administrator authority, this mode has no effect and the
+diagnostic UI is absent. Remove the query parameters after testing. A depth of
+three means one active write and two waiting gestures, not parallel commits.
+
+For administrator-reviewed live queue diagnostics only, open the page with both
+`vestahome_timing=1` and `vestahome_move_benchmark=1`. The Library displays up to
+three ordinary movable board names with explicit checkboxes and a destination
+picker. Only **Queue reviewed moves** calls the production carousel admission
+path; it does not bypass Prepare, authorization, revisions, receipts or recovery.
+The panel reports accepted/depth counts without logging identities or content.
+`vestahome_move_settlement=isolated` disables only page/thumbnail coalescing for a
+matched baseline, and only while both diagnostic opt-ins and administrator status
+remain valid. Default navigation has no diagnostic controls or changed behavior.
+Unchecked rows permit reversible fixture cleanup without moving unrelated items.
+
+Consecutive ordinary board moves out of the same filtered carousel page apply
+each verified receipt delta and fresh policy proof immediately, retaining counts,
+survivor rows, category, focus and scroll. While another eligible move waits,
+page and thumbnail settlement is deferred. The final move (or stale-successor
+drain) reads one affected page and only missing visible thumbnails, then checks
+the closing collection/generation/policy proof before publishing. All-category
+rank changes and bundled overlays retain isolated settlement. Navigation/session
+retirement discards deferred presentation; unknown originals still hold writes.
+Malformed or stale projections retain the ordinary full-read fallback. The queue
+holds only gestures during both Prepare and Execute for its own active item;
+each subsequent write still prepares and authorizes separately after dispatch.
+
+An unknown owned original is reviewed using complete active and Deleted board
+payloads from the existing verified detail reader, in batches of at most 16.
+Each result must match the catalog identity, original/saved kind, category and
+revision. Review retains its 30-second, 32-MiB and 1024-request limits, checks
+connection/original ownership after reads, and requires the closing collection,
+generation and policy proof. A complete review does not itself release the
+original or prove commit/rollback; explicit acknowledgement rechecks authority.
+Review budget exhaustion uses `library_review_limit` and never resends a write.
+
+Connected Schedule adoption keeps keyed rows only for the current verified
+catalog, store/executor/policy, session/connection and painter. Copied metadata,
+target and display signatures preserve the existing unchanged-page fast path
+and rebuild only changed row content. Wrappers, choice/action targets and
+unchanged selected preview nodes remain; callbacks always bind the new entry,
+index and page. Claimed, redacted, edit/retime/cancel and pending states still
+derive from the newly verified metadata and existing command owners.
+
+Cancellation selection/anchor survive only for present, still-cancellable rows.
+Reconciliation and foreground cleanup keep focus and native scroll bounds;
+removed/disabled focus gets a surviving choice. A selected preview survives
+only while its entry, authority and display inputs match. Changed content,
+redaction or display retires it until an ordinary verified read. Late preview
+replies cannot publish or focus a retired page/selection. Close, disconnect,
+current read failure and not-ready state release retained rows and previews.
+Receipt verification, original recovery, foreground admission and refresh
+fallback remain outside rendering. Standalone Schedule retains eager rebuilds.
+
+Saved/Deleted board lists reconcile the current admitted page by record identity.
+Wrappers, selection buttons and action controls survive same-view/scope refreshes;
+unchanged rows allocate no replacement markup. A changed row uses the existing
+product builder for its metadata while retaining its action/focus targets.
+Names, date/category labels, author/private badges and accessibility labels come
+from current entries. No permission outcome or operation intent is cached.
+Action closures resolve the current page/generation and retain commit checks.
+
+A same-category, already verified staged refresh may keep the selected inline
+preview until publication. Its copied cells, revision, display, special-bit mode,
+painter and current view/session/authority context determine decorative reuse;
+attribution and status update independently. A fresh point always replaces the
+preview's action target even when its pixels stay. Surviving single/multi
+selection, anchors, action focus and both scroll axes persist; removed targets
+lose selection or focus safely. Current failures still invalidate the surface.
+Only the admitted page and one preview are retained. Page/view replacement,
+direct deletion, close, reset and authority loss retire records. Receipt recovery
+and full-refresh fallback are unchanged. No new payload or policy read shortcut
+is introduced.
+
+Saved board selection retains its verified range and preview while the pointed
+detail and generation proof are read. The next range, single-item preview and
+anchor are staged together, then adopted without clearing unchanged highlights.
+Current failed verification invalidates selection; an obsolete selection read
+cannot clear or replace a newer frame. Native hidden/disabled row actions keep
+their accessibility behavior. Saved rows reserve the two-button action track
+even in multi-select, so privacy/category alignment does not move. Inline editors
+retain their expanded width and existing narrow desktop-window rules still apply.
+
+Board carousel settlement retains the current frame's thumbnail nodes when the
+live view/session/epoch, collection/policy/category scope, record kind/revision,
+copied logical cells, display map, special-bit mode and painter still match.
+This rendering-only reuse does not admit reads or authorize content. Fresh
+payload correlation and existing closing proofs still precede adoption. Labels,
+author attribution and privacy/pending/sync badges update independently; no
+collection-wide content cache or new read shortcut is introduced. At most one
+four-tile frame is retained. Removed queued tiles retire their records at once;
+close/reset/authority invalidation clears them all.
+
+Verified board moves/deletes retain a surviving selected board and its current
+preview, keyed tile focus and both scroll axes. A revised visible selection
+adopts its verified thumbnail payload; unavailable or removed selections clear
+normally. Removed focused tiles/attribution fall back to the list without scroll,
+including interim queued removals. Foreground focus cleanup retains scroll for
+Library targets. Navigation, malformed proofs and full-refresh fallback keep
+their existing owners and verification; this does not preserve invalid authority.
+
+Long Browse and Saved/Deleted rotation carousels opt into deferred offscreen bit
+painting. All occurrence buttons, labels, badges, order and native scroll geometry
+remain in the DOM. Only the measured viewport plus one-card overscan and any
+selected/focused occurrences retain full 132-cell boards. Unmeasured containers
+paint two initially; their admitted layout/resize callback fills the real window.
+Two-entry rotations stay eager without a resize observer. Composer, History,
+Schedule and review carousels retain their existing eager presentation.
+
+Scroll/focus/resize synchronously prepare newly exposed previews. Rendering a
+new definition refreshes visible pixels even when an occurrence ID survives;
+offscreen cells are released while captions and bundled badges remain. Container
+and occurrence nodes remain keyed so focus and both scroll axes survive normal
+rendering. Resize observers and coalesced animation-frame callbacks are disposed
+on row/page replacement, payload-window removal, authority failure and clear;
+retired callbacks cannot restore private pixels. Full definitions and all
+authorization, generation, receipt and recovery checks remain outside this
+display-only optimization. No source data is truncated or fetched by scrolling.
+
+`board-renderer.js` owns the existing logical board painter without application
+registration side effects. `index.js` re-exports its existing public renderBoard
+entry point. The development-only tools/rotation_render_probe.mjs uses that same
+painter and carousel with controlled DOM/geometry boundaries. Its counts/timings
+do not establish native browser layout, GPU paint, memory usage or live latency.
+
+Main Rotations Browse uses a background reader for page/category preview intent.
+It owns one admitted request and one latest pending request. Page buttons and
+category navigation remain available while replacement definitions stage; Next
+and Previous reflect the requested offset so a newer gesture can supersede it.
+An already dispatched exchange drains normally. Foreground Library admission
+retires the continuation, and guarded batch/single/closing-policy reads cannot
+dispatch after a wait or retry once retired. Pending intent resumes after work,
+the mutation queue or a canceled drag becomes eligible again. Explicit snapshot
+hydration and mutation-following verified reads retain their foreground owner.
+
+Retained rows remain actionable only while their last verified collection,
+policy revision and generation match the navigation snapshot. A background
+aria-busy announcement alone does not disable those rows or acquire global
+Library busy state. A changed generation or authority leaves them inert until a
+new closing proof succeeds. Definitions still validate IDs, revisions, lifecycle,
+category, edit permission, shape and exact generation before any adoption.
+Current malformed/authority failures clear protected Browse pixels and retain
+the existing error presentation; generation drift retains the read-only refresh
+fallback. Superseded failures cannot blank newer rows or unlock foreground work.
+Navigation-scope retirement is quiet; it does not enter the foreground failure
+owner. Old rows remain inert if their generation no longer matches navigation.
+
+Same-page adoption retains the current selection, keyed rows, latest scroll
+offsets and keyboard focus, including the rehosted target selector. When paging
+replaces a focused row/control, focus follows its surviving identity or a usable
+new row. A pending category may narrow the hidden saved-identity selector before
+the old rows disappear; selecting a still-authorized retained row keeps that
+exact identity available for Edit. No draft adoption, publication, receipt or
+recovery state belongs to the preview reader, and no routine messages are added.
+Native desktop layout/zoom/compositor acceptance remains separate.
+
+Saved/Deleted rotation scroll previews have a view-owned background reader, not
+the foreground Library run/busy owner. It retains one admitted window and one
+latest requested window (20-definition initial batches, 24-definition retained
+window). Scroll/category replacements retire obsolete staging. Existing rows
+remain until a replacement category's definitions and closing policy prove it;
+returning to the current category cancels a staged switch. No routine status
+messages are added.
+
+Foreground Library admission retires the preview continuation before waiting
+for its own transport turn. An admitted read exchange drains normally; no further
+obsolete batch, retry or closing-policy read may dispatch. Guarded read requests
+recheck their view owner after carrier waits/backoff and before dispatch/delivery.
+They have independent request ownership rather than sharing an unrelated
+reader's cancellation guard. Ordinary identical unguarded reads still coalesce.
+There is no transport cancellation, writer retry or receipt-state change.
+
+Preview work defers behind foreground work, gestures and the existing mutation
+queue, retaining only its latest requested window. Eligibility wakeups resume it
+after foreground cleanup. Publication requires the same view/session/epoch,
+category and metadata scope, exact payload validation, and a closing live policy
+and generation proof. Late retired failures cannot invalidate or unlock another
+owner. Current malformed/unauthorized replies still retire protected pixels;
+generation drift keeps the existing verified refresh fallback. Failures remain
+available through Library error/recovery presentation. Preview-only adoption
+does not run foreground focus cleanup and retains selection, category and both
+scroll axes. Native desktop layout/compositor acceptance remains separate from
+the controlled DOM/transport tests.
+
+Carousel publication belongs to the exact admitted read and render, not just
+the open Library session. A newer item read retires the earlier read's failure
+and loading cleanup; a newer render, page projection, category, view, frame or
+session retires late thumbnail publication. Obsolete work cannot replace rows,
+preview caches or readiness, or invalidate a newer authorized view. Prepared
+thumbnails must also match visible IDs, revisions, category and lifecycle before
+publication. Current failures retain their existing invalidation/recovery paths.
+A newer user selection also retires a staged quiet refresh rather than restoring
+the older preview over that choice.
+
+Quiet refreshes stage the surviving selected board's current preview before
+the closing policy/generation proof. A visible thumbnail supplies it directly;
+an offscreen changed revision needs one bounded detail batch, while an unchanged
+revision can retain its already verified payload. Row and preview adoption use
+the same prepared projection. Surviving item/category focus uses preventScroll;
+keyed reconciliation retains scroll subject to native bounds. These offline
+production-path tests cover publication and renderer inputs, not native GPU
+compositing or installed desktop paint acceptance.
+
+Deferred Library refreshes retain the current metadata-page query boundary and
+direction, including a backwards read from the end. After fresh collection/policy
+admission, an old boundary may supply only a positional hint for a new-generation
+read. Its original collection, generation and query must match the old authorized
+scope; the returned authorized page must share a surviving identity/original kind
+with the old window. No old cursor or content grants authority. Every new page,
+category, thumbnail and selected-preview payload still belongs to the fresh
+generation and closing policy proof.
+
+A missing/mismatched boundary, removed category, empty/unrelated window or rejected
+cursor uses the existing coherent first-page refresh, at most once per admitted
+refresh. Transport failures and generation changes retire the read instead of
+triggering that fallback. A valid retained page needs only one metadata-page read;
+the fallback needs at most one additional page read. Later navigation retains the
+adopted cursor/direction, rather than silently starting from the first page.
+Surviving single/bulk selection, inline previews, category, frame offset, focus and
+both scroll axes remain. A fallback resets position and gives list focus when the
+old focused row disappeared. Navigating to another page/frame retires the quiet
+read before it can publish. Installed desktop clamping/compositing remains separate.
+
+The Library category rail animates only a reorder within the same view and
+unchanged row membership. Returning filtered categories on a tab switch settles
+immediately, so an old transform cannot move the intended category away from a
+resolved pointer target. Reconciliation cancels only its own previous row
+animations, keeps keyed nodes and category focus, and restores both scroll axes
+after DOM anchoring (subject to native clamping). Async category focus and quiet
+refresh focus use preventScroll. Tab filter/reset rules and authorization,
+revision, loading and obsolete-handler checks remain unchanged. Seven offline
+regressions cover the reproduced Deleted-to-Boards displacement, cancellation,
+anchoring, async focus, stale handlers, count updates and explicit reordering.
+These controlled DOM/animation boundary tests do not replace installed browser
+verification when HA becomes available.
+
+Carousel arrows use rendered card edges when available, so fractional desktop
+zoom and trailing padding cannot strand an enabled arrow at a clamped offset.
+The next frame/page is admitted only once the current cards are visible.
+Opt-in Library timings distinguish policy/delete wire waits, response validation
+and event-loop-turn delay; ordinary operation emits none of these messages.
+
+A verified ordinary delete may leave a shorter first carousel page instead of
+immediately refilling its metadata. The current frame must remain full and the
+page's last-row continuation must be unchanged. This preserves category focus,
+scroll and surviving row order while the next page still starts after the same
+boundary. The authorized thumbnail batch and closing proof remain; unproved
+boundaries and page edges use the existing read/refresh fallback.
+
+Linked-computer rows use the same outlined approval-status badges and semantic
+success/warning/error colors as the computer cards, with friendly names and
+accessible status text. Pending pairing and unpairing retain their distinct
+states instead of being reduced to an Approved suffix.
+
 Settings Vestaboard cards reserve fixed delete, edit and startup-default columns,
 with shared action spacing and border-box button sizing. Physical-only actions
 leave their slots empty on virtual boards; edit/default stay vertically aligned
@@ -10,6 +447,10 @@ and installed visual acceptance remain separate from offline checks.
 Rotation recovery feedback occupies a separate footer row beneath the live
 preview, timing and publication controls. A visible refresh action does not move
 the feedback back into the composer row; messages wrap without covering controls.
+
+In VestaHome computer settings, a failed access list read after a confirmed
+change shows Refresh in the settings footer. If the change itself is still
+unconfirmed, Check original result remains the recovery action.
 
 BACK-155 exposes immutable `blank` only in Rotation's All source category. The
 source uses a dedicated stable identity and the closed `rotation_blank_source`
@@ -31,6 +472,11 @@ replacement. Strict sequence validation and one outstanding server event bound
 backpressure. ACK confirms a retained dirty bit, never mutation permission.
 
 Views coalesce authorized reads without entering foreground working state.
+When a quiet read declines work, it retains its dirty state for the next
+invalidation or explicit view wake. A new signal during an admitted read can
+schedule one follow-up. A local panel callback failure retires that panel's
+read path and leaves sibling delivery, disconnect cleanup and the shared ACK
+available.
 Hidden/blocked views retain dirty state until visible or their explicit action
 settles; actions drain existing observations before dispatch. Old servers retain
 the existing visible-owner read fallback, while a supported failed subscription
@@ -757,6 +1203,53 @@ inline category editors retain focus-outline clearance, and Add category has
 the WPF textbox-to-actions gap. Diagnostic Refresh joins the common far-left
 footer placement. Routine refresh success remains silent.
 
+Verified inline Saved edits and Library category/item reorders also leave the
+status region empty, including recovered Saved edits. They do not post routine
+saved/order notices. A committed edit whose display refresh fails still explains
+that it committed and must not be repeated. Rejected or uncertain operations keep
+their errors, pending-original reviews and retry/reconcile controls; suppressing
+routine success copy does not change receipt verification or recovery ownership.
+
+Saved/Deleted board and rotation rows and History share appendRecordListFrame:
+author/name/date choice, metadata slot and sibling actions. The common style
+reserves a 150-pixel metadata slot and a 46-pixel icon, shared gap and 138-pixel
+action slot, even when actions are natively hidden. The bundled-original marker
+stays with identity metadata. Inline editors expand as before. History's metadata
+slot contains its decorative target cue because History has no Library category.
+Owners still decide eligibility, confirmation, command dispatch and recovery.
+
+Deleted stages its range/preview through verification like Saved; a current
+failure invalidates selection without discarding the list, while a retired read
+cannot replace another page. Ctrl-toggle to a remaining record renders that
+record's verified preview. History supports Ctrl/Meta+Shift range extension;
+row whitespace preserves modifiers and clicking its preview only restores focus.
+The computer-role info glyph uses the primary accent via currentColor, preserving
+its accessible name, tooltip, keyboard action and dialog behavior.
+
+History background adoption reconciles bounded row nodes instead of rebuilding
+every target cue. Selection, surviving preview, focus and both scroll axes stay
+stable. Retained actions, keyboard indexes and hover readers use the current
+verified scope. Store/session/connection/renderer/display/day changes invalidate
+reuse; close, refresh and failed reads release it. Ctrl-toggle back to one record
+shows the remaining record's author/date badge. The isolated development command
+`node tools/benchmark_history_rows.mjs` uses the pinned Node runtime, actual
+HistoryPanel rendering and fake DOM/data; it denies networking and accepts no
+production origin, credential or path.
+
+Saved/Deleted initially admit Boards without downloading or rendering collapsed
+rotation rows. Opening Rotations has its own fresh policy/generation pair and
+uses the Library loading overlay until commit; it never displays a fabricated
+empty result. The pending-original fence, category intent and full current-page
+fallback remain. `node tools/benchmark_record_tab_load.mjs` compares real eager
+and deferred owners with synthetic data, 25ms injected metadata latency and no
+network or production paths. These results are not installed HA latency claims.
+
+Explicit `?vestahome_timing=1` enables page-local Debug timings for fixed request
+families, read admission, total Saved/Deleted load and usable-ready after the
+closing proof plus two animation frames. Normal browsing reads no timing clocks
+or emits these markers. No identities, content, request arguments or exception
+payloads appear in them; no Information-level or visible status copy is added.
+
 All confirmed Save actions briefly overlay a white check on green without
 changing button dimensions or label measurements. Failed, stale and uncertain
 outcomes never show success; dialog dismissal and replacement feedback cancel
@@ -986,7 +1479,7 @@ authenticated backend operations and compilers remain intact; no migration,
 purge or data loss occurs. Library navigation rejects the deferred tab name.
 
 Desktop review refinements use the product components in both hosts. Graphics
-has no Browse categories disclosure: its category rail, conditional paging and
+has no Browse categories disclosure: its scrollable category rail and
 add-category button remain directly available. Colors can wrap within a
 minimum-height area without an internal vertical scrollbar; Density includes
 native range margins inside its available width. Color mode groups use WPF's
@@ -1340,9 +1833,66 @@ url: /vestahome-static/index.js
 type: module
 ```
 
-Then add a card with the selected integration config-entry ID (not device ID,
-hostname or key), obtainable from the integration's authenticated capabilities
-response or HA config-entry UI:
+Then edit the desired dashboard, choose **Add card**, and select **VestaHome
+board**. The graphical editor lists configured targets by name using the existing
+administrator capabilities read. On HA versions supporting custom entity card
+suggestions, selecting the physical board's **Connection** entity in the card
+picker also offers a preconfigured VestaHome board card. The board is mapped via
+its integration device identifier, so renaming the entity does not change the
+configuration. The entity still contains connection status only. Board pixels
+remain on the authenticated Current stream and out of entity history.
+The workspace picker, card heading, and card editor show the device's custom HA
+name when present. Removing it restores the registered board name. Device name
+changes update these labels through Home Assistant's live device registry state
+without rewriting the registration or reselecting the board. Connection and
+Refresh remain independently named diagnostic entities.
+
+The workspace's **Add to HA dashboard** action opens a guided handoff for the
+selected configured board. Register the module resource above once using
+**Settings → Dashboards → Resources**; the guide links to that screen in a
+separate tab. **Choose dashboard** opens HA's dashboard settings. Choose the
+dashboard and view, edit it, choose **Add card → VestaHome board**, review the
+selected board, and **Save** in HA. Home Assistant owns **Take control**, card
+placement and saving. This is a guided native-picker workflow, not one-click
+placement. Navigation leaves the workspace, so save any desired draft first.
+The action never publishes, edits Current, or writes dashboard/resource storage.
+
+`dashboard-handoff.js` keeps at most one temporary own-card stub intent in module
+memory: board config-entry ID, visual finish, and the exact HA connection/user.
+It stores no pixels, credentials or user profile data, and uses no browser
+storage or URL payload. The documented asynchronous `getStubConfig` hook makes a
+fresh administrator capabilities read before suggesting that board. Missing or
+denied targets, disconnect, connection/user replacement and lost administrator
+authority retire the intent; late replies cannot restore it. Opening the card
+editor consumes it. Subsequent card creation uses normal HA target selection.
+An already-open guide pauses during a same-context load or publication without
+claiming the board changed. Actual board, entry, connection or authority loss
+permanently rejects that guide; returning to the previous target requires reopening.
+The guide requires an available configured board and an idle connected
+administrator context. Card reads retain their existing server authorization.
+Disabled actions expose their reason through an accessible description and
+tooltip. Administrator gating matches the existing administrator-only workspace
+and capabilities contract, and the guided route includes HA's administrator
+dashboard/resource configuration; it does not infer a broader edit permission
+from ordinary dashboard visibility. The existing unversioned
+`/vestahome-static/index.js` alias remains registered alongside versioned workspace
+assets in `frontend_setup.py`, so the resource URL is stable across deployments.
+
+The handoff was checked against Home Assistant's official documentation and
+frontend source on 2026-11-22. The public
+[card editor contract](https://contributors.home-assistant.io/frontend/custom-ui/card-editor/)
+defines `getStubConfig` without `type`; HA
+[awaits the result](https://github.com/home-assistant/frontend/blob/9eb51a8c06ddf223a936630591d93d873e6f94eb/src/panels/lovelace/editor/get-card-stub-config.ts).
+The official [resource instructions](https://contributors.home-assistant.io/frontend/custom-ui/resources/)
+and [dashboard instructions](https://www.home-assistant.io/dashboards/dashboards/)
+own registration and placement. The fixed settings routes are declared in
+[HA's dashboard settings panel](https://github.com/home-assistant/frontend/blob/9eb51a8c06ddf223a936630591d93d873e6f94eb/src/panels/config/lovelace/ha-config-lovelace.ts);
+navigation uses ordinary History state plus HA's
+[location notification](https://github.com/home-assistant/frontend/blob/9eb51a8c06ddf223a936630591d93d873e6f94eb/src/common/navigate.ts).
+HA's internal add-to-view/select-dashboard dialogs are not a documented external
+placement API; this feature does not import them or mutate private frontend state.
+
+For manual configuration, use the config-entry ID (not device ID, hostname or key):
 
 ```yaml
 type: custom:vestahome-board-card
@@ -1713,17 +2263,13 @@ selection reveals its row, and scroll/resize observations update edge-button
 availability. Wide layouts still fit four equal cards. The category splitter,
 outside arrows, fixed gallery slot and bounded four-payload read remain intact.
 
-Saved and Deleted additionally expose Previous items between First and Next.
-It uses the current page's previous anchor and the same bounded reverse read,
-retaining category, lifecycle and Saved user-only projection. Previous and Next
-require the admitted generation; changed scope/view/session or failed reads do
-not leave old row targets available. Selection and range anchors clear before
-every page request, including failures; there is no hidden off-page batch
-selection. Paging is blocked while busy, unresolved, dragging or a nested modal
-is open. A still-usable paging button retains focus; at an edge focus returns to
-the new first row or empty list, without selecting it. Previous is disabled on
-the first page with explanatory help and is hidden in Graphics, whose carousel
-already provides backward navigation. No new read operation or schema is added.
+Saved and Deleted use wheel scrolling past the list edge or keyboard navigation
+to cross pages. Reverse navigation uses the previous anchor and retains category,
+lifecycle and Saved user-only projection. Each read requires the admitted
+generation and clears selection and range anchors before changing pages.
+Paging is blocked while busy, unresolved, dragging or a nested modal is open.
+Wheel navigation keeps focus on the list and positions the adjacent page at the
+edge from which scrolling can continue. No new read operation or schema is added.
 
 Carousel Previous/Next now cross metadata-page boundaries automatically: forward
 opens the next page's first four-thumbnail window; backward opens the preceding
@@ -1737,8 +2283,7 @@ endpoint still receives pointed read/generation validation. End opens the tail's
 last thumbnail window, Home the first window. Failure/late replies cannot select
 an endpoint. Saved/Deleted plain Home/End now uses the same bounded first/tail
 query pattern with its own lifecycle/projection and pointed-selection checks.
-Modified-key ranges/focus remain page-bounded. Separate metadata First/Next controls remain an
-explicit paging alternative. Navigation retains no page stack or whole-collection
+Modified-key ranges/focus remain page-bounded. Navigation retains no page stack or whole-collection
 cache: a bounded reverse keyset query supplies the previous page anchor. Both
 directions reject changed generation/scope/session before accepting a window;
 late boundary selection also checks the exact admitted page object. No board is
@@ -1762,7 +2307,7 @@ new-category move confirmation; it does not create anything on hover or drop alo
 No separate Move to new category button/drop zone is created in either adapter.
 
 Saved/Deleted now use the full-width flat shell without a category sidebar or
-divider. Permanent category filtering/paging remains available under Browse
+divider. Permanent category filtering remains available under Browse
 categories in the content area; it returns to the Graphics rail on tab change.
 That optional navigation is an explicit HA addition, not exact WPF parity.
 Local review now uses these product rows directly; there is no simpler memory
@@ -2102,7 +2647,7 @@ still come only from the authenticated importer, not a manually edited module.
 | Gallery keyboard | Unmodified Delete while gallery owns focus; Ctrl+Z on Graphics outside text entry | Same scope, with composition/modal/pending-operation guards; Meta is a browser-platform alternative, not a Windows shortcut. |
 | Saved/Deleted keyboard | Native extended-list navigation and selection | Plain Up/Down/PageUp/PageDown crosses one adjacent metadata page; plain Home/End reaches collection endpoints. Modified-key ranges/focus and timed name type-ahead remain page-bounded. Ctrl+Space toggles the caret. Pointed reads/fences precede selection; full native/screen-reader proof remains pending. |
 | Save | Name initially focused; enabled Save is default; overwrite focuses Cancel | Enter in the name field uses the existing validated save path; category pickers/buttons keep native Enter. Overwrite has no new default shortcut. Save action uses shared wording/case. |
-| Gallery organization | Right-click selects its target; category Edit is inline; drag reorder/move/new category | Captured identity/revision/generation admission remains required; browser paging and explicit ordering alternatives remain. |
+| Gallery organization | Right-click selects its target; category Edit is inline; drag reorder/move/new category | Captured identity/revision/generation admission remains required; category scrolling and explicit ordering alternatives remain. |
 | Deleted | Name/type rows; permanent-delete icon before lowercase restore; extended selection and reviewed bulk actions | Same row action order/type details from bounded metadata; pointed unselected-row targeting, distinct recovery warnings and exact named Cancel-first reviews. Current-page batch selection only; native layout/focus evidence pending. |
 | Saved rows | User saves only, local capture time/category, extended selection, row actions, double-click inline name/category edit | Saved has bounded user-only metadata/counts with local time/category columns, page-bounded Ctrl/Shift selection, reviewed bulk deletion and combined inline edit. Edit/Delete/use in playground follow WPF placement/order. Full native extended-list keyboard behavior and rendered verification remain. |
 | Desktop command row | Library left, alignment/transitions/Publish, History/Save/settings rail right | Same grouping and imported labels; installed History/scheduling execution remain unavailable. Pixel bounds and native interactions require rendered verification. |
@@ -2125,11 +2670,10 @@ length. Graphics retains Delete/use in playground in its footer, plus the browse
 Close action; name/category editing belongs to Saved and organization remains
 available through the existing menus/drag controls.
 
-The metadata paging strip always reserves at least 44px, including while old
-cursors are invalidated for a read. Single-page/loading controls use visibility
-rather than removing the strip; they cannot acquire keyboard focus while hidden.
-Category pickers hide their paging controls when their complete category result
-fits one page, without removing access to larger/later category pages. Recovery
+Category rails and pickers display the complete verified category metadata in
+one scrollable list. Saved and Deleted retain bounded item reads. Wheel scrolling
+past a list edge or keyboard navigation reads the adjacent page without adding
+paging buttons or a reserved strip. Recovery
 chrome is absent when healthy, but errors and unresolved receipts reveal the
 existing Retry/original-outcome actions. No recovery admission rule changes.
 
@@ -2588,7 +3132,10 @@ The role-bound VestaHome page groups computer summaries by canonical ownership
 group. Each card shows one common role and each member's approval state. Details
 opens role, access and linking/replacement sections; Back returns to the grouped
 overview and moves keyboard focus to its heading. Enrollment and ownership IDs
-stay in collapsed Technical details. About roles explains capabilities. The
+stay in collapsed Technical details. Technical details and About roles use the
+shared circled-chevron expander. The info button beside the role dropdown opens
+the shared permission matrix for User, Owner and Admin and returns focus
+to the button on dismissal. Opening the guide does not submit a role change. The
 legacy Sharing tabs and redundant subtitle are hidden in role mode.
 
 Group cards use the inset surface for contrast and indent computer summaries
@@ -2826,6 +3373,17 @@ name, with the primary approval action aligned right. These names and colors
 are self-described display metadata and never establish authority. Approved
 user/computer cards end with a divider before About roles. Friendly computer
 labels appear in normal headings; enrollment identifiers remain technical data.
+Linked-computer bullets also use each computer's friendly label with its
+approval status. A missing label uses Computer name unavailable, never its
+enrollment identifier.
+The Other computers picker uses the existing themed keyboard-accessible popover:
+each option and selected value places the profile-accent badge left of the user
+name and computer label on separate lines. Its open menu is twice the trigger
+width, bounded and repositioned within the desktop viewport; the closed control
+keeps its existing width. Missing names use the existing safe
+unavailable labels. Enrollment IDs remain internal option values; link/replace
+review, authorization and original-result recovery are unchanged. Busy/recovery
+locks close the picker, and navigation disposes its listeners.
 
 Computer details use a destructive Revoke access button, an accessible role
 selector without a duplicate visible Role label and individual role descriptions
@@ -2909,3 +3467,75 @@ original string without rounding. Library timestamp admission remains unchanged.
 Ordinary and mixed Rotation History use this same History-specific validator.
 Failed reads hide Initialize and Upgrade; only an admitted first-use response
 can expose Initialize. A read failure never initializes or replaces storage.
+
+## Physical board polling
+
+In the HA board editor, **Polling interval (minutes)** sits beside **Home
+Assistant Room**. It defaults to 30 minutes, accepts whole minutes from 5
+through 180, and the stepper moves 15 minutes at a time within those bounds.
+Saving uses the existing board settings transaction and reloads the changed
+board's coordinator. The separate automatic reads preference controls whether
+HA schedules polling. Playground Assistant uses event-driven state updates.
+
+The main Live board action rail includes the same startup-default star as WPF.
+It sets the selected configured board as the startup default; it does not toggle
+off, change the active board, touch the draft, or publish. Only an HA administrator
+can use it. The owner reads an authoritative board-settings snapshot, submits its
+exact revision with unchanged appearances, and verifies the returned preference
+and revision. A missing/malformed reply holds uncertainty and opens a review
+popup. Check current setting performs a read only; it never resends the save.
+Connection changes and detachment retire active reads. Board type and finish
+share a reserved, left-aligned 64px column in the selected target and dropdown.
+
+History foreground actions cancel hover presentation and wait for the retained
+History-client read to finish, then recheck connection and client generation.
+This avoids treating a still-running hover as a failed foreground read. A new
+refresh clears obsolete failure text while preserving an unresolved deletion's
+warning. Current read failures still invalidate authority and expose recovery;
+neither path replays a deletion.
+
+History metadata selection and keyboard focus update immediately while a preview
+is loading. One active preview and one latest requested selection bound read
+work; intermediate selections do not queue payload requests. Shift ranges,
+held arrows, Home/End and Ctrl toggles remain local; Ctrl-only arrows move focus
+without changing selection. Multi-selection immediately clears the preview.
+Preview paint requires the exact current selection, epoch, scope, client
+generation and live connection, with no pending original or confirmation.
+Obsolete failures are quiet; genuine current failures retain recovery feedback
+and keyboard focus on its recovery control. Foreground actions retire and drain
+preview work before their existing authority/mutation admission. Rotation
+previews recheck after all pages and closing policy proof, immediately before
+paint; clearing a preview disposes its carousel. Cancelling a confirmation cannot
+revive an abandoned preview. No deletion journal, confirmation, receipt or
+original-recovery contract is changed.
+
+Desktop qualification on November 22, 2026, used deployed frontend
+`1df60318940b9888a5ea51df` (all 140 served module hashes verified), with 1,549
+passing frontend tests and 15 passing import/package tests. The matched native
+click plus ten immediate Shift+Down gestures selected eleven rows and focused
+index ten in a 736-ms gesture/DOM-read window; the previous build retained one
+selected row at focus index zero. That window includes browser tooling and is
+not an isolated handler CPU benchmark.
+
+Rapid seven-step navigation reached the actual rotation at index seven, cleared
+the old preview immediately and settled its preview under row seven. Moving to
+the board at index eight cleared it immediately and then painted row eight.
+Ctrl+Home/End focused indices zero/29 while retaining selection and preview at
+eight. Ctrl+A selected 30 and Ctrl+Space reduced that to 29; three Shift+Down
+gestures from rotation seven selected four rows (seven through ten). Closing and
+reopening with a pending preview returned 30 rows, no selection and no stale
+preview. The final eleven-row selection exposed zero individual row actions,
+empty notice text and no pending original; History warning/error counts were
+zero. Root-owned closed before/after traces and the reviewed screenshot are in
+the parent `artifacts/ha-history-navigation-20261122/`. Acceptance performed no
+History mutations or WPF control and does not claim whole-product UX coverage.
+
+History uses the same keyed, non-animated reconciliation as Schedule. Unchanged
+metadata rows keep their DOM, actions and target cue when another publication
+enters the bounded list. Handlers are rebound to the current admitted entry,
+scope and keyboard index; obsolete handlers are inert. Author/date previews use
+the remaining selected entry after a Ctrl-toggle. Presentation reuse does not
+skip any History get/list verification or pending-original recovery. The offline
+probe `node tools/benchmark_history_rows.mjs` measures actual HistoryPanel adoption
+with synthetic DOM/data and denied networking at 10 and 30 rows; its timings are
+not native browser paint or installed-server latency.

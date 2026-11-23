@@ -31,7 +31,7 @@ export class RotationDraftRefresh{
   }
   commit(capture,check){
     const editor=this.editor;this.current(capture,check);
-    if(capture.detach){editor.saved=null;editor.cleanDraft=null;editor.host.querySelector('[data-rotation-status]').textContent=ROTATION_LABELS.RotationDraftRecordChanged;}
+    if(capture.detach){editor.saved=null;editor.cleanDraft=null;(editor.notice??editor.host).querySelector('[data-rotation-status]').textContent=ROTATION_LABELS.RotationDraftRecordChanged;}
     if(editor.navigation.items.some(row=>row.id===capture.selection))editor.savedSelect.value=capture.selection;
     const rows=editor.browser.host.querySelector('.rotation-browser-rows');if(rows)rows.scrollTop=capture.scroll;
     editor.refreshPending=false;editor.refreshRetained=false;editor.render();

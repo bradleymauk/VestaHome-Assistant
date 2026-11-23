@@ -21,13 +21,16 @@ class Element {
   constructor(tag='div'){this.tagName=tag;this.children=[];this.dataset={};this.classList={add(){}};this.value='';this.textContent='';this.open=false;}
   append(...nodes){for(const node of nodes){if(node.parent)node.parent.children=node.parent.children.filter(child=>child!==node);node.parent=this;this.children.push(node);}}
   insertBefore(node,before){if(node.parent)node.parent.children=node.parent.children.filter(child=>child!==node);node.parent=this;const index=this.children.indexOf(before);this.children.splice(index<0?this.children.length:index,0,node);}
+  before(node){this.parent.insertBefore(node,this);}
   replaceChildren(...nodes){this.children=[];this.append(...nodes);}
   setAttribute(name,value){this[name]=value;}
+  getAttribute(name){return this[name]??null;}
   querySelector(){return null;}
   querySelectorAll(selector){const all=this.children.flatMap(child=>[child,...child.querySelectorAll('*')]);return selector==='*'?all:all.filter(child=>child.tagName===selector);}
   addEventListener(event,handler){((this.handlers??={})[event]??=[]).push(handler);}
   removeEventListener(event,handler){if(this.handlers?.[event])this.handlers[event]=this.handlers[event].filter(value=>value!==handler);}
   emit(event){for(const handler of this.handlers?.[event]||[])handler({target:this});}
+  dispatchEvent(event){this.emit(event.type);}
   showModal(){this.open=true;}
   close(){this.open=false;this.onclose?.();}
   remove(){this.removed=true;}
@@ -84,11 +87,29 @@ test('Settings retain the Assistant name on open, cancel and explicit Save witho
 }));
 
 test('Combined drafts capture name, Area, reads, appearance and startup together without changing active content',()=>dom(async()=>{
-  const {panel,nodes}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const before=structuredClone(panel.workspace.draft),active=panel.workspace.entryId;
+  const {panel,nodes}=fixture(),initial=snapshot();initial.boards[0].subscribe_to_updates=false;panel.adopt(boardManagementSnapshot(initial));const before=structuredClone(panel.workspace.draft),active=panel.workspace.entryId;
   const fields=panel.fields.get('physical');fields.name.value='Renamed';fields.area.value='living';fields.polling.checked=false;panel.inputs.get('physical').value='White';nodes.get('[data-preferred]').value='playground';
   let saved;panel.client.save=async draft=>{saved=draft;return boardManagementSnapshot(snapshot({revision:'1'}));};await panel.save();
-  assert.equal(saved.baseline,'a'.repeat(64));assert.deepEqual(saved.native_after[0],{entry_id:'physical',name:'Renamed',virtual:false,device_id:'device-a',area_id:'living',polling:false,origin:'',subscribe_to_updates:true});
+  assert.equal(saved.baseline,'a'.repeat(64));assert.deepEqual(saved.native_after[0],{entry_id:'physical',name:'Renamed',virtual:false,device_id:'device-a',area_id:'living',polling:false,origin:'',subscribe_to_updates:false});
   assert.equal(saved.appearances[0].appearance,'White');assert.equal(saved.preferred_entry_id,'playground');assert.equal(saved.native_before[0].name,'Physical');assert.equal(panel.workspace.entryId,active);assert.deepEqual(panel.workspace.draft,before);
+}));
+
+test('Physical polling is a per-board draft beside Room, with 15-minute steps and clamped ends',()=>dom(async()=>{
+  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));panel.editing='physical';panel.draw();
+  const interval=panel.fields.get('physical').pollInterval;
+  const layout=interval.parent.parent.parent;
+  assert.deepEqual(layout.children.map(child=>child.dataset.boardField),['location','poll-interval']);
+  assert.equal(interval.value,'30');
+  assert.equal(panel.fields.get('playground').pollInterval,undefined);
+  const [up,down]=interval.parent.children[1].children;
+  up.onclick();assert.equal(interval.value,'45');assert.equal(panel.dirty(),true);
+  interval.value='12';down.onclick();assert.equal(interval.value,'5');
+  interval.value='172';up.onclick();assert.equal(interval.value,'180');
+  let saved;panel.client.save=async draft=>{saved=draft;return boardManagementSnapshot(snapshot({boards:[{...row(),poll_interval_minutes:180},row(true)]}));};
+  await panel.save();
+  assert.equal(saved.native_before[0].poll_interval_minutes,undefined);
+  assert.equal(saved.native_after[0].poll_interval_minutes,180);
+  assert.equal(panel.fields.get('physical').pollInterval.value,'180');
 }));
 
 test('Board editor Cancel restores all native fields; unsaved metadata blocks separate setup actions',()=>dom(()=>{
@@ -221,7 +242,7 @@ test('Physical setup stages full details before explicit authentication and clea
   actions.key.value='throw-away-synthetic';actions.dialog.querySelectorAll('button').find(button=>button.textContent===T.back).onclick();assert.equal(actions.key.value,'');assert.equal(actions.setupStage,'details');
   await actions.dialog.querySelectorAll('button').find(button=>button.textContent===T.next).onclick();assert.equal(calls.length,2);
   const current=actions.dialog.querySelectorAll('form')[0],existing=current.children[1].querySelectorAll('input').find(field=>field.type==='checkbox');
-  existing.checked=true;existing.onchange();actions.secretFields[0].value='synthetic-token';actions.key.value='explicit-synthetic';await actions.dialog.querySelectorAll('button').find(button=>button.className==='primary').onclick();assert.deepEqual(calls[2],['POST','config/config_entries/flow/flow-a',{origin:'http://synthetic.invalid',name:'Studio',appearance:'Black',special_bit:'Heart',area_id:'',polling:true,board_id:'SYNTHETIC-BOARD-ID',subscribe_to_updates:true,enablement_token:'synthetic-token',api_key:'explicit-synthetic'}]);assert.equal(actions.key,null);
+  existing.checked=true;existing.onchange();actions.secretFields[0].value='synthetic-token';actions.key.value='explicit-synthetic';await actions.dialog.querySelectorAll('button').find(button=>button.className==='primary').onclick();assert.deepEqual(calls[2],['POST','config/config_entries/flow/flow-a',{origin:'http://synthetic.invalid',name:'Studio',appearance:'Black',special_bit:'Heart',area_id:'',polling:true,board_id:'SYNTHETIC-BOARD-ID',enablement_token:'synthetic-token',api_key:'explicit-synthetic'}]);assert.equal(actions.key,null);
 }));
 
 test('Authentication labels and setup errors use the generated AppText pin',()=>{

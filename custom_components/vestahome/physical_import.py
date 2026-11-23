@@ -12,6 +12,7 @@ from .connected_board_settings import SettingsFence
 from .domain.board_settings import BoardSettingsError
 from .domain.hardware_identity import identity_key
 from .domain.library import LibraryError, _identity
+from .physical_import_diagnostics import ImportTrace
 from .physical_import_wire import profile as validate_profile
 from .room_catalog import room_catalog
 from .shared_board_registration_store import register
@@ -100,13 +101,24 @@ def native_owner(native, admission):
 async def native_healthy(native, admission):
     try:
         owner, current = native_owner(native, admission)
+        observed = None
+
+        async def inspect():
+            nonlocal observed
+            observed = asyncio.current_task()
+            return await owner.management.snapshot(current)
+
         async with asyncio.timeout(30):
-            while owner.busy:
-                await asyncio.shield(owner._pending)
+            while True:
+                while owner.busy:
+                    await asyncio.shield(owner._pending)
+                    current()
+                snapshot = await owner.run_management(inspect, current)
                 current()
-        snapshot = await owner.run_management(lambda: owner.management.snapshot(current), current)
-        current()
-        return snapshot["recovery"] is None
+                # Completion of the retained read can wake another management
+                # request first. Only the latest operation can prove readiness.
+                if owner._pending is observed:
+                    return snapshot["recovery"] is None
     except BoardSettingsError, TimeoutError:
         return False
 
@@ -314,8 +326,28 @@ class PhysicalBoardImport:
         )
 
     async def request(self, access, request, admission, fence, register_check=lambda _check: None):
+        trace = ImportTrace()
+
+        def guarded(check):
+            def current():
+                try:
+                    check()
+                except Exception as error:
+                    trace.failure(error, delivery=True)
+                    raise
+
+            register_check(current)
+
+        try:
+            return await self._request(access, request, admission, fence, guarded, trace)
+        except Exception as error:
+            trace.failure(error)
+            raise
+
+    async def _request(self, access, request, admission, fence, register_check, trace):
         admission = configuration_admission(self.library, access, admission, register_check)
         shared, rooms = await self.state(access, request, admission)
+        trace.phase = "original"
         if request["op"] == "physical_board_import_original":
             result = await self.original(access, request, admission)
             await self.library.connected_library._call(access.check)
@@ -333,8 +365,10 @@ class PhysicalBoardImport:
             if row["fingerprint"] != digest(request["profile"]):
                 raise LibraryError("physical_import_operation_mismatch")
             return ready_delivery(self.native, prior, register_check)
+        trace.phase = "native_health"
         if not await native_healthy(self.native, admission):
             raise LibraryError("physical_import_recovery_required")
+        trace.phase = "review"
         reviewed = self.review(access, request, shared, rooms)
         if request["op"] == "physical_board_import_review":
             epoch = self.library.shared_settings.host.execution_epoch
@@ -365,18 +399,29 @@ class PhysicalBoardImport:
         if (reviewed["mode"] == "associate") != (request["credential"] is None):
             raise LibraryError("invalid_library_request")
         application = self.library.board_configuration
+        trace.phase = "receipt_capacity"
         if len(self.receipts()) >= 256:
             raise LibraryError("physical_import_limit")
 
         async def exclusive():
             async with self.library.connected_board_settings.gate:
                 return await self.commit(
-                    access, request, reviewed, shared, admission, fence, register_check
+                    access, request, reviewed, shared, admission, fence, register_check, trace
                 )
 
-        return await application.run_owned(exclusive)
+        trace.phase = "native_admission"
+        result = await application.run_owned(exclusive)
+        if result["status"] == "ready":
+            # Verify after returning from the retained task: a queued metadata
+            # read may have acquired native management during that handoff.
+            trace.phase = "delivery_verification"
+            result = await self.original(access, request, admission)
+        return ready_delivery(self.native, result, register_check)
 
-    async def commit(self, access, request, reviewed, shared, admission, fence, register_check):
+    async def commit(
+        self, access, request, reviewed, shared, admission, fence, register_check, trace
+    ):
+        trace.phase = "commit_review"
         library, profile = self.library, request["profile"]
         host, loader = library.connected_library, library.connected_board_settings
         await host._call(access.check)
@@ -393,6 +438,7 @@ class PhysicalBoardImport:
             target=None,
             status="held",
         )
+        trace.phase = "retain_original"
         if reviewed["mode"] == "create":
             baseline = tuple(self.native.capture())
 
@@ -412,9 +458,11 @@ class PhysicalBoardImport:
                 if identity_key(entry.data.get("board_id", "")) == identity_key(profile["board_id"])
             )
             self.save_receipt(entry, receipt)
+        trace.retained = True
         # Every effect is now discoverable by actor/operation in the native entry.
         # Failures retain that explicit hold and never replay the creation.
         try:
+            trace.phase = "registration"
             await host._call(access.check)
             admission()
             if reviewed["mode"] == "create":
@@ -497,10 +545,9 @@ class PhysicalBoardImport:
             changes = getattr(library, "refresh_changes", None)
             if changes is not None:
                 changes.notify(("boards", "library"))
-            return ready_delivery(
-                self.native, await self.original(access, request, admission), register_check
-            )
-        except Exception:
+            return self.result(request, "ready", target, profile)
+        except Exception as error:
+            trace.failure(error)
             if reviewed["mode"] == "create":
                 from .shared_board_application import PENDING
 

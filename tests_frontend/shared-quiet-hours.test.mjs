@@ -22,8 +22,20 @@ test('Quiet Hours review admits only a changed valid weekly draft and retains di
   panel.client.canEdit=true;panel.client.pending={};panel.lock();assert.equal(panel.saveButton.disabled,true);assert.equal(panel.originalButton.hidden,false);
 });
 
-test('Quiet Hours unchanged and already-reviewed drafts never open another confirmation',async()=>{
-  const panel=editor();await panel.review();panel.rows[0].start.value='21:00';panel.confirmation={open:true};await panel.review();
+test('Quiet Hours saves a captured changed draft directly without a review dialog',async()=>{
+  const panel=editor();let calls=0;panel.epoch=0;panel.active=()=>true;
+  panel.client.save=async proposed=>{calls++;assert.equal(proposed.days[0].start_minute,1260);};
+  panel.run=action=>action();
+  await panel.save();assert.equal(calls,0);
+  panel.rows[0].start.value='21:00';await panel.save();assert.equal(calls,1);assert.equal(panel.confirmation,undefined);
+  panel.client.pending={};await panel.save();assert.equal(calls,1);
+});
+
+test('Quiet Hours declines a changed policy while waiting for foreground admission',async()=>{
+  const panel=editor();panel.epoch=0;panel.active=()=>true;panel.rows[0].start.value='21:00';
+  panel.client.save=()=>assert.fail('The stale policy cannot be saved.');
+  panel.run=async action=>{panel.client.current=page('2');await assert.rejects(action(),{message:T.session});};
+  await panel.save();
 });
 
 test('Quiet Hours waits for the admitted board-settings read and closing withdraws waiting work',async()=>{

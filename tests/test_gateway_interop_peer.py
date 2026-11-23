@@ -49,6 +49,28 @@ class InteropPeerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(saved["payloadPreserved"])
         self.assertTrue(saved["capturePreserved"])
 
+    async def test_peer_delta_controls_are_bound_to_disposable_connected_fixture(self):
+        setup = await self.peer.command({"op": "connected-setup", "delta_boards": 0})
+        edited = await self.peer.command(
+            dict(op="peer-library-edit", identity=setup["hidden"], revision="2", kind="rename")
+        )
+        self.assertEqual(edited["references"], [[setup["hidden"], "3"]])
+        edited = await self.peer.command(
+            dict(op="peer-library-edit", identity=setup["hidden"], revision="3", kind="tags")
+        )
+        self.assertEqual(edited["references"], [[setup["hidden"], "4"]])
+        self.assertEqual(
+            await self.peer.command({"op": "peer-library-fault", "kind": "history"}), {}
+        )
+        self.assertEqual(len(self.peer.library.connected_library.repository.peer_changes), 0)
+        self.assertEqual(
+            await self.peer.command({"op": "peer-library-fault", "kind": "authority"}), {}
+        )
+        with self.assertRaisesRegex(ValueError, "fixture_peer_edit"):
+            await self.peer.command(
+                dict(op="peer-library-edit", identity=setup["second"], revision="4", kind="unknown")
+            )
+
     async def test_invalid_transport_and_unknown_control_cannot_mutate_or_repair(self):
         for value in (
             {"op": "exchange", "payload": "%%%"},

@@ -51,6 +51,12 @@ class GuidedGatewayWebSocketTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(frame=frame), self.assertRaises(ValueError):
                 await GuidedGatewayWebSocket(FakeStream(frame)).receive()
 
+    async def test_ping_is_answered_locally_before_the_next_text_frame(self):
+        stream = FakeStream(b"\x89\x81abcd" + bytes((ord("p") ^ ord("a"),)) + b"\x81\x81abcd\x19")
+        socket = GuidedGatewayWebSocket(stream)
+        self.assertEqual(await socket.receive(), "x")
+        self.assertEqual(stream.writes, [b"\x8a\x01p"])
+
 
 class RelayPeer:
     def __init__(self, incoming, *, linger=False):

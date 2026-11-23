@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 
-from .const import CONF_PLAYGROUND, DOMAIN
+from .const import CONF_PLAYGROUND, DOMAIN, POLL_INTERVAL_OPTION, board_poll_interval
 from .domain.board_save import NativeBoardSettings, native_boards
 from .domain.board_settings import MAX_BOARDS, BoardSettingsError, identity
 from .domain.hardware_identity import identity_key
@@ -123,6 +123,7 @@ class NativeBoards:
                     entry.data.get("board_id", ""),
                     entry.data.get("origin", ""),
                     getattr(entry, "options", {}).get("subscribe_to_updates", True),
+                    board_poll_interval(getattr(entry, "options", {})),
                 ).document()
             )
         return native_boards(rows)
@@ -187,6 +188,7 @@ class NativeBoards:
             or current.special_bit != new.special_bit
             or current.origin != new.origin
             or current.subscribe_to_updates != new.subscribe_to_updates
+            or current.poll_interval_minutes != new.poll_interval_minutes
         ):
             self.hass.config_entries.async_update_entry(
                 entry,
@@ -203,10 +205,16 @@ class NativeBoards:
                             **getattr(entry, "options", {}),
                             "special_bit": new.special_bit,
                             "subscribe_to_updates": new.subscribe_to_updates,
+                            **(
+                                {POLL_INTERVAL_OPTION: new.poll_interval_minutes}
+                                if current.poll_interval_minutes != new.poll_interval_minutes
+                                else {}
+                            ),
                         }
                     }
                     if current.special_bit != new.special_bit
                     or current.subscribe_to_updates != new.subscribe_to_updates
+                    or current.poll_interval_minutes != new.poll_interval_minutes
                     else {}
                 ),
             )

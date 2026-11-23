@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {beginLibraryTiming,beginLibraryReadTiming,beginLibraryReadyTiming,libraryPaintTiming,libraryTurnTiming} from '../custom_components/vestahome/frontend/library-timing.js';
+
+function fixture(t,search){
+  const saved=new Map(['location','performance','requestAnimationFrame'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)])),debug=console.debug,logs=[],frames=[];let ticks=0;
+  Object.defineProperty(globalThis,'location',{configurable:true,value:{search}});
+  Object.defineProperty(globalThis,'performance',{configurable:true,value:{now(){return ++ticks*10;}}});
+  Object.defineProperty(globalThis,'requestAnimationFrame',{configurable:true,value:callback=>frames.push(callback)});
+  console.debug=(...args)=>logs.push(args);
+  t.after(()=>{console.debug=debug;for(const [key,value] of saved){if(value)Object.defineProperty(globalThis,key,value);else delete globalThis[key];}});
+  return {logs,frames,ticks:()=>ticks};
+}
+test('Library stage timing is disabled by default without reading a clock or scheduling paint',t=>{
+  const value=fixture(t,'');beginLibraryTiming('prepare')();libraryPaintTiming();
+  assert.equal(value.ticks(),0);assert.deepEqual(value.logs,[]);assert.deepEqual(value.frames,[]);
+});
+test('Explicit timing emits one closed stage and numeric duration, never arbitrary labels',t=>{
+  const value=fixture(t,'?vestahome_timing=1'),finish=beginLibraryTiming('execute-receipt');finish();finish();beginLibraryTiming('PRIVATE content')();
+  assert.deepEqual(value.logs,[['VestaHome Library timing','execute-receipt','10.0']]);assert.equal(value.ticks(),2);
+  console.debug=()=>{throw Error('synthetic logging failure');};assert.doesNotThrow(beginLibraryTiming('prepare'));
+});
+test('Paint timing observes two frames without blocking the operation',t=>{
+  const value=fixture(t,'?vestahome_timing=1');libraryPaintTiming();assert.equal(value.logs.length,0);
+  value.frames.shift()();assert.equal(value.logs.length,0);value.frames.shift()();
+  assert.equal(value.logs[0][1],'paint-ready');
+});
+
+test('Execute wire, decode and verification timings remain opt-in, closed and one-shot',t=>{
+  const f=fixture(t,'');
+  for(const stage of ['execute-wire','response-decode','receipt-verify'])beginLibraryTiming(stage)();
+  assert.equal(f.ticks(),0);assert.deepEqual(f.logs,[]);
+  Object.defineProperty(globalThis,'location',{configurable:true,value:{search:'?vestahome_timing=1'}});
+  for(const stage of ['execute-wire','response-decode','receipt-verify']){const finish=beginLibraryTiming(stage);finish();finish();}
+  assert.deepEqual(f.logs.map(row=>row[1]),['execute-wire','response-decode','receipt-verify']);
+  assert.ok(f.logs.every(row=>row.length===3&&row[2]==='10.0'));
+});
+
+test('Event-loop timing is opt-in and never waits for its measurement callback',t=>{
+  const value=fixture(t,''),callbacks=[],original=setTimeout;
+  globalThis.setTimeout=callback=>callbacks.push(callback);t.after(()=>{globalThis.setTimeout=original;});
+  libraryTurnTiming();assert.equal(callbacks.length,0);assert.equal(value.ticks(),0);
+  Object.defineProperty(globalThis,'location',{configurable:true,value:{search:'?vestahome_timing=1'}});
+  libraryTurnTiming();assert.equal(value.logs.length,0);assert.equal(callbacks.length,1);
+  callbacks[0]();assert.deepEqual(value.logs,[['VestaHome Library timing','event-loop','10.0']]);
+});
+
+test('Read profiling emits fixed operation families only and stays inert without explicit opt-in',t=>{
+  const f=fixture(t,'');beginLibraryReadTiming('rotation_items')();assert.equal(f.ticks(),0);
+  Object.defineProperty(globalThis,'location',{configurable:true,value:{search:'?vestahome_timing=1'}});
+  for(const op of ['page_items','page_categories','rotation_categories','rotation_items','get_boards','deleted_originals'])beginLibraryReadTiming(op)();
+  beginLibraryReadTiming('PRIVATE record')();beginLibraryReadTiming('__proto__')();
+  assert.deepEqual(f.logs.map(row=>row[1]),['items-wire','categories-wire','rotation-categories-wire','rotation-items-wire','board-details-wire','originals-wire']);assert.equal(f.logs.length,6);
+});
+
+test('Usable-ready measures through two frames and suppresses a retired page',t=>{
+  const f=fixture(t,'?vestahome_timing=1'),finish=beginLibraryReadyTiming();finish(()=>true);assert.equal(f.logs.length,0);
+  f.frames.shift()();assert.equal(f.logs.length,0);f.frames.shift()();assert.equal(f.logs[0][1],'usable-ready');
+  beginLibraryReadyTiming()(()=>false);f.frames.shift()();f.frames.shift()();assert.equal(f.logs.length,1);
+});
+
+test('Usable-ready is entirely inert in ordinary browsing',t=>{
+  const f=fixture(t,'');beginLibraryReadyTiming()(()=>{assert.fail('Default diagnostics must not examine the page');});assert.equal(f.ticks(),0);assert.deepEqual(f.frames,[]);assert.deepEqual(f.logs,[]);
+});

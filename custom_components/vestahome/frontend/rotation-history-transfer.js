@@ -1,10 +1,10 @@
 import {validateRotation} from './rotation-components.js';
 
-// History borrows the existing Library editor/review. No publication or saved
-// record is created by transfer, and a failed complete read keeps the old draft.
+// History and Saved borrow the existing Library editor/review. A failed read
+// keeps the old draft. Saved links an editable record only with fresh authority.
 export class RotationHistoryTransfer{
   constructor(editor){this.editor=editor;}
-  async load(read,current){
+  async load(read,current,{preserveSavedIdentity=false}={}){
     const editor=this.editor,owner=editor.owner;
     current();if(owner.working||owner.client.unresolved||editor.pending)return false;
     const opened=!owner.library.open,wasActive=editor.active;let adopted=false,session=null;
@@ -25,16 +25,20 @@ export class RotationHistoryTransfer{
             check();snapshot=editor.draftSnapshot();
           }
           const policy=await owner.client.ownedPolicy();check();
-          const captured=await read(check);check();validateRotation(captured.definition,owner.workspace.values);
+          const captured=await read(check,policy);check();validateRotation(captured.definition,owner.workspace.values);
           for(const identity of new Set(captured.definition.entries.map(entry=>entry.board))){await owner.client.validateRotationSource(identity);check();}
           const after=await owner.client.ownedPolicy();check();
           if(policy.collection!==after.collection||policy.policy_revision!==after.policy_revision||policy.generation!==after.generation||snapshot!==editor.draftSnapshot())throw new Error('Rotation Library changed.');
           const field=selector=>editor.host.querySelector(selector)||editor.layout?.footer.querySelector(selector),name=field('[data-name]'),frequency=field('[data-frequency]'),duration=field('[data-duration]');
           if(!name||!frequency||!duration)throw new Error('Rotation editor is unavailable.');
           const entries=structuredClone(captured.definition.entries).map((entry,index)=>({...entry,name:owner.pageEntries?.find(source=>source.id===entry.board)?.name||('Board '+(index+1))}));
-          editor.saved=null;editor.savedSelect.value='';editor.entries=entries;editor.selected=entries[0]?.id;
-          name.value=captured.name;frequency.value=captured.definition.frequency_minutes;duration.value=captured.definition.duration_minutes;
-          editor.cleanDraft=null;editor.boardsNav.open=true;editor.rotationsNav.open=false;editor.render();adopted=true;
+          const linked=preserveSavedIdentity&&captured.can_edit===true;
+          editor.saved=linked?{id:captured.id,revision:captured.revision,category_id:captured.category_id}:null;
+          editor.savedSelect.value=linked?captured.id:'';editor.entries=entries;editor.selected=entries[0]?.id;editor.adoptOccurrencePresentation?.(captured);
+          editor.layout?.restoreDraftTiming?.();name.value=captured.name;frequency.value=captured.definition.frequency_minutes;duration.value=captured.definition.duration_minutes;
+          if(linked){const category=field('[data-rotation-category]');if(category)category.value=captured.category_id;editor.markDraftClean();}
+          else editor.cleanDraft=null;
+          editor.boardsNav.open=true;editor.rotationsNav.open=false;editor.render();adopted=true;
         }catch(error){failure=error;throw error;}
       });
       if(failure)throw failure;

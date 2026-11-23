@@ -35,12 +35,14 @@ test('Saved focus encloses its row, editors contrast, and Add category advertise
   assert.match(css,/\.deleted-board-origin:has\(\.bundled-row-label\)\{margin-inline-end:25px\}/);
   assert.match(css,/\.deleted-row-selection:has\(>\[data-item\]:focus\)\{outline:none\}/);
   assert.match(styles,/\.durable-library \.saved-board-row:is\(:focus-within,:has\(\[data-item\]\[aria-pressed="true"\]\)\)/);
-  assert.match(css,/\.deleted-row-selection\{[^}]*grid-template-columns:minmax\(0,1fr\) fit-content\(110px\)/);
+  assert.match(css,/\.saved-row-selection\{[^}]*grid-template-columns:minmax\(0,1fr\) var\(--library-record-category-width\)/);
+  assert.doesNotMatch(css,/\.deleted-row-selection\{[^}]*grid-template-columns:/);
   assert.match(css,/\.deleted-row-selection>\.deleted-board-origin\{margin-inline-end:0\}/);
   assert.match(css,/saved-inline-editor :is\(input,select\)\{background:var\(--vh-surface-window\);border:1px solid var\(--vh-text-secondary\)/);
-  assert.match(css,/saved-board-row\.deleted-board-row\{grid-template-columns:minmax\(0,1fr\) auto\}/);
+  assert.match(css,/saved-board-row\.library-record-board-row\{grid-template-columns:minmax\(0,1fr\) auto\}/);
+  assert.match(css,/saved-board-row\.library-record-board-row:where\(\[data-saved-row\]:not\(:has\(\[data-saved-editor\]\)\)\)\{grid-template-columns:minmax\(0,1fr\) calc\(46px \+ var\(--vh-action-gap\) \+ var\(--library-record-action-width\)\)\}/);
   assert.match(css,/library-dragging \[data-add-category\]\{border:2px dotted/);
-  assert.match(css,/data-add-category\]\[data-drop-position="move"\].*outline:2px dotted var\(--vh-text-on-accent\).*background:var\(--vh-text-accent\)/);
+  assert.match(css,/data-add-category\]\[data-drop-position="move"\].*outline:2px solid var\(--vh-text-accent\).*border-radius:4px/);
 }));
 
 test('Dropdown category creation leaves no stale separate-button references in Library startup',async()=>{
@@ -51,8 +53,8 @@ test('Dropdown category creation leaves no stale separate-button references in L
 test('Saved and Deleted pin shared lowercase board wording in a centered collection overlay',()=>shell(async value=>{
   assert.deepEqual(LIBRARY_EMPTY_TEXT,{saved:'no saved boards',deleted:'no deleted boards'});assert.ok(Object.isFrozen(LIBRARY_EMPTY_TEXT));
   installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
-  assert.match(css,/\[data-library-content\]\{display:grid;grid-template-rows:auto minmax\(0,1fr\) auto;overflow:hidden/);
-  assert.match(css,/\[data-items\]\{grid-row:2 \/ span 2;grid-column:1;border:1px solid var\(--divider-color\);border-radius:6px/);
+  assert.match(css,/\[data-library-content\]\{display:grid;grid-template-rows:auto minmax\(0,1fr\);overflow:hidden/);
+  assert.match(css,/\[data-items\]\{grid-row:2;grid-column:1;border:1px solid var\(--divider-color\);border-radius:6px/);
   assert.match(css,/\[data-empty\]\{grid-row:2;grid-column:1;display:grid;place-items:center;text-align:center;color:var\(--vh-text-secondary\);margin:0/);
   assert.match(css,/\[data-empty\]:empty\{display:none\}/);
 }));
@@ -136,8 +138,7 @@ test('Main desktop shell alone is resizable and thumbnails stretch independently
   installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
   assert.match(css,/\.desktop-library\{[^}]*min-width:min\(600px,[^}]*max-width:calc\(100% - 40px\)[^}]*resize:both/);
   assert.match(css,/thumbnail-list button\{grid-template-columns:minmax\(0,1fr\);justify-content:stretch;background:transparent;border-color:transparent\}/);
-  assert.match(css,/\[data-thumbnail\]\{width:210px;height:70px;min-width:0;aspect-ratio:auto\}/);
-  assert.match(css,/\[data-library-paging\]\{[^}]*min-height:44px/);
+  assert.match(css,/\[data-thumbnail\]\{width:210px;height:auto;min-width:0;aspect-ratio:888\/329\}/);
 }));
 
 test('Recovery chrome is absent when healthy but returns for errors or unresolved receipts',()=>{
@@ -156,14 +157,6 @@ test('Library read failure uses its dedicated Refresh action while unresolved ou
   value.client.unresolved=true;value.syncRecoveryControls(value.library);assert.equal(retry.hidden,false);assert.equal(outcome.hidden,false);
 });
 
-test('Small category pickers omit pagination while larger or later pages retain safe controls',()=>{
-  const value=Object.create(LibraryPanel.prototype),host={},first={parentElement:host},next={};value.client={unresolved:false};
-  const dialog={querySelector:key=>key==='[data-category-first]'?first:next};
-  value.syncCategoryPaging(dialog);assert.equal(host.hidden,true);assert.equal(first.disabled,true);assert.equal(next.disabled,true);
-  dialog.categoryNext={anchor:'next'};value.syncCategoryPaging(dialog);assert.equal(host.hidden,false);assert.equal(first.disabled,true);assert.equal(next.disabled,false);
-  dialog.categoryCursor={anchor:'current'};dialog.categoryNext=null;value.syncCategoryPaging(dialog);assert.equal(first.disabled,false);assert.equal(next.disabled,true);
-  for(const mode of ['working','unresolved']){value.working=mode==='working';value.client.unresolved=mode==='unresolved';value.syncCategoryPaging(dialog);assert.equal(first.disabled,true);assert.equal(next.disabled,true);}
-});
 test('Divider exposes keyboard bounds, Home/End and coarse/fine arrow changes',()=>shell(async value=>{
   const shell=installLibraryLayout(value.root,value.layout,value.sidebar,value.content),split=shell.splitter;
   let prevented=0;const key=(key,shiftKey=false)=>split.onkeydown({key,shiftKey,preventDefault(){prevented++;},stopPropagation(){}});
@@ -220,7 +213,7 @@ test('Dragging exposes new-category utilities and restores their state on drop/c
 }));
 test('Shared shell keeps fixed geometry, scopes it to the main Library, and keeps secondary category dialogs compact',()=>shell(async value=>{
   const controller=installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
-  assert.match(css,/width:min\(1100px,calc\(100% - 40px\)\)/);assert.match(css,/height:min\(900px,calc\(100dvh - 48px\)\)/);assert.match(css,/height:fit-content/);assert.match(css,/data-library-detail/);
+  assert.match(css,/width:min\(1175px,calc\(100% - 40px\)\)/);assert.match(css,/height:min\(900px,calc\(100dvh - 48px\)\)/);assert.match(css,/height:fit-content/);assert.match(css,/data-library-detail/);
   assert.match(css,/data-category-id\]\{[^}]*justify-content:space-between[^}]*text-align:left/);assert.match(css,/category-count\{[^}]*flex:none[^}]*margin-left:auto[^}]*text-align:right[^}]*tabular-nums/);assert.match(css,/span:first-child\{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
   controller.view('saved');assert(value.layout.classList.contains('flat'));controller.view('graphics');assert.equal(value.layout.classList.contains('flat'),false);
   assert.equal(value.detail.dataset.libraryDetail,'');
@@ -263,7 +256,7 @@ test('Graphics configuration uses WPF-referenced insets and wider group/swatch s
   assert.match(css,/data-category-id\]\[hidden\]\{display:none/);
 }));
 
-test('Product carousel flanks the same thumbnail track with WPF-sized arrows, reserving separate conditional metadata paging',()=>shell(async value=>{
+test('Product carousel flanks the thumbnail track with WPF-sized arrows',()=>shell(async value=>{
   installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
   assert.match(css,/data-library-view="graphics"\] \[data-library-content\]\{--library-carousel-top-gap:24px;box-sizing:border-box;padding-top:var\(--library-carousel-top-gap\);display:grid/);
   assert.match(css,/data-carousel\]\{grid-row:1;grid-column:1;display:grid;grid-template-columns:32px minmax\(0,1fr\) 32px/);
@@ -274,7 +267,6 @@ test('Product carousel flanks the same thumbnail track with WPF-sized arrows, re
   assert.match(css,/data-carousel-position\]\{position:absolute;[^}]*clip-path:inset\(50%\)/);
   assert.match(css,/data-carousel\]\{[^}]*background:transparent/);
   assert.match(css,/thumbnail-list>\[data-item\]\+\[data-item\]::before\{[^}]*width:1px;[^}]*pointer-events:none/);
-  assert.match(css,/data-library-paging\]\[hidden\]\{display:none\}/);
 }));
 
 test('Divider inset mirrors actual category-button space including native scrollbar width',()=>shell(async value=>{
@@ -284,15 +276,6 @@ test('Divider inset mirrors actual category-button space including native scroll
   value.sidebar.getBoundingClientRect=value.utilities.getBoundingClientRect=()=>({right:0});controller.syncInsets();assert.equal(value.layout.style['--library-content-inset'],'8px');
 }));
 
-test('Metadata paging reserves geometry for one page and loading, with no hidden focus targets',()=>{
-  const nodes=new Map(),panel=Object.create(LibraryPanel.prototype);panel.library={querySelector:selector=>{if(!nodes.has(selector))nodes.set(selector,{style:{}});return nodes.get(selector);}};panel.client={unresolved:false};
-  const state=()=>{panel.syncLibraryPaging();return ['[data-library-paging]','[data-first]','[data-next]'].map(key=>nodes.get(key));};
-  let [host,first,next]=state();assert.equal(host.hidden,false);assert.equal(host.style.visibility,'hidden');assert.equal(first.disabled,true);assert.equal(next.disabled,true);
-  panel.itemNext={opaque:'next'};[host,first,next]=state();assert.equal(host.hidden,false);assert.equal(host.style.visibility,'visible');assert.equal(first.disabled,true);assert.equal(next.disabled,false);
-  panel.itemCursor={opaque:'current'};panel.itemNext=null;[host,first,next]=state();assert.equal(host.hidden,false);assert.equal(first.disabled,false);assert.equal(next.disabled,true);
-  panel.itemNext={opaque:'next'};for(const mode of ['working','unresolved']){panel.working=mode==='working';panel.client.unresolved=mode==='unresolved';[,first,next]=state();assert.equal(first.disabled,true);assert.equal(next.disabled,true);}
-  panel.itemCursor=panel.itemNext=null;[host,first,next]=state();assert.equal(host.hidden,false);assert.equal(host.style.visibility,'hidden');
-});
 test('Only the existing add-category button opens new-category move review on a board drop',()=>{
   for(const permanent of [true]){
     const value=Object.create(LibraryPanel.prototype),library=node(),nodes=new Map(),opened=[];

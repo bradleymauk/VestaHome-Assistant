@@ -3,6 +3,7 @@
 import unittest
 from contextlib import closing
 from unittest.mock import patch
+from uuid import uuid4
 
 from custom_components.vestahome.connected_library_repository import ConnectedLibraryRepository
 from custom_components.vestahome.domain.library import LibraryError
@@ -12,6 +13,54 @@ from tests.test_connected_library import CANDLE, ConnectedLibraryFixture
 
 
 class ConnectedHashtagTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_download_metadata_uses_one_transaction_and_keeps_page_authority(self):
+        visible = {self.create("alice", f"Batch board {index}")["id"] for index in range(65)}
+        hidden = self.create("bob", "Private board", private=True)["id"]
+        deleted = self.create("alice", "Deleted board")
+        self.execute("alice", "delete", self.item_arguments(deleted))
+        policy = self.request("alice", "policy")
+        collection, generation = policy["collection"], policy["generation"]
+
+        with (
+            patch.object(
+                self.repository.database, "_connect", wraps=self.repository.database._connect
+            ) as connect,
+            patch.object(
+                LogicalMessage, "from_json", side_effect=AssertionError("Metadata decoded content")
+            ),
+        ):
+            batch = self.request(
+                "alice", "library_metadata", collection=collection, generation=generation
+            )
+        self.assertEqual(connect.call_count, 1)
+        active = batch["active_board_tags"]
+        self.assertEqual(active["generation"], generation)
+        self.assertEqual(len(active["items"]), 64)
+        self.assertEqual(
+            [row["id"] for row in batch["deleted_board_tags"]["items"]], [deleted["id"]]
+        )
+        query = dict(collection=collection, tags=[], match_all=True, trashed=False, limit=64)
+        tail = self.request("alice", "metadata_items", **query, cursor=active["next"])
+        identities = {row["id"] for row in active["items"] + tail["items"]}
+        self.assertEqual(identities, visible)
+        self.assertNotIn(hidden, identities)
+        self.assertIsNone(tail["next"])
+        with self.assertRaisesRegex(LibraryError, "stale_tag_cursor"):
+            self.request("bob", "metadata_items", **query, cursor=active["next"])
+
+    def test_download_metadata_rejects_stale_foreign_and_extra_fields(self):
+        policy = self.request("alice", "policy")
+        args = dict(collection=policy["collection"], generation=policy["generation"])
+        self.create("alice")
+        with self.assertRaisesRegex(LibraryError, "stale_generation"):
+            self.request("alice", "library_metadata", **args)
+        with self.assertRaisesRegex(LibraryError, "connected_library_changed"):
+            self.request("alice", "library_metadata", **(args | {"collection": str(uuid4())}))
+        with self.assertRaisesRegex(LibraryError, "invalid_library_request"):
+            self.request("alice", "library_metadata", **args, limit=1)
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            self.request("controller", "library_metadata", **args)
+
     def test_metadata_pages_do_not_decode_messages_or_add_per_item_selects(self):
         for index in range(5):
             self.create("alice", f"Summary {index}")

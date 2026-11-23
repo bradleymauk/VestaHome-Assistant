@@ -50,6 +50,8 @@ class RotationCategories:
                 )
             return self.owner.warning
         parent, visited = args["parent"], {identity}
+        if parent != ROOT_ID and (command == "rotation_add_category" or parent != previous[1]):
+            raise LibraryError("invalid_category_tree")
         while parent is not None:
             if parent in visited:
                 raise LibraryError("invalid_category_tree")

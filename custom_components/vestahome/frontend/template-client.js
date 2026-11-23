@@ -1,3 +1,4 @@
+import {operationUuid as templateRequestId} from './operation-uuid.js';
 import {validateMessage} from './editor.js';
 
 const fail=()=>Object.assign(new Error('Templates response could not be verified.'),{code:'invalid_template_response'});
@@ -24,10 +25,7 @@ export function templateStatus(value) {
   }
   return value;
 }
-export function templateRequestId(random=bytes=>crypto.getRandomValues(bytes)) {
-  const bytes=random(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
-  const hex=[...bytes].map(value=>value.toString(16).padStart(2,'0')).join('');return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
-}
+export {templateRequestId};
 export class TemplateClient {
   constructor(hass,values){this.hass=hass;this.values=values;this.pending=null;}
   async request(request) {

@@ -1,6 +1,6 @@
 import {BOARD_SETTINGS_TEXT as B} from './settings-text.js';
 import {UI_LABELS,BOARD_LABELS} from './board-labels.js';
-import {BoardSettingsClient} from './board-settings-client.js';
+import {BoardSettingsClient,BOARD_POLL_INTERVAL} from './board-settings-client.js';
 import {editButton,trashButton,roomIcon} from './library-icons.js';
 import {BOARD_TEXT as T} from './board-management-text.js';
 import {BoardNativeActions} from './board-native-actions.js';
@@ -39,7 +39,7 @@ export class BoardSettingsPanel {
   lock(){
     const disabled=this.busy||this.native?.busy||!this.snapshot;
     for(const input of this.inputs.values())input.disabled=disabled||Boolean(this.snapshot?.recovery);
-    for(const fields of this.fields?.values()||[])for(const [name,input] of Object.entries(fields))input.disabled=disabled||Boolean(this.snapshot?.recovery)||(name==='subscribe'&&!fields.polling.checked)||(name==='area'&&input.dataset.unavailable==='true');
+    for(const fields of this.fields?.values()||[])for(const [name,input] of Object.entries(fields))input.disabled=disabled||Boolean(this.snapshot?.recovery)||(name==='area'&&input.dataset.unavailable==='true');
     for(const button of this.host.querySelectorAll('[data-board-row-action]'))button.disabled=disabled||this.client.uncertain||button.dataset.boardUnavailable==='true';
     for(const fields of this.fields?.values()||[])fields.area?.syncAreaPicker?.();
     this.q('[data-preferred]').disabled=disabled||Boolean(this.snapshot?.recovery);
@@ -70,7 +70,12 @@ export class BoardSettingsPanel {
       if(value.version===2){
         const name=document.createElement('input'),area=document.createElement('select'),polling=document.createElement('input');name.type='text';name.maxLength=256;name.value=boardDisplayName(board);name.required=true;name.readOnly=board.virtual;
         area.append(new Option(T.noArea,''),...value.areas.map(row=>new Option(row.name,row.area_id)));if(board.area_id&&!value.areas.some(row=>row.area_id===board.area_id))area.append(new Option(B.unavailableArea,board.area_id));area.value=board.area_id??'';area.dataset.unavailable=String(board.device_id===null);area.title=board.device_id===null?T.noDevice:T.area;
-        const origin=document.createElement('input'),subscribe=document.createElement('input');origin.type='text';origin.value=board.origin||'';origin.maxLength=2048;origin.title=T.networkAddressHelp;origin.setAttribute('aria-label',T.origin);subscribe.type='checkbox';subscribe.checked=board.subscribe_to_updates!==false;polling.type='checkbox';polling.checked=board.polling;polling.onchange=()=>this.lock();this.fields.set(board.entry_id,{name,area,polling,origin,subscribe,bit:{value:board.special_bit||'Heart'}});
+        const origin=document.createElement('input');origin.type='text';origin.value=board.origin||'';origin.maxLength=2048;origin.title=T.networkAddressHelp;origin.setAttribute('aria-label',T.origin);polling.type='checkbox';polling.checked=board.polling;this.fields.set(board.entry_id,{name,area,polling,origin,bit:{value:board.special_bit||'Heart'}});
+        if(!board.virtual){
+          const interval=document.createElement('input');interval.type='number';interval.inputMode='numeric';interval.min=String(BOARD_POLL_INTERVAL.minimum);interval.max=String(BOARD_POLL_INTERVAL.maximum);interval.step='1';interval.required=true;
+          interval.defaultValue=String(board.poll_interval_minutes??BOARD_POLL_INTERVAL.initial);interval.value=interval.defaultValue;
+          this.fields.get(board.entry_id).pollInterval=interval;
+        }
       }
     }
     const options=[new Option(B.noPreferredBoard,''),...value.boards.map(board=>new Option(boardDisplayName(board)+(board.available?'':' · Unavailable'),board.entry_id))];
@@ -92,7 +97,7 @@ export class BoardSettingsPanel {
   cancelEditor(){
     const board=this.snapshot?.boards.find(row=>row.entry_id===this.editing);
     if(board)this.inputs.get(board.entry_id).value=board.appearance??this.settings.current.finish;
-    const fields=this.fields?.get(board?.entry_id);if(fields){fields.name.value=boardDisplayName(board);fields.area.value=board.area_id??'';fields.polling.checked=board.polling;if(fields.origin)fields.origin.value=board.origin||'';if(fields.subscribe)fields.subscribe.checked=board.subscribe_to_updates!==false;if(fields.bit)fields.bit.value=board.special_bit||'Heart';}
+    const fields=this.fields?.get(board?.entry_id);if(fields){fields.name.value=boardDisplayName(board);fields.area.value=board.area_id??'';fields.polling.checked=board.polling;if(fields.pollInterval)fields.pollInterval.value=fields.pollInterval.defaultValue;if(fields.origin)fields.origin.value=board.origin||'';if(fields.bit)fields.bit.value=board.special_bit||'Heart';}
     this.editing=null;this.draw();
   }
   selectBoard(identity){
@@ -151,7 +156,7 @@ export class BoardSettingsPanel {
     if(this.busy||!this.snapshot||this.client.uncertain)return;
     const generation=++this.generation,connection=this.workspace.hass?.connection;
     let draft;
-    try{draft={revision:this.snapshot.revision,preferred_entry_id:this.q('[data-preferred]').value||null,appearances:this.snapshot.boards.map(board=>({entry_id:board.entry_id,appearance:this.inputs.get(board.entry_id).value}))};if(this.snapshot.version===2){draft.baseline=this.snapshot.baseline;draft.native_before=this.snapshot.boards.map(board=>this.nativeRow(board));draft.native_after=this.snapshot.boards.map(board=>{const fields=this.fields.get(board.entry_id),name=board.virtual?boardDisplayName(board):fields.name.value.trim();if(!validateBoardDetails(fields,{physical:!board.virtual}))throw new Error();const native=this.nativeRow(board);delete native.special_bit;return {...native,...(fields.bit?.value==='Degree'?{special_bit:'Degree'}:{}),name,area_id:fields.area.value||null,polling:board.virtual?board.polling:fields.polling.checked,...(!board.virtual?{origin:fields.origin.value,subscribe_to_updates:fields.subscribe.checked}:{})};});}}
+    try{draft={revision:this.snapshot.revision,preferred_entry_id:this.q('[data-preferred]').value||null,appearances:this.snapshot.boards.map(board=>({entry_id:board.entry_id,appearance:this.inputs.get(board.entry_id).value}))};if(this.snapshot.version===2){draft.baseline=this.snapshot.baseline;draft.native_before=this.snapshot.boards.map(board=>this.nativeRow(board));draft.native_after=this.snapshot.boards.map(board=>this.nativeDraft(board));}}
     catch{this.q('[data-board-error]').textContent=B.enterABoardNameBetween1And;this.lock();return;}
     const metadataBoards=changedNativeBoards(this.snapshot,draft);
     this.busy=true;this.lock();this.q('[data-board-error]').textContent='';this.q('[data-board-status]').textContent=B.savingBoardSettings;
@@ -159,7 +164,22 @@ export class BoardSettingsPanel {
     catch{if(this.active(generation,connection)){this.client.uncertain=true;this.q('[data-board-error]').textContent=NOT_CONFIRMED;this.q('[data-board-status]').textContent='';}}
     finally{if(generation===this.generation){this.busy=false;this.lock();}}
   }
-  nativeRow(board){return {...Object.fromEntries(['entry_id','name','virtual','device_id','area_id','polling'].map(key=>[key,board[key]])),...Object.fromEntries(['board_id','origin','subscribe_to_updates'].filter(key=>Object.hasOwn(board,key)).map(key=>[key,board[key]])),...(board.special_bit==='Degree'?{special_bit:'Degree'}:{})};}
+  nativeRow(board){return {...Object.fromEntries(['entry_id','name','virtual','device_id','area_id','polling'].map(key=>[key,board[key]])),...Object.fromEntries(['board_id','origin','subscribe_to_updates','poll_interval_minutes'].filter(key=>Object.hasOwn(board,key)).map(key=>[key,board[key]])),...(board.special_bit==='Degree'?{special_bit:'Degree'}:{})};}
+  nativeDraft(board){
+    const fields=this.fields.get(board.entry_id);
+    if(!validateBoardDetails(fields,{physical:!board.virtual}))throw new Error();
+    const native=this.nativeRow(board);
+    delete native.special_bit;delete native.poll_interval_minutes;
+    if(fields.bit?.value==='Degree')native.special_bit='Degree';
+    native.area_id=fields.area.value||null;
+    if(!board.virtual){
+      native.name=fields.name.value.trim();native.polling=fields.polling.checked;native.origin=fields.origin.value;
+      native.subscribe_to_updates=board.subscribe_to_updates!==false;
+      const interval=Number(fields.pollInterval?.value??board.poll_interval_minutes??BOARD_POLL_INTERVAL.initial);
+      if(interval!==BOARD_POLL_INTERVAL.initial)native.poll_interval_minutes=interval;
+    }else native.name=boardDisplayName(board);
+    return native;
+  }
   async checkAddress(board,address,feedback){
     if(this.busy||this.client.uncertain||!this.snapshot?.boards.includes(board))return;
     const generation=this.generation,connection=this.workspace.hass?.connection,editor=this.editorDialog;this.busy=true;this.lock();boardFeedback(feedback);
@@ -175,9 +195,9 @@ export class BoardSettingsPanel {
     this.workspace.capabilities={...this.workspace.capabilities,boards,preferred_entry_id:value.preferred_entry_id};
     if(this.workspace.picker){const options=boards.map(board=>new Option(boardDisplayName(board),board.entry_id));if(active&&!boards.some(board=>board.entry_id===active)){const missing=new Option(B.unavailableBoard,active);missing.disabled=true;options.push(missing);}this.workspace.picker.replaceChildren(...options);this.workspace.picker.value=active??'';}
     this.workspace.updatePicker?.();this.workspace.picker?.syncSelectionPicker?.();
-    if(this.workspace.name)this.workspace.name.textContent=boards.find(board=>board.entry_id===active)?.name||B.unavailableBoard;
+    if(this.workspace.name){const selected=boards.find(board=>board.entry_id===active);this.workspace.name.textContent=selected?boardDisplayName(selected,this.workspace.hass):B.unavailableBoard;}
   }
-  dirty(){return Boolean(this.snapshot&&(this.q('[data-preferred]').value!==(this.snapshot.preferred_entry_id??'')||this.snapshot.boards.some(board=>{const fields=this.fields?.get(board.entry_id);return this.inputs.get(board.entry_id)?.value!==(board.appearance??this.settings.current.finish)||(fields&&((fields.bit?.value||'Heart')!==(board.special_bit||'Heart')||fields.name.value!==boardDisplayName(board)||(fields.area.value||null)!==board.area_id||(!board.virtual&&(fields.polling.checked!==board.polling||fields.origin.value!==(board.origin||'')||fields.subscribe.checked!==(board.subscribe_to_updates!==false)))));})));}
+  dirty(){return Boolean(this.snapshot&&(this.q('[data-preferred]').value!==(this.snapshot.preferred_entry_id??'')||this.snapshot.boards.some(board=>{const fields=this.fields?.get(board.entry_id);return this.inputs.get(board.entry_id)?.value!==(board.appearance??this.settings.current.finish)||(fields&&((fields.bit?.value||'Heart')!==(board.special_bit||'Heart')||fields.name.value!==boardDisplayName(board)||(fields.area.value||null)!==board.area_id||(!board.virtual&&(fields.polling.checked!==board.polling||fields.origin.value!==(board.origin||'')||(fields.pollInterval&&fields.pollInterval.value!==fields.pollInterval.defaultValue)))));})));}
   canNativeAction(){if(!this.settings.dialog.open||!this.workspace.isConnected||this.confirmDialog?.open||this.busy||this.client.uncertain||!this.snapshot||this.snapshot.recovery)return false;if(this.dirty()){this.report(T.saveFirst);return false;}return true;}
   report(text){this.q('[data-board-error]').textContent=text;this.q('[data-board-status]').textContent='';this.lock();}
   confirm(title,help,{board=null,destructive=false}={}){

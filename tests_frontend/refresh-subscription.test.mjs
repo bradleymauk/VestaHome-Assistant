@@ -15,6 +15,47 @@ class Connection{
 }
 const workspace=connection=>({isConnected:true,hass:{connection},capabilities:{observation_version:1}});
 
+test('A declined quiet read waits for a new wake and retains the invalidation',async()=>{
+  const connection=new Connection();
+  let reads=0,admitted=false;
+  const watch=watchRefresh(workspace(connection),{
+    scope:'history',
+    read:()=>++reads>=4||admitted
+  });
+  await settle();
+  connection.data(1);
+  await settle();
+  assert.equal(reads,1);
+  admitted=true;
+  await watch.poke();
+  assert.equal(reads,2);
+  assert.equal(connection.acks.length,1);
+  watch.stop();
+});
+
+test('A faulty panel cannot block sibling invalidation, ACK or disconnect cleanup',async()=>{
+  const connection=new Connection();
+  let healthyReads=0,healthyCloses=0,failedCloses=0;
+  const failed=watchRefresh(workspace(connection),{
+    scope:'history',read:()=>assert.fail('failed invalidation must not read'),
+    invalidated:()=>{throw Error('synthetic panel fault');},
+    closed:()=>{failedCloses++;throw Error('synthetic cleanup fault');}
+  });
+  const healthy=watchRefresh(workspace(connection),{
+    scope:'history',read:()=>healthyReads++,closed:()=>healthyCloses++
+  });
+  await settle();
+  connection.data(1);
+  await settle();
+  assert.equal(failedCloses,1);
+  assert.equal(healthyReads,1);
+  assert.equal(connection.acks.length,1);
+  connection.emit('disconnected');
+  assert.equal(healthyCloses,1);
+  failed.stop();
+  healthy.stop();
+});
+
 test('Cards/panels on one HA connection share one values-free stream; scope reads stay separate',async()=>{
   const connection=new Connection();let history=0,boards=0;
   const first=watchRefresh(workspace(connection),{scope:'history',read:()=>history++});
@@ -69,12 +110,12 @@ test('Supported but failed subscriptions fail closed without silently enabling p
   const watch=watchRefresh(workspace(connection),{scope:'history',read:()=>reads++,closed:()=>closed++});await settle();assert.equal(closed,1);assert.equal(reads,0);watch.poke();await settle();assert.equal(reads,0);watch.stop();
 });
 
-test('Old servers retain visible-owner read-only polling without opening an unsupported subscription',async()=>{
-  const originalSet=globalThis.setInterval,originalClear=globalThis.clearInterval;let tick,cleared=0;
-  globalThis.setInterval=callback=>{tick=callback;return 1;};globalThis.clearInterval=()=>cleared++;
-  try{const connection=new Connection(),view=workspace(connection);view.capabilities={};let reads=0,blocked=true;
-    const watch=watchRefresh(view,{scope:'history',read:()=>reads++,blocked:()=>blocked});tick();await settle();assert.equal(reads,0);blocked=false;watch.poke();await settle();assert.equal(reads,1);assert.equal(connection.streams.length,0);watch.stop();assert.equal(cleared,1);
-  }finally{globalThis.setInterval=originalSet;globalThis.clearInterval=originalClear;}
+test('An unavailable observation capability never starts a timer or a subscription',async()=>{
+  const originalSet=globalThis.setInterval;
+  globalThis.setInterval=()=>assert.fail('Unexpected polling timer');
+  try{const connection=new Connection(),view=workspace(connection);view.capabilities={};let reads=0;
+    const watch=watchRefresh(view,{scope:'history',read:()=>reads++});watch.poke();await settle();assert.equal(reads,0);assert.equal(connection.streams.length,0);watch.stop();
+  }finally{globalThis.setInterval=originalSet;}
 });
 
 test('Ready during pending subscription does not create a competing stream',async()=>{

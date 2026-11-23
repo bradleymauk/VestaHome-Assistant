@@ -5,7 +5,7 @@ from . import library_wire as wire
 from .domain.hashtags import HashtagSet
 from .domain.library import LibraryError, _identity
 from .library_database import LibraryStorageError
-from .library_metadata_pages import bounded_page, check_cursor, query_scope
+from .library_metadata_pages import PAGE_BYTES, bounded_page, check_cursor, query_scope
 from .library_tag_filter import tag_filter
 
 OPERATIONS = frozenset({"metadata_capabilities", "metadata_get", "metadata_items", "metadata_tags"})
@@ -62,7 +62,39 @@ def _base(catalog, access, request):
     return clause, parameters
 
 
-def query(catalog, access, request):
+def download_metadata(catalog, access, collection):
+    """Capture fixed first pages under one admitted Library read transaction."""
+    from .rotation_queries import query as rotation_query
+
+    # Five pages leave room for separators, cursors and the gateway envelope.
+    page_bytes = 32 * 1024
+    page = dict(collection=collection, limit=64, cursor=None)
+    items = dict(page, tags=HashtagSet([]), match_all=True)
+
+    def boards(trashed):
+        request = dict(items, op="metadata_items", trashed=trashed)
+        return query(catalog, access, request, page_bytes=page_bytes)
+
+    def rotations(trashed):
+        request = dict(items, op="rotation_items", trashed=trashed)
+        return rotation_query(catalog, access, request, page_bytes=page_bytes)
+
+    return dict(
+        format=1,
+        capabilities=query(
+            catalog, access, dict(op="metadata_capabilities", collection=collection)
+        ),
+        active_board_tags=boards(False),
+        deleted_board_tags=boards(True),
+        rotation_categories=rotation_query(
+            catalog, access, dict(page, op="rotation_categories"), page_bytes=page_bytes
+        ),
+        active_rotations=rotations(False),
+        deleted_rotations=rotations(True),
+    )
+
+
+def query(catalog, access, request, *, page_bytes=PAGE_BYTES):
     connection = catalog.connection
     if connection.execute(
         "SELECT version FROM library_metadata_schema WHERE singleton=1"
@@ -101,7 +133,9 @@ def query(catalog, access, request):
         + " AND i.id>? ORDER BY i.id LIMIT ?",
         (*parameters, last, request["limit"] + 1),
     ).fetchall()
-    items, more = bounded_page(rows, lambda row: metadata.project(access, row), request["limit"])
+    items, more = bounded_page(
+        rows, lambda row: metadata.project(access, row), request["limit"], page_bytes=page_bytes
+    )
     return dict(
         format=1,
         generation=str(generation),

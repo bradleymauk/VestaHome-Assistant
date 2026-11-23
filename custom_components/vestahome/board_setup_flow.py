@@ -57,9 +57,6 @@ class BoardSetupFlow:
                         "special_bit", default=details.get("special_bit", "Heart")
                     ): probatio.In(["Heart", "Degree"]),
                     probatio.Optional("polling", default=details.get("polling", True)): bool,
-                    probatio.Optional(
-                        "subscribe_to_updates", default=details.get("subscribe_to_updates", True)
-                    ): bool,
                     probatio.Optional("action", default="verify"): probatio.In(
                         ["verify", "discover", "check_address", "back"]
                     ),

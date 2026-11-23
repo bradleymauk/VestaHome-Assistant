@@ -4,6 +4,7 @@ import json
 from uuid import UUID, uuid4
 
 from custom_components.vestahome.connected_library_authority import ConnectedAuthority, ServerActor
+from custom_components.vestahome.connected_library_commands import ConnectedCommands
 from custom_components.vestahome.connected_library_repository import ConnectedLibraryRepository
 from custom_components.vestahome.connected_library_wire import dispatch
 from custom_components.vestahome.connected_role_store import ConnectedRoleStore
@@ -12,6 +13,7 @@ from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.rotations import BoardRotation, RotationEntry
 from custom_components.vestahome.domain.saved_rotation import ROOT_ID
+from custom_components.vestahome.domain.values import LOGICAL_VALUES
 from custom_components.vestahome.library_host import DATA_KEY, LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
 
@@ -25,11 +27,12 @@ class Fence:
         current()
 
 
-async def setup(peer):
+async def setup(peer, delta_boards=None, metadata_rotations=0):
     if peer.library.connected_library is not None:
         raise ValueError("fixture_connected_already_initialized")
     await peer.library.async_stop(None)
     fixture = peer.fixture
+    live_repository = None
 
     def seed():
         directory = fixture.root / "connected"
@@ -47,10 +50,22 @@ async def setup(peer):
         def enroll(value):
             for client, actor in actors.items():
                 group = str(uuid4())
-                value["groups"][group] = "User"
+                value["groups"][group] = (
+                    "Admin"
+                    if (delta_boards is not None or metadata_rotations) and client == "client-a"
+                    else "User"
+                )
                 value["computers"][client] = dict(
                     user=actor.user, token=actor.token, group=group, approved=True
                 )
+                if metadata_rotations or delta_boards:
+                    value.setdefault("customizations", {})[group] = dict(
+                        name=("界" * 100 if delta_boards else "Codex")
+                        if client == "client-a"
+                        else "Peer",
+                        accent="#3B82F6",
+                        preview="Realistic",
+                    )
 
         roles.change(0, enroll, current)
         authority = ConnectedAuthority(roles)
@@ -60,7 +75,7 @@ async def setup(peer):
                 values["collection"] = request(client, "policy")["collection"]
             return json.loads(
                 dispatch(
-                    repository,
+                    live_repository or repository,
                     authority,
                     actors[client],
                     json.dumps(dict(version=2, op=op, **values)),
@@ -101,6 +116,31 @@ async def setup(peer):
             )
             return identity
 
+        if delta_boards is not None:
+            execute("client-a", "add_category", {"name": "Delta one"})
+            execute("client-a", "add_category", {"name": "Delta two"})
+            if delta_boards:
+                access = authority.capture(actors["client-a"])
+
+                def populate(catalog):
+                    commands = ConnectedCommands(
+                        catalog, access, new_id=repository.new_id, now=repository.now
+                    )
+                    longest = max(LOGICAL_VALUES, key=len)
+                    message = LogicalMessage(
+                        tuple(tuple(longest for _ in range(22)) for _ in range(6))
+                    )
+                    for index in range(delta_boards):
+                        arguments = dict(
+                            name="界" * 77 + f"{index:03d}",
+                            category_id=SAVED_CATEGORY_ID,
+                            message=message,
+                        )
+                        commands.admit("create", arguments)
+                        commands.execute("create", arguments)
+
+                repository._transaction(populate, write=True, before_commit=current, access=access)
+
         return roles, request, execute, board
 
     # Keep each executor admission within the existing five-second bound. This
@@ -113,25 +153,29 @@ async def setup(peer):
         lambda: board("other", "Metadata private", ["SecretOnly"], private=True)
     )
 
-    def seed_rotation():
+    def seed_rotation(index=None):
         rotation = str(uuid4())
+        client = "other" if index is not None and index % 2 else "client-a"
         definition = rotation_json.to_data(
             BoardRotation(
                 tuple(RotationEntry(uuid4(), UUID(first), LogicalMessage.blank()) for _ in range(2))
             )
         )
         execute(
-            "client-a",
+            client,
             "rotation_save",
             dict(
                 identity=rotation,
                 revision="0",
-                name="Metadata rotation",
+                name="Metadata rotation" if index is None else f"Metadata rotation {index}",
                 category_id=ROOT_ID,
                 definition=definition,
                 tags=["RotationOnly"],
+                private=index is not None and index % 3 == 0,
             ),
         )
+        if index == 0:
+            execute(client, "rotation_delete", dict(identity=rotation, revision="1"))
         return dict(
             collection=request("client-a", "policy")["collection"],
             first=first,
@@ -141,6 +185,8 @@ async def setup(peer):
         )
 
     result = await fixture.execute(seed_rotation)
+    for index in range(metadata_rotations):
+        await fixture.execute(lambda index=index: seed_rotation(index))
     peer.library = LibraryHost(
         InstallationRepository(roles.path.with_name("library.sqlite3")), fixture.execute
     )
@@ -149,4 +195,22 @@ async def setup(peer):
     if peer.library.error is not None:
         raise ValueError("fixture_connected_unavailable")
     await peer.library.async_attach_connected_library(roles, current)
+    if delta_boards is not None:
+        live_repository = peer.library.connected_library.repository
+        peer.peer_library_write = execute
+
+        def fault(kind):
+            if kind == "history":
+                with live_repository.peer_changes_lock:
+                    live_repository.peer_changes.clear()
+            else:
+
+                def downgrade(value):
+                    group = value["computers"]["client-a"]["group"]
+                    value["groups"][group] = "User"
+
+                roles.change(roles.read()["revision"], downgrade, current)
+            return {}
+
+        peer.peer_library_fault = fault
     return result

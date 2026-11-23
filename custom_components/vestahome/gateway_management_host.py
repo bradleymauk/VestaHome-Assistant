@@ -143,7 +143,10 @@ async def async_manage(hass, connection, message, *, bind):
             enrollments = hass.data.get(ENROLLMENT_KEY)
             if type(enrollments) is not PendingEnrollments:
                 raise ApprovalError()
-            result = {"state": "enrollment-requests", "requests": enrollments.reviewable()}
+            result = {
+                "state": "enrollment-requests",
+                "requests": enrollments.reviewable(include_approved=True),
+            }
         elif action in {"enrollment-approve", "enrollment-deny"}:
             enrollments = hass.data.get(ENROLLMENT_KEY)
             policy = manager.computers.snapshot if manager.computers is not None else None
@@ -165,6 +168,11 @@ async def async_manage(hass, connection, message, *, bind):
                     EnrollmentConsent(principal.user_id, principal.token_id, policy["revision"]),
                 )
                 result = {"state": "enrollment-approved", "request": str(enrolled.request_id)}
+            await enrollments.flush()
+            if action == "enrollment-deny" and enrolled.delivered_token is not None:
+                token = hass.auth.async_get_refresh_token(enrolled.delivered_token)
+                if token is not None:
+                    hass.auth.async_remove_refresh_token(token)
         elif action == "review":
             result = await manager.review(
                 browser.principal,
@@ -177,7 +185,7 @@ async def async_manage(hass, connection, message, *, bind):
                 browser.principal, message["request"], message["confirmation"]
             )
         elif action == "reject":
-            result = manager.reject(browser.principal, message["request"])
+            result = await manager.reject(browser.principal, message["request"])
         elif action == "checkpoint-inspect":
             result = await manager.checkpoint.inspect(browser.principal)
         elif action == "checkpoint-review":

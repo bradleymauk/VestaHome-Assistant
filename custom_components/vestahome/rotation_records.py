@@ -91,6 +91,75 @@ def write(records, value, *, creator, lineage):
     return value
 
 
+def move_category(records, previous, category):
+    value = replace(previous, category_id=category, revision=previous.revision + 1)
+    encoded = value.to_json()
+    if len(encoded.encode("utf-8")) > 240 * 1024:
+        raise LibraryError("rotation_too_large")
+    records.connection.execute(
+        "UPDATE rotations SET category_id=?,revision=?,payload=? WHERE id=?",
+        (category, value.revision, encoded, value.id),
+    )
+    records.changed = True
+    return value
+
+
+def write_lifecycle(records, previous, value):
+    """Update lifecycle metadata without rewriting unchanged occurrence/tag indexes."""
+    if (
+        type(previous) is not SavedRotation
+        or type(value) is not SavedRotation
+        or value.revision != previous.revision + 1
+        or value.definition is not previous.definition
+        or value.tags is not previous.tags
+        or any(
+            getattr(value, key) != getattr(previous, key)
+            for key in ("id", "category_id", "owner_group", "private", "created_utc")
+        )
+    ):
+        raise LibraryError("invalid_saved_rotation")
+    # The previous payload was strictly decoded from this transaction. Do not
+    # silently retain corrupt derived indexes merely because they are unchanged.
+    sources = set(
+        records.connection.execute(
+            "SELECT entry_id,source_id FROM rotation_sources WHERE rotation_id=?", (value.id,)
+        )
+    )
+    tags = set(
+        records.connection.execute(
+            "SELECT tag_key,display FROM rotation_tag_keys WHERE rotation_id=?", (value.id,)
+        )
+    )
+    if sources != {
+        (str(entry.id), str(entry.board_id)) for entry in previous.definition.entries
+    } or tags != {(tag.key, tag.display) for tag in previous.tags.tags}:
+        raise LibraryStorageError("invalid_library_store")
+    encoded = value.to_json()
+    if len(encoded.encode("utf-8")) > 240 * 1024:
+        raise LibraryError("rotation_too_large")
+    # Creator/lineage, sources and tags are retained byte-for-byte. The metadata
+    # value is immutable and already validated; serializing it needs no second
+    # parse of every captured board snapshot. SQLite still owns the same receipt,
+    # generation, attribution and durable commit/rollback transaction.
+    changed = records.connection.execute(
+        "UPDATE rotations SET revision=?,payload=?,name_key=?,deleted=? "
+        "WHERE id=? AND revision=? AND name_key=?",
+        (
+            value.revision,
+            encoded,
+            comparison_key(value.name).encode("utf-8"),
+            int(value.deleted),
+            value.id,
+            previous.revision,
+            comparison_key(previous.name).encode("utf-8"),
+        ),
+    )
+    if changed.rowcount != 1:
+        raise LibraryStorageError("invalid_library_store")
+    records.changed = True
+    return value
+
+
 def remove_source(records, identity):
     from .domain.rotation_sources import is_blank_source
 

@@ -210,7 +210,11 @@ class CombinedBoardSave:
         await self.execute(lambda: self.store.save(state, intent.after))
         for old, new in zip(intent.native_before, intent.native_after, strict=True):
             await check()
-            if old.polling != new.polling or old.origin != new.origin:
+            if (
+                old.polling != new.polling
+                or old.origin != new.origin
+                or old.poll_interval_minutes != new.poll_interval_minutes
+            ):
                 await self.native.reload(new.entry_id)
         state = await check()
         if state != intent.after or tuple(self.native.capture()) != intent.native_after:

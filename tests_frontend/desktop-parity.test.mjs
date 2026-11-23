@@ -10,13 +10,14 @@ import {BOARD_TEXT} from '../custom_components/vestahome/frontend/board-manageme
 import {EDIT_TEXT,EDIT_HISTORY_CAPACITY} from '../custom_components/vestahome/frontend/editor.js';
 import {SchedulePanel} from '../custom_components/vestahome/frontend/schedule-panel.js';
 import {permanentBoardDeletePrompt} from '../custom_components/vestahome/frontend/board-labels.js';
+import {recordNode} from './record-test-dom.mjs';
 
 test('Permanent-delete and overwrite reviews use pinned titles and singular board wording',()=>{
   assert.equal(BOARD_LABELS.DeleteManageItemsConfirmationTitle,'Delete permanently?');
   assert.equal(BOARD_LABELS.OverwriteExistingBoardHeading,'Overwrite existing board');
   assert.equal(BOARD_LABELS.Overwrite,'overwrite');
-  assert.equal(permanentBoardDeletePrompt(1),'Delete the 1 selected board?');
-  assert.equal(permanentBoardDeletePrompt(2),'Delete the 2 selected boards?');
+  assert.equal(permanentBoardDeletePrompt(1),'Delete the 1 selected board? This cannot be undone.');
+  assert.equal(permanentBoardDeletePrompt(2),'Delete the 2 selected boards? This cannot be undone.');
   assert.match(styles,/button.delete-button\[data-icon-only="false"\][^}]*white-space:nowrap/);
   assert.match(styles,/dialog\[data-confirmation\][^}]*border-color:var\(--vh-text-error/);
 });
@@ -166,7 +167,8 @@ test('Shared fields, alignment and clipboard validation retain WPF wording',()=>
 
 test('Schedule empty state uses its pinned WPF message, not initialization guidance',()=>{
   const nodes=new Map(),value=Object.create(SchedulePanel.prototype);
-  value.q=selector=>{if(!nodes.has(selector))nodes.set(selector,{dataset:{},replaceChildren(){this.textContent='';}});return nodes.get(selector);};
+  value.client={generation:1};value.workspace={capabilities:{display:{}}};
+  value.q=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};
   value.adopt({state:'ready',entries:[],quiet:{enabled:false,periods:[]}});
   assert.equal(value.q('[data-rows]').textContent,UI_LABELS.NoScheduledMessages);
   assert.equal(value.q('[data-rows]').dataset.listState,'empty');

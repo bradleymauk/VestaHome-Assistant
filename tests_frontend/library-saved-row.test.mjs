@@ -22,6 +22,7 @@ async function withDocument(action) {
 test('Saved and Deleted expand exactly one verified board in its row, lazily reusing it until selection changes',()=>withDocument(async()=>{
   for(const view of ['saved','deleted']){
     const {value,row,item,library}=fixture(),host=node();host.append(row);library.replaceChildren(host);value.view=view;
+    item.message={bits:Array.from({length:6},()=>Array(22).fill('Blank'))};value.metadata={display:{}};
     value.selected=item;value.savedSelection=new Set([item.id]);value.deletedSelection=new Set([item.id]);let renders=0;value.board=(element,message)=>{renders++;assert.equal(message,item.message);element.setAttribute('role','img');};
     value.syncInlineLibraryPreview();const preview=value.inlineBoardPreview.element;
     assert.equal(preview.parentElement,host);assert.equal(preview.attributes.role,'img');assert.equal(host.children.at(-1),preview);
@@ -43,18 +44,18 @@ function fixture() {
   return {value,row,item,library,events,nodes};
 }
 
-test('Saved rows contain sibling selection and Edit/Delete/Playground actions, never nested buttons or name HTML',()=>withDocument(async()=>{
+test('Saved rows contain sibling selection and Delete/Playground actions, never nested buttons or name HTML',()=>withDocument(async()=>{
   const {value,row,item}=fixture(),wrapper=value.savedBoardRow(item,row),actions=wrapper.children[1];
   assert.equal(wrapper.dataset.savedRow,item.id);assert.equal(wrapper.children[0].className,'saved-row-selection');assert.equal(wrapper.children[0].children[0],row);assert.equal(row.children.filter(child=>child.tag==='button').length,0);assert.equal(actions.attributes.role,'group');assert.equal(actions.attributes['aria-label'],item.name+' actions');
-  assert.deepEqual(actions.children.map(button=>button.dataset.savedAction),['edit','delete','load']);assert.deepEqual(actions.children.map(button=>button.title),[UI_LABELS.LibraryCategoryEdit,BOARD_LABELS.DeleteSavedMessages,UI_LABELS.LoadSavedMessageTooltip]);
-  assert.equal(actions.children[2].className,'primary');
+  assert.deepEqual(actions.children.map(button=>button.dataset.savedAction),['delete','load']);assert.deepEqual(actions.children.map(button=>button.title),[BOARD_LABELS.DeleteSavedMessages,UI_LABELS.LoadSavedMessageTooltip]);
+  assert.equal(actions.children[1].className,'primary');
   assert.ok(actions.children.every(button=>button.attributes['aria-label'].endsWith(' — '+item.name)));assert.ok(actions.children.every(button=>!button.innerHTML?.includes(item.name)));
   const calls=[];value.activateSavedRow=(source,action)=>calls.push([source,action]);let stopped=0;for(const button of actions.children){await button.onclick({stopPropagation(){stopped++;}});button.ondblclick({stopPropagation(){stopped++;}});}
-  assert.deepEqual(calls,[[row,'edit'],[row,'delete'],[row,'load']]);assert.equal(stopped,6);
+  assert.deepEqual(calls,[[row,'delete'],[row,'load']]);assert.equal(stopped,4);
 }));
 
 test('Saved time uses local culture while UTC metadata and category text stay exact and accessible',()=>withDocument(async()=>{
-  const {value,row,item}=fixture();item.category_name='<Birthday>';const wrapper=value.savedBoardRow(item,row),time=row.children[2],category=wrapper.children[0].children[1];
+  const {value,row,item}=fixture();item.category_name='<Birthday>';const wrapper=value.savedBoardRow(item,row),time=row.children[1].children[1],category=wrapper.children[0].children[1];
   assert.equal(time.tag,'time');assert.equal(time.dateTime,item.captured_utc);assert.equal(time.title,item.captured_utc);assert.equal(category.textContent,'<Birthday>');assert.equal(category.innerHTML,undefined);assert.equal(row.attributes['aria-describedby'],time.id+' '+category.id);
   for(const locale of ['en-US','en-GB'])assert.equal(libraryCapturedLabel(item.captured_utc,locale),new Intl.DateTimeFormat(locale,{year:'numeric',month:'long',day:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(item.captured_utc)));
   assert.throws(()=>libraryCapturedLabel('2026-02-30T00:00:00Z'),{code:'invalid_library_response'});

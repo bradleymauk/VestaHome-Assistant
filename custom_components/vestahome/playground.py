@@ -34,7 +34,11 @@ class PlaygroundCoordinator(PresentationSource):
         target_id="virtual-playground",
         name=lambda: "Playground",
         action_provider=None,
+        hass=None,
     ):
+        from .publication_events import PublicationEvents
+
+        self.publication_events = PublicationEvents(hass, target_id, virtual=True)
         self._owner = owner
         self._target_id = target_id
         self._action_provider = action_provider
@@ -76,6 +80,7 @@ class PlaygroundCoordinator(PresentationSource):
             datetime.fromisoformat(snapshot.published_utc) if snapshot.published_utc else None
         )
         self.last_update_success = True
+        self._notify_current(self._owner)
 
     async def async_start(self):
         await self._owner.async_start()
@@ -98,6 +103,7 @@ class PlaygroundCoordinator(PresentationSource):
             self.publish_status = PublishStatus.IDLE
         except Exception:
             self.last_update_success = False
+            self._notify_current(self._owner)
             raise PlaygroundUnavailable() from None
         finally:
             self._notify_presentation()
@@ -108,6 +114,9 @@ class PlaygroundCoordinator(PresentationSource):
         try:
             if admission is not None:
                 admission()
+            from .publication_events import dispatched, published
+
+            dispatched(self)
             from .publication_scope import PUBLICATION_SCOPE
 
             if self._history and capture is not None:
@@ -124,7 +133,10 @@ class PlaygroundCoordinator(PresentationSource):
                 snapshot = await self._owner.service.async_publish_playground(
                     message, self._snapshot.revision
                 )
-            self._accept(snapshot, options)
+            try:
+                self._accept(snapshot, options)
+            finally:
+                published(self)
             self.publish_status = PublishStatus.ACKNOWLEDGED
             if actions is not None:
                 try:
@@ -134,7 +146,11 @@ class PlaygroundCoordinator(PresentationSource):
                         "Publish action admission failed; Playground publication is unchanged."
                     )
             return True
-        except Exception:
+        except Exception as error:
+            from .publication_events import current
+
+            if (attempt := current(self)) is not None:
+                attempt.failure(error)
             self.publish_status = PublishStatus.FAILED
             return False
         finally:
@@ -145,6 +161,12 @@ class PlaygroundCoordinator(PresentationSource):
         if not isinstance(message, LogicalMessage):
             raise InvalidPublishMessage()
         validate_transition(**options)
+        from .publication_events import operation
+
+        with operation(self):
+            return await self._async_publish_arbitrated(message, admission=admission, **options)
+
+    async def _async_publish_arbitrated(self, message, *, admission=None, **options):
         rotations = getattr(self._owner, "connected_rotations", None)
         provider = getattr(self._owner, "assistant_playground", None)
         linked = provider() if provider is not None else None
@@ -164,6 +186,12 @@ class PlaygroundCoordinator(PresentationSource):
         if not isinstance(message, LogicalMessage):
             raise InvalidPublishMessage()
         validate_transition(**options)
+        from .publication_events import operation
+
+        with operation(self):
+            return await self._async_publish_admitted(message, admission=admission, **options)
+
+    async def _async_publish_admitted(self, message, *, admission=None, **options):
         if self._closing:
             raise asyncio.CancelledError()
         if self._write_task is not None and not self._write_task.done():
@@ -190,6 +218,10 @@ class PlaygroundCoordinator(PresentationSource):
             )
         except Exception:
             action_capture = None
+        from .publication_events import current
+
+        if (attempt := current(self)) is not None:
+            attempt.retained = True
         # The retained safe-result task owns the complete durable update. Caller
         # cancellation/unload must not cancel a thread or falsely claim rollback.
         self._write_task = asyncio.create_task(

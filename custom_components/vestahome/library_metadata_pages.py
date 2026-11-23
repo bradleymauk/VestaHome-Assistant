@@ -37,7 +37,7 @@ def check_cursor(cursor, collection, generation, scope, error):
         raise LibraryError(error)
 
 
-def bounded_page(rows, project, limit):
+def bounded_page(rows, project, limit, *, page_bytes=PAGE_BYTES):
     """Keep complete items; reserve space for envelope/cursor and continue from the last returned key."""
     entries, size = [], 0
     for row in rows:
@@ -45,7 +45,7 @@ def bounded_page(rows, project, limit):
             return entries, True
         item = project(row)
         length = len(json.dumps(item, ensure_ascii=True, separators=(",", ":")).encode())
-        if size + length > PAGE_BYTES:
+        if size + length > page_bytes:
             if not entries:
                 raise LibraryError("metadata_response_too_large")
             return entries, True

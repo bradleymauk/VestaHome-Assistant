@@ -36,7 +36,7 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
             lambda: self.released.append(True),
         )
         self.connection.subscriptions[17] = self.stream
-        self.addCleanup(self.stream)
+        self.addCleanup(self.stream.close)
 
     async def settle(self):
         if self.stream.task is not None:
@@ -74,6 +74,15 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.released, [True])
         self.assertEqual(self.connection.subscriptions, {})
 
+    async def test_display_changes_only_wake_display_subscribers(self):
+        self.stream.signal({"display"})
+        self.assertIsNone(self.stream.task)
+        self.stream.scopes = requested_scopes(["display"])
+        self.stream.dirty.clear()
+        self.stream.signal({"display"})
+        await self.settle()
+        self.assertEqual(self.events[-1][1]["scopes"], ["display"])
+
     async def test_disconnect_during_authority_await_cannot_deliver_or_cancel_owner(self):
         entered, release = asyncio.Event(), asyncio.Event()
 
@@ -89,6 +98,25 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         await self.settle()
         self.assertEqual(self.events, [])
         self.assertEqual(self.released, [True])
+
+    async def test_socket_disconnect_leaves_neighbor_subscription_for_ha_cleanup(self):
+        principal_key = object()
+        self.connection.subscriptions[principal_key] = lambda: self.released.append("retired")
+
+        def cleanup():
+            self.connection.subscriptions.pop(principal_key, None)
+            self.released.append("released")
+
+        self.stream.cleanup = cleanup
+        for key, unsubscribe in list(self.connection.subscriptions.items()):
+            unsubscribe()
+            del self.connection.subscriptions[key]
+
+        self.assertFalse(self.stream.active)
+        self.assertEqual(self.released, ["retired"])
+        self.assertEqual(self.connection.subscriptions, {})
+        await asyncio.sleep(0)
+        self.assertEqual(self.released, ["retired", "released"])
 
     async def test_dirty_changes_during_authority_read_are_not_lost(self):
         entered, release = asyncio.Event(), asyncio.Event()

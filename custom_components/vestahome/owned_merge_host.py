@@ -177,6 +177,16 @@ async def _review(host, captured, admission, fence):
 async def _request(host, captured, admission, claim, *, legacy=False, reviewed=False):
     access, value = captured.access, captured.request
     op = value["op"]
+    history_batch = op == "merge_origins" and value["entries"][0]["kind"] == "history"
+    if (
+        op == "merge_origins"
+        and not history_batch
+        or (
+            op in {"merge_origin", "merge_metadata_origin"}
+            and value["kind"] not in {"history", "schedule"}
+        )
+    ):
+        return await _catalog_origin(host, access, value, admission)
     admission()
     await host._call(access.check)
     if access.actor.controller:
@@ -196,7 +206,7 @@ async def _request(host, captured, admission, claim, *, legacy=False, reviewed=F
         result = await request(
             host, captured, admission, SimpleNamespace(claim=claim), legacy=legacy
         )
-    elif value.get("kind") == "history":
+    elif history_batch or value.get("kind") == "history":
         from .owned_merge_history import execute
 
         result = await host._call(partial(execute, host, access, value, claim, legacy=legacy))
@@ -221,4 +231,28 @@ async def _request(host, captured, admission, claim, *, legacy=False, reviewed=F
         if reviewed:
             state["closed"] = result.get("reason") == CLOSED
         result = state
+    return json.dumps(dict(version=2, result=result), separators=(",", ":"))
+
+
+async def _catalog_origin(host, access, value, admission):
+    admission()
+    if access.actor.controller:
+        raise LibraryError("connected_unauthorized")
+    # The catalog transaction checks current access before and after the read
+    # and checks collection and source ownership inside the lookup.
+    try:
+        timing = value["op"] == "merge_origins" and _LOGGER.isEnabledFor(logging.DEBUG)
+        started = monotonic() if timing else 0
+        result = await host._call(partial(board, host.repository, access, value, None))
+        if timing:
+            _LOGGER.debug(
+                "Library merge origin batch: %d entries, %.1f ms including worker wait",
+                len(value["entries"]),
+                (monotonic() - started) * 1000,
+            )
+    except LibraryError as error:
+        if error.code == "connected_library_changed":
+            raise LibraryError("connected_policy_changed") from None
+        raise
+    admission()
     return json.dumps(dict(version=2, result=result), separators=(",", ":"))

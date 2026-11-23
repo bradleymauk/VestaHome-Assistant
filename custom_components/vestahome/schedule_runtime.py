@@ -7,14 +7,28 @@ from functools import partial
 
 from .attribution_store import PUBLICATION_ACTOR
 from .domain.connected_scheduling import approved, quiet_from_shared
+from .domain.library import LibraryError
 from .domain.publication_content import decode
 from .domain.rotations import BoardRotation
 from .domain.scheduling import ScheduleError, instant, is_quiet
 from .errors import DeliveryUncertain, LocalApiError, OperationBusy
+from .library_database import LibraryStorageError
 from .rotation_run_records import RotationConflict
 from .schedule_wire import encode, parse, public
 
 _LOGGER = logging.getLogger(__name__)
+_LIBRARY_FAILURE_CODES = frozenset(
+    {
+        "blocking_library_call",
+        "connected_unauthorized",
+        "invalid_library_store",
+        "library_busy",
+        "library_closed",
+        "library_not_ready",
+        "library_unavailable",
+        "unsupported_library_schema",
+    }
+)
 
 
 class ScheduleRuntime:
@@ -130,15 +144,23 @@ class ScheduleRuntime:
             # suspend here rather than spin on an already-set Event.
             self.wake.clear()
             try:
-                await self.tick()
+                completed = await self.tick()
             except Exception as error:
                 code = error.code if isinstance(error, ScheduleError) else "unexpected"
+                if isinstance(error, (LibraryError, LibraryStorageError)):
+                    code = (
+                        error.code
+                        if type(error.code) is str and error.code in _LIBRARY_FAILURE_CODES
+                        else "library_failure"
+                    )
                 failure = (self._tick_stage, type(error).__name__, code)
                 if failure != last_failure:
                     _LOGGER.warning("Schedule tick failed: stage=%s type=%s code=%s", *failure)
                 last_failure = failure
             else:
-                last_failure = None
+                if completed and last_failure is not None:
+                    _LOGGER.info("Schedule tick recovered: previous_stage=%s", last_failure[0])
+                    last_failure = None
             try:
                 await asyncio.wait_for(self.wake.wait(), timeout=15)
             except TimeoutError:
@@ -190,6 +212,7 @@ class ScheduleRuntime:
                     continue
                 await self.execute(entry, startup=startup)
             self.startup = False
+            return True
         finally:
             await self._finish_pass()
 
@@ -253,6 +276,9 @@ class ScheduleRuntime:
             ):
                 raise ScheduleError("quiet_hours")
 
+        from .publication_events import begin, end
+
+        event_attempt, event_token = begin(target)
         outcome = "delivery_uncertain"
         try:
             if target is None or target.closed:
@@ -349,6 +375,19 @@ class ScheduleRuntime:
             raise
         except Exception:
             outcome = "delivery_uncertain"
+        finally:
+            if outcome in {
+                "blocked",
+                "quiet_hours",
+                "busy",
+                "rotation_conflict",
+                "rotation_empty",
+                "rotation_minimum",
+                "rotation_source",
+                "target_unavailable",
+            }:
+                event_attempt.settle("publish_blocked")
+            end(event_token)
         await self.call(self.store.finish, captured, outcome, self.clock())
 
     async def manual(self, payload, *, admission=None, connected_access=None):

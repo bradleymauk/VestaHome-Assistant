@@ -86,14 +86,18 @@ def revised_name(value, is_occupied, occupied_count):
     raise LibraryNameError()
 
 
-def recovery_name(value, is_occupied, occupied_count):
-    """Use indexed namespace probes without materializing every stored name."""
+MAX_NAME_PROBE_KEYS = 64
+
+
+def recovery_candidates(value, occupied_count, *, start=1):
+    """Yield the bounded, scalar-safe recovery order without retaining a namespace."""
     if type(occupied_count) is not int or occupied_count < 0:
         raise LibraryNameError()
+    if type(start) is not int or not 1 <= start <= occupied_count + 2:
+        raise LibraryNameError()
     name = normalize_name(value)
-    if not is_occupied(comparison_key(name)):
-        return name
-    for count in range(1, occupied_count + 2):
+    yield name
+    for count in range(start, occupied_count + 2):
         suffix = f" (restored {count})"
         budget = MAXIMUM_UTF16_UNITS - len(suffix)
         base, used = [], 0
@@ -104,6 +108,12 @@ def recovery_name(value, is_occupied, occupied_count):
             base.append(char)
             used += size
         candidate = "".join(base) + suffix
+        yield candidate
+
+
+def recovery_name(value, is_occupied, occupied_count):
+    """Use indexed namespace probes without materializing every stored name."""
+    for candidate in recovery_candidates(value, occupied_count):
         if not is_occupied(comparison_key(candidate)):
             return candidate
     raise LibraryNameError()

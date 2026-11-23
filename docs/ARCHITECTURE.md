@@ -1,5 +1,714 @@
 # Python foundation and boundaries
 
+Policy replacement qualification includes real concurrent Windows readers,
+permanent contention and cancellation before/after OS replacement. The existing
+bounded retry never repeats its authority claim. Failure-only diagnostics expose
+numeric sharing-violation/read-only discriminators, never paths or document data;
+plain access-denied does not identify the interfering process.
+
+## Retained rotation category moves
+
+`rotation_move` changes only the category of an authorized retained record; zero
+or one remaining occurrence is allowed. Exact revision, destination, source
+visibility/privacy, transaction authorization and receipt recovery still apply.
+`rotation_save` and publication retain the two-occurrence minimum. The imported
+board-rotations contract owns this distinction. An isolated Windows policy-I/O
+test reproduces real replacement denial with an open reader and verifies the
+existing bounded retry without an extra authority claim; it does not attribute
+the historical interfering process or broaden production retries.
+
+## Publication outcome automation events (BACK-142)
+
+Physical provider acknowledgement and durable Playground commit now emit
+`vestahome_published` through HA's loop-side `hass.bus.async_fire`. This means
+accepted, not physically settled. A definitive provider rejection after dispatch
+emits `vestahome_publish_failed`; a currently authorized, valid execution refused
+before dispatch by scheduling/admission policy emits `vestahome_publish_blocked`.
+Malformed requests and denied actors emit neither. Timeout, lost/unknown reply,
+cancelled physical delivery and arbitrary internal errors do not invent a failed
+publication. A retained virtual write may still emit its actual durable commit
+after its waiting caller was cancelled. Post-ACK actions/history/readback failures
+cannot turn that acknowledgement into another failed publication event.
+
+All three events have the same exact v1 metadata schema:
+
+```json
+{"version":1,"entry_id":"<native HA config-entry ID>","publication_id":"<fresh UUIDv4>","virtual":false}
+```
+
+`entry_id` identifies the native physical or Playground board, remains stable
+across ordinary reloads, and changes if the entry is removed and recreated.
+`virtual` is true for Playground. `publication_id` is an opaque identity minted
+for this actual attempt, shared across its nested adapter/coordinator calls. It
+is deliberately independent of private Library, history, receipt, rotation and
+ownership identifiers. Event payloads contain no message, board name, hardware
+identifier, user identity, credential or exception details. The normal HA event
+context is notification metadata and never grants publication authority.
+
+The event owner is an ephemeral task-local attempt, not a second publisher or
+durable outbox. Its terminal marker is consumed before dispatching to the bus:
+at most one best-effort terminal emission per actual attempt, with no durable
+exactly-once or cross-restart delivery guarantee. A later explicit publication
+gets a fresh identity. Original/receipt lookup, repeated execution of an already
+consumed permit, preparation/preview, readback, startup/recovery, exposure changes
+and restored scheduler claims do not reconstruct events or resend work. Rotation
+slot events come from each actual physical ACK/virtual commit, not from the
+successful return of a rotation-start request. An outcome bus failure logs only
+a fixed failure message and cannot change acknowledgement, retained receipts,
+original-only recovery or later publication actions.
+
+The existing trusted post-publication action service keeps its separate
+origin/recursion guard; these notifications do not widen it or add a general
+automation publishing command. Authority, revision checks, retained work and
+receipt verification stay with their existing owners. Disposable tests exercise
+actual coordinator and scheduler bodies with inert HA adapters; installed HA
+bus delivery remains part of live qualification.
+
+HA public API references reviewed 2026-11-22:
+
+- https://contributors.home-assistant.io/core/internals/events/
+- https://contributors.home-assistant.io/core/integrations/events/
+
+## Physical-import readiness handoff
+
+The retained configuration task records its receipt and returns to the requesting
+task before closing verification. The requester then reads the actor-bound
+original and verifies native readiness before registering its synchronous final
+delivery guard. This prevents an ordinary native metadata read admitted during
+the retained-task handoff from invalidating a previously captured ready proof.
+Native health waits within its 30-second budget and accepts only a snapshot whose
+management task is still the latest operation; an overtaking operation requires
+another fresh snapshot, even if it already completed. This task identity is
+request-local evidence, not cached permission or recovery state. Authority/owner,
+configuration and recovery guards remain, and closing verification performs no
+write or receipt replay.
+
+Rotation Delete/Restore uses a lifecycle-only update within the existing owned
+Library transaction. Admission and mutation still strictly decode the stored
+payload independently and check current authority/revisions. The immutable next
+value preserves identity, definition, tags, ownership, privacy, category and
+creation time; it changes only lifecycle/name metadata and revision. Before SQL
+update, current source/tag indexes must exactly match the validated previous
+payload. Missing/extra/wrong derived rows fail closed instead of being silently
+repaired. One bounded serialization replaces a redundant full-writer reparse and
+source/tag rebuild. Creator/lineage remain untouched in SQL. Generation,
+attribution, receipts, synchronous durability, commit fences and original-only
+recovery keep their existing owners. Save, privacy/source edits, moves and purge
+do not gain this specialized path; no new authority cache or batch limit exists.
+
+Connected role stores retain at most one immutable parsed/validated document and
+its exact source bytes (bounded to 256 KiB). Startup's normal read warms it.
+Every subsequent read still checks path/parent types, registration marker, size
+and newly read bounded bytes. Only byte-for-byte equality can skip JSON/schema
+work. Mutable readers get independent copies; worker authority captures read the
+deeply immutable document directly, avoiding copies of unrelated computer/profile
+records. This is freshly verified input, not a retained authority decision; every
+capture still reads source bytes and resolves the actor again. Role changes and successful
+replacement clear the decode cache; changed bytes revalidate without relying on
+mtime, revision alone, notifications or a TTL. Failed reads clear it as well.
+This is not a cached authority decision: actor resolution, role/category grants,
+entry captures, commit fences and final verification still run. Client permission
+projections and current request/receipt recovery remain unchanged.
+Final verification compares aliases and explicit category grants as well as role
+and policy revision, rejecting same-revision out-of-band authority changes.
+
+No-confirmation selected board/rotation lifecycle writes with complete expected
+collection, generation and policy fences can dispatch directly after Prepare.
+The selected target set must be unique and bounded to 64 and the write must request
+a verified delta. Execute retains its current reservation/policy/generation and
+per-target permission checks and commit fences. Confirmation-required or partially
+fenced actions retain the separate client policy read; closing projection proof
+and uncertain-original recovery are unchanged. Four batches now use 13 rather
+than 17 policy exchanges in the profiled warm board Restore path.
+
+The existing opt-in Library timing logger now splits policy capture, role-store
+read, SQL open, transaction setup, metadata, catalog setup, query, commit and final
+verification. Spans are request-local, bounded, closed-label and inclusive; parent
+and child time must not be summed. Disabled tracing reads no clock and emits no
+information messages. Timer/sink failures do not replace policy outcomes.
+
+Connected board bulk admission reuses immutable decoded item, ownership and
+category records only while checking its bounded (at most 64) target set. Every
+target still runs the current action decision. This read scope ends before
+receipt reservation, delta capture or content mutation, including on failure.
+Prepare and Execute use separate scopes and fresh authority captures/fences;
+mutation never reuses an admission snapshot. Existing post-mutation projection
+reuse remains a separate scope. This does not cache authorization decisions.
+
+Selected board lifecycle mutation has a separate per-target input scope. It starts
+after admission/selection validation and reuses validated item/category/ownership
+reads only before that target's first SQL change. SQLite `total_changes` retires
+reuse for the remainder of the target, including direct SQL or trigger writes.
+It never rewarms after a write: a later savepoint rollback must not expose a
+cached post-write value. Ending the transaction also retires reuse. Scopes cannot
+nest with projection/admission caches and clear in finally on success/failure.
+Each subsequent target, reservation and transaction starts fresh. Naming probes,
+authority decisions, receipt handling and commit fences remain uncached.
+
+Ordinary selected board delta capture projects the bounded target metadata and
+category rows in one query after full admission. It uses the same metadata
+validators, preserves target order and validates linked overlays before declining
+the optional delta. Full payload/tag checks remain in admission, the fresh
+per-target mutation read and post-write projection; capture does not become an
+authorization endpoint or expose board payloads. Missing/inactive categories and
+linked/original selections retain their lifecycle/recovery and fallback owners.
+
+Multi-board Delete ranks the View-filtered Deleted collection once, just as
+Restore ranks the active collection. Hidden originals participate only when the
+actor can view them, private/foreign Trash follows the existing SQL visibility
+predicate, ties use ordinary rank-descending/id ordering, and target filtering
+happens after global ranking. Single-board actions retain scalar counting. These
+are ordinary projection positions; recent timestamp ordering is unchanged.
+Post-delete row validation uses a separate bounded read-only projection scope.
+Missing/invisible ranks decline only the delta, preserving the committed receipt
+and full-read fallback. No index/schema, cache lifetime or transaction limit changes.
+
+The existing DEBUG timing logger adds closed-label request-local Execute stages
+for selected lifecycle commands only: authority, authorization, delta capture,
+mutation, receipt serialization/persistence, peer-change retention, projection,
+SQL setup and commit. Disabled tracing reads no clock and logs nothing. Spans are
+inclusive, so nested costs must not be added together as independent durations.
+
+Rotation restore first proves original-name occupancy within its authorized
+transaction. The namespace count used to bound recovery-name allocation is
+needed only on collision; the available-name path does not scan that namespace.
+This does not cache authorization or names across transactions. Receipt commit,
+generation/revision checks and rollback/recovery keep their existing owners.
+
+Catalog-backed saved-board restore uses the same collision-first counting rule.
+Its occupancy proof still includes immutable catalog reservations (except the
+explicitly allowed linked original) and the current target ownership namespace.
+Each subsequent row observes names restored earlier in the transaction; there
+is no batch-wide snapshot that could allocate duplicate recovery suffixes.
+Collision candidates are probed in blocks of eight (the SQL boundary admits at
+most 64 keys), preserving the shared scalar-safe suffix order. Within a single
+monotonic restore batch, a hint may skip only an already-proven occupied prefix.
+Hints are keyed by target ownership aliases, exact normalized display name and
+allowed catalog original. The successful candidate is always probed again; no
+free-name or permission result is cached. The scope clears on failure and success,
+and each colliding row retains a fresh namespace-count bound.
+
+Multi-item ordinary board-restore deltas rank the active View-filtered combined
+Library once in their existing transaction. Ranking includes visible saved
+items and active, unpurged catalog originals, ordered by descending rank then
+identity. Target filtering happens after ranking, retaining global positions.
+Each row still passes the existing View and revision checks. A missing target or
+failed projection retains the committed receipt and full-read fallback. Linked
+original selections keep their existing fallback instead of using this path.
+Single-item selections retain the scalar predecessor lookup, avoiding a whole
+collection ranking for one restored item.
+
+Only after mutation completes does restore projection enter the existing
+board-detail read scope. It reuses validated immutable items, raw ownership and
+category states for at most 64 targets; authority decisions are never cached.
+The scope clears on success or failure before commit fences run. Admission and
+mutation continue using fresh reads; no value crosses a write or transaction.
+
+An exact locally retained uncertain bulk original can advance content generation
+without changing authority. Deferred visibility verifies current View-filtered
+metadata with closing policy/generation proofs, hides absent or changed record
+pixels and keeps original recovery available instead of applying a 64-row preview
+ceiling. Authority drift still retires the view. Fresh admitted rendering resets
+temporary hidden rows; receipt recovery never resumes later batches.
+
+The optional native bulk diagnostic requires administrator status and both
+`vestahome_timing=1` and `vestahome_bulk_diagnostic=1`. It can discard one second
+committed reply only for an exact reviewed selection of labeled Codex test
+records. It cannot initiate writes, discard purge replies or recover originals.
+Only the normal writer/recovery owns tokens and verification. The hook and its
+count-only console output are page-local; normal navigation has no diagnostic UI.
+Reload diagnostics use closed reasons: page, initial, navigation, manual,
+background, mutation-fallback, receipt-recovery and unspecified. They report a
+reload request, not proof of a whole-Library download; ordinary paging must not
+be counted as a full-refresh fallback. Untagged callers remain unspecified.
+Opt-in timing separates validation/write/execute/settlement policy spans from
+wire time, read admission, execute admission and idempotent-read retry backoff.
+Nested spans overlap and must not be summed. Diagnostics do not remove authority
+fences, change retry policy, expose identifiers or add normal-operation logs.
+
+Native HA Saved/Deleted board Ctrl+A collects a bounded category metadata snapshot,
+not board messages, under initial/closing collection, policy and generation proofs.
+The opt-in strict `include_permissions` projection supplies action-specific Delete,
+Restore and Purge decisions inside the same authorized transaction. Preview remains
+available separately. The UI read budget is 5,000 records, 16 MiB and 30 seconds;
+it is not a Library capacity or transaction limit.
+
+A reviewed large selection executes sequential transactions of at most 64 targets.
+Each batch revalidates the remaining metadata and permissions, pins the original
+collection/policy, prepares against the last verified generation and verifies its
+own receipt. Verified deltas retain rows/category/scroll; a missing or unsafe delta
+uses the existing verified refresh. Failed settlement also stops continuation.
+For ordinary boards, current admitted rows with explicit permission flags can
+supply unchanged metadata under a fresh matching collection/policy/generation
+proof. Only verified target-only deltas advance this projection. Missing targets,
+permission flags, bundled originals or scope mismatch use the full verified
+metadata reader. Replacement of the projection during the proof cancels the work.
+Large rotation selections likewise reuse only the current admitted catalog under
+a fresh matching collection/policy/global-generation proof. Every remaining target
+keeps its captured revision/category and action permission check. Verified target-only
+deltas advance this catalog; missing rows/permissions or scope mismatch use full
+rotation metadata reads with their closing proof. Catalog replacement during the
+fresh proof cancels work. Each batch still prepares, executes and verifies its own
+original receipt; unknown outcomes stop continuation and retain recovery.
+After a verified rotation-only delta, matching retained board metadata may advance
+to the same generation without rereading unchanged rows. Its collection/policy,
+category counts, original overlay snapshot and every retained keyset cursor must
+match the delta base. Unknown proof keeps the observation refresh fallback. A
+successful advance rebinds observation so an old deferred context cannot refresh
+the already verified projection after the batch queue settles.
+While the exact retained bulk original is unresolved, content observation uses
+its existing deferred visibility checks rather than racing a full refresh against
+Check original. Authority polling and revocation remain active. Original recovery
+still owns its normal verified refresh; an unrelated pending original does not
+borrow this hold.
+Only the matching reviewed subset can reuse destructive confirmation. An unreviewed
+Restore cannot implicitly approve a newly required overwrite warning. Failure,
+retirement or an uncertain original stops remaining batches. Partial-outcome copy
+reports verified counts; no routine success message is added. Reconciliation settles
+only the uncertain batch, never resumes the plan. Reload retains the writer's
+actor-scoped receipt token, never selection intent or new credentials.
+
+Native rotation point/batch reads opt into `presentation: true`. Their ordered
+occurrence supplement uses the same authorized SQLite snapshot, a per-batch
+source cache and batched saver lookup. Only currently viewable, matching board
+content supplies private/saver metadata. Missing, changed or inaccessible sources
+remain unknown. Portable responses remain unchanged. Display profiles resolve
+through the existing decorator and closing authority fence. An oversized native
+supplement becomes explicit null without dropping captured rotation content.
+Browse, Saved, Deleted, draft editing and History use one occurrence renderer.
+Presentation metadata never enters the durable definition or its dirty signature.
+
+Saved/Deleted board selection is read-only intent outside the foreground work
+owner. Keyboard ranges paint immediately and change only their highlight
+difference. Reads coalesce to the latest request; ranges need no point payloads.
+A single preview requires an exact identity/revision/lifecycle and a closing
+collection/policy/generation proof. Foreground work retires this reader without
+waiting; late completions cannot replace selection, focus or preview. Generation
+and revision drift retain the verified refresh fallback. Mutations keep their
+separate authorization, preparation, receipt verification and recovery owners.
+Busy background transport does not reject read-only row selection intent. The
+existing guarded client read queue serializes its detail/proof requests, while
+highlights update immediately. A row must still belong to the admitted page;
+navigation, foreground work and unresolved originals retain their existing fences.
+
+Shared Quiet Hours uses one Save action, capturing the changed weekly policy
+before admission. The client still checks current context, authority/revision,
+receipt and uncertain-original recovery. No intermediate review dialog is
+created; per-publication/schedule Quiet Hours override review is unchanged.
+
+Owned board overwrite uses the writer's existing single confirmation with
+captured name/category/privacy and labeled current/incoming previews. This is
+presentation only: prepared tokens, revision correlation, current authority,
+receipt proof and no-replay recovery remain in OwnedLibraryWriter. Assistant
+does not create computer-private boards or impersonate a paired owner.
+
+Presentation item pages can include a bounded category/count page via the
+strict `include_categories` flag. The repository resolves both inside the same
+authorized SQLite snapshot and rechecks live authority before delivery. The
+supplement holds at most 64 categories with the identical user-only visibility
+scope; cursor continuation and an explicit null carrier-budget fallback retain
+the existing category reader. The browser requests it only when its category
+generation/scope needs refreshing, preserves the selected category, and keeps
+the closing policy/generation proof and verified refresh fallback. See the
+[v2 protocol](../../Vestaboard/spec/connected-library-v2.md).
+
+Peer catch-up retains ordinary non-linked board renames, Saved edits and tag changes through
+the existing receipt-backed 32-generation ledger. Projection still verifies
+current collection, policy, generation, revisions and visibility; unsupported
+or untracked changes require the verified full refresh. Fixed Debug decline
+reasons contain no record identity or payload. They do not change the wire shape.
+Isolation is captured before mutation: renaming a linked replacement can clear
+its link and restore a bundled original. Such edits retain the full-read fallback
+so a single-board delta cannot omit those additional projection changes.
+
+Rotation draft publication shares the main composer's inline schedule calendar,
+recurrence selector, quiet-hours review and receipt-owning schedule writer. Now
+fills the date/recurrence action area without changing footer height. Browse-row
+Schedule still opens the captured record editor. Draft, timing, target, connection
+and generation must remain current through admission; uncertain originals cannot
+be resent.
+
+Saved and Deleted share LibraryRecordRotations, its UI-independent record
+rotation reader, and recordRow/board-list row builders. Lifecycle, permissions
+and recovery remain owned by the existing Library operation owner. Privacy is
+an accessible shield before the category, without a visible Private label.
+Public and private categories reserve the same 24-pixel icon slot. Saved and
+Deleted share recordIdentity, metadata padding, category widths and action-slot
+geometry; lifecycle semantics and date wording remain separate. The preferred
+desktop Library width is 1175 CSS pixels with the existing viewport clamp.
+Saved, Deleted (boards and rotations) and History use appendRecordListFrame and
+recordListStyles for their identity/metadata/action structure. The hidden action
+track stays reserved; inline editors retain their full width. History supplies a
+publication-target cue, not a fabricated Library category. Bundled-original marks
+are identity metadata rather than extra action-column width. Lifecycle-specific
+selection, authorization, verification and recovery stay in their existing owners.
+History retains at most its admitted 30 metadata rows, keyed by identity and an
+immutable metadata signature. A retained row receives the new verified scope and
+keyboard index; no read authorization, payload or deletion receipt is cached.
+Connection/client/dialog/store/policy/display/day changes invalidate presentation
+reuse. Hover paint retires before rebinding, and stale detached handlers cannot
+read, transfer, focus or request deletion. Selected preview retention compares the
+captured signature rather than a mutable entry reference. Reconciliation preserves
+both scroll axes and native focus without selecting a different row. Failure,
+refresh and close release retained row/connection references.
+Tab transitions conceal obsolete rows until the new view is admitted; quiet
+refreshes continue retaining the verified frame. Initial board selection can
+reuse thumbnails admitted for the exact same page scope, never across scopes.
+
+Saved/Deleted Boards do not prepare the collapsed rotation catalog. Their page
+still closes with its original policy/generation proof; the collapsed owner
+retains no catalog or payload authority. Expanding Rotations obtains fresh
+policy, metadata and preview evidence and a closing proof before displaying it.
+Its collection/policy must match the current board-page authority. A generation
+change falls back to the current page; revoked or retired authority never reveals
+staged rows. Remembered category intent survives only if fresh metadata admits it.
+The same recovery and lifecycle owners remain responsible for all writes.
+
+The bounded detail read scope also reuses each immutable validated category
+tuple once per category identity. Scalar reads and later transactions still
+reread it; category validation errors are never memoized. CatalogRecords.guard
+continues to read the collection generation and enforce the active transaction
+on every call. Collection guards are not cached or coalesced.
+
+For get_boards, all members pass View admission before any attribution read.
+Saver evidence is read once for the authorized saved IDs; deleter evidence is
+read once only for their Deleted subset, with one presence check per needed
+table. Results are keyed by identity and formatted in original request order.
+The shared scalar/batch formatter preserves alias-resolved owner, author,
+saver/deleter and missing-evidence semantics. These maps never survive the read
+transaction. No authorization decision, write or receipt handling is batched.
+
+Board detail reads memoize validated immutable item and raw ownership values
+only inside their one bounded SQLite read transaction. Each member still passes
+ConnectedCommands View admission and the existing principal/policy boundaries;
+the already resolved resource supplies its catalog link without rereading it.
+The scope drops every memoized value on both success and failure. No decisions
+or records are cached across requests, generations, writes or authority changes.
+The byte-budget encoder retains the exact selected encoded response instead of
+serializing it a second time; Debug encoding timing covers prefix selection too.
+
+Matched HA/WPF get_boards reads accept up to 64 identities at one captured
+generation. All requested identities authorize in the existing transaction
+before presentation decoration or byte-bounded prefix selection. The response
+contains entries and the exact remaining_ids suffix; normal rows fit one reply,
+while worst-case Unicode/profile/message rows continue at the same generation.
+The existing 256-KiB envelope budget is unchanged. No partial result is returned
+when any requested identity is denied, and no legacy-server retry is introduced.
+
+Library thumbnail wrappers size to the board itself and center within the card.
+Author and bundled badges remain absolutely positioned overlays: their overhang
+does not contribute to board centering or consume carousel layout space.
+
+Policy-only wire reads capture current role authority immediately before their
+read-only SQL transaction, then reverify authority before delivery. Like Prepare,
+this path does not reread an immediately preceding fresh capture before opening
+SQL. Retained AccessContext callers still recheck before transaction entry.
+No access decision or role file is cached across calls, and write precommit,
+postcommit, receipt and original-recovery checks are unchanged. FIFO scheduling
+and writer fences remain; reducing policy work also reduces time an admitted
+reader can hold a waiting writer.
+
+The Library owns its scheduler task and executor-future lifetime through its
+retained stop task. HA's background-task helper cancels tasks before the STOP
+event; its executor helper puts untracked callers' futures in that same bucket.
+Neither cancellation proves an executor callable stopped. Library setup uses
+the loop's existing default executor directly, without that cancellation bucket,
+and starts the scheduler under the Library owner. STOP still fences admission,
+retires commit permits, drains exact admitted tasks/final receipts and waits for
+real worker completion within the unchanged deadline. Unknown or failed drainage
+still retains ownership and reports failure; cancellation is not relabeled as
+successful cleanup.
+
+Reference: [HA Core task and stop implementation](https://github.com/home-assistant/core/blob/dev/homeassistant/core.py)
+(reviewed 2026-11-17). Synthetic tests use an owned thread pool and socket-free
+polling, never HA or application data.
+
+Carousel edge admission prefers measured first/last card rectangles relative
+to the visible frame. Rounded scrollWidth/clientWidth can disagree with actual
+scrollLeft clamping at fractional zoom; empty trailing padding does not require
+another arrow click. Metric-only fallback remains for unrendered geometry.
+
+Explicit frontend timing additionally separates policy/delete wire wait, response
+validation and next-event-loop-turn delay. Backend delete timing separates worker
+completion from return-to-loop delay. All labels are fixed and values-free;
+ordinary operation does not schedule these diagnostic callbacks.
+
+Library records retain at most eight immutable decoded logical payloads within
+one owned SQL transaction, keyed by the exact stored payload. Each item access
+still rereads and validates SQL metadata, category and tags; a changed or corrupt
+payload is parsed again. No record, authority, policy or cross-transaction cache
+is introduced.
+
+After consecutive verified ordinary board deletes, the HA carousel may retain
+its shorter first metadata page while that page still fills the visible frame
+and its untouched last-row continuation matches collection, prior generation,
+category and order scope. Only that cursor's generation advances. Missing visible
+thumbnails are still read through the authorized batch reader and a fresh closing
+policy/generation proof remains mandatory. Deleted boundaries, later/reverse
+pages, short frames or uncertain scopes retain affected-page reload and full
+refresh fallback. Restores keep their existing settlement path.
+
+On Windows, a denied atomic computer-policy replacement may retry only the
+same prepared file, after the existing one-use commit claim. Five bounded
+backoffs total at most 300 ms. Every retry rereads and compares the original
+policy and rechecks the prepared file; a changed policy, readonly destination,
+unavailable attributes or another error fails closed. Mutation, authorization
+claim and post-commit notification are never replayed. POSIX replacement keeps
+its existing behavior. Final failures retain numeric-only diagnostics.
+
+Delete profiling is opt-in: the backend DEBUG logger measures reservation,
+commit/delta, scheduling and encoding. The frontend requires the page-local
+`vestahome_timing=1` query parameter and emits only fixed stage names and elapsed
+milliseconds at console DEBUG level. It measures preparation, Execute/receipt,
+projection, DOM rendering, next-paint readiness and total queue drainage without
+changing authorization, receipt ownership, recovery or refresh fallback.
+
+Each role-store read still checks the policy file, registration marker and all
+ancestor directories, then rereads and validates current content. The parent
+chain is enumerated once with explicit file/directory flags instead of repeatedly
+rebuilding and searching it for every path. This changes traversal cost only;
+no filesystem, parsed-policy or authorization-decision cache is introduced.
+
+Queued HA board deletes retain a fresh policy read before Prepare and a fresh
+policy proof before applying each committed delta. Only no-dialog ordinary
+board deletes with exact expected collection, generation and policy revision
+omit the additional client policy round trip between Prepare and Execute.
+Execute still transactionally verifies the reservation's actor, policy revision,
+generation and current item permission. Any dialog, incomplete fence or other
+command retains the extra client check. Unknown Execute outcomes retain their
+original receipt without redispatch. Background Library observation drains after
+the active carousel queue rather than competing between its foreground writes.
+
+The HA board carousel resolves up to four visible stored thumbnails through
+the existing `get_boards` reader at the captured page generation. The server
+authorizes every identity in the same snapshot; the client validates ordered
+cardinality, original/user kind, revision, lifecycle and category. The enclosing
+view retains its closing live policy/generation proof. The synthetic Rotation
+blank uses its dedicated read with the same generation check. Detached owners,
+denied reads and mismatched replies expose no partial batch and retain the
+existing refresh fallback. No mutation, receipt or recovery semantics change.
+
+Guided pairing approvals have no age limit. Private enrollment storage retains
+approval references and an issued-token identifier, never the bearer credential.
+After restart, delivery and pairing still recheck the live approving principal,
+policy revision, restore hold and exact token binding. Each claim call retains
+its bounded wait and can return a correlated pending response. A retry uses
+the original operation and delivery keys to recover the existing encrypted
+receipt. An approved unfinished request remains visible for confirmed
+cancellation, which revokes an issued credential. A completed pairing retires
+its attempt and frees queue capacity after the existing replay-retention window.
+Unproved requests retain the five-minute admission limit.
+
+The administrator Computers page can forget a revoked enrollment after a
+destructive confirmation. The existing reviewed computer operation captures
+the policy revision, exact enrollment and actor-bound receipt. Commit rechecks
+revocation and current policy. A durable forgotten marker removes that
+enrollment from administrator status and prevents reapproval or reuse of that
+enrollment. Fresh enrollment uses a new identity and ownership group.
+Historical computer, group, profile, content and operation records remain for
+attribution, ownership and receipt recovery. Forgetting one linked member
+preserves the other members and their profile. Forgotten-only groups are
+omitted from the administrator list, while their historical author profiles
+remain available for authorized content reads.
+
+Guided pairing publishes a values-free Computers invalidation after the
+reviewable enrollment list changes. An open administrator Computers page
+reloads that list through the existing scoped observation channel. When the
+client later completes its pairing, the durable computer policy change
+refreshes the approved computer list on that same channel. The Home Assistant
+notification links directly to the VestaHome settings page. Following the link
+only navigates and never approves a request.
+
+Connected Library read timing uses the existing scheduler and authorized query
+path. Enable DEBUG for `custom_components.vestahome.library_read_timing` to measure
+queue wait, total worker execution, authorized query and response encoding in
+milliseconds. Query and encoding are components of worker time, not additional
+latency. Only fixed operation labels and durations are logged; request/response
+content, identifiers, names, principals and exception text are excluded. Timing
+does not add requests, polling, queues or retries, and the disabled path avoids
+clock reads. Metadata continuation queries use the scheduler's existing read
+admission, while mutations retain their original write admission.
+
+Enable DEBUG for `custom_components.vestahome.connected_library_delta` to
+diagnose omitted Saved board batch-delete deltas. The log records one fixed
+reason for a committed write that requires the verified full-read fallback.
+Reasons distinguish a linked overlay, catalog original, or too many affected
+rotations from stored receipts, generation mismatches, projection failures, and the
+response size limit. Successful deltas are quiet. IDs, names, credentials and
+payloads are excluded.
+
+Saved board batch deletes capture the expected revisions of up to 32 affected
+rotations in one query and verify their final summaries in the write transaction.
+Repeated occurrences advance a rotation once per distinct deleted source.
+
+Browse, Saved and Deleted use one ordered, byte-bounded reader for rotation
+definitions. A request covers up to 20 identities. The browser verifies each
+returned revision against its captured catalog and obtains a fresh policy proof
+after the last batch before committing the page. Saved and Deleted use the
+Library refresh's closing policy proof for rotation catalogs staged during
+that refresh. A standalone category or preview-window read has its own proof.
+
+Deleted restores up to 64 rotations through one receipt and applies the
+verified result to the existing list. Restore and permanent delete filter
+their selections separately. Scheduled cancellation uses one immediate action
+for one job or an explicitly reviewed batch for multiple jobs. Each selected
+job must have current cancel permission and the captured revision, and an
+uncertain batch retains its original operation for lookup.
+
+Saved board deletion with a verified delta updates category counts and rereads
+only the affected page when a later page or continuation is selected. The
+browser checks the retained boundary, current policy and page membership before
+using the refreshed rows. An unprovable page uses the standard refresh.
+
+Boards and Rotations carousel gestures queue independently by record type
+and action, with five waiting moves and five waiting deletes per type. The
+browser marks only the active and waiting records pending. It admits one
+dispatch at a time through the existing writer, rechecks the captured
+collection, policy, revision and destination, and discards waiting gestures
+on a stale capture or unresolved original. Queued ordinary board moves and
+deletes use metadata from the verified active page when it identifies the
+board, category and revision. The writer still checks live policy and
+generation. Bundled boards and incomplete captures use the detail read.
+Consecutive queued ordinary board deletes remove each card and update its
+counts after verifying that delete’s receipt and policy. The carousel refills
+the affected page and hydrates missing visible thumbnails at the end of the
+burst. An unresolved original stops the queue and leaves recovery in charge
+of the next refresh. A page that cannot be verified uses the standard refresh.
+Verified rotation-only deltas
+advance the board scope and reuse unchanged previews. Board delete and
+restore can update the current page and counts from verified deltas.
+
+The Assistant browser consumes verified Boards category rename and reorder
+and Rotations category edit and removal receipts. Category-only changes
+advance unchanged board page boundaries under the closing policy proof.
+A removed rotation category is projected only when every affected folder
+and rotation is accounted for by the receipt and the captured catalog.
+Missing or mismatched evidence uses the verified refresh. Scheduled
+Shift ranges and Select All include only cancellable items. Explicit
+confirmation still applies where required, and routine success and recovery
+progress text is omitted.
+
+Reordering the selected Rotation category keeps the verified Browse rows and
+scroll position. Changing to a different category reads its Browse page.
+Rotation editor and Browse share one Library notice overlay for errors and
+publication recovery. The Browse footer keeps its publication controls.
+
+Moving a rotation sends only its identity, revision and destination through
+the normal owned Library writer. The transaction checks overwrite access and
+each distinct source, updates the category and revision of the saved record,
+and leaves the definition and derived indexes intact. The resulting receipt
+can rebind the verified preview. Failed delta verification still refreshes
+the Library, and lost responses use original lookup.
+
+The native Rotation Save category picker validates the committed folder receipt
+and checks the category delta against the captured collection, policy revision,
+generation, and requested folder. A matching live policy allows it to advance
+existing category and rotation metadata to the committed generation. When the
+delta cannot be verified, the picker rereads the categories and rotation items.
+An uncertain execute still requires an original receipt lookup.
+
+Board Library refreshes defer Rotation category and item listings until the
+Rotation tab opens. Retained draft sources and saved-record ownership still
+receive their existing checks during a Board Library refresh.
+
+A board drag between existing categories can update a complete gallery from
+the committed move delta. The browser checks the original and destination,
+receipt revisions, generation and live policy before updating category counts.
+The All gallery also checks the server's new position for the moved board.
+Paginated galleries reread the current page using its original boundary and
+direction. They reject mismatched category membership, repeated rows, foreign
+cursor collections and a page that changes while verification runs.
+Placement-only bundled moves use the same proof as saved boards.
+An unverifiable move or page uses the full refresh. Deleted board purge deltas
+also verify that the captured Deleted projection still owns the view.
+
+Opening the Rotation Save form can reuse the complete navigation metadata after
+a live policy check matches its collection, policy revision and generation.
+A newer generation requires fresh metadata pages. An overwrite still reads its
+target definition and uses the writer's authorization and receipt checks.
+Rotation Save uses matching receipt and rotation metadata to advance a
+verified Library view to the committed generation. A rotation-only commit
+preserves Boards page boundaries, so cursors for the same collection, filter
+and base generation advance with the view. The projection requires the same
+retained page, cursor and navigation state after its live policy read. An
+overwrite archive row must match the distinct archive receipt reference.
+The editor updates immediately and
+a hidden Browse panel loads definitions when opened. An absent or unverifiable
+projection or cursor uses the existing full refresh.
+The browser checks that the receipt identifies the submitted rotation before
+clearing the pending original. After it confirms the receipt, a projection or
+refresh failure can report stale Library content while preserving save success.
+A Library change notification still queues a policy check. A submitted rotation
+save stays open until its writer has settled and applied or declined the delta.
+Browse reads a page of definitions through the bounded, generation-bound batch
+operation. If the byte budget limits the result to a prefix, only the remaining
+definitions use individual reads. Each result must match the captured row,
+active or Deleted view, and live policy. A retained row cannot start a drag
+while that view refreshes. A stale generation uses the authorized Library refresh. A Browse
+failure reports read feedback independently of any preceding save.
+
+The browser stores an in-flight Library receipt token in tab session storage,
+scoped to the signed-in user and verified collection. Reload restores an
+unknown operation for lookup or review. The server authorizes the lookup
+against the original actor. The browser retains no mutation command or
+payload in storage and clears the token after a confirmed outcome or reviewed
+acknowledgment. Lookup, review and acknowledgment each recheck that their
+captured original and phase still own recovery after their awaited reads.
+
+The same logger measures successful connected Add Category preparation.
+Queue time runs to worker start. Worker time includes request validation,
+authority capture, the original reservation, and response encoding. The
+reservation marker measures the repository call within worker time, including
+the fresh policy capture, SQLite write and authorization fences. Preparation
+uses that capture as the entry authorization check and reads policy again
+before commit and before delivery. Compare queue plus worker
+with the desktop exchange duration. The difference also includes carrier
+processing outside the Library scheduler. The wire reply carries no timing data.
+
+A new connected category commit captures its optional delta inside the same
+transaction as the write and durable receipt. The dispatcher returns the delta
+after the commit and authority checks succeed. Replays retain the exact-generation
+read for an optional delta, and receipt lookup remains independent of projection.
+With the same logger at DEBUG, a category commit failure in the repository logs
+an allowlisted reason such as `duplicate_category` or `stale_generation`.
+Other errors use fixed fallback codes. The exception continues through the
+existing gateway response and recovery path.
+
+The `library-rejections-v1` capability lets a client request a structured
+duplicate-name or duplicate-category result from connected prepare or execute.
+The repository rechecks authority after rollback. The execute rejection
+identifies the original token so a client can settle its matching journal entry.
+The `library-rejections-v2` capability extends the verified response to stale
+generation and revision conflicts. Clients can refresh the Library and offer a
+new submission while preserving original-outcome recovery for ambiguous failures.
+
+Automatic merge can check up to eight catalog origins in one read transaction.
+The transaction verifies live access and the collection and source binding for
+the entire batch. Results echo each requested coordinate in order. History,
+schedules and retained originals continue through their separate read paths.
+The owned-merge DEBUG logger records batch size and elapsed worker time including
+its wait, without identifiers or content.
+
+The connection descriptor advertises the optional Library write delta.
+Category creation can return the active category and its position from the
+verified commit generation. The ordinary receipt still carries its reference.
+Supported execute requests can receive a transaction-local View projection at
+the committed generation. It is built after the write commits on the same
+worker and does not alter the retained receipt or reconciliation shape. An
+unavailable projection leaves the committed receipt intact.
+Peer catch-up keeps a bounded in-memory history of supported generations and
+checks each retained token against its durable receipt before projecting rows.
+The read uses the requesting actor's current View permissions. An unsupported
+generation, a changed policy or lost history selects a full read.
+
+Refresh observation marks its stream inactive synchronously on socket teardown.
+Principal cleanup runs after HA's subscription traversal, which retires the
+principal's authority in that same traversal. Explicit terminal and failed
+subscription setup paths release immediately. Setup diagnostics distinguish
+Playground and physical first reads and classify known wrapped failure causes.
+Schedule tick diagnostics report allowlisted Library failure codes and record
+recovery after a subsequent complete tick without exposing row or target data.
+
 Rotation's `blank` source has the dedicated immutable identity
 `0fd4e1d3-afa4-5788-9408-0e1ca5c24eb2` and exactly 132 logical Blank cells.
 The existing version-one occurrence shape is unchanged. Captures claiming this
@@ -36,6 +745,10 @@ adds only the four dedicated-client observation scopes and their exact ACKs;
 native Resume/content-grant checks remain authoritative. Browser/controller and
 HA administrator admission are unchanged. No generic HA proxy, second token
 connection or mutation replay is introduced.
+
+Profile commits invalidate Computers, Library, Schedules and History. Boards
+does not consume profile display metadata. Receipt-only retirement emits no
+view invalidation. Role and access writes still invalidate all five scopes.
 
 One retained reader per direction routes one pending command result and one
 unacknowledged ordinary invalidation; a terminal authority event bypasses ACK.
@@ -206,16 +919,16 @@ uses a serialized latest-source session, discards it on tab exit and applies a
 current valid preview through the existing Playground editor only. FRONTEND owns
 the request shape and decoration bounds; parent spec/library.md owns behavior.
 
-The parent DYNAMIC_WEATHER_SCENES_REVIEW maps future weather, reusable commands,
-Shortcuts/HomeKit adapters and outcome events to the current publisher/scheduler/
+The parent DYNAMIC_WEATHER_SCENES_REVIEW maps future weather, reusable commands
+and Shortcuts/HomeKit adapters to the current publisher/scheduler/
 policy/authority owners. Its illustrative interfaces are not current persisted
 models or approved endpoints. Reuse HA's existing HomeKit Bridge when activated;
 do not add a bridge or HA dependency to standalone WPF. Native physical/Playground
 device registration and physical latest-read connectivity already exist in
 board_native.py, entity.py and binary_sensor.py. The Playground setup branch and
 operational connectivity semantics need parity review before any new entity is
-introduced. Parent TODO BACK-138–143 owns decisions and future delivery; this
-documentation reconciliation adds no implementation or imported-contract change.
+introduced. Parent TODO BACK-138–143 owns remaining decisions and delivery;
+BACK-142's implemented outcome notifications are defined above.
 
 Per-board post-publication assignments now discover and start scripts only.
 The existing scalar native config-entry option, guarded selection/baseline and
@@ -247,9 +960,23 @@ Optional app_version intake metadata uses the same strict version syntax and is
 retained in the guarded approval commit. It does not grant compatibility or any
 authority and does not require Resume to complete before status can display it.
 
+A repeat pair with a saved guided credential requires an administrator's
+approval. The initial submission checks the same computer, user, token, and
+historical unpair receipt used to restore a repeat-pair review. It can then
+leave the request pending without using the original enrollment consent.
+
+A signed first-time credential claim can wait up to five minutes for the
+decision on that exact enrollment. The wait releases the credential delivery
+lock and wakes on approval or denial. The claim still rechecks the current
+request and administrator authority before issuing or recovering a credential.
+
 ## Shared target activation and Current
 
 The parent spec/assistant-playground.md owns targets_activate and target_current.
+Desktop display observation uses the existing coordinator's retained display
+and health. Its Display invalidation wakes only subscribers to that scope.
+The separate target_observed read revalidates ordinary target authority and
+does not trigger a physical read or refresh the virtual Playground store.
 Read-only catalog/Current requests never initialize participants. Explicit
 workspace activation uses the real admitted computer or native administrator
 authority, trusted native registry and existing shared-settings owner. Native
@@ -299,6 +1026,13 @@ revision options fence prepare locally without new wire fields or replacing
 execute-time fencing. All review dialogs retire together, without browser content
 persistence.
 
+The browser owns one write from its first policy read through receipt handling.
+An admitted browser read may finish before execute takes the carrier. Connection
+retirement before dispatch clears the matching prepared record, while an
+uncertain dispatched write remains available for receipt lookup. Shared board
+category sorting uses the complete verified Settings order and fences prepare
+and execute by its generation. The post-write category read verifies the result.
+
 HA-only capabilities may expose shared_board on loaded native entries, using
 the current trusted provisioning registry's available bindings. This contains
 identities only and does not alter portable schedule targets. The rotation footer
@@ -316,10 +1050,14 @@ preference revisions and UI lifetimes; it never alters shared category parentage
 content, receipts or execution. The insertion helper is shared with Board Settings.
 The independent record writer remains the sole owner of category mutations.
 
-Library exposes Boards and Deleted; saved boards remain in Boards/categories.
-Retained Saved links route through the normal Boards request owner. The separate
-Saved tab and its inline/extended-selection browser cases are retired; current
-Boards navigation, load/recovery and retained model coverage remain. The dedicated
+Library exposes Saved immediately after Rotations. Saved shares Deleted's
+expanders, category rail and record layouts while querying active user-created
+boards and rotations. Verified previews retain author, privacy and sync badges.
+Saved and Deleted admit their Boards panes before reading rotation definitions.
+Expanding Rotations loads bounded, generation-verified preview batches, with
+verified point reads for any suffix omitted by the batch response budget.
+Use in Playground or Use in Editor reads the captured revision again. Soft delete
+uses the existing Library mutation owner and original-receipt recovery. The dedicated
 library_navigation browser module is required for both engines by the same matrix
 inventory gate. Parent TODO BACK-130 owns current HA Rotation UX parity delivery
 and acceptance against WPF and the shared contract.
@@ -333,14 +1071,19 @@ unconfirmed save cannot authorize the deferred load. Collision candidates stay
 within the edited record's ownership namespace (HA's controller namespace for
 new drafts), and backend admission remains authoritative.
 
-RotationBrowser retains one eight-record page of current, validated definitions.
-Folder changes, close, authority retirement and page replacement fence late reads
+RotationBrowser incrementally extends a scrolling list through verified batches
+of at most twenty definitions, reusing unchanged rows and carousels. It exposes
+no Previous/Next record-page controls. Foreground work defers scroll reads and
+resumes the latest eligible request. Folder changes, close and authority retirement fence late reads
 and detached actions. The shared record-row header owns badge/name/date/action
 geometry; RotationCarousel owns the same occurrence captions in browse, draft,
 collision, Schedule and History, including History's page-relative ordinal offset.
 Selection never replaces the draft. Selected-row Publish/Schedule pass a copied
-definition/name through the existing execution/review owners, borrowing the
-same target selector and restoring its original composer position on exit.
+definition/name through the existing execution/review owners. The publication
+footer and target selector stay in their original position for both expanders.
+Browse displays read-only selected timing while snapshots retain draft timing;
+Edit/Copy adoption explicitly restores that draft presentation before replacing
+it. Row actions use Delete/Copy/Edit icons and timing sits below the carousel.
 
 Rotation categories reuse LibraryInlineEditors and LibraryContextMenu. Their
 rename/add/delete/move actions use the existing guarded writer. Count-based
@@ -823,6 +1566,9 @@ connected-rotation-execution-v1 contract and vectors own these strict requests.
 
 The independently pinned owned-merge-metadata-v2 descriptor introduces separate
 merge_metadata_* operations alongside the unchanged strict format-one carrier.
+Catalog origin lookups check the collection and source binding in their single
+authorized read transaction. History and schedule lookups verify the collection
+before entering their separate repositories.
 Imported saved-board tags and saved rotations use the existing transaction,
 actor-bound origins and exact receipts. Rotation sources/categories resolve to
 server-owned canonical identities; replay retains newer shared tags and cannot
@@ -2015,6 +2761,13 @@ Other clients' existing grant leases conservatively expire when the registry
 generation changes; fresh admission of their unchanged current sessions remains
 possible. Suspend/reactivate never revives an old session lease.
 
+The dedicated client WebSocket logs one warning when it rejects a validated
+saved Resume request. Fixed reason codes distinguish computer access,
+installation context, approval ownership, epoch, grants, revision and session
+activation failures. It sends the existing wire status and logs no request
+values or exception text. Successful Resume and unrelated commands stay quiet
+in this diagnostic.
+
 `GuardedLedgerHost.snapshot` is an internal retained, read-only ledger handoff,
 not a public full-ledger response. It validates the complete actual identity and
 ledger against the pinned independent checkpoint and checks the principal and
@@ -2595,6 +3348,13 @@ catalog originals restore before user copies, preserving both when jointly selec
 Any failure rolls the entire batch back. Retry returns its original count without
 another mutation. No schema or whole-collection payload cache is introduced.
 `purge_selected` uses the same 1–64-ID/generation admission and count-only receipt.
+`rotation_purge_selected` verifies all selected deleted rotation identities and
+revisions with the existing connected permissions before one atomic purge.
+Both operations retain one original receipt. When the server can prove the
+purge has no additional effects, the optional removal delta contains the exact
+deleted identities and revisions. The browser verifies the current policy and
+generation with the retained view before applying the delta. Missing proof or a
+board page that needs refilling uses the regular verified refresh.
 It prevalidates all members as Deleted before changing any record. User payloads
 are purged with identity markers; bundled originals are marked purged only in
 their overlays. Active saved replacements and unselected items are never added
@@ -2818,8 +3578,9 @@ rendered; selection independently revalidates the item. No payload cache,
 background work queue, new command/schema or provider access is introduced.
 Saved/Deleted remain metadata-only lists until explicit selection.
 
-The permanent category rail reuses the bounded category page (32 summaries plus
-All, pinned Saved and at most one off-page selection). Its optional include_counts
+The permanent category rail combines bounded reads of 32 category summaries
+into one scrollable list, with All and pinned Saved. It rejects a generation
+change or a repeated cursor before publishing the combined metadata. Its optional include_counts
 read adds active/Deleted decimal-string counters per visible category and global/
 Saved totals. Covering lifecycle/category indexes supply counts in the same SQL
 snapshot/generation as that category page; no payload read, stored counter, new

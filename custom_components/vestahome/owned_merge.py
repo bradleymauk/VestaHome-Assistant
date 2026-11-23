@@ -79,9 +79,35 @@ def original(connection, access, request):
         ):
             raise LibraryError("connected_unauthorized")
         return json.loads(row[0])
+    return _association(connection, request["source"], request["kind"], request["identity"])
+
+
+def _catalog_origins(repository, access, request):
+    def operation(catalog):
+        repository._collection(catalog, request["collection"])
+        source = request["source"]
+        bound = _bind(catalog.connection, access, source, create=False)
+        return {
+            "entries": [
+                entry
+                | {
+                    "association": (
+                        _association(catalog.connection, source, entry["kind"], entry["identity"])
+                        if bound
+                        else None
+                    )
+                }
+                for entry in request["entries"]
+            ]
+        }
+
+    return repository._transaction(operation, access=access)
+
+
+def _association(connection, source, kind, identity):
     row = connection.execute(
         "SELECT canonical,name FROM owned_merge_origins WHERE source=? AND kind=? AND identity=?",
-        (request["source"], request["kind"], request["identity"]),
+        (source, kind, identity),
     ).fetchone()
     return None if row is None else dict(canonical=row[0], name=row[1], state="committed")
 
@@ -175,6 +201,8 @@ def apply(connection, access, request, create):
 
 
 def board(repository, access, request, before_commit, *, legacy=False):
+    if request["op"] == "merge_origins":
+        return _catalog_origins(repository, access, request)
     write = request["op"] in {"merge_apply", "merge_metadata_apply"} | RESOLVE
 
     def operation(catalog):

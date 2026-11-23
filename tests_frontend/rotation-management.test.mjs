@@ -37,7 +37,7 @@ test('Authority invalidation discards navigation names and count indexes and det
   assert.deepEqual(navigation.items,[]);assert.deepEqual(navigation.categories,[]);assert.equal(navigation.byCategory.size,0);assert.deepEqual(navigation.options,[]);assert.equal(navigation.selected,null);assert.equal(host.cleared,true);assert.equal(selector.cleared,true);
 });
 
-// Lifecycle/retirement tests now exercise DeletedRotations instead of the
+// Lifecycle/retirement tests now exercise LibraryRecordRotations instead of the
 // removed editor Trash checkbox.
 test('Trashed records cannot enter the active editor through retained callers',async()=>{
   let read=false;await RotationEditor.prototype.load.call({showDeleted:true,request(){read=true;}});assert.equal(read,false);

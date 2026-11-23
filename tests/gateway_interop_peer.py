@@ -43,6 +43,8 @@ class Peer:
         self.counts = {}
         self.settings_binding = None
         self.provisioning_enabled = False
+        self.peer_library_write = None
+        self.peer_library_fault = None
 
     async def start(self):
         fixture = self.fixture
@@ -90,11 +92,98 @@ class Peer:
 
     async def command(self, value):
         operation = value["op"]
-        if value == {"op": "connected-setup"}:
+        if (
+            value == {"op": "connected-setup"}
+            or (
+                operation == "connected-setup"
+                and set(value) == {"op", "delta_boards"}
+                and type(value["delta_boards"]) is int
+                and value["delta_boards"] in {0, 256}
+            )
+            or (
+                operation == "connected-setup"
+                and set(value) == {"op", "metadata_rotations"}
+                and type(value["metadata_rotations"]) is int
+                and value["metadata_rotations"] == 96
+            )
+        ):
             from tests.gateway_interop_connected import setup
 
-            return await setup(self)
+            return await setup(self, value.get("delta_boards"), value.get("metadata_rotations", 0))
         fixture = self.fixture
+        if operation == "peer-library-hide" and self.peer_library_write is not None:
+            if set(value) != {"op", "identity"} or type(value["identity"]) is not str:
+                raise ValueError("fixture_peer_edit")
+            return await fixture.execute(
+                lambda: self.peer_library_write(
+                    "other",
+                    "set_privacy",
+                    dict(identity=value["identity"], revision="1", private=True),
+                )
+            )
+        if operation == "peer-library-edit" and self.peer_library_write is not None:
+            names = {
+                "rename": "renamed",
+                "edit": "edited",
+                "private-rename": "private renamed",
+                "generation": "generation",
+                "shape": "shape",
+                "history": "history",
+                "authority": "authority",
+            }
+            if (
+                set(value) != {"op", "identity", "revision", "kind"}
+                or type(value["identity"]) is not str
+                or type(value["revision"]) is not str
+                or type(value["kind"]) is not str
+                or value["kind"] not in {*names, "tags"}
+            ):
+                raise ValueError("fixture_peer_edit")
+            arguments = dict(identity=value["identity"], revision=value["revision"])
+            command = (
+                "set_tags"
+                if value["kind"] == "tags"
+                else "edit"
+                if value["kind"] == "edit"
+                else "rename"
+            )
+            arguments.update(tags=["PeerCatchup"]) if command == "set_tags" else arguments.update(
+                name="Interop peer " + names[value["kind"]]
+            )
+            if command == "edit":
+                arguments["category_id"] = SAVED_CATEGORY_ID
+            return await fixture.execute(
+                lambda: self.peer_library_write("other", command, arguments)
+            )
+        if operation == "peer-library-fault" and self.peer_library_fault is not None:
+            if (
+                set(value) != {"op", "kind"}
+                or type(value["kind"]) is not str
+                or value["kind"] not in {"history", "authority"}
+            ):
+                raise ValueError("fixture_peer_fault")
+            return await fixture.execute(lambda: self.peer_library_fault(value["kind"]))
+        if operation == "peer-library-create" and self.peer_library_write is not None:
+            if (
+                set(value) != {"op", "index"}
+                or type(value["index"]) is not int
+                or value["index"] not in {1, 2, 3, 9}
+            ):
+                raise ValueError("fixture_peer_edit")
+
+            def create():
+                return self.peer_library_write(
+                    "other",
+                    "create",
+                    dict(
+                        name=f"Interop peer edit {value['index']}",
+                        category_id=SAVED_CATEGORY_ID,
+                        message=json.loads(LogicalMessage.blank().to_json()),
+                        private=value["index"] == 3,
+                    ),
+                )
+
+            return await fixture.execute(create)
         if operation == "exchange":
             raw = base64.b64decode(value["payload"], validate=True)
             if len(raw) > 384 * 1024:

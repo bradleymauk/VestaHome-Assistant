@@ -44,6 +44,22 @@ def read(connection, identity):
     return None
 
 
+def read_many(connection, identities):
+    """Read one already-authorized bounded batch, retaining scalar row semantics."""
+    if not identities or not present(connection):
+        return {}
+    placeholders = ",".join("?" for _ in identities)
+    return {
+        identity: (actor, saved)
+        for identity, actor, saved in connection.execute(
+            "SELECT id,actor,saved_utc FROM connected_board_savers WHERE id IN ("
+            + placeholders
+            + ")",
+            identities,
+        )
+    }
+
+
 def capture(catalog, access, identity, message):
     from .domain.connected_access import evaluate
 

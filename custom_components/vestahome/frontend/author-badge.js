@@ -11,7 +11,7 @@ export function authorBadge(name,{date=null,installed=false,accent=null,dateForU
   const known=typeof name==='string'&&name.trim().length>0;
   const badge=document.createElement('span');badge.className='author-badge'+(known?'':' author-unknown');
   badge.textContent=known?[...name.trim()][0].toLocaleUpperCase():'V';
-  if(known&&typeof accent==='string'&&/^#[0-9a-fA-F]{6}$/.test(accent)){badge.style.setProperty('--vh-text-accent',accent);badge.style.setProperty('--vh-text-on-accent',accentText(accent));}
+  if(known&&typeof accent==='string'&&/^#[0-9a-fA-F]{6}$/.test(accent)){badge.style.setProperty('--vh-author-accent',accent);badge.style.setProperty('--vh-text-on-accent',accentText(accent));}
   badge.setAttribute('aria-label',known?name:UI_LABELS.UnknownAuthor);
   const formatted=date&&!Number.isNaN(Date.parse(date))?new Intl.DateTimeFormat(undefined,{month:'long',day:'numeric',year:'numeric'}).format(new Date(date)):'';
   if(showTooltip&&(known||dateForUnknown&&formatted)){

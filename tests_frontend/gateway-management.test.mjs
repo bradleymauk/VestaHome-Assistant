@@ -43,12 +43,87 @@ test('Closed or replaced browser cannot display a late installation inspection',
   assert.equal(q('[data-gateway-installation]').children.length,0);assert.equal(panel.state,null);
 }));
 
-test('Review requires explicit unchecked consent, then a distinct server confirmation before Approve',()=>fixture(async({panel,q,calls,workspace})=>{
+test('Review requires dialog confirmation, then a distinct server confirmation before Approve',()=>fixture(async({panel,q,calls,workspace})=>{
   await panel.open();assert.equal(q('[data-gateway-consent]').checked,false);await panel.act('review');assert.equal(calls.length,3);
-  q('[data-gateway-consent]').checked=true;
+  let confirm;
+  panel.computers.confirm=(_title,_description,apply)=>{confirm=apply;};
   workspace.hass.callWS=async command=>{calls.push(command);return command.action==='review'?page({state:'reviewed',confirmation:'confirmation-a'}):{state:'committed',pending:null};};
-  await panel.act('review');assert.deepEqual(calls[3],{type:'vestahome/gateway/manage',action:'review',request:'request-a',scopes:['content'],boards:['board-a']});
+  q('[data-gateway-review]').onclick();assert.equal(calls.length,3);
+  await confirm();assert.deepEqual(calls[3],{type:'vestahome/gateway/manage',action:'review',request:'request-a',scopes:['content'],boards:['board-a']});
   assert.equal(q('[data-gateway-approve]').hidden,false);await panel.act('approve');assert.equal(calls[4].confirmation,'confirmation-a');assert.equal(panel.state.state,'committed');assert.equal(calls.length,6);
+}));
+
+test('Computer pairing approval uses the matching content-only request and server confirmation',()=>fixture(async({panel,q,calls,workspace})=>{
+  panel.computers.roles.state={computers:[{client:'client-a'},{client:'client-b'}]};
+  panel.computers.roles.draw=()=>{};
+  panel.computers.run=async()=>{};
+  panel.state=page({boards:[]});panel.draw();
+  assert.equal(q('[data-gateway-details]').hidden,true);
+  await panel.approveComputerPair('client-b');assert.deepEqual(calls,[]);
+  workspace.hass.callWS=async command=>{
+    calls.push(command);
+    return command.action==='review'?page({boards:[],state:'reviewed',confirmation:'confirmation-a'}):{state:'committed',pending:null};
+  };
+  await panel.approveComputerPair('client-a');
+  assert.deepEqual(calls.map(({action,request,confirmation})=>[action,request,confirmation]),[
+    ['review','request-a',undefined],['approve','request-a','confirmation-a'],
+  ]);
+}));
+
+test('Unpair review belongs to the matching computer and approves only the reviewed request',()=>fixture(async({panel,q,calls,workspace})=>{
+  panel.computers.roles.state={computers:[{client:'client-a'},{client:'client-b'}]};
+  panel.computers.roles.draw=()=>{};
+  panel.computers.run=async()=>{};
+  let approve;
+  panel.computers.confirm=(_title,_description,apply)=>{approve=apply;};
+  panel.state={state:'ready',pending:null};
+  workspace.hass.callWS=async command=>{calls.push(command);return page({operation:'unpair'});};
+  await panel.refreshPairing();
+  assert.deepEqual(calls.splice(0).map(command=>command.action),['status']);
+  assert.equal(q('[data-gateway-details]').hidden,true);
+  panel.reviewComputerUnpair('client-b');assert.equal(approve,undefined);
+  panel.reviewComputerUnpair('client-a');assert.equal(typeof approve,'function');assert.deepEqual(calls,[]);
+  workspace.hass.callWS=async command=>{
+    calls.push(command);
+    return command.action==='review'?page({operation:'unpair',state:'reviewed',confirmation:'confirmation-a'}):{state:'committed',pending:null};
+  };
+  await approve();
+  assert.deepEqual(calls.map(({action,request,confirmation})=>[action,request,confirmation]),[
+    ['review','request-a',undefined],['approve','request-a','confirmation-a'],
+  ]);
+}));
+
+test('An open Computers page adds and clears proved enrollment requests on quiet refresh',()=>fixture(async({panel,q,calls,workspace})=>{
+  const request='aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  let requests=[];
+  workspace.hass.callWS=async command=>{
+    calls.push(command);
+    return command.action==='enrollment-list'?{state:'enrollment-requests',requests}:{state:'ready',pending:null};
+  };
+  await panel.run('status');calls.length=0;
+  requests=[{request,label:'Codex Test Harness'}];
+  await panel.refreshPairing();
+  assert.deepEqual(calls.splice(0).map(command=>command.action),['status','enrollment-list']);
+  assert.equal(q('[data-gateway-enrollment]').hidden,false);
+  assert.equal(panel.enrollments[0].request,request);
+  requests=[];
+  await panel.refreshPairing();
+  assert.equal(q('[data-gateway-enrollment]').hidden,true);
+  assert.deepEqual(panel.enrollments,[]);
+}));
+
+test('A retired Computers page discards an enrollment read already in flight',()=>fixture(async({panel,workspace})=>{
+  const response=deferred(),requested=deferred();
+  workspace.hass.callWS=async command=>{
+    if(command.action==='status')return {state:'ready',pending:null};
+    requested.resolve();
+    return response.promise;
+  };
+  const read=panel.refreshPairing();
+  await requested.promise;
+  panel.close();
+  response.resolve({state:'enrollment-requests',requests:[{request:'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',label:'Codex Test Harness'}]});
+  assert.equal(await read,false);assert.deepEqual(panel.enrollments,[]);
 }));
 
 test('Library recovery displays the verified computer and sends only the confirmed review identifier',()=>fixture(async({panel,q,calls,workspace})=>{
@@ -127,4 +202,27 @@ test('Guided enrollment displays a safe computer label and approves only its exa
   await list.children[0].children[2].children[0].onclick();
   assert.deepEqual(calls.at(-1),{type:'vestahome/gateway/manage',action:'enrollment-deny',request,confirmed:true});
   assert.equal(list.children.length,0);
+}));
+
+test('Approved enrollment stays visible with a confirmed cancellation action',()=>fixture(async({panel,q,calls,workspace})=>{
+  const request='cbef58c8-c1b5-43ac-9238-0b2171c34630';
+  let approved=false,confirmation;
+  workspace.hass.callWS=async command=>{
+    calls.push(command);
+    if(command.action==='enrollment-list')return {state:'enrollment-requests',requests:[{request,label:'Codex Test Harness',...(approved?{approved:true}:{})}]};
+    if(command.action==='enrollment-deny')return {state:'enrollment-denied',request};
+    return {state:'ready',pending:null};
+  };
+  await panel.run('status');
+  approved=true;await panel.refreshPairing();
+  const card=q('[data-gateway-enrollment-requests]').children[0],actions=card.children[2];
+  assert.equal(actions.children[1].hidden,true);
+  assert.match(card.children[1].textContent,/Approved.*waiting/);
+  panel.computers.confirm=(_title,_help,apply,_label,options)=>{assert.equal(options.destructive,true);confirmation=apply;};
+  const count=calls.length;
+  actions.children[0].onclick();
+  assert.equal(calls.length,count);
+  await confirmation();
+  assert.deepEqual(calls.at(-1),{type:'vestahome/gateway/manage',action:'enrollment-deny',request,confirmed:true});
+  assert.equal(q('[data-gateway-enrollment-requests]').children.length,0);
 }));

@@ -2,7 +2,6 @@ import {categoryDropPosition} from './category-order-gesture.js';
 import {libraryDragPreview} from './library-layout.js';
 import {readRotationCategoryOrder,reorderedRotationCategories} from './rotation-category-order.js';
 import {rotationCategoryOptions} from './rotation-metadata.js';
-import {ROTATION_LABELS} from './board-labels.js';
 
 const TYPE='text/vestahome-rotation-category';
 export class RotationCategorySorting{
@@ -39,8 +38,10 @@ export class RotationCategorySorting{
       const fresh=page.entries.find(row=>row.id===identity);if(!fresh?.parent||fresh.parent!==source.parent||fresh.revision!==source.revision)throw new Error('Rotation categories changed.');
       const labels=rotationCategoryOptions(page.entries),byId=new Map(page.entries.map(row=>[row.id,row])),root=page.entries.find(row=>row.parent===null);
       const entries=nav.order.project(page.collection,labels,root.id).map(row=>byId.get(row.id)),order=reorderedRotationCategories(entries,identity,move);if(!order)return;
-      const stored=nav.order.write(page.collection,order,captured.orderRevision);check();editor.applyCategoryOrder();
-      editor.host.querySelector('[data-rotation-status]').textContent=stored?'':ROTATION_LABELS.CategoryOrderSessionOnly;
+      nav.order.write(page.collection,order,captured.orderRevision);check();
+      const selectionChanged=nav.selected!==identity;
+      nav.selected=identity;editor.applyCategoryOrder();
+      if(selectionChanged)await editor.browser?.read(check);
       [...this.rows()].find(row=>row.dataset.rotationCategoryId===identity)?.focus();
     });
   }

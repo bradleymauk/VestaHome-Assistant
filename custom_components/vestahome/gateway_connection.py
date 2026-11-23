@@ -22,6 +22,12 @@ def descriptor():
             "publication-saver-v1",
             "category-permissions-v1",
             "admin-history-delete-v1",
+            "client-platform-v1",
+            "library-delta-v1",
+            "library-peer-delta-v1",
+            "rotation-get-batch-v1",
+            "library-rejections-v1",
+            "library-rejections-v2",
         ],
     }
 

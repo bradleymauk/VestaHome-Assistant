@@ -36,6 +36,26 @@ def arguments(command, value):
                 tags=HashtagSet(value["tags"]) if "tags" in value else None,
                 private=value.get("private", False),
             )
+        if command in {
+            "rotation_purge_selected",
+            "rotation_restore_selected",
+            "rotation_delete_selected",
+        }:
+            wire.fields(value, {"targets"})
+            targets = value["targets"]
+            if type(targets) is not list or not 1 <= len(targets) <= 64:
+                raise LibraryError("invalid_rotation")
+            rows = tuple(arguments(command.removesuffix("_selected"), target) for target in targets)
+            if len({row["identity"] for row in rows}) != len(rows):
+                raise LibraryError("invalid_rotation")
+            return {"targets": rows}
+        if command == "rotation_move":
+            wire.fields(value, {"identity", "revision", "category_id"})
+            return dict(
+                identity=_identity(value["identity"]),
+                revision=wire.counter(value["revision"], positive=True),
+                category_id=_identity(value["category_id"]),
+            )
         if command in {"rotation_delete", "rotation_restore", "rotation_purge"}:
             wire.fields(value, {"identity", "revision"})
             return dict(
@@ -92,6 +112,14 @@ class RotationCommands:
 
     def admit(self, command, args):
         if command in {
+            "rotation_purge_selected",
+            "rotation_restore_selected",
+            "rotation_delete_selected",
+        }:
+            for target in args["targets"]:
+                self.admit(command.removesuffix("_selected"), target)
+            return self.owner.warning
+        if command in {
             "rotation_add_category",
             "rotation_update_category",
             "rotation_delete_category",
@@ -129,6 +157,14 @@ class RotationCommands:
         if command in {"rotation_delete", "rotation_restore", "rotation_purge"}:
             return self.owner.warning
         if command == "rotation_set_tags":
+            return self.owner.warning
+        if command == "rotation_move":
+            # This changes only a category. Pruned retained definitions remain
+            # movable; new saves and actual execution still enforce the minimum.
+            self.category(args["category_id"])
+            owner = self.access.owner(previous.owner_group)
+            if self.source_privacy(previous.definition, owner) and not previous.private:
+                raise LibraryError("connected_unauthorized")
             return self.owner.warning
         if command != "rotation_save" or not args["definition"].has_required_occurrences:
             raise LibraryError("empty_rotation")
@@ -170,12 +206,12 @@ class RotationCommands:
 
     def source_privacy(self, definition, target_owner):
         private = False
-        for entry in definition.entries:
-            if not is_eligible_source(entry.board_id):
+        for board in dict.fromkeys(entry.board_id for entry in definition.entries):
+            if not is_eligible_source(board):
                 raise LibraryError("unavailable_rotation_source")
-            if is_blank_source(entry.board_id):
+            if is_blank_source(board):
                 continue
-            identity = str(entry.board_id)
+            identity = str(board)
             if identity in self.catalog._ranks:
                 state = self.catalog.get(identity)
                 if state.purged or (state.hidden and state.replacement_id is None):
@@ -201,6 +237,14 @@ class RotationCommands:
 
     def execute(self, command, args):
         if command in {
+            "rotation_purge_selected",
+            "rotation_restore_selected",
+            "rotation_delete_selected",
+        }:
+            for target in args["targets"]:
+                self.execute(command.removesuffix("_selected"), target)
+            return len(args["targets"])
+        if command in {
             "rotation_add_category",
             "rotation_update_category",
             "rotation_delete_category",
@@ -209,6 +253,8 @@ class RotationCommands:
 
             return RotationCategories(self.owner).execute(command, args)
         previous = self.previous(args["identity"])
+        if command == "rotation_move":
+            return records.move_category(self.records, previous, args["category_id"])
         if command == "rotation_purge":
             self.records.connection.execute("DELETE FROM rotations WHERE id=?", (previous.id,))
             self.records.connection.execute(
@@ -228,9 +274,6 @@ class RotationCommands:
         elif command == "rotation_restore":
             groups = self.access.owners(self.access.owner(previous.owner_group))
             clause = "deleted=0 AND (" + " OR ".join("owner_group IS ?" for _ in groups) + ")"
-            count = self.records.connection.execute(
-                "SELECT COUNT(*) FROM rotations WHERE " + clause, groups
-            ).fetchone()[0]
 
             def occupied(key):
                 return (
@@ -241,9 +284,17 @@ class RotationCommands:
                     is not None
                 )
 
+            # A namespace count bounds collision recovery; an available original
+            # name needs only its indexed occupancy proof in this transaction.
+            name = previous.name
+            if occupied(comparison_key(name)):
+                count = self.records.connection.execute(
+                    "SELECT COUNT(*) FROM rotations WHERE " + clause, groups
+                ).fetchone()[0]
+                name = recovery_name(name, occupied, count)
             value = replace(
                 previous,
-                name=recovery_name(previous.name, occupied, count),
+                name=name,
                 deleted=False,
                 deleted_utc=None,
                 revision=previous.revision + 1,
@@ -270,6 +321,8 @@ class RotationCommands:
                 args["revision"] + 1,
                 previous.created_utc if previous else self.owner.commands._timestamp(),
             )
+        if command in {"rotation_delete", "rotation_restore"}:
+            return records.write_lifecycle(self.records, previous, value)
         if previous:
             creator, lineage = self.records.connection.execute(
                 "SELECT creator,lineage FROM rotations WHERE id=?", (previous.id,)
@@ -294,4 +347,6 @@ class RotationCommands:
                 deleted_utc=self.owner.commands._timestamp(),
             )
             records.write(self.records, archived, creator=creator, lineage=lineage)
+            saved = records.write(self.records, value, creator=creator, lineage=lineage)
+            return saved, archived
         return records.write(self.records, value, creator=creator, lineage=lineage)

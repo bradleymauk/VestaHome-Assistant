@@ -19,7 +19,7 @@ test('Inline Schedule submits the selected live board and refuses a target switc
   const workspace={entryId:'selected-board',_hass:{connection:{}},session:{canSend:true},isConnected:true,
     draft:{cells:Array(132).fill('Blank')},readTransition:()=>({strategy:'classic'}),update(){},error:{}};
   const page={state:'ready',store_id:identity,generation:'1'};
-  const panel={workspace,scheduledMode:true,epoch:0,dialog:{open:false},
+  const panel={workspace,scheduledMode:true,epoch:0,dialog:{open:false},createCapturedInline:SchedulePanel.prototype.createCapturedInline,
     inlineTiming:{querySelector:selector=>selector==='[data-local]'?local:repeat},
     client:{generation:0,pending:null,list:async()=>page,change:async payload=>calls.push(payload)}};
   await SchedulePanel.prototype.createInline.call(panel);
@@ -34,6 +34,20 @@ test('Inline Schedule submits the selected live board and refuses a target switc
   wait.resolve(page);
   await submission;
   assert.equal(calls.length,1);
+});
+
+test('Rotation inline scheduling shares the verified writer and retires stale authority before creating anything',async()=>{
+  for(const mode of ['success','connection','epoch','generation','pending','unavailable','target','failure']){
+    const calls=[],workspace={_hass:{connection:{}},isConnected:true,update(){}},definition={target_id:'board',message:{version:1,kind:'rotation',definition:{entries:[]}},local:'2027-01-01T12:00',repeat:'once',options:{}};
+    const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,epoch:0,dialog:{open:false},client:{generation:0,pending:null,
+      async list(){if(mode==='connection')workspace._hass.connection={};if(mode==='epoch')panel.epoch++;if(mode==='generation')this.generation++;if(mode==='pending')this.pending={request_id:requestId};return {state:mode==='unavailable'?'unavailable':'ready',store_id:identity,generation:'1',connected:false};},
+      async change(payload){calls.push(payload);if(mode==='failure'){this.pending=payload;throw Error('lost reply');}return {state:'ready'};}}});
+    if(mode==='target')panel.client.list=async()=>({state:'ready',connected:true,targets:[]});
+    if(mode==='success')await panel.createRotationInline(definition,()=>{},null);else await assert.rejects(panel.createRotationInline(definition,()=>{},null));
+    assert.equal(panel.working,false);assert.equal(calls.length,['success','failure'].includes(mode)?1:0,mode);
+    if(calls.length){assert.equal(calls[0].definition,definition);assert.equal(calls[0].store_id,identity);assert.equal(calls[0].generation,'1');assert.ok(calls[0].request_id);}
+    if(mode==='failure'){const original=panel.client.pending;await assert.rejects(panel.createRotationInline(definition,()=>{},null));assert.equal(panel.client.pending,original);assert.equal(calls.length,1);}
+  }
 });
 
 test('Escape unwinds only the innermost schedule editor or review, never its management dialog too',()=>{

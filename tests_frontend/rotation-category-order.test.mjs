@@ -60,13 +60,29 @@ test('Library rail drag uses shared insertion semantics, persists locally and re
   const {editor,navigation,sorting,order,calls,picker,saved}=fixture(document),before=structuredClone({entries:editor.entries,saved:editor.saved});editor.pending={operation:'original-operation'};
   const rows=navigation.host.children,source=rows.find(row=>row.dataset.rotationCategoryId===id(4)),target=rows.find(row=>row.dataset.rotationCategoryId===id(2)),data=transfer();
   assert.equal(rows[0].draggable,false);assert.equal(rows.at(-1).draggable,false);assert.deepEqual(rows.map(row=>row.dataset.rotationCategoryId),['',id(2),id(3),id(4),id(1)]);source.ondragstart(event(source,data));const hover=event(target,data);target.ondragover(hover);assert.equal(data.reads,0);assert.equal(target.dataset.categoryDrop,'before');await target.ondrop(event(target,data));
-  assert.deepEqual(navigation.options.map(row=>row.id),[id(1),id(4),id(2),id(3)]);assert.deepEqual(navigation.host.children.map(row=>row.dataset.rotationCategoryId),['',id(4),id(2),id(3),id(1)]);assert.equal(order.revision(collection),1);assert.equal(navigation.selected,id(2));assert.equal(saved.value,id(500));assert.equal(picker.value,id(2));assert.deepEqual({entries:editor.entries,saved:editor.saved},before);assert.deepEqual(editor.pending,{operation:'original-operation'});assert.deepEqual(calls,['policy','rotation_categories','policy']);assert.equal(sorting.drag,null);assert.equal(editor.host.querySelector('[data-rotation-status]').textContent,'');
+  assert.deepEqual(navigation.options.map(row=>row.id),[id(1),id(4),id(2),id(3)]);assert.deepEqual(navigation.host.children.map(row=>row.dataset.rotationCategoryId),['',id(4),id(2),id(3),id(1)]);assert.equal(order.revision(collection),1);assert.equal(navigation.selected,id(4));assert.equal(saved.value,id(500));assert.equal(picker.value,id(2));assert.deepEqual({entries:editor.entries,saved:editor.saved},before);assert.deepEqual(editor.pending,{operation:'original-operation'});assert.deepEqual(calls,['policy','rotation_categories','policy']);assert.equal(sorting.drag,null);assert.equal(editor.host.querySelector('[data-rotation-status]').textContent,'');
 }));
 
 test('Library Alt+arrows sort without a drag, while modifier/composition/repeated and boundary moves do nothing',()=>withRecordDom(async document=>{
   const {navigation,order,calls}=fixture(document),source=navigation.host.children.find(row=>row.dataset.rotationCategoryId===id(2));
   for(const flags of [{repeat:true},{isComposing:true},{ctrlKey:true},{metaKey:true},{shiftKey:true}])await source.onkeydown({...event(source),key:'ArrowDown',altKey:true,...flags});assert.equal(calls.length,0);
   await source.onkeydown({...event(source),key:'ArrowDown',altKey:true});assert.equal(order.revision(collection),1);assert.deepEqual(navigation.options.map(row=>row.id),[id(1),id(3),id(2),id(4)]);
+}));
+
+test('Sorting the selected category preserves Browse rows and scroll, while changing category reads once',()=>withRecordDom(async document=>{
+  const {editor,navigation,sorting}=fixture(document),rows=recordNode();
+  rows.scrollTop=120;
+  const before=recordNode();rows.append(before);
+  const reads=[];
+  editor.browser={read:async()=>{reads.push(navigation.selected);rows.replaceChildren(recordNode());rows.scrollTop=0;}};
+  await sorting.reorder(id(2),{direction:1});
+  assert.deepEqual(reads,[]);
+  assert.equal(rows.children[0],before);
+  assert.equal(rows.scrollTop,120);
+  assert.equal(navigation.selected,id(2));
+  await sorting.reorder(id(4),{target:id(2)});
+  assert.deepEqual(reads,[id(4)]);
+  assert.equal(navigation.selected,id(4));
 }));
 
 test('Stale generation, authority, collection, local order and source revision reject Library sorting without a write',()=>withRecordDom(async document=>{
@@ -86,9 +102,9 @@ test('Escape, metadata retirement and collapse clear gestures; foreign payloads 
   navigation.clear();const stale=event(source,data);source.ondragstart(stale);assert.equal(stale.prevented,true);assert.equal(sorting.drag,null);
 }));
 
-test('Lost storage retains Library order for the session and reports persistence attention only',()=>withRecordDom(async document=>{
+test('Lost storage retains Library order for the session without routine status copy',()=>withRecordDom(async document=>{
   const {editor,sorting,order,navigation}=fixture(document);order.storage=()=>{throw Error('denied');};await sorting.reorder(id(4),{target:id(2)});
-  assert.equal(navigation.options[1].id,id(4));assert.match(editor.host.querySelector('[data-rotation-status]').textContent,/session only/);
+  assert.equal(navigation.options[1].id,id(4));assert.equal(editor.host.querySelector('[data-rotation-status]').textContent,'');
 }));
 
 test('Closing, replacing the editor epoch, collapsing or denied policy during validation cannot persist order',()=>withRecordDom(async document=>{

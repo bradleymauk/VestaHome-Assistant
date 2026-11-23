@@ -67,3 +67,61 @@ test('Stale navigation cannot acquire a selection or advance focus, and held key
     events.length=0;value.working=true;value.handleLibraryKey(event('End'));assert.deepEqual(events,[]);
   }
 });
+
+function trackSavedSelection(value,rows,identities){
+  value.savedSelection=new Set(identities);value.savedAnchor='one';value.selected=null;const writes=[];
+  for(const row of rows){row['aria-pressed']=String(identities.includes(row.dataset.item));row.getAttribute=name=>row[name]??null;row.setAttribute=(name,state)=>{row[name]=state;if(name==='aria-pressed')writes.push([row.dataset.item,state]);};}
+  return writes;
+}
+
+test('Saved Shift extension retains the verified highlights through both reads and changes only the added row',async()=>{
+  const {value,rows,entries,event}=fixture(),writes=trackSavedSelection(value,rows,['one','two']);
+  let releaseDetail,releasePage,pageEntered;
+  const detailGate=new Promise(resolve=>{releaseDetail=resolve;}),pageGate=new Promise(resolve=>{releasePage=resolve;}),entered=new Promise(resolve=>{pageEntered=resolve;});
+  value.client.get=async()=>{await detailGate;return entries[2];};value.client.page=async()=>{pageEntered();await pageGate;return {generation:'9'};};
+  const extending=value.handleLibraryKey(event('ArrowDown',1,{shiftKey:true}));
+  assert.deepEqual([...value.savedSelection],['one','two']);assert.deepEqual(writes,[]);assert.equal(value.savedAnchor,'one');
+  releaseDetail();await entered;
+  assert.deepEqual([...value.savedSelection],['one','two']);assert.deepEqual(writes,[]);
+  releasePage();await extending;
+  assert.deepEqual([...value.savedSelection],['one','two','three']);assert.deepEqual(writes,[['three','true']]);assert.equal(value.focusAfterElement,rows[2]);
+});
+
+test('Saved Shift contraction does not unselect and reselect rows that stay in the range',async()=>{
+  const {value,rows,event}=fixture(),writes=trackSavedSelection(value,rows,['one','two','three']);
+  await value.handleLibraryKey(event('ArrowUp',2,{shiftKey:true}));
+  assert.deepEqual([...value.savedSelection],['one','two']);assert.deepEqual(writes,[['three','false']]);assert.equal(value.savedAnchor,'one');assert.equal(value.focusAfterElement,rows[1]);
+});
+
+test('Saved toggle to a single row stages its remaining preview before adopting the smaller selection',async()=>{
+  const {value,rows,entries,event}=fixture(),writes=trackSavedSelection(value,rows,['one','two']);let release,remainingEntered;
+  const gate=new Promise(resolve=>{release=resolve;}),entered=new Promise(resolve=>{remainingEntered=resolve;});
+  value.client.get=async id=>{if(id==='one'){remainingEntered();await gate;}return entries.find(entry=>entry.id===id);};
+  const selecting=value.handleLibraryKey(event(' ',1,{ctrlKey:true}));await entered;
+  assert.deepEqual([...value.savedSelection],['one','two']);assert.equal(value.selected,null);assert.deepEqual(writes,[]);
+  release();await selecting;
+  assert.deepEqual([...value.savedSelection],['one']);assert.equal(value.selected,entries[0]);assert.deepEqual(writes,[['two','false']]);
+});
+
+test('Saved selection with a failed closing generation clears the invalid frame rather than adopting its range',async()=>{
+  const {value,rows,event}=fixture();trackSavedSelection(value,rows,['one','two']);value.client.page=async()=>({generation:'10'});
+  await assert.rejects(value.handleLibraryKey(event('ArrowDown',1,{shiftKey:true})),{code:'stale_generation'});
+  assert.equal(value.savedSelection.size,0);assert.equal(value.selected,null);assert.ok(rows.every(row=>row.getAttribute('aria-pressed')==='false'));assert.equal(value.focusAfterElement,undefined);
+});
+
+test('A retired Saved selection read cannot clear or replace a newer selection',async()=>{
+  const {value,rows,entries,event}=fixture();trackSavedSelection(value,rows,['one','two']);let release;
+  const gate=new Promise(resolve=>{release=resolve;});value.client.get=async()=>{await gate;return entries[2];};
+  const selecting=value.handleLibraryKey(event('ArrowDown',1,{shiftKey:true}));
+  value.epoch++;const writes=trackSavedSelection(value,rows,['three']);value.selected=entries[2];
+  release();await assert.rejects(selecting,{code:'library_session_changed'});
+  assert.deepEqual([...value.savedSelection],['three']);assert.equal(value.selected,entries[2]);assert.deepEqual(writes,[]);assert.equal(value.focusAfterElement,undefined);
+});
+
+test('Deleted Shift selection also retains the prior range during verified reads',async()=>{
+  const {value,rows,entries,event}=fixture('deleted');value.deletedSelection=new Set(['one','two']);value.deletedAnchor='one';const writes=[];
+  for(const row of rows){row['aria-pressed']=String(value.deletedSelection.has(row.dataset.item));row.getAttribute=name=>row[name];row.setAttribute=(name,state)=>{row[name]=state;writes.push([row.dataset.item,state]);};}
+  let release;const gate=new Promise(resolve=>{release=resolve;});value.client.get=async()=>{await gate;return entries[2];};
+  const pending=value.handleLibraryKey(event('ArrowDown',1,{shiftKey:true}));assert.deepEqual([...value.deletedSelection],['one','two']);assert.deepEqual(writes,[]);
+  release();await pending;assert.deepEqual([...value.deletedSelection],['one','two','three']);assert.deepEqual(writes,[['three','true']]);
+});

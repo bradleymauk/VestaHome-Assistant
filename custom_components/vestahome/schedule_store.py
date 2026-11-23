@@ -408,6 +408,18 @@ class ScheduleStore:
                 if any(entry["state"] == "claimed" for entry in value["entries"]):
                     raise ScheduleError("schedule_running")
                 value["quiet"] = quiet_policy(request["quiet"])
+            elif request["op"] == "delete_selected":
+                if authorize is None or "connected" not in value:
+                    raise ScheduleError("connected_policy_required")
+                selected = {entry["id"]: entry["revision"] for entry in request["entries"]}
+                rows = [entry for entry in value["entries"] if entry["id"] in selected]
+                if len(rows) != len(selected) or any(
+                    row["revision"] != selected[row["id"]] for row in rows
+                ):
+                    raise ScheduleError("stale_schedules")
+                if any(row["state"] == "claimed" for row in rows):
+                    raise ScheduleError("schedule_running")
+                value["entries"] = [row for row in value["entries"] if row["id"] not in selected]
             else:
                 entry = next(
                     (entry for entry in value["entries"] if entry["id"] == request["id"]), None

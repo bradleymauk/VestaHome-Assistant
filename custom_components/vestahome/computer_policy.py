@@ -3,13 +3,27 @@
 import json
 import logging
 import os
+import stat
 import tempfile
+import time
 from pathlib import Path
 
 from .gateway_approval_store import _off_loop, _plain
 from .gateway_approvals import ApprovalError
 from .gateway_authorization import _identity
 from .gateway_pairing_json import _pairs
+from .refresh_changes import changed
+
+AUTHORITY_REFRESH_SCOPES = ("computers", "library", "schedules", "history", "boards")
+_REPLACE_DELAYS = (0.01, 0.02, 0.04, 0.08, 0.15)
+MAX_POLICY_BYTES = 262144
+
+
+def _retryable_replace(error, source, destination):
+    if os.name != "nt" or getattr(error, "winerror", None) not in {5, 32, 33}:
+        return False
+    _, attributes = _replacement_attributes(source, destination)
+    return attributes >= 0 and not attributes & stat.FILE_ATTRIBUTE_READONLY
 
 
 def initial():
@@ -85,12 +99,14 @@ def _io_failure(stage, error, replacement=None):
     if replacement is not None:
         source, destination = _replacement_attributes(*replacement)
         _LOGGER.error(
-            "Policy I/O failure: stage=%s code=%d native=%d source_attributes=%d destination_attributes=%d",
+            "Policy I/O failure: stage=%s code=%d native=%d source_attributes=%d destination_attributes=%d sharing_violation=%d read_only=%d",
             stage,
             code,
             native,
             source,
             destination,
+            int(native in (32, 33)),
+            int((source >= 0 and source & 1 != 0) or (destination >= 0 and destination & 1 != 0)),
         )
     else:
         _LOGGER.error("Policy I/O failure: stage=%s code=%d native=%d", stage, code, native)
@@ -117,9 +133,16 @@ class ComputerPolicyStore:
 
     def _read(self):
         _off_loop()
-        for path in (self.path, self.marker, *self.path.parents):
+        # Parent membership rebuilds/traverses the path chain for every entry.
+        # Preserve all checks and their order without that quadratic work.
+        paths = (
+            (self.path, False),
+            (self.marker, False),
+            *((parent, True) for parent in self.path.parents),
+        )
+        for path, directory in paths:
             try:
-                _plain(path, directory=path in self.path.parents)
+                _plain(path, directory=directory)
             except FileNotFoundError:
                 pass
         if not self.path.exists():
@@ -127,13 +150,23 @@ class ComputerPolicyStore:
                 raise ApprovalError()
             return self.initial()
         self.observed = True
-        if self.path.stat().st_size > 262144 or self.marker.read_bytes() != self.marker_bytes:
+        if (
+            self.path.stat().st_size > MAX_POLICY_BYTES
+            or self.marker.read_bytes() != self.marker_bytes
+        ):
             raise ApprovalError()
-        return self.validate(
-            json.loads(self.path.read_text(encoding="utf-8"), object_pairs_hook=_pairs)
-        )
+        with self.path.open("rb") as stream:
+            data = stream.read(MAX_POLICY_BYTES + 1)
+        if len(data) > MAX_POLICY_BYTES:
+            raise ApprovalError()
+        return self._decode_document(data)
 
-    def change(self, expected, mutate, before_commit=None):
+    def _decode_document(self, data):
+        return self.validate(json.loads(data.decode("utf-8"), object_pairs_hook=_pairs))
+
+    def change(
+        self, expected, mutate, before_commit=None, *, refresh_scopes=AUTHORITY_REFRESH_SCOPES
+    ):
         current = self.read()
         if current["revision"] != expected:
             raise ApprovalError()
@@ -171,10 +204,8 @@ class ComputerPolicyStore:
                     marker.flush()
                     os.fsync(marker.fileno())
             stage = "replace"
-            os.replace(temporary, self.path)
-            from .refresh_changes import changed
-
-            changed(self, "computers", "library", "schedules", "history", "boards")
+            self._replace_prepared(temporary, current)
+            self._after_replace(value, refresh_scopes)
             self.observed = True
             stage = "directory_sync"
             if os.name == "posix":
@@ -197,6 +228,27 @@ class ComputerPolicyStore:
                     _io_failure("cleanup", error)
                     if not failed:
                         raise
+
+    def _replace_prepared(self, temporary, original):
+        # The one-use claim already linearized this prepared write. Retry only
+        # a denied OS replacement, never mutation, claim or post-replace work.
+        for attempt in range(len(_REPLACE_DELAYS) + 1):
+            try:
+                os.replace(temporary, self.path)
+                return
+            except PermissionError as error:
+                if attempt == len(_REPLACE_DELAYS) or not _retryable_replace(
+                    error, temporary, self.path
+                ):
+                    raise
+                time.sleep(_REPLACE_DELAYS[attempt])
+                if self.read() != original:
+                    raise ApprovalError() from None
+                _plain(Path(temporary))
+
+    def _after_replace(self, _value, refresh_scopes):
+        if refresh_scopes:
+            changed(self, *refresh_scopes)
 
 
 def allows(snapshot, token, user, capability=None):

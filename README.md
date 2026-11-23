@@ -1,5 +1,91 @@
 # VestaHome Assistant
 
+Board previews use the same measured Flagship housing and fitted bit geometry as
+WPF. `preview-geometry-contracts.lock.json` independently authenticates the inert
+profile; `tools/import_preview_geometry.py --source C:\Dev\Vestaboard` imports only
+the reviewed hash, never source code or a moving baseline. The normal
+`tools/import_contracts.py --check` verifies this generated module offline too.
+See `docs/FRONTEND.md` for keyboard selection, hold arrows and action parity.
+
+For an isolated backend policy profile, use the pinned Python:
+`python -B -W error -m tools.policy_read_probe --boards 128 2500 --computers 1 64 256`.
+`--uncached` compares the same fresh source/authority path with JSON/schema reuse
+disabled only in development tooling. No production path or credential is accepted.
+Keep temporary-directory environment and sample sizes matched when comparing;
+filesystem parent checks depend on path depth. Enable the existing
+`custom_components.vestahome.library_read_timing` DEBUG logger for closed policy
+substages; normal operation stays silent. The backend decode cache always reads
+fresh policy bytes and does not replace permission checks or receipt verification.
+`--copy-authority` compares the previous defensive-copy authority input with the
+fresh immutable read path. Mutable store consumers still receive private copies.
+The bulk probe now records 13 policy requests for four completely fenced,
+no-confirmation batches; confirmed actions retain their extra policy exchange.
+For isolated Execute comparison, run `python -B -W error -m tools.bulk_execution_probe
+--sizes 128 2500 --samples 5`; `--uncached-mutations` disables only development
+per-target read reuse. Both paths verify the same receipts/deltas on disposable
+stores. Selected-action Execute substages use the existing opt-in timing logger;
+no record identities, content or permission values are logged.
+The bulk profiler includes bounded metadata-only delta capture and one global
+View-filtered rank query for multi-board Deleted projections. Full board checks
+remain at admission/mutation/projection boundaries; no stale permission cache or
+larger transaction is introduced. Single-board projection keeps its scalar path.
+
+For sequential rotation Delete/Restore profiling, run the pinned Python with
+`-B -W error -m tools.rotation_bulk_probe --sizes 512 2500 --selections 64 128 200
+--samples 3`. The development-only probe allocates its own disposable stores,
+uses at most 64 targets per transaction and reconciles every original. Strict
+stored-payload reads remain at both admission and mutation. Lifecycle updates
+encode once and verify unchanged source/tag indexes instead of rebuilding them.
+See `docs/ROTATION_LIFECYCLE_PROFILE_2026-11-22.md` for results and limits.
+
+Offline policy/admission profiling uses the production client and bulk writer:
+`node --permission --allow-fs-read=./ --import ./tests_frontend/isolation.mjs tools/policy_admission_probe.mjs`.
+It covers 64/128/200 records with a synthetic carrier and projection sink.
+Admission and busy-retry waits are imposed inputs, not live HA measurements.
+Enable `vestahome_timing=1` for closed timing stages; native reload reasons also
+require the administrator-only `vestahome_bulk_diagnostic=1` opt-in. A reload
+diagnostic distinguishes page/navigation work from mutation fallback and original
+receipt recovery; it does not claim every page request is a full Library refresh.
+
+Saved/Deleted board lists support Ctrl+A across the current category using verified
+metadata only. Rotations retain their category-wide selection. Large reviewed
+selections run as sequential batches of at most 64 records, with per-batch authority,
+receipt verification and deltas/refresh fallback. Partial failures stop remaining
+batches; checking the original outcome never automatically resumes the selection.
+Restore and permanent Delete filter permissions separately. Changing page/category/
+tab clears selection. This matched frontend/backend update requires deployment
+together; validation and deployment status live in the parent TODO (BACK-150).
+
+Run the isolated code/request-count benchmark with the pinned Node executable:
+`node tools/benchmark_library_bulk.mjs`. It measures 64, 128 and 200 synthetic records
+through production readers, writer and view owners; it accepts no live credentials
+or production paths and does not measure network latency.
+
+Offline index candidates can be measured with the pinned Python runtime using
+`python -B -W error tools/benchmark_library_indexes.py --sizes 100 1000 2500`.
+It owns disposable synthetic stores, checks the real page projections and query
+plans, and compares category, expression-timestamp and stored-key candidates.
+It accepts no production path or credentials and does not install an index.
+
+Matching desktop builds request up to 64 Library board details per metadata page.
+Responses stay within the existing 256-KiB envelope limit and explicitly list any
+remaining identity suffix for another generation-checked read. Every requested
+identity authorizes before delivery; malformed continuations or changed authority
+never become partial Library snapshots. Deploy the matching Assistant before
+using the desktop's new batch contract; no older-server retry is provided.
+
+Administrator approval of a guided pairing request has no time limit. Approved
+attempts survive a Home Assistant restart and remain visible until the computer
+finishes pairing or the request is cancelled. Delivery always rechecks current
+administrator and policy authority. Use **cancel pairing** on an approved
+unfinished request to revoke any credential issued for that attempt.
+
+To remove a revoked computer from Settings → VestaHome, open its details,
+choose **forget computer**, and confirm. Approved computers must first have
+their access revoked. Forgetting retires the enrollment from the Computers
+list and requires a fresh pairing for that computer to connect again.
+Historical content, ownership, author profiles and recovery receipts remain.
+
 Rotations offer the immutable public source `blank`, containing exactly 132
 logical Blank cells. It appears only in the Rotation All category, never as a
 stored or ordinary Boards Library row. Its stable source identity survives saved
@@ -462,6 +548,57 @@ Offline checks do not establish owner installation or physical-board acceptance;
 TODO records deployment and installed validation separately.
 
 ## Contract delivery
+
+For offline carousel creation/paint attribution, use the pinned Node runtime:
+
+```powershell
+.\artifacts\tooling\node-v24.19.0-win-x64\node.exe --permission --allow-fs-read=./ --import ./tests_frontend/isolation.mjs tools/rotation_render_probe.mjs eager
+.\artifacts\tooling\node-v24.19.0-win-x64\node.exe --permission --allow-fs-read=./ --import ./tests_frontend/isolation.mjs tools/rotation_render_probe.mjs deferred
+```
+
+The probe uses actual carousel/bit painting with synthetic messages and geometry.
+It samples one component at a time and reports recorded element/paint counts and
+Node timings; twenty-row totals are arithmetic projections, not browser layout,
+GPU or peak-memory benchmarks. No HA, devices, credentials or WPF are involved.
+
+For board-thumbnail repaint attribution through actual LibraryPanel verified
+move/delete projections, run:
+
+```powershell
+.\artifacts\tooling\node-v24.19.0-win-x64\node.exe --permission --allow-fs-read=./ --import ./tests_frontend/isolation.mjs tools/thumbnail_render_probe.mjs
+```
+
+This probe covers complete 8/16/32-board metadata pages and a four-tile frame,
+using the product bit painter with synthetic DOM and transport boundaries.
+It reports allocations, paint calls and sequential Node medians, not native
+browser layout/paint latency or HA queue/receipt timings.
+
+For Saved/Deleted board-row refresh and verified bulk-settlement attribution:
+
+```powershell
+.\artifacts\tooling\node-v24.19.0-win-x64\node.exe --permission --allow-fs-read=./ --import ./tests_frontend/isolation.mjs tools/board_list_render_probe.mjs
+```
+
+This uses actual product rows, inline previews, quiet refresh and delta paths
+with synthetic transport/DOM boundaries. It covers 8/32-row pages and reports
+recorded allocations, reused wrappers, preview paints and sequential Node
+medians; it does not establish browser layout or live HA performance.
+
+For Schedule partial-update/cancellation row attribution:
+
+```powershell
+.\artifacts\tooling\node-v24.19.0-win-x64\node.exe --permission --allow-fs-read=./ --import ./tests_frontend/isolation.mjs tools/schedule_render_probe.mjs
+```
+
+The Schedule probe uses actual adoption, cancellation and preview rendering with
+synthetic metadata/transport/DOM boundaries at 8, 32 and 200 schedules. It counts
+elements, glyph/preview painter calls and retained rows, with sequential Node
+medians. It does not establish browser layout or live HA/receipt latency.
+
+For offline delete reservation/commit attribution and FIFO contention, see
+[delete latency profiling](docs/DELETE_LATENCY_PROFILING.md). The development
+probes own disposable stores and prohibit network access; they never accept
+production paths, HA credentials or a pairing context.
 
 `contracts.lock.json` pins the authoritative VestaHome Git commit and SHA-256 of
 each selected contract. `contracts/` contains byte-for-byte LF snapshots, not a

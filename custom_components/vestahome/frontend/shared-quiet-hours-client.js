@@ -3,7 +3,7 @@ export const QUIET_TEXT=Object.freeze({
   title:UI_LABELS.QuietHoursHeading,enabled:UI_LABELS.QuietHoursEnabled,
   start:UI_LABELS.QuietHoursStart,end:UI_LABELS.QuietHoursEnd,invalid:UI_LABELS.QuietHoursInvalid,
   on:'Enabled',off:'Disabled',help:"An end earlier than the start is the following morning.",
-  save:'review changes',confirm:'save shared Quiet Hours',cancel:'cancel',refresh:'refresh',original:'check original result',
+  save:UI_LABELS.Save,confirm:'save shared Quiet Hours',cancel:'cancel',refresh:'refresh',original:'check original result',
   review:'Review shared Quiet Hours',reviewHelp:'Save this exact weekly policy for connected computers. Existing approved schedules retain their recorded approval. Local standalone Quiet Hours stay unchanged.',
   readOnly:'Only Admin or Home Assistant can change shared Quiet Hours.',unavailable:'Shared Quiet Hours are unavailable. Enable shared board settings in Home Assistant, then refresh after checking the connection.',
   pending:'The outcome is not confirmed. Check the original result before making another change. Nothing will be sent again.',missing:'The original result is unavailable. Nothing has been sent again.',session:'Return to the original connection to check this result.',saved:'Shared Quiet Hours saved.',

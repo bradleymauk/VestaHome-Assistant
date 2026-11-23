@@ -55,6 +55,35 @@ def authors(repository):
     )
 
 
+def _read_origin(connection, state, access, request):
+    result = None if state.schema_version < 4 else original(connection, access, request)
+    if result is not None and request["op"] == "merge_origin":
+        result["retained"] = (
+            connection.execute(
+                "SELECT 1 FROM entries WHERE id=?", (result["canonical"],)
+            ).fetchone()
+            is not None
+        )
+    return result
+
+
+def _read(connection, state, access, request):
+    if request["op"] != "merge_origins":
+        return _read_origin(connection, state, access, request)
+    common = {"op": "merge_origin", "source": request["source"], "kind": "history"}
+    return {
+        "entries": [
+            entry
+            | {
+                "association": _read_origin(
+                    connection, state, access, common | {"identity": entry["identity"]}
+                )
+            }
+            for entry in request["entries"]
+        ]
+    }
+
+
 def execute(host, access, request, before_commit, *, legacy=False):
     from .history_repository import SCHEMA
 
@@ -71,15 +100,7 @@ def execute(host, access, request, before_commit, *, legacy=False):
 
     def operation(connection, state):
         if not write:
-            result = None if state.schema_version < 4 else original(connection, access, request)
-            if result is not None and request["op"] == "merge_origin":
-                result["retained"] = (
-                    connection.execute(
-                        "SELECT 1 FROM entries WHERE id=?", (result["canonical"],)
-                    ).fetchone()
-                    is not None
-                )
-            return result
+            return _read(connection, state, access, request)
         if state.schema_version < 4:
             if state.schema_version != 3:
                 raise LibraryError("unsupported_history_schema")

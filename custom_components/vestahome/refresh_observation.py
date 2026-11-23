@@ -31,7 +31,7 @@ def requested_scopes(value):
 
 
 class RefreshObservation:
-    """One unacknowledged event and five dirty bits, independent of content volume."""
+    """One unacknowledged event and a bounded dirty set, independent of content volume."""
 
     def __init__(self, connection, identity, scopes, authorize, cleanup):
         self.connection, self.identity = connection, identity
@@ -44,20 +44,31 @@ class RefreshObservation:
         self.remove = lambda: None
 
     def __call__(self):
-        # HA traverses subscriptions during disconnect; do not mutate that dict.
+        # HA calls this while walking a snapshot of subscriptions. The bound
+        # principal has its own callback in that snapshot and must remain there.
+        self.close(defer_cleanup=True)
+
+    def close(self, *, defer_cleanup=False):
         if self.active:
             self.active = False
-            for release in (self.remove, self.cleanup):
-                try:
-                    release()
-                except Exception:
-                    _LOGGER.error("Refresh observation cleanup was not confirmed")
             self.dirty.clear()
+            self._release(self.remove)
+            if defer_cleanup:
+                asyncio.get_running_loop().call_soon(self._release, self.cleanup)
+            else:
+                self._release(self.cleanup)
+
+    @staticmethod
+    def _release(release):
+        try:
+            release()
+        except Exception:
+            _LOGGER.error("Refresh observation cleanup was not confirmed")
 
     def terminal(self, reason):
         if not self.active:
             return
-        self()
+        self.close()
         self.connection.subscriptions.pop(self.identity, None)
         self.connection.send_event(
             self.identity,
@@ -69,6 +80,8 @@ class RefreshObservation:
             return
         if scopes is None:
             self.terminal("unavailable")
+            return
+        if scopes == {"display"} and "display" not in self.scopes:
             return
         self.dirty.update(self.scopes.intersection(scopes))
         # Recheck authority even while waiting for ACK; revocation is never

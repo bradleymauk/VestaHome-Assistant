@@ -4,13 +4,13 @@ import json
 from datetime import UTC, datetime
 
 from .domain.history import identity
-from .domain.scheduling import ScheduleError
+from .domain.scheduling import LIMIT, ScheduleError
 from .schedule_store import encode, pairs
 
 MUTATIONS = ("create", "edit", "delete", "quiet", "publish_now")
 
 
-def parse(payload, *, maximum_bytes=16384):
+def parse(payload, *, maximum_bytes=16384, allow_batch=False):
     try:
         if (
             type(payload) is not str
@@ -26,6 +26,24 @@ def parse(payload, *, maximum_bytes=16384):
             expected = {"op"} | ({"confirm"} if op == "initialize" else set())
         elif op == "get":
             expected = {"op", "store_id", "generation", "id"}
+        elif op == "delete_selected" and allow_batch:
+            expected = {"op", "store_id", "generation", "request_id", "entries", "confirm"}
+            identity(request["request_id"])
+            entries = request["entries"]
+            if type(entries) is not list or not 2 <= len(entries) <= LIMIT * 2:
+                raise ValueError()
+            ids = set()
+            for entry in entries:
+                if (
+                    type(entry) is not dict
+                    or set(entry) != {"id", "revision"}
+                    or type(entry["revision"]) is not int
+                    or not 1 <= entry["revision"] < 2**63
+                ):
+                    raise ValueError()
+                ids.add(identity(entry["id"]))
+            if len(ids) != len(entries):
+                raise ValueError()
         elif op in MUTATIONS:
             expected = {"op", "store_id", "generation", "request_id"} | (
                 {"quiet"} if op == "quiet" else {"id"}

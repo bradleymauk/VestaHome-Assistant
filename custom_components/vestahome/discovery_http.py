@@ -14,6 +14,7 @@ from .guided_enrollment_http import (
     PendingEnrollmentView,
 )
 from .guided_gateway_http import GuidedGatewayView
+from .library_host import DATA_KEY as LIBRARY_KEY
 
 _KEY = "vestahome_discovery"
 
@@ -38,12 +39,36 @@ async def _async_register(hass, _component):
         state["registered"] = True
 
 
-def async_set_discovery_ready(hass, ready):
+async def async_set_discovery_ready(hass, ready):
     """Only completed integration setup may expose presence; stop always denies."""
     state = hass.data[_KEY]
     if ready != state["ready"]:
         if ready:
-            hass.data[ENROLLMENT_KEY] = PendingEnrollments()
+            from homeassistant.components import persistent_notification
+            from homeassistant.helpers.storage import Store
+
+            notification_id = "vestahome_pair_request"
+
+            def notify(pending):
+                library = hass.data.get(LIBRARY_KEY)
+                if library is not None:
+                    library.refresh_changes.notify(("computers",))
+                if pending:
+                    persistent_notification.async_create(
+                        hass,
+                        "[Review pairing requests in VestaHome Assistant]"
+                        "(/vestahome#settings/vestahome)",
+                        title="VestaHome pairing request",
+                        notification_id=notification_id,
+                    )
+                else:
+                    persistent_notification.async_dismiss(hass, notification_id)
+
+            records = PendingEnrollments(
+                store=Store(hass, 1, "vestahome.pair_requests", private=True), notify=notify
+            )
+            await records.restore()
+            hass.data[ENROLLMENT_KEY] = records
         else:
             hass.data.pop(ENROLLMENT_KEY, None)
     state["ready"] = ready

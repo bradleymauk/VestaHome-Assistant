@@ -43,9 +43,130 @@ test('Category rail uses bounded page counts, protected Saved last and unknown o
   const page={entries:[{id:'a',name:'Birthday',active_count:'3',deleted_count:'1'},{id:'saved',name:'Saved',active_count:'2',deleted_count:'0'}],counts:{active:'9007199254740993',deleted:'4',saved_active:'2',saved_deleted:'0'}};
   const before=structuredClone(page),rows=libraryCategoryRows(page,{id:'other',name:'Other'},'saved');
   assert.deepEqual(rows.map(row=>[row.id,row.count]),[['','9007199254740993'],['a','3'],['other',null],['saved','2']]);assert.deepEqual(page,before);
-  assert.deepEqual(libraryCategoryRows(page,{id:'a'},'saved',true).map(row=>row.count),['4','1','0']);
+  assert.deepEqual(libraryCategoryRows(page,{id:'a'},'saved',true).map(row=>row.count),['4','1']);
   const large={...page,entries:Array.from({length:32},(_,index)=>({id:String(index),name:'Category',active_count:'0',deleted_count:'0'}))};
   assert.equal(libraryCategoryRows(large,{id:'extra',name:'Extra'},'saved').length,35);
+});
+
+test('A verified move updates a complete filtered or All gallery, while stale proofs fall back',async()=>{
+  const source={id:'board',revision:'1',generation:'4',category_id:'from'},target={id:'to'};
+  const result={generation:'5',references:[{id:source.id,revision:'2'}],delta:{
+    format:1,collection:'collection',policy_revision:'3',base_generation:'4',generation:'5',category_order:null,
+    entries:[{id:source.id,revision:'2',category_id:target.id,is_original:false,trashed:false,position:2}],
+  }};
+  for(const mode of ['verified','all','bad-position','stale']){
+    const all=mode==='all'||mode==='bad-position',applies=mode==='verified'||mode==='all';
+    const value=panel(),list={scrollLeft:80},category={value:all?'':'from'},empty={},draws=[];
+    const moved={id:'board',revision:'1',category_id:'from',is_original:false};
+    const other=['one','two'].map(id=>({id,revision:'1',category_id:'to',is_original:false}));
+    value.library.querySelector=selector=>({'[data-items]':list,'[data-category]':category,'[data-empty]':empty}[selector]);
+    Object.assign(value,{view:'graphics',savedId:'to',galleryOffset:0,
+      pageScope:{generation:'4',category_id:all?null:'from',trashed:false,authority:{collection:'collection',policy_revision:'3'}},
+      categoryPage:{generation:'4',entries:[{id:'from',active_count:'1'},{id:'to',active_count:'2'}],counts:{active:'3',saved_active:'2'}},
+      pageEntries:all?[moved,...other]:[moved],
+      drawItems:async(_valid,retained)=>draws.push(retained.scrollLeft),drawCategoryRail:()=>{}});
+    value.client.ownedPolicy=async()=>({collection:'collection',policy_revision:'3',generation:mode==='stale'?'6':'5'});
+    value.client.get=async id=>({...other.find(row=>row.id===id)||{...moved,revision:'2',category_id:'to'},trashed:false});
+    value.client.page=async()=>({generation:'5'});
+    const receipt=structuredClone(result);
+    if(mode==='bad-position')receipt.delta.entries[0].position=3;
+    assert.equal(await value.applyBoardMoveDelta(source,target,receipt,()=>{}),applies);
+    assert.equal(category.value,all?'':'from');
+    assert.deepEqual(draws,applies?[80]:[]);
+    assert.equal(value.pageEntries.length,all?3:mode==='verified'?0:1);
+    if(mode==='all')assert.deepEqual(value.pageEntries,[...other,{...moved,revision:'2',category_id:'to'}]);
+    if(applies){
+      assert.equal(value.pageScope.generation,'5');
+      assert.deepEqual(value.categoryPage.entries.map(row=>row.active_count),['0','3']);
+      assert.equal(value.categoryPage.counts.saved_active,'3');
+    }
+  }
+});
+
+test('Paginated board moves reload the current page and fall back if the new page is stale or empty',async()=>{
+  const source={kind:'item',id:'board',revision:'1',generation:'4',category_id:'from'};
+  const target={kind:'move',id:'to'};
+  const moved={...source,is_original:false,trashed:false};
+  const replacement={id:'remaining',revision:'1',category_id:'from',is_original:false,trashed:false};
+  const anchor={identity:'boundary',generation:'4',position:'100',collection_id:'collection',scope:['catalog-items','from',false]};
+  const next={...anchor,identity:replacement.id,generation:'5',position:'101'};
+  const result={status:'committed',generation:'5',references:[{id:'board',revision:'2'}],delta:{
+    format:1,collection:'collection',policy_revision:'3',base_generation:'4',generation:'5',category_order:null,
+    entries:[{id:'board',revision:'2',category_id:'to',is_original:false,trashed:false,position:2}],
+  }};
+  for(const mode of ['verified','bundled','first','stale','empty','empty-first','wrong-anchor',
+    'duplicate-rows','wrong-category','foreign-boundary','echoed-anchor','superseded-page','changed-offset']){
+    const original=mode==='bundled';
+    const board=original?{...moved,is_original:true,hidden:false,purged:false}:moved;
+    const receipt=structuredClone(result);
+    if(original)Object.assign(receipt.delta.entries[0],{is_original:true,hidden:false,purged:false});
+    const value=panel(),category={value:'from'},list={scrollLeft:80},events=[],addedPage=['first','empty-first'].includes(mode)?null:anchor;
+    const nodes={'[data-category]':category,'[data-items]':list,'[data-empty]':{},'[data-status]':{}};
+    value.library.querySelector=selector=>nodes[selector];
+    Object.assign(value,{view:'graphics',savedId:'to',galleryOffset:0,
+      itemPageAnchor:mode==='wrong-anchor'?{...anchor,generation:'3'}:addedPage,itemNext:{},itemBackwards:Boolean(addedPage),
+      pageScope:{generation:'4',category_id:'from',trashed:false,authority:{collection:'collection',policy_revision:'3'}},
+      categoryPage:{generation:'4',entries:[{id:'from',active_count:'33'},{id:'to',active_count:'1'}],counts:{active:'34',saved_active:'1'}},
+      pageEntries:[board],run:async(_dialog,operation)=>operation(()=>{}),
+      mutation:async(command,_args,_valid,options)=>{assert.equal(command,original?'move_original':'move');assert.deepEqual(options,{requestDelta:true});return receipt;},
+      categories:async()=>events.push('categories'),items:async()=>events.push('full refresh'),
+      drawItems:async(_valid,retained)=>events.push(['scroll',retained.scrollLeft]),drawCategoryRail:()=>{}});
+    Object.assign(value.client,{owned:true,catalog:true,
+      ownedPolicy:async()=>{
+        if(mode==='superseded-page')value.pageEntries=[{...replacement,id:'newer-page'}];
+        return {collection:'collection',policy_revision:'3',generation:'5'};
+      },
+      get:async id=>id==='board'?board:replacement,
+      boardDetails:async rows=>rows.map(row=>row.id==='board'?board:replacement),
+      page:async(_op,options)=>{
+        events.push(options);
+        if(mode==='changed-offset')value.galleryOffset=12;
+        const entries={
+          empty:[], 'empty-first':[], 'duplicate-rows':[replacement,replacement],
+          'wrong-category':[{...replacement,category_id:'to'}], 'echoed-anchor':[{...replacement,id:anchor.identity}],
+        }[mode]??[replacement];
+        return {generation:mode==='stale'?'6':'5',entries,previous_cursor:null,
+          next_cursor:mode==='foreign-boundary'?{...next,collection_id:'other'}:next};
+      }});
+    await value.applyDrop(source,target);
+    assert.equal(category.value,'from');
+    assert.equal(value.railFocus,'from');
+    if(!['wrong-anchor','superseded-page'].includes(mode)){
+      assert.deepEqual(events[0],{limit:32,cursor:addedPage?{...anchor,generation:'5'}:null,category_id:'from',trashed:false,
+        ...(addedPage?{backwards:true}:{})});
+    }
+    if(mode==='verified'||mode==='bundled'||mode==='first'){
+      assert.equal(events.filter(event=>event?.limit===32).length,1);
+      assert.deepEqual(events.at(-1),['scroll',80]);
+      assert.ok(!events.includes('categories'));
+      assert.deepEqual(value.pageEntries,[replacement]);
+      assert.equal(value.itemNext,next);
+      assert.equal(value.itemPageAnchor?.generation,addedPage?'5':undefined);
+      assert.deepEqual(value.categoryPage.entries.map(row=>row.active_count),['32','2']);
+      assert.equal(value.categoryPage.counts.saved_active,'2');
+    }else{
+      assert.deepEqual(events.slice(-2),['categories','full refresh']);
+      assert.equal(value.categoryPage.generation,'4');
+      assert.equal(events.some(event=>Array.isArray(event)&&event[0]==='scroll'),false);
+    }
+  }
+});
+
+test('A verified purge delta cannot replace a newer Deleted projection after its policy read',async()=>{
+  const value=panel(),deleted={id:'board',revision:'2',category_id:'from',is_original:false},projection=[deleted];
+  const scope={generation:'4',category_id:null,authority:{collection:'collection',policy_revision:'3'}};
+  const categories={generation:'4',entries:[{id:'from',deleted_count:'1'}],counts:{deleted:'1',saved_deleted:'0'}};
+  Object.assign(value,{view:'deleted',pageScope:scope,categoryPage:categories,deletedOriginalSnapshot:{generation:'4'},pageEntries:projection});
+  value.client.pending={descriptor:{command:'purge_selected'},policy:{collection:'collection',policy_revision:'3'}};
+  const newer=[{...deleted,id:'other'}];
+  value.client.ownedPolicy=async()=>{
+    value.pageEntries=newer;
+    return {collection:'collection',policy_revision:'3',generation:'5'};
+  };
+  const delta={format:1,collection:'collection',policy_revision:'3',base_generation:'4',generation:'5',
+    category_order:null,entries:[],removed:[[deleted.id,deleted.revision]]};
+  assert.equal(await value.applyBoardPurgeDelta({generation:'4',entries:[deleted]},{generation:'5',delta},()=>{}),false);
+  assert.equal(value.pageEntries,newer);assert.equal(value.pageScope,scope);assert.equal(value.categoryPage,categories);
 });
 
 function panel() {
@@ -69,7 +190,20 @@ test('Item refresh never admits rail counts or destructive targets from a differ
   }
 });
 
-test('Visible thumbnails read at most four payloads sequentially and fence generation before returning',async()=>{
+test('Owned visible thumbnails use one batch, validate revisions and retain session cancellation',async()=>{
+  const entries=[{id:'user',revision:'2'},{id:'original',revision:'1',is_original:true}],scope={category_id:'category',trashed:false,generation:'4'};
+  for(const mode of ['good','identity','revision','category','lifecycle','original','denied','detach']){
+    let reads=0;
+    const client={owned:true,async boardDetails(rows,generation){reads++;assert.deepEqual(rows,entries);assert.equal(generation,'4');if(mode==='denied')throw {code:'unauthorized'};return rows.map((row,index)=>({...row,id:mode==='identity'&&index===0?'other':row.id,revision:mode==='revision'?'9':row.revision,is_original:mode==='original'?true:row.is_original,category_id:mode==='category'?'other':'category',trashed:mode==='lifecycle',hidden:mode==='lifecycle',purged:false}));}};
+    const pending=libraryThumbnails(client,entries,scope,()=>{if(mode==='detach')throw new Error('detached');});
+    if(mode==='good')assert.equal((await pending).length,2);
+    else await assert.rejects(pending,mode==='detach'?/detached/:{code:mode==='denied'?'unauthorized':'stale_revision'});
+    assert.equal(reads,1);
+  }
+  assert.deepEqual(await libraryThumbnails({owned:true},[],scope,()=>{}),[]);
+});
+
+test('Legacy visible thumbnails read at most four payloads sequentially and fence generation before returning',async()=>{
   const entries=Array.from({length:LIBRARY_THUMBNAILS},(_,index)=>({id:String(index),revision:'2'})),scope={category_id:'category',trashed:false,generation:'9007199254740993'},events=[];
   let busy=false;
   const client={async get(id){assert.equal(busy,false);busy=true;events.push(id);await Promise.resolve();busy=false;return {id,revision:'2',category_id:'category',trashed:false,message:{synthetic:true}};},async page(operation,options){assert.equal(busy,false);assert.equal(operation,'page_items');assert.deepEqual(options,{category_id:'category',trashed:false,limit:1});events.push('fence');return {generation:scope.generation};}};
@@ -169,7 +303,7 @@ test('Reconciled nested edit or purge refreshes the parent before closing, witho
     value.items=async(cursor,valid)=>{assert.equal(cursor,null);valid();events.push('refresh');};
     await value.confirmRecovered(dialog,{status:'committed',references:[]},()=>events.push('valid'));
     assert.deepEqual(events,['valid','refresh','close']);
-    assert.equal(status.textContent,'Original operation committed.');
+    assert.equal(status.textContent,'');
     assert.equal(value.undo.length,0);
   }
 });
@@ -195,6 +329,70 @@ test('Dragging an original to a category uses the captured generation and origin
   value.run=async(_dialog,op)=>op(()=>{});value.mutation=async(command,args)=>events.push({command,args});value.categories=value.items=async()=>{};
   await value.applyDrop({kind:'item',id:'original',is_original:true,revision:'2',generation:'8',category_id:'old'},{kind:'move',id:'new'});
   assert.deepEqual(events,[{command:'move_original',args:{identity:'original',revision:'2',generation:'8',category_id:'new'}}]);
+});
+
+function queuedBoardPanel(entries){
+  const value=panel(),calls=[],node={value:'old'},generation='10';
+  Object.assign(value,{
+    library:{open:true,querySelector:()=>node,querySelectorAll:()=>[]},
+    workspace:{isConnected:true},view:'graphics',railReady:true,savedId:'saved',pageEntries:entries,
+    pageScope:{category_id:'old',trashed:false,generation,authority:{collection:'collection',policy_revision:'4'}},
+    categoryPage:{entries:[{id:'new',revision:'3'}]},
+    client:{owned:true,get:async(id,op)=>{
+      calls.push(['detail',id,op]);
+      return {...entries.find(row=>row.id===id),hidden:false,purged:false,trashed:false};
+    }},
+    buttons:()=>{},
+    run:async(_dialog,operation)=>{await operation(()=>{});return true;},
+    applyBoardMoveDelta:async()=>true,applyBoardLifecycleDelta:async()=>true,
+    categories:async()=>{},items:async()=>{},
+  });
+  return {value,calls};
+}
+
+test('Five waiting board moves and deletes use verified metadata and send a fresh fence for each write',async()=>{
+  const entries=Array.from({length:6},(_,i)=>({id:'board'+i,revision:'2',category_id:'old',is_original:false}));
+  const {value,calls}=queuedBoardPanel(entries);
+  let release;
+  const held=new Promise(resolve=>release=resolve);
+  value.mutation=async(command,args,_valid,options)=>{
+    calls.push([command,args,options]);
+    if(args.identity==='board0')await held;
+    return {status:'committed'};
+  };
+  const advance=async()=>{value.pageScope={...value.pageScope,generation:String(Number(value.pageScope.generation)+1)};return true;};
+  value.applyBoardMoveDelta=value.applyBoardLifecycleDelta=advance;
+  entries.forEach((row,index)=>assert.equal(value.enqueueBoardMutation(row.id,index%2?'delete':'move',{kind:'move',id:'new'}),true));
+  assert.equal(value.carouselMutations.pending.length,5);
+  release();await value.carouselMutations.task;
+  assert.deepEqual(calls,entries.map(({id,revision},index)=>[
+    index%2?'delete':'move',{identity:id,revision,...(index%2?{}:{category_id:'new'})},
+    {requestDelta:true,expectedGeneration:String(10+index),expectedCollection:'collection',expectedPolicyRevision:'4'},
+  ]));
+});
+
+test('Queued board actions stop when policy, permission or the waiting board revision changes',async()=>{
+  for(const change of ['policy','permission','revision']){
+    const entries=['first','next'].map(id=>({id,revision:'2',category_id:'old',is_original:false}));
+    const {value,calls}=queuedBoardPanel(entries);
+    let release;
+    const held=new Promise(resolve=>release=resolve);
+    value.mutation=async(command,args)=>{calls.push([command,args.identity]);await held;return {status:'committed'};};
+    assert.equal(value.enqueueBoardMutation('first','delete'),true);
+    assert.equal(value.enqueueBoardMutation('next','delete'),true);
+    if(change==='policy')value.pageScope.authority={...value.pageScope.authority,policy_revision:'5'};
+    else value.pageEntries=[entries[0],{...entries[1],...(change==='permission'?{can_delete:false}:{revision:'3'})}];
+    release();await value.carouselMutations.task;
+    assert.deepEqual(calls,[['delete','first']],change);
+  }
+});
+
+test('Queued bundled board deletes still read original detail and use the separate hide command',async()=>{
+  const {value,calls}=queuedBoardPanel([{id:'original',revision:'2',category_id:'old',is_original:true}]);
+  value.mutation=async(command,args)=>calls.push([command,args]);
+  assert.equal(value.enqueueBoardMutation('original','delete'),true);
+  await value.carouselMutations.task;
+  assert.deepEqual(calls,[['detail','original','get_original'],['hide_original',{identity:'original',revision:'2',generation:'10'}]]);
 });
 
 test('Restoring a bundled original with an active replacement requires review, not mutation',async()=>{

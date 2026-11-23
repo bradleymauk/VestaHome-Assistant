@@ -6,10 +6,12 @@ legacy entry points cannot open a transaction without that authority.
 
 import hashlib
 import json
+from collections import deque
 from dataclasses import fields, replace
+from threading import Lock
 
 from . import library_catalog_pages, library_catalog_wire, library_receipts, library_wire
-from .connected_library_authority import AccessContext
+from .connected_library_authority import AccessContext, ConnectedAuthority
 from .connected_library_commands import ConnectedCommands
 from .connected_library_records import ConnectedRecords
 from .connected_library_schema import SCHEMA_VERSION, initialize
@@ -21,6 +23,11 @@ from .domain.message import LogicalMessage
 from .gateway_approvals import ApprovalError
 from .library_catalog_repository import CatalogRepository
 from .library_database import LibraryStorageError
+from .library_read_timing import execution_stage, policy_stage, policy_trace
+
+VERIFIED_REJECTIONS = frozenset(
+    {"duplicate_category", "duplicate_name", "stale_generation", "stale_revision"}
+)
 
 
 def fingerprint(actor, command, arguments):
@@ -57,6 +64,11 @@ def fingerprint(actor, command, arguments):
 
 class ConnectedLibraryRepository(CatalogRepository):
     schema_version = SCHEMA_VERSION
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.peer_changes = deque(maxlen=32)
+        self.peer_changes_lock = Lock()
 
     def _records(self, connection, generation):
         return ConnectedRecords(connection, generation)
@@ -100,11 +112,19 @@ class ConnectedLibraryRepository(CatalogRepository):
             return super()._transaction(operation, startup=True, recover=recover)
         if type(access) is not AccessContext or (write and not callable(before_commit)):
             raise LibraryError("connected_unauthorized")
-        access.check()
+        with execution_stage("entry_authority"):
+            access.check()
+        return self._run_authorized_transaction(
+            operation, access, write=write, before_commit=before_commit
+        )
+
+    def _run_authorized_transaction(self, operation, access, *, write, before_commit):
+        """Run immediately after a live policy check or fresh worker capture."""
 
         def commit():
-            access.check()
-            before_commit()
+            with execution_stage("commit_authority"):
+                access.check()
+                before_commit()
 
         try:
             result = super()._transaction(
@@ -112,11 +132,24 @@ class ConnectedLibraryRepository(CatalogRepository):
             )
         except ApprovalError:
             raise LibraryError("connected_unauthorized") from None
-        access.check()
+        except LibraryError as error:
+            if error.code in VERIFIED_REJECTIONS:
+                # SQLite has rolled back. Recheck policy before reporting the conflict.
+                access.check()
+            raise
+        with policy_stage("verification"):
+            access.check()
         return result
 
-    def prepare(self, access, command, arguments, generation, collection, *, before_commit):
-        digest = fingerprint(access.actor, command, arguments)
+    def prepare(
+        self, authority, actor, command, arguments, generation, collection, *, before_commit
+    ):
+        if type(authority) is not ConnectedAuthority or not callable(before_commit):
+            raise LibraryError("connected_unauthorized")
+        # A new capture is the entry check. Re-reading it before opening the
+        # reservation transaction would repeat the same disk work.
+        access = authority.capture(actor)
+        digest = fingerprint(actor, command, arguments)
 
         def operation(catalog):
             self._collection(catalog, collection)
@@ -130,7 +163,9 @@ class ConnectedLibraryRepository(CatalogRepository):
             )
             return token, warning
 
-        return self._transaction(operation, write=True, before_commit=before_commit, access=access)
+        return self._run_authorized_transaction(
+            operation, access, write=True, before_commit=before_commit
+        )
 
     @staticmethod
     def _collection(catalog, collection):
@@ -165,26 +200,116 @@ class ConnectedLibraryRepository(CatalogRepository):
         *,
         confirmed=False,
         before_commit,
+        include_category_delta=False,
     ):
         digest = fingerprint(access.actor, command, arguments)
+        pending_change = None
+        category_delta = None
+        saved_delete_delta = include_category_delta and command == "delete_selected"
+        omission_reason = None
         if type(confirmed) is not bool:
             raise LibraryError("invalid_operation")
 
         def operation(catalog):
+            nonlocal pending_change, category_delta, omission_reason
             self._collection(catalog, collection)
             original, payload, row = self._original(catalog, access, token)
             if original != digest or row[2] != generation:
                 raise LibraryError("operation_mismatch")
             if payload is not None:
+                if saved_delete_delta:
+                    omission_reason = "stored_receipt"
                 return library_receipts.decode_result(payload)
             if row[1] != access.revision:
                 raise LibraryError("connected_policy_changed")
             self._generation(catalog, generation)
             commands = ConnectedCommands(catalog, access, new_id=self.new_id, now=self.now)
-            warning = commands.admit(command, arguments)
+            with execution_stage("authorization"):
+                warning = commands.admit(command, arguments)
             if warning != bool(row[3]) or (warning and not confirmed):
                 raise LibraryError("connected_confirmation_required")
-            result = commands.execute(command, arguments)
+            from .connected_library_delta import (
+                capture_board_delete_rotations,
+                delete_changes_only_target,
+            )
+
+            single_board = False
+            delete_rotations = None
+            rotation_counts = None
+            removals = None
+            restores = None
+            saved_delete_rotations = ()
+            if include_category_delta and command == "rotation_purge_selected":
+                removals = arguments["targets"]
+            elif include_category_delta and command == "purge_selected":
+                identities = arguments["identities"]
+                if all(
+                    identity not in catalog._ranks and delete_changes_only_target(catalog, identity)
+                    for identity in identities
+                ):
+                    removals = tuple(
+                        {"identity": identity, "revision": catalog.records.item(identity).revision}
+                        for identity in identities
+                    )
+            elif include_category_delta and command == "restore_selected":
+                from .connected_library_delta import capture_board_restores
+
+                with execution_stage("delta_capture"):
+                    restores = capture_board_restores(catalog, arguments["identities"])
+            elif saved_delete_delta:
+                from .connected_library_delta import capture_saved_board_deletes
+
+                with execution_stage("delta_capture"):
+                    restores, saved_delete_rotations, omission_reason = capture_saved_board_deletes(
+                        catalog, arguments["identities"]
+                    )
+            elif include_category_delta and command in {
+                "rotation_restore_selected",
+                "rotation_delete_selected",
+            }:
+                restores = tuple(
+                    (row["identity"], row["revision"] + 1) for row in arguments["targets"]
+                )
+            if include_category_delta and command == "set_privacy":
+                from .connected_library_delta import privacy_changes_only_target
+
+                single_board = privacy_changes_only_target(catalog, arguments)
+            elif include_category_delta and command == "delete":
+                delete_rotations = capture_board_delete_rotations(catalog, arguments["identity"])
+            elif include_category_delta and command in {"restore", "rename", "purge", "set_tags"}:
+                single_board = (
+                    delete_changes_only_target(catalog, arguments["identity"])
+                    if command == "purge"
+                    else catalog.linked(arguments["identity"]) is None
+                )
+            elif include_category_delta and command == "rotation_delete_category":
+                identity = arguments["identity"]
+                rotation_counts = catalog.connection.execute(
+                    "SELECT (SELECT count(*) FROM rotation_categories WHERE parent_id=?), "
+                    "(SELECT count(*) FROM rotations WHERE category_id=?)",
+                    (identity, identity),
+                ).fetchone()
+            elif include_category_delta and command == "delete_category":
+                single_board = arguments["disposition"] == "keep" and not any(
+                    catalog.get(asset.identity).category_id == arguments["identity"]
+                    or (
+                        (replacement := catalog.get(asset.identity).replacement_id) is not None
+                        and catalog.connection.execute(
+                            "SELECT 1 FROM items WHERE id=? AND category_id=? AND trashed=0",
+                            (replacement, arguments["identity"]),
+                        ).fetchone()
+                        is not None
+                    )
+                    for asset in catalog.catalog.assets
+                )
+            # Renaming a replacement can remove its link and restore the bundled
+            # original. Capture isolation before mutation so those side effects
+            # cannot be mistaken for a single-record peer change afterward.
+            peer_isolated = command not in {"move", "rename", "edit", "set_tags"} or (
+                catalog.linked(arguments["identity"]) is None
+            )
+            with execution_stage("mutation"):
+                result = commands.execute(command, arguments)
             references = []
             from .domain.saved_rotation import SavedRotation
 
@@ -193,21 +318,148 @@ class ConnectedLibraryRepository(CatalogRepository):
                     references.append((value.id, value.revision))
                 elif type(value) is CatalogOverlay:
                     references.append((value.original_id, value.revision))
-            payload = json.dumps(
-                [
-                    catalog.records.generation + int(catalog.records.changed),
-                    references,
-                    result if type(result) is int else None,
-                ],
-                separators=(",", ":"),
-            )
-            outcome = library_receipts.decode_result(payload)
-            catalog.connection.execute(
-                "UPDATE receipts SET result=? WHERE sequence=?", (payload, token.sequence)
-            )
+            with execution_stage("receipt_encode"):
+                payload = json.dumps(
+                    [
+                        catalog.records.generation + int(catalog.records.changed),
+                        references,
+                        result if type(result) is int else None,
+                    ],
+                    separators=(",", ":"),
+                )
+                outcome = library_receipts.decode_result(payload)
+            if outcome.generation == generation + 1:
+                from .connected_library_delta import retain_peer_change
+
+                with execution_stage("peer_change"):
+                    pending_change = retain_peer_change(
+                        catalog, token, command, arguments, outcome, isolated=peer_isolated
+                    )
+            with execution_stage("receipt_persist"):
+                catalog.connection.execute(
+                    "UPDATE receipts SET result=? WHERE sequence=?", (payload, token.sequence)
+                )
+            if include_category_delta and outcome.generation == generation + 1:
+                from .connected_library_delta import (
+                    project_board_delete,
+                    project_category,
+                    project_category_edit,
+                    project_privacy,
+                    project_removals,
+                    project_restores,
+                    project_rotation,
+                    project_rotation_category,
+                )
+
+                if removals is not None:
+                    category_delta = project_removals(
+                        access, collection, generation, outcome, removals
+                    )
+                elif restores is not None:
+                    with execution_stage("delta_projection"):
+                        category_delta = project_restores(
+                            self,
+                            catalog,
+                            access,
+                            collection,
+                            generation,
+                            outcome,
+                            command,
+                            restores,
+                            rotations=saved_delete_rotations,
+                        )
+                elif command == "add_category":
+                    category_delta = project_category(
+                        catalog, access, collection, generation, outcome
+                    )
+                elif (
+                    delete_rotations is not None
+                    or single_board
+                    and command
+                    in {
+                        "restore",
+                        "rename",
+                        "set_tags",
+                    }
+                ):
+                    category_delta = project_board_delete(
+                        self,
+                        catalog,
+                        access,
+                        collection,
+                        generation,
+                        outcome,
+                        command,
+                        rotations=delete_rotations or (),
+                    )
+                elif command == "set_privacy" and single_board:
+                    category_delta = project_privacy(
+                        access, collection, generation, outcome, arguments
+                    )
+                elif command in {
+                    "rotation_save",
+                    "rotation_move",
+                    "rotation_delete",
+                    "rotation_restore",
+                    "rotation_set_tags",
+                }:
+                    category_delta = project_rotation(
+                        catalog, access, collection, generation, outcome
+                    )
+                    # A replacement with different content also returns its archived definition.
+                    if (
+                        command in {"rotation_save", "rotation_move"}
+                        and category_delta is not None
+                        and arguments["revision"] > 0
+                        and len(references) == 1
+                    ):
+                        category_delta["definition_unchanged"] = True
+                elif command == "rotation_add_category":
+                    category_delta = project_rotation_category(
+                        catalog, access, collection, generation, outcome, arguments
+                    )
+                elif (
+                    command
+                    in {
+                        "rename_category",
+                        "delete_category",
+                        "rotation_update_category",
+                        "rotation_delete_category",
+                        "rotation_purge",
+                    }
+                    or command == "purge"
+                    and single_board
+                ):
+                    category_delta = project_category_edit(
+                        catalog,
+                        access,
+                        collection,
+                        generation,
+                        outcome,
+                        command,
+                        arguments,
+                        single_board,
+                        rotation_counts,
+                    )
             return outcome
 
-        return self._transaction(operation, write=True, before_commit=before_commit, access=access)
+        outcome = self._transaction(
+            operation, write=True, before_commit=before_commit, access=access
+        )
+        if pending_change is not None:
+            with self.peer_changes_lock:
+                self.peer_changes.append(pending_change)
+        if saved_delete_delta and category_delta is None:
+            from .connected_library_delta import log_saved_delete_delta_omission
+
+            if omission_reason is None:
+                omission_reason = (
+                    "projection_unverified"
+                    if outcome.generation == generation + 1
+                    else "generation_not_consecutive"
+                )
+            log_saved_delete_delta_omission(omission_reason)
+        return (outcome, category_delta) if include_category_delta else outcome
 
     def reconcile(self, access, token):
         def operation(catalog):
@@ -216,10 +468,91 @@ class ConnectedLibraryRepository(CatalogRepository):
 
         return self._transaction(operation, access=access)
 
+    def current_policy(self, authority, actor, request):
+        """Capture policy immediately before SQL and verify it again before delivery.
+
+        Unlike a retained AccessContext, this capture has not crossed any work
+        boundary. Reuse the same fresh-capture transaction path as Prepare;
+        never reuse the authority result across requests or transactions.
+        """
+        if request.get("op") != "policy":
+            raise LibraryError("invalid_operation")
+        with policy_trace():
+            with policy_stage("authority_capture"):
+                access = authority.capture(actor)
+
+            def query(catalog):
+                with policy_stage("query"):
+                    return self._query(catalog, access, request)
+
+            return self._run_authorized_transaction(query, access, write=False, before_commit=None)
+
     def query(self, access, request):
         return self._transaction(
             lambda catalog: self._query(catalog, access, request), access=access
         )
+
+    def _board_details(self, catalog, access, request, generation):
+        from .connected_board_deletions import read_many as read_deleters
+        from .connected_board_savers import read_many as read_savers
+
+        with catalog.records.board_detail_read_scope():
+            commands = ConnectedCommands(catalog, access, new_id=self.new_id, now=self.now)
+            # Finish every member's admission before reading any attribution.
+            resources = {
+                identity: commands.item(identity, "View") for identity in request["identities"]
+            }
+            saved = [
+                identity
+                for identity, resource in resources.items()
+                if resource.kind == "LibraryItem"
+            ]
+            deleted = [identity for identity in saved if resources[identity].deleted]
+            savers = read_savers(catalog.connection, saved)
+            deleters = read_deleters(catalog.connection, deleted)
+            return dict(
+                generation=generation,
+                entries=[
+                    self._board_detail(
+                        catalog,
+                        access,
+                        identity,
+                        resources[identity],
+                        (savers.get(identity), deleters.get(identity)),
+                    )
+                    for identity in request["identities"]
+                ],
+            )
+
+    def _board_detail(self, catalog, access, identity, resource, attribution=None):
+        if identity in catalog._ranks:
+            return library_catalog_wire.original(
+                (catalog.catalog.asset(identity), catalog.get(identity))
+            )
+        from .connected_board_deletions import read as read_deleter
+        from .connected_board_savers import read
+        from .domain.connected_access import evaluate
+
+        if resource is None:
+            resource = catalog.records.resource(catalog, identity)
+        # Group linking must retain scalar saver/deleter display semantics.
+        resource = replace(resource, owner=access.owner(resource.owner))
+        allowed = evaluate(access.principal, "View", resource) == "Allowed"
+        item = catalog.records.item(identity)
+        if attribution is None:
+            saver = read(catalog.connection, identity) if allowed else None
+            deleter = (
+                read_deleter(catalog.connection, identity) if allowed and item.trashed else None
+            )
+        else:
+            saver, deleter = attribution if allowed else (None, None)
+        return library_wire.item(item) | {
+            "_last_saver": saver,
+            "_deleter": deleter,
+            "ownership": self._metadata(catalog, identity),
+            "is_original": False,
+            "catalog_asset_id": resource.catalog_asset,
+        }
 
     @staticmethod
     def _metadata(catalog, identity):
@@ -228,6 +561,10 @@ class ConnectedLibraryRepository(CatalogRepository):
 
     def _query(self, catalog, access, request):
         op = request["op"]
+        if op == "library_peer_delta":
+            from .connected_library_delta import peer_delta
+
+            return {"delta": peer_delta(self, catalog, access, request)}
         if op.startswith("rotation_"):
             from .rotation_queries import query as rotation_query
 
@@ -237,6 +574,12 @@ class ConnectedLibraryRepository(CatalogRepository):
 
             return metadata_query(catalog, access, request)
         generation = str(catalog.records.generation)
+        if op == "library_metadata":
+            from .library_tag_queries import download_metadata
+
+            self._collection(catalog, request["collection"])
+            self._generation(catalog, request["generation"])
+            return download_metadata(catalog, access, request["collection"])
         if op == "binding":
             return dict(
                 collection=catalog.connection.execute(
@@ -262,38 +605,18 @@ class ConnectedLibraryRepository(CatalogRepository):
                     access.decision("ManageCategories", Resource("SharedSettings")) == "Allowed"
                 )
             return policy
+        if op == "get_boards":
+            if request["generation"] != catalog.records.generation:
+                raise LibraryError("stale_generation")
+            return self._board_details(catalog, access, request, generation)
         if op == "get":
             identity = request["identity"]
+            resource = None
             if request.get("presentation", False):
-                ConnectedCommands(catalog, access, new_id=self.new_id, now=self.now).item(
-                    identity, "View"
-                )
-            if identity in catalog._ranks:
-                return library_catalog_wire.original(
-                    (catalog.catalog.asset(identity), catalog.get(identity))
-                )
-            from .connected_board_deletions import read as read_deleter
-            from .connected_board_savers import read
-            from .domain.connected_access import evaluate
-
-            linked = catalog.linked(identity)
-            resource = catalog.records.resource(catalog, identity)
-            # Ordinary reads need the same canonical owner as command admission.
-            # Linking groups must not hide saver/deleter attribution from their
-            # newly shared private records, including retained archive copies.
-            resource = replace(resource, owner=access.owner(resource.owner))
-            allowed = evaluate(access.principal, "View", resource)
-            saver = read(catalog.connection, identity) if allowed == "Allowed" else None
-            item = catalog.records.item(identity)
-            return library_wire.item(item) | {
-                "_last_saver": saver,
-                "_deleter": read_deleter(catalog.connection, identity)
-                if allowed == "Allowed" and item.trashed
-                else None,
-                "ownership": self._metadata(catalog, identity),
-                "is_original": False,
-                "catalog_asset_id": linked.original_id if linked else None,
-            }
+                resource = ConnectedCommands(
+                    catalog, access, new_id=self.new_id, now=self.now
+                ).item(identity, "View")
+            return self._board_detail(catalog, access, identity, resource)
         if op == "get_category":
             category = catalog.records.category(request["identity"])
             return dict(id=category.id, name=category.name, revision=str(category.revision))
@@ -382,6 +705,41 @@ class ConnectedLibraryRepository(CatalogRepository):
             entry["ownership"] = (
                 None if entry["is_original"] else self._metadata(catalog, entry["id"])
             )
+            if request.get("include_permissions", False):
+                from .domain.connected_access import Resource
+
+                ownership = entry["ownership"]
+                linked = None if entry["is_original"] else catalog.linked(entry["id"])
+                resource = (
+                    Resource(
+                        "CatalogOriginal", deleted=request["trashed"], catalog_asset=entry["id"]
+                    )
+                    if entry["is_original"]
+                    else Resource(
+                        "LibraryItem",
+                        access.owner(ownership["owner_group"]),
+                        ownership["private"],
+                        request["trashed"],
+                        linked.original_id if linked else None,
+                    )
+                )
+                for action in ("Delete", "Restore", "Purge"):
+                    entry["can_" + action.lower()] = access.decision(
+                        action, resource
+                    ) == "Allowed" and not (action == "Purge" and entry["is_original"])
+        if request.get("include_categories", False):
+            categories = library_wire.page(
+                library_catalog_pages.categories(
+                    catalog,
+                    limit=64,
+                    include_counts=True,
+                    users_only=request.get("users_only", False),
+                    **self._presentation(access, request),
+                )
+            )
+            if categories["generation"] != result["generation"]:
+                raise LibraryError("stale_generation")
+            result["category_page"] = categories
         return result
 
     @staticmethod

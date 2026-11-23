@@ -130,17 +130,23 @@ class ConnectedPublication:
         if self.timer() >= row["expires"]:
             receipt["state"] = "expired"
             return dict(receipt)
+        authorized = False
         try:
             self.check_target(row, admission)
             await self.connected._call(access.check)
+            authorized = True
             self.check_target(row, admission)
             if receipt["state"] != "prepared":
                 return dict(receipt)
             if receipt["quiet_blocked"] and not request["confirmed"]:
                 raise LibraryError("publication_confirmation_required")
-        except LibraryError:
+        except LibraryError as error:
             if receipt["state"] == "prepared":
                 receipt["state"] = "blocked"
+                if authorized:
+                    from .publication_events import refused
+
+                    refused(row["coordinator"], error)
             return dict(receipt)
         # No await between consuming the permit and retaining its only publisher.
         # A cancelled/lost request can read the original but cannot dispatch again.
@@ -151,6 +157,12 @@ class ConnectedPublication:
         return dict(receipt)
 
     async def publish(self, row, admission):
+        from .publication_events import operation
+
+        with operation(row["coordinator"]):
+            await self._publish(row, admission)
+
+    async def _publish(self, row, admission):
         entered = False
 
         def current():
@@ -174,7 +186,11 @@ class ConnectedPublication:
                 row["message"], admission=current, **row["options"]
             )
             row["receipt"]["state"] = "published"
-        except BaseException:
+        except BaseException as error:
+            from .publication_events import current as event_current
+
+            if (attempt := event_current(row["coordinator"])) is not None:
+                attempt.failure(error)
             # Once provider admission was entered, delivery may have occurred.
             row["receipt"]["state"] = "uncertain" if entered else "blocked"
         finally:

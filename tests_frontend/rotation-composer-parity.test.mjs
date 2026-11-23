@@ -9,18 +9,32 @@ import {RotationCarousel} from '../custom_components/vestahome/frontend/rotation
 const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 
 test('Rotation navigation always chooses one section and cancels inline category editing',()=>{
-  const calls=[],editor=Object.assign(Object.create(RotationEditor.prototype),{active:true,owner:{working:false,client:{unresolved:false}},navigation:{items:[{}]},boardsNav:{open:true},rotationsNav:{open:false},categories:{cancel:()=>calls.push('cancel')},browser:{clear:()=>calls.push('clear'),read:()=>calls.push('read')},run:action=>action(()=>{}),sync:()=>{}});
+  const calls=[],editor=Object.assign(Object.create(RotationEditor.prototype),{active:true,owner:{working:false,client:{unresolved:false}},navigation:{items:[{}]},boardsNav:{open:true},rotationsNav:{open:false},categories:{cancel:()=>calls.push('cancel')},browser:{clear:()=>calls.push('clear'),browse:()=>calls.push('read')},run:action=>action(()=>{}),sync:()=>{}});
   editor.chooseNavigation('rotations');assert.equal(editor.boardsNav.open,false);assert.equal(editor.rotationsNav.open,true);
   editor.chooseNavigation('boards');assert.equal(editor.boardsNav.open,true);assert.equal(editor.rotationsNav.open,false);assert.deepEqual(calls,['cancel','read','cancel','clear']);
   editor.owner.working=true;editor.chooseNavigation('rotations');assert.equal(editor.boardsNav.open,true);assert.equal(editor.rotationsNav.open,false);
 });
 const event=(target,extra={})=>({target,clientX:2,clientY:2,preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;},...extra});
 function composer(document){
+  // DOM-only support for the real shared calendar; no substitute calendar logic.
+  if(!document.createTextNode){
+    document.createTextNode=text=>({textContent:text});document.defaultView.navigator={language:'en-US'};
+    document.documentElement={lang:'en-US'};
+    document.createElement=tag=>{
+      const node=recordNode(tag);node.ownerDocument=document;
+      Object.defineProperty(node,'innerHTML',{set(html){
+        if(html.includes('<input data-local')){const input=document.createElement('input');input.dataset.local='';node.append(input);}
+        if(html.includes('<span></span>'))node.append(document.createElement('span'));
+        if(html.includes('<select data-repeat')){const select=document.createElement('select');select.dataset.repeat='';select.value='once';node.append(select);}
+      }});return node;
+    };
+  }
   const library=recordNode('dialog'),host=recordNode(),carouselHost=recordNode();library.open=true;carouselHost.dataset.rotationItems='';library.append(host);host.append(carouselHost);const actions=recordNode(),fields=recordNode(),publication=recordNode();publication.dataset.publication='';host.append(actions,fields,publication);
   for(const name of ['add','left','right','remove']){const button=recordNode('button');button.setAttribute('data-'+name,'');actions.append(button);}
   for(const name of ['frequency','duration','name','rotation-category']){const label=recordNode('label'),input=recordNode(name==='rotation-category'?'select':'input');input.setAttribute('data-'+name,'');label.append(input);fields.append(label);}
   for(const name of ['save','new','rotation-delete']){const button=recordNode('button');button.setAttribute('data-'+name,'');fields.append(button);}
-  for(const name of ['now','schedule']){const button=recordNode('button');button.setAttribute('data-'+name,'');publication.append(button);}const label=recordNode('label'),target=recordNode('select');label.append(target);publication.append(label);
+  const modes=recordNode(),mode=recordNode(),publishActions=recordNode();mode.className='publish-mode';modes.append(mode);publication.append(modes,publishActions);
+  for(const name of ['mode-now','schedule','now']){const button=recordNode('button');button.setAttribute('data-'+name,'');(name==='now'?publishActions:mode).append(button);}const label=recordNode('label'),target=recordNode('select');label.append(target);publication.append(label);
   const transition=recordNode();transition.dataset.transition='';host.append(transition);
   library.append(recordNode('footer'));
   const source=recordNode('button');source.dataset.item=id(20);library.append(source);const workspace={isConnected:true,ownerDocument:document,shadowRoot:recordNode()},calls=[];
@@ -29,12 +43,39 @@ function composer(document){
 }
 
 test('Composer rehosts timing/publication/save controls, hides inline names and provides the shared empty/minimum hint',()=>withRecordDom(document=>{
-  const {editor,layout,fields}=composer(document),footer=layout.footer;assert.equal(footer.parentElement.tag,'footer');assert.equal(editor.host.contains(footer),false);assert.equal(footer.children[0],editor.target.parentElement);assert.equal(footer.querySelector('[data-frequency]').closest('label').parentElement.className,'rotation-timing-group');assert.equal(fields.hidden,true);assert.equal(editor.host.querySelector('[data-left]').hidden,true);assert.equal(footer.querySelector('[data-save]').dataset.buttonFamily,'Icon');assert.equal(editor.host.querySelector('[data-new]').hidden,true);
+  const {editor,layout,fields}=composer(document),footer=layout.footer;assert.equal(footer.parentElement.tag,'footer');assert.equal(editor.host.contains(footer),false);assert.equal(footer.children[0],editor.target.parentElement);assert.equal(footer.querySelector('[data-frequency]').closest('label').parentElement.className,'rotation-timing-group');assert.equal(fields.hidden,true);assert.equal(editor.host.querySelector('[data-left]').hidden,true);assert.equal(footer.querySelector('[data-save]').dataset.buttonFamily,'Icon');assert.equal(editor.host.querySelector('[data-new]').parentElement,editor.host.querySelector('[data-add]').parentElement);assert.equal(layout.clear.textContent,'clear');
   editor.entries=[];editor.render();assert.equal(layout.empty.hidden,false);assert.match(layout.minimum.textContent,/at least two/);assert.match(footer.querySelector('[data-now]').title,/at least two/);editor.entries=[{id:id(1),message:{}}];editor.render();assert.equal(layout.empty.hidden,true);assert.match(layout.minimum.textContent,/at least two/);
 }));
 
+test('Browse keeps the same footer and target while saved timing cannot dirty the draft',()=>withRecordDom(document=>{
+  const {editor,layout}=composer(document),footer=layout.footer,home=editor.target.parentElement;
+  const frequency=footer.querySelector('[data-frequency]'),duration=footer.querySelector('[data-duration]');frequency.value='5';duration.value='20';
+  const before=editor.draftSnapshot(),entry={id:id(88),available:true,definition:{frequency_minutes:10,duration_minutes:40,entries:[{},{}]}};
+  editor.rotationsNav={open:true};editor.savedSelect={value:entry.id};editor.browser={records:new Map([[entry.id,entry]]),authorized:()=>true};editor.target.value='board';editor.host.hidden=true;layout.sync();
+  assert.equal(footer.hidden,false);assert.equal(editor.target.parentElement,home);assert.equal(footer.children[0],home);
+  assert.equal(frequency.value,'10');assert.equal(duration.value,'40');assert.equal(frequency.disabled,true);assert.equal(duration.disabled,true);assert.equal(footer.querySelector('[data-now]').disabled,false);assert.equal(editor.draftSnapshot(),before);
+  editor.rotationsNav.open=false;editor.host.hidden=false;layout.sync();assert.equal(frequency.value,'5');assert.equal(duration.value,'20');assert.equal(editor.draftSnapshot(),before);assert.equal(footer.children[0],home);
+}));
+
+test('The shared footer publishes and schedules the verified selected rotation, never the hidden draft',()=>{
+  const row={id:'saved',available:true},calls=[],editor=Object.assign(Object.create(RotationEditor.prototype),{rotationsNav:{open:true},savedSelect:{value:'saved'},browser:{records:new Map([['saved',row]]),current:value=>value===row},publish:value=>calls.push(['publish',value]),scheduleInline:value=>calls.push(['schedule',value]),schedule:()=>calls.push(['draft-schedule'])});
+  editor.publishFromFooter();editor.scheduleMode=true;editor.publishFromFooter();assert.deepEqual(calls,[['publish',row],['schedule',row]]);editor.savedSelect.value='missing';editor.publishFromFooter();assert.equal(calls.length,2);
+});
+
 test('Empty Rotation keeps a visible carousel drop surface that disappears when an occurrence is added',()=>withRecordDom(document=>{
   const {editor,layout}=composer(document),entry=editor.entries[0];editor.entries=[];editor.render();assert.equal(editor.carousel.host.querySelector('.rotation-empty-carousel'),layout.emptyCarousel);assert.match(layout.emptyCarousel.getAttribute('aria-label'),/Drag boards here/);editor.entries=[entry];editor.render();assert.equal(editor.carousel.host.querySelector('.rotation-empty-carousel'),null);
+}));
+
+test('Browse inline scheduling captures the saved definition and rejects changed selection or definition before commit',()=>withRecordDom(async()=>{
+  for(const mode of ['valid','selection','definition']){
+    const host=recordNode(),send=recordNode('button');send.dataset.now='';host.append(send);
+    const row={id:'saved',available:true,definition:{version:1,frequency_minutes:10,duration_minutes:40,entries:[{id:'first'},{id:'second'}]}},sent=[],panel={async createRotationInline(payload,valid){valid();sent.push(payload);}};
+    const editor=Object.assign(Object.create(RotationEditor.prototype),{host,active:true,entries:[],rotationsNav:{open:true},savedSelect:{value:row.id},target:{value:'board'},scheduleMode:true,
+      owner:{workspace:{schedulePanel:panel}},layout:{scheduleTiming:{local:{value:'2026-11-21T12:00',reportValidity:()=>true},repeat:{value:'once'}}},browser:{records:new Map([[row.id,row]]),current:value=>value===row,authorized:()=>true},
+      run:action=>action(()=>{}),async activateTarget(){if(mode==='selection')this.savedSelect.value='other';if(mode==='definition')row.definition.frequency_minutes=20;return 'board';},definition(){assert.fail('Browse cannot schedule the hidden draft.');}});
+    if(mode==='valid'){await editor.scheduleInline(row);assert.equal(sent.length,1);assert.deepEqual(sent[0].message.definition,row.definition);assert.notEqual(sent[0].message.definition,row.definition);}
+    else{await assert.rejects(editor.scheduleInline(row),{code:'library_session_changed'});assert.equal(sent.length,0);}
+  }
 }));
 
 test('Lower double-click and context Remove act on the clicked occurrence, preserving other repeated-source transitions',()=>withRecordDom(document=>{

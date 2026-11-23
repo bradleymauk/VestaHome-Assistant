@@ -8,7 +8,7 @@ from .gateway_approvals import ApprovalError
 from .gateway_authorization import _identity
 
 RANKS = ("User", "Owner", "Admin")
-KINDS = {"link", "replace", "role", "approve", "revoke"}
+KINDS = {"link", "replace", "role", "approve", "revoke", "forget"}
 
 
 def operation_id(value):
@@ -76,7 +76,7 @@ def validate_operations(operations, revision):
             or type(proposal["shares_private_access"]) is not bool
             or proposal["shares_private_access"] != (row["kind"] in {"link", "replace"})
             or type(proposal["revokes_source"]) is not bool
-            or proposal["revokes_source"] != (row["kind"] in {"replace", "revoke"})
+            or proposal["revokes_source"] != (row["kind"] in {"replace", "revoke", "forget"})
         ):
             raise ApprovalError()
         digest = hashlib.sha256(
@@ -93,13 +93,19 @@ def review(value, kind, source, target, role=None, primary=None):
         raise ApprovalError()
     for client in (source, target):
         _identity(client)
-        if client not in value["computers"] or (
-            kind != "approve"
-            and not (kind == "replace" and client == source)
-            and not value["computers"][client]["approved"]
+        if (
+            client not in value["computers"]
+            or client in value.get("forgotten_computers", {})
+            or (
+                kind not in {"approve", "forget"}
+                and not (kind == "replace" and client == source)
+                and not value["computers"][client]["approved"]
+            )
         ):
             raise ApprovalError()
-    if (source == target) != (kind in {"role", "approve", "revoke"}):
+    if (source == target) != (kind in {"role", "approve", "revoke", "forget"}):
+        raise ApprovalError()
+    if kind == "forget" and value["computers"][source]["approved"]:
         raise ApprovalError()
     source_group = canonical(value, value["computers"][source]["group"])
     target_group = canonical(value, value["computers"][target]["group"])
@@ -117,7 +123,7 @@ def review(value, kind, source, target, role=None, primary=None):
     default = min((value["groups"][source_group], value["groups"][target_group]), key=RANKS.index)
     if role is None:
         role = default
-    if role not in RANKS:
+    if role not in RANKS or kind == "forget" and role != default:
         raise ApprovalError()
     return dict(
         revision=value["revision"],
@@ -128,7 +134,7 @@ def review(value, kind, source, target, role=None, primary=None):
         target_group=target_group,
         role=role,
         shares_private_access=kind in {"link", "replace"},
-        revokes_source=kind in {"replace", "revoke"},
+        revokes_source=kind in {"replace", "revoke", "forget"},
         **({"primary_group": primary} if primary is not None else {}),
     )
 
@@ -176,6 +182,8 @@ def commit(store, actor, operation, proposal, confirmed, before_commit):
             value["computers"][proposal["source"]]["approved"] = False
         if proposal["kind"] == "approve":
             value["computers"][proposal["source"]]["approved"] = True
+        if proposal["kind"] == "forget":
+            value.setdefault("forgotten_computers", {})[proposal["source"]] = True
         value["operations"][operation] = dict(
             actor=actor,
             fingerprint=digest,

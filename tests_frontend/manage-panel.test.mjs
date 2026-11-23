@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ManagePanel,installManageCollection} from '../custom_components/vestahome/frontend/manage-panel.js';
+import {observationConnection} from './rotation-refresh-fixture.mjs';
 
 test('Both managed panels keep their original footer outside the rounded collection without replacing nodes or handlers',()=>{
   const previous=globalThis.document;
@@ -24,13 +25,15 @@ function fixture(){
   return {manager,events,tabs};
 }
 
-test('Old-server History observation has one visible-owner fallback and closing releases its exact handle',async()=>{
-  const {manager}=fixture();let installed=0,cleared=0,reads=0,tick;
-  manager.workspace={isConnected:true,ownerDocument:{defaultView:{setInterval(callback,delay){assert.equal(delay,2000);installed++;tick=callback;return 42;},clearInterval(handle){assert.equal(handle,42);cleared++;}}}};
+test('History reads on observation while visible and drops its subscription on close',async()=>{
+  const {manager}=fixture(),connection=observationConnection();let reads=0;
+  manager.workspace={isConnected:true,hass:{connection},capabilities:{observation_version:1}};
   manager.dialog.open=true;manager.active='history';manager.history.scope={};manager.history.observe=()=>reads++;
-  manager.watchHistory();manager.watchHistory();assert.equal(installed,1);tick();await manager.historyWatch.drain();assert.equal(reads,1);
-  manager.active='scheduled';tick();assert.equal(reads,1);manager.active='history';manager.workspace.isConnected=false;tick();assert.equal(reads,1);
-  manager.stopHistoryWatch();assert.equal(cleared,1);assert.equal(manager.historyWatch,null);
+  manager.watchHistory();const watch=manager.historyWatch;manager.watchHistory();assert.equal(manager.historyWatch,watch);
+  await connection.signal('history');await watch.drain();assert.equal(reads,1);
+  manager.active='scheduled';await connection.signal('history');await watch.drain();assert.equal(reads,1);
+  manager.active='history';manager.workspace.isConnected=false;await connection.signal('history');await watch.drain();assert.equal(reads,1);
+  manager.stopHistoryWatch();assert.equal(manager.historyWatch,null);
 });
 test('Combined manager opens exactly one existing owner and switches tabs without a new window',async()=>{
   const {manager,events,tabs}=fixture();await manager.open('history');assert.deepEqual(events,['window',{name:'history',args:[true]}]);assert.equal(tabs[1]['aria-selected'],'true');assert.equal(tabs[0].tabIndex,-1);assert(tabs.every(tab=>!tab.disabled));

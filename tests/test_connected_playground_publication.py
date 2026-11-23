@@ -249,6 +249,18 @@ class ConnectedPlaygroundPublicationTests(
             )
         self.assertEqual(self.sends, [])
 
+    async def test_observed_current_never_requests_another_refresh(self):
+        target = await self.virtual()
+        with patch.object(target, "async_request_refresh") as refresh:
+            request = dict(collection=self.collection, target=self.descriptor.identity)
+            result = await self.send("alice", "target_observed", **request)
+            self.assertEqual(result["message"], json.loads(target.data.to_json()))
+            target.last_update_success = False
+            with self.assertRaises(LibraryError):
+                await self.send("alice", "target_observed", **request)
+            refresh.assert_not_called()
+        self.assertEqual(self.sends, [])
+
     async def test_normal_owned_publish_commits_virtual_current_and_history_once(self):
         target = await self.virtual()
         prepared = await self.prepare_virtual()
