@@ -87,6 +87,12 @@ async def installation(
         '{"op":"initialize","confirm":true}'
     )
     await hass.async_block_till_done()
+    # HA's general idle helper does not own this retained background worker.
+    # Finish fixture setup observations before the first browser captures policy.
+    observer = getattr(hass.data["vestahome_library"], "native_room_observer", None)
+    if observer is not None and observer.task is not None:
+        await observer.task
+    await hass.async_block_till_done()
     server = hass.http._server
     assert server is not None and server.is_serving()
     assert len(server.sockets) == 1

@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {dialogChrome,syncDialogChrome,savedFeedback,dismissRowEditOnOutsidePointer} from '../custom_components/vestahome/frontend/dialog-chrome.js';
+import {dialogChrome,syncDialogChrome,savedFeedback,dismissRowEditOnOutsidePointer,restoreActionFocus} from '../custom_components/vestahome/frontend/dialog-chrome.js';
+
+test('Completed reads restore only their own vacated focus and never steal a newer choice',()=>{
+  for(const mode of ['vacated','host','editor','outside','detached','disabled','unfocused']){
+    const document={body:{}},root={host:{},activeElement:null};let focused=0;
+    const button={ownerDocument:document,isConnected:mode!=='detached',disabled:mode==='disabled',focus(){focused++;}};
+    document.activeElement=mode==='outside'?{}:mode==='host'?root.host:document.body;
+    if(mode==='editor')root.activeElement={};
+    restoreActionFocus(root,button,mode!=='unfocused');
+    assert.equal(focused,['vacated','host'].includes(mode)?1:0,mode);
+  }
+});
 
 function node(text=''){return {textContent:text,dataset:{},children:[],attributes:{},append(...children){this.children.push(...children);},setAttribute(key,value){this.attributes[key]=value;},before(header){this.header=header;},click(){this.clicked=(this.clicked||0)+1;}};}
 function fixture(label){const original=node(label),title=node('Title'),dialog={addEventListener(){},querySelectorAll:()=>[original],querySelector(selector){if(selector.endsWith('h2'))return title;if(selector==='[data-close]')return original;return title.header?.children.find(child=>Object.hasOwn(child.dataset,'dialogDismiss'))||null;}};original.closest=()=>dialog;return {dialog,original,title};}

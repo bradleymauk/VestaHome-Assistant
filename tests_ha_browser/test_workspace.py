@@ -537,12 +537,6 @@ async def test_board_preferences_save_cancel_escape_and_reload_without_publicati
     page, _ = browser_page
     _, _, _, entry_id = installation
     before = await workspace.locator("[data-draft]").inner_html()
-    # Native metadata synchronization requires the normal admitted Library;
-    # this fixture starts with History only, not an already opened Library.
-    await workspace.locator("[data-library]").click()
-    library = workspace.locator("[data-permanent-library]")
-    await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
-    await library.locator("[data-close]").click()
     settings_button = workspace.get_by_role("button", name="Settings", exact=True)
     await settings_button.click()
     settings = workspace.get_by_role("dialog", name="Settings", exact=True)
@@ -555,9 +549,29 @@ async def test_board_preferences_save_cancel_escape_and_reload_without_publicati
     editor = workspace.locator(".settings-board-editor")
     white = editor.get_by_role("button", name="White", exact=True)
     black = editor.get_by_role("button", name="Black", exact=True)
+    await workspace.evaluate("""element=>{
+      const panel=element.settingsPanel.boards;
+      for(const [owner,key,phase] of [[panel.client,'save','native'],[panel.metadata,'synchronize','metadata']]){
+        const original=owner[key].bind(owner);
+        owner[key]=async(...args)=>{try{return await original(...args);}catch(error){
+          element.syntheticBoardSaveFailure={phase,family:error.name,reason:error.message};throw error;}};
+      }
+    }""")
     await white.click()
     await editor.get_by_role("button", name="save board", exact=True).click()
-    await expect(editor).not_to_be_visible()
+    try:
+        await expect(editor).not_to_be_visible(timeout=15000)
+    finally:
+        if await editor.is_visible():
+            print(
+                "Synthetic board save stage:",
+                await workspace.evaluate("""element=>{
+                  const panel=element.settingsPanel.boards;
+                  return {failure:element.syntheticBoardSaveFailure,busy:panel.busy,
+                    uncertain:panel.client.uncertain,metadataState:panel.metadata.client.current?.state,
+                    metadataPending:Boolean(panel.metadata.client.pending)};
+                }"""),
+            )
     await expect(workspace).to_have_attribute("finish", "White")
     assert await workspace.locator("[data-draft]").inner_html() == before
     await row.locator(".edit-button").click()

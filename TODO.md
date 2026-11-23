@@ -24,7 +24,10 @@ actual category double-click race was also found: an owned navigation retired
 its initiating row ticket before its pending edit could complete. Navigation now
 retains that ticket; other refreshes still retire it, and the existing completion
 checks retain authority, session and generation fencing. The focused paint suite
-passes 27 cases; the complete frontend gate passes all 1,576 tests with no skips.
+passes 27 cases. The guarded Refresh focus return also passes the complete
+1,577-case frontend gate, with no skips; it cannot steal focus from a newer
+editor or external control. Browser helpers now wait for actual page completion,
+not the initiating row intentionally kept enabled for a native double-click.
 The updated installed-browser matrix remains required.
 
 2026-11-23 publication checkpoint (BACK-150 / BACK-158):

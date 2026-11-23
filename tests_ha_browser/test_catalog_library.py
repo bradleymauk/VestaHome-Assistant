@@ -15,7 +15,6 @@ from tests_ha_browser.test_library import (
     save_dialog,
     seed,
     select_category,
-    shared_review,
 )
 from tests_ha_browser.test_workspace import browser_engine as browser_engine
 from tests_ha_browser.test_workspace import browser_page as browser_page
@@ -143,17 +142,21 @@ async def test_carousel_keyboard_and_horizontal_wheel_cross_only_bounded_thumbna
     await expect(rows).to_have_count(4)
     await rows.first.focus()
     await page.keyboard.press("End")
-    await expect(rows).to_have_count(4)
+    await expect(rows).to_have_count(3)
     await expect(rows.last).to_be_focused()
     await expect(rows.last).to_have_attribute("aria-pressed", "true")
     await page.keyboard.press("Home")
     await expect(rows).to_have_count(4)
     await expect(rows.first).to_be_focused()
     await library.locator("[data-items]").hover()
-    await page.mouse.wheel(400, 0)
-    await expect(rows).to_have_count(4)
+    for _ in range(5):
+        if await library.locator("[data-carousel-position]").inner_text() == "5–7 of 7":
+            break
+        await page.mouse.wheel(400, 0)
+        await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
+    await expect(rows).to_have_count(3)
     await expect(rows.first).to_be_enabled()
-    await expect(library.locator("[data-carousel-position]")).to_contain_text("4–7 of 7")
+    await expect(library.locator("[data-carousel-position]")).to_contain_text("5–7 of 7")
     await expect(library.locator("[data-carousel-next]")).to_be_disabled()
     assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
 
@@ -202,7 +205,9 @@ async def test_deleted_rows_show_type_and_target_named_recovery_or_confirmed_pur
         review = workspace.get_by_role("dialog", name="Delete permanently?", exact=True)
         await expect(review.locator("[data-close]")).to_be_focused()
         await expect(review.locator("[data-recovery-items]")).to_have_text("Purge target")
-        await expect(review.locator("p").first).to_have_text("Delete the 1 selected board?")
+        await expect(review.locator("p").first).to_have_text(
+            "Delete the 1 selected board? This cannot be undone."
+        )
         await review.locator("[data-close]").click()
         await expect(purge_target).to_be_visible()
         await purge_target.locator('[data-deleted-action="purge"]').click()
@@ -676,40 +681,26 @@ async def test_bulk_permanent_delete_cancel_confirm_and_reload_preserve_unselect
         )
         await expect(library.locator("[data-purge-selected]")).to_be_visible()
         await expect(library.locator("[data-purge]")).to_be_hidden()
-        previous = await workspace.evaluate(
-            "element=>JSON.stringify(element.libraryPanel.client.pending)"
-        )
         generation = int(
             await workspace.evaluate("element=>element.libraryPanel.pageScope.generation")
         )
         await library.locator("[data-purge-selected]").click()
         review = workspace.get_by_role("dialog", name="Delete permanently?", exact=True)
         await expect(review.locator("[data-close]")).to_be_focused()
-        await expect(review.locator("[data-recovery-items] li")).to_have_count(2)
-        await expect(review.locator("[data-recovery-items]")).to_contain_text("Candle")
+        # The review contains eligible rows only. Immutable originals cannot be
+        # promoted into a purge command by selecting them beside a user save.
+        await expect(review.locator("[data-recovery-items] li")).to_have_count(1)
+        await expect(review.locator("[data-recovery-items]")).not_to_contain_text("Candle")
         await expect(review.locator("[data-recovery-items]")).to_contain_text("Trash one")
-        await expect(review.locator("p").first).to_have_text("Delete the 2 selected boards?")
+        await expect(review.locator("p").first).to_have_text(
+            "Delete the 1 selected board? This cannot be undone."
+        )
         await review.locator("[data-close]").click()
         await expect(library.get_by_role("button", name="Trash one", exact=True)).to_be_visible()
         assert (
             int(await workspace.evaluate("element=>element.libraryPanel.pageScope.generation"))
             == generation
         )
-        await library.locator("[data-purge-selected]").click()
-        await review.locator("[data-submit]").click()
-        # Connected policy denies purging immutable bundled originals. A mixed
-        # batch must reject atomically, retaining the prior committed receipt
-        # without a new token or a partial saved purge.
-        await expect(review.locator("[data-error]")).not_to_be_empty()
-        assert (
-            await workspace.evaluate("element=>JSON.stringify(element.libraryPanel.client.pending)")
-            == previous
-        )
-        refused = await workspace.evaluate(
-            "async element=>(await element.libraryPanel.client.page('page_items',{trashed:true,limit:32})).generation"
-        )
-        assert int(refused) == generation
-        await review.locator("[data-close]").click()
         await expect(library.get_by_role("button", name="Candle", exact=True)).to_be_visible()
         await expect(library.get_by_role("button", name="Trash one", exact=True)).to_be_visible()
         await library.get_by_role("button", name="Trash two", exact=True).click()
@@ -725,7 +716,7 @@ async def test_bulk_permanent_delete_cancel_confirm_and_reload_preserve_unselect
         await library.locator("[data-purge-selected]").click()
         await review.locator("[data-submit]").click()
         await expect(review).not_to_be_visible()
-        await expect(library.locator("[data-status]")).to_contain_text("Permanently deleted 2")
+        await expect(library.locator("[data-status]")).to_be_empty()
         assert (
             int(await workspace.evaluate("element=>element.libraryPanel.pageScope.generation"))
             == generation + 1
@@ -773,7 +764,7 @@ async def test_restore_all_bundled_without_replacements_restores_across_categori
         publish.assert_not_called()
 
 
-async def test_catalog_preview_confirmation_replacement_reload_and_original_restore(
+async def test_catalog_preview_save_cancel_replacement_reload_and_original_restore(
     installation, browser_page, hass
 ):
     workspace = await open_workspace(installation, browser_page)
@@ -790,21 +781,23 @@ async def test_catalog_preview_confirmation_replacement_reload_and_original_rest
         await candle.click()
         await expect(library.locator("[data-rename]")).not_to_be_visible()
         await expect(library.locator("[data-detail] .cell")).to_have_count(132)
+        before = await preview_colors(library)
         await library.locator("[data-close]").click()
 
         await workspace.locator("[data-input]").focus()
         await page.keyboard.insert_text("NEW")
         save = await save_dialog(workspace)
         await save.locator("[data-library-name]").fill("Candle")
+        await save.locator("[data-close]").click()
+        library = await library_dialog(workspace)
+        await select_category(library, "Birthday")
+        await library.get_by_role("button", name="Candle", exact=True).click()
+        assert await preview_colors(library) == before
+        await library.locator("[data-close]").click()
+        save = await save_dialog(workspace)
+        await save.locator("[data-library-name]").fill("Candle")
         await save.locator("[data-submit]").click()
-        overwrite = await shared_review(workspace)
-        await expect(overwrite.locator("[data-before] .cell")).to_have_count(132)
-        await expect(overwrite.locator("[data-after] .cell").first).to_have_text("N")
-        await expect(overwrite.locator("[data-close]")).to_be_focused()
-        await overwrite.locator("[data-close]").click()
-        await expect(save).to_be_visible()
-        await save.locator("[data-submit]").click()
-        await confirm_shared_change(workspace, saving=True)
+        await confirm_shared_change(workspace)
         await expect(save).not_to_be_visible()
         await page.reload()
         await expect(workspace.locator("[data-library]")).to_be_enabled()

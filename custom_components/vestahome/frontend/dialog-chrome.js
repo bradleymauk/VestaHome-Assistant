@@ -1,6 +1,15 @@
 import {UI_LABELS} from './board-labels.js';
 
 const saveFeedbacks=new WeakMap();
+// Native disabled buttons lose focus during an asynchronous read. Restore only
+// that vacated focus, never a newer editor, external control or dialog choice.
+export function restoreActionFocus(root,button,wasFocused){
+  const document=button?.ownerDocument;
+  if(!wasFocused||!button?.isConnected||button.disabled||root.activeElement||!document)return;
+  if(document.activeElement!==document.body&&document.activeElement!==root.host)return;
+  button.focus();
+}
+
 // Change only overlaid paint, never the label's measured size or commit outcome.
 export function savedFeedback(button,{label:feedbackLabel='Saved'}={}){
   if(!button?.isConnected)return Promise.resolve();

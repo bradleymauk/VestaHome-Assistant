@@ -1,5 +1,5 @@
 import { Draft, EDIT_TEXT, ROWS, COLUMNS, CELL_COUNT, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionLimit, transitionOptions, applicationPreviewTimeline, PreviewPlayer, CurrentVisual } from './editor.js';
-import {dialogChrome,dismissDialogOnEscape,savedFeedback} from './dialog-chrome.js';
+import {dialogChrome,dismissDialogOnEscape,savedFeedback,restoreActionFocus} from './dialog-chrome.js';
 import { BoardSession } from './session.js';
 import {actionIcon} from './action-icons.js';
 import { styles } from './styles.js';
@@ -125,8 +125,12 @@ class VestaHomeView extends HTMLElement {
     this.refresh.onclick = async () => {
       if (this.refresh.disabled) return;
       if (!this.session.ready) { await this.load(); return; }
-      const generation=this.session.generation;
-      if(await this.session.refresh()&&this.isConnected&&generation===this.session.generation)await savedFeedback(this.refresh,{label:'Board refreshed'});
+      const generation=this.session.generation,wasFocused=this.shadowRoot.activeElement===this.refresh;
+      try{
+        if(await this.session.refresh()&&this.isConnected&&generation===this.session.generation)await savedFeedback(this.refresh,{label:'Board refreshed'});
+      }finally{
+        if(this.isConnected&&generation===this.session.generation)restoreActionFocus(this.shadowRoot,this.refresh,wasFocused);
+      }
     };
     this.copyLiveButton = this.shadowRoot.querySelector('[data-copy-live]');
     if(this.copyLiveButton){help(this.copyLiveButton,COPY_LIVE_HELP);this.copyLiveButton.onclick=()=>this.copyLive();}

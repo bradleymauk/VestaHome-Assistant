@@ -11,6 +11,18 @@ async def dismiss_tooltip(workspace, page):
         await expect(tooltip).to_have_count(0)
 
 
+async def carousel_window(library, direction, position):
+    """Scroll the admitted four cards before expecting another bounded read."""
+    status = library.locator("[data-carousel-position]")
+    arrow = library.locator(f"[data-carousel-{direction}]")
+    for _ in range(5):
+        if await status.inner_text() == position:
+            return
+        await arrow.click()
+        await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
+    await expect(status).to_have_text(position)
+
+
 async def select_category(library, name):
     """Select a category through the actual Boards rail, never hidden form state."""
     await expect(library.locator("[data-refresh-library]")).to_be_enabled()
@@ -23,4 +35,8 @@ async def select_category(library, name):
     await row.click()
     await expect(row).to_have_attribute("aria-pressed", "true")
     await expect(row).to_be_enabled()
+    # The initiating row stays enabled so native double-click can finish while
+    # its read is pending. It is not the completion signal for the next action.
+    await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
+    await expect(library).to_have_attribute("aria-busy", "false")
     await expect(library.locator("[data-refresh-library]")).to_be_enabled()

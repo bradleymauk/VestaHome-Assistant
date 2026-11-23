@@ -490,8 +490,9 @@ async def test_command_layout_matches_wpf_action_placement(installation, browser
     if width > 1100:
         assert abs(geometry["preview"]["bottom"] - geometry["send"]["bottom"]) < 2
         assert abs(geometry["send"]["bottom"] - geometry["summary"]["bottom"]) < 2
-        assert abs(geometry["send"]["y"] - geometry["preview"]["y"]) < 2
-    assert abs(geometry["send"]["height"] - 44) < 2
+        assert geometry["send"]["y"] < geometry["preview"]["y"]
+    # Now fills the shared date/recurrence area, as explicitly required for WPF parity.
+    assert abs(geometry["send"]["height"] - 96) < 2
     for selector in ("[data-step-size]", "[data-step-delay]"):
         assert (
             await workspace.locator(selector).evaluate(

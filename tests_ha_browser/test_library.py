@@ -11,7 +11,7 @@ from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.library_host import DATA_KEY
 from custom_components.vestahome.library_initialization import InstallationLibrary
 from tests_ha_browser.library_seed import connected_change
-from tests_ha_browser.library_ui import select_category
+from tests_ha_browser.library_ui import carousel_window, select_category
 from tests_ha_browser.test_workspace import browser_engine as browser_engine
 from tests_ha_browser.test_workspace import browser_page as browser_page
 from tests_ha_browser.test_workspace import open_workspace
@@ -82,27 +82,12 @@ def item_action(library, action):
     )
 
 
-async def shared_review(workspace):
-    """An overwrite keeps the WPF-style save preview, without a second checkbox."""
-    review = workspace.locator("dialog[data-save-review]")
-    await expect(review).to_be_visible()
-    await expect(review.locator("[data-close]")).to_be_focused()
-    await expect(review.locator("[data-save-confirm]")).to_be_enabled()
-    await expect(review.locator("[data-confirm]")).to_have_count(0)
-    return review
-
-
-async def confirm_shared_change(workspace, *, saving=False):
-    if saving:
-        review = await shared_review(workspace)
-        await review.locator("[data-save-confirm]").click()
-        await expect(review).not_to_be_visible()
-    else:
-        # Ordinary prepared warnings are covered by the submitted user intent.
-        # Callers still verify the resulting rows, receipts and destructive review.
-        await expect(
-            workspace.get_by_role("dialog", name="Review Shared Library change", exact=True)
-        ).not_to_be_visible()
+async def confirm_shared_change(workspace):
+    """Assert direct intent; callers verify rows/receipts and permanent purge review."""
+    await expect(
+        workspace.get_by_role("dialog", name="Review Shared Library change", exact=True)
+    ).not_to_be_visible()
+    await expect(workspace.locator("dialog[data-save-review]")).not_to_be_visible()
 
 
 async def seed(hass, name):
@@ -327,12 +312,12 @@ async def test_graphics_fetches_only_visible_thumbnails_and_revalidates_selectio
         await expect(rendered.locator(".cell").nth(1)).to_have_attribute("data-color", "Yellow")
         await expect(rendered.locator("[data-thumbnail]")).to_have_attribute("aria-hidden", "true")
         await expect(library.locator("[data-carousel-prev]")).to_be_disabled()
-        await library.locator("[data-carousel-next]").click()
+        await carousel_window(library, "next", "5–8 of 32")
         await expect(library.locator("[data-carousel-position]")).to_contain_text("5–8 of 32")
         await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
         assert reads.call_count == 8
         await expect(rendered).to_have_count(0)
-        await library.locator("[data-carousel-prev]").click()
+        await carousel_window(library, "prev", "1–4 of 32")
         await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
         assert reads.call_count == 12
         await rendered.click()
@@ -618,6 +603,8 @@ async def test_category_unknown_commit_reconciles_original_without_second_remova
     await select_category(library, "Birthday")
     await category_action(workspace, library, "Delete")
     remove = workspace.get_by_role("dialog", name="Remove category", exact=True)
+    await expect(remove).to_be_visible()
+    await expect(remove.locator("[data-keep-category]")).to_be_enabled()
     owner = hass.data[DATA_KEY]
     repository = await hass.async_add_executor_job(
         lambda: (
@@ -789,7 +776,8 @@ async def test_permanent_dialog_bounds_cancel_and_missing_board_recovery(
     await page.reload()
     unavailable = workspace.locator("dialog.workspace-error")
     await expect(unavailable).to_be_visible()
-    await expect(unavailable).to_contain_text("No boards are configured")
+    # Unloading retains the configured entry: this is setup retry, not no entries.
+    await expect(unavailable).to_contain_text("VestaHome Assistant is waiting to start")
     await expect(unavailable.get_by_role("button", name="Check again")).to_be_enabled()
 
 
