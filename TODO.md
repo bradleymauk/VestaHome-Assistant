@@ -1,5 +1,23 @@
 # VestaHome Assistant work status
 
+2026-11-23 delivery automation (ENG-009 / BACK-040):
+The previous publication is accepted: all 19 hosted validation jobs passed at
+dfb01fa; the installed 469-file runtime and served frontend match current runtime
+source. No runtime file changes or HA restart belong to this automation pass.
+Foundation now has two exhaustive module partitions per OS and a fail-closed
+inventory aggregate; the unchanged storage scale gate runs independently on both
+platforms. Weekly Maintenance calls the complete Validation workflow. Successful
+full main-push validation produces exact-commit code-only development bundles,
+without publishing HACS releases or deploying to the LAN. Grouped pinned Actions
+upgrade PRs are configured. The four new delivery regressions and full 2,362-case
+offline foundation gate pass with zero skips. Current workflow behavior is in
+docs/DELIVERY_AUTOMATION.md; VestaHome/TODO.md owns cross-repository follow-through.
+
+## Historical checkpoint notes
+
+The dated snapshots below record intermediate investigation, not current pending
+acceptance. Their later passing publication supersedes former deployment/CI holds.
+
 2026-11-23 hosted CI follow-through (ENG-009 / BACK-040):
 The Windows Foundation failure occurred during synthetic session setup, at the
 test bridge's five-second worker completion bound. The test-only bound is now

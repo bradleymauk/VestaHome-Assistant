@@ -1,5 +1,9 @@
 # VestaHome Assistant
 
+Delivery automation is documented in [docs/DELIVERY_AUTOMATION.md](docs/DELIVERY_AUTOMATION.md):
+complete partitioned CI, weekly validation and exact-commit development code
+artifacts. These workflows do not publish a HACS release or deploy to live HA.
+
 Board previews use the same measured Flagship housing and fitted bit geometry as
 WPF. `preview-geometry-contracts.lock.json` independently authenticates the inert
 profile; `tools/import_preview_geometry.py --source C:\Dev\Vestaboard` imports only

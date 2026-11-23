@@ -39,7 +39,7 @@ class LibraryProbeTests(unittest.TestCase):
         jobs = parse_workflow(
             (ROOT / ".github/workflows/validation.yml").read_text(encoding="utf-8")
         )["jobs"]
-        job = jobs["offline-foundation"]
+        job = jobs["library-scale"]
         self.assertEqual(set(job["strategy"]["matrix"]["os"]), {"ubuntu-24.04", "windows-2025"})
         self.assertIn(
             "python -B -W error tools/validate_library_storage.py",

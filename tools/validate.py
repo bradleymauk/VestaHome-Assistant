@@ -1,5 +1,6 @@
 """Offline foundation gate: pinned contracts, source hygiene and all tests."""
 
+import argparse
 import ast
 import hashlib
 import importlib.metadata
@@ -122,7 +123,35 @@ def passed_required_tests(result):
     )
 
 
+def test_cases(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from test_cases(item)
+        else:
+            yield item
+
+
+def partition_suite(suite, index, count):
+    if not 1 <= index <= count <= 8:
+        raise ValueError("Use a one-based shard within a maximum of eight.")
+    cases = list(test_cases(suite))
+    inventory = [case.id() for case in cases]
+    if len(inventory) != len(set(inventory)):
+        raise ValueError("Duplicate test IDs cannot establish complete shard coverage.")
+    # Keep module fixtures together and preserve unittest discovery order.
+    selected = [
+        case
+        for case in cases
+        if int(hashlib.sha256(type(case).__module__.encode()).hexdigest(), 16) % count == index - 1
+    ]
+    return unittest.TestSuite(selected), sorted(inventory), sorted(case.id() for case in selected)
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--shard", default="1/1")
+    arguments = parser.parse_args()
+    index, count = (int(value) for value in arguments.shard.split("/"))
     warnings.simplefilter("error")
     check_toolchain()
     sys.addaudithook(deny_network)
@@ -138,8 +167,28 @@ def main():
 
     check_hashtags()
     suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"))
+    suite, inventory, selected = partition_suite(suite, index, count)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
-    if not passed_required_tests(result):
+    passed = passed_required_tests(result) and result.testsRun == len(selected)
+    evidence = ROOT / "artifacts/foundation"
+    evidence.mkdir(parents=True, exist_ok=True)
+    (evidence / f"shard-{index}.json").write_text(
+        json.dumps(
+            {
+                "platform": platform.system(),
+                "index": index,
+                "count": count,
+                "inventory": inventory,
+                "selected": selected,
+                "executed": result.testsRun,
+                "passed": passed,
+            },
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    if not passed:
         return 1
     print("Offline foundation gate passed; HA/runtime/HACS/device validation not included.")
     return 0

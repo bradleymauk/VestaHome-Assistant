@@ -1,0 +1,17 @@
+name: Weekly Maintenance
+
+on:
+  schedule:
+    - cron: '23 10 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: assistant-weekly-maintenance
+  cancel-in-progress: true
+
+jobs:
+  complete-validation:
+    uses: ./.github/workflows/validation.yml

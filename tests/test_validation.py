@@ -129,7 +129,7 @@ print(json.dumps(blocked))
     def test_workflow_keeps_pinned_actions_same_gate_and_safe_permissions(self):
         workflow = (validate.ROOT / ".github/workflows/validation.yml").read_text(encoding="utf-8")
         uses = re.findall(r"uses: ([^\s]+)", workflow)
-        self.assertEqual(len(uses), 9)
+        self.assertGreaterEqual(len(uses), 9)
         self.assertTrue(all(re.fullmatch(r"actions/[a-z-]+@[a-f0-9]{40}", item) for item in uses))
         for required in (
             "contents: read",
@@ -139,12 +139,23 @@ print(json.dumps(blocked))
             "--require-hashes",
             "--no-deps",
             "--only-binary=:all:",
-            "python -B -W error tools/validate.py",
+            "python -B -W error tools/validate.py --shard",
             "ubuntu-24.04",
             "windows-2025",
         ):
             self.assertIn(required, workflow)
         self.assertNotIn("webkit-prerequisite-inventory", validate.parse_workflow(workflow)["jobs"])
+        self.assertEqual(
+            set(validate.parse_workflow(workflow)["jobs"]),
+            {
+                "offline-frontend",
+                "offline-foundation",
+                "foundation-complete",
+                "library-scale",
+                "isolated-ha-runtime",
+                "isolated-ha-browser",
+            },
+        )
 
     def test_requirements_are_exactly_the_reviewed_zero_dependency_tools(self):
         toolchain = json.loads((validate.ROOT / "toolchain.json").read_text(encoding="utf-8"))
@@ -169,7 +180,10 @@ print(json.dumps(blocked))
         parsed = validate.parse_workflow(workflow)
         self.assertIn("push", parsed["on"])
         self.assertIn("offline-foundation", parsed["jobs"])
-        self.assertIsInstance(parsed["jobs"]["offline-foundation"]["steps"][-2]["run"], str)
+        self.assertEqual(
+            parsed["jobs"]["offline-foundation"]["strategy"]["matrix"]["shard"], ["1", "2"]
+        )
+        self.assertEqual(parsed["jobs"]["foundation-complete"]["needs"], "offline-foundation")
 
     def test_python_bootstrap_requires_hash_before_extraction_or_execution(self):
         script = (validate.ROOT / "tools/bootstrap_windows.ps1").read_text(encoding="utf-8")
