@@ -7,6 +7,7 @@ from homeassistant.helpers import area_registry, device_registry
 
 from custom_components.vestahome import async_setup
 from custom_components.vestahome.board_settings_host import DATA_KEY
+from custom_components.vestahome.library_host import DATA_KEY as LIBRARY_KEY
 from tests_ha.test_websocket import dispatch
 from tests_ha.test_websocket import loaded as loaded
 from tests_ha.ws_helpers import connection
@@ -14,6 +15,11 @@ from tests_ha.ws_helpers import connection
 
 async def request(hass, action="read", settings=None, *, admin=True):
     await hass.async_block_till_done()
+    observer = hass.data[LIBRARY_KEY].native_room_observer
+    if observer is not None and observer.task is not None:
+        # HA's general idle helper does not own this retained metadata worker.
+        # Finish the synthetic Area event before submitting the next user action.
+        await observer.task
     client, responses = connection(hass, admin=admin)
     command = {"id": 1, "type": "vestahome/board_management", "action": action}
     if settings is not None:
