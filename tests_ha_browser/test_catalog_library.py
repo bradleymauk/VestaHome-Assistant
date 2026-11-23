@@ -11,6 +11,7 @@ from tests_ha_browser.test_library import (
     create_category,
     item_action,
     library_dialog,
+    reopen_library,
     save_dialog,
     seed,
     select_category,
@@ -86,7 +87,7 @@ async def test_library_stable_tabs_empty_graphics_divider_and_modal_category_cre
     await expect(separator).to_have_attribute("aria-valuenow", "130")
     await separator.press("ArrowRight")
     await expect(separator).to_have_attribute("aria-valuenow", "140")
-    await expect(library.locator('[data-view="saved"]')).to_have_count(0)
+    await expect(library.locator('[data-view="saved"]')).to_have_count(1)
     for view in ("deleted", "graphics"):
         await library.locator(f'[data-view="{view}"]').click()
         await expect(library.locator("[data-refresh-library]")).to_be_enabled()
@@ -142,7 +143,7 @@ async def test_carousel_keyboard_and_horizontal_wheel_cross_only_bounded_thumbna
     await expect(rows).to_have_count(4)
     await rows.first.focus()
     await page.keyboard.press("End")
-    await expect(rows).to_have_count(3)
+    await expect(rows).to_have_count(4)
     await expect(rows.last).to_be_focused()
     await expect(rows.last).to_have_attribute("aria-pressed", "true")
     await page.keyboard.press("Home")
@@ -150,9 +151,9 @@ async def test_carousel_keyboard_and_horizontal_wheel_cross_only_bounded_thumbna
     await expect(rows.first).to_be_focused()
     await library.locator("[data-items]").hover()
     await page.mouse.wheel(400, 0)
-    await expect(rows).to_have_count(3)
+    await expect(rows).to_have_count(4)
     await expect(rows.first).to_be_enabled()
-    await expect(library.locator("[data-carousel-position]")).to_contain_text("5–7 of 7")
+    await expect(library.locator("[data-carousel-position]")).to_contain_text("4–7 of 7")
     await expect(library.locator("[data-carousel-next]")).to_be_disabled()
     assert await workspace.evaluate("element=>element.draft.snapshot()") == draft
 
@@ -522,7 +523,7 @@ async def test_mixed_catalog_carousel_drag_order_move_and_new_category_survive_r
         "value"
     )
     await change(hass, "move", *created.references[0], birthday)
-    await library.locator("[data-refresh-library]").click()
+    await reopen_library(workspace, library)
     await select_category(library, "Birthday")
     await library.locator('[data-view="graphics"]').click()
     labels = library.locator("[data-items] .item-label")
@@ -803,7 +804,7 @@ async def test_catalog_preview_confirmation_replacement_reload_and_original_rest
         await overwrite.locator("[data-close]").click()
         await expect(save).to_be_visible()
         await save.locator("[data-submit]").click()
-        await confirm_shared_change(workspace)
+        await confirm_shared_change(workspace, saving=True)
         await expect(save).not_to_be_visible()
         await page.reload()
         await expect(workspace.locator("[data-library]")).to_be_enabled()

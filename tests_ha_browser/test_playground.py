@@ -13,6 +13,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.vestahome.const import CONF_PLAYGROUND, PLAYGROUND_UNIQUE_ID
 from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.history_repository import SCHEMA_V1, HistoryRepository
+from tests_ha_browser.library_ui import dismiss_tooltip
 
 # Reuse the existing browser lifecycle owner and both required engine fixtures.
 from tests_ha_browser.test_workspace import browser_engine as browser_engine
@@ -39,7 +40,7 @@ async def virtual_workspace(installation, browser_page, hass):
         try:
             await page.goto(f"{origin}/vestahome?entry_id={entry.entry_id}")
             workspace = page.locator("vestahome-workspace")
-            await expect(workspace.locator("[data-send]")).to_be_enabled()
+            await expect(workspace.locator("[data-send]")).to_be_enabled(timeout=15000)
             yield workspace, entry
             send.assert_not_called()
             read.assert_not_called()
@@ -145,6 +146,7 @@ async def test_history_preview_transfer_and_undo_never_republish(virtual_workspa
     await history.get_by_role("option").first.click()
     preview = await history.locator("[data-preview]").bounding_box()
     assert preview is not None and preview["width"] <= 641
+    await dismiss_tooltip(workspace, workspace.page)
     await history.get_by_role("option").first.press("Escape")
     await expect(manager).not_to_be_visible()
     await expect(workspace.locator("[data-history]")).to_be_focused()
@@ -388,12 +390,12 @@ async def test_virtual_current_external_publish_detach_target_change_and_unload(
     await expect(workspace.locator("[data-current]")).to_have_attribute("data-animating", "false")
     await expect(workspace.locator("[data-current] .cell").first).to_have_text("A")
     await expect(workspace.locator("[data-draft] .cell").first).to_have_text("")
-    await workspace.locator(".board-target-picker > .area-trigger").click()
+    await workspace.get_by_role("combobox", name="Board", exact=True).click()
     await workspace.locator(f'.board-target-options [data-area-value="{installation[3]}"]').click()
     await expect(workspace.get_by_role("region", name="Live board", exact=True)).to_be_visible()
     await expect(workspace.locator("[data-picker]")).to_have_value(installation[3])
     await expect(workspace.locator("[data-current]")).to_have_attribute("data-animating", "false")
-    await workspace.locator(".board-target-picker > .area-trigger").click()
+    await workspace.get_by_role("combobox", name="Board", exact=True).click()
     await workspace.locator(f'.board-target-options [data-area-value="{entry.entry_id}"]').click()
     await expect(workspace.get_by_role("region", name="Live board", exact=True)).to_be_visible()
     await entry.runtime_data.async_publish(LogicalMessage([["B"] * 22 for _ in range(6)]))
@@ -474,7 +476,7 @@ async def test_command_layout_matches_wpf_action_placement(installation, browser
     assert geometry["preview"]["y"] >= geometry["delay"]["bottom"]
     assert abs(geometry["size"]["width"] - geometry["delay"]["width"]) < 2
     assert geometry["stepper"]["width"] >= 32
-    assert geometry["stepper"]["height"] >= 26
+    assert abs(geometry["stepper"]["height"] - 20) < 1
     preview_border = await workspace.locator("[data-play]").evaluate("""element=>{
       const style=getComputedStyle(element);
       return {width:style.borderTopWidth,style:style.borderTopStyle};

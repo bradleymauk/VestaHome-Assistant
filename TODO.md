@@ -17,6 +17,16 @@ same pending original. Board-management drafts include polling cadence, and
 board-settings failures retain their sanitized response in assertion diagnostics.
 These changes affect tests only; fresh installed-HA acceptance remains required.
 
+The installed HA runtime now passes all 318 cases. Browser acceptance is being
+aligned with the retained-thumbnail cache, restored Saved tab, inline schedule
+controls, durable outcome recovery and removed ordinary-warning dialogs. An
+actual category double-click race was also found: an owned navigation retired
+its initiating row ticket before its pending edit could complete. Navigation now
+retains that ticket; other refreshes still retire it, and the existing completion
+checks retain authority, session and generation fencing. The focused paint suite
+passes 27 cases; the complete frontend gate passes all 1,576 tests with no skips.
+The updated installed-browser matrix remains required.
+
 2026-11-23 publication checkpoint (BACK-150 / BACK-158):
 The complete pending integration passes the pinned offline foundation gate
 (2,358 tests) and frontend gate (1,575 tests). The frontend gate requires the

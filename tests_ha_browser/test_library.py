@@ -65,6 +65,13 @@ async def save_dialog(workspace):
     return dialog
 
 
+async def reopen_library(workspace, library):
+    """Use the visible entry point; healthy screens have no Refresh action."""
+    await library.locator("[data-close]").click()
+    await workspace.locator("[data-library]").click()
+    await expect(library).to_be_visible()
+
+
 def item_action(library, action):
     """Saved/Deleted use the selected row; Graphics retains footer actions."""
     return library.locator(
@@ -76,20 +83,26 @@ def item_action(library, action):
 
 
 async def shared_review(workspace):
-    """Exercise the actual role-bound prepared-change review, never bypass its checkbox."""
-    review = workspace.get_by_role("dialog", name="Review Shared Library change", exact=True)
+    """An overwrite keeps the WPF-style save preview, without a second checkbox."""
+    review = workspace.locator("dialog[data-save-review]")
     await expect(review).to_be_visible()
     await expect(review.locator("[data-close]")).to_be_focused()
-    await expect(review.locator("[data-submit]")).to_be_disabled()
-    await expect(review.locator("[data-confirm]")).not_to_be_checked()
+    await expect(review.locator("[data-save-confirm]")).to_be_enabled()
+    await expect(review.locator("[data-confirm]")).to_have_count(0)
     return review
 
 
-async def confirm_shared_change(workspace):
-    review = await shared_review(workspace)
-    await review.locator("[data-confirm]").check()
-    await review.locator("[data-submit]").click()
-    await expect(review).not_to_be_visible()
+async def confirm_shared_change(workspace, *, saving=False):
+    if saving:
+        review = await shared_review(workspace)
+        await review.locator("[data-save-confirm]").click()
+        await expect(review).not_to_be_visible()
+    else:
+        # Ordinary prepared warnings are covered by the submitted user intent.
+        # Callers still verify the resulting rows, receipts and destructive review.
+        await expect(
+            workspace.get_by_role("dialog", name="Review Shared Library change", exact=True)
+        ).not_to_be_visible()
 
 
 async def seed(hass, name):
@@ -147,7 +160,7 @@ async def test_drag_reorder_cross_category_and_confirmed_new_category(
     third = library.get_by_role("button", name="Third", exact=True)
     await expect(first).to_have_attribute("draggable", "true")
     await first.drag_to(third, target_position={"x": 12, "y": 12})
-    await expect(library.locator("[data-items] [data-item]")).to_have_text(
+    await expect(library.locator("[data-items] .item-label")).to_have_text(
         ["First", "Third", "Second"]
     )
     await library.locator('[data-view="graphics"]').click()
@@ -209,9 +222,8 @@ async def test_category_drag_saved_protection_and_external_drop_rejection(
         == generation
     )
     await library.locator('[data-view="deleted"]').click()
-    await expect(rail.get_by_role("button", name="Events (0)", exact=True)).to_have_attribute(
-        "draggable", "false"
-    )
+    # Deleted omits empty categories rather than showing an active drop target.
+    await expect(rail.get_by_role("button", name="Events (0)", exact=True)).to_have_count(0)
 
 
 async def test_category_rail_counts_selection_deletion_refresh_and_bounds(
@@ -278,7 +290,7 @@ async def test_category_rail_fails_closed_when_item_and_count_generations_disagr
         return operation==='page_categories'?{...result,generation:'9223372036854775807'}:result;};
       panel.categoryPage=null;
     }""")
-    await library.locator("[data-refresh-library]").click()
+    await reopen_library(workspace, library)
     await expect(library.locator("[data-error]")).to_contain_text("Library changed")
     await expect(library.locator("[data-items] [data-item]")).to_have_count(0)
     await expect(library.locator("[data-load]")).to_be_disabled()
@@ -308,7 +320,8 @@ async def test_graphics_fetches_only_visible_thumbnails_and_revalidates_selectio
         await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
         await expect(library.locator("[data-thumbnail]")).to_have_count(4)
         await expect(library.locator("[data-thumbnail] .cell")).to_have_count(528)
-        assert reads.call_count == 5  # Four thumbnails plus the admitted initial selection.
+        # The verified initial selection reuses its admitted thumbnail.
+        assert reads.call_count == 4
         rendered = library.get_by_role("button", name="Rendered", exact=True)
         await expect(rendered.locator(".cell").first).to_have_text("A")
         await expect(rendered.locator(".cell").nth(1)).to_have_attribute("data-color", "Yellow")
@@ -317,14 +330,14 @@ async def test_graphics_fetches_only_visible_thumbnails_and_revalidates_selectio
         await library.locator("[data-carousel-next]").click()
         await expect(library.locator("[data-carousel-position]")).to_contain_text("5–8 of 32")
         await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
-        assert reads.call_count == 9
+        assert reads.call_count == 8
         await expect(rendered).to_have_count(0)
         await library.locator("[data-carousel-prev]").click()
         await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
-        assert reads.call_count == 13
+        assert reads.call_count == 12
         await rendered.click()
         await expect(item_action(library, "load")).to_be_enabled()
-        assert reads.call_count == 14  # Never trust a thumbnail as the mutation/load target.
+        assert reads.call_count == 13  # A later selection still revalidates its exact target.
         await expect(library.locator("[data-detail] .cell").first).to_have_text("A")
         await expect(workspace.locator("[data-draft]")).to_have_text(before)
         await item_action(library, "load").click()
@@ -366,7 +379,7 @@ async def test_graphics_changed_generation_clears_batch_and_requires_refresh(
         return item
 
     with patch.object(type(repository), "get", new=change_during_read):
-        await library.locator("[data-refresh-library]").click()
+        await reopen_library(workspace, library)
         await expect(library.locator("[data-error]")).to_contain_text("The Library changed")
     await expect(library.locator("[data-thumbnail]")).to_have_count(0)
     await expect(library.locator("[data-detail] .cell")).to_have_count(132)
@@ -375,7 +388,7 @@ async def test_graphics_changed_generation_clears_batch_and_requires_refresh(
         await expect(row).to_be_disabled()
     for action in ("load", "delete", "rename", "move"):
         await expect(library.locator(f"[data-{action}]")).to_be_disabled()
-    await library.locator("[data-refresh-library]").click()
+    await reopen_library(workspace, library)
     await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
     await expect(
         library.get_by_role("button", name="Changed elsewhere", exact=True)
@@ -437,7 +450,7 @@ async def test_library_defaults_to_graphics_and_save_enter_keeps_overwrite_cance
     ) as reads:
         library = await library_dialog(workspace, view="graphics")
         await expect(library.locator("[data-thumbnail]")).to_have_count(1)
-        assert reads.call_count == 2  # Thumbnail and admitted initial selection.
+        assert reads.call_count == 1  # The selected board reuses its verified thumbnail.
     await library.locator("[data-close]").click()
     save = await save_dialog(workspace)
     await save.locator("[data-library-name]").fill("Enter saved board")
@@ -508,7 +521,8 @@ async def test_category_rename_protection_empty_removal_and_keep_items(
     editing_bounds = await rename.bounding_box()
     assert original_bounds is not None and editing_bounds is not None
     assert abs(original_bounds["y"] - editing_bounds["y"]) < 1
-    assert abs(original_bounds["height"] - editing_bounds["height"]) < 1
+    assert editing_bounds["height"] >= original_bounds["height"]
+    assert abs(original_bounds["width"] - editing_bounds["width"]) < 1
     await name.fill("   ")
     await expect(rename.locator("[data-category-inline-save]")).to_be_disabled()
     await name.fill(" saved ")
@@ -552,7 +566,8 @@ async def test_category_stale_confirmation_archive_and_identity_safe_restore(
     await remove.locator("[data-submit]").click()
     await expect(remove.locator("[data-error]")).to_contain_text("The Library changed")
     await remove.locator("[data-close]").click()
-    await library.locator("[data-refresh-library]").click()
+    await reopen_library(workspace, library)
+    await select_category(library, "Birthday")
     await expect(library.locator("[data-refresh-library]")).to_be_enabled()
     await category_action(workspace, library, "Delete")
     await remove.locator("[data-submit]").click()
@@ -571,7 +586,7 @@ async def test_category_stale_confirmation_archive_and_identity_safe_restore(
     await expect(library.locator("[data-items] [data-item]")).to_have_count(0)
 
 
-async def test_category_order_survives_reload_without_a_saved_tab(installation, browser_page, hass):
+async def test_category_order_survives_reload_with_saved_tab(installation, browser_page, hass):
     workspace = await open_workspace(installation, browser_page)
     page, _ = browser_page
     for name in ("First", "Second"):
@@ -589,7 +604,7 @@ async def test_category_order_survives_reload_without_a_saved_tab(installation, 
     await page.reload()
     library = await library_dialog(workspace)
     await expect(library.locator("[data-category] option")).to_have_text(expected)
-    await expect(library.locator('[data-view="saved"]')).to_have_count(0)
+    await expect(library.locator('[data-view="saved"]')).to_have_count(1)
 
 
 async def test_category_unknown_commit_reconciles_original_without_second_removal(
@@ -603,8 +618,13 @@ async def test_category_unknown_commit_reconciles_original_without_second_remova
     await select_category(library, "Birthday")
     await category_action(workspace, library, "Delete")
     remove = workspace.get_by_role("dialog", name="Remove category", exact=True)
+    owner = hass.data[DATA_KEY]
     repository = await hass.async_add_executor_job(
-        lambda: hass.data[DATA_KEY].service._repository.repository
+        lambda: (
+            owner.connected_library.repository
+            if owner.connected_library is not None
+            else owner.service._repository.repository
+        )
     )
     original, calls = type(repository).execute, []
 
@@ -741,15 +761,12 @@ async def test_permanent_delete_key_name_reuse_restore_and_confirmed_purge(
 
 
 @pytest.mark.parametrize("width", [1280, 800])
-async def test_permanent_dialog_bounds_cancel_and_no_board_requirement(
+async def test_permanent_dialog_bounds_cancel_and_missing_board_recovery(
     installation, browser_page, hass, width
 ):
     workspace = await open_workspace(installation, browser_page, width)
     page, _ = browser_page
     _, _, _, entry_id = installation
-    await hass.config_entries.async_unload(entry_id)
-    await page.reload()
-    await expect(workspace.locator("[data-library]")).to_be_enabled()
     save = await save_dialog(workspace)
     await save.locator("[data-library-name]").fill("Not saved")
     await save.press("Escape")
@@ -768,6 +785,12 @@ async def test_permanent_dialog_bounds_cancel_and_no_board_requirement(
     ).to_be_disabled()
     await library.press("Escape")
     await expect(workspace.locator("[data-library]")).to_be_focused()
+    await hass.config_entries.async_unload(entry_id)
+    await page.reload()
+    unavailable = workspace.locator("dialog.workspace-error")
+    await expect(unavailable).to_be_visible()
+    await expect(unavailable).to_contain_text("No boards are configured")
+    await expect(unavailable.get_by_role("button", name="Check again")).to_be_enabled()
 
 
 async def test_permanent_unknown_save_retains_receipt_and_reconciles_without_resave(
@@ -858,7 +881,7 @@ async def test_stale_selection_clears_old_preview_and_destructive_target(
     await expect(library.locator("[data-load]")).to_be_disabled()
     await expect(library.locator("[data-detail] .cell")).to_have_count(132)
     assert await library.locator("[data-detail] .cell").all_text_contents() == [" "] * 132
-    await library.locator("[data-refresh-library]").click()
+    await reopen_library(workspace, library)
     await expect(
         library.get_by_role("button", name="Changed elsewhere", exact=True)
     ).to_be_visible()

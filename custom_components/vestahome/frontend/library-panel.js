@@ -1147,7 +1147,11 @@ export class LibraryPanel {
       this.recordRotations?.begin({retainPixels:retain&&this.recordRotations.active()});
       if(this.client.owned){
         const keepList=retain&&sameCategory&&prepared&&['saved','deleted'].includes(this.view)&&!this.inlineSaved;
-        this.cancelLibraryHover();this.hoverTitle?.replaceChildren();if(!keepList)this.clearInlineLibraryPreview();this.closeInlineCategory(false);if(!keepList)this.clearSelection();this.pageEntries=[];this.categorySelection=null;this.galleryReady=this.railReady=false;if(!retain){q(this.library,'[data-items]').replaceChildren();this.drawCategoryRail(false);}
+        this.cancelLibraryHover();this.hoverTitle?.replaceChildren();if(!keepList)this.clearInlineLibraryPreview();this.closeInlineCategory(false);if(!keepList)this.clearSelection();this.pageEntries=[];
+        // The initiating row owns a deferred native double-click until this
+        // navigation finishes. Completion still verifies session and generation.
+        if(reason!=='navigation')this.categorySelection=null;
+        this.galleryReady=this.railReady=false;if(!retain){q(this.library,'[data-items]').replaceChildren();this.drawCategoryRail(false);}
       }
       const policy=prepared?.policy??(this.client.owned?await this.client.ownedPolicy():null);valid();
       retainedGraphics.renderAuthority=policy;

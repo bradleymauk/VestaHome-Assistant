@@ -363,22 +363,29 @@ async def verify_schedule_review(page, workspace, current):
     await page.keyboard.press("Escape")
     await expect(manage).not_to_be_visible()
     await workspace.locator(".publish-group [data-schedule]").click()
-    edit = workspace.locator(".schedule-editor")
-    await expect(edit).to_be_visible()
-    await expect(edit.locator(".cell")).to_have_count(132)
+    timing = workspace.locator(".publish-group")
+    await expect(timing).to_have_attribute("data-schedule-mode", "true")
+    await expect(workspace.locator(".schedule-editor")).not_to_be_visible()
+    date_button = timing.get_by_role("button", name="Choose schedule date and time", exact=False)
     for width in (1280, 900):
         await page.set_viewport_size({"width": width, "height": 1100})
-        board = edit.locator(".board")
-        bounds = await board.bounding_box()
-        assert bounds["width"] <= 640
-        if width == 1280:
-            assert abs(bounds["width"] - 640) < 2
-        assert abs(bounds["width"] / bounds["height"] - 22 / 6) < 0.25
-    await edit.locator("[data-local]").fill("2099-01-01T12:00")
-    await edit.locator("[data-repeat]").select_option("weekly")
-    await edit.locator("[data-submit]").click()
-    await expect(edit).not_to_be_visible()
+        bounds = await date_button.bounding_box()
+        assert bounds is not None and bounds["x"] >= 0
+        assert bounds["x"] + bounds["width"] <= width
+    # Exercise the visible calendar; its hidden datetime input is an adapter,
+    # not a second schedule editor or a way to bypass user input validation.
+    await date_button.click()
+    calendar = timing.locator(".schedule-calendar:popover-open")
+    await calendar.get_by_role("button", name="Next month", exact=True).click()
+    await calendar.locator(".schedule-calendar-days button").first.click()
+    await calendar.get_by_role("button", name="Apply", exact=True).click()
+    await timing.locator("[data-repeat]").select_option("weekly")
+    await workspace.locator("[data-send]").click()
+    await expect(workspace.locator("[data-send]")).to_be_enabled()
+    await workspace.locator("[data-history]").click()
+    await manage.get_by_role("tab", name="Schedule", exact=True).click()
     await expect(scheduling.locator(".schedule-row")).to_have_count(1)
+    await dismiss_tooltip(workspace, page)
     await page.keyboard.press("Escape")
     await expect(manage).not_to_be_visible()
     assert await workspace.locator("[data-current]").inner_text() == current
@@ -503,7 +510,7 @@ async def test_local_settings_save_cancel_reload_and_deferred_templates(installa
     await settings.get_by_role("tab", name="Quiet Hours", exact=True).click()
     await expect(settings.locator("#settings-scheduling h3")).to_have_text("Quiet Hours")
     await expect(settings.locator("[data-shared-quiet]")).to_contain_text(
-        "Home Assistant's time zone"
+        "An end earlier than the start is the following morning."
     )
     await expect(settings.get_by_role("button", name="Close", exact=True)).to_be_visible()
     await expect(settings.get_by_role("tabpanel")).to_have_accessible_name("Quiet Hours")
@@ -530,6 +537,12 @@ async def test_board_preferences_save_cancel_escape_and_reload_without_publicati
     page, _ = browser_page
     _, _, _, entry_id = installation
     before = await workspace.locator("[data-draft]").inner_html()
+    # Native metadata synchronization requires the normal admitted Library;
+    # this fixture starts with History only, not an already opened Library.
+    await workspace.locator("[data-library]").click()
+    library = workspace.locator("[data-permanent-library]")
+    await expect(library.locator('[data-view="graphics"]')).to_be_enabled()
+    await library.locator("[data-close]").click()
     settings_button = workspace.get_by_role("button", name="Settings", exact=True)
     await settings_button.click()
     settings = workspace.get_by_role("dialog", name="Settings", exact=True)
@@ -656,7 +669,9 @@ async def test_accessible_status_and_focus_recovery(installation, browser_page, 
         return_value=LogicalMessage.blank(),
     ):
         await workspace.get_by_role("button", name="Refresh current board", exact=True).click()
-        await expect(workspace.get_by_role("button", name="Reconnect", exact=True)).to_be_focused()
+        await expect(
+            workspace.get_by_role("button", name="Refresh current board", exact=True)
+        ).to_be_focused()
         await expect(notice).not_to_be_visible()
     # Repeated unrelated status rendering must neither replace live-region text
     # nodes nor steal focus from the editor after completion.

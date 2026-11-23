@@ -109,6 +109,16 @@ test('A deferred refresh cannot overwrite a newer projection in the same categor
   }
 }));
 
+test('Navigation retains its initiating category ticket, while a refresh retires it',()=>withRecordDom(async()=>{
+  for(const reason of ['navigation','manual']){
+    const {value}=fixture(),ticket={row:{isConnected:true},pendingEdit:true};
+    value.categorySelection=ticket;
+    refreshTransport(value);
+    await value.items(null,()=>{},0,{reason});
+    assert.equal(value.categorySelection,reason==='navigation'?ticket:null);
+  }
+}));
+
 test('An obsolete failed page read cannot blank a newer restored projection',()=>withRecordDom(async()=>{
   const {value,names}=fixture(),old=deferred(),entered=deferred();let pages=0;
   value.client.page=async(op)=>{
