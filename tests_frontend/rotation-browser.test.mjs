@@ -5,7 +5,25 @@ import {RotationEditor} from '../custom_components/vestahome/frontend/rotation-e
 import {recordRow} from '../custom_components/vestahome/frontend/record-row.js';
 import {recordNode,withRecordDom} from './record-test-dom.mjs';
 import {CarouselMutations} from '../custom_components/vestahome/frontend/carousel-mutations.js';
+import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
 const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
+
+test('A queued rotation move hides its retained row, advances selection and returns on rejection',()=>withRecordDom(async()=>{
+  const {browser,editor,host,items}=fixture(3);await browser.read(()=>{});
+  const owner=editor.owner;owner.workspace.isConnected=true;owner.library={open:true};owner.librarySession='session';owner.admitsCarouselGesture=()=>true;
+  for(const method of ['paintPendingBoard','isCarouselMovePending','isCarouselMutationPending'])owner[method]=LibraryPanel.prototype[method];
+  const queue=new CarouselMutations(()=>browser.sync());owner.carouselMutations=queue;owner.getCarouselMutations=()=>queue;
+  editor.savedSelect.value=items[0].id;
+  let release;const held=new Promise(resolve=>release=resolve);
+  const retained=host.querySelector('[data-record="'+items[0].id+'"]');
+  assert.equal(browser.enqueue(browser.records.get(items[0].id),'move',()=>held),true);browser.sync();
+  assert.equal(retained.dataset.movePending,'true');assert.equal(editor.savedSelect.value,items[1].id);
+  assert.equal(retained.querySelector('.record-row-select').tabIndex,-1);
+  assert.equal(host.querySelector('[data-record="'+items[1].id+'"]').querySelector('.record-row-select').tabIndex,0);
+  release(false);await queue.task;
+  assert.equal(retained.dataset.movePending,'false');assert.equal(browser.records.size,3);
+  assert.equal(host.querySelector('[data-record="'+items[0].id+'"]'),retained);assert.equal(owner.invalidations,undefined);
+}));
 
 test('Opt-in move review follows asynchronous browser read and retired authority',()=>withRecordDom(async()=>{
   const {browser,editor}=fixture(1),states=[];

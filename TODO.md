@@ -1,5 +1,17 @@
 # VestaHome Assistant work status
 
+2026-11-24 pending category moves (BACK-150/BACK-158):
+Board and rotation source rows hide while queued/executing and reappear on failed
+or cancelled moves; retained identity, permissions and receipt recovery remain.
+All 1,640 frontend tests and source/contracts checks pass. The bundle was backed
+up, deployed over Samba and restarted at 1e9ae84f002d6769b791eded, with all 470
+runtime files verified. Live three-move out/return checks restore rotation 125/0
+and board 72/0 counts, retaining hidden DOM nodes and recording receipt checks
+without named full-reset/fallback timing. Queue samples are 728.7/603.6 ms for
+rotations and 686.3/658.6 ms for boards; these are acceptance, not controlled
+speedup measurements. Final workspace URL has no diagnostic flags. Automatic
+dashboard hiding remains BACK-157 backlog; no AI-tab changes or WPF control.
+
 2026-11-24 larger performance/dashboard pass (BACK-150/BACK-158/BACK-157):
 Unchanged settled Current and Playground updates avoid repeated paints while
 observing mutable glyph/variant/finish/selection changes. Main cells retain their

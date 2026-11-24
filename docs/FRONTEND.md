@@ -1,5 +1,14 @@
 # HA-003 frontend implementation and validation boundary
 
+Pending board and rotation category moves hide their source rows without removing
+logical records, queue entries or recovery originals. A rejected or cancelled move
+reveals the retained row. Hidden rotation rows are excluded from range/arrow and
+roving-focus navigation; the selected saved preview follows a visible peer or
+clears. Included editor occurrences remain visible when their source changes
+category. Other mutation types keep existing pending feedback. Permissions,
+generation checks, receipt verification and unresolved-original recovery remain
+on their existing production paths.
+
 Add to HA dashboard is a house-plus icon in the live-board right action rail,
 above Favorite and Refresh, sharing their fixed dimensions and spacing. Its
 accessible name and enabled tooltip remain Add to HA dashboard. The existing

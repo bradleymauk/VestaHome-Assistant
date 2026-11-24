@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
+import {styles} from '../custom_components/vestahome/frontend/styles.js';
 import {libraryError} from '../custom_components/vestahome/frontend/library-client.js';
 import {recordNode,withRecordDom} from './record-test-dom.mjs';
 
@@ -9,6 +10,19 @@ const message=color=>({bits:Array.from({length:6},()=>Array(22).fill(color))});
 const board=(id,revision='1',color='Blank')=>({id,revision,name:id,category_id:'category',is_original:false,trashed:false,message:message(color),ownership:{private:false}});
 const scope=generation=>({generation,category_id:'category',trashed:false,authority:{collection:'collection',policy_revision:'3'}});
 const policy=generation=>({collection:'collection',policy_revision:'3',generation});
+
+test('Only pending category moves leave layout while retained rows survive queue cancellation',()=>withRecordDom(()=>{
+  const {value,list}=fixture(),rows=['active','queued','deleted','rotation'].map(id=>{const row=recordNode();row.dataset.item=id;list.append(row);return row;});
+  value.carouselMutations={active:{id:'active',action:'move'},pending:[{id:'queued',action:'move'},{id:'deleted',action:'delete'},{id:'rotation',action:'move'}]};
+  delete rows[3].dataset.item;rows[3].dataset.record='rotation';
+  for(const row of rows)value.paintPendingBoard(row,true);
+  assert.deepEqual(rows.map(row=>row.dataset.movePending),['true','true','false','true']);
+  assert.match(styles,/\[data-move-pending="true"\]\{display:none!important;\}/);
+  assert.deepEqual(list.children,rows);
+  value.carouselMutations.active=null;value.carouselMutations.pending=[];
+  for(const row of rows)value.paintPendingBoard(row,false);
+  assert.ok(rows.every(row=>row.dataset.movePending==='false'));assert.deepEqual(list.children,rows);
+}));
 
 test('Seeded out-of-order thumbnail successes and failures never replace the newest selected frame',()=>withRecordDom(async()=>{
   for(let seed=1;seed<=32;seed++){

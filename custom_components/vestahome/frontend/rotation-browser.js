@@ -43,7 +43,12 @@ export class RotationBrowser{
       &&editor.active&&editor.rotationsNav.open&&!editor.showDeleted&&epoch===editor.epoch&&nav.selected===category
       &&nav.collection===collection&&nav.policyRevision===policyRevision
       &&nav.items.some(row=>row.id===value.id&&row.revision===value.revision&&row.category_id===value.category_id&&row.can_edit);
-    return owner.getCarouselMutations().enqueue({id:value.id,type:'rotation',action,current,run});
+    const accepted=owner.getCarouselMutations().enqueue({id:value.id,type:'rotation',action,current,run});
+    if(accepted&&action==='move'&&editor.savedSelect?.value===value.id){
+      const values=[...this.records.values()],index=values.indexOf(value),next=[...values.slice(index+1),...values.slice(0,index).reverse()].find(row=>!owner.isCarouselMovePending?.(row.id));
+      editor.savedSelect.value=next?.id||'';editor.selectSaved();
+    }
+    return accepted;
   }
   select(row){if(!this.current(row))return;const selector=this.editor.savedSelect;
     // A pending category can narrow the hidden selector before its old verified
@@ -65,7 +70,7 @@ export class RotationBrowser{
     if(event.key==='Escape'&&this.drag){event.preventDefault();event.stopPropagation();this.finishDrag();return;}
     if(event.defaultPrevented||event.isComposing||event.altKey)return;
     const row=event.target.closest('[data-record]');if(!row||event.target.closest('[data-record-action]')||!['ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(event.key))return;
-    const values=[...this.records.values()],index=values.findIndex(value=>value.id===row.dataset.record);if(index<0||!this.current(values[index]))return;
+    const values=[...this.records.values()].filter(value=>!this.editor.owner.isCarouselMovePending?.(value.id)),index=values.findIndex(value=>value.id===row.dataset.record);if(index<0||!this.current(values[index]))return;
     const next=recordNavigationIndex(event.key,index,values.length,recordPageSize(this.host.querySelector('.rotation-browser-rows'),row));
     event.preventDefault();event.stopPropagation();if(!event.ctrlKey&&!event.metaKey)this.select(values[next]);const choice=this.host.querySelector('[data-record="'+values[next].id+'"]').querySelector('.record-row-select');for(const button of this.host.querySelectorAll('.record-row-select'))button.tabIndex=button===choice?0:-1;choice.focus();choice.scrollIntoView?.({block:'nearest'});
   }
@@ -212,9 +217,11 @@ export class RotationBrowser{
     this.editor.owner.moveBenchmark?.sync();
     const busy=this.busy(),rowBusy=busy||!this.authorized();
     for(const carousel of this.carousels?.values()||[])carousel.setDisabled(rowBusy);
+    const owner=this.editor.owner,selectionVisible=this.records.has(this.editor.savedSelect.value)&&!owner.isCarouselMovePending?.(this.editor.savedSelect.value);
+    const firstVisible=[...this.host.querySelectorAll('[data-record]')].find(row=>!owner.isCarouselMovePending?.(row.dataset.record));
     for(const row of this.host.querySelectorAll('[data-record]')){
-      const value=this.records.get(row.dataset.record),choice=row.querySelector('.record-row-select'),selected=value?.id===this.editor.savedSelect.value;property(choice,'disabled',rowBusy);property(choice,'tabIndex',selected||!this.records.has(this.editor.savedSelect.value)&&row===this.host.querySelector('[data-record]')?0:-1);if(choice.getAttribute('aria-pressed')!==String(selected))choice.setAttribute('aria-pressed',String(selected));property(row.dataset,'selected',String(selected));
-      const owner=this.editor.owner,pending=owner.isCarouselMutationPending?.(value?.id);
+      const value=this.records.get(row.dataset.record),choice=row.querySelector('.record-row-select'),selected=value?.id===this.editor.savedSelect.value;property(choice,'disabled',rowBusy);property(choice,'tabIndex',selected&&selectionVisible||!selectionVisible&&row===firstVisible?0:-1);if(choice.getAttribute('aria-pressed')!==String(selected))choice.setAttribute('aria-pressed',String(selected));property(row.dataset,'selected',String(selected));
+      const pending=owner.isCarouselMutationPending?.(value?.id);
       owner.paintPendingBoard?.(row,pending);property(row,'draggable',this.canQueue(value,'move'));
       for(const action of row.querySelectorAll('[data-record-action]')){
         property(action,'hidden',!!this.editor.showDeleted);

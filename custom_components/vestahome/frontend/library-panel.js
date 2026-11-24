@@ -652,11 +652,16 @@ export class LibraryPanel {
   }
   paintPendingBoard(row,pending){
     row.dataset.mutationPending=String(Boolean(pending));
+    row.dataset.movePending=String(this.isCarouselMovePending(row.dataset.item||row.dataset.record));
     const badge=row.querySelector?.('.library-record-preview-status [data-board-status="pending"],.library-record-preview-status [data-board-status="synced"],.library-thumbnail-status [data-board-status="pending"],.library-thumbnail-status [data-board-status="synced"]');
     if(badge&&badge.dataset.boardStatus!==(pending?'pending':'synced'))badge.replaceWith(boardStatusBadge(pending?'pending':'synced'));
   }
   isCarouselMutationPending(id){
     return Boolean(this.carouselMutations?.contains(id)||this.client.pending?.phase==='unknown'&&this.client.pending.descriptor?.arguments?.identity===id);
+  }
+  isCarouselMovePending(id){
+    const queue=this.carouselMutations;
+    return Boolean(id&&(queue?.active?.id===id&&queue.active.action==='move'||queue?.pending?.some(job=>job.id===id&&job.action==='move')));
   }
   admitsCarouselGesture(){
     if(!this.client.owned||!this.library.open||!this.workspace.isConnected)return false;

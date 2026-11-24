@@ -131,6 +131,7 @@ export const styles = `
   .rotation-draft-preview{border:1px solid var(--vh-text-accent);border-radius:6px;padding:12px;min-width:0;}
   .record-review-list{max-block-size:16rem;overflow:auto;padding-inline-start:2rem;}
   [data-mutation-pending="true"]{opacity:.55;}
+  [data-move-pending="true"]{display:none!important;}
   [data-rotation-draft-drop="true"] .rotation-draft-preview{outline:2px solid var(--vh-text-accent);outline-offset:-2px;background:var(--vh-surface-selected);}
   .rotation-carousel [data-occurrence][data-drop-position="before"]::after,.rotation-carousel [data-occurrence][data-drop-position="after"]::after{content:"";position:absolute;inset-block:0;width:2px;background:var(--vh-accent-color);pointer-events:none;}
   .rotation-carousel [data-occurrence][data-drop-position="before"]::after{left:-4px;}.rotation-carousel [data-occurrence][data-drop-position="after"]::after{right:-4px;}
