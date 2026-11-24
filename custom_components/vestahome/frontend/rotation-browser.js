@@ -6,7 +6,7 @@ import {ROTATION_LABELS} from './board-labels.js';
 import {libraryDragPreview,reconcileCategoryRows} from './library-layout.js';
 import {recordNavigationIndex,recordPageSize} from './record-navigation.js';
 import {readRotationPreviewPage,ROTATION_PREVIEW_BATCH_SIZE} from './rotation-preview-reader.js';
-import {beginLibraryTiming} from './library-timing.js';
+import {beginLibraryTiming,measureLibraryWork} from './library-timing.js';
 
 export const ROTATION_BROWSER_PAGE_SIZE=ROTATION_PREVIEW_BATCH_SIZE;
 const EMPTY=Object.freeze([]);
@@ -199,7 +199,8 @@ export class RotationBrowser{
     const result=recordRow(value,{select:()=>this.select(value),edit:()=>this.edit(value),actions:[remove,copy,edit]});result.row.classList.add('rotation-browse-row');result.row.draggable=true;result.row.ondragstart=event=>this.startDrag(value,result.row,event);result.row.ondragend=()=>this.finishDrag();
     const preview=document.createElement('div'),track=document.createElement('div'),carousel=new RotationCarousel(track,(host,message)=>this.editor.owner.board(host,message),()=>this.select(value),{deferOffscreen:true}),caption=document.createElement('p');this.carousels.set(value.id,carousel);preview.className='rotation-preview-attribution';preview.append(track);carousel.render(value.definition.entries,null,{occurrences:value.occurrences,synced:true});caption.className='rotation-record-timing';caption.textContent=rotationTimingCaption(value.definition);appendLibraryRecordPreviewBadges(preview,value,{synced:true,author:false});result.row.append(preview,caption);return result.row;
   }
-  sync(){
+  sync({layout=true}={}){return measureLibraryWork('rotation-browser-controls',()=>this.syncControls(layout));}
+  syncControls(layout){
     // The opt-in review must follow this browser's asynchronous metadata read,
     // including category changes that do not resync the outer Library panel.
     this.editor.owner.moveBenchmark?.sync();
@@ -221,7 +222,7 @@ export class RotationBrowser{
     const minimum=(selected?.definition?.entries.length??0)<2;
     for(const button of this.host.querySelectorAll('[data-rotation-publication]')){button.disabled=rowBusy||!selected?.available||minimum||!!this.editor.showDeleted||!!this.editor.pending||!this.editor.target?.value;button.title=minimum?ROTATION_LABELS.RotationMinimum:'';}
     if(this.editor.target&&this.editor.rotationsNav.open)this.editor.target.disabled=rowBusy;
-    this.editor.layout?.sync();
+    if(layout)this.editor.layout?.sync();
     this.schedulePreview();
     if(this.morePending&&!this.moreScheduled&&this.previewEligible()&&!this.readOwner&&!this.previewDrain){const ticket={};this.moreScheduled=ticket;Promise.resolve().then(()=>{if(this.moreScheduled!==ticket)return;this.moreScheduled=null;return this.more();}).catch(error=>this.editor.run(()=>{throw error;},{readOnly:true}));}
   }

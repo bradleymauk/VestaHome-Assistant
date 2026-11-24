@@ -1,4 +1,5 @@
 import {RotationDraftReview} from './rotation-draft-review.js';
+import {measureLibraryWork} from './library-timing.js';
 import {RotationHistoryTransfer} from './rotation-history-transfer.js';
 import {validateOccurrencePresentation} from './rotation-preview-reader.js';
 import {RotationBrowser} from './rotation-browser.js';
@@ -131,7 +132,8 @@ export class RotationEditor{
   }
   close(){this.layout?.close?.();this.dragPreview?.();this.dragPreview=null;this.opening=false;this.active=false;this.refreshPending=false;this.refreshRetained=false;this.epoch++;const reviews=new Set([...(this.reviewDialogs||[]),this.reviewDialog]);this.reviewDialog=null;this.reviewDialogs?.clear();for(const review of reviews)review?.close();this.categories?.cancel(false);this.browser?.clear();this.savedSelect.replaceChildren();this.target.replaceChildren();this.sync();}
   libraryClosed(){if(this.owner.library.open)return;this.close();this.resetDraft(true);}
-  sync(){
+  sync(){return measureLibraryWork('rotation-controls',()=>this.syncControls());}
+  syncControls(){
     const sections=this.active&&Boolean(this.refreshPending||this.navigation?.loaded||this.navigation?.items?.length);
     if(!sections&&this.boardsNav){this.boardsNav.open=true;this.rotationsNav.open=false;}
     if(this.active&&this.boardsNav&&!this.boardsNav.open&&!this.rotationsNav.open)this.boardsNav.open=true;
@@ -160,7 +162,7 @@ export class RotationEditor{
     rotationControl(this,'[data-original]').hidden=rotationControl(this,'[data-acknowledge]').hidden=!this.pending;
     for(const surface of [this.host,this.layout?.footer].filter(Boolean))for(const control of surface.querySelectorAll('input,select,button:not([data-now]):not([data-schedule])'))control.disabled=this.owner.working||refreshing||this.owner.client.unresolved;
     this.navigation?.sync(this.owner.working||refreshing||this.owner.client.unresolved);
-    this.browser?.sync();
+    this.browser?.sync({layout:false});
     this.categories?.sync();
     this.layout?.sync();this.targetPreview?.update();
     rotationControl(this,'[data-save]').disabled=this.owner.working||refreshing||this.owner.client.unresolved||this.entries.length<2;

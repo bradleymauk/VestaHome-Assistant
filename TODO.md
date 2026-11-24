@@ -1,5 +1,18 @@
 # VestaHome Assistant work status
 
+2026-11-23 control/paint attribution (BACK-150/BACK-158): diagnostic overhead was
+only 2–3 ms per three-move burst; repeated footer and native target presentation
+work justified optimization. Footer passes drop from 33 to 21 and unchanged
+target repaints from twelve to zero. Exact target/session resolution, fresh
+authority, per-receipt checks, original recovery, focus/selection/scroll and
+fallback remain. Unchanged/nonanimated row reconciliation skips unused geometry;
+explicit animation origins still work. All 1,614 frontend tests and source
+gates pass. Optimized HA runtime is deployed/restarted and all 469 tracked files
+match. Live notification/control times improve; replacement-row DOM time has no
+measured improvement yet and remains a profiling target. WPF, AI tabs and the
+shared board renderer are unchanged. Evidence and live limits:
+docs/ROTATION_CONTROL_PAINT_PROFILE_2026-11-23.md.
+
 2026-11-23 rotation backfill/control follow-up (BACK-150/BACK-158): queued category
 moves now fill replacement previews once, retaining per-receipt closing policy,
 selection/focus/scroll and original-only recovery. The active browser owns its

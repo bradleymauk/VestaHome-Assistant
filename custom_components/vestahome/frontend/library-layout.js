@@ -9,10 +9,15 @@ const rowAnimations=new WeakMap();
 // Animate only a confirmed projection. Retain nodes and focus; motion never
 // changes collection order, submits a write or replays an uncertain operation.
 export function reconcileCategoryRows(host,rows,{horizontal=false,positions=null,animate=true}={}){
-  const scrollTop=host.scrollTop,scrollLeft=host.scrollLeft,previous=[...host.children];
+  const previous=[...host.children];
   // A previous projection must not keep transforming a retained hit target.
   for(const row of previous){rowAnimations.get(row)?.cancel?.();rowAnimations.delete(row);}
-  const axis=horizontal?'left':'top';positions??=new Map(previous.map(row=>[row,row.getBoundingClientRect?.()[axis]]));
+  if(!positions&&previous.length===rows.length&&previous.every((row,index)=>row===rows[index]))return;
+  const scrollTop=host.scrollTop,scrollLeft=host.scrollLeft;
+  const axis=horizontal?'left':'top',motion=animate&&!host.ownerDocument?.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  // Only retained rows have an animation origin. New/detached rows and explicit
+  // nonanimated reconciliation must not force layout to measure unused bounds.
+  if(motion){const retained=new Set(rows);positions??=new Map(previous.filter(row=>retained.has(row)).map(row=>[row,row.getBoundingClientRect?.()[axis]]));}
   const focused=host.getRootNode?.().activeElement;
   for(const child of [...host.children])if(!rows.includes(child))child.remove();
   rows.forEach((row,index)=>{if(host.children[index]!==row)host.insertBefore(row,host.children[index]||null);});
@@ -21,8 +26,8 @@ export function reconcileCategoryRows(host,rows,{horizontal=false,positions=null
   // browser clamp an obsolete offset, but do not choose a new scroll anchor.
   if(Number.isFinite(scrollTop))host.scrollTop=scrollTop;
   if(Number.isFinite(scrollLeft))host.scrollLeft=scrollLeft;
-  if(!animate||host.ownerDocument?.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
-  for(const row of rows){const before=positions.get(row),after=row.getBoundingClientRect?.()[axis];
+  if(!motion)return;
+  for(const row of rows){const before=positions.get(row);if(!Number.isFinite(before))continue;const after=row.getBoundingClientRect?.()[axis];
     if(Number.isFinite(before)&&Number.isFinite(after)&&before!==after&&row.animate){const animation=row.animate([{transform:`translate${horizontal?'X':'Y'}(${before-after}px)`},{transform:`translate${horizontal?'X':'Y'}(0)`}],{duration:140,easing:'ease-out'});animation?.finished?.catch(()=>{});rowAnimations.set(row,animation);}
   }
 }

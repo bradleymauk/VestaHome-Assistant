@@ -3,6 +3,7 @@ const stages=new Set(['queue','prepare','execute-receipt','execute-wire','receip
 for(const stage of ['policy-total','write-policy','execute-policy','validation-policy','settlement-policy','execute-admission','read-admission','read-backoff','bulk-validation','bulk-settlement'])stages.add(stage);
 const readStages=Object.freeze({policy:'policy-wire',page_items:'items-wire',page_categories:'categories-wire',rotation_categories:'rotation-categories-wire',rotation_items:'rotation-items-wire',get_boards:'board-details-wire',deleted_originals:'originals-wire'});
 for(const stage of ['rotation-navigation','rotation-browser','rotation-preview-wire','rotation-preview-dom','queue-notify','queue-action','queue-drained'])stages.add(stage);
+for(const stage of ['rotation-controls','rotation-browser-controls','rotation-footer','rotation-target-preview','move-diagnostic','board-preview-paint'])stages.add(stage);
 const enabled=()=>new URLSearchParams(globalThis.location?.search||'').get('vestahome_timing')==='1';
 export function beginLibraryTiming(stage){
   if(!stages.has(stage)||!enabled())return ()=>{};
@@ -13,6 +14,7 @@ export function beginLibraryTiming(stage){
   };
 }
 export function beginLibraryReadTiming(operation){return beginLibraryTiming(readStages[operation]);}
+export function measureLibraryWork(stage,action){const finish=beginLibraryTiming(stage);try{return action();}finally{finish();}}
 export function beginLibraryReadyTiming(){
   if(!enabled())return ()=>{};const finish=beginLibraryTiming('usable-ready');
   return current=>{const done=()=>{if(current())finish();};if(typeof globalThis.requestAnimationFrame==='function')requestAnimationFrame(()=>requestAnimationFrame(done));else done();};

@@ -1,8 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LIBRARY_RAIL,libraryRailWidth,libraryRailPreference,blankLibraryMessage,installLibraryLayout,installSaveCategoryAction,installCategoryAddOption,SAVE_CATEGORY_ADD,libraryDragPreview} from '../custom_components/vestahome/frontend/library-layout.js';
+import {LIBRARY_RAIL,libraryRailWidth,libraryRailPreference,blankLibraryMessage,installLibraryLayout,installSaveCategoryAction,installCategoryAddOption,SAVE_CATEGORY_ADD,libraryDragPreview,reconcileCategoryRows} from '../custom_components/vestahome/frontend/library-layout.js';
+import {recordNode} from './record-test-dom.mjs';
 import {LibraryPanel,LIBRARY_EMPTY_TEXT} from '../custom_components/vestahome/frontend/library-panel.js';
 import {styles} from '../custom_components/vestahome/frontend/styles.js';
+
+test('Unchanged or nonanimated reconciliation never measures geometry; new rows have no animation origin',()=>{
+  const host=recordNode(),a=recordNode(),b=recordNode(),added=recordNode();host.scrollTop=41;host.scrollLeft=19;host.append(a,b);
+  let reads=0;for(const row of [a,b,added])row.getBoundingClientRect=()=>{reads++;return {top:host.children.indexOf(row)*50};};
+  reconcileCategoryRows(host,[a,b]);assert.equal(reads,0);
+  reconcileCategoryRows(host,[b,a],{animate:false});assert.equal(reads,0);assert.deepEqual(host.children,[b,a]);
+  added.getBoundingClientRect=()=>assert.fail('A newly inserted row cannot animate from an old position');
+  reconcileCategoryRows(host,[b,a,added]);assert.equal(reads,4);assert.equal(host.scrollTop,41);assert.equal(host.scrollLeft,19);
+});
+
+test('Explicit pre-update animation origins remain effective even when row membership is unchanged',()=>{
+  const host=recordNode(),row=recordNode(),animations=[];host.append(row);row.getBoundingClientRect=()=>({top:50});row.animate=frames=>{animations.push(frames);return {};};
+  reconcileCategoryRows(host,[row],{positions:new Map([[row,10]])});assert.equal(animations.length,1);assert.equal(animations[0][0].transform,'translateY(-40px)');
+});
 
 test('Opaque drag visual follows the pointer and removes its listeners on every exit path',()=>{
   for(const exit of ['drop','dragend','Escape','dispose']){

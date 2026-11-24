@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {beginLibraryTiming,beginLibraryReadTiming,beginLibraryReadyTiming,libraryPaintTiming,libraryTurnTiming} from '../custom_components/vestahome/frontend/library-timing.js';
+import {beginLibraryTiming,beginLibraryReadTiming,beginLibraryReadyTiming,libraryPaintTiming,libraryTurnTiming,measureLibraryWork} from '../custom_components/vestahome/frontend/library-timing.js';
 
 function fixture(t,search){
   const saved=new Map(['location','performance','requestAnimationFrame'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)])),debug=console.debug,logs=[],frames=[];let ticks=0;
@@ -11,6 +11,14 @@ function fixture(t,search){
   t.after(()=>{console.debug=debug;for(const [key,value] of saved){if(value)Object.defineProperty(globalThis,key,value);else delete globalThis[key];}});
   return {logs,frames,ticks:()=>ticks};
 }
+
+test('Control attribution is opt-in, closed and observes failures without changing their result',t=>{
+  const f=fixture(t,'');assert.equal(measureLibraryWork('rotation-target-preview',()=>42),42);assert.equal(f.ticks(),0);
+  Object.defineProperty(globalThis,'location',{configurable:true,value:{search:'?vestahome_timing=1'}});
+  const failure=new Error('synthetic');assert.throws(()=>measureLibraryWork('rotation-target-preview',()=>{throw failure;}),error=>error===failure);
+  for(const stage of ['rotation-controls','rotation-browser-controls','rotation-footer','move-diagnostic','board-preview-paint'])measureLibraryWork(stage,()=>true);
+  measureLibraryWork('private label',()=>true);assert.equal(f.logs.length,6);assert.ok(f.logs.every(row=>row.length===3));
+});
 test('Library stage timing is disabled by default without reading a clock or scheduling paint',t=>{
   const value=fixture(t,'');beginLibraryTiming('prepare')();libraryPaintTiming();
   assert.equal(value.ticks(),0);assert.deepEqual(value.logs,[]);assert.deepEqual(value.frames,[]);

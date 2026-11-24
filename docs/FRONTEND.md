@@ -1,5 +1,22 @@
 # HA-003 frontend implementation and validation boundary
 
+Rotation control profiling separately attributes footer, browser-control, target
+preview, board painting and diagnostic work, using closed opt-in labels only.
+These spans overlap and must not be summed. Editor-wide synchronization owns
+one footer pass; standalone browser synchronization still updates its footer.
+
+The live rotation target preview resolves the exact native mapping and session
+on every update. Unchanged presentation retains its cells; content/display
+changes (including mutation in place), target/name/special-bit changes, session
+or connection changes, stale/readiness state and close/reopen invalidate that
+presentation. Picker availability still synchronizes on every call. Disconnection
+clears the live capture. This does not reuse authority or command decisions.
+
+Row reconciliation skips geometry reads for identical ordered nodes unless a
+caller supplies explicit pre-update animation origins. Nonanimated/reduced-motion
+reconciliation never measures bounds; newly inserted rows have no old animation
+origin. Retained moving rows still animate, with focus and both scroll axes kept.
+
 Queued rotation category moves retain the verified visible rows while further
 moves are waiting. Each exact receipt still closes against fresh policy and
 generation; replacement previews are batched into the last successful move.

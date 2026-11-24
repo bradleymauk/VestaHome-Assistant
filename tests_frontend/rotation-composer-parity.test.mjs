@@ -118,6 +118,28 @@ test('Live target uses exact trusted IDs and the existing main selector/session 
   editor.target.value=id(2);preview.selecting=true;await preview.select(()=>{});preview.selecting=false;assert.deepEqual(calls,['native-b']);assert.equal(preview.name.textContent,'Beta');workspace.entryId='native-a';preview.update();assert.equal(editor.target.value,id(1));assert.equal(calls.length,1);
 }));
 
+test('Unchanged target control updates retain the live preview and still synchronize picker availability',()=>withRecordDom(document=>{
+  const {editor,preview,workspace,painted}=targetFixture(document);let pickerSyncs=0;editor.target.syncSelectionPicker=()=>pickerSyncs++;
+  preview.update();const count=painted.length;
+  for(let index=0;index<30;index++)preview.update();assert.equal(painted.length,count);assert.equal(pickerSyncs,31);
+  workspace.session.state.current.board='changed in place';preview.update();assert.equal(painted.length,count+1);
+  workspace.session={...workspace.session};preview.update();assert.equal(painted.length,count+2);
+  workspace._hass={connection:{connected:false}};preview.update();assert.equal(preview.dot.dataset.state,'unavailable');
+  workspace._hass.connection.connected=true;preview.update();assert.equal(painted.length,count+3);
+  workspace.session.ready=false;preview.update();assert.equal(preview.preview.children.length,0);assert.equal(preview.dot.dataset.state,'unavailable');
+  workspace.session.ready=true;preview.update();assert.equal(painted.length,count+4);
+  editor.active=false;preview.update();editor.active=true;preview.update();assert.equal(painted.length,count+5);
+}));
+
+test('Target presentation reuse observes stale state, display, special bit, rename and exact mapping changes',()=>withRecordDom(document=>{
+  const {editor,preview,workspace,painted}=targetFixture(document);editor.owner.metadata={display:{A:'A'}};workspace.specialBit='Heart';preview.update();
+  workspace.session.state.stale=true;preview.update();assert.equal(preview.dot.dataset.state,'stale');assert.match(preview.status.textContent,/stale/);
+  const count=painted.length;editor.owner.metadata.display.A='new glyph';preview.update();assert.equal(painted.length,count+1);
+  workspace.specialBit='Degree';preview.update();assert.equal(painted.length,count+2);
+  workspace.capabilities.boards[0].name='Renamed';preview.update();assert.equal(preview.name.textContent,'Renamed');
+  workspace.capabilities.boards.push({...workspace.capabilities.boards[0],entry_id:'ambiguous'});preview.update();assert.equal(preview.dot.dataset.state,'unavailable');assert.equal(preview.preview.children.length,0);
+}));
+
 test('Unmapped/ambiguous targets, stale sessions and closing clear live captures without name guesses',()=>withRecordDom(document=>{
   const {editor,preview,workspace,painted}=targetFixture(document);workspace.capabilities.boards.push({entry_id:'another',shared_board:id(1),name:'Alpha'});preview.update();assert.equal(painted.length,0);assert.match(preview.status.textContent,/unavailable/);workspace.capabilities.boards.pop();workspace.session.state.stale=true;preview.update();assert.equal(preview.dot.dataset.state,'stale');assert.match(preview.dot.title,/stale/);editor.active=false;preview.update();assert.equal(preview.preview.children.length,0);assert.equal(preview.name.textContent,'');
 }));

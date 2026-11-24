@@ -1,5 +1,6 @@
 // Explicit administrator-only, page-local diagnostics. All writes enter the
 // ordinary gesture queue; this panel never sends or recovers a command itself.
+import {measureLibraryWork} from './library-timing.js';
 export function moveBenchmarkEnabled(panel){
   const query=new URLSearchParams(globalThis.location?.search||'');
   return query.get('vestahome_timing')==='1'&&query.get('vestahome_move_benchmark')==='1'
@@ -33,7 +34,8 @@ export class LibraryMoveBenchmark{
     return {kind:'board',scope:p.pageScope,epoch:p.epoch,category:p.pageScope?.category_id,
       categories:p.categoryPage?.entries||[],rows:(p.pageEntries||[]).filter(row=>row.is_original===false&&p.canQueueBoard(row.id,'move'))};
   }
-  sync(){
+  sync(){return measureLibraryWork('move-diagnostic',()=>this.syncControls());}
+  syncControls(){
     const p=this.panel,active=p.carouselMutations?.active,c=this.context();
     this.root.hidden=!p.library.open||!c;
     if(!c)return;

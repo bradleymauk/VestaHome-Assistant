@@ -1,4 +1,5 @@
 import {ROTATION_LABELS} from './board-labels.js';
+import {measureLibraryWork} from './library-timing.js';
 import {buttonFamily} from './button-families.js';
 import {LibraryContextMenu} from './library-context-menu.js';
 import {LIBRARY_SAVE_ICON} from './library-icons.js';
@@ -67,7 +68,8 @@ export class RotationComposerLayout{
     editor.owner.library.addEventListener('keydown',event=>{if(event.key==='Escape')this.clearDrag();},true);
   }
   blocked(){return !this.editor.active||!this.editor.owner.library.open||!this.editor.owner.workspace.isConnected||this.editor.owner.working||this.editor.owner.client.unresolved;}
-  sync(){
+  sync(){return measureLibraryWork('rotation-footer',()=>this.syncControls());}
+  syncControls(){
     const editor=this.editor,browsing=Boolean(editor.active&&editor.rotationsNav?.open),record=browsing?editor.browser?.records.get(editor.savedSelect.value):null,minimum=(browsing?(record?.definition.entries.length??0):editor.entries.length)<2;this.empty.hidden=editor.entries.length!==0;this.minimum.textContent=minimum?ROTATION_LABELS.RotationMinimum:'';
     if(this.clear)this.clear.disabled=this.blocked()||editor.refreshPending||Boolean(editor.pending)||(!editor.entries.length&&!editor.saved&&editor.draftSnapshot()===editor.cleanDraft);
     if(!editor.entries.length){editor.carousel.items.replaceChildren(this.emptyCarousel);editor.carousel.host.replaceChildren(editor.carousel.previous,editor.carousel.items,editor.carousel.next);editor.carousel.sync();}

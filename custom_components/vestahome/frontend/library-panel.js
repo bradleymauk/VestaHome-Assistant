@@ -3,7 +3,7 @@ import {LibraryBulkDiagnostic,bulkDiagnosticEnabled} from './library-bulk-diagno
 import {readBulkBoardSelection,bulkFailureText} from './library-bulk-actions.js';
 import {installRefreshMenu} from './refresh-menu.js';
 import {AdvancedPanel} from './advanced-panel.js';
-import {beginLibraryTiming,beginLibraryReadyTiming,libraryPaintTiming} from './library-timing.js';
+import {beginLibraryTiming,beginLibraryReadyTiming,libraryPaintTiming,measureLibraryWork} from './library-timing.js';
 import {CarouselMutations} from './carousel-mutations.js';
 import {LibraryMoveBenchmark,moveBenchmarkEnabled} from './library-move-benchmark.js';
 import {boardCategoryProjection} from './category-delta.js';
@@ -1118,7 +1118,7 @@ export class LibraryPanel {
     }else{await this.mutation('create',{name,category_id:q(this.save,'[data-category]').value,message:this.capture.message},valid);this.saved();}
   });}
   saved() {this.overwrite.close();this.save.close();}
-  board(element,message) {this.renderer(element,message.bits.flat(),this.metadata.display,-1,[],'Saved board preview');element.setAttribute('role','img');}
+  board(element,message) {return measureLibraryWork('board-preview-paint',()=>{this.renderer(element,message.bits.flat(),this.metadata.display,-1,[],'Saved board preview');element.setAttribute('role','img');});}
   openLibrary() {if(this.working)return;this.librarySession=(this.librarySession||0)+1;this.view='graphics';this.selected=null;this.undo=[];q(this.library,'[data-empty]').textContent='';this.itemCursor=this.itemPrevious=this.itemNext=null;this.galleryReady=false;this.loaded=false;q(this.library,'[data-category]').replaceChildren(new Option('All categories',''),new Option('Saved',this.savedId));this.show(this.library);q(this.library,'[data-view="graphics"]').focus();return this.run(this.library,async valid=>{await this.admitted(valid);if(!this.client.owned)await this.categories(this.library,null,valid);await this.items(null,valid,0,{reason:'initial'});await this.selectInitialLibraryItem(valid);});}
   async selectInitialLibraryItem(valid) {
     const entry=this.pageEntries?.find(item=>!this.rotation?.active||item.id!=='b34fa6e0-4d76-4fcb-9f82-51dad74b0001'),scope=this.pageScope,session=this.librarySession;
