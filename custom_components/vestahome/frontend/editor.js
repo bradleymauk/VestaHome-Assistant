@@ -167,6 +167,7 @@ export class CurrentVisual {
     if(!Array.isArray(target)||target.length!==CELL_COUNT||target.some(value=>typeof value!=='string'))throw new Error('Invalid current board.');
     const replacement=!this.target||this.context!==context;
     const same=!replacement&&target.every((value,index)=>value===this.target[index]);
+    if(same&&!this.player.active)return;
     if(!animate||replacement){this.player.stop();this.context=context;this.target=[...target];this.cells=[...target];this.render([...target],false);return;}
     if(same)return;
     // Validate the complete replacement before superseding the old plan. A valid

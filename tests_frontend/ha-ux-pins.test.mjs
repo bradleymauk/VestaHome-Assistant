@@ -20,9 +20,20 @@ test('Empty Schedule/History text is read from the authenticated WPF label subse
  assert.equal(UI_LABELS.NoScheduledMessages,'no scheduled publishes');assert.equal(UI_LABELS.NoHistoryMessages,'no board publishes yet');
 });
 test('Action icons retain reviewed WPF geometry and portable information/settings counterparts',()=>{
+ assert.equal(ACTION_ICON_PATHS.addDashboard,'M3 11 12 3 21 11 M5 10v11h14V10 M12 12v6 M9 15h6');
+ assert.match(actionIcon('addDashboard'),/data-action-icon="addDashboard" aria-hidden="true"/);
  assert.equal(ACTION_ICON_PATHS.save,'M2,2 L19,2 22,5 22,22 2,22 Z M7,2 L7,9 17,9 17,2 M7,22 L7,14 17,14 17,22');
  assert.equal(ACTION_ICON_PATHS.history,'M12,3 A9,9 0 1 1 5.5,5.8 M3,3 L3,9 9,9 M12,7 L12,12 16,15');
  assert.equal(ACTION_ICON_PATHS.manage,'M3,5 L21,5 21,21 3,21 Z M7,2 L7,8 M17,2 L17,8 M3,10 L21,10 M7,14 L10,17 16,12');
  assert.equal(ACTION_ICON_PATHS.about,'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 10v7 M12 7v.2');
  assert.match(actionIcon('settings'),/data-action-icon="settings"/);assert.ok(Object.isFrozen(ACTION_ICON_PATHS));
+});
+
+test('The main dashboard icon shares the live action rail above Favorite and Refresh',()=>{
+ const source=readFileSync(new URL('../custom_components/vestahome/frontend/index.js',import.meta.url),'utf8');
+ const rail=source.match(/<nav class="board-action-rail" aria-label="Live board actions">(.*?)<\/nav>/s)?.[1];
+ assert.ok(rail);assert.ok(rail.indexOf('data-add-dashboard')<rail.indexOf('data-favorite-board'));
+ assert.ok(rail.indexOf('data-favorite-board')<rail.indexOf('data-refresh'));
+ assert.match(rail,/data-add-dashboard[^>]*aria-label="\$\{DASHBOARD_ACTION_LABEL\}"[^>]*>\$\{actionIcon\('addDashboard'\)\}<\/button>/);
+ assert.doesNotMatch(source,/<div class="heading live-heading">(?:(?!<\/div>).)*data-add-dashboard/s);
 });

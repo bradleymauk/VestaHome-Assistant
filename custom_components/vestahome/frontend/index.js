@@ -1,6 +1,7 @@
 import { Draft, EDIT_TEXT, ROWS, COLUMNS, CELL_COUNT, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionLimit, transitionOptions, applicationPreviewTimeline, PreviewPlayer, CurrentVisual } from './editor.js';
 import {dialogChrome,dismissDialogOnEscape,savedFeedback,restoreActionFocus} from './dialog-chrome.js';
 import { BoardSession } from './session.js';
+import {WorkspaceStartupRecovery} from './workspace-startup-recovery.js';
 import {actionIcon} from './action-icons.js';
 import { styles } from './styles.js';
 import { UI_LABELS } from './board-labels.js';
@@ -23,7 +24,7 @@ import {ThemedTitles} from './themed-tooltip.js';
 import {scheduleAccentRefresh,cancelAccentRefresh} from './text-theme.js';
 import {NativeRoomRefresh} from './native-room-refresh.js';
 import {PlaygroundRoomSetup} from './playground-room-setup.js';
-import {DashboardHandoff,dashboardCardStub,observeDashboardContext,retireDashboardCard} from './dashboard-handoff.js';
+import {DashboardHandoff,DASHBOARD_ACTION_LABEL,dashboardCardStub,observeDashboardContext,retireDashboardCard} from './dashboard-handoff.js';
 import {watchRefresh} from './refresh-subscription.js';
 import {renderBoard} from './board-renderer.js';
 import {previewBitAt} from './preview-geometry.js';
@@ -55,7 +56,7 @@ class VestaHomeView extends HTMLElement {
     observeDashboardContext(value);
     const previous=this._hass;
     const changed = this._hass?.connection !== value.connection;
-    if (changed) { this.settingsPanel?.disconnect();this.liveFavorite?.disconnect();this.boardSettings=null;this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.stopPreview?.();this.loadGeneration++; this.loading=false; this.session.disconnect(); this.capabilities=null; }
+    if (changed) { this.startupRecovery?.stop();this.settingsPanel?.disconnect();this.liveFavorite?.disconnect();this.boardSettings=null;this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.stopPreview?.();this.loadGeneration++; this.loading=false; this.session.disconnect(); this.capabilities=null; }
     this._hass = value;
     if(changed){this.metadataWatch?.stop();this.metadataWatch=null;this.nativeRoomRefresh?.disconnect();this.initialRoomSetup?.disconnect();}
     else this.nativeRoomRefresh?.changed(previous,value);
@@ -65,9 +66,10 @@ class VestaHomeView extends HTMLElement {
   }
   get hass() { return this._hass; }
   connectedCallback() { scheduleAccentRefresh(this);globalThis.addEventListener?.('hashchange',this.settingsLinkHandler);globalThis.addEventListener?.('location-changed',this.settingsLinkHandler);this.startCurrentMotion();if (this._hass) this.load();this.settingsLinkHandler(); }
-  disconnectedCallback() { this.liveFavorite?.disconnect();this.metadataWatch?.stop();this.metadataWatch=null;this.nativeRoomRefresh?.disconnect();this.initialRoomSetup?.disconnect();cancelAccentRefresh(this);globalThis.removeEventListener?.('hashchange',this.settingsLinkHandler);globalThis.removeEventListener?.('location-changed',this.settingsLinkHandler);this.settingsPanel?.disconnect();this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.loadGeneration++; this.copyGeneration=(this.copyGeneration||0)+1; this.copyDialog?.close(); if(this.copyText) this.copyText.value=''; this.loading = false; this.session.disconnect(); }
+  disconnectedCallback() { this.startupRecovery?.stop();this.liveFavorite?.disconnect();this.metadataWatch?.stop();this.metadataWatch=null;this.nativeRoomRefresh?.disconnect();this.initialRoomSetup?.disconnect();cancelAccentRefresh(this);globalThis.removeEventListener?.('hashchange',this.settingsLinkHandler);globalThis.removeEventListener?.('location-changed',this.settingsLinkHandler);this.settingsPanel?.disconnect();this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.loadGeneration++; this.copyGeneration=(this.copyGeneration||0)+1; this.copyDialog?.close(); if(this.copyText) this.copyText.value=''; this.loading = false; this.session.disconnect(); }
   async load() {
     if (!this._hass || !this.isConnected || this.loading) return;
+    this.startupRecovery?.stop();
     this.loading = true;
     this.updateLiveBoardAction();
     this.syncWorkspaceError?.();
@@ -107,7 +109,15 @@ class VestaHomeView extends HTMLElement {
         if (loading) loading.textContent=this.session.notice;
         this.update();
       }
-    } finally { if (generation === this.loadGeneration) { this.loading=false; this.update();this.syncWorkspaceError?.(); } }
+    } finally { if (generation === this.loadGeneration) { this.loading=false; this.update();this.syncWorkspaceError?.();this.startupRecovery??=new WorkspaceStartupRecovery(this);this.startupRecovery.start(); } }
+  }
+  async adoptStartupBoard(capabilities,entry,valid){
+    if(!valid())return;
+    Object.assign(this.capabilities,capabilities);this.values=new Set(capabilities.logical_values);this.workspaceFailure=null;this.entryId=entry.entry_id;
+    this.applyBoardAppearance();this.updatePicker?.();if(this.picker)this.picker.value=entry.entry_id;this.syncBoardHeading();
+    await this.session.connect(this._hass,entry.entry_id,this.values);
+    if(!valid())return;
+    this.update();this.syncWorkspaceError?.();this.nativeRoomRefresh?.refresh();
   }
   syncBoardHeading() {
     const board=this.capabilities?.boards.find(row=>row.entry_id===this.entryId);
@@ -115,6 +125,7 @@ class VestaHomeView extends HTMLElement {
   }
   wireCommon() {
     this.current = this.shadowRoot.querySelector('[data-current]');
+    this.current.dataset.retainBoardCells='true';
     this.currentVisual=new CurrentVisual((cells,active)=>{if(!this.isConnected)return;const virtual=this.session.state?.virtual===true;this.paintBoard(this.current,cells,this.capabilities.display,-1,[],virtual?'Virtual Playground board':'Last observed board');this.current.dataset.animating=String(active);this.current.setAttribute('aria-busy',String(active));});
     this.startCurrentMotion();
     this.name = this.shadowRoot.querySelector('[data-name]');
@@ -166,7 +177,7 @@ class VestaHomeView extends HTMLElement {
     this.liveFavorite?.sync();
     this.libraryPanel?.rotation?.targetPreview?.update();
     const virtual=state?.virtual===true;
-    if(this.isConnected)this.currentVisual.accept(state?state.current.bits.flat():Array(CELL_COUNT).fill('Blank'),{context:`${this.session.generation}:${this.session.stream}:${this.entryId}:${this.getAttribute('finish')}`,animate:virtual&&this.session.ready&&state.read_success&&!state.stale&&!this.motionQuery?.matches,order:this.capabilities.preview_order,finish:this.getAttribute('finish'),options:state?.playground_transition,speed:this.animationSpeed??4,useFlaps:this.animationEnabled!==false});
+    if(this.isConnected)this.currentVisual.accept(state?state.current.bits.flat():Array(CELL_COUNT).fill('Blank'),{context:`${this.session.generation}:${this.session.stream}:${this.entryId}:${this.getAttribute('finish')}:${virtual}:${this.specialBit}:${JSON.stringify(this.capabilities.display)}`,animate:virtual&&this.session.ready&&state.read_success&&!state.stale&&!this.motionQuery?.matches,order:this.capabilities.preview_order,finish:this.getAttribute('finish'),options:state?.playground_transition,speed:this.animationSpeed??4,useFlaps:this.animationEnabled!==false});
     setText(this.health,!this.session.ready ? 'Unavailable · last known content may be stale' : state.stale ? 'Last read failed · stale' : virtual ? '' : `Last read: ${state.last_observed_at ? friendlyDateTime(state.last_observed_at) : 'unknown'}`);
     const outcome = state && (virtual ? ({sending:'Publishing to Playground…',acknowledged:'Published locally to Playground · no hardware contacted',failed:'Playground publication failed · refresh before retrying'}[state.publish_status]||'') : (READBACK[state.readback_status] || STATUS[state.publish_status]));
     const historyWarning=historyCaptureWarning(state?.history_status);
@@ -223,6 +234,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.settingsPanel?.close();
     this.schedulePanel?.disconnect();
     super.disconnectedCallback();
+    this.previewPaint=null;
   }
   build() {
     if (this.current) { this.tooltips?.connect();this.updatePicker();this.libraryPanel?.connect(this._hass);this.historyPanel?.connect(this._hass);this.schedulePanel?.connect(this._hass);this.guide?.connect();return; }
@@ -230,7 +242,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.shadowRoot.innerHTML = `<style>${styles}</style>
       <header><span data-brand></span><h1>VestaHome Assistant</h1></header>
       <main><span data-name hidden></span>
-      <section class="panel" aria-label="${UI_LABELS.LiveBoardHeading}"><div class="heading live-heading"><select data-picker aria-label="${UI_LABELS.WorkspaceBoardLabel}"></select><button type="button" data-add-dashboard disabled>Add to HA dashboard</button></div><div class="workspace-board"><div class="board" data-current role="img" aria-describedby="read-health"></div><nav class="board-action-rail" aria-label="Live board actions"><button type="button" data-favorite-board disabled aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></svg></button><button data-refresh title="refresh" aria-label="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M20 10a8 8 0 1 0 0 5"/></svg></button></nav></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span></div></section>
+      <section class="panel" aria-label="${UI_LABELS.LiveBoardHeading}"><div class="heading live-heading"><select data-picker aria-label="${UI_LABELS.WorkspaceBoardLabel}"></select></div><div class="workspace-board"><div class="board" data-current role="img" aria-describedby="read-health"></div><nav class="board-action-rail" aria-label="Live board actions"><button type="button" data-add-dashboard disabled aria-label="${DASHBOARD_ACTION_LABEL}" title="${DASHBOARD_ACTION_LABEL}">${actionIcon('addDashboard')}</button><button type="button" data-favorite-board disabled aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></svg></button><button data-refresh title="refresh" aria-label="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M20 10a8 8 0 1 0 0 5"/></svg></button></nav></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span></div></section>
       <section class="panel"><div class="heading"><h2>${UI_LABELS.Playground}</h2><span class="accent">editable</span></div>
       <div class="workspace-board"><div class="edit"><div class="board" data-draft aria-hidden="true"></div><textarea class="capture" data-input aria-label="Editable preview board. Tap a cell and type. Arrow keys move; Backspace and Delete erase." aria-describedby="position" spellcheck="false" autocapitalize="characters" autocomplete="off"></textarea></div><nav class="board-action-rail" data-guide-host aria-label="Playground help"></nav></div>
       <div id="position" class="sr-only" aria-live="polite"></div>
@@ -529,7 +541,13 @@ class VestaHomeWorkspace extends VestaHomeView {
     if (!this.preview || !this.draft) return;
     if(this.clearButton)this.setDisabled(this.clearButton,Boolean(this.player?.active));
     if(this.copyLiveButton)this.setDisabled(this.copyLiveButton,!this.canCopyLive);
-    this.paintBoard(this.preview,this.previewCells||this.draft.cells,this.capabilities.display,this.player?.active?-1:this.draft.caret,this.player?.active?[]:this.draft.indices());
+    const cells=this.previewCells||this.draft.cells,active=Boolean(this.player?.active),selected=active?[]:this.draft.indices(),caret=active?-1:this.draft.caret;
+    const signature=JSON.stringify([cells,caret,selected,this.capabilities.display,this.specialBit,this.getAttribute('finish')]);
+    const previous=this.previewPaint;
+    if(previous?.host!==this.preview||previous.renderer!==this.paintBoard||previous.signature!==signature||this.preview.children.length!==CELL_COUNT){
+      this.preview.dataset.retainBoardCells='true';this.paintBoard(this.preview,cells,this.capabilities.display,caret,selected);
+      this.previewPaint={host:this.preview,renderer:this.paintBoard,signature};
+    }
     if(this.playButton){
       const active=Boolean(this.player?.active);
       this.playButton.dataset.previewActive=String(active);
@@ -537,8 +555,8 @@ class VestaHomeWorkspace extends VestaHomeView {
       this.playButton.querySelector('[data-preview-stop]').toggleAttribute('hidden',!active);
       this.playButton.querySelector('[data-preview-label]').textContent=active?UI_LABELS.StopTransitionPreview:UI_LABELS.PreviewTransition;
     }
-    const caret=Math.min(CELL_COUNT-1,this.draft.caret);
-    setText(this.position,`Row ${Math.floor(caret/COLUMNS)+1}, column ${caret%COLUMNS+1}: ${this.draft.cells[caret]}. ${this.draft.indices().length>1?this.draft.indices().length+' selected. ':''}${this.draft.caret===CELL_COUNT?'End of board.':''}`);
+    const position=Math.min(CELL_COUNT-1,this.draft.caret),indices=this.draft.indices();
+    setText(this.position,`Row ${Math.floor(position/COLUMNS)+1}, column ${position%COLUMNS+1}: ${this.draft.cells[position]}. ${indices.length>1?indices.length+' selected. ':''}${this.draft.caret===CELL_COUNT?'End of board.':''}`);
   }
 }
 

@@ -1,5 +1,21 @@
 # VestaHome Assistant work status
 
+2026-11-24 larger performance/dashboard pass (BACK-150/BACK-158/BACK-157):
+Unchanged settled Current and Playground updates avoid repeated paints while
+observing mutable glyph/variant/finish/selection changes. Main cells retain their
+DOM; initial setup_retry discovery is bounded, read-only and target/owner fenced,
+preserving draft, foreground work and unresolved originals. All 1,638 frontend
+and 2,368 foundation cases pass. The final bundle is deployed/restarted with all
+470 runtime files matching revision 66f27d5c8bdfd2c8539e19a9 and exact served source.
+Three reviewed rotation moves and return enter at depth three, verify receipts
+and restore 125/0 counts without named reset/fallback; timings do not establish an
+overall queue gain. Saved/Deleted range/single-action checks and a 443-second
+flags-free idle check pass. The dashboard house-plus icon is above Favorite in
+the live action rail, with matching 36px geometry, original name/tooltip/guide and
+authority gates. Automatic hiding remains explicitly deferred on BACK-157;
+no dashboard placement scan is implemented. No WPF control or AI-tab changes.
+See docs/BIG_PERFORMANCE_PASS_2026-11-24.md for measurements and test boundaries.
+
 2026-11-24 sustained performance pass (BACK-150/BACK-158): Library changed paints
 retain cells, reducing 200-paint synthetic DOM creation from 26,400 cells to zero
 and local median time from 111.37 to 3.94 ms. Current glyph/color/accessible text,

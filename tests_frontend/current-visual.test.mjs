@@ -6,6 +6,13 @@ import {CurrentVisual} from '../custom_components/vestahome/frontend/editor.js';
 const recipes=JSON.parse(readFileSync(new URL('../contracts/spec/test-vectors/animation-v1.json',import.meta.url),'utf8'));
 const order=['A',...recipes.bits.find(item=>item.source==='Violet'&&item.target==='Blue').expected.slice(1),'Violet'];
 const cells=value=>Array(132).fill(value);
+
+test('Unchanged nonanimated Current observations retain pixels while a new presentation context paints',()=>{
+  const f=fixture();f.accept(cells('A'),{animate:false});const count=f.renders.length;
+  for(let index=0;index<200;index++)f.accept(cells('A'),{animate:false});
+  assert.equal(f.renders.length,count);f.accept(cells('A'),{animate:false,context:'new glyph/appearance/stream'});assert.equal(f.renders.length,count+1);
+  f.accept(cells('B'),{animate:false,context:'new glyph/appearance/stream'});assert.equal(f.renders.length,count+2);assert.equal(f.renders.at(-1).bits[0],'B');
+});
 function fixture(){let now=0,next=0;const timers=new Map(),renders=[];
   const clock={now:()=>now,set:callback=>{timers.set(++next,callback);return next;},clear:id=>timers.delete(id)};
   const visual=new CurrentVisual((bits,active)=>renders.push({bits,active}),clock);

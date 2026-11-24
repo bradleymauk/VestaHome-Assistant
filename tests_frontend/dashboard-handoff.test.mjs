@@ -74,11 +74,21 @@ function workspace(){
   const w={isConnected:true,loading:false,session:{busy:false},entryId:'one',capabilities:{boards:[{entry_id:'one',name:'<private-looking HTML>'}]},hass:f.value,shadowRoot:root,getAttribute:()=> 'White'};
   return {...f,w,button,owner:new DashboardHandoff(w)};
 }
+
+test('An in-memory card suggestion never hides or disables the dashboard action or causes placement reads',()=>{
+  const f=workspace();
+  try{
+    prepareDashboardCard(f.value,'one','White');f.owner.sync();
+    assert.equal(f.button.disabled,false);assert.notEqual(f.button.hidden,true);
+    assert.equal(f.button.title,'Add to HA dashboard');assert.equal(f.calls.length,0);
+    retireDashboardCard();f.owner.sync();assert.equal(f.button.disabled,false);
+  }finally{retireDashboardCard();}
+});
 test('Workspace action is unavailable to a missing board, offline/non-admin user or in-flight publication',()=>{
   for(const mode of ['board','offline','user','busy','loading','detached']){
     const f=workspace();if(mode==='board')f.w.entryId='missing';if(mode==='offline')f.value.connection.connected=false;if(mode==='user')f.value.user.is_admin=false;if(mode==='busy')f.w.session.busy=true;if(mode==='loading')f.w.loading=true;if(mode==='detached')f.w.isConnected=false;
     f.owner.sync();assert.equal(f.button.disabled,true);assert.equal(f.owner.open(),undefined);
-    assert.ok(f.button.attrs['aria-description']);assert.equal(f.button.title,f.button.attrs['aria-description']);
+    assert.ok(f.button.attrs['aria-description']);assert.ok(f.button.title.startsWith('Add to HA dashboard'));assert.ok(f.button.title.includes(f.button.attrs['aria-description']));
     if(mode==='user')assert.match(f.button.attrs['aria-description'],/administrator/);
   }
 });

@@ -23,6 +23,7 @@ MODULES = (
     "workspace-link.js",
     "dashboard-handoff.js",
     "workspace-error.js",
+    "workspace-startup-recovery.js",
     "editor.js",
     "transition-catalog.js",
     "session.js",

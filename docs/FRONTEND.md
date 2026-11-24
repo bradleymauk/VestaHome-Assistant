@@ -1,10 +1,37 @@
 # HA-003 frontend implementation and validation boundary
 
+Add to HA dashboard is a house-plus icon in the live-board right action rail,
+above Favorite and Refresh, sharing their fixed dimensions and spacing. Its
+accessible name and enabled tooltip remain Add to HA dashboard. The existing
+selected-board guide and administrator/connection/busy checks are preserved.
+The action stays visible; a resource or pending card suggestion is not proof of
+a saved placement. Automatic hiding remains separate BACK-157 backlog work.
+
+Native initial setup_retry with no loaded boards owns a bounded read-only
+capabilities recovery sequence. It retries at 1/2/4/8/15/30 seconds, with a
+15-second read deadline, and stops on denied access, permanent setup failure,
+missing configuration, changed connection/generation/target or exhausted budget.
+The exact explicit/active/requested target is preserved; only otherwise may the
+fresh startup preference choose a board. Adoption updates the existing metadata
+object and connects that native read stream without rebuilding the editor or
+Library. Foreground work and unresolved originals defer adoption. Manual reload
+and detachment retire the owner and late results cannot clear its replacement.
+
+Current snapshots skip an unchanged settled paint while observing stream,
+physical/virtual identity, appearance, special bit and mutable display glyphs.
+An active animation still settles when motion is disabled. Playground draft
+painting separately observes current cells, caret/selection, display, variant,
+appearance, renderer and host; an external clear forces painting. One bounded
+capture is retired after preview-stop callbacks during detachment. Main Current,
+Playground and Library explicitly retain their cells using retainBoardCells;
+unmarked renderer users keep replacement ownership. This caches no authorization,
+receipt, publication or scheduling decision and does not alter either AI tab.
+
 Library-owned board rendering retains the existing cell tree and updates current
 glyphs, colors, selection and accessible text without storing message or authority
 decisions. External clears require fresh composition; current badge owners
-reinstall decorations. The default renderer lifecycle for main/other editors is
-unchanged. tools/library_board_paint_probe.mjs measures this production boundary
+reinstall decorations. Unmarked renderer users retain the default replacement
+lifecycle. tools/library_board_paint_probe.mjs measures this production boundary
 at 64, 128 and 200 changed paints with a synthetic DOM, excluding browser layout.
 
 BoardSession owns one pending read subscription per generation/stream; closure

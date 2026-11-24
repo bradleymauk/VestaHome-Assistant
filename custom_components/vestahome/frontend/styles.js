@@ -353,7 +353,6 @@ export const styles = `
      when a short viewport cannot fit that minimum or narrower controls wrap. */
   @media(min-width:1100px){:host([workspace])>main>.panel>.workspace-board>:is(.board,.edit){width:min(96%,max(400px,calc((100dvh - 528px) * ${flagshipPreviewGeometry.width/(2*flagshipPreviewGeometry.height)})));}}
   .live-heading select { max-width:320px; }
-  .live-heading [data-add-dashboard] { margin-left:auto;min-height:32px;padding:4px 12px; }
   dialog.dashboard-handoff { width:min(640px,calc(100vw - 48px));max-height:calc(100vh - 48px);overflow:auto; }
   .dashboard-handoff li { margin-bottom:12px;line-height:1.45; }
   .dashboard-handoff input { width:100%;box-sizing:border-box; }

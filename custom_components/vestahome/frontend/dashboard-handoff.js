@@ -2,6 +2,7 @@ import {dialogChrome} from './dialog-chrome.js';
 import {boardDisplayName} from './board-identity.js';
 
 export const DASHBOARD_RESOURCE='/vestahome-static/index.js';
+export const DASHBOARD_ACTION_LABEL='Add to HA dashboard';
 export const DASHBOARD_ROUTE='/config/lovelace/dashboards';
 export const DASHBOARD_RESOURCES_ROUTE='/config/lovelace/resources';
 
@@ -47,7 +48,7 @@ export class DashboardHandoff{
       this.button.disabled=!this.available;
       const w=this.workspace;
       const reason=w.hass?.user?.is_admin!==true?'A Home Assistant administrator is required to configure dashboard resources and add this card.':!w.isConnected||!w.hass?.connection||w.hass.connection.connected===false?'Connect to Home Assistant before adding a dashboard card.':w.loading||w.session?.busy?'Wait for the current board operation to finish.':!this.board?'Select an available configured board first.':'Choose a dashboard and view, then add and save this board card in Home Assistant.';
-      this.button.title=reason;this.button.setAttribute('aria-description',reason);
+      this.button.title=this.available?DASHBOARD_ACTION_LABEL:`${DASHBOARD_ACTION_LABEL} · ${reason}`;this.button.setAttribute('aria-description',reason);
     }
     if(!this.dialog)return;
     const w=this.workspace;

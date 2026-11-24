@@ -8,8 +8,8 @@ export function renderBoard(element, cells, display, caret = -1, selection=[], s
   element.setAttribute('data-flagship-preview','');
   display={...display,Degree:variant==='Heart'?'♥':'°',Heart:variant==='Heart'?'♥':'°'};
   const selected=new Set(selection);
-  // Library owns these cells; other editors keep their existing replacement lifecycle.
-  const children=element.dataset?.libraryBoardRender==='true'?Array.from(element.children):[];
+  // Only explicit visual owners retain cells; other editors keep replacement ownership.
+  const children=element.dataset?.retainBoardCells==='true'?Array.from(element.children):[];
   const reuse=children.length>=cells.length&&children.slice(0,cells.length).every(cell=>cell.className==='cell'||cell.className.startsWith('cell '));
   if(reuse)for(const decoration of children.slice(cells.length))decoration.remove();
   const painted=cells.map((value,index) => {

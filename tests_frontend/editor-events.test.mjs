@@ -4,6 +4,7 @@ import {Draft,EDIT_TEXT} from '../custom_components/vestahome/frontend/editor.js
 import {boardDisplayName} from '../custom_components/vestahome/frontend/board-identity.js';
 import {flagshipPreviewGeometry,previewBitFace} from '../custom_components/vestahome/frontend/preview-geometry.js';
 import {prepareDashboardCard,retireDashboardCard} from '../custom_components/vestahome/frontend/dashboard-handoff.js';
+import {recordNode,withRecordDom} from './record-test-dom.mjs';
 
 // Exercise production event routing without a DOM package, browser, clipboard or
 // HA server. This supplements, not replaces, the authored actual-browser cases.
@@ -194,6 +195,53 @@ test('Startup default is used only without an explicit or active target; missing
       assert.deepEqual(connected,expected?[expected]:[]);if(expected==='board-b')assert.equal(finish,'White');
     }
   }finally{if(descriptor)Object.defineProperty(globalThis,'location',descriptor);else delete globalThis.location;}
+});
+
+test('Playground repaint capture retains cells and observes edits, selection, display, variant and external clears',()=>withRecordDom(()=>{
+  const w=workspace();w.preview=recordNode();w.position=recordNode();w.capabilities={boards:[{entry_id:'native',special_bit:'Heart'}],display:{Blank:'',A:'A'}};w.entryId='native';w.getAttribute=()=> 'Black';w.player={active:false};let paints=0;
+  w.paintBoard=(...args)=>{paints++;renderBoard(...args);};w.renderPreview();const first=w.preview.children[0];
+  for(let index=0;index<200;index++)w.renderPreview();assert.equal(paints,1);assert.equal(w.preview.children[0],first);
+  w.draft.cells[0]='A';w.renderPreview();assert.equal(paints,2);assert.equal(w.preview.children[0],first);assert.equal(first.textContent,'A');
+  w.draft.select(3,true);w.renderPreview();assert.equal(paints,3);assert.match(w.preview.children[3].className,/active/);
+  w.capabilities.display.A='new';w.renderPreview();assert.equal(paints,4);assert.equal(first.textContent,'new');
+  w.capabilities.boards[0].special_bit='Degree';w.renderPreview();assert.equal(paints,5);
+  w.preview.replaceChildren();w.renderPreview();assert.equal(paints,6);assert.equal(w.preview.children.length,132);assert.notEqual(w.preview.children[0],first);
+}));
+
+test('Detachment clears the repaint capture after preview-stop callbacks, preserving the draft',()=>{
+  const w=workspace(),draft=w.draft;w.previewPaint={old:true};w.stopPreview=()=>{w.previewPaint={stopped:true};};w.stopCurrentMotion=()=>{};w.dispatchEvent=()=>true;w.session={disconnect(){}};w.loadGeneration=1;
+  w.disconnectedCallback();assert.equal(w.previewPaint,null);assert.equal(w.draft,draft);
+});
+
+test('Main Current presentation observes display mutation, special bit and physical/virtual identity',()=>{
+  const w=workspace(),contexts=[];w.current={};w.isConnected=true;w.entryId='native';w.capabilities={boards:[{entry_id:'native',special_bit:'Heart'}],display:{A:'A'}};
+  w.session={generation:1,stream:2,ready:true,state:{current:{bits:Array.from({length:6},()=>Array(22).fill('A'))},virtual:false,read_success:true}};
+  w.currentVisual={accept:(_bits,options)=>contexts.push(options.context)};w.getAttribute=()=> 'Black';w.health={textContent:''};w.notice={setAttribute(){},classList:{add(){}}};w.updateLiveBoardAction=()=>{};
+  const update=Object.getPrototypeOf(Workspace.prototype).update;update.call(w);w.capabilities.display.A='changed';update.call(w);w.capabilities.boards[0].special_bit='Degree';update.call(w);w.session.state.virtual=true;update.call(w);
+  assert.equal(new Set(contexts).size,4);
+});
+
+test('Initial setup_retry starts one bounded discovery owner, and explicit reload retires its timer',async()=>{
+  const oldSet=globalThis.setTimeout,oldClear=globalThis.clearTimeout,oldLocation=Object.getOwnPropertyDescriptor(globalThis,'location');
+  const timers=new Map();let sequence=0;
+  globalThis.setTimeout=(fn,ms)=>{const id=++sequence;timers.set(id,{fn,ms});return id;};globalThis.clearTimeout=id=>timers.delete(id);globalThis.location={search:''};
+  let w;
+  try{
+    w=workspace();w.isConnected=true;w.loadGeneration=0;w._hass={connection:{},callWS:async()=>({setup_status:'setup_retry',boards:[],logical_values:['Blank'],glyphs:{}})};
+    w.session={ready:false,disconnect(){},setNotice(){}};w.build=()=>{};w.startCurrentMotion=()=>{};w.update=()=>{};w.syncWorkspaceError=()=>{};
+    await w.load();assert.equal(timers.size,1);const first=[...timers.keys()][0];assert.equal([...timers.values()][0].ms,1000);
+    await w.load();assert.equal(timers.size,1);assert.equal(timers.has(first),false);
+  }finally{w?.startupRecovery?.stop();globalThis.setTimeout=oldSet;globalThis.clearTimeout=oldClear;if(oldLocation)Object.defineProperty(globalThis,'location',oldLocation);else delete globalThis.location;}
+});
+
+test('Delayed startup board adoption retains editor, Library, metadata identity and focus owners',async()=>{
+  const w=workspace(),cap={boards:[],setup_status:'setup_retry'},draft=w.draft,library={selected:'kept'},connected=[];
+  w.isConnected=true;w.capabilities=cap;w.libraryPanel=library;w._hass={connection:{}};w.session={connect:async(_hass,id)=>connected.push(id)};
+  w.build=()=>assert.fail('Startup recovery must not rebuild the workspace');w.updatePicker=()=>{};w.syncBoardHeading=()=>{};w.applyBoardAppearance=()=>{};w.update=()=>{};w.syncWorkspaceError=()=>{};
+  const fresh={boards:[{entry_id:'native',appearance:'White'}],setup_status:'ready',logical_values:['Blank','A']};
+  assert.equal(typeof w.adoptStartupBoard,'function');await w.adoptStartupBoard(fresh,fresh.boards[0],()=>true);
+  assert.equal(w.draft,draft);assert.equal(w.libraryPanel,library);assert.equal(w.capabilities,cap);assert.equal(w.entryId,'native');assert.deepEqual(connected,['native']);
+  await w.adoptStartupBoard(fresh,fresh.boards[0],()=>false);assert.equal(connected.length,1);
 });
 
 test('Copy Live uses the accepted snapshot, not a visual animation frame or clipboard, with one undo',()=>{

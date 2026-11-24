@@ -13,7 +13,7 @@ test('Library board drawing retains cells while observing changed content and cu
   assert.equal(host.children[0],first);assert.equal(first.textContent,'A');assert.match(host.getAttribute('aria-label'),/A/);
 }));
 test('Retained Library pixels match fresh rendering across color, special-bit, caret, selection and glyph changes',()=>withRecordDom(()=>{
-  const retained=recordNode();retained.dataset.libraryBoardRender='true';
+  const retained=recordNode();retained.dataset.retainBoardCells='true';
   for(const variant of ['Heart','Degree'])for(const caret of [-1,5]){
     const cells=bits().flat();cells[0]='Heart';cells[1]='Degree';cells[2]='Red';cells[3]='A';
     const fresh=recordNode();renderBoard(fresh,cells,{A:'new glyph'},caret,[2,5],'Preview',variant);renderBoard(retained,cells,{A:'new glyph'},caret,[2,5],'Preview',variant);
