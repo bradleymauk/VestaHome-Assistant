@@ -1,6 +1,16 @@
 import {rotationCategoryOptions} from './rotation-metadata.js';
 import {ROTATION_LABELS} from './board-labels.js';
 import {recordNavigationIndex} from './record-navigation.js';
+import {beginLibraryTiming} from './library-timing.js';
+
+// Ordinary count/metadata updates must not detach retained category hit targets.
+function publishChoices(host,rows){
+  if(host.children.length===rows.length&&rows.every((row,index)=>host.children[index]===row))return;
+  const top=host.scrollTop,left=host.scrollLeft,focused=host.getRootNode?.().activeElement;
+  host.replaceChildren(...rows);
+  if(focused?.isConnected&&host.contains?.(focused)&&host.getRootNode().activeElement!==focused)focused.focus({preventScroll:true});
+  if(Number.isFinite(top))host.scrollTop=top;if(Number.isFinite(left))host.scrollLeft=left;
+}
 
 // Metadata-only folder navigation. Changing folders never replaces the draft;
 // loading a saved definition remains an explicit point read.
@@ -32,21 +42,32 @@ export class RotationNavigation{
     await this.select(id);if(this.loaded&&epoch===this.epoch&&this.selected===id){const target=[...this.host.querySelectorAll('[data-rotation-category-id]')].find(button=>button.dataset.rotationCategoryId===id);if(!target?.disabled)target?.focus();}
   }
   render(){
+    const finish=beginLibraryTiming('rotation-navigation');
+    try{
     this.beforeRender?.();
     const byId=new Map(this.categories.map(row=>[row.id,row]));
     const root=this.categories.find(row=>row.parent===null)?.id,options=[...this.options.filter(row=>row.id!==root),...this.options.filter(row=>row.id===root)];
-    this.host.replaceChildren(...[{id:'',label:ROTATION_LABELS.AllRotations},...options].map(row=>{
-      const button=document.createElement('button'),category=byId.get(row.id),name=document.createElement('span'),count=document.createElement('span');
-      button.type='button';button.dataset??={};button.dataset.rotationCategoryId=row.id;name.textContent=category?.name??row.label;name.className='rotation-category-name';count.textContent=row.id===''?this.items.length:this.byCategory.get(row.id)?.length||0;count.className='category-count text-secondary';button.replaceChildren(name,count);
-      button.setAttribute('aria-label',row.label+' ('+count.textContent+')');button.setAttribute('aria-pressed',String(row.id===this.selected));
+    const retained=new Map([...this.host.children].map(button=>[button.dataset?.rotationCategoryId,button]));
+    publishChoices(this.host,[{id:'',label:ROTATION_LABELS.AllRotations},...options].map(row=>{
+      const button=retained.get(row.id)||document.createElement('button'),category=byId.get(row.id),name=button.children[0]||document.createElement('span'),count=button.children[1]||document.createElement('span');
+      button.type='button';button.dataset??={};button.dataset.rotationCategoryId=row.id;
+      const label=category?.name??row.label,total=row.id===''?this.items.length:this.byCategory.get(row.id)?.length||0;
+      if(name.textContent!==label)name.textContent=label;if(String(count.textContent)!==String(total))count.textContent=total;
+      name.className='rotation-category-name';count.className='category-count text-secondary';if(button.children[0]!==name)button.replaceChildren(name,count);
+      const accessible=row.label+' ('+count.textContent+')',pressed=String(row.id===this.selected);
+      if(button.getAttribute?.('aria-label')!==accessible)button.setAttribute('aria-label',accessible);
+      if(button.getAttribute?.('aria-pressed')!==pressed)button.setAttribute('aria-pressed',pressed);
       button.tabIndex=row.id===this.selected?0:-1;
       button.onclick=()=>this.select(row.id);return button;
     }));
     const selected=this.selector.value;
     const items=this.selected===''?this.items:this.byCategory.get(this.selected)||[];
-    this.selector.replaceChildren(new Option('Saved rotations',''),...items.map(row=>new Option(row.name,row.id)));
+    const previous=new Map([...this.selector.children].map(option=>[option.value,option]));
+    const option=(label,value)=>{const choice=previous.get(value)||new Option(label,value);if(choice.text!==label)choice.text=label;return choice;};
+    publishChoices(this.selector,[option('Saved rotations',''),...items.map(row=>option(row.name,row.id))]);
     if(items.some(row=>row.id===selected))this.selector.value=selected;
     this.afterRender?.();
+    }finally{finish();}
   }
   sync(busy){for(const button of this.host.querySelectorAll('button'))button.disabled=busy;this.selector.disabled=busy;}
 }

@@ -2,9 +2,12 @@
 
 For a matched offline three-rotation move profile, run the pinned Python with
 `-B -W error -m tools.rotation_move_probe --samples 3`. It mirrors the current
-16 fresh policy exchanges per burst, moves three synthetic records out and back,
+13 fresh policy exchanges per fully fenced, no-dialog burst, moves three synthetic records out and back,
 and checks every committed delta against original recovery in disposable stores.
 It reports local processing only, excluding HA scheduling and network delay.
+`--legacy-execute-policy` retains the former sixteen-exchange comparison path.
+`tools/rotation_navigation_probe.mjs` benchmarks production navigation node reuse
+across three cumulative metadata updates, using disposable synthetic DOM/data.
 The opt-in `library_read_timing` logger also attributes rotation-move queue,
 worker, reservation, Execute substages and return-to-loop time with closed labels.
 

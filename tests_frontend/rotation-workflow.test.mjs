@@ -54,7 +54,7 @@ test('Category navigation filters saved metadata and never loads another draft o
   const node=()=>({children:[],style:{},attributes:{},classList:{add(){}},setAttribute(key,value){this.attributes[key]=value;},append(...values){this.children.push(...values);},replaceChildren(...values){this.children=values;},querySelectorAll(){return this.children;}});
   globalThis.document={createElement:node};globalThis.Option=class{constructor(text,value){this.text=text;this.value=value;}};
   try{
-    const host=node(),selector={value:'',replaceChildren(...options){this.options=options;}},changes=[];
+    const host=node(),selector={value:'',children:[],replaceChildren(...options){this.options=this.children=options;}},changes=[];
     const navigation=new RotationNavigation(host,selector,id=>changes.push(id));
     const categories=[{id:id(1),name:'Rotations',parent:null},{id:id(2),name:'Family',parent:id(1)},{id:id(3),name:'Birthdays',parent:id(2)}];
     navigation.update(categories,[{id:id(4),name:'Parent rotation',category_id:id(2)},{id:id(5),name:'Birthday',category_id:id(3)}]);

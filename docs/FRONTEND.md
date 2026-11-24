@@ -1,5 +1,31 @@
 # HA-003 frontend implementation and validation boundary
 
+Rotation metadata settlement retains category buttons and saved-selector options
+by identity, updating fresh names, counts and selection without detaching stable
+hit targets. Clearing authority discards the attached choices. Opt-in timings
+separate navigation, browser preview wire/DOM work and queue notification/action/
+drain spans; these nested stages must not be summed.
+
+Fully fenced, no-dialog `rotation_move` uses the same bounded execution-authority
+path as selected actions: fresh write-policy admission and Prepare remain; Execute
+checks current policy, approval, global generation, exact source revision and the
+reservation inside its transaction. Only the redundant client pre-Execute policy
+exchange is omitted. Existing immediate prepared-intent acknowledgment can mark
+that synchronous handoff; a delayed callback or dialog cannot mark it. Missing
+fences, missing delta, malformed target/revision or asynchronous review keep the
+prior request. Receipt verification and original-only
+recovery are unchanged; no permission decision is cached.
+
+Occurrence preview proofs may advance by exactly one generation only after the
+verified metadata-only rotation move, its unchanged-definition flag and fresh
+closing policy match the browser's existing collection/policy/base generation.
+This prevents re-reading unchanged occurrence annotations after a category move.
+Fresh browser closing policy still runs; missing/stale proofs and every other
+generation change keep their existing reads and refresh fallback.
+Active native rotation reads skip deletion-attribution loading only when no
+returned record is trashed; the decorator already ignores those active rows.
+Deleted attribution and all existing point/batch limits and fallbacks remain.
+
 A deferred Library refresh owns its failure only until another verified context
 or explicit cancellation supersedes it. Late failures cannot revoke the newer
 page/session. Current-context failures and terminal authority changes still

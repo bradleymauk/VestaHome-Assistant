@@ -6,6 +6,7 @@ import {ROTATION_LABELS} from './board-labels.js';
 import {libraryDragPreview,reconcileCategoryRows} from './library-layout.js';
 import {recordNavigationIndex,recordPageSize} from './record-navigation.js';
 import {readRotationPreviewPage,ROTATION_PREVIEW_BATCH_SIZE} from './rotation-preview-reader.js';
+import {beginLibraryTiming} from './library-timing.js';
 
 export const ROTATION_BROWSER_PAGE_SIZE=ROTATION_PREVIEW_BATCH_SIZE;
 const EMPTY=Object.freeze([]);
@@ -86,10 +87,18 @@ export class RotationBrowser{
     }));
   }
   entries(){const navigation=this.editor.navigation;return navigation.selected===''?navigation.items:navigation.byCategory.get(navigation.selected)||EMPTY;}
-  retainMoveDefinition(prior,row,deleting){
+  retainMoveDefinition(prior,row,deleting,proof=null){
     const previous=this.records.get(row.id);
-    if(!deleting&&previous?.revision===prior.revision&&previous.category_id===prior.category_id)
+    if(!deleting&&previous?.revision===prior.revision&&previous.category_id===prior.category_id){
       this.records.set(row.id,{...previous,...row});
+      const verified=this.verified;
+      // The caller has checked this exact one-step metadata-only commit and its
+      // fresh closing policy. It changed no occurrence or unrelated definition.
+      if(verified&&proof?.definition_unchanged===true&&proof.collection===verified.collection
+        &&proof.policy_revision===verified.policyRevision&&proof.base_generation===verified.generation
+        &&/^[0-9]+$/.test(proof.generation)&&BigInt(proof.generation)===BigInt(verified.generation)+1n)
+        this.verified={...verified,generation:proof.generation};
+    }
   }
   previewEligible(){const editor=this.editor,owner=editor.owner;return editor.active&&editor.rotationsNav.open&&editor.navigation.loaded&&owner.library?.open!==false&&owner.workspace.isConnected!==false&&!owner.working&&!owner.client.unresolved&&!editor.refreshPending&&!this.drag&&!owner.drag&&!owner.carouselMutations?.active&&!owner.carouselMutations?.pending?.length;}
   retirePreview(resume=false){
@@ -135,6 +144,7 @@ export class RotationBrowser{
   async read(check,{reset=true,retainVerified=false,preview=null}={}){
     if(!preview)this.retirePreview();
     if(!this.editor.navigation.loaded)throw new Error('Rotation Library unavailable.');
+    const finishRead=beginLibraryTiming('rotation-browser');let finishPaint=()=>{};
     const editor=this.editor,epoch=++this.epoch,editorEpoch=editor.epoch,category=editor.navigation.selected,items=this.entries(),deleted=Boolean(editor.showDeleted);
     const {collection,generation,policyRevision}=editor.navigation;
     if(reset){this.offset=0;this.extent=ROTATION_BROWSER_PAGE_SIZE;}this.offset=Math.min(this.offset,Math.max(0,Math.floor((items.length-1)/ROTATION_BROWSER_PAGE_SIZE)*ROTATION_BROWSER_PAGE_SIZE));
@@ -150,11 +160,13 @@ export class RotationBrowser{
         &&this.verified.policyRevision===policyRevision&&value?.revision===row.revision&&value.category_id===row.category_id
         &&value.can_edit===row.can_edit&&value.trashed===deleted?value:null;};
       const missing=page.filter(row=>!cached(row));
-      const payloads=await readRotationPreviewPage((op,args)=>editor.request(op,args,policy,preview?valid:null),generation,missing,valid,
-        (value,row)=>{if(!value||value.id!==row.id||value.revision!==row.revision||value.category_id!==row.category_id||value.trashed!==deleted||value.can_edit!==row.can_edit)throw stalePage();validateRotation(value.definition,editor.owner.workspace.values);},stalePage);
+      const finishWire=beginLibraryTiming('rotation-preview-wire');let payloads;
+      try{payloads=await readRotationPreviewPage((op,args)=>editor.request(op,args,policy,preview?valid:null),generation,missing,valid,
+        (value,row)=>{if(!value||value.id!==row.id||value.revision!==row.revision||value.category_id!==row.category_id||value.trashed!==deleted||value.can_edit!==row.can_edit)throw stalePage();validateRotation(value.definition,editor.owner.workspace.values);},stalePage);}finally{finishWire();}
       const after=await editor.owner.client.ownedPolicy(false,preview?valid:null);valid();
       if(after.collection!==policy.collection||after.policy_revision!==policy.policy_revision)throw Object.assign(new Error('Rotation Library changed.'),{code:'connected_unauthorized'});
       if(after.generation!==policy.generation)throw stalePage();
+      finishPaint=beginLibraryTiming('rotation-preview-dom');
       const values=page.map(row=>({...row,...(cached(row)||payloads.get(row.id))}));
       this.verified={collection,policyRevision,generation};
       const focused=editor.owner.workspace.shadowRoot?.activeElement,focusInside=this.host.contains(focused),focusRow=focusInside?focused?.closest?.('[data-record]')?.dataset.record??null:null;
@@ -169,7 +181,7 @@ export class RotationBrowser{
       else if(focusRow){const choice=this.host.querySelector('[data-record="'+focusRow+'"]')?.querySelector('.record-row-select');(choice??this.host.querySelector('.record-row-select'))?.focus({preventScroll:true});}
       list.scrollTop=scroll;list.scrollLeft=left;
     }catch(error){if(preview){try{valid();}catch(obsolete){throw obsolete;}}if(epoch===this.epoch){this.records.clear();for(const carousel of new Set([...oldCarousels.values(),...this.carousels.values()]))carousel.dispose();this.carousels.clear();this.host.replaceChildren();}throw error;}
-    finally{if(this.readOwner===readOwner){this.readOwner=null;this.host.removeAttribute('aria-busy');this.sync();}}
+    finally{try{if(this.readOwner===readOwner){this.readOwner=null;this.host.removeAttribute('aria-busy');this.sync();}}finally{finishPaint();finishRead();}}
   }
   row(value){
     const edit=editButton(buttonFamily(document.createElement('button'),'Primary'),ROTATION_LABELS.EditRotation),remove=trashButton(buttonFamily(document.createElement('button'),'Destructive'),ROTATION_LABELS.DeleteRotation);edit.type=remove.type='button';edit.dataset.rotationRowEdit='';remove.dataset.rotationRowDelete='';edit.onclick=()=>this.edit(value);remove.onclick=()=>this.remove(value);

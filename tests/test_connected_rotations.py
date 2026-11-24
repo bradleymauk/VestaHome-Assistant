@@ -2,10 +2,11 @@
 
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
 from custom_components.vestahome.connected_library_repository import ConnectedLibraryRepository
+from custom_components.vestahome.connected_library_wire import dispatch
 from custom_components.vestahome.domain import rotation_json
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage
@@ -16,10 +17,124 @@ from custom_components.vestahome.domain.rotations import (
     RotationTransition,
 )
 from custom_components.vestahome.domain.saved_rotation import ROOT_ID
-from tests.test_connected_library import ConnectedLibraryFixture
+from tests.test_connected_library import ConnectedLibraryFixture, Fence
 
 
 class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_active_native_rotation_reads_do_not_scan_deletion_attribution(self):
+        board = self.create()
+        saved = self.save("alice", board, board)
+        for operation, fields in self._native_rotation_read_cases(saved, deleted=False):
+            with self.subTest(operation=operation):
+                expected = self.query("controller", operation, **fields)
+                attribution = Mock()
+                attribution.snapshot.side_effect = AssertionError(
+                    "Active read scanned deletion attribution"
+                )
+                self.assertEqual(
+                    self._native_rotation_read(operation, fields, attribution), expected
+                )
+                attribution.snapshot.assert_not_called()
+
+    def test_deleted_native_rotation_reads_keep_deletion_attribution(self):
+        board = self.create()
+        saved = self.save("alice", board, board)
+        self.execute("alice", "rotation_delete", self.item_arguments(saved))
+        for operation, fields in self._native_rotation_read_cases(saved, deleted=True):
+            with self.subTest(operation=operation):
+                expected = self.query("controller", operation, **fields)
+                attribution = Mock()
+                attribution.snapshot.return_value = []
+                self.assertEqual(
+                    self._native_rotation_read(operation, fields, attribution), expected
+                )
+                attribution.snapshot.assert_called_once_with()
+
+    @staticmethod
+    def _native_rotation_read_cases(saved, *, deleted):
+        return (
+            ("rotation_get", dict(identity=saved["id"], presentation=True)),
+            ("rotation_metadata", dict(identity=saved["id"])),
+            (
+                "rotation_items",
+                dict(limit=10, cursor=None, trashed=deleted, tags=[], match_all=False),
+            ),
+        )
+
+    def _native_rotation_read(self, operation, fields, attribution):
+        policy = self.request("controller", "policy")
+        payload = json.dumps(
+            dict(version=2, op=operation, collection=policy["collection"], **fields)
+        )
+        return json.loads(
+            dispatch(
+                self.repository,
+                self.authority,
+                self.actors["controller"],
+                payload,
+                Fence(),
+                attribution,
+            )
+        )["result"]
+
+    def test_move_execute_rechecks_policy_without_an_intermediate_client_policy_read(self):
+        self._assert_move_execute_authority_fence(revoked=False)
+
+    def test_move_execute_rechecks_approval_without_an_intermediate_client_policy_read(self):
+        self._assert_move_execute_authority_fence(revoked=True)
+
+    def test_controller_move_rechecks_policy_after_immediate_prepared_intent(self):
+        self._assert_move_execute_authority_fence(revoked=False, controller=True)
+
+    def _assert_move_execute_authority_fence(self, *, revoked, controller=False):
+        folder = str(uuid4())
+        self.execute(
+            "admin", "rotation_add_category", dict(identity=folder, parent=ROOT_ID, name="Fence")
+        )
+        board = self.create()
+        saved = self.save("alice", board, board)
+        args = self.item_arguments(saved) | {"category_id": folder}
+        actor = "controller" if controller else "alice"
+        policy = self.request(actor, "policy")
+        prepared = self.request(
+            actor,
+            "prepare",
+            command="rotation_move",
+            arguments=args,
+            generation=policy["generation"],
+            collection=policy["collection"],
+        )
+        self.assertEqual(prepared["confirmation_required"], controller)
+        value = self.roles.read()
+
+        def change(current):
+            computer = current["computers"]["alice"]
+            if revoked:
+                computer["approved"] = False
+            else:
+                current["groups"][computer["group"]] = "Owner"
+
+        self.roles.change(value["revision"], change, lambda: None)
+        with self.assertRaisesRegex(
+            LibraryError, "connected_unauthorized|connected_policy_changed"
+        ):
+            # Explicit collection prevents the fixture from issuing a policy read.
+            self.request(
+                actor,
+                "execute",
+                collection=policy["collection"],
+                command="rotation_move",
+                arguments=args,
+                generation=policy["generation"],
+                token=prepared["token"],
+                confirmed=controller,
+                delta=1,
+            )
+        current = self.query("admin", "rotation_get", identity=saved["id"])
+        self.assertEqual(current["revision"], saved["revision"])
+        self.assertEqual(current["category_id"], ROOT_ID)
+        self.assertEqual(self.request("admin", "policy")["generation"], policy["generation"])
+
     def test_pruned_rotation_category_move_preserves_definition_and_save_minimum(self):
         folder = str(uuid4())
         self.execute(

@@ -5,6 +5,55 @@ import {acceptsPreparedOwnedIntent} from '../custom_components/vestahome/fronten
 
 const collection='11111111-1111-4111-8111-111111111111',identity='22222222-2222-4222-8222-222222222222',nonce='33333333-3333-4333-8333-333333333333';
 
+test('Exactly fenced no-dialog rotation moves use fresh transactional execution authority',async()=>{
+  const {client,state}=fixture({advance:true});await client.status();
+  await client.mutate('rotation_move',{identity,revision:'1',category_id:nonce},
+    {requestDelta:true,expectedGeneration:'1',expectedCollection:collection,expectedPolicyRevision:'1'});
+  assert.deepEqual(state.frames.map(frame=>frame.op),['policy','prepare','execute']);
+  assert.equal(state.executes,1);assert.equal(client.pending.outcome.generation,'2');
+});
+
+test('The production immediate-intent owner shares the bounded move fence; delayed review does not',async()=>{
+  for(const delayed of [false,true]){
+    const {client,state}=fixture({warning:true,advance:true});await client.status();
+    client.confirmOwnedChange=async(descriptor,accept)=>{
+      if(delayed)await Promise.resolve();
+      return acceptsPreparedOwnedIntent(client,descriptor,accept);
+    };
+    await client.mutate('rotation_move',{identity,revision:'1',category_id:nonce},
+      {requestDelta:true,expectedGeneration:'1',expectedCollection:collection,expectedPolicyRevision:'1'});
+    assert.equal(state.frames.filter(row=>row.op==='policy').length,delayed?2:1);
+    assert.equal(state.frames.at(-1).confirmed,true);
+  }
+});
+
+test('Reviewed or incompletely fenced rotation moves keep the pre-execute policy request',async()=>{
+  for(const mode of ['warning','generation','collection','revision','delta','destination']){
+    const {client,state}=fixture({warning:mode==='warning',advance:true});await client.status();client.confirmOwnedChange=async()=>true;
+    const options={requestDelta:true,expectedGeneration:'1',expectedCollection:collection,expectedPolicyRevision:'1'};
+    if(mode==='generation')delete options.expectedGeneration;
+    if(mode==='collection')delete options.expectedCollection;
+    if(mode==='revision')delete options.expectedPolicyRevision;
+    if(mode==='delta')options.requestDelta=false;
+    await client.mutate('rotation_move',{identity,revision:'1',category_id:mode==='destination'?'not-an-id':nonce},options);
+    assert.deepEqual(state.frames.map(frame=>frame.op),['policy','prepare','policy','execute'],mode);
+  }
+});
+
+test('Fenced rotation moves retain uncertain originals on lost replies or changed authority without replay',async()=>{
+  for(const failure of ['library_unavailable','connected_policy_changed','connected_unauthorized','stale_revision']){
+    const {client,state}=fixture({advance:true,failure});await client.status();
+    await assert.rejects(client.mutate('rotation_move',{identity,revision:'1',category_id:nonce},
+      {requestDelta:true,expectedGeneration:'1',expectedCollection:collection,expectedPolicyRevision:'1'}));
+    assert.equal(state.executes,1);assert.equal(state.frames.filter(row=>row.op==='policy').length,1);
+    if(['library_unavailable','connected_policy_changed','connected_unauthorized'].includes(failure)){
+      assert.equal(client.pending.phase,'unknown');state.failure=null;state.generation='2';
+      assert.equal((await client.reconcile()).status,'committed');assert.equal(state.executes,1);
+      assert.equal(state.frames.filter(row=>row.op==='prepare').length,1);
+    }
+  }
+});
+
 test('An explicit ordinary action accepts only its exact current prepared intent without an extra dialog',async()=>{
   for(const command of ['overwrite','rotation_move','rotation_save','set_privacy']){
     const {client,state}=fixture({warning:true,advance:command==='rotation_move'});await client.status();let confirmations=0;

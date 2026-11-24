@@ -128,6 +128,33 @@ test('A verified rotation-only move advances board and rotation scopes and reuse
   assert.equal(browser.records.get(row.id).category_id,destination);assert.deepEqual(calls,[]);
 }));
 
+test('A closed rotation-only move proof preserves unrelated occurrence previews without downloading them again',()=>withRecordDom(async()=>{
+  const {browser,editor,items,calls,host}=fixture(2),nav=editor.navigation,owner=editor.owner,prior=items[0],destination=id(4);
+  for(const item of items){Object.assign(item,{kind:'rotation',deleted_utc:null,private:false,available:true,tags:[],ownership:{private:false}});item.occurrences=item.definition.entries.map(entry=>({id:entry.id,board:entry.board,private:false,synced:true,last_saver:null}));}
+  nav.categories=[];nav.update=(_categories,rows,scope)=>Object.assign(nav,scope,{items:rows});
+  owner.view='graphics';owner.client.catalog=true;
+  owner.pageScope={category_id:null,trashed:false,generation:'1',authority:{collection:id(100),policy_revision:'1'}};owner.categoryPage={generation:'1'};
+  await browser.read(()=>{});const retained=host.children[0].children[1],occurrences=browser.records.get(items[1].id).occurrences;
+  calls.length=0;editor.request=()=>assert.fail('Verified unchanged occurrences must not be downloaded again');
+  owner.client.ownedPolicy=async()=>({collection:id(100),policy_revision:'1',generation:'2'});
+  const {definition,occurrences:sourceOccurrences,...metadata}=prior,row={...metadata,revision:'4',category_id:destination};
+  const result={generation:'2',affected:null,references:[{id:row.id,revision:'4'}],delta:{format:1,collection:id(100),base_generation:'1',generation:'2',policy_revision:'1',category_order:null,entries:[],rotations:[row],definition_unchanged:true}};
+  assert.equal(await RotationEditor.prototype.applyBrowseRotationDelta.call(editor,result,prior,destination,()=>{}),true);
+  assert.equal(browser.verified.generation,'2');assert.deepEqual(browser.records.get(prior.id).definition,definition);
+  assert.equal(browser.records.get(items[1].id).occurrences,occurrences);assert.equal(host.children[0].children[1],retained);
+  assert.equal(browser.records.get(prior.id).occurrences.length,sourceOccurrences.length);assert.deepEqual(calls,[]);
+}));
+
+test('Changed or incomplete move proofs never advance occurrence-preview authority',()=>withRecordDom(async()=>{
+  for(const field of ['definition_unchanged','collection','policy_revision','base_generation','generation']){
+    const {browser,editor,items}=fixture(1),prior=items[0];await browser.read(()=>{});
+    const proof={definition_unchanged:true,collection:editor.navigation.collection,policy_revision:'1',base_generation:'1',generation:'2'};
+    proof[field]=field==='definition_unchanged'?false:field==='collection'?id(900):'9';
+    browser.retainMoveDefinition(prior,{...prior,revision:'4'},false,proof);
+    assert.equal(browser.verified.generation,'1',field);
+  }
+}));
+
 test('Ctrl/Shift clicks inside carousels remain single-selection and never replace the draft',()=>withRecordDom(async()=>{
   const {browser,editor,host,calls,items}=fixture();await browser.read(()=>{});const draft=editor.entries;host.querySelectorAll('[data-occurrence]')[0].onclick({ctrlKey:true,shiftKey:true});assert.equal(editor.savedSelect.value,items[0].id);browser.select(browser.records.get(items[1].id));assert.equal(editor.savedSelect.value,items[1].id);assert.equal(host.querySelectorAll('[data-record]').filter(row=>row.dataset.selected==='true').length,1);assert.equal(editor.entries,draft);assert.equal(calls.includes('edit'),false);
 }));

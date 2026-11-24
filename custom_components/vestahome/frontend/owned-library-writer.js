@@ -75,9 +75,16 @@ export class OwnedLibraryWriter {
     this.require(object(prepared)&&Object.keys(prepared).length===2&&typeof prepared.confirmation_required==='boolean'&&object(prepared.token)&&Object.keys(prepared.token).length===3);
     const reserved=freeze({...prepared.token});this.require(reserved.collection_id===policy.collection&&id(reserved.nonce)&&count(reserved.sequence)&&reserved.sequence!=='0');
     const pending={owned:true,descriptor,reserved,policy,generation,request,phase:'prepared',outcome:null};this.client.pending=pending;
+    let immediateIntent=false;
     try{
       if(prepared.confirmation_required){
-        if(!this.client.confirmOwnedChange||!await this.client.confirmOwnedChange(descriptor))throw this.error('owned_cancelled');
+        // Only the current synchronous prepared-intent owner can mark this handoff.
+        // A dialog or delayed callback retains the additional client policy read.
+        let accepting=true,review;
+        try{review=this.client.confirmOwnedChange?.(descriptor,()=>{
+          if(accepting&&this.client.pending===pending&&pending.phase==='prepared')immediateIntent=true;
+        });}finally{accepting=false;}
+        if(!await review)throw this.error('owned_cancelled');
         this.current(generation);
       }
       // A no-dialog bounded action already captures all three page fences. Execute
@@ -98,7 +105,12 @@ export class OwnedLibraryWriter {
       const fencedBulk=requestDelta&&!prepared.confirmation_required&&(bulkBoards||bulkRotations)
         &&expectedGeneration===policy.generation&&expectedCollection===policy.collection
         &&expectedPolicyRevision===policy.policy_revision;
-      if(!fencedDelete&&!fencedBulk){
+      const move=descriptor.arguments;
+      const fencedRotationMove=command==='rotation_move'&&requestDelta&&(!prepared.confirmation_required||immediateIntent)
+        &&expectedGeneration===policy.generation&&expectedCollection===policy.collection
+        &&expectedPolicyRevision===policy.policy_revision
+        &&object(move)&&id(move.identity)&&count(move.revision)&&move.revision!=='0'&&id(move.category_id);
+      if(!fencedDelete&&!fencedBulk&&!fencedRotationMove){
         const live=await this.client.ownedPolicy(false,null,'execute-policy');this.current(generation);
         if(live.collection!==policy.collection||live.generation!==policy.generation||live.policy_revision!==policy.policy_revision)throw this.error('stale_generation');
       }

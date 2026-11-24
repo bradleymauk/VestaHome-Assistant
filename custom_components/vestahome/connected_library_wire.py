@@ -847,7 +847,11 @@ def dispatch(repository, authority, actor, payload, fence, attribution=None):
         from .connected_customization import decorate
 
         decorate(result["delta"], authority.store.read())
-    if actor.controller and op in {"rotation_items", "rotation_get", "rotation_metadata"}:
+    if (
+        actor.controller
+        and op in {"rotation_items", "rotation_get", "rotation_metadata"}
+        and any(entry.get("trashed") is True for entry in result.get("entries", [result]))
+    ):
         from .connected_customization import decorate_rotation_deletions
 
         decorate_rotation_deletions(

@@ -14,8 +14,8 @@ from tools.rotation_bulk_probe import RotationProfile
 from tools.validate import deny_network
 
 
-def profile_moves(size, samples=3):
-    """Measure the existing 16-policy, sequential three-move path and its originals."""
+def profile_moves(size, samples=3, *, legacy_execute_policy=False):
+    """Measure sequential three-move fences and their verified original outcomes."""
     if size not in (512, 2500) or not 1 <= samples <= 5:
         raise ValueError("Use 512/2500 boards and 1–5 samples.")
     fixture = Fixture(size)
@@ -65,7 +65,8 @@ def profile_moves(size, samples=3):
                             call("policy", "policy")  # Fresh write admission.
                             with profiles.stage("prepare.other") if measured else ExitStack():
                                 prepared = call("prepare", "prepare", **request)
-                            call("policy", "policy")  # Execute-time client fence.
+                            if legacy_execute_policy:
+                                call("policy", "policy")  # Previous redundant client fence.
                             started = perf_counter()
                             with profiles.stage("execute.other") if measured else ExitStack():
                                 result = fixture.execute(prepared, request)
@@ -90,7 +91,7 @@ def profile_moves(size, samples=3):
         return dict(
             boards=size,
             moves_per_burst=3,
-            policy_reads_per_burst=16,
+            policy_reads_per_burst=16 if legacy_execute_policy else 13,
             samples=samples * 2,
             uninstrumented_median_ms={
                 key: round(median(values), 3) for key, values in timings.items()
@@ -104,6 +105,7 @@ def profile_moves(size, samples=3):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--samples", type=int, default=3)
+    parser.add_argument("--legacy-execute-policy", action="store_true")
     args = parser.parse_args()
     check_probe_toolchain()
     sys.addaudithook(deny_network)
@@ -112,7 +114,12 @@ def main():
             {
                 "kind": "offline-three-rotation-moves",
                 "note": "Disposable local stores; excludes HA scheduler and LAN latency. Nested stages must not be added.",
-                "results": [profile_moves(size, args.samples) for size in (512, 2500)],
+                "results": [
+                    profile_moves(
+                        size, args.samples, legacy_execute_policy=args.legacy_execute_policy
+                    )
+                    for size in (512, 2500)
+                ],
             },
             indent=2,
         )

@@ -1,5 +1,20 @@
 # VestaHome Assistant work status
 
+2026-11-23 client settlement follow-up (BACK-150/BACK-158): reuse verified rotation
+navigation choices instead of rebuilding them per move; attribute queue handoff,
+preview wire/DOM and navigation costs. Fully fenced no-dialog rotation moves can
+use existing transactional execution authority without a redundant client policy
+exchange: live bursts use thirteen rather than sixteen policy requests per three moves.
+Backend policy/approval-change tests explicitly bypass intermediate client reads;
+receipt verification, uncertain-original recovery and full refresh fallback stay.
+Occurrence proofs also advance only under an exact closed metadata-only move,
+avoiding redundant preview downloads while retaining the fresh closing policy.
+Active native rotation reads skip the deletion-attribution scan that cannot
+decorate active rows; Deleted output and attribution remain unchanged. Two live
+outbound/return pairs restored counts 125/0 with no named fallback/reset. Remaining
+measured source-view cost is new-row preview DOM work (about 153–163 ms/burst).
+Validation/deployment measurements: docs/CLIENT_SETTLEMENT_PROFILE_2026-11-23.md.
+
 2026-11-23 follow-up (BACK-150/BACK-158): reproduced an obsolete deferred-refresh
 failure revoking a replacement verified Library context. Ticket-scoped failure
 ownership prevents this without suppressing current failures or authority loss.

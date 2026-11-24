@@ -3,10 +3,11 @@ import {BOARD_LABELS,UI_LABELS,permanentBoardDeletePrompt} from './board-labels.
 
 // Explicit user intent can cover an ordinary prepared warning, never a
 // destructive purge, a different descriptor or an unknown original outcome.
-export function acceptsPreparedOwnedIntent(client,descriptor){
-  return client.pending?.owned===true&&client.pending.phase==='prepared'
+export function acceptsPreparedOwnedIntent(client,descriptor,acceptImmediateIntent){
+  const accepted=client.pending?.owned===true&&client.pending.phase==='prepared'
     &&client.pending.descriptor===descriptor&&Object.isFrozen(descriptor)
     &&!['purge','purge_original','purge_selected','rotation_purge','rotation_purge_selected'].includes(descriptor.command);
+  if(accepted)acceptImmediateIntent?.();return accepted;
 }
 
 // A production confirmation view over the retained v2 writer. It never grants
@@ -49,7 +50,7 @@ export function installOwnedLibraryWrites(panel){
     dialog.showModal();q(dialog,'[data-close]').focus();return new Promise(resolve=>{settle=resolve;});
   };
   panel.client.nameKey=value=>panel.names.key(value);
-  panel.client.confirmOwnedChange=descriptor=>{
+  panel.client.confirmOwnedChange=(descriptor,acceptImmediateIntent)=>{
     if(panel.bulkSequence?.confirms(descriptor))return Promise.resolve(true);
     const args=descriptor.arguments,identity=args.identity??args.review?.original_id;
     const target=panel.target?.id===identity?panel.target:panel.selected?.id===identity?panel.selected:null;
@@ -65,7 +66,7 @@ export function installOwnedLibraryWrites(panel){
     // The initiating Save/Move/Edit action owns this exact frozen intent. The
     // writer still binds consent to its current reservation, rechecks authority
     // and verifies the original receipt; no unknown outcome is approved here.
-    return Promise.resolve(acceptsPreparedOwnedIntent(panel.client,descriptor));
+    return Promise.resolve(acceptsPreparedOwnedIntent(panel.client,descriptor,acceptImmediateIntent));
   };
   const reviewButtons=[];
   for(const host of [panel.save,panel.overwrite,panel.library,panel.purge,panel.edit,panel.categoryCreate,panel.categoryEdit,panel.categoryDelete]){
