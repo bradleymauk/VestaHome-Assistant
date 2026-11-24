@@ -15,6 +15,32 @@ class Connection{
 }
 const workspace=connection=>({isConnected:true,hass:{connection},capabilities:{observation_version:1}});
 
+test('A replacement waits for asynchronous unsubscribe and ignores retired packets',async()=>{
+  const connection=new Connection(),release=held();let attempts=0,active=false,reads=0,closed=0;
+  connection.subscribeMessage=async callback=>{
+    assert.equal(active,false);active=true;attempts++;connection.streams.push({callback});
+    return async()=>{if(attempts===1)await release.promise;active=false;};
+  };
+  const first=watchRefresh(workspace(connection),{scope:'library',read(){}});await settle();first.stop();
+  const second=watchRefresh(workspace(connection),{scope:'library',read:()=>reads++,closed:()=>closed++});await settle();
+  assert.equal(attempts,1);release.resolve();await settle();assert.equal(attempts,2);
+  connection.data(9,['library'],0);await settle();assert.equal(closed,0);assert.equal(reads,0);
+  connection.data(1,['library'],1);await settle();assert.equal(reads,1);assert.equal(closed,0);
+  second.stop();await settle();assert.equal(active,false);
+});
+
+test('A late failed ACK cannot close a newer verified subscription',async()=>{
+  const connection=new Connection();let rejectAck,closed=0,reads=0;
+  const ack=new Promise((_resolve,reject)=>rejectAck=reject);
+  connection.sendMessagePromise=()=>ack;
+  const first=watchRefresh(workspace(connection),{scope:'library',read(){}});await settle();
+  connection.data(1,['library']);await settle();first.stop();
+  const second=watchRefresh(workspace(connection),{scope:'library',read:()=>reads++,closed:()=>closed++});await settle();
+  rejectAck(Error('retired ACK'));await settle();assert.equal(closed,0);
+  connection.sendMessagePromise=async()=>{};connection.data(1,['library'],1);await settle();
+  assert.equal(closed,0);assert.equal(reads,1);second.stop();
+});
+
 test('A declined quiet read waits for a new wake and retains the invalidation',async()=>{
   const connection=new Connection();
   let reads=0,admitted=false;

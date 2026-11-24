@@ -13,6 +13,34 @@ LOGGER = "custom_components.vestahome.library_read_timing"
 class LibraryReadTimingTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
 
+    async def test_rotation_move_worker_timings_preserve_admission_and_redact_payload(self):
+        for op in ("prepare", "execute"):
+            ready = object()
+            result = object()
+
+            async def schedule(work, *, read, ready, expected=ready):
+                self.assertFalse(read)
+                self.assertIs(ready, expected)
+                return work()
+
+            with self.assertLogs(LOGGER, "DEBUG") as logs:
+                actual = await scheduled_read(
+                    schedule,
+                    lambda result=result: result,
+                    json.dumps(dict(op=op, command="rotation_move", arguments="PRIVATE")),
+                    read=False,
+                    ready=ready,
+                )
+            self.assertIs(actual, result)
+            self.assertIn(
+                f"Library rotation move {'preparation' if op == 'prepare' else 'execution'}",
+                logs.output[0],
+            )
+            self.assertIn("queue", logs.output[0])
+            self.assertIn("worker", logs.output[0])
+            self.assertIn("return_to_loop", logs.output[1])
+            self.assertNotIn("PRIVATE", str(logs.output))
+
     def test_bulk_timing_sink_failure_cannot_replace_result_or_original_failure(self):
         result = object()
 
@@ -31,6 +59,7 @@ class LibraryReadTimingTests(unittest.IsolatedAsyncioTestCase):
                 "rotation_delete_selected",
                 "rotation_restore_selected",
                 "rotation_purge_selected",
+                "rotation_move",
             ):
                 self.assertIs(
                     execute(

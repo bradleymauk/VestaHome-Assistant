@@ -24,7 +24,11 @@ export class LibraryPolicyWatch {
     const deferred=this.deferred;
     if(this.pending)return;
     if(deferred&&this.valid(deferred.ticket,deferred.context)&&!this.contentBlocked()){
-      this.cancel();Promise.resolve(this.changed(deferred.context,deferred.policy)).catch(error=>this.revoked({phase:'deferred-refresh',reason:error?.code}));return;
+      this.cancel();const refreshTicket=this.ticket;
+      // A late failure belongs to this refresh, not a replacement verified view.
+      Promise.resolve(this.changed(deferred.context,deferred.policy)).catch(error=>{
+        if(this.ticket===refreshTicket)this.revoked({phase:'deferred-refresh',reason:error?.code});
+      });return;
     }
     if(deferred&&!deferred.validated&&this.valid(deferred.ticket,deferred.context)&&!this.blocked()){this.poll(deferred.ticket,deferred.context);return;}
     this.subscription?.poke();

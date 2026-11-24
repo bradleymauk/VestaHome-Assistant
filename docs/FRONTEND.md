@@ -1,5 +1,11 @@
 # HA-003 frontend implementation and validation boundary
 
+A deferred Library refresh owns its failure only until another verified context
+or explicit cancellation supersedes it. Late failures cannot revoke the newer
+page/session. Current-context failures and terminal authority changes still
+retire the view immediately. Controlled regressions distinguish all four cases;
+this does not by itself identify every historical live reset (BACK-150/BACK-158).
+
 The administrator-only `vestahome_timing=1&vestahome_move_benchmark=1` diagnostic
 can review up to three current Browse rotations as well as Boards. Rotation
 requests enter the existing `RotationCategories.move` / `RotationBrowser.enqueue`

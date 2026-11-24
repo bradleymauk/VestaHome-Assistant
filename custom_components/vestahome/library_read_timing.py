@@ -148,8 +148,12 @@ _PREPARATIONS = {
     "add_category": "Library category preparation",
     "move": "Library board move preparation",
     "move_original": "Library board move preparation",
+    "rotation_move": "Library rotation move preparation",
 }
-_EXECUTIONS = {"delete": "Library board delete execution"}
+_EXECUTIONS = {
+    "delete": "Library board delete execution",
+    "rotation_move": "Library rotation move execution",
+}
 _BATCH_LABELS = {
     "delete_selected": "Library board batch delete",
     "restore_selected": "Library board batch restore",
@@ -209,7 +213,11 @@ async def scheduled_read(schedule, call, payload, *, read, ready):
         return result
 
     result = await schedule(measured, read=read, ready=ready)
-    if not read and completed is not None and value.get("command") in {"delete", *_BATCH_LABELS}:
+    if (
+        not read
+        and completed is not None
+        and value.get("command") in {"delete", "rotation_move", *_BATCH_LABELS}
+    ):
         _debug("%s: return_to_loop %.1f ms", label, (perf_counter() - completed) * 1000)
     return result
 
@@ -252,7 +260,11 @@ def execute(repository, access, request, *, before_commit, include_category_delt
     measured = label is not None and _LOGGER.isEnabledFor(logging.DEBUG)
     started = perf_counter() if measured else 0
     try:
-        with execution_trace() if request["command"] in _BATCH_LABELS else nullcontext():
+        with (
+            execution_trace()
+            if request["command"] in {*_BATCH_LABELS, "rotation_move"}
+            else nullcontext()
+        ):
             return repository.execute(
                 access,
                 **request,

@@ -3,6 +3,24 @@ import assert from 'node:assert/strict';
 import {LibraryPolicyWatch} from '../custom_components/vestahome/frontend/library-policy-watch.js';
 import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
 
+test('A retired deferred refresh cannot revoke a newer verified Library context',async()=>{
+  for(const replacement of ['generation','session','closed','none']){
+    let rejectRefresh,dirty=true,revoked=0;
+    const authority={collection:'collection',policy_revision:'7'};
+    const watcher=new LibraryPolicyWatch({current:()=>true,blocked:()=>false,contentBlocked:()=>dirty,
+      read:async()=>({...authority,generation:'2'}),revoked:()=>revoked++,
+      changed:()=>new Promise((_resolve,reject)=>rejectRefresh=reject)});
+    watcher.start({epoch:1,session:1,scope:{generation:'1',authority}});
+    await read(watcher);dirty=false;watcher.poke();
+    if(replacement==='closed')watcher.cancel();
+    else if(replacement!=='none')watcher.start({epoch:1,session:replacement==='session'?2:1,scope:{generation:'2',authority}});
+    rejectRefresh(Object.assign(Error('synthetic old refresh'),{code:'unavailable'}));
+    await Promise.resolve();await Promise.resolve();
+    assert.equal(revoked,replacement==='none'?1:0,replacement);
+    watcher.cancel();
+  }
+});
+
 test('Failure attribution distinguishes subscription closure, policy rejection and authority drift',async()=>{
   for(const mode of ['subscription','rejection','authority']){
     let hooks,retired;

@@ -1,5 +1,13 @@
 # VestaHome Assistant
 
+For a matched offline three-rotation move profile, run the pinned Python with
+`-B -W error -m tools.rotation_move_probe --samples 3`. It mirrors the current
+16 fresh policy exchanges per burst, moves three synthetic records out and back,
+and checks every committed delta against original recovery in disposable stores.
+It reports local processing only, excluding HA scheduling and network delay.
+The opt-in `library_read_timing` logger also attributes rotation-move queue,
+worker, reservation, Execute substages and return-to-loop time with closed labels.
+
 Delivery automation is documented in [docs/DELIVERY_AUTOMATION.md](docs/DELIVERY_AUTOMATION.md):
 complete partitioned CI, weekly validation and exact-commit development code
 artifacts. These workflows do not publish a HACS release or deploy to live HA.

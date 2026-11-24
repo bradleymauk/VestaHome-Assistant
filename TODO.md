@@ -1,5 +1,14 @@
 # VestaHome Assistant work status
 
+2026-11-23 follow-up (BACK-150/BACK-158): reproduced an obsolete deferred-refresh
+failure revoking a replacement verified Library context. Ticket-scoped failure
+ownership prevents this without suppressing current failures or authority loss.
+The matched disposable three-move profiler retains all 16 policy fences and
+original reconciliation. Local Execute is dominated by durable commits; no
+permission cache, wider transaction or concurrent mutation was justified.
+Rotation-move diagnostics now separate queue/worker/return and Execute substages.
+Live verification and final gate results are recorded with this pass's evidence.
+
 2026-11-23 foreground rotation profile (BACK-150 / BACK-158):
 The opt-in administrator diagnostic now reviews three Browse rotations and enters
 the existing production queue, preserving authorization, revision checks and
