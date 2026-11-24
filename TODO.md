@@ -1,5 +1,17 @@
 # VestaHome Assistant work status
 
+2026-11-23 foreground rotation profile (BACK-150 / BACK-158):
+The opt-in administrator diagnostic now reviews three Browse rotations and enters
+the existing production queue, preserving authorization, revision checks and
+receipt recovery. The full 1,593-case frontend gate passes without skips. Live
+move/return admitted all three before settlement and restored counts 125/0. The
+first trial later invalidated unexpectedly; failure-only closed-label diagnostics
+were added without changing fail-closed behavior. The retry and category navigation
+retained the view through a three-minute quiet window, with no invalidation.
+The original delayed reset remains unexplained; no permission cache or widened
+concurrency is introduced. All 469 installed runtime files match this source.
+See the parent validation/FOREGROUND_ROTATION_ADMISSION_2026-11-23.md evidence.
+
 2026-11-23 delivery automation (ENG-009 / BACK-040):
 The previous publication is accepted: all 19 hosted validation jobs passed at
 dfb01fa; the installed 469-file runtime and served frontend match current runtime

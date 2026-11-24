@@ -3,6 +3,34 @@ import assert from 'node:assert/strict';
 import {LibraryPolicyWatch} from '../custom_components/vestahome/frontend/library-policy-watch.js';
 import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
 
+test('Failure attribution distinguishes subscription closure, policy rejection and authority drift',async()=>{
+  for(const mode of ['subscription','rejection','authority']){
+    let hooks,retired;
+    const authority={collection:'collection',policy_revision:'1'};
+    const watcher=new LibraryPolicyWatch({current:()=>true,blocked:()=>false,
+      read:async()=>{if(mode==='rejection')throw Object.assign(Error('not diagnostic content'),{code:'connected_unauthorized'});return {...authority,policy_revision:'2',generation:'1'};},
+      revoked:value=>{retired=value;},subscribe:value=>{hooks=value;return {stop(){}};}});
+    watcher.start({epoch:1,session:1,scope:{generation:'1',authority}});
+    if(mode==='subscription')hooks.closed('unavailable');else await read(watcher);
+    assert.deepEqual(retired,mode==='subscription'?{phase:'subscription',reason:'unavailable'}:
+      {phase:'policy',reason:mode==='authority'?'authority_changed':'connected_unauthorized'});
+    watcher.cancel();
+  }
+});
+
+test('Opt-in retirement diagnostics redact unknown labels and stay silent by default',t=>{
+  const prior=Object.getOwnPropertyDescriptor(globalThis,'location'),debug=console.debug,rows=[];
+  t.after(()=>{console.debug=debug;if(prior)Object.defineProperty(globalThis,'location',prior);else delete globalThis.location;});
+  Object.defineProperty(globalThis,'location',{configurable:true,value:{search:''}});console.debug=(...args)=>rows.push(args);
+  const panel={client:{hass:{user:{is_admin:true}}}};
+  Object.defineProperty(panel,'boardListRows',{set(){throw Error('fixture retirement boundary');}});
+  const retire=()=>LibraryPanel.prototype.invalidateOwnedLibrary.call(panel,undefined,{phase:'private-phase',reason:'private-message'});
+  assert.throws(retire,/fixture retirement boundary/);assert.deepEqual(rows,[]);
+  globalThis.location.search='?vestahome_timing=1&vestahome_bulk_diagnostic=1';
+  assert.throws(retire,/fixture retirement boundary/);
+  assert.deepEqual(rows,[['VestaHome Library invalidation','phase','other','reason','other']]);
+});
+
 for(const mode of ['same-original','other-original','revoked'])test(`Production observation ${mode} preserves original recovery and fresh authority`,async()=>{
   const pending={},scope={generation:'1',authority:{collection:'collection',policy_revision:'7'}};let refreshes=0,validations=0,revoked=0;
   const panel=Object.assign(Object.create(LibraryPanel.prototype),{library:{open:true},pageScope:scope,epoch:1,librarySession:1,workspace:{},

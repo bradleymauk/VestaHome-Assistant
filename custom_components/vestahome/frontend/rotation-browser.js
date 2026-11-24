@@ -178,6 +178,9 @@ export class RotationBrowser{
     const preview=document.createElement('div'),track=document.createElement('div'),carousel=new RotationCarousel(track,(host,message)=>this.editor.owner.board(host,message),()=>this.select(value),{deferOffscreen:true}),caption=document.createElement('p');this.carousels.set(value.id,carousel);preview.className='rotation-preview-attribution';preview.append(track);carousel.render(value.definition.entries,null,{occurrences:value.occurrences,synced:true});caption.className='rotation-record-timing';caption.textContent=rotationTimingCaption(value.definition);appendLibraryRecordPreviewBadges(preview,value,{synced:true,author:false});result.row.append(preview,caption);return result.row;
   }
   sync(){
+    // The opt-in review must follow this browser's asynchronous metadata read,
+    // including category changes that do not resync the outer Library panel.
+    this.editor.owner.moveBenchmark?.sync();
     const busy=this.busy(),rowBusy=busy||!this.authorized();
     for(const carousel of this.carousels?.values()||[])carousel.setDisabled(rowBusy);
     for(const row of this.host.querySelectorAll('[data-record]')){

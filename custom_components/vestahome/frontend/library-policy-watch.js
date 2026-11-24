@@ -11,7 +11,7 @@ export class LibraryPolicyWatch {
     const old=this.context;
     if(old&&old.epoch===context.epoch&&old.session===context.session&&old.scope===context.scope){this.subscription?.resume();return;}
     this.cancel();this.context=context;const ticket=this.ticket;
-    this.subscription=this.subscribe?.({read:()=>this.poll(ticket,context),blocked:()=>!this.valid(ticket,context)||this.blocked(),closed:()=>{if(this.valid(ticket,context)){this.cancel();this.revoked();}}});
+    this.subscription=this.subscribe?.({read:()=>this.poll(ticket,context),blocked:()=>!this.valid(ticket,context)||this.blocked(),closed:reason=>{if(this.valid(ticket,context)){this.cancel();this.revoked({phase:'subscription',reason});}}});
   }
   cancel() {
     this.ticket++;if(this.timer!==null)clearTimeout(this.timer);
@@ -24,7 +24,7 @@ export class LibraryPolicyWatch {
     const deferred=this.deferred;
     if(this.pending)return;
     if(deferred&&this.valid(deferred.ticket,deferred.context)&&!this.contentBlocked()){
-      this.cancel();Promise.resolve(this.changed(deferred.context,deferred.policy)).catch(()=>this.revoked());return;
+      this.cancel();Promise.resolve(this.changed(deferred.context,deferred.policy)).catch(error=>this.revoked({phase:'deferred-refresh',reason:error?.code}));return;
     }
     if(deferred&&!deferred.validated&&this.valid(deferred.ticket,deferred.context)&&!this.blocked()){this.poll(deferred.ticket,deferred.context);return;}
     this.subscription?.poke();
@@ -45,7 +45,7 @@ export class LibraryPolicyWatch {
       if(!this.valid(ticket,context))return;
       this.busyFailures=0;
       const authority=context.scope.authority;
-      if(authority&&(policy.collection!==authority.collection||policy.policy_revision!==authority.policy_revision)){this.cancel();this.revoked();return;}
+      if(authority&&(policy.collection!==authority.collection||policy.policy_revision!==authority.policy_revision)){this.cancel();this.revoked({phase:'policy',reason:'authority_changed'});return;}
       if(policy.generation!==context.scope.generation){
         if(authority&&this.changed){
           if(this.contentBlocked()){
@@ -60,7 +60,7 @@ export class LibraryPolicyWatch {
           }
           if(this.blocked()){this.pending=false;return false;}
           this.cancel();await this.changed(context,policy);
-        }else{this.cancel();this.revoked();}
+        }else{this.cancel();this.revoked({phase:'policy',reason:'missing_authority'});}
         return;
       }
       this.pending=false;
@@ -70,7 +70,7 @@ export class LibraryPolicyWatch {
       // Keep the verified view for one scheduled probe; repeated failures still
       // fail closed and fresh server authority remains mandatory for writes.
       if(error?.code==='library_busy'&&++this.busyFailures<2){this.pending=false;this.retry(ticket,context);return;}
-      this.cancel();this.revoked();
+      this.cancel();this.revoked({phase:'policy',reason:error?.code});
     }finally{if(this.reading===reading)this.reading=null;}
   }
 }

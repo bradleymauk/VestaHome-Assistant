@@ -1,5 +1,15 @@
 # HA-003 frontend implementation and validation boundary
 
+The administrator-only `vestahome_timing=1&vestahome_move_benchmark=1` diagnostic
+can review up to three current Browse rotations as well as Boards. Rotation
+requests enter the existing `RotationCategories.move` / `RotationBrowser.enqueue`
+path; the diagnostic does not prepare, execute or recover writes itself. It
+recaptures the browser's asynchronous metadata publication and rejects replaced
+records, retired policy, changed category/epoch/session and unresolved originals.
+Rotation diagnostics admit moves only, never Delete or Purge. Normal URLs expose
+none of these controls. The existing three-board comparison keeps its separate
+isolated/coalesced settlement option; rotation diagnostics use production settlement.
+
 Library foreground actions capture the predecessor observation before control
 notifications. A separate observation revision retires optional staged refresh
 steps after the active reply drains. It does not cancel the carrier, change the

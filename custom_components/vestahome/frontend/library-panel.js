@@ -913,7 +913,7 @@ export class LibraryPanel {
       subscribe:options=>this.workspace?.capabilities?.observation_version===1?watchRefresh(this.workspace,{scope:'library',invalidated:()=>this.retireLibraryReviews(),...options}):null,
       validateDeferred:(context,policy)=>this.validateDeferredVisibility(context,policy),
       current:({epoch,session,scope})=>this.library.open&&epoch===this.epoch&&session===this.librarySession&&scope===this.pageScope,
-      revoked:()=>this.invalidateOwnedLibrary(),changed:context=>this.refreshOwnedLibrary(context)
+      revoked:diagnostic=>this.invalidateOwnedLibrary(undefined,diagnostic),changed:context=>this.refreshOwnedLibrary(context)
     });
     this.policyWatch.start({epoch:this.epoch,session:this.librarySession,scope:this.pageScope});
   }
@@ -1054,7 +1054,12 @@ export class LibraryPanel {
     if([page.generation,categories.generation,after.generation,...(originals?[originals.generation]:[]),...(blank?[blank.generation]:[])].some(generation=>generation!==policy.generation))throw libraryError('stale_page');
     return {policy,page,categories,originals,thumbnails,category,blank,selection,cursor,backwards,offset,resetPosition};
   }
-  invalidateOwnedLibrary(message='Library access changed. Refresh to review current content.'){
+  invalidateOwnedLibrary(message='Library access changed. Refresh to review current content.',diagnostic=null){
+    if(bulkDiagnosticEnabled(this)){
+      const phase=['subscription','policy','deferred-refresh','refresh'].includes(diagnostic?.phase)?diagnostic.phase:'other';
+      const reason=['authority_changed','missing_authority','unavailable','library_busy','library_session_changed','connected_unauthorized','stale_generation','owned_cancelled','invalid_library_response'].includes(diagnostic?.reason)?diagnostic.reason:'other';
+      try{console.debug('VestaHome Library invalidation','phase',phase,'reason',reason);}catch{/* Diagnostics cannot prevent fail-closed retirement. */}
+    }
     this.boardListRows=this.boardListContext=null;
     this.thumbnailVisuals=this.thumbnailPayloads=this.deferredBoardDelete=this.deferredBoardMove=null;
     this.carouselMutations?.clear();

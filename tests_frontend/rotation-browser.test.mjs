@@ -6,6 +6,13 @@ import {recordRow} from '../custom_components/vestahome/frontend/record-row.js';
 import {recordNode,withRecordDom} from './record-test-dom.mjs';
 const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 
+test('Opt-in move review follows asynchronous browser read and retired authority',()=>withRecordDom(async()=>{
+  const {browser,editor}=fixture(1),states=[];
+  editor.owner.moveBenchmark={sync(){states.push({authorized:browser.authorized(),records:browser.records.size});}};
+  await browser.read(()=>{});assert.ok(states.some(row=>row.authorized&&row.records>0));
+  editor.navigation.policyRevision='retired';browser.sync();assert.equal(states.at(-1).authorized,false);
+}));
+
 test('Retained one-board rotations stay readable but publication buttons explain the two-board minimum',()=>withRecordDom(async()=>{
   const {browser,editor,host,items}=fixture(1),home=recordNode(),label=recordNode('label'),target=recordNode('select');label.append(target);home.append(label);editor.target=target;target.value=id(90);items[0].available=true;items[0].definition.entries=items[0].definition.entries.slice(0,1);
   await browser.read(()=>{});editor.savedSelect.value=items[0].id;browser.sync();assert.equal(host.querySelectorAll('[data-rendered]').length,1);for(const button of host.querySelectorAll('[data-rotation-publication]')){assert.equal(button.disabled,true);assert.match(button.title,/at least two/);}assert.equal(host.querySelector('[data-rotation-browser-status]'),null);
