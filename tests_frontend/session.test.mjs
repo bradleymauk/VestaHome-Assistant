@@ -38,6 +38,22 @@ test('ordered events, malformed content and terminal closure gate sending',async
   f.callbacks[0]({closed:true});assert.equal(session.canSend,false);session.disconnect();
 });
 
+test('Terminal closure retires its callback and releases a late subscription without replay',async()=>{
+  const f=fake(),held=deferred();let disposed=0;
+  f.hass.connection.subscribeMessage=async cb=>{f.callbacks.push(cb);return held.promise;};
+  const session=new BoardSession(()=>{}),connecting=session.connect(f.hass,'board',values);
+  f.callbacks[0]({closed:true,code:'unauthorized'});f.callbacks[0]({sequence:1,state:state()});
+  assert.equal(session.ready,false);assert.equal(session.canSend,false);
+  held.resolve(()=>disposed++);await connecting;assert.equal(disposed,1);assert.deepEqual(f.commands,[]);session.disconnect();
+});
+
+test('Repeated ready events do not replace an already pending read subscription',async()=>{
+  const f=fake(),held=deferred();f.hass.connection.subscribeMessage=async cb=>{f.callbacks.push(cb);return held.promise;};
+  const session=new BoardSession(()=>{}),connecting=session.connect(f.hass,'board',values);
+  for(let index=0;index<100;index++)f.handlers.get('ready')();
+  assert.equal(f.callbacks.length,1);held.resolve(()=>{});await connecting;session.disconnect();
+});
+
 test('Native reload silently reattaches only the cached stream; no notifications, reads or sends',async()=>{
   const original=globalThis.setTimeout,clear=globalThis.clearTimeout,timers=[];
   globalThis.setTimeout=(callback,delay)=>{timers.push({callback,delay});return timers.length;};globalThis.clearTimeout=()=>{};

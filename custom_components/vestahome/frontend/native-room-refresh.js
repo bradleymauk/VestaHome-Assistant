@@ -29,13 +29,13 @@ export class NativeRoomRefresh{
     this.pending=true;
     if(this.task)return this.task;
     const epoch=this.epoch,connection=this.workspace.hass?.connection;
-    this.task=(async()=>{
+    const task=(async()=>{
       while(this.pending&&epoch===this.epoch&&this.workspace.isConnected){
         this.pending=false;
         try{const value=await this.client.read();if(epoch===this.epoch&&connection===this.workspace.hass?.connection)this.apply(value);}catch{/* A later registry event or explicit Settings refresh retries this read only. */}
       }
-    })().finally(()=>{this.task=null;if(this.pending&&this.workspace.isConnected)this.refresh();});
-    return this.task;
+    })().finally(()=>{if(this.task!==task)return;this.task=null;if(this.pending&&this.workspace.isConnected)this.refresh();});
+    this.task=task;return task;
   }
-  disconnect(){this.epoch++;this.pending=false;this.client.invalidate();}
+  disconnect(){this.epoch++;this.pending=false;this.client.invalidate();this.task=null;this.client=new BoardSettingsClient(()=>this.workspace.hass,{management:true});}
 }

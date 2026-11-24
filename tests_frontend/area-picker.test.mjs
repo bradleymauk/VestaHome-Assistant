@@ -29,6 +29,14 @@ class Element extends EventTarget{
 function fixture(run){const previous=globalThis.document;globalThis.document={createElement:tag=>new Element(tag),defaultView:new EventTarget()};try{return run();}finally{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;}}
 const descendants=node=>node.children.flatMap(child=>[child,...descendants(child)]);
 
+test('A retired picker cannot dispatch a stale choice or clear its replacement handlers',()=>fixture(()=>{
+  const select=new Element('select');select.value='office';let changed=0;select.addEventListener('change',()=>changed++);
+  const old=areaPicker(select,{hass,areas}),retire=select.disposeAreaPicker,oldChoice=descendants(old).find(node=>node.dataset.areaValue==='gym');
+  const replacement=areaPicker(select,{hass,areas}),sync=select.syncSelectionPicker;
+  retire();oldChoice.onclick();assert.equal(select.value,'office');assert.equal(changed,0);assert.equal(select.syncSelectionPicker,sync);
+  descendants(replacement).find(node=>node.dataset.areaValue==='gym').onclick();assert.equal(select.value,'gym');assert.equal(changed,1);
+}));
+
 test('Only rooms and No Area are selectable; keyboard navigation skips headings and choice updates the original field',()=>fixture(()=>{
   const select=new Element('select');select.value='office';const host=areaPicker(select,{hass,areas}),[trigger,popup]=host.children;
   const choices=descendants(popup).filter(node=>node.getAttribute('role')==='option'),headings=descendants(popup).filter(node=>node.dataset.floorHeading!==undefined);

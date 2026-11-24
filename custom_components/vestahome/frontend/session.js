@@ -47,24 +47,33 @@ export class BoardSession {
     this.connection = hass.connection;
     const generation = this.generation;
     this.onLost = () => { if (this.generation === generation) { clearTimeout(this.resumeTimer);this.resumeTimer=null;this.stream++; dispose(this.unsubscribe); this.unsubscribe=null; this.ready = false; this.setNotice('Connection lost. Draft retained.',true); this.changed(); } };
-    this.onReady = () => { if (this.generation === generation) {this.resumeAttempt=0;this.subscribe(generation);} };
+    this.onReady = () => { if (this.generation === generation&&!this.ready&&!(this.subscribing?.generation===generation&&this.subscribing.stream===this.stream)) {this.resumeAttempt=0;this.subscribe(generation);} };
     this.connection.addEventListener('disconnected', this.onLost);
     this.connection.addEventListener('ready', this.onReady);
     await this.subscribe(generation);
   }
   async subscribe(generation) {
     if (generation !== this.generation) return;
+    clearTimeout(this.resumeTimer);this.resumeTimer=null;
     dispose(this.unsubscribe);
     this.unsubscribe = null;
     const stream = (this.stream || 0) + 1;
     this.stream = stream;
+    const owner={generation,stream};this.subscribing=owner;
     this.ready = false;
     let sequence = 0;
     try {
       const unsubscribe = await this.connection.subscribeMessage(event => {
         if (generation !== this.generation || stream !== this.stream) return;
         if (!event || typeof event !== 'object') return;
-        if (event.closed) { this.ready = false; this.setNotice('Board unavailable. Draft retained. Reconnect to resume.',true); this.changed(); if(event.code==='board_unavailable')this.resume(generation,stream);return; }
+        if (event.closed) {
+          // Closure is terminal for this callback, including a late first
+          // payload or unsubscribe promise. Only a fresh read stream may resume.
+          this.stream++;clearTimeout(this.resumeTimer);this.resumeTimer=null;
+          dispose(this.unsubscribe);this.unsubscribe=null;this.ready=false;
+          this.setNotice('Board unavailable. Draft retained. Reconnect to resume.',true);this.changed();
+          if(event.code==='board_unavailable')this.resume(generation,this.stream);return;
+        }
         if (!Number.isInteger(event.sequence) || event.sequence <= sequence) return;
         try { validateState(event.state, this.values); } catch { this.ready = false; this.setNotice('Invalid board update.',true); this.changed(); return; }
         if (sequence === 0 && /Connection lost|Unable to subscribe|Board unavailable|Invalid board update|No selected board is loaded|Unable to load boards/.test(this.notice)) this.setNotice('');
@@ -81,7 +90,7 @@ export class BoardSession {
         this.ready = false; this.setNotice('Unable to subscribe. Use Reconnect.',true); this.changed();
         if(this.resumeAttempt)this.resume(generation,stream);
       }
-    }
+    }finally{if(this.subscribing===owner)this.subscribing=null;}
   }
   resume(generation,stream){
     // A native polling/connection edit reloads its coordinator. Only reattach

@@ -8,13 +8,21 @@ export function renderBoard(element, cells, display, caret = -1, selection=[], s
   element.setAttribute('data-flagship-preview','');
   display={...display,Degree:variant==='Heart'?'♥':'°',Heart:variant==='Heart'?'♥':'°'};
   const selected=new Set(selection);
-  element.replaceChildren(...cells.map((value,index) => {
-    const cell = document.createElement('span');
-    cell.className = 'cell' + (index === Math.min(CELL_COUNT-1,caret) ? ' active' : '') + (selected.has(index)&&selection.length>1?' selected':'');
-    cell.textContent = display[specialBitValue(value,variant)] || '';
+  // Library owns these cells; other editors keep their existing replacement lifecycle.
+  const children=element.dataset?.libraryBoardRender==='true'?Array.from(element.children):[];
+  const reuse=children.length>=cells.length&&children.slice(0,cells.length).every(cell=>cell.className==='cell'||cell.className.startsWith('cell '));
+  if(reuse)for(const decoration of children.slice(cells.length))decoration.remove();
+  const painted=cells.map((value,index) => {
+    const cell = reuse?children[index]:document.createElement('span');
+    const className = 'cell' + (index === Math.min(CELL_COUNT-1,caret) ? ' active' : '') + (selected.has(index)&&selection.length>1?' selected':'');
+    if(cell.className!==className)cell.className=className;
     const resolved=specialBitValue(value,variant);
-    if (COLORS.has(resolved)||resolved==='Heart') cell.dataset.color = resolved;
+    const text=display[resolved]||'';
+    if(cell.textContent!==text)cell.textContent=text;
+    if (COLORS.has(resolved)||resolved==='Heart') {if(cell.dataset.color!==resolved)cell.dataset.color=resolved;}
+    else if(cell.dataset.color!==undefined)delete cell.dataset.color;
     return cell;
-  }));
+  });
+  if(!reuse)element.replaceChildren(...painted);
   if (caret < 0) element.setAttribute('aria-label', source + '. ' + Array.from({length:ROWS},(_,r) => cells.slice(r*COLUMNS,(r+1)*COLUMNS).map(v => display[v] || (COLORS.has(v)?` ${v} `:' ')).join('')).join('. '));
 }

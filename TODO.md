@@ -1,5 +1,26 @@
 # VestaHome Assistant work status
 
+2026-11-24 sustained performance pass (BACK-150/BACK-158): Library changed paints
+retain cells, reducing 200-paint synthetic DOM creation from 26,400 cells to zero
+and local median time from 111.37 to 3.94 ms. Current glyph/color/accessible text,
+badge replacement and external clears are covered; main/other editor rendering
+is unchanged. Read subscription, disconnected metadata owner and disposed picker
+races are fixed. Rotation target metadata repair is coalesced and bounded, fenced
+against changed sessions, selection, foreground work and unresolved originals.
+This reproduces a missing-metadata route to unavailable previews; the earlier
+quiet-period live incident is not yet conclusively attributed. All 1,626 frontend
+and 2,368 foundation tests pass. Six modules are deployed/restarted under revision
+2146133bb9cafedd4c3e61d4, with all 469 runtime files matching. Live reviewed moves
+and return accept three at depth three and restore 125/0 counts with exact receipts
+and no named reset/fallback. Normal Saved/Deleted range and single-row action
+checks pass. Opening before native startup completed required Reconnect once;
+the flags-free target preview stays connected with 132 cells for 306 seconds and
+no console errors. Library was closed at the normal workspace URL. Separately,
+automatic initial-discovery recovery remains a BACK-158 follow-up. Evidence:
+docs/LONG_PERFORMANCE_PASS_2026-11-24.md.
+Authorization, revision/receipt verification, original recovery and fallback are
+unchanged. WPF is not controlled and neither AI tab is changed.
+
 2026-11-23 replacement-row layout (BACK-150/BACK-158): live profiling attributed
 81 ms of a 93 ms outgoing preview DOM span to reconciliation, versus 1.4 ms to
 row construction. Gathering all retained final bounds before starting animations

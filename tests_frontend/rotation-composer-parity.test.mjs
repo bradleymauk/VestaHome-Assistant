@@ -147,3 +147,32 @@ test('Unmapped/ambiguous targets, stale sessions and closing clear live captures
 test('Retiring the editor during main-target selection prevents a late preview paint',()=>withRecordDom(async document=>{
   const {editor,preview,workspace,painted}=targetFixture(document);let release;workspace.picker.onchange=()=>new Promise(resolve=>release=resolve);editor.target.value=id(2);preview.selecting=true;const pending=preview.select(()=>{if(!editor.active)throw Error('retired');});editor.active=false;release();await assert.rejects(pending,/retired/);assert.equal(painted.length,0);
 }));
+
+test('Native target identity refresh updates stale selection keys without reconnecting or publishing',()=>withRecordDom(document=>{
+  const {editor,preview,workspace,calls}=targetFixture(document);preview.populate(id(1));preview.update();
+  workspace.capabilities.boards=workspace.capabilities.boards.map(row=>row.entry_id==='native-a'?{...row,shared_board:id(3),name:'New name'}:row);
+  preview.update();assert.equal(editor.target.value,id(3));assert.equal(preview.dot.dataset.state,'connected');assert.equal(preview.name.textContent,'New name');assert.deepEqual(calls,[]);
+}));
+
+test('Missing current target metadata repairs once from a fresh read, with no send or repeated control-pass read',()=>withRecordDom(async document=>{
+  const {editor,preview,workspace,calls}=targetFixture(document);preview.populate(id(1));preview.update();
+  const boards=workspace.capabilities.boards;let reads=0;workspace._hass={connection:{connected:true},callWS:async command=>{assert.equal(command.type,'vestahome/capabilities');reads++;return {boards};}};
+  workspace.capabilities.boards=[];for(let index=0;index<100;index++)preview.update();
+  await preview.repairTask;assert.equal(reads,1);assert.equal(editor.target.value,id(1));assert.equal(preview.dot.dataset.state,'connected');assert.deepEqual(calls,[]);
+}));
+
+test('Target metadata repair is bounded and cannot adopt late results after close, selection or original recovery',()=>withRecordDom(async document=>{
+  for(const retire of ['close','selection','original','working','queue','unavailable']){
+    const {editor,preview,workspace}=targetFixture(document);preview.populate(id(1));preview.update();
+    const boards=workspace.capabilities.boards;let release,reads=0;workspace._hass={connection:{connected:true},callWS:()=>{reads++;return new Promise(resolve=>release=resolve);}};workspace.capabilities.boards=[];
+    preview.update();await Promise.resolve();
+    if(retire==='close'){editor.active=false;preview.clear();}if(retire==='selection')editor.target.value=id(2);if(retire==='original')editor.pending={operation:'original'};if(retire==='working')editor.owner.working=true;if(retire==='queue')editor.owner.carouselMutations={active:true};
+    release({boards:retire==='unavailable'?[]:boards});await preview.repairTask;
+    if(retire!=='unavailable')assert.equal(workspace.capabilities.boards.length,0);
+    else{
+      for(let index=0;index<100;index++)preview.update();assert.equal(reads,1);
+      for(let index=0;index<10;index++){workspace.session.state={...workspace.session.state};preview.update();await Promise.resolve();if(reads<4&&release)release({boards:[]});await preview.repairTask;}
+      assert.equal(reads,3);
+    }
+  }
+}));

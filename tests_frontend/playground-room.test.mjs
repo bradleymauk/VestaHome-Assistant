@@ -53,3 +53,15 @@ test('Retired metadata reads cannot apply to a new workspace connection',async()
  const held=deferred();let applied=0;const workspace={isConnected:true,capabilities:{boards:[]},hass:{connection:{},callWS:()=>held.promise},settingsPanel:{boards:{updateMetadata:()=>applied++}}};
  const refresh=new NativeRoomRefresh(workspace),read=refresh.refresh();refresh.disconnect();workspace.hass={connection:{}};held.resolve(settings());await read;assert.equal(applied,0);
 });
+
+test('A held retired metadata connection never blocks or clears its replacement read owner',async()=>{
+ const old=deferred(),next=deferred();let reads=0,applied=0;
+ const workspace={isConnected:true,capabilities:{boards:[]},hass:{connection:{},callWS:()=>old.promise},settingsPanel:{boards:{updateMetadata:()=>applied++}}};
+ const refresh=new NativeRoomRefresh(workspace),retired=refresh.refresh();refresh.disconnect();
+ workspace.hass={connection:{},callWS:()=>{reads++;return next.promise;}};
+ const replacement=refresh.refresh();
+ try{
+  assert.equal(reads,1);old.resolve(settings());await retired;assert.equal(refresh.task,replacement);assert.equal(applied,0);
+  next.resolve(settings());await replacement;assert.equal(applied,1);
+ }finally{old.resolve(settings());next.resolve(settings());await Promise.all([retired,replacement]);}
+});

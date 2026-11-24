@@ -32,10 +32,11 @@ export function selectionPicker(select,{groups,label,empty=false,renderItem=null
   trigger.dataset.boardUnavailable=select.dataset.unavailable||'false';
   popup.id=`vestahome-area-options-${++sequence}`;popup.className='area-options';popup.hidden=true;popup.setAttribute('popover','auto');popup.setAttribute('role','listbox');popup.setAttribute('aria-label',label);
   trigger.setAttribute('role','combobox');trigger.setAttribute('aria-haspopup','listbox');trigger.setAttribute('aria-controls',popup.id);trigger.setAttribute('aria-expanded','false');trigger.setAttribute('aria-label',label);
-  const choices=[],items=new Map();let listeners=null;
+  const choices=[],items=new Map();let listeners=null,disposed=false;
   const icon=value=>{const node=document.createElement('ha-icon');node.setAttribute('icon',value);node.setAttribute('aria-hidden','true');return node;};
   const close=(focus=false)=>{if(typeof popup.hidePopover==='function'&&popup.matches?.(':popover-open'))popup.hidePopover();popup.hidden=true;trigger.setAttribute('aria-expanded','false');listeners?.abort();listeners=null;if(focus)trigger.focus();};
   const sync=()=>{
+    if(disposed)return;
     const selected=items.get(select.value)||{name:select.selectedOptions?.[0]?.textContent||T.noArea,icon:'mdi:map-marker-off-outline'};
     const text=document.createElement('span'),chevron=document.createElement('span');text.textContent=selected.name;chevron.innerHTML=libraryChevron();chevron.className='area-chevron';
     trigger.replaceChildren(...(renderItem?[renderItem(selected),chevron]:[icon(selected.icon),text,chevron]));trigger.disabled=select.disabled;
@@ -45,7 +46,7 @@ export function selectionPicker(select,{groups,label,empty=false,renderItem=null
   };
   const add=(parent,item,noArea=false)=>{
     items.set(item.id,item);const button=document.createElement('button'),text=document.createElement('span');button.type='button';button.className='area-option';button.dataset.areaValue=item.id;if(noArea)button.dataset.noArea='';button.setAttribute('role','option');text.textContent=item.name;button.append(...(renderItem?[renderItem(item)]:[icon(item.icon),text]));
-    button.onclick=()=>{if(select.disabled||trigger.disabled||button.disabled)return;select.value=item.id;sync();close(true);select.dispatchEvent(new Event('input',{bubbles:true}));select.dispatchEvent(new Event('change',{bubbles:true}));};
+    button.onclick=()=>{if(disposed||select.disabled||trigger.disabled||button.disabled)return;select.value=item.id;sync();close(true);select.dispatchEvent(new Event('input',{bubbles:true}));select.dispatchEvent(new Event('change',{bubbles:true}));};
     choices.push(button);parent.append(button);
   };
   if(empty)add(popup,{id:'',name:T.noArea,icon:'mdi:map-marker-off-outline'},true);
@@ -58,7 +59,7 @@ export function selectionPicker(select,{groups,label,empty=false,renderItem=null
     footer.className='area-action-footer';footer.setAttribute('role','presentation');
     button.type='button';button.className='area-footer-action';button.textContent=action.label;
     button.setAttribute('role','option');button.setAttribute('aria-label',action.accessibleLabel);
-    button.onclick=()=>{if(select.disabled||trigger.disabled)return;close(true);action.run();};
+    button.onclick=()=>{if(disposed||select.disabled||trigger.disabled)return;close(true);action.run();};
     choices.push(button);footer.append(button);popup.append(divider,footer);
   }
   const place=()=>{
@@ -66,7 +67,7 @@ export function selectionPicker(select,{groups,label,empty=false,renderItem=null
     popup.style.width=`${width}px`;popup.style.left=`${Math.max(8,Math.min(rect.left,(view?.innerWidth||1200)-width-8))}px`;popup.style.top=up?'auto':`${rect.bottom+4}px`;popup.style.bottom=up?`${(view?.innerHeight||800)-rect.top+4}px`:'auto';popup.style.maxHeight=`${height}px`;
   };
   const open=()=>{
-    if(select.disabled||trigger.disabled||!choices.length)return;sync();place();popup.hidden=false;
+    if(disposed||select.disabled||trigger.disabled||!choices.length)return;sync();place();popup.hidden=false;
     if(typeof popup.showPopover==='function')popup.showPopover();trigger.setAttribute('aria-expanded','true');
     listeners?.abort();listeners=new AbortController();view?.addEventListener?.('resize',()=>close(),{signal:listeners.signal});view?.addEventListener?.('scroll',event=>{if(!popup.contains(event.target))close();},{capture:true,signal:listeners.signal});
     (choices.find(row=>row.dataset.areaValue===select.value)||choices[0]).focus();
@@ -75,6 +76,7 @@ export function selectionPicker(select,{groups,label,empty=false,renderItem=null
   trigger.onkeydown=event=>{if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();open();}};
   popup.ontoggle=event=>{if(event.newState==='closed')close();};
   popup.onkeydown=event=>{
+    if(disposed)return;
     if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close(true);return;}
     const index=choices.indexOf(event.target);let next;
     if(event.key==='ArrowDown')next=(index+1)%choices.length;else if(event.key==='ArrowUp')next=(index-1+choices.length)%choices.length;else if(event.key==='Home')next=0;else if(event.key==='End')next=choices.length-1;
@@ -85,7 +87,8 @@ export function selectionPicker(select,{groups,label,empty=false,renderItem=null
   select.addEventListener('change',sync);
   select.syncSelectionPicker=sync;
   select.syncAreaPicker=()=>{const disabled=trigger.disabled;sync();trigger.disabled||=disabled;if(trigger.disabled)close();};
-  select.disposeAreaPicker=()=>{close();select.removeEventListener('change',sync);dialog?.removeEventListener('close',dialogClosed);delete select.syncSelectionPicker;delete select.syncAreaPicker;delete select.disposeAreaPicker;};
+  const dispose=()=>{if(disposed)return;disposed=true;close();select.removeEventListener('change',sync);dialog?.removeEventListener('close',dialogClosed);if(select.disposeAreaPicker===dispose){delete select.syncSelectionPicker;delete select.syncAreaPicker;delete select.disposeAreaPicker;}};
+  select.disposeAreaPicker=dispose;
   host.append(trigger,popup);sync();return host;
 }
 

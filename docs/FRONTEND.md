@@ -1,5 +1,25 @@
 # HA-003 frontend implementation and validation boundary
 
+Library-owned board rendering retains the existing cell tree and updates current
+glyphs, colors, selection and accessible text without storing message or authority
+decisions. External clears require fresh composition; current badge owners
+reinstall decorations. The default renderer lifecycle for main/other editors is
+unchanged. tools/library_board_paint_probe.mjs measures this production boundary
+at 64, 128 and 200 changed paints with a synthetic DOM, excluding browser layout.
+
+BoardSession owns one pending read subscription per generation/stream; closure
+retires its callbacks before bounded read-only resume. Native metadata refresh
+owners are retired on disconnect so an old held read cannot block a replacement.
+Picker disposal fences old handlers without clearing replacement ownership.
+
+Rotation target choices track fresh native metadata. A missing previously known
+current target may trigger one coalesced read-only capabilities refresh, bounded
+to three attempts per current session scope and distinct observed stream state.
+Connection, stream/generation, Library session, selection, foreground work and
+unresolved originals are checked before and after that read. Only a unique exact
+native mapping is adopted; ambiguity remains unavailable. No publication is sent
+or replayed, and permissions/receipt/revision checks are not cached or relaxed.
+
 Verified row reconciliation measures every retained row's final position before
 starting any animation. This avoids interleaving animation writes with the next
 row's bounds read. Animation distances/duration, cancellation, explicit origins,
