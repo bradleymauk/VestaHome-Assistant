@@ -41,8 +41,8 @@ export class RotationCarousel{
     this.holds=[installCarouselHold(this.previous,()=>this.move(-1)),installCarouselHold(this.next,()=>this.move(1))];
     this.items.onscroll=()=>this.sync();host.onpointerenter=()=>this.sync();host.onfocusin=event=>this.sync(event.target);
   }
-  sync(focused=null){if(this.disposed)return;const maximum=Math.max(0,(this.items.scrollWidth||0)-(this.items.clientWidth||0)),left=this.items.scrollLeft||0;this.previous.disabled=Boolean(this.disabled)||left<=1;this.next.disabled=Boolean(this.disabled)||left>=maximum-1;if(this.windowed)this.paintWindow(focused);}
-  setDisabled(value){this.disabled=value;if(value)for(const hold of this.holds)hold.stop();for(const option of this.items.querySelectorAll?.('[data-occurrence]')||[])option.disabled=value;this.sync();}
+  sync(focused=null){if(this.disposed)return;const maximum=Math.max(0,(this.items.scrollWidth||0)-(this.items.clientWidth||0)),left=this.items.scrollLeft||0,previous=Boolean(this.disabled)||left<=1,next=Boolean(this.disabled)||left>=maximum-1;if(this.previous.disabled!==previous)this.previous.disabled=previous;if(this.next.disabled!==next)this.next.disabled=next;if(this.windowed)this.paintWindow(focused);}
+  setDisabled(value){this.disabled=value;if(value)for(const hold of this.holds)hold.stop();for(const option of this.items.querySelectorAll?.('[data-occurrence]')||[])if(option.disabled!==value)option.disabled=value;this.sync();}
   move(direction){if(this.disabled)return;const reduced=this.host.ownerDocument?.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches;this.items.scrollBy?.({left:direction*238,behavior:reduced?'instant':'smooth'});this.sync();}
   cancelFrame(){this.host.ownerDocument?.defaultView?.cancelAnimationFrame?.(this.frame);this.frameOwner=null;this.frame=null;}
   dispose(){this.disposed=true;for(const hold of this.holds)hold.dispose();this.cancelFrame();this.resizeOwner=null;this.resizeObserver?.disconnect();this.resizeObserver=null;this.records.clear();this.entries=[];this.items.replaceChildren();this.host.replaceChildren();}

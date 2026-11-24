@@ -1,5 +1,17 @@
 # VestaHome Assistant work status
 
+2026-11-23 rotation backfill/control follow-up (BACK-150/BACK-158): queued category
+moves now fill replacement previews once, retaining per-receipt closing policy,
+selection/focus/scroll and original-only recovery. The active browser owns its
+final controls; unchanged DOM property writes are skipped without caching
+authority. All 1,608 frontend tests and source gates pass. Deployed/restarted HA
+matches all 469 runtime files. Two matched outbound/return pairs accepted all
+three moves at depth three and restored 125/0 counts. Outbound queue averages
+improved about 9% and preview DOM about 36%; return queue/notification timings
+did not show a consistent improvement. Thirteen policy reads remain per burst,
+with no named fallback/reset observed. Evidence and limits:
+docs/ROTATION_BACKFILL_PROFILE_2026-11-23.md.
+
 2026-11-23 client settlement follow-up (BACK-150/BACK-158): reuse verified rotation
 navigation choices instead of rebuilding them per move; attribute queue handoff,
 preview wire/DOM and navigation costs. Fully fenced no-dialog rotation moves can

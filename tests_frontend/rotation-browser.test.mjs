@@ -4,6 +4,7 @@ import {RotationBrowser,ROTATION_BROWSER_PAGE_SIZE} from '../custom_components/v
 import {RotationEditor} from '../custom_components/vestahome/frontend/rotation-editor.js';
 import {recordRow} from '../custom_components/vestahome/frontend/record-row.js';
 import {recordNode,withRecordDom} from './record-test-dom.mjs';
+import {CarouselMutations} from '../custom_components/vestahome/frontend/carousel-mutations.js';
 const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 
 test('Opt-in move review follows asynchronous browser read and retired authority',()=>withRecordDom(async()=>{
@@ -60,6 +61,60 @@ function fixture(count=2){
     async request(op,args){calls.push({op,args});return structuredClone(op==='rotation_get_batch'?{generation:args.generation,entries:args.identities.map(identity=>items.find(row=>row.id===identity))}:items.find(row=>row.id===args.identity));},selectSaved(){calls.push('selection');},load(){calls.push('edit');},async refreshSources(){calls.push('refresh');},async run(action){this.owner.working=true;try{await action(()=>{if(this.retired)throw Error('retired');});}finally{this.owner.working=false;browser.sync();}}};
   Object.assign(editor.navigation,{loaded:true,collection:id(100),generation:'1',policyRevision:'1'});editor.owner.client.ownedPolicy=async()=>({collection:editor.navigation.collection,generation:editor.navigation.generation,policy_revision:editor.navigation.policyRevision});const browser=new RotationBrowser(editor,host);editor.browser=browser;editor.browse=RotationEditor.prototype.browse;return {browser,editor,host,items,calls};
 }
+
+async function backfillFixture(){
+  const value=fixture(24),{browser,editor,items}=value,nav=editor.navigation,owner=editor.owner;
+  for(const item of items){Object.assign(item,{kind:'rotation',deleted_utc:null,private:false,available:true,tags:[],ownership:{private:false}});item.occurrences=item.definition.entries.map(entry=>({id:entry.id,board:entry.board,private:false,synced:true,last_saver:null}));}
+  nav.selected=id(3);nav.categories=[];
+  nav.update=(_categories,rows,scope)=>{Object.assign(nav,scope,{items:rows});nav.byCategory.set(id(3),rows.filter(row=>row.category_id===id(3)));};
+  owner.view='graphics';owner.library=recordNode('dialog');owner.library.open=true;owner.workspace.isConnected=true;
+  owner.pageScope={category_id:null,trashed:false,generation:'1',authority:{collection:id(100),policy_revision:'1'}};owner.categoryPage={generation:'1'};
+  let generation='1';owner.client.ownedPolicy=async()=>({collection:id(100),policy_revision:'1',generation});
+  await browser.read(()=>{});value.calls.length=0;
+  value.move=async index=>{
+    const prior=nav.items.find(row=>row.id===items[index].id),{definition,occurrences,...metadata}=prior,row={...metadata,revision:'4',category_id:id(4)},base=nav.generation;
+    generation=String(BigInt(base)+1n);
+    return RotationEditor.prototype.applyBrowseRotationDelta.call(editor,{generation,affected:null,references:[{id:row.id,revision:'4'}],delta:{format:1,collection:id(100),base_generation:base,generation,policy_revision:'1',category_order:null,entries:[],rotations:[row],definition_unchanged:true}},prior,id(4),()=>{});
+  };
+  return value;
+}
+
+test('Three queued exact move receipts trim once each and backfill three rows in one verified batch',()=>withRecordDom(async()=>{
+  const {browser,editor,host,items,calls,move}=await backfillFixture(),list=host.children[0],retained=list.children[5],focus=retained.querySelector('.record-row-select');
+  editor.savedSelect.value=items[5].id;editor.owner.workspace.shadowRoot={activeElement:focus};list.scrollTop=123;list.scrollLeft=17;
+  const queue=new CarouselMutations(()=>browser.sync(),()=>browser.finishDeferredBackfill());editor.owner.carouselMutations=queue;
+  for(let index=0;index<3;index++)assert.equal(queue.enqueue({id:items[index].id,type:'rotation',action:'move',current:()=>true,run:()=>move(index)}),true);
+  await queue.task;
+  assert.deepEqual(calls,[{op:'rotation_get_batch',args:{identities:items.slice(20,23).map(row=>row.id),generation:'4',presentation:true}}]);
+  assert.equal(browser.records.size,20);assert.equal(browser.verified.generation,'4');assert.equal(editor.savedSelect.value,items[5].id);
+  assert.equal(list.children[2],retained);assert.equal(list.scrollTop,123);assert.equal(list.scrollLeft,17);assert.equal(focus.focused,true);
+}));
+
+test('Deferred backfill never crosses unresolved original recovery, and resumes without replaying a write',()=>withRecordDom(async()=>{
+  const {browser,editor,calls,move}=await backfillFixture();editor.owner.carouselMutations={active:{type:'rotation',action:'move'},pending:[{}]};
+  assert.equal(await move(0),true);assert.equal(browser.records.size,19);assert.deepEqual(calls,[]);
+  editor.owner.carouselMutations.active=null;editor.owner.carouselMutations.pending=[];editor.owner.client.unresolved=true;
+  await browser.finishDeferredBackfill();assert.deepEqual(calls,[]);assert.equal(browser.records.size,19);
+  editor.owner.client.unresolved=false;await browser.finishDeferredBackfill();assert.equal(browser.records.size,20);assert.equal(calls.length,1);assert.equal(calls[0].op,'rotation_get');
+}));
+
+test('Deferred backfill retires on close, respects newer category requests and keeps stale-generation refresh fallback',()=>withRecordDom(async()=>{
+  for(const mode of ['close','category','stale']){
+    const {browser,editor,calls,move}=await backfillFixture();editor.owner.carouselMutations={active:{type:'rotation',action:'move'},pending:[{}]};await move(0);
+    editor.owner.carouselMutations.active=null;editor.owner.carouselMutations.pending=[];
+    if(mode==='close'){browser.clear();await browser.finishDeferredBackfill();assert.deepEqual(calls,[]);assert.equal(browser.records.size,0);}
+    if(mode==='category'){editor.navigation.selected='empty';await browser.browse();await browser.finishDeferredBackfill();assert.equal(browser.records.size,0);assert.equal(calls.length,0);}
+    if(mode==='stale'){editor.owner.client.ownedPolicy=async()=>({collection:id(100),generation:'99',policy_revision:'1'});await browser.finishDeferredBackfill();assert.ok(calls.includes('refresh'));assert.equal(browser.records.size,0);}
+  }
+}));
+
+test('Unchanged rotation control sync skips disabled writes but authority loss disables immediately',()=>withRecordDom(async()=>{
+  const {browser,editor,host}=fixture(20);await browser.read(()=>{});browser.sync();let writes=0;
+  const controls=host.querySelectorAll('button');
+  for(const control of controls){let disabled=control.disabled;Object.defineProperty(control,'disabled',{get:()=>disabled,set:value=>{writes++;disabled=value;}});}
+  for(let index=0;index<6;index++)browser.sync();assert.equal(writes,0);
+  editor.navigation.policyRevision='2';browser.sync();assert.ok(writes>0);assert.ok(controls.every(control=>control.disabled));
+}));
 
 test('Opening Browse with an older generation takes one read-only refresh before loading definitions',()=>withRecordDom(async()=>{
   const {editor,calls}=fixture();let mode;

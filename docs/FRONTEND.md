@@ -1,5 +1,20 @@
 # HA-003 frontend implementation and validation boundary
 
+Queued rotation category moves retain the verified visible rows while further
+moves are waiting. Each exact receipt still closes against fresh policy and
+generation; replacement previews are batched into the last successful move.
+If a queued suffix stops, the existing foreground-aware preview scheduler fills
+the remaining gaps after draining, only when connected, authorized and free of
+an unresolved original. Closing, newer navigation and obsolete reads retain
+their existing retirement/fallback behavior. Selection, focus and both scroll
+axes are retained. Ordinary deletes keep their existing settlement path.
+
+Rotation browser controls have one final availability owner. The generic Library
+busy pass leaves its active host to RotationBrowser.sync, which still recomputes
+authority, pending-receipt and queue guards on every call. Identical property
+writes are skipped; no permission decision is cached. Carousel geometry/edge
+checks still run, including when availability is unchanged.
+
 Rotation metadata settlement retains category buttons and saved-selector options
 by identity, updating fresh names, counts and selection without detaching stable
 hit targets. Clearing authority discards the attached choices. Opt-in timings

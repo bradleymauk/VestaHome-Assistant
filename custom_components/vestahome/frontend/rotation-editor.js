@@ -296,7 +296,8 @@ export class RotationEditor{
     this.browser?.retainMoveDefinition?.(prior,row,deleting,delta);
     nav.update(categories,next,{collection:policy.collection,generation:delta.generation,policyRevision:policy.policy_revision});
     if(next.some(item=>item.id===selected))this.savedSelect.value=selected;
-    if(this.rotationsNav.open)await this.browser.read(check,{reset:false,retainVerified:true});
+    if(this.rotationsNav.open)await this.browser.read(check,{reset:false,retainVerified:true,
+      deferBackfill:!deleting&&owner.carouselMutations?.active?.type==='rotation'&&owner.carouselMutations.active.action==='move'&&owner.carouselMutations.pending.length>0});
     return true;
   }
   async load(){

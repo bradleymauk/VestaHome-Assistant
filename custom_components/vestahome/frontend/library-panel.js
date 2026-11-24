@@ -621,7 +621,7 @@ export class LibraryPanel {
     return true;
   }
   getCarouselMutations(){
-    return this.carouselMutations??=new CarouselMutations(()=>this.buttons(),async()=>{await this.finishDeferredBoardMove();await this.finishDeferredBoardDelete();});
+    return this.carouselMutations??=new CarouselMutations(()=>this.buttons(),async()=>{await this.finishDeferredBoardMove();await this.finishDeferredBoardDelete();await this.rotation?.browser?.finishDeferredBackfill?.();});
   }
   async finishDeferredBoardMove(){
     const deferred=this.deferredBoardMove;this.deferredBoardMove=null;
@@ -853,7 +853,10 @@ export class LibraryPanel {
     const unresolved=this.client.unresolved;
     this.openButton.disabled=this.working||!this.client.hass;
     q(this.save,'[data-close]').textContent=q(this.overwrite,'[data-close]').textContent=unresolved?'Close':'cancel';q(this.save,'[data-close]').hidden=q(this.overwrite,'[data-close]').hidden=unresolved;
-    for(const dialog of [this.save,this.overwrite,this.library,this.purge,this.edit,this.categoryCreate,this.categoryEdit,this.categoryDelete].filter(Boolean)){for(const control of dialog.querySelectorAll('button,select'))control.disabled=this.working;for(const input of dialog.querySelectorAll('input'))input.readOnly=this.working;q(dialog,'[data-reconcile]').hidden=!unresolved||!this.client.pending;q(dialog,'[data-retry-original]').hidden=!unresolved||this.client.pending?.phase!=='prepared';if(unresolved){for(const button of dialog.querySelectorAll('[data-submit],[data-add-category],[data-delete],[data-restore],[data-purge],[data-rename],[data-move],[data-keep-category]'))button.disabled=true;}}
+    // RotationBrowser.sync below owns every control in its host. Do not first
+    // toggle those controls to a generic busy state and immediately toggle back.
+    const rotationBrowser=this.rotation?.active?this.rotation.browser?.host:null;
+    for(const dialog of [this.save,this.overwrite,this.library,this.purge,this.edit,this.categoryCreate,this.categoryEdit,this.categoryDelete].filter(Boolean)){for(const control of dialog.querySelectorAll('button,select'))if(!rotationBrowser?.contains(control))control.disabled=this.working;for(const input of dialog.querySelectorAll('input'))input.readOnly=this.working;q(dialog,'[data-reconcile]').hidden=!unresolved||!this.client.pending;q(dialog,'[data-retry-original]').hidden=!unresolved||this.client.pending?.phase!=='prepared';if(unresolved){for(const button of dialog.querySelectorAll('[data-submit],[data-add-category],[data-delete],[data-restore],[data-purge],[data-rename],[data-move],[data-keep-category]'))button.disabled=true;}}
     const categoryId=q(this.library,'[data-category]').value,categoryLocked=this.working||unresolved||!categoryId||categoryId===this.savedId||this.view==='deleted';
     for(const action of ['rename','remove','up','down'])q(this.library,`[data-category-${action}]`).disabled=categoryLocked;
     for(const direction of ['up','down'])q(this.library,`[data-item-${direction}]`).disabled=this.working||unresolved||!categoryId||!this.selected||this.view==='deleted';

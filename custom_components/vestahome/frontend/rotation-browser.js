@@ -11,6 +11,7 @@ import {beginLibraryTiming} from './library-timing.js';
 export const ROTATION_BROWSER_PAGE_SIZE=ROTATION_PREVIEW_BATCH_SIZE;
 const EMPTY=Object.freeze([]);
 const stalePage=()=>Object.assign(new Error('Rotation Library changed.'),{code:'stale_page'});
+const property=(element,key,value)=>{if(element[key]!==value)element[key]=value;};
 
 // Scroll through verified definition batches without adopting a draft or
 // queuing writes. Foreground operations retain priority over preview reads.
@@ -103,7 +104,11 @@ export class RotationBrowser{
   previewEligible(){const editor=this.editor,owner=editor.owner;return editor.active&&editor.rotationsNav.open&&editor.navigation.loaded&&owner.library?.open!==false&&owner.workspace.isConnected!==false&&!owner.working&&!owner.client.unresolved&&!editor.refreshPending&&!this.drag&&!owner.drag&&!owner.carouselMutations?.active&&!owner.carouselMutations?.pending?.length;}
   retirePreview(resume=false){
     const read=this.previewRead;if(read){if(resume&&!read.retired&&!this.previewPending)this.previewPending=read.request;read.retired=true;}
-    this.previewScheduled=null;if(!resume)this.previewPending=null;
+    this.previewScheduled=null;if(!resume){this.previewPending=null;this.deferredBackfill=false;}
+  }
+  async finishDeferredBackfill(){
+    if(!this.deferredBackfill||!this.previewEligible())return;
+    this.deferredBackfill=false;this.schedulePreview();await this.previewTask;
   }
   browse({reset=true,retainVerified=false}={}){
     if(reset){this.morePending=false;this.moreScheduled=null;}
@@ -141,7 +146,7 @@ export class RotationBrowser{
       }finally{if(this.previewRead===read)this.previewRead=null;}
     }}finally{this.previewDrain=false;this.sync();}
   }
-  async read(check,{reset=true,retainVerified=false,preview=null}={}){
+  async read(check,{reset=true,retainVerified=false,preview=null,deferBackfill=false}={}){
     if(!preview)this.retirePreview();
     if(!this.editor.navigation.loaded)throw new Error('Rotation Library unavailable.');
     const finishRead=beginLibraryTiming('rotation-browser');let finishPaint=()=>{};
@@ -160,19 +165,23 @@ export class RotationBrowser{
         &&this.verified.policyRevision===policyRevision&&value?.revision===row.revision&&value.category_id===row.category_id
         &&value.can_edit===row.can_edit&&value.trashed===deleted?value:null;};
       const missing=page.filter(row=>!cached(row));
+      // Each receipt still closes against fresh policy. During a move burst,
+      // trim the verified rows now and let the existing foreground-aware reader
+      // fill all gaps together after settlement, under its own generation fence.
+      const visible=deferBackfill?page.filter(row=>cached(row)):page;
       const finishWire=beginLibraryTiming('rotation-preview-wire');let payloads;
-      try{payloads=await readRotationPreviewPage((op,args)=>editor.request(op,args,policy,preview?valid:null),generation,missing,valid,
+      try{payloads=await readRotationPreviewPage((op,args)=>editor.request(op,args,policy,preview?valid:null),generation,deferBackfill?[]:missing,valid,
         (value,row)=>{if(!value||value.id!==row.id||value.revision!==row.revision||value.category_id!==row.category_id||value.trashed!==deleted||value.can_edit!==row.can_edit)throw stalePage();validateRotation(value.definition,editor.owner.workspace.values);},stalePage);}finally{finishWire();}
       const after=await editor.owner.client.ownedPolicy(false,preview?valid:null);valid();
       if(after.collection!==policy.collection||after.policy_revision!==policy.policy_revision)throw Object.assign(new Error('Rotation Library changed.'),{code:'connected_unauthorized'});
       if(after.generation!==policy.generation)throw stalePage();
       finishPaint=beginLibraryTiming('rotation-preview-dom');
-      const values=page.map(row=>({...row,...(cached(row)||payloads.get(row.id))}));
+      const values=visible.map(row=>cached(row)||({...row,...payloads.get(row.id)}));
       this.verified={collection,policyRevision,generation};
       const focused=editor.owner.workspace.shadowRoot?.activeElement,focusInside=this.host.contains(focused),focusRow=focusInside?focused?.closest?.('[data-record]')?.dataset.record??null:null;
       const scroll=reset?0:oldList?.scrollTop||0,left=reset?0:oldList?.scrollLeft||0;
       const list=oldList||document.createElement('div');list.className='rotation-browser-rows';this.records.clear();this.carousels.clear();
-      const next=values.map(value=>{const previous=retained.get(value.id),reuse=rows.has(value.id)&&JSON.stringify(previous)===JSON.stringify(value),record=reuse?previous:value;this.records.set(record.id,record);if(reuse&&oldCarousels.has(record.id))this.carousels.set(record.id,oldCarousels.get(record.id));return reuse?rows.get(record.id):this.row(record);});
+      const next=values.map(value=>{const previous=retained.get(value.id),reuse=rows.has(value.id)&&(previous===value||JSON.stringify(previous)===JSON.stringify(value)),record=reuse?previous:value;this.records.set(record.id,record);if(reuse&&oldCarousels.has(record.id))this.carousels.set(record.id,oldCarousels.get(record.id));return reuse?rows.get(record.id):this.row(record);});
       for(const [id,carousel]of oldCarousels)if(this.carousels.get(id)!==carousel)carousel.dispose();
       reconcileCategoryRows(list,next);reconcileCategoryRows(this.host,[list]);list.scrollTop=scroll;
       if(!values.length){const empty=document.createElement('p');empty.className='rotation-browser-empty text-secondary';empty.textContent=editor.showDeleted?ROTATION_LABELS.NoDeletedRotations:category?'no rotations in this category':ROTATION_LABELS.NoSavedRotations;list.append(empty);}
@@ -180,6 +189,7 @@ export class RotationBrowser{
       if(focusInside&&this.host.contains(focused))focused.focus({preventScroll:true});
       else if(focusRow){const choice=this.host.querySelector('[data-record="'+focusRow+'"]')?.querySelector('.record-row-select');(choice??this.host.querySelector('.record-row-select'))?.focus({preventScroll:true});}
       list.scrollTop=scroll;list.scrollLeft=left;
+      if(deferBackfill&&missing.length){this.browse({reset:false,retainVerified:true});this.deferredBackfill=true;}
     }catch(error){if(preview){try{valid();}catch(obsolete){throw obsolete;}}if(epoch===this.epoch){this.records.clear();for(const carousel of new Set([...oldCarousels.values(),...this.carousels.values()]))carousel.dispose();this.carousels.clear();this.host.replaceChildren();}throw error;}
     finally{try{if(this.readOwner===readOwner){this.readOwner=null;this.host.removeAttribute('aria-busy');this.sync();}}finally{finishPaint();finishRead();}}
   }
@@ -196,15 +206,15 @@ export class RotationBrowser{
     const busy=this.busy(),rowBusy=busy||!this.authorized();
     for(const carousel of this.carousels?.values()||[])carousel.setDisabled(rowBusy);
     for(const row of this.host.querySelectorAll('[data-record]')){
-      const value=this.records.get(row.dataset.record),choice=row.querySelector('.record-row-select'),selected=value?.id===this.editor.savedSelect.value;choice.disabled=rowBusy;choice.tabIndex=selected||!this.records.has(this.editor.savedSelect.value)&&row===this.host.querySelector('[data-record]')?0:-1;choice.setAttribute('aria-pressed',String(selected));row.dataset.selected=String(selected);
+      const value=this.records.get(row.dataset.record),choice=row.querySelector('.record-row-select'),selected=value?.id===this.editor.savedSelect.value;property(choice,'disabled',rowBusy);property(choice,'tabIndex',selected||!this.records.has(this.editor.savedSelect.value)&&row===this.host.querySelector('[data-record]')?0:-1);if(choice.getAttribute('aria-pressed')!==String(selected))choice.setAttribute('aria-pressed',String(selected));property(row.dataset,'selected',String(selected));
       const owner=this.editor.owner,pending=owner.isCarouselMutationPending?.(value?.id);
-      owner.paintPendingBoard?.(row,pending);row.draggable=this.canQueue(value,'move');
+      owner.paintPendingBoard?.(row,pending);property(row,'draggable',this.canQueue(value,'move'));
       for(const action of row.querySelectorAll('[data-record-action]')){
-        action.hidden=!!this.editor.showDeleted;
-        action.disabled=Object.hasOwn(action.dataset,'rotationRowDelete')?!this.canQueue(value,'delete'):
-          rowBusy||pending||(Object.hasOwn(action.dataset,'rotationRowCopy')?!!this.editor.pending:!value?.can_edit);
+        property(action,'hidden',!!this.editor.showDeleted);
+        property(action,'disabled',Object.hasOwn(action.dataset,'rotationRowDelete')?!this.canQueue(value,'delete'):
+          Boolean(rowBusy||pending||(Object.hasOwn(action.dataset,'rotationRowCopy')?!!this.editor.pending:!value?.can_edit)));
       }
-      for(const option of row.querySelectorAll('[data-occurrence]'))option.disabled=rowBusy;
+      for(const option of row.querySelectorAll('[data-occurrence]'))property(option,'disabled',rowBusy);
     }
     for(const button of this.host.querySelectorAll('[data-rotation-page]')){const unavailable=button.dataset.rotationPage==='-1'?this.offset===0:this.offset+ROTATION_BROWSER_PAGE_SIZE>=this.entries().length;button.dataset.unavailable=String(unavailable);button.disabled=busy||unavailable;}
     const selected=this.records.get(this.editor.savedSelect.value);
