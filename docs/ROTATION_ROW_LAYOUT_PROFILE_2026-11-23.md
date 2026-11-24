@@ -87,3 +87,11 @@ reload or full-refresh-fallback signal appeared in the measured windows; this
 does not prove that every generic read was absent. Original/lost-reply recovery
 remains covered by the isolated full frontend gate; no live reply was discarded
 for this latency comparison. No server logging override was enabled.
+
+An 87-second quiet check retained the selected source category and 125/0 counts,
+without a named Library signal. Separately, the live-target preview became
+unavailable (zero cells). The normal main workspace loaded without console
+errors; reopening Library/Rotations restored all 132 target-preview cells without
+a write. This transient availability observation is not attributed to the layout
+change and remains a BACK-158 session/target-refresh follow-up. HA was left at
+the normal workspace URL with diagnostic flags removed and Library closed.
