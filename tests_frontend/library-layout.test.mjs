@@ -5,6 +5,16 @@ import {recordNode} from './record-test-dom.mjs';
 import {LibraryPanel,LIBRARY_EMPTY_TEXT} from '../custom_components/vestahome/frontend/library-panel.js';
 import {styles} from '../custom_components/vestahome/frontend/styles.js';
 
+test('Retained row bounds are all measured before the first animation starts',()=>{
+  const host=recordNode(),rows=Array.from({length:20},()=>recordNode()),events=[],animations=[];
+  host.append(...rows);host.scrollTop=123;host.scrollLeft=19;
+  for(const row of rows){row.getBoundingClientRect=()=>{events.push('measure');return {top:host.children.indexOf(row)*50};};row.animate=frames=>{events.push('animate');animations.push(frames);return {cancel(){}};};}
+  reconcileCategoryRows(host,rows.slice(1),{positions:new Map(rows.map((row,index)=>[row,index*50]))});
+  assert.equal(events.indexOf('animate'),19);assert.equal(events.slice(19).includes('measure'),false);
+  assert.equal(animations.length,19);assert.ok(animations.every(frames=>frames[0].transform==='translateY(50px)'));
+  assert.deepEqual(host.children,rows.slice(1));assert.equal(host.scrollTop,123);assert.equal(host.scrollLeft,19);
+});
+
 test('Unchanged or nonanimated reconciliation never measures geometry; new rows have no animation origin',()=>{
   const host=recordNode(),a=recordNode(),b=recordNode(),added=recordNode();host.scrollTop=41;host.scrollLeft=19;host.append(a,b);
   let reads=0;for(const row of [a,b,added])row.getBoundingClientRect=()=>{reads++;return {top:host.children.indexOf(row)*50};};

@@ -4,6 +4,7 @@ for(const stage of ['policy-total','write-policy','execute-policy','validation-p
 const readStages=Object.freeze({policy:'policy-wire',page_items:'items-wire',page_categories:'categories-wire',rotation_categories:'rotation-categories-wire',rotation_items:'rotation-items-wire',get_boards:'board-details-wire',deleted_originals:'originals-wire'});
 for(const stage of ['rotation-navigation','rotation-browser','rotation-preview-wire','rotation-preview-dom','queue-notify','queue-action','queue-drained'])stages.add(stage);
 for(const stage of ['rotation-controls','rotation-browser-controls','rotation-footer','rotation-target-preview','move-diagnostic','board-preview-paint'])stages.add(stage);
+for(const stage of ['rotation-row-state','rotation-row-build','rotation-row-reconcile','rotation-row-focus'])stages.add(stage);
 const enabled=()=>new URLSearchParams(globalThis.location?.search||'').get('vestahome_timing')==='1';
 export function beginLibraryTiming(stage){
   if(!stages.has(stage)||!enabled())return ()=>{};

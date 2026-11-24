@@ -1,5 +1,12 @@
 # HA-003 frontend implementation and validation boundary
 
+Verified row reconciliation measures every retained row's final position before
+starting any animation. This avoids interleaving animation writes with the next
+row's bounds read. Animation distances/duration, cancellation, explicit origins,
+selection, focus, both scroll axes and reduced-motion behavior are unchanged.
+Closed opt-in timings distinguish rotation row state capture, construction,
+reconciliation and focus restoration; none includes content or identities.
+
 Rotation control profiling separately attributes footer, browser-control, target
 preview, board painting and diagnostic work, using closed opt-in labels only.
 These spans overlap and must not be summed. Editor-wide synchronization owns

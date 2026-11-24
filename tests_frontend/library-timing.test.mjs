@@ -16,8 +16,8 @@ test('Control attribution is opt-in, closed and observes failures without changi
   const f=fixture(t,'');assert.equal(measureLibraryWork('rotation-target-preview',()=>42),42);assert.equal(f.ticks(),0);
   Object.defineProperty(globalThis,'location',{configurable:true,value:{search:'?vestahome_timing=1'}});
   const failure=new Error('synthetic');assert.throws(()=>measureLibraryWork('rotation-target-preview',()=>{throw failure;}),error=>error===failure);
-  for(const stage of ['rotation-controls','rotation-browser-controls','rotation-footer','move-diagnostic','board-preview-paint'])measureLibraryWork(stage,()=>true);
-  measureLibraryWork('private label',()=>true);assert.equal(f.logs.length,6);assert.ok(f.logs.every(row=>row.length===3));
+  for(const stage of ['rotation-controls','rotation-browser-controls','rotation-footer','move-diagnostic','board-preview-paint','rotation-row-state','rotation-row-build','rotation-row-reconcile','rotation-row-focus'])measureLibraryWork(stage,()=>true);
+  measureLibraryWork('private label',()=>true);assert.equal(f.logs.length,10);assert.ok(f.logs.every(row=>row.length===3));
 });
 test('Library stage timing is disabled by default without reading a clock or scheduling paint',t=>{
   const value=fixture(t,'');beginLibraryTiming('prepare')();libraryPaintTiming();

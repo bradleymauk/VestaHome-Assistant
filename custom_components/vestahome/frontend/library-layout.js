@@ -27,9 +27,14 @@ export function reconcileCategoryRows(host,rows,{horizontal=false,positions=null
   if(Number.isFinite(scrollTop))host.scrollTop=scrollTop;
   if(Number.isFinite(scrollLeft))host.scrollLeft=scrollLeft;
   if(!motion)return;
+  const movements=[];
+  // Finish the layout-read phase before starting any animation. Interleaving
+  // transform writes with the next row's bounds forces repeated style/layout
+  // synchronization, especially when many verified rows shift after a move.
   for(const row of rows){const before=positions.get(row);if(!Number.isFinite(before))continue;const after=row.getBoundingClientRect?.()[axis];
-    if(Number.isFinite(before)&&Number.isFinite(after)&&before!==after&&row.animate){const animation=row.animate([{transform:`translate${horizontal?'X':'Y'}(${before-after}px)`},{transform:`translate${horizontal?'X':'Y'}(0)`}],{duration:140,easing:'ease-out'});animation?.finished?.catch(()=>{});rowAnimations.set(row,animation);}
+    if(Number.isFinite(after)&&before!==after&&row.animate)movements.push({row,distance:before-after});
   }
+  for(const {row,distance}of movements){const animation=row.animate([{transform:`translate${horizontal?'X':'Y'}(${distance}px)`},{transform:`translate${horizontal?'X':'Y'}(0)`}],{duration:140,easing:'ease-out'});animation?.finished?.catch(()=>{});rowAnimations.set(row,animation);}
 }
 
 // Native drag images are translucent even when their source is opaque. Use a

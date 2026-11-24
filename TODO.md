@@ -1,5 +1,18 @@
 # VestaHome Assistant work status
 
+2026-11-23 replacement-row layout (BACK-150/BACK-158): live profiling attributed
+81 ms of a 93 ms outgoing preview DOM span to reconciliation, versus 1.4 ms to
+row construction. Gathering all retained final bounds before starting animations
+removes the alternating read/write pattern without changing motion distances,
+duration, focus, selection, scroll, authority or recovery. All 1,615 frontend
+tests and source gates pass; the installed/restarted HA runtime matches 469/469
+tracked files. Two optimized outgoing bursts measured 16–18 ms reconciliation,
+29–33 ms preview DOM and 620–659 ms queues, versus 81/93/752 ms in the matched
+profile. Cache-only return queue timings remain network/write dependent. All
+three moves entered at depth three, all receipts verified, and both pairs restored
+125/0 counts with no observed error or named fallback/reset. WPF and both AI tabs
+remain unchanged. Evidence: docs/ROTATION_ROW_LAYOUT_PROFILE_2026-11-23.md.
+
 2026-11-23 control/paint attribution (BACK-150/BACK-158): diagnostic overhead was
 only 2–3 ms per three-move burst; repeated footer and native target presentation
 work justified optimization. Footer passes drop from 33 to 21 and unchanged
