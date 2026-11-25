@@ -10,6 +10,18 @@ const parse=value=>{
 const luminance=rgb=>rgb.map(value=>value/255).map(value=>value<=.04045?value/12.92:((value+.055)/1.055)**2.4).reduce((sum,value,index)=>sum+value*[.2126,.7152,.0722][index],0);
 const ratio=(a,b)=>(Math.max(luminance(a),luminance(b))+.05)/(Math.min(luminance(a),luminance(b))+.05);
 const color=rgb=>'rgb('+rgb.join(', ')+')';
+function resolvedAccent(host,value){
+  if(parse(value))return value;
+  // Let the browser resolve named/HSL colors; never interpret theme text as HTML.
+  // Context-dependent or translucent values cannot define an opaque action fill.
+  if(!value||/\b(?:currentcolor|inherit|initial|unset|revert|var)\b/i.test(value))return '#18bcf2';
+  const document=host.ownerDocument,probe=document?.createElement?.('span');
+  if(!probe)return '#18bcf2';
+  probe.hidden=true;probe.style.color=value;
+  if(!probe.style.color)return '#18bcf2';
+  try{host.append(probe);const normalized=document.defaultView.getComputedStyle(probe).color;return parse(normalized)?normalized:'#18bcf2';}
+  finally{probe.remove();}
+}
 export function accentPalette(accent,surface='#1b1e21',additionalSurfaces=[]){
   const rgb=parse(accent)||[24,188,242],backgrounds=[surface,...additionalSurfaces].map(value=>parse(value)||[27,30,33]);
   const minimumContrast=foreground=>Math.min(...backgrounds.map(background=>ratio(foreground,background)));
@@ -27,8 +39,9 @@ export function scheduleAccentRefresh(host){
     // One foreground is shared by headings, links and selected controls on these tiers.
     const surfaces=['card','window','inset','action'].map(tier=>computed.getPropertyValue('--vh-surface-'+tier).trim()),key=[accent,...surfaces].join('|');
     if(applied.get(host)===key)return;applied.set(host,key);
-    const palette=accentPalette(accent,surfaces[0],surfaces.slice(1));
+    const resolved=resolvedAccent(host,accent),palette=accentPalette(resolved,surfaces[0],surfaces.slice(1));
     host.style.setProperty('--vh-text-accent',palette.foreground);host.style.setProperty('--vh-text-title',palette.foreground);host.style.setProperty('--vh-text-on-accent',palette.onAccent);
+    host.style.setProperty('--vh-accent-color',resolved);
   }));
 }
 export function cancelAccentRefresh(host){

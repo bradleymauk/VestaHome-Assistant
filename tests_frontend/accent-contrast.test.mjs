@@ -14,9 +14,9 @@ test('Theme refresh coalesces in one frame, avoids unchanged writes and retires 
  const frames=new Map(),writes=[];let next=0,accent='#005ea8';
  const host={isConnected:true,style:{setProperty:(key,value)=>writes.push([key,value])},ownerDocument:{defaultView:{requestAnimationFrame:callback=>{frames.set(++next,callback);return next;},cancelAnimationFrame:id=>frames.delete(id),getComputedStyle:()=>({getPropertyValue:key=>key==='--primary-color'?accent:'#1b1e21'})}}};
  const run=()=>{const callbacks=[...frames.values()];frames.clear();callbacks.forEach(callback=>callback());};
- scheduleAccentRefresh(host);scheduleAccentRefresh(host);assert.equal(frames.size,1);run();assert.equal(writes.length,3);
- scheduleAccentRefresh(host);run();assert.equal(writes.length,3);accent='#86c8ff';scheduleAccentRefresh(host);run();assert.equal(writes.length,6);
- scheduleAccentRefresh(host);cancelAccentRefresh(host);assert.equal(frames.size,0);host.isConnected=false;scheduleAccentRefresh(host);run();assert.equal(writes.length,6);
+ scheduleAccentRefresh(host);scheduleAccentRefresh(host);assert.equal(frames.size,1);run();assert.equal(writes.length,4);
+ scheduleAccentRefresh(host);run();assert.equal(writes.length,4);accent='#86c8ff';scheduleAccentRefresh(host);run();assert.equal(writes.length,8);
+ scheduleAccentRefresh(host);cancelAccentRefresh(host);assert.equal(frames.size,0);host.isConnected=false;scheduleAccentRefresh(host);run();assert.equal(writes.length,8);
 });
 
 test('Accent text stays readable on every fixed dark tier while filled buttons keep their configured color contrast',()=>{
@@ -33,5 +33,16 @@ test('A changed action tier refreshes accent text even when the primary color an
  const host={isConnected:true,style:{setProperty:(key,value)=>writes.push([key,value])},ownerDocument:{defaultView:{requestAnimationFrame:callback=>(frames.push(callback),frames.length),getComputedStyle:()=>({getPropertyValue:key=>key==='--primary-color'?'#005ea8':key==='--vh-surface-action'?action:'#1b1e21'})}}};
  scheduleAccentRefresh(host);frames.shift()();const before=writes[0][1];
  action='#3a3f44';scheduleAccentRefresh(host);frames.shift()();
- assert.equal(writes.length,6);assert.notEqual(writes[3][1],before);assert.ok(contrast(writes[3][1],action)>=4.5);
+ assert.equal(writes.length,8);assert.notEqual(writes[4][1],before);assert.ok(contrast(writes[4][1],action)>=4.5);
+});
+
+test('Browser-normalized colors and unavailable primary colors keep action fills and text on one palette',()=>{
+ for(const [accent,normalized,expected] of [['rebeccapurple','rgb(102, 51, 153)','rgb(102, 51, 153)'],['hsl(270 50% 40%)','rgb(102, 51, 153)','rgb(102, 51, 153)'],['bad color','','#18bcf2'],['transparent','rgba(0, 0, 0, 0)','#18bcf2'],['currentColor','','#18bcf2'],['','','#18bcf2']]){
+  const frames=[],writes=new Map();let removed=0,appended=0;
+  const probe={hidden:false,style:{},remove:()=>removed++};
+  const host={isConnected:true,append:()=>appended++,style:{setProperty:(key,value)=>writes.set(key,value)},ownerDocument:{createElement:()=>probe,defaultView:{requestAnimationFrame:callback=>(frames.push(callback),frames.length),getComputedStyle:node=>node===probe?{color:normalized}:{getPropertyValue:key=>key==='--primary-color'?accent:'#3a3f44'}}}};
+  scheduleAccentRefresh(host);frames.shift()();
+  assert.equal(writes.get('--vh-accent-color'),expected);assert.ok(contrast(writes.get('--vh-text-on-accent'),expected)>=4.5);assert.ok(contrast(writes.get('--vh-text-accent'),'#3a3f44')>=4.5);
+  assert.equal(appended,removed);scheduleAccentRefresh(host);frames.shift()();assert.equal(appended,removed);
+ }
 });
