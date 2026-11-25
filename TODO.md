@@ -1,13 +1,25 @@
 # VestaHome Assistant work status
 
-2026-11-25 main reconciliation (ENG-009 / BACK-040 / BACK-150 / HA-003): the
-current complete source passes 2,438 pinned offline foundation tests and 1,714
-frontend tests, with zero failures/skips. Preserve and integrate the committed
-native-lifecycle and temporary rotation-qualification histories before retiring
-their worktrees. Native HA/Linux/macOS/browser CI remains a separate publication
-gate. The Library tab/recovery-overlay updates still require installed deployment
-and acceptance; Git publication does not update the running integration. No Shared
-package version, OnAir source, WPF control or AI-tab change is part of this step.
+Current execution order and owner-involvement tags are owned by the parent
+VestaHome TODO.md, section "Prioritized product roadmap — reconciled 2026-11-25"
+(BACK-130 / BACK-150 / HA-003 and the existing feature IDs). This file records
+Assistant delivery evidence and detailed local work; it does not create another
+priority queue. Later roadmap decisions supersede older dated future-tense
+wording. Template/data-editor parity remains owner-deferred; dashboard duplicate
+detection/hiding is removed, not deferred. Page changes clear selection.
+
+2026-11-25 main reconciliation (ENG-009 / BACK-040 / BACK-150 / HA-003): main
+359eff4 contains the accumulated source and both preserved native-lifecycle and
+rotation-qualification histories. Their clean temporary worktrees/merged branches
+were retired after verified preservation. Offline foundation 2,438 and frontend
+1,714 pass with zero failures/skips. Hosted Validation 45618308005 passes all 24
+jobs, including native HA/Linux and isolated browsers; one Firefox selection
+partition needed an unchanged-source retry, not a demonstrated product fix.
+Verified development bundle 45621001606 passes for that same main. The Library
+tab/recovery-overlay updates still require installed deployment and acceptance;
+Git publication and a development artifact do not update the running integration.
+Installed revision remains dde10980923f453bdf642ae2. No Shared package version,
+OnAir source, WPF control or AI-tab change is part of this step.
 
 2026-11-25 consolidated delivery (BACK-150 / BACK-158 / HA-003): queued parity
 features are now deployed: precise rotation chronology, 25 ms carousel repeat,

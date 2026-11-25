@@ -1,5 +1,10 @@
 # VestaHome Assistant
 
+Start with [TODO.md](TODO.md) for current source/deployment evidence. The parent
+VestaHome TODO.md owns the reconciled product roadmap and owner-involvement tags;
+dated reports below do not create competing priorities. HA implements the shared
+specification in Python and does not consume the .NET Shared NuGet assemblies.
+
 For paired fresh identity-validation measurements, run the pinned Python with
 `-B -W error -m tools.identity_validation_probe`. Complete cold validation uses
 disposable 400/2,500-board stores and compares identical admission counts and
