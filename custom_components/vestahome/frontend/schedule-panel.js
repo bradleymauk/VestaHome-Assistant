@@ -249,6 +249,7 @@ export class SchedulePanel {
     choice.setAttribute('aria-selected',String(entry.id===selected));choice.setAttribute('aria-expanded',String(Boolean(row.querySelector('.schedule-inline-preview'))));
     // Retained nodes must own the fresh entry, index, permissions and generation.
     choice.onkeydown=event=>this.key(event,entry,index);
+    row.onkeydown=event=>{if(event.key==='Delete')return this.key(event,entry,index);};
     choice.onclick=event=>{if(this.working)return;if(page.connected&&(event?.ctrlKey||event?.metaKey||event?.shiftKey)){this.toggleCancellation(entry,event);return;}choice.previewRead=this.selectEntry(entry,row,choice);return choice.previewRead;};
     choice.ondblclick=async()=>{const epoch=this.epoch;await choice.previewRead;if(epoch===this.epoch&&this.page===page&&this.dialog.open&&row.isConnected&&!this.working&&!this.client.pending&&canEditSchedule(page,entry))this.editEntry(entry);};
     for(const button of row.querySelector('.schedule-actions').querySelectorAll('button'))button.onclick=()=>{this.selectedId=entry.id;return button.dataset.scheduleAction==='edit'?this.editEntry(entry):button.dataset.scheduleAction==='delete'?this.cancelEntries([entry]):this.ask(button.dataset.scheduleAction,entry);};
@@ -356,14 +357,14 @@ export class SchedulePanel {
     },true).then(()=>{if(epoch===this.epoch&&this.page===scope&&this.selectedId===entry.id&&this.dialog.open&&choice.isConnected)choice.focus({preventScroll:true});});
   }
   key(event,entry,index){
-    if(event.target!==event.currentTarget||event.defaultPrevented||event.isComposing||event.altKey||this.working)return;
+    if(event.target!==event.currentTarget&&(event.key!=='Delete'||event.target.closest?.('.schedule-row')!==event.currentTarget)||event.defaultPrevented||event.isComposing||event.altKey||this.working||event.target.matches?.('input,textarea,select')||event.target.closest?.('[contenteditable]:not([contenteditable="false"])'))return;
     if(this.page.connected&&(event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='a'){
       event.preventDefault();if(this.client.pending)return;
       this.cancelSelection=new Set(this.page.entries.filter(row=>canCancelSchedule(this.page,row)).map(row=>row.id));this.cancelAnchor=entry.id;this.syncCancelSelection();return;
     }
     if((event.ctrlKey||event.metaKey)&&event.key===' '){event.preventDefault();this.toggleCancellation(entry);return;}
     if(event.key==='Delete'){
-      if(event.repeat||this.client.pending||!canCancelSchedule(this.page,entry))return;
+      if(event.repeat||event.ctrlKey||event.metaKey||event.shiftKey||this.client.pending||!canCancelSchedule(this.page,entry))return;
       event.preventDefault();this.selectedId=entry.id;
       if(this.cancelSelection?.size>1&&this.cancelSelection.has(entry.id))return this.ask('delete_selected');
       return this.cancelEntries([entry]);

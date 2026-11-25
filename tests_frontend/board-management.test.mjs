@@ -6,6 +6,7 @@ import {BoardNativeActions} from '../custom_components/vestahome/frontend/board-
 import {BOARD_TEXT as T} from '../custom_components/vestahome/frontend/board-management-text.js';
 import {UI_LABELS as P} from '../custom_components/vestahome/frontend/shared-labels.js';
 import {configurationFile} from '../custom_components/vestahome/frontend/board-configuration-file.js';
+import {PlaygroundRoomSetup} from '../custom_components/vestahome/frontend/playground-room-setup.js';
 
 const row=(virtual=false)=>({entry_id:virtual?'playground':'physical',name:virtual?'Playground':'Physical',virtual,device_id:virtual?'device-p':'device-a',area_id:null,polling:!virtual,available:true,appearance:'Black'});
 const snapshot=(extra={})=>({version:2,revision:'0',baseline:'a'.repeat(64),preferred_entry_id:null,boards:[row(),row(true)],areas:[{area_id:'living',name:'Living room'}],recovery:null,...extra});
@@ -22,9 +23,11 @@ class Element {
   append(...nodes){for(const node of nodes){if(node.parent)node.parent.children=node.parent.children.filter(child=>child!==node);node.parent=this;this.children.push(node);}}
   insertBefore(node,before){if(node.parent)node.parent.children=node.parent.children.filter(child=>child!==node);node.parent=this;const index=this.children.indexOf(before);this.children.splice(index<0?this.children.length:index,0,node);}
   before(node){this.parent.insertBefore(node,this);}
+  after(node){const index=this.parent.children.indexOf(this);this.parent.insertBefore(node,this.parent.children[index+1]||null);}
   replaceChildren(...nodes){this.children=[];this.append(...nodes);}
   setAttribute(name,value){this[name]=value;}
   getAttribute(name){return this[name]??null;}
+  removeAttribute(name){delete this[name];}
   querySelector(){return null;}
   querySelectorAll(selector){const all=this.children.flatMap(child=>[child,...child.querySelectorAll('*')]);return selector==='*'?all:all.filter(child=>child.tagName===selector);}
   addEventListener(event,handler){((this.handlers??={})[event]??=[]).push(handler);}
@@ -110,6 +113,8 @@ test('Physical polling is a per-board draft beside Room, with 15-minute steps an
   assert.equal(saved.native_before[0].poll_interval_minutes,undefined);
   assert.equal(saved.native_after[0].poll_interval_minutes,180);
   assert.equal(panel.fields.get('physical').pollInterval.value,'180');
+  panel.adopt(boardManagementSnapshot(snapshot({boards:[{...row(),poll_interval_minutes:180},row(true)]})));
+  assert.equal(panel.q('[data-board-rows]').querySelectorAll('*').find(node=>node.className==='settings-board-read-status muted').textContent,'Automatic Reads:\n180 minutes');
 }));
 
 test('Board editor Cancel restores all native fields; unsaved metadata blocks separate setup actions',()=>dom(()=>{
@@ -157,7 +162,42 @@ test('Invalid local names never dispatch or create an uncertain Save',()=>dom(as
 }));
 
 test('Connection Test is read-only and leaves drafts and observed stream ownership alone',()=>dom(async()=>{
-  const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const calls=[],before=structuredClone(panel.workspace.draft);panel.workspace.hass.callWS=async command=>{calls.push(command);return {current:'ignored response'};};await panel.testConnection(panel.snapshot.boards[0]);assert.deepEqual(calls,[{type:'vestahome/refresh',entry_id:'physical'}]);assert.deepEqual(panel.workspace.draft,before);
+  const {panel,nodes}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const calls=[],before=structuredClone(panel.workspace.draft);panel.workspace.hass.callWS=async command=>{calls.push(command);return {current:'ignored response'};};await panel.testConnection(panel.snapshot.boards[0]);assert.deepEqual(calls,[{type:'vestahome/refresh',entry_id:'physical'}]);assert.deepEqual(panel.workspace.draft,before);
+  assert.equal(nodes.get('[data-board-status]').children[0].textContent,'Physical: Connection read succeeded.');
+  assert.doesNotMatch(nodes.get('[data-board-status]').children[0].textContent,/nothing was published/i);
+}));
+
+test('Settings board loading keeps the footer silent while pending and still reports failure',()=>dom(async()=>{
+  const {panel,nodes}=fixture(),read=deferred();panel.client.read=()=>read.promise;
+  const work=panel.open();
+  assert.equal(panel.busy,true);assert.equal(nodes.get('[data-board-status]').textContent,'');
+  assert.equal(nodes.get('[data-board-save]').disabled,true);
+  read.reject(Error('synthetic failure'));await work;
+  assert.ok(nodes.get('[data-board-error]').textContent);assert.equal(nodes.get('[data-board-status]').textContent,'');
+}));
+
+test('Settings board saving keeps the footer silent and retains uncertain-outcome recovery',()=>dom(async()=>{
+  const {panel,nodes}=fixture(),save=deferred();panel.adopt(boardManagementSnapshot(snapshot()));panel.client.save=()=>save.promise;
+  const work=panel.save();
+  assert.equal(panel.busy,true);assert.equal(nodes.get('[data-board-status]').textContent,'');
+  save.reject(Error('synthetic lost reply'));await work;
+  assert.equal(panel.client.uncertain,true);assert.ok(nodes.get('[data-board-error]').textContent);
+  assert.equal(nodes.get('[data-board-status]').textContent,'');
+}));
+
+test('Connection Test names the HA display board in success and failure results',()=>dom(async()=>{
+  const {panel,nodes}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));
+  panel.workspace.hass.devices={physical:{identifiers:[['vestahome','physical']],name_by_user:'Kitchen board'}};
+  panel.workspace.hass.callWS=async()=>({});await panel.testConnection(panel.snapshot.boards[0]);
+  assert.equal(nodes.get('[data-board-status]').children[0].textContent,'Kitchen board: Connection read succeeded.');
+  panel.workspace.hass.callWS=async()=>{throw Error('synthetic failure');};await panel.testConnection(panel.snapshot.boards[0]);
+  assert.equal(nodes.get('[data-board-error]').textContent,'Kitchen board: Connection test failed. Last observed content is retained.');
+}));
+
+test('Connection Test cannot publish feedback after its connection is replaced',()=>dom(async()=>{
+  const {panel,nodes}=fixture(),read=deferred();panel.adopt(boardManagementSnapshot(snapshot()));panel.workspace.hass.callWS=()=>read.promise;
+  const work=panel.testConnection(panel.snapshot.boards[0]);panel.workspace.hass={connection:{}};read.resolve({});await work;
+  assert.equal(nodes.get('[data-board-status]').children.length,0);assert.equal(nodes.get('[data-board-error]').textContent,'');
 }));
 
 test('Delete is explicit, physical-only, one-shot, and fenced against a replaced confirmation snapshot',()=>dom(async()=>{
@@ -192,25 +232,57 @@ test('Imported location resolves a matching room and blocks mismatches until exp
   }
 }));
 
-test('Missing and ambiguous imported rooms require a modal room choice before authentication can continue',()=>dom(async()=>{
+test('Missing and ambiguous imported rooms use the existing dropdown without a second dialog or confirmation',()=>dom(async()=>{
   for(const incoming of ['Unknown room','Living room','No Area']){
     const {panel}=fixture();const rooms=incoming==='Living room'?[{area_id:'living',name:'Living room'},{area_id:'other',name:'Living room'}]:[{area_id:'living',name:'Living room'}];
     panel.adopt(boardManagementSnapshot(snapshot({areas:rooms})));const actions=panel.native;actions.hass=panel.workspace.hass;
     actions.show({type:'form',flow_id:'room-import',step_id:'board',data_schema:[{name:'board_id',default:'SYNTHETIC'},{name:'origin',default:'http://synthetic.invalid'},{name:'api_key',default:'synthetic-key'},{name:'enablement_token',default:'synthetic-token'}],description_placeholders:{address_checked_origin:'http://synthetic.invalid',import_ready:'true',import_location:incoming}},null);
-    await Promise.resolve();const review=actions.roomReview,confirm=review.dialog.querySelectorAll('button').find(button=>button.className==='primary');
-    assert.equal(review.dialog.open,true);assert.equal(confirm.disabled,true);const area=actions.dialog.querySelectorAll('select')[0];assert.equal(area.value,'');
-    review.select.value='living';review.select.emit('change');assert.equal(confirm.disabled,false);confirm.onclick();assert.equal(area.value,'living');assert.equal(actions.roomReview,null);assert.equal(review.dialog.removed,true);actions.close();
+    await Promise.resolve();const review=actions.roomReview,area=actions.dialog.querySelectorAll('select')[0],verify=actions.dialog.querySelectorAll('button').find(button=>button.className==='primary');
+    assert.equal(review.host.tagName,'p');assert.equal(review.select,area);assert.equal(area.value,'');assert.equal(verify.disabled,true);assert.equal(panel.workspace.shadowRoot.querySelectorAll('dialog').length,1);
+    area.value=incoming==='Unknown room'?'':'living';area.emit('change');assert.equal(verify.disabled,false);assert.equal(actions.roomReview,null);assert.equal(review.host.removed,true);if(!area.value)assert.equal(actions.configurationMetadata().Location,'No Area');actions.close();
   }
 }));
 
-test('Empty-room and obsolete reconciliation cannot submit; cancelling clears transient credentials and the native flow',()=>dom(async()=>{
+test('Explicit No room works without rooms; obsolete inline changes cannot admit a flow and cancellation clears transient credentials',()=>dom(async()=>{
   for(const mode of ['empty','obsolete']){
     const {panel}=fixture();panel.adopt(boardManagementSnapshot(snapshot({areas:mode==='empty'?[]:[{area_id:'living',name:'Living room'}]})));const actions=panel.native,calls=[];actions.hass=panel.workspace.hass;actions.hass.callApi=async(...args)=>calls.push(args);
     actions.show({type:'form',flow_id:'held-room',step_id:'board',data_schema:[{name:'board_id',default:'SYNTHETIC'},{name:'origin',default:'http://synthetic.invalid'},{name:'api_key',default:'synthetic-key'},{name:'enablement_token',default:'synthetic-token'}],description_placeholders:{address_checked_origin:'http://synthetic.invalid',import_ready:'true',import_location:'Missing room'}},null);
-    await Promise.resolve();const review=actions.roomReview,credentials=[...actions.secretFields],confirm=review.dialog.querySelectorAll('button').find(button=>button.className==='primary');
-    if(mode==='empty'){assert.equal(confirm.disabled,true);assert.equal(review.dialog.children.some(node=>node.textContent===T.reconcileRoomEmpty),true);}else{panel.snapshot={...panel.snapshot};review.select.value='living';confirm.onclick();assert.equal(actions.dialog.querySelectorAll('select')[0].value,'');assert.deepEqual(calls,[]);}
-    actions.close();assert.equal(actions.roomReview,null);assert.equal(review.dialog.removed,true);assert.ok(credentials.every(field=>field.value===''));assert.deepEqual(calls,[['DELETE','config/config_entries/flow/held-room']]);
+    await Promise.resolve();const review=actions.roomReview,credentials=[...actions.secretFields],verify=actions.dialog.querySelectorAll('button').find(button=>button.className==='primary');
+    if(mode==='empty'){assert.equal(verify.disabled,true);assert.ok(review.host.textContent.includes(T.reconcileRoomEmpty));review.select.value='';review.select.emit('change');assert.equal(verify.disabled,false);}else{panel.snapshot={...panel.snapshot};review.select.value='living';review.select.emit('change');assert.equal(verify.disabled,true);assert.deepEqual(calls,[]);}
+    actions.close();assert.equal(actions.roomReview,null);assert.equal(review.host.removed,true);assert.ok(credentials.every(field=>field.value===''));assert.deepEqual(calls,[['DELETE','config/config_entries/flow/held-room']]);
   }
+}));
+
+test('First-use Playground room choice stays inline and never assigns before an explicit dropdown choice',()=>dom(async()=>{
+  const {panel}=fixture(),workspace=panel.workspace,calls=[],host=new Element('form');
+  workspace.capabilities.boards=[{virtual:true,room_setup_required:true}];workspace.hasAttribute=()=>true;
+  const pending=()=>({version:1,required:true,entry_id:'playground',review:'b'.repeat(64),settings:snapshot()});
+  workspace.hass.callWS=async command=>{calls.push(command);return command.action==='read'?pending():{version:1,required:false,entry_id:null,review:null,settings:snapshot()};};
+  const setup=new PlaygroundRoomSetup(workspace);await setup.check();assert.equal(setup.section,undefined);assert.equal(calls.length,1);
+  workspace.nativeRoomRefresh={apply:()=>setup.mount(host)};
+  setup.mount(host);assert.equal(setup.section.tagName,'section');assert.equal(workspace.shadowRoot.querySelectorAll('dialog').length,0);assert.equal(setup.saveButton,undefined);
+  assert.equal(calls.length,1);setup.select.value='';await setup.select.onchange();assert.equal(calls.length,2);assert.equal(JSON.parse(calls[1].settings).area_id,null);assert.equal(setup.section,null);assert.equal(workspace.capabilities.boards[0].room_setup_required,undefined);
+}));
+
+test('Inline Playground room uncertainty requires fresh read and retired controls cannot replay or assign',()=>dom(async()=>{
+  const {panel}=fixture(),workspace=panel.workspace,host=new Element('form'),calls=[];workspace.capabilities.boards=[{virtual:true,room_setup_required:true}];
+  const pending={version:1,required:true,entry_id:'playground',review:'c'.repeat(64),settings:snapshot()};
+  workspace.hass.callWS=async command=>{calls.push(command);if(command.action==='assign')throw Error('lost reply');return pending;};
+  const setup=new PlaygroundRoomSetup(workspace);setup.mount(host);await setup.task;const retired=setup.select;retired.value='living';await retired.onchange();
+  assert.equal(setup.client.uncertain,true);assert.equal(retired.disabled,true);await retired.onchange();assert.equal(calls.filter(row=>row.action==='assign').length,1);
+  await setup.read();assert.equal(setup.client.uncertain,false);setup.registryChanged();await setup.select.onchange();assert.equal(calls.filter(row=>row.action==='assign').length,1);
+  setup.unmount();await retired.onchange();assert.equal(calls.filter(row=>row.action==='assign').length,1);assert.equal(setup.section,null);
+}));
+
+test('A retired inline room read cannot block or repaint its replacement and no write is replayed',()=>dom(async()=>{
+  const {panel}=fixture(),workspace=panel.workspace,old=deferred(),replacement=deferred(),calls=[];
+  workspace.capabilities.boards=[{virtual:true,room_setup_required:true}];
+  const pending={version:1,required:true,entry_id:'playground',review:'d'.repeat(64),settings:snapshot()};
+  workspace.hass.callWS=command=>{calls.push(command);return calls.length===1?old.promise:replacement.promise;};
+  const setup=new PlaygroundRoomSetup(workspace);setup.mount(new Element('form'));const retired=setup.task;setup.unmount();
+  setup.mount(new Element('form'));const active=setup.task;assert.notEqual(active,retired);assert.equal(calls.length,2);
+  old.resolve(pending);await retired;assert.equal(setup.task,active);assert.equal(setup.section,null);
+  replacement.resolve(pending);await active;assert.equal(setup.section.tagName,'section');assert.equal(calls.filter(row=>row.action==='assign').length,0);
 }));
 
 test('Native setup starts only the selected integration; late initial flow is cancelled after close',()=>dom(async()=>{

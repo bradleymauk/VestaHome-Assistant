@@ -26,8 +26,8 @@ from custom_components.vestahome.publish_actions_host import PublishActionsHost
 from tests.test_animation_player import SocketFreeTestLoop
 
 
-def context(parent=None):
-    return NS(id=uuid4().hex, parent_id=parent)
+def context(parent=None, *, parent_id=None, user_id=None):
+    return NS(id=uuid4().hex, parent_id=parent_id or parent, user_id=user_id)
 
 
 class Registry:

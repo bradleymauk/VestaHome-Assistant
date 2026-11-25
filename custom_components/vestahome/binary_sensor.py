@@ -3,10 +3,12 @@
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
 
 from .entity import BoardEntity
+from .platform_setup import measure
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities([BoardConnection(entry)])
+    with measure("binary_sensor_callback"):
+        async_add_entities([BoardConnection(entry)])
 
 
 class BoardConnection(BoardEntity, BinarySensorEntity):

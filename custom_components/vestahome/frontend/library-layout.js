@@ -6,6 +6,25 @@ const RAIL_PREFERENCE='vestahome.library.category-width.v1';
 export const SAVE_CATEGORY_ADD='add';
 const rowAnimations=new WeakMap();
 
+// Rehost existing nodes only: admission, receipts and command handlers stay owned
+// by the panel. The layout overlay never dispatches or retries an operation.
+export function installLibraryRecoverySurface(root,layout,{label,focusTarget}){
+  const host=document.createElement('section');host.dataset.libraryRecovery='';host.hidden=true;
+  host.setAttribute('role','region');host.setAttribute('aria-label',label);
+  for(const selector of ['[data-error]','[data-status]','.outcome'])host.append(root.querySelector(selector));
+  layout.append(host);
+  const sync=()=>{
+    const notice=host.querySelector('.rotation-notice'),original=notice?.querySelector('[data-original]');
+    const rotation=notice&&!notice.hidden&&(notice.querySelector('[data-rotation-status]')?.textContent.trim()||original&&!original.hidden);
+    const visible=Boolean(host.querySelector('[data-error]').textContent.trim()||host.querySelector('[data-status]').textContent.trim()||!host.querySelector('.outcome').hidden||host.querySelector('.screen-recovery-actions')?.hidden===false||rotation);
+    const active=root.getRootNode?.().activeElement??root.ownerDocument?.activeElement;
+    const restore=!visible&&!host.hidden&&active&&host.contains(active);
+    host.hidden=!visible;
+    if(restore&&root.open){const target=focusTarget();if(target&&!target.disabled)target.focus({preventScroll:true});}
+  };
+  return {host,sync};
+}
+
 // Animate only a confirmed projection. Retain nodes and focus; motion never
 // changes collection order, submits a write or replays an uncertain operation.
 export function reconcileCategoryRows(host,rows,{horizontal=false,positions=null,animate=true}={}){
@@ -112,6 +131,13 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
   root.addEventListener('dragstart',event=>{if(event.target.closest('[data-item]')){root.classList.add('library-dragging');const utilities=sidebar.querySelector('details.library-utilities');if(utilities){utilitiesOpen=utilities.open;utilities.open=true;}}});
   for(const type of ['dragend','drop'])root.addEventListener(type,stopDrag);
   const style=document.createElement('style');style.textContent=`
+    .desktop-library [data-library-layout]{position:relative;}
+    .desktop-library [data-library-recovery]{position:absolute;inset-block-start:12px;inset-inline-end:12px;inset-inline-start:calc(var(--library-rail,170px) + 30px);z-index:4;box-sizing:border-box;max-height:calc(100% - 24px);overflow:auto;display:flex;flex-direction:column;gap:8px;padding:12px;background:var(--vh-surface-window);border:1px solid var(--divider-color);border-radius:8px;overflow-wrap:anywhere;}
+    .desktop-library [data-library-layout].flat>[data-library-recovery]{inset-inline-start:12px;}
+    .desktop-library [data-library-recovery][hidden],.desktop-library [data-library-recovery] p:empty,.desktop-library [data-library-recovery] .outcome[hidden]{display:none;}
+    .desktop-library [data-library-recovery] p{margin:0;white-space:pre-line;}
+    .desktop-library [data-library-recovery] .outcome{margin:0;padding:0;border:0;display:flex;flex-wrap:wrap;gap:8px;}
+    .desktop-library [data-library-recovery]>.rotation-notice{position:static;inset:auto;z-index:auto;width:auto;max-width:none;margin:0;padding:0;border:0;background:transparent;}
     .desktop-library{--library-record-category-width:150px;--library-record-action-width:138px;width:min(1175px,calc(100% - 40px));height:min(900px,calc(100dvh - 48px));min-width:min(600px,calc(100% - 40px));max-width:calc(100% - 40px);min-height:min(600px,calc(100dvh - 48px));max-height:calc(100dvh - 48px);resize:both;display:flex;flex-direction:column;gap:10px;overflow:hidden}
     .desktop-library:not([open]){display:none}.desktop-library>h2,.desktop-library>p,.desktop-library>footer,.desktop-library>.library-tabs,.desktop-library>.tabs{flex:none;margin:0}
     .desktop-library>.dialog-titlebar{flex:none}
@@ -252,10 +278,8 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .desktop-library .library-organization-controls{display:none!important}
     .desktop-library footer{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--vh-action-gap) var(--vh-action-feedback-gap);height:var(--vh-action-height);min-height:var(--vh-action-height);max-height:var(--vh-action-height);margin-top:0;overflow:auto;}
     .desktop-library [data-library-footer-info]{grid-column:1/3;display:flex;align-items:center;gap:12px;min-width:0;max-height:var(--vh-action-height);overflow:auto;font-size:12px;overflow-wrap:anywhere}.desktop-library [data-library-footer-info] p{margin:0}.desktop-library [data-library-footer-info] p:empty{display:none}
-    .desktop-library [data-library-footer-actions]{grid-column:3;display:flex;gap:var(--vh-action-gap);align-items:center;justify-content:end;flex-wrap:nowrap}.desktop-library>.outcome:has(button:not([hidden])){flex:none}
-    .desktop-library>footer:has(>.screen-recovery-actions:not([hidden]))>[data-library-footer-info]{grid-row:1;grid-column:2}
+    .desktop-library [data-library-footer-actions]{grid-column:3;display:flex;gap:var(--vh-action-gap);align-items:center;justify-content:end;flex-wrap:nowrap}
     .desktop-library[data-rotation-composing="true"]>footer>[data-library-footer-info]{grid-row:2;align-self:start;max-height:none;flex-wrap:wrap;overflow:visible}
-    .desktop-library[data-rotation-composing="true"]>footer:has(>.screen-recovery-actions:not([hidden]))>[data-library-footer-info]{grid-row:2}
     .desktop-library[data-rotation-composing="true"]>footer>[data-library-footer-actions]{grid-row:2}
     dialog[data-compact-category]{width:min(420px,calc(100% - 40px));max-width:420px;height:fit-content;max-height:90vh;overflow:auto}
   `;root.append(style);

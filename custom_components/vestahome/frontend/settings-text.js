@@ -34,6 +34,7 @@ export const DIAGNOSTIC_TEXT=Object.freeze({
   "libraryDiagnosticStatusCouldNotBeRead": "Library diagnostic status could not be read. No settings or board content were changed."
 });
 export const SETTINGS_TEXT=Object.freeze({
+  "previewPreferencesHelp": "Preview animation preferences apply only to this browser profile.",
   "settingsCouldNotBeAppliedReopenSettings": "Settings could not be applied. Reopen Settings and try again.",
   "vestahome": "VestaHome",
   "scheduling": UI_LABELS.QuietHoursHeading,

@@ -15,7 +15,7 @@ export function installCarouselHold(button,move,clock=globalThis){
   const tick=()=>{
     timer=null;if(pointer===null||unavailable()){stop();return;}
     repeated=true;const current={};operation=current;
-    const complete=()=>{if(operation!==current)return;operation=null;if(pointer!==null&&!unavailable())timer=clock.setTimeout(tick,50);else stop();};
+    const complete=()=>{if(operation!==current)return;operation=null;if(pointer!==null&&!unavailable())timer=clock.setTimeout(tick,25);else stop();};
     // Navigation temporarily disables its own arrow while awaiting verified
     // thumbnails. Retain this gesture until that exact action settles, with no
     // overlapping requests; real disabled endpoints still stop at completion.

@@ -157,3 +157,9 @@ test('Saved local flap preferences reach both preview consumers and use authenti
   assert.match(source,/options,this.animationSpeed\?\?4,this.animationEnabled!==false/);
   assert.doesNotMatch(source,/previewPlayback\(/);
 });
+
+test('Every Application settings text binding resolves to nonempty domain-owned copy',()=>{
+  const source=readFileSync(new URL('../custom_components/vestahome/frontend/settings-panel.js',import.meta.url),'utf8');
+  for(const [,key] of source.matchAll(/\$\{S\.(\w+)\}/g))assert.ok(typeof SETTINGS_TEXT[key]==='string'&&SETTINGS_TEXT[key].trim(),key);
+  assert.match(SETTINGS_TEXT.previewPreferencesHelp,/only to this browser profile/);
+});

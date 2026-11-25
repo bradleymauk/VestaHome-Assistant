@@ -5,7 +5,7 @@ import {specialBitValue} from './special-bit.js';
 const COLORS=new Set(COLOR_VALUES.filter(value=>value!=='Blank'));
 
 export function renderBoard(element, cells, display, caret = -1, selection=[], source='Last observed board',variant=element.getRootNode?.().host?.specialBit||'Heart') {
-  element.setAttribute('data-flagship-preview','');
+  if(element.getAttribute('data-flagship-preview')!=='')element.setAttribute('data-flagship-preview','');
   display={...display,Degree:variant==='Heart'?'♥':'°',Heart:variant==='Heart'?'♥':'°'};
   const selected=new Set(selection);
   // Only explicit visual owners retain cells; other editors keep replacement ownership.
@@ -24,5 +24,8 @@ export function renderBoard(element, cells, display, caret = -1, selection=[], s
     return cell;
   });
   if(!reuse)element.replaceChildren(...painted);
-  if (caret < 0) element.setAttribute('aria-label', source + '. ' + Array.from({length:ROWS},(_,r) => cells.slice(r*COLUMNS,(r+1)*COLUMNS).map(v => display[v] || (COLORS.has(v)?` ${v} `:' ')).join('')).join('. '));
+  if (caret < 0) {
+    const label=source + '. ' + Array.from({length:ROWS},(_,r) => cells.slice(r*COLUMNS,(r+1)*COLUMNS).map(v => display[v] || (COLORS.has(v)?` ${v} `:' ')).join('')).join('. ');
+    if(element.getAttribute('aria-label')!==label)element.setAttribute('aria-label',label);
+  }
 }

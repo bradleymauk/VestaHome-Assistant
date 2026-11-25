@@ -84,6 +84,8 @@ async def test_physical_entities_and_future_entities_follow_device_room_with_ove
 
 
 async def test_virtual_future_entities_follow_the_same_device_room_rule(hass, playground):
-    # Playground currently exposes no entity platform. This checks the registry
-    # relationship a later entity must use without adding a product platform.
-    await check_lifecycle(hass, playground, ())
+    from custom_components.vestahome.activity import entity_for
+
+    identity = entity_for(hass, playground.entry_id)
+    assert identity is not None
+    await check_lifecycle(hass, playground, (identity,))

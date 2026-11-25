@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {SharedQuietHoursClient,quietSnapshot,quietPolicy,QUIET_TEXT as T} from '../custom_components/vestahome/frontend/shared-quiet-hours-client.js';
 import {quietScheduleBlocked,reviewScheduleQuietHours} from '../custom_components/vestahome/frontend/quiet-schedule-review.js';
 import {SharedQuietHoursPanel} from '../custom_components/vestahome/frontend/shared-quiet-hours-panel.js';
+import {recordNode,withRecordDom} from './record-test-dom.mjs';
 const collection='11111111-1111-4111-8111-111111111111',group='22222222-2222-4222-8222-222222222222';
 const policy=()=>({enabled:true,time_zone:'UTC',days:Array.from({length:7},(_,day)=>({day,enabled:true,start_minute:1200,end_minute:420}))});
 const page=(revision='1',quiet=policy(),operation)=>({collection,revision,quiet_hours:quiet,...(operation?{operation}:{})});
@@ -11,6 +12,17 @@ function editor(){
   Object.assign(panel,{client:{current:page(),canEdit:true,pending:null},enabled:{checked:true},rows:policy().days.map(day=>({index:day.day,check:{checked:day.enabled},start:{value:'20:00'},end:{value:'07:00'}})),body:{querySelectorAll:()=>inputs},form:{setAttribute(){}},saveButton:{},refreshButton:{},originalButton:{}});
   return panel;
 }
+
+test('Quiet Hours skips its scroll frame in Tab order, preserves saved times and retires old picker controls',()=>withRecordDom(document=>{
+  document.createTextNode=text=>Object.assign(recordNode(),{textContent:text});
+  const panel=editor();panel.body=recordNode();panel.form=recordNode('form');panel.workspace={hass:{locale:{language:'en-US'}}};
+  panel.saveButton=recordNode('button');panel.refreshButton=recordNode('button');panel.originalButton=recordNode('button');
+  panel.draw();assert.equal(panel.body.querySelector('.shared-quiet-week').tabIndex,-1);
+  assert.equal(panel.rows.length,7);assert.ok(panel.rows.every(row=>row.start.value==='20:00'&&row.end.value==='07:00'));
+  assert.equal(panel.body.querySelectorAll('select').length,0);
+  const old=panel.rows[0].start,button=old.parentElement.querySelector('button');
+  panel.draw();assert.equal(old.syncQuietTimePicker,undefined);assert.equal(button.onclick,null);
+}));
 
 test('Quiet Hours review admits only a changed valid weekly draft and retains disabled-day times',()=>{
   const panel=editor();panel.lock();assert.equal(panel.saveButton.disabled,true);

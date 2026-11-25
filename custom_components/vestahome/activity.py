@@ -1,0 +1,242 @@
+"""Metadata-only device Activity; never an authority, send or recovery owner."""
+
+import hashlib
+import json
+import re
+from contextvars import ContextVar
+
+EVENT = "vestahome_activity"
+OPTION = "activity_preferences"
+SOURCE = ContextVar("vestahome_activity_source", default=None)
+CONTEXT = ContextVar("vestahome_activity_context", default=None)
+DEFAULTS = dict.fromkeys(
+    (
+        "publication",
+        "observation",
+        "blocked",
+        "delivery_problem",
+        "script_requested",
+        "script_problem",
+        "rotation",
+        "schedule",
+        "connection",
+    ),
+    True,
+)
+DEFAULTS["rotation_member"] = False
+KINDS = {
+    "published": ("publication", "Board published"),
+    "rotation_member": ("rotation_member", "Rotation member publication accepted"),
+    "observed": ("observation", "Board change detected during refresh; publisher unknown"),
+    "blocked": ("blocked", "Publication blocked by current policy"),
+    "failed": ("delivery_problem", "Board rejected publication"),
+    "uncertain": (
+        "delivery_problem",
+        "Publication delivery is uncertain; not retried automatically",
+    ),
+    "script_requested": ("script_requested", "Script started after Publish"),
+    "script_failed": (
+        "script_problem",
+        "Attached script request failed; board publication is unchanged",
+    ),
+    "script_uncertain": (
+        "script_problem",
+        "Attached script request is uncertain; not retried automatically",
+    ),
+    "script_capacity": (
+        "script_problem",
+        "Attached script skipped because its resource limit was reached",
+    ),
+    "rotation_started": ("rotation", "Rotation started"),
+    "rotation_completed": ("rotation", "Rotation completed"),
+    "rotation_replaced": ("rotation", "Rotation stopped by a replacement publication"),
+    "rotation_interrupted": ("rotation", "Rotation interrupted"),
+    "rotation_uncertain": ("rotation", "Rotation interrupted with uncertain delivery"),
+    "rotation_empty": ("rotation", "Rotation stopped because no eligible members remain"),
+    "rotation_blocked": ("rotation", "Rotation stopped by current policy"),
+    "schedule_skipped": ("schedule", "Scheduled publication missed or skipped"),
+    "connection_lost": ("connection", "Connection lost"),
+    "connection_restored": ("connection", "Connection restored"),
+}
+REASONS = {
+    "quiet_hours": "quiet hours",
+    "late": "late",
+    "startup_overdue": "overdue at startup",
+    "invalid_local_time": "invalid local time",
+    "target_unavailable": "target unavailable",
+    "busy": "board busy",
+    "blocked": "current policy",
+    "rotation_conflict": "rotation conflict",
+    "rotation_empty": "rotation empty",
+    "rotation_minimum": "too few rotation members",
+    "rotation_source": "rotation source unavailable",
+    "interrupted": "interrupted",
+}
+
+ICONS = {
+    "publication": "mdi:send-check",
+    "observation": "mdi:eye-outline",
+    "blocked": "mdi:shield-alert-outline",
+    "delivery_problem": "mdi:alert-circle-outline",
+    "script_requested": "mdi:script-text-play-outline",
+    "script_problem": "mdi:script-text-outline",
+    "rotation": "mdi:autorenew",
+    "rotation_member": "mdi:playlist-play",
+    "schedule": "mdi:calendar-alert",
+    "connection": "mdi:lan-connect",
+}
+
+
+def script_identity(value):
+    return type(value) is str and len(value) <= 255 and re.fullmatch(r"script\.[a-z0-9_]+", value)
+
+
+def label(value):
+    """Bound native display metadata; never accept formatting or arbitrary event data."""
+    return value.strip()[:256] if type(value) is str and value.isprintable() else None
+
+
+def begin_request(connection, message):
+    # HA creates this context from its authenticated user, not browser-supplied IDs.
+    try:
+        factory = getattr(connection, "context", None)
+        context = factory(message) if callable(factory) else None
+    except Exception:
+        context = None
+    return CONTEXT.set(context), SOURCE.set("manual")
+
+
+def end_request(tokens):
+    CONTEXT.reset(tokens[0])
+    SOURCE.reset(tokens[1])
+
+
+def preferences(entry):
+    value = entry.options.get(OPTION)
+    if value is None:
+        return dict(DEFAULTS)
+    if (
+        type(value) is not dict
+        or set(value) != set(DEFAULTS)
+        or any(type(item) is not bool for item in value.values())
+    ):
+        raise ValueError("Invalid Activity preferences.")
+    return dict(value)
+
+
+def baseline(entry):
+    return hashlib.sha256(
+        json.dumps(entry.options.get(OPTION), sort_keys=True).encode()
+    ).hexdigest()
+
+
+def device_for(hass, entry_id):
+    from homeassistant.helpers import device_registry
+
+    return device_registry.async_get(hass).async_get_device_by_identifier(
+        ("vestahome", entry_id), entry_id
+    )
+
+
+def entity_for(hass, entry_id):
+    """Use the native registry identity, including owner renames; never guess IDs."""
+    try:
+        from homeassistant.helpers import entity_registry
+
+        registry = entity_registry.async_get(hass)
+        identity = registry.async_get_entity_id("sensor", "vestahome", f"{entry_id}_activity")
+        row = registry.async_get(identity) if identity else None
+        if row is not None and row.config_entry_id == entry_id and row.disabled_by is None:
+            return identity
+    except Exception:
+        # Recorder association is best effort, just like device Activity itself.
+        pass
+    return None
+
+
+def emit(
+    hass,
+    entry_id,
+    kind,
+    *,
+    source=None,
+    reason=None,
+    context=None,
+    script_entity_id=None,
+    script_name=None,
+):
+    """Best effort, loop-side and bounded. Failures cannot affect the actual operation."""
+    try:
+        if hass is None or kind not in KINDS:
+            return
+        entry = hass.config_entries.async_get_entry(entry_id)
+        if entry is None or entry.domain != "vestahome" or not preferences(entry)[KINDS[kind][0]]:
+            return
+        device = device_for(hass, entry_id)
+        if device is None:
+            return
+        data = dict(version=1, device_id=device.id, entry_id=entry_id, kind=kind)
+        if entity := entity_for(hass, entry_id):
+            data["entity_id"] = entity
+        if source in {"schedule", "rotation", "script", "manual"}:
+            data["source"] = source
+        if reason in REASONS:
+            data["reason"] = reason
+        if kind.startswith("script_") and script_identity(script_entity_id):
+            data["script_entity_id"] = script_entity_id
+            if name := label(script_name):
+                data["script_name"] = name
+        hass.bus.async_fire(EVENT, data, context=context)
+    except Exception:
+        # No exception text, document, identity or content is logged here.
+        return
+
+
+class BoardActivity:
+    """Read baselines and ACK suppression live only with their target coordinator."""
+
+    def __init__(self, hass, entry_id):
+        self.hass, self.entry_id = hass, entry_id
+        self.observation = None
+        self.health = None
+        self.failures = 0
+
+    def acknowledged(self, message):
+        self.observation = message
+
+    def observed(self, message, *, suppress=False):
+        if suppress:
+            return
+        previous, self.observation = self.observation, message
+        if previous is not None and previous != message:
+            emit(self.hass, self.entry_id, "observed")
+
+    def connection(self, success):
+        if success:
+            self.failures = 0
+            if self.health is False:
+                emit(self.hass, self.entry_id, "connection_restored")
+            self.health = True
+        else:
+            self.failures += 1
+            if self.failures >= 2 and self.health is True:
+                self.health = False
+                emit(self.hass, self.entry_id, "connection_lost")
+
+
+def publication_source():
+    from .publication_scope import PUBLICATION_SCOPE
+    from .publish_action_dispatch import ACTION_ORIGIN, ROTATION_ACTION_METADATA
+
+    if ROTATION_ACTION_METADATA.get() is not None:
+        return "rotation"
+    if ACTION_ORIGIN.get():
+        return "script"
+    scope = PUBLICATION_SCOPE.get()
+    return "schedule" if scope is not None and scope.scheduled else SOURCE.get()
+
+
+def emit_target(target, kind, **kwargs):
+    owner = getattr(target, "publication_events", None)
+    if owner is not None:
+        emit(owner.hass, owner.entry_id, kind, **kwargs)

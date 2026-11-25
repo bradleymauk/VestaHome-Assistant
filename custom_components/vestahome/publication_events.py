@@ -48,6 +48,8 @@ class PublicationEvents:
         ):
             return
         try:
+            from .activity import CONTEXT
+
             self.hass.bus.async_fire(
                 "vestahome_" + outcome,
                 dict(
@@ -56,10 +58,25 @@ class PublicationEvents:
                     publication_id=publication_id,
                     virtual=self.virtual,
                 ),
+                **({"context": CONTEXT.get()} if CONTEXT.get() is not None else {}),
             )
         except Exception:
             # Event-bus delivery never reinterprets a provider ACK or store commit.
             _LOGGER.error("Publication outcome event could not be delivered.")
+        self.activity(outcome)
+
+    def activity(self, outcome):
+        from .activity import CONTEXT, emit, publication_source
+
+        source = publication_source()
+        kind = {
+            "published": "rotation_member" if source == "rotation" else "published",
+            "publish_failed": "failed",
+            "publish_blocked": "blocked",
+            "uncertain": "uncertain",
+        }.get(outcome)
+        if kind:
+            emit(self.hass, self.entry_id, kind, source=source, context=CONTEXT.get())
 
 
 class PublicationAttempt:
@@ -85,6 +102,8 @@ class PublicationAttempt:
             return
         if isinstance(error, DeliveryUncertain | TimeoutError | asyncio.CancelledError):
             self.settle()
+            if self.dispatched and (notify := getattr(self.events, "activity", None)) is not None:
+                notify("uncertain")
         elif self.dispatched and isinstance(error, LocalApiError):
             self.settle("publish_failed")
         elif not self.dispatched and (
@@ -95,6 +114,8 @@ class PublicationAttempt:
             self.settle("publish_blocked")
         else:
             self.settle()
+            if self.dispatched and (notify := getattr(self.events, "activity", None)) is not None:
+                notify("uncertain")
 
 
 def begin(target):

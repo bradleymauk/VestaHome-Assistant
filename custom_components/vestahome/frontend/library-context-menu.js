@@ -25,7 +25,8 @@ export class LibraryContextMenu {
     this.close(false);this.target=target;
     const {dialog,choices}=this.api;
     try {
-      choices.replaceChildren(...actions.map((choice,index)=>{const button=document.createElement('button');button.type='button';button.setAttribute('role','menuitem');button.tabIndex=index===0?0:-1;button.textContent=choice.label;button.dataset.contextAction=choice.action;button.onclick=()=>{if(this.target===target)return this.api.choose(choice.action);};return button;}));
+      let first=true;
+      choices.replaceChildren(...actions.map(choice=>{const button=document.createElement('button');button.type='button';button.setAttribute('role','menuitem');button.disabled=choice.disabled===true;button.tabIndex=!button.disabled&&first?0:-1;if(!button.disabled)first=false;button.textContent=choice.label;button.dataset.contextAction=choice.action;button.onclick=()=>{if(!button.disabled&&this.target===target)return this.api.choose(choice.action);};return button;}));
       // Native right-click can queue a scroll event before the menu exists.
       // Dismiss only if an actual position changes after this opening snapshot.
       const surface=this.api.surface;this.scrollPositions=new Map((surface?[surface,...surface.querySelectorAll('*')]:[]).map(node=>[node,[node.scrollLeft||0,node.scrollTop||0]]));
@@ -34,7 +35,7 @@ export class LibraryContextMenu {
       const point=event&&(event.clientX||event.clientY)?{x:event.clientX,y:event.clientY}:{x:anchor.left,y:anchor.bottom};
       const position=libraryMenuPosition(point,dialog.getBoundingClientRect(),{width:viewport.innerWidth,height:viewport.innerHeight});dialog.style.left=position.left+'px';dialog.style.top=position.top+'px';
       this.viewport=viewport;this.resize=()=>{if(this.target===target)this.close();};viewport.addEventListener('resize',this.resize);
-      return choices.querySelector('button');
+      return [...choices.querySelectorAll('button')].find(button=>!button.disabled);
     } catch(error) {this.close(false);throw error;}
   }
   scroll(event) {
@@ -44,7 +45,7 @@ export class LibraryContextMenu {
   }
   key(event) {
     if(event.key==='Escape'||event.key==='Tab'){if(event.key==='Escape')event.preventDefault();this.close();return;}
-    const buttons=[...this.api.choices.querySelectorAll('button')],index=buttons.indexOf(this.api.active());let next;
+    const buttons=[...this.api.choices.querySelectorAll('button')].filter(button=>!button.disabled),index=buttons.indexOf(this.api.active());let next;
     if(event.key==='ArrowDown')next=(index+1)%buttons.length;else if(event.key==='ArrowUp')next=(index-1+buttons.length)%buttons.length;else if(event.key==='Home')next=0;else if(event.key==='End')next=buttons.length-1;else return;
     if(!buttons.length)return;event.preventDefault();buttons.forEach((button,position)=>button.tabIndex=position===next?0:-1);buttons[next].focus();
   }

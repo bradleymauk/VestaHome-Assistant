@@ -67,7 +67,7 @@ export class RotationEditor{
     original.textContent=ROTATION_LABELS.CheckOriginal;
     acknowledge.textContent=ROTATION_LABELS.AcknowledgeUncertainty;
     notice.append(status,original.parentElement);
-    q(root,'.library-content').append(notice);
+    (owner.recoverySurface?.host||q(root,'.library-content')).append(notice);
     this.draftRefresh=new RotationDraftRefresh(this);this.refreshNotice=document.createElement('p');this.refreshNotice.className='text-secondary rotation-refresh-notice';this.refreshNotice.textContent=ROTATION_LABELS.RefreshingLibrary;this.refreshNotice.setAttribute('role','status');this.refreshNotice.hidden=true;q(root,'.library-content').append(this.refreshNotice);
   }
   startSourceDrag(event){
@@ -150,6 +150,7 @@ export class RotationEditor{
     this.host.hidden=!this.active||browsing||hideRefreshing;this.savedSelect.hidden=true;if(this.browser)this.browser.host.hidden=!browsing||hideRefreshing;if(this.refreshNotice)this.refreshNotice.hidden=!this.active||!this.refreshPending||!!this.refreshRetained;this.tab.setAttribute('aria-pressed',String(this.active));
     this.tab.setAttribute('aria-selected',String(this.active));
     for(const button of this.owner.library.querySelectorAll('[data-view]'))button.setAttribute('aria-pressed',String(!this.active&&button.dataset.view===this.owner.view));
+    this.owner.tabNavigation?.sync();
     if(this.owner.graphicColors)this.owner.graphicColors.hidden=this.active&&this.owner.graphicColors.style.visibility==='hidden';
     if(this.rotationsNav)this.rotationsNav.hidden=!sections;
     if(this.navigationDivider)this.navigationDivider.hidden=!sections;
@@ -171,6 +172,7 @@ export class RotationEditor{
     this.transition?.setDisabled(!this.active||!!this.opening||this.owner.working||refreshing||this.owner.client.unresolved||!this.selected);
     this.carousel?.setDisabled(this.owner.working||this.owner.client.unresolved||!!this.refreshPending);
     if(this.pending)for(const selector of ['original','acknowledge'])rotationControl(this,'[data-'+selector+']').disabled=this.owner.working;
+    this.owner.recoverySurface?.sync();
   }
   definition(){return validateRotation({version:1,frequency_minutes:Number(this.layout?.draftTiming?.frequency??rotationControl(this,'[data-frequency]').value),duration_minutes:Number(this.layout?.draftTiming?.duration??rotationControl(this,'[data-duration]').value),entries:this.entries.map(({name,...entry})=>entry)},this.owner.workspace.values);}
   publishFromFooter(){

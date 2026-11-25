@@ -231,6 +231,8 @@ class AttributionStore:
             with attributed(self, actor, action, subject):
                 if actor is None:
                     _fail()
+        if records and (type(scope) is not str or not 1 <= len(scope) <= 128):
+            _fail()
         self.initialize()
         try:
             with closing(
@@ -247,12 +249,33 @@ class AttributionStore:
                     _fail()
                 connection.execute("PRAGMA actor_metadata.synchronous=EXTRA")
                 self._validate(connection)
+                # Existing immutable receipts need no writer reservation. Keep
+                # the proof in one read snapshot; missing rows use the original
+                # write transaction and recheck each key there, never a cache.
+                connection.execute("BEGIN")
+                if self._recorded(connection, scope, records):
+                    connection.execute("COMMIT")
+                    return
+                connection.execute("ROLLBACK")
                 connection.execute("BEGIN IMMEDIATE")
                 for action, subject, actor in records:
                     self.write(connection, scope, action, subject, actor)
                 connection.execute("COMMIT")
         except OSError, sqlite3.Error:
             _fail()
+
+    @staticmethod
+    def _recorded(connection, scope, records):
+        for action, subject, _actor in records:
+            row = connection.execute(
+                "SELECT actor FROM actor_metadata.actions WHERE scope=? AND action=? AND subject=?",
+                (scope, action, subject),
+            ).fetchone()
+            if row is None:
+                return False
+            if not valid_actor(row[0]):
+                _fail()
+        return True
 
     def snapshot(self):
         """Read bounded, validated private rows without initializing missing stores."""

@@ -6,6 +6,7 @@ import {SHARED_LINKS} from './settings-resources.js';
 import {OFFICIAL_VBML_SOURCES} from './official-vbml-sources.js';
 import {sourceEditorIcon} from './library-icons.js';
 import {SourceEditor} from './source-editor.js';
+import {installTabNavigation} from './tab-theme.js';
 
 const errors={text_overflow:TEXT.Overflow,duplicate_json_member:TEXT.Duplicate,source_too_large:TEXT.TooLarge,invalid_source_request:TEXT.Invalid,invalid_json:TEXT.InvalidJson,invalid_logical_message:TEXT.InvalidLogical};
 export class AdvancedPanel {
@@ -47,6 +48,7 @@ export class AdvancedPanel {
     for(const [mode,label]of [['text',TEXT.Text],['vbml',TEXT.Vbml],['logical_json',TEXT.LogicalJson]]){
       const tab=document.createElement('button');tab.type='button';tab.textContent=label;tab.dataset.sourceMode=mode;tab.setAttribute('role','tab');tab.onclick=()=>{this.session.select(mode);this.input.value=this.session.source;this.validateNow();};this.host.querySelector('.advanced-modes').append(tab);
     }
+    this.modeNavigation=installTabNavigation(this.host.querySelector('.advanced-modes'),'[data-source-mode]',tab=>tab.dataset.sourceMode===this.session.mode,TEXT.Heading,()=>this.host.querySelector('.advanced-columns'));
     for(const [action,label]of [['format',TEXT.Format],['compact',TEXT.Compact],['repair',TEXT.Repair]]){
       const button=buttonFamily(document.createElement('button'),'Icon');button.type='button';button.innerHTML=sourceEditorIcon(action);button.setAttribute('aria-label',label);button.title=TEXT[label+'Help'];button.dataset.sourceAction=action;button.onclick=async()=>{await this.session.run(action);if(this.active){this.input.value=this.session.source;this.sourceEditor.update();}};this.host.querySelector('.advanced-tools').insertBefore(button,this.caret);
     }
@@ -97,6 +99,7 @@ export class AdvancedPanel {
     this.host.hidden=this.use.hidden=!active;this.owner.library.dataset.advancedActive=String(active);this.tab.setAttribute('aria-selected',String(active));this.tab.setAttribute('aria-pressed',String(active));
     if(active)for(const tab of this.owner.library.querySelectorAll('.library-tabs>button:not([data-refresh-library])')){tab.setAttribute('aria-selected',String(tab===this.tab));tab.setAttribute('aria-pressed',String(tab===this.tab));}
     for(const tab of this.host.querySelectorAll('[data-source-mode]'))tab.setAttribute('aria-selected',String(tab.dataset.sourceMode===session.mode));
+    this.modeNavigation?.sync();this.owner.tabNavigation?.sync();
     for(const button of this.host.querySelectorAll('[data-source-action]'))button.disabled=session.busy||session.mode==='text';
     for(const button of this.host.querySelectorAll('[data-source-history]'))button.disabled=button.dataset.sourceHistory==='undo'?!session.canUndo:!session.canRedo;
     this.templateLabel.hidden=session.mode!=='vbml';this.template.disabled=session.busy;

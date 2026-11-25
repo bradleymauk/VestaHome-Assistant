@@ -5,11 +5,27 @@ import {RotationEditor} from '../custom_components/vestahome/frontend/rotation-e
 import {connectedScheduleRow} from '../custom_components/vestahome/frontend/connected-schedule-reader.js';
 import {recordNode} from './record-test-dom.mjs';
 import {isBundledSource} from '../custom_components/vestahome/frontend/bundled-source-identities.js';
+import {renderBoard} from '../custom_components/vestahome/frontend/board-renderer.js';
 const first='11111111-1111-4111-8111-111111111111',second='22222222-2222-4222-8222-222222222222';
 const message=()=>({version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))});
 const entry=id=>({id,board:first,message:message(),transition:null});
 const definition=()=>({version:1,frequency_minutes:5,duration_minutes:20,entries:[entry(first),entry(second)]});
 const values=new Set(['Blank']);
+
+test('Rotation refresh retains occurrence previews, cells and unchanged badges while painting current values',()=>{
+  const previous=globalThis.document;globalThis.document={createElement:tag=>recordNode(tag)};
+  try{
+    const entries=definition().entries,carousel=new RotationCarousel(recordNode(),(node,value)=>renderBoard(node,value.bits.flat(),{A:'a'},-1,[],'Preview'));
+    const occurrences=entries.map(item=>({id:item.id,board:item.board,private:true,synced:true,last_saver:null}));
+    carousel.render(entries,first,{occurrences,synced:true});
+    const preview=carousel.items.children[0].children[0],cells=[...preview.children].slice(0,132),status=carousel.items.children[0].children[2],badges=[...status.children];
+    entries[0].message.bits[0][0]='A';carousel.render(entries,second,{occurrences,synced:true});
+    assert.ok(carousel.items.children[0].children[0]===preview);assert.ok(cells.every((cell,index)=>preview.children[index]===cell));assert.equal(cells[0].textContent,'a');assert.ok(badges.every((badge,index)=>status.children[index]===badge));
+    occurrences[0].private=false;carousel.render(entries,second,{occurrences,synced:true});
+    assert.equal(status.children.length,1);assert.equal(carousel.items.children[0].getAttribute('aria-selected'),'false');
+    carousel.dispose();assert.equal(carousel.records.size,0);
+  }finally{globalThis.document=previous;}
+});
 
 test('Rotation timing accepts the approved endpoints and refuses invalid intervals',()=>{
   for(const frequency of [2,5,60])for(const duration of [10,20,240])assert.equal(validateRotation({...definition(),frequency_minutes:frequency,duration_minutes:duration},values).frequency_minutes,frequency);

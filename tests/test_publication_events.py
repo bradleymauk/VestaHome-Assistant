@@ -45,7 +45,9 @@ class PhysicalPublicationEventTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         await adapter_tests.PublishActionAdapterTests.asyncSetUp(self)
         self.events = []
-        self.hass.bus = NS(async_fire=lambda kind, data: self.events.append((kind, data)))
+        self.hass.bus = NS(
+            async_fire=lambda kind, data, **_options: self.events.append((kind, data))
+        )
 
     def coordinator(self, send=None):
         target = adapter_tests.PublishActionAdapterTests.coordinator(self, send)

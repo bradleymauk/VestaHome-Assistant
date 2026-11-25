@@ -55,7 +55,8 @@ def _identity(value):
     if type(value) is not str:
         raise LibraryError("invalid_identity")
     try:
-        valid = str(UUID(value)) == value and UUID(value).int != 0
+        identity = UUID(value)
+        valid = str(identity) == value and identity.int != 0
     except ValueError:
         valid = False
     if not valid:

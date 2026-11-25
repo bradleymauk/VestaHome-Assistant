@@ -8,6 +8,7 @@ async def async_setup(hass, config):
     """Register commands once; no entry content or credentials are captured."""
     from homeassistant.components import websocket_api
 
+    from .activity_websocket import websocket_activity_settings
     from .board_management_websocket import websocket_board_management
     from .board_settings_host import async_setup_board_settings
     from .board_settings_websocket import websocket_board_settings
@@ -45,6 +46,7 @@ async def async_setup(hass, config):
 
     setup_stage("commands")
     setup_publish_actions(hass)
+    websocket_api.async_register_command(hass, websocket_activity_settings)
     websocket_api.async_register_command(hass, websocket_publish_actions)
     websocket_api.async_register_command(hass, websocket_observe)
     websocket_api.async_register_command(hass, websocket_observe_ack)
@@ -149,8 +151,25 @@ async def async_setup_entry(hass, entry):
             hass=hass,
         )
         setup_stage("playground_first_read")
-        await coordinator.async_start()
-        entry.runtime_data = coordinator
+        from homeassistant.const import Platform
+
+        from .platform_setup import forward
+
+        try:
+            await coordinator.async_start()
+            entry.runtime_data = coordinator
+            setup_stage("platforms")
+            await forward(hass, entry, (Platform.SENSOR,))
+        except BaseException:
+            try:
+                await coordinator.async_shutdown()
+            finally:
+                if getattr(entry, "runtime_data", None) is coordinator:
+                    try:
+                        await hass.config_entries.async_unload_platforms(entry, (Platform.SENSOR,))
+                    finally:
+                        entry.runtime_data = None
+            raise
         entry.async_on_unload(
             hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, coordinator.async_shutdown)
         )
@@ -175,7 +194,9 @@ async def async_setup_entry(hass, entry):
         apply_initial_settings(hass, entry)
         entry.runtime_data = coordinator
         setup_stage("platforms")
-        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        from .platform_setup import forward
+
+        await forward(hass, entry, PLATFORMS)
     except BaseException:
         # Includes cancelled platform forwarding: no admitted entities/timers may
         # outlive a failed setup. First-read failures never expose runtime state.
@@ -197,6 +218,10 @@ async def async_unload_entry(hass, entry):
     from .entity import PLATFORMS
 
     if entry.data.get(CONF_PLAYGROUND) is True:
+        from homeassistant.const import Platform
+
+        if not await hass.config_entries.async_unload_platforms(entry, (Platform.SENSOR,)):
+            return False
         await entry.runtime_data.async_shutdown()
         entry.runtime_data = None
         return True

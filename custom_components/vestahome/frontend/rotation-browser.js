@@ -7,6 +7,7 @@ import {libraryDragPreview,reconcileCategoryRows} from './library-layout.js';
 import {recordNavigationIndex,recordPageSize} from './record-navigation.js';
 import {readRotationPreviewPage,ROTATION_PREVIEW_BATCH_SIZE} from './rotation-preview-reader.js';
 import {beginLibraryTiming,measureLibraryWork} from './library-timing.js';
+import {RotationBrowseMenu} from './rotation-browser-menu.js';
 
 export const ROTATION_BROWSER_PAGE_SIZE=ROTATION_PREVIEW_BATCH_SIZE;
 const EMPTY=Object.freeze([]);
@@ -16,7 +17,7 @@ const property=(element,key,value)=>{if(element[key]!==value)element[key]=value;
 // Scroll through verified definition batches without adopting a draft or
 // queuing writes. Foreground operations retain priority over preview reads.
 export class RotationBrowser{
-  constructor(editor,host){this.editor=editor;this.host=host;this.epoch=0;this.offset=0;this.extent=ROTATION_BROWSER_PAGE_SIZE;this.records=new Map();this.carousels=new Map();host.dataset.rotationBrowser='';host.hidden=true;host.addEventListener('keydown',event=>this.key(event));host.addEventListener('scroll',()=>this.more(),true);}
+  constructor(editor,host){this.editor=editor;this.host=host;this.epoch=0;this.offset=0;this.extent=ROTATION_BROWSER_PAGE_SIZE;this.records=new Map();this.carousels=new Map();this.contextMenu=new RotationBrowseMenu(this);host.dataset.rotationBrowser='';host.hidden=true;host.addEventListener('contextmenu',event=>this.contextMenu.open(event));host.addEventListener('keydown',event=>{if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10')this.contextMenu.open(event);else this.key(event);});host.addEventListener('scroll',()=>this.more(),true);}
   more(){
     const list=this.host.querySelector('.rotation-browser-rows');
     if(!list||!list.clientHeight||list.scrollHeight-list.scrollTop-list.clientHeight>160||this.offset+this.extent>=this.entries().length){this.morePending=false;return;}
@@ -24,7 +25,7 @@ export class RotationBrowser{
     if(!this.previewEligible()||!this.authorized()||this.readOwner||this.previewPending||this.previewDrain)return;
     this.morePending=false;this.extent+=ROTATION_BROWSER_PAGE_SIZE;return this.browse({reset:false,retainVerified:true});
   }
-  clear(){this.retirePreview();this.morePending=false;this.moreScheduled=null;this.readOwner=null;this.epoch++;this.finishDrag();this.records.clear();for(const carousel of this.carousels?.values()||[])carousel.dispose();this.carousels?.clear();this.host.replaceChildren();this.host.removeAttribute('aria-busy');this.host.hidden=true;}
+  clear(){this.contextMenu?.close(false);this.retirePreview();this.morePending=false;this.moreScheduled=null;this.readOwner=null;this.epoch++;this.finishDrag();this.records.clear();for(const carousel of this.carousels?.values()||[])carousel.dispose();this.carousels?.clear();this.host.replaceChildren();this.host.removeAttribute('aria-busy');this.host.hidden=true;}
   authorized(){const nav=this.editor.navigation;return Boolean(nav.loaded&&this.verified?.collection===nav.collection&&this.verified.policyRevision===nav.policyRevision&&this.verified.generation===nav.generation);}
   busy(){return this.editor.owner.working||this.editor.owner.client.unresolved||!!this.editor.refreshPending||this.host.getAttribute('aria-busy')==='true'&&!this.readOwner?.background;}
   current(row){return Boolean(row&&this.editor.active&&this.editor.rotationsNav.open&&this.authorized()&&this.records.get(row.id)===row&&!this.busy());}
@@ -76,7 +77,7 @@ export class RotationBrowser{
   }
   startDrag(value,row,event){
     if(!this.canQueue(value,'move')||!event.dataTransfer||event.target.closest('[data-record-action]')){event.preventDefault();return;}
-    event.stopPropagation();this.finishDrag();this.drag={id:value.id,revision:value.revision,epoch:this.editor.epoch,scope:this.editor.scope,...(this.editor.navigation.collection?{collection:this.editor.navigation.collection}:{})};event.dataTransfer.clearData();event.dataTransfer.setData('text/vestahome-rotation',this.editor.scope+':'+value.id);event.dataTransfer.effectAllowed='move';this.editor.owner.library?.classList.add('rotation-category-dragging');const preview=row.querySelector('.board');if(preview)this.dragPreview=libraryDragPreview(preview,event);
+    event.stopPropagation();this.finishDrag();this.drag={id:value.id,revision:value.revision,category_id:value.category_id,epoch:this.editor.epoch,scope:this.editor.scope,...(this.editor.navigation.collection?{collection:this.editor.navigation.collection}:{})};event.dataTransfer.clearData();event.dataTransfer.setData('text/vestahome-rotation',this.editor.scope+':'+value.id);event.dataTransfer.effectAllowed='move';this.editor.owner.library?.classList.add('rotation-category-dragging');const preview=row.querySelector('.board');if(preview)this.dragPreview=libraryDragPreview(preview,event);
   }
   finishDrag(){this.drag=null;this.dragPreview?.();this.dragPreview=null;this.editor.owner.library?.classList.remove('rotation-category-dragging');this.editor.categories?.clearDrops?.();for(const row of this.editor.navigation.host?.querySelectorAll('[data-rotation-drop]')||[])delete row.dataset.rotationDrop;this.schedulePreview();}
   async remove(row){
@@ -210,7 +211,7 @@ export class RotationBrowser{
     const result=recordRow(value,{select:()=>this.select(value),edit:()=>this.edit(value),actions:[remove,copy,edit]});result.row.classList.add('rotation-browse-row');result.row.draggable=true;result.row.ondragstart=event=>this.startDrag(value,result.row,event);result.row.ondragend=()=>this.finishDrag();
     const preview=document.createElement('div'),track=document.createElement('div'),carousel=new RotationCarousel(track,(host,message)=>this.editor.owner.board(host,message),()=>this.select(value),{deferOffscreen:true}),caption=document.createElement('p');this.carousels.set(value.id,carousel);preview.className='rotation-preview-attribution';preview.append(track);carousel.render(value.definition.entries,null,{occurrences:value.occurrences,synced:true});caption.className='rotation-record-timing';caption.textContent=rotationTimingCaption(value.definition);appendLibraryRecordPreviewBadges(preview,value,{synced:true,author:false});result.row.append(preview,caption);return result.row;
   }
-  sync({layout=true}={}){return measureLibraryWork('rotation-browser-controls',()=>this.syncControls(layout));}
+  sync({layout=true}={}){this.contextMenu?.sync();return measureLibraryWork('rotation-browser-controls',()=>this.syncControls(layout));}
   syncControls(layout){
     // The opt-in review must follow this browser's asynchronous metadata read,
     // including category changes that do not resync the outer Library panel.

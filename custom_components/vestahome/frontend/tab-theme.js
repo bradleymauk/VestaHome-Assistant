@@ -1,3 +1,39 @@
+// Manual activation keeps keyboard exploration from starting reads or retiring drafts.
+let tabGroupSequence=0;
+export function installTabNavigation(root,selector,selected,label,panelFor=null){
+  const identity=`vh-tabs-${++tabGroupSequence}`;
+  root.setAttribute('role','tablist');root.setAttribute('aria-label',label);
+  root.setAttribute('aria-orientation','horizontal');
+  let focused=null;
+  const tabs=()=>[...root.querySelectorAll(selector)].filter(tab=>!tab.hidden&&!tab.disabled&&tab.getAttribute('aria-disabled')!=='true');
+  const sync=()=>{
+    const available=tabs(),active=[...root.querySelectorAll(selector)].find(tab=>!tab.hidden&&selected(tab))||available[0];
+    if(!available.includes(focused))focused=active;
+    let index=0;
+    for(const tab of root.querySelectorAll(selector)){
+      tab.setAttribute('role','tab');tab.setAttribute('aria-selected',String(tab===active));
+      if(!tab.id)tab.id=`${identity}-tab-${index}`;
+      const panel=panelFor?.(tab);
+      if(panel){
+        if(!panel.id)panel.id=`${identity}-panel-${index}`;
+        panel.setAttribute('role','tabpanel');tab.setAttribute('aria-controls',panel.id);
+        if(tab===active)panel.setAttribute('aria-labelledby',tab.id);
+      }
+      tab.tabIndex=available.includes(tab)&&tab===focused?0:-1;
+      index++;
+    }
+  };
+  root.addEventListener('focusin',event=>{if(tabs().includes(event.target)){focused=event.target;sync();}});
+  root.addEventListener('keydown',event=>{
+    if(event.defaultPrevented||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+    const available=tabs(),index=available.indexOf(event.target);if(index<0)return;
+    const next=event.key==='Home'?0:event.key==='End'?available.length-1:event.key==='ArrowRight'?(index+1)%available.length:event.key==='ArrowLeft'?(index+available.length-1)%available.length:-1;
+    if(next<0)return;
+    event.preventDefault();event.stopPropagation();focused=available[next];sync();focused.focus();
+  });
+  sync();return {sync};
+}
+
 // Shared tab presentation; owning panels retain only container/layout rules.
 export const tabThemeStyles = `
   .sharing-tabs>button{border:0;border-bottom:2px solid transparent;background:transparent;color:var(--vh-text-secondary);padding:10px 0;}

@@ -1,5 +1,49 @@
 # VestaHome Assistant
 
+For paired fresh identity-validation measurements, run the pinned Python with
+`-B -W error -m tools.identity_validation_probe`. Complete cold validation uses
+disposable 400/2,500-board stores and compares identical admission counts and
+metadata against the former double-parse implementation. No live path/key input
+is accepted and networking is blocked.
+
+For paired batch-local rotation-decoding measurements, run the pinned Python with
+`-B -W error -m tools.rotation_decode_probe`. It compares full cold validation and
+codec costs on disposable 400/2,500-board stores with both repeated and unique
+definitions. `--profile` prints content-free function counts/times. No live path
+or credential input is accepted; networking is blocked.
+
+Using the pinned Node release, `node tools/retained_attribute_probe.mjs` measures
+production renderer attribute writes and local timings for 64/128/200 unchanged,
+caret-only and one-cell-changing renders. It uses owned synthetic DOM/data only;
+it does not contact HA or measure browser/accessibility-service latency.
+
+For alternating point-read versus bounded rotation-admission comparison, run
+the pinned Python with `-B -W error -m tools.rotation_validation_probe`.
+Six paired full starts use owned disposable 400/2,500-board fixtures with
+200/1,250 rotations and compare unchanged startup metadata. SELECT counts omit
+SQL/content. This measures local validation, not installed HA startup latency.
+
+For alternating point-read versus streamed base-admission comparison, run the
+pinned Python with `-B -W error -m tools.base_validation_probe`. Six paired cold
+starts use each owned disposable fixture, reverse execution order on alternate
+pairs and count SELECT statements without recording SQL or contents. Inputs
+cannot select a live path or credential. Platform timing uses fixed import,
+forward, callback and entity-added labels; no board identity is logged.
+
+For measured cold startup and retained-rotation codec comparisons, run the pinned
+Python with `-B -W error -m tools.startup_validation_probe`. Five samples use only
+internally owned disposable 400/2,500-board stores with 200/1,250 rotations and
+clear the immutable bundled-catalog cache before each startup. No production path
+or credential is accepted. See docs/STARTUP_CONTENTION_2026-11-24.md.
+
+For the isolated unchanged-attribution startup/contention comparison, run the
+pinned Python with `-B -W error -m tools.attribution_startup_probe`. It creates
+disposable metadata stores only, checks unchanged bytes, counts writer reservations
+and measures replay while another disposable connection reserves the writer.
+It accepts no live path or credential. Setup diagnostics now report closed-label
+stage/total times at DEBUG; attempts exceeding ten seconds also report a bounded
+slow-stage/loop-delay warning. See docs/STARTUP_CONTENTION_2026-11-24.md.
+
 For a matched offline three-rotation move profile, run the pinned Python with
 `-B -W error -m tools.rotation_move_probe --samples 3`. It mirrors the current
 13 fresh policy exchanges per fully fenced, no-dialog burst, moves three synthetic records out and back,

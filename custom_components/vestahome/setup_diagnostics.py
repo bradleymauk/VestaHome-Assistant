@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from .errors import CannotConnect, InvalidAuth
 from .library_database import LibraryStorageError
+from .setup_timing import SetupTiming
 
 _LOGGER = logging.getLogger(__name__)
 _STAGES = frozenset(
@@ -20,6 +21,10 @@ _STAGES = frozenset(
         "attribution",
         "commands",
         "library",
+        "library_start",
+        "library_history",
+        "library_attach",
+        "library_removals",
         "computers",
         "board_settings",
         "gateway",
@@ -39,6 +44,7 @@ _RECENT = OrderedDict()
 class _Attempt:
     phase: str
     stage: str = "imports"
+    timing: object = None
 
 
 def setup_stage(stage):
@@ -47,6 +53,23 @@ def setup_stage(stage):
         raise ValueError("Invalid setup diagnostic stage.")
     if (attempt := _CURRENT.get()) is not None:
         attempt.stage = stage
+        if attempt.timing is not None:
+            attempt.timing.move(stage)
+
+
+def setup_work(call):
+    """Capture the submitting setup owner, never a later scheduler pump's context."""
+    attempt = _CURRENT.get()
+    if attempt is None or attempt.timing is None:
+        return call
+    return attempt.timing.wrap_work(call, attempt.stage)
+
+
+def library_setup_stage(stage):
+    """Refine integration startup without changing entry retry classifications."""
+    attempt = _CURRENT.get()
+    if attempt is not None and attempt.phase == "integration":
+        setup_stage(stage)
 
 
 def _direct_reason(error):
@@ -139,11 +162,16 @@ def diagnose_setup(phase):
     def decorate(action):
         @wraps(action)
         async def run(*args, **kwargs):
-            attempt = _Attempt(phase)
+            timing = SetupTiming(phase)
+            attempt = _Attempt(phase, timing=timing)
             token = _CURRENT.set(attempt)
+            outcome = "failed"
             try:
-                return await action(*args, **kwargs)
+                result = await action(*args, **kwargs)
+                outcome = "returned"
+                return result
             except asyncio.CancelledError:
+                outcome = "cancelled"
                 raise
             except Exception as error:
                 reason = _reason(error)
@@ -163,6 +191,7 @@ def diagnose_setup(phase):
                 raise
             finally:
                 _CURRENT.reset(token)
+                timing.finish(outcome)
 
         return run
 

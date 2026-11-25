@@ -124,6 +124,10 @@ class SavedRotation:
 
     @classmethod
     def from_json(cls, text):
+        return cls._from_json(text, None)
+
+    @classmethod
+    def _from_json(cls, text, decoder):
         try:
             value = rotation_json.object_from_json(text, MAX_CHARACTERS)
             rotation_json.fields(
@@ -148,7 +152,9 @@ class SavedRotation:
             return cls(
                 value["id"],
                 value["name"],
-                rotation_json.from_json(json.dumps(value["definition"])),
+                rotation_json.from_data(value["definition"])
+                if decoder is None
+                else decoder._definition(value["definition"]),
                 value["categoryId"],
                 HashtagSet(value["tags"]),
                 value["isPrivate"],
@@ -160,3 +166,50 @@ class SavedRotation:
             )
         except ValueError, TypeError, KeyError, RecursionError, OverflowError:
             raise SavedRotationError() from None
+
+
+class SavedRotationDecoder:
+    """Batch-local immutable definitions; every envelope still parses and validates."""
+
+    MAX_ENTRIES = 64
+    MAX_KEY_CHARACTERS = 256 * 1024
+    PROBE_MISSES = 8
+
+    def __init__(self):
+        self._definitions = {}
+        self._characters = 0
+        self._misses = 0
+        self._reused = False
+        self._disabled = False
+
+    def from_json(self, text):
+        if self._disabled:
+            return SavedRotation.from_json(text)
+        return SavedRotation._from_json(text, self)
+
+    def _definition(self, value):
+        # This private seam only receives the built-in JSON graph from the strict
+        # outer parser, never arbitrary caller objects or previously admitted SQL.
+        # Retain the former default-JSON nested length boundary before any reuse.
+        encoded = json.dumps(value)
+        if len(encoded) > rotation_json.MAX_CHARACTERS:
+            raise SavedRotationError()
+        if (definition := self._definitions.get(encoded)) is not None:
+            self._reused = True
+            return definition
+        definition = rotation_json._from_data(value)
+        self._misses += 1
+        if self._misses >= self.PROBE_MISSES and not self._reused:
+            # Unique-heavy batches keep the original decoder rather than paying
+            # for a bounded pool that has shown no reusable definitions.
+            self._definitions.clear()
+            self._characters = 0
+            self._disabled = True
+            return definition
+        if (
+            len(self._definitions) < self.MAX_ENTRIES
+            and self._characters + len(encoded) <= self.MAX_KEY_CHARACTERS
+        ):
+            self._definitions[encoded] = definition
+            self._characters += len(encoded)
+        return definition

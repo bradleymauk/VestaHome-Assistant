@@ -36,3 +36,15 @@ test('A horizontal category rail chooses insertion by X rather than the desktop 
   const event={target,dataTransfer:{types:['application/x-vestahome-library']},clientY:1,clientX:90,preventDefault(){}};handlers.get('dragover')(event);assert.equal(target.dataset.dropPosition,'after');
   event.clientX=10;event.clientY=39;handlers.get('dragover')(event);assert.equal(target.dataset.dropPosition,'before');
 });
+
+test('Category target outline clears on row exit inside Library, retains child hover, and rejects its source category',()=>{
+  const handlers=new Map(),child={},outside={},target={dataset:{categoryId:'other',dropPosition:'move'},contains:node=>node===child,closest(){return this;},hasAttribute:name=>name==='data-category-id',getBoundingClientRect:()=>({x:0,y:0,width:100,height:40})};
+  const library={open:true,contains:()=>true,addEventListener:(name,fn)=>handlers.set(name,fn),querySelectorAll:()=>[target]};
+  const owner=new LibraryDrag({library,workspace:{isConnected:true},client:{unresolved:false},view:'saved',epoch:1,librarySession:1});owner.install();owner.source={kind:'item',category_id:'source',epoch:1,session:1,view:'saved'};
+  handlers.get('dragleave')({target,relatedTarget:child});assert.equal(target.dataset.dropPosition,'move');
+  handlers.get('dragleave')({target,relatedTarget:outside});assert.equal(target.dataset.dropPosition,undefined);
+  const event={target,dataTransfer:{types:['application/x-vestahome-library']},preventDefault(){this.accepted=true;}};
+  handlers.get('dragover')(event);assert.equal(target.dataset.dropPosition,'move');assert.equal(event.dataTransfer.dropEffect,'move');
+  target.dataset.categoryId='source';event.accepted=false;handlers.get('dragover')(event);
+  assert.equal(target.dataset.dropPosition,undefined);assert.equal(event.dataTransfer.dropEffect,'none');assert.equal(event.accepted,false);
+});

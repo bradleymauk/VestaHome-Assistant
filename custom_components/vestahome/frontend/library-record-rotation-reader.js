@@ -25,6 +25,16 @@ export async function libraryRecordRotationPolicy(client,scope,check){
   if(scope&&(policy.collection!==scope.collection||policy.policyRevision!==scope.policyRevision))throw libraryError('connected_unauthorized');
   if(scope&&policy.generation!==scope.generation)throw libraryError('stale_page');return policy;
 }
+export function sortLibraryRotationRecords(entries,trashed){
+  const field=trashed?'deleted_utc':'created_utc',dates=new Map(entries.map(row=>{
+    const value=row[field],millis=value==null?NaN:Date.parse(value),fraction=typeof value==='string'?/\.(\d{1,7})/.exec(value)?.[1]||'':'';
+    // Date.parse stops at milliseconds. Preserve the remaining canonical date
+    // precision so WPF/HA agree before the stable identity tie-break.
+    return [row,Number.isFinite(millis)?BigInt(millis)*10000n+BigInt(fraction.padEnd(7,'0').slice(3)):null];
+  }));
+  return entries.sort((a,b)=>{const left=dates.get(a),right=dates.get(b);return left===right?(a.id===b.id?0:a.id<b.id?-1:1):left===null?1:right===null?-1:left>right?-1:1;});
+}
+
 export async function readLibraryRecordRotations(client,scope,check,trashed=true){
   // Library.items owns the initial and closing policy proof for this staged catalog.
   const request=(op,args)=>client.transport('request',{version:2,op,collection:scope.collection,...args});
@@ -33,8 +43,7 @@ export async function readLibraryRecordRotations(client,scope,check,trashed=true
   rotationCategoryOptions(categories.entries);const ids=new Set(categories.entries.map(row=>row.id));
   if(categories.entries.filter(row=>row.parent===null).length!==1)throw libraryError('stale_page');
   for(const row of items.entries){libraryRecordRotationMetadata(row,trashed);if(!ids.has(row.category_id))throw libraryError('stale_page');}
-  const date=trashed?'deleted_utc':'created_utc';
-  return {scope,categories:categories.entries,entries:items.entries.sort((a,b)=>(Date.parse(b[date])||0)-(Date.parse(a[date])||0)||a.id.localeCompare(b.id))};
+  return {scope,categories:categories.entries,entries:sortLibraryRotationRecords(items.entries,trashed)};
 }
 export async function readLibraryRecordRotationPayloads(client,scope,entries,values,check,trashed=true){
   const request=(op,args)=>client.readRequest({version:2,op,collection:scope.collection,...args},check);

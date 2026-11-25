@@ -60,20 +60,60 @@ def write(records, identity, tags):
 
 def validate(records, check_deadline):
     from .rotation_records import validate as validate_rotations
+    from .setup_work import validation_section
 
     if records.connection.execute(
         "SELECT version FROM library_metadata_schema WHERE singleton=1"
     ).fetchone() != (1,):
         raise LibraryStorageError("invalid_library_store")
-    for identity, payload in records.connection.execute("SELECT id,payload FROM item_tags"):
-        check_deadline()
-        tags = HashtagSet.from_json(payload)
-        expected = {(tag.key, tag.display) for tag in tags.tags}
-        actual = set(
-            records.connection.execute(
-                "SELECT tag_key,display FROM item_tag_keys WHERE id=?", (identity,)
-            )
-        )
-        if actual != expected or (tags.tags and not eligible(records, identity)):
-            raise LibraryStorageError("invalid_library_store")
-    validate_rotations(records, check_deadline)
+    validate_item_tags(records, check_deadline)
+    with validation_section("rotations"):
+        validate_rotations(records, check_deadline)
+
+
+def validate_item_tags(records, check_deadline):
+    """Bound index reads within this coherent validation transaction, not a cache."""
+    connection = records.connection
+    cursor = connection.execute("SELECT id,payload FROM item_tags")
+    has_catalog = None
+    try:
+        while batch := cursor.fetchmany(64):
+            check_deadline()
+            identities = tuple(row[0] for row in batch)
+            marks = ",".join("?" for _ in identities)
+            actual = {identity: set() for identity in identities}
+            for identity, key, display in connection.execute(
+                f"SELECT id,tag_key,display FROM item_tag_keys WHERE id IN ({marks})", identities
+            ):
+                check_deadline()
+                actual[identity].add((key, display))
+            expected = {}
+            for identity, payload in batch:
+                check_deadline()
+                tags = HashtagSet.from_json(payload)
+                expected[identity] = {(tag.key, tag.display) for tag in tags.tags}
+                if actual[identity] != expected[identity]:
+                    raise LibraryStorageError("invalid_library_store")
+            tagged = tuple(identity for identity in identities if expected[identity])
+            if not tagged:
+                continue
+            if has_catalog is None:
+                has_catalog = (
+                    connection.execute(
+                        "SELECT 1 FROM sqlite_schema WHERE name='catalog_overlays'"
+                    ).fetchone()
+                    is not None
+                )
+            if has_catalog:
+                check_deadline()
+                marks = ",".join("?" for _ in tagged)
+                if (
+                    connection.execute(
+                        f"SELECT 1 FROM catalog_overlays WHERE replacement_id IN ({marks}) LIMIT 1",
+                        tagged,
+                    ).fetchone()
+                    is not None
+                ):
+                    raise LibraryStorageError("invalid_library_store")
+    finally:
+        cursor.close()

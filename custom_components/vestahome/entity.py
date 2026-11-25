@@ -7,8 +7,9 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import BoardCoordinator
+from .platform_setup import measure
 
-PLATFORMS = (Platform.BINARY_SENSOR, Platform.BUTTON)
+PLATFORMS = (Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR)
 
 
 class BoardEntity(CoordinatorEntity[BoardCoordinator]):
@@ -32,3 +33,7 @@ class BoardEntity(CoordinatorEntity[BoardCoordinator]):
     def available(self):
         """Diagnostics/refresh remain usable after a failed read, until shutdown."""
         return not self.coordinator.closed
+
+    async def async_added_to_hass(self):
+        with measure("entity_added"):
+            await super().async_added_to_hass()

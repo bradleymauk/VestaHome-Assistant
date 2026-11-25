@@ -121,6 +121,7 @@ class NativeRoomObserver:
                     self.observe is not None
                     and snapshot != _UNAVAILABLE
                     and self.snapshot != _UNAVAILABLE
+                    and self.snapshot[0] != snapshot[0]
                 ):
                     await self.observe(self.snapshot[0], snapshot[0], self._admit)
                     snapshot = self._capture()

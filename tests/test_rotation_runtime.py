@@ -37,6 +37,26 @@ from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 
 
 class RotationRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_activity_reports_verified_run_lifecycle_without_replaying_originals(self):
+        events = []
+        self.runtime.activity = lambda run, status: events.append((run.id, status))
+        await self.runtime.start(self.run)
+        self.assertEqual(events, [(self.run.id, "started")])
+        await self.runtime.start(self.run)
+        self.assertEqual(len(events), 1)
+        self.ticks = 25 * TICKS_PER_MINUTE
+        await self.runtime.tick()
+        self.assertEqual(events[-1], (self.run.id, "completed"))
+        self.assertFalse(self.runtime.activity_runs)
+
+    async def test_activity_failure_cannot_prevent_rotation_publication(self):
+        def failing(_run, _status):
+            raise RuntimeError("Synthetic Activity failure")
+
+        self.runtime.activity = failing
+        await self.runtime.start(self.run)
+        self.assertEqual(len(self.sent), 1)
+
     async def test_color_field_new_run_is_refused_and_retained_original_lookup_never_dispatches(
         self,
     ):

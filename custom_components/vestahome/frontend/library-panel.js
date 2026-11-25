@@ -3,6 +3,7 @@ import {LibraryBulkDiagnostic,bulkDiagnosticEnabled} from './library-bulk-diagno
 import {readBulkBoardSelection,bulkFailureText} from './library-bulk-actions.js';
 import {installRefreshMenu} from './refresh-menu.js';
 import {AdvancedPanel} from './advanced-panel.js';
+import {installTabNavigation} from './tab-theme.js';
 import {beginLibraryTiming,beginLibraryReadyTiming,libraryPaintTiming,measureLibraryWork} from './library-timing.js';
 import {CarouselMutations} from './carousel-mutations.js';
 import {LibraryMoveBenchmark,moveBenchmarkEnabled} from './library-move-benchmark.js';
@@ -25,9 +26,9 @@ import {LibraryClient,libraryError,retainedCapturedTime} from './library-client.
 import {LibraryNames} from './library-names.js';
 import {installOwnedLibraryWrites} from './owned-library-ui.js';
 import {UI_LABELS as SHARED_UI_LABELS} from './board-labels.js';
-import {BOARD_LABELS,ROTATION_LABELS,permanentBoardDeletePrompt,savedBoardDeletePrompt} from './board-labels.js';
+import {BOARD_LABELS,ROTATION_LABELS,LIBRARY_RECOVERY_LABEL,permanentBoardDeletePrompt,savedBoardDeletePrompt} from './board-labels.js';
 import {LIBRARY_TRASH_ICON,LIBRARY_BUNDLED_ICON,libraryChevron,bundledMark,trashButton,libraryTrashButtons,boardStatusBadge} from './library-icons.js';
-import {blankLibraryMessage,installLibraryLayout,installSaveCategoryAction,installCategoryAddOption,SAVE_CATEGORY_ADD,libraryDragPreview,reconcileCategoryRows} from './library-layout.js';
+import {blankLibraryMessage,installLibraryLayout,installLibraryRecoverySurface,installSaveCategoryAction,installCategoryAddOption,SAVE_CATEGORY_ADD,libraryDragPreview,reconcileCategoryRows} from './library-layout.js';
 import {ROTATION_BLANK_ID,rotationSourceEntries,rotationSourceCategories} from './rotation-blank-source.js';
 import {ColorPatternState,createColorPattern,PATTERN_COLORS} from './color-pattern.js';
 import {dialogChrome,syncDialogChrome,savedFeedback,dismissRowEditOnOutsidePointer} from './dialog-chrome.js';
@@ -249,12 +250,13 @@ export class LibraryPanel {
     // Starter Templates are owner-deferred. Preserve their stores/compilers,
     // but do not instantiate navigation, recovery UI or background reads.
     for(const dialog of [this.save,this.overwrite,this.library,this.purge,this.edit,this.categoryCreate,this.categoryEdit,this.categoryDelete])dialogChrome(dialog);
-    this.refreshRecovery=installRefreshMenu(q(this.library,'[data-refresh-library]'),q(this.library,'footer'),{label:UI_LABELS.RefreshLibrary,isNeeded:()=>!this.working&&!this.client.unresolved&&!this.library.dataset.validationError&&Boolean(q(this.library,'[data-error]').textContent)});
-    const retry=q(this.library,'[data-retry-library]');retry.textContent=UI_LABELS.RetryRead;q(this.library,'[data-library-footer-info]').append(retry);
+    this.refreshRecovery=installRefreshMenu(q(this.library,'[data-refresh-library]'),this.recoverySurface.host,{label:UI_LABELS.RefreshLibrary,isNeeded:()=>!this.working&&!this.client.unresolved&&!this.library.dataset.validationError&&Boolean(q(this.library,'[data-error]').textContent)});
+    const retry=q(this.library,'[data-retry-library]');retry.textContent=UI_LABELS.RetryRead;
     this.ownedUi=installOwnedLibraryWrites(this);
     this.rotation=new RotationEditor(this);
     this.recordRotations=new LibraryRecordRotations(this);
     this.advanced=new AdvancedPanel(this);
+    this.tabNavigation=installTabNavigation(q(this.library,'.library-tabs'),'[data-view],[data-rotation-tab]',tab=>this.rotation.active?tab===this.rotation.tab:tab.dataset.view===this.view,'Library',tab=>tab===this.advanced.tab?this.advanced.host:q(this.library,'[data-library-layout]'));
   }
   handleLibraryKey(event) {
     if(this.client.owned&&this.view==='graphics'&&!this.rotation?.active&&event.key==='Delete'
@@ -310,8 +312,16 @@ export class LibraryPanel {
   focusCarouselIdentity(...args) {return this.getLibraryNavigation().focusCarouselIdentity(...args);}
   handleListKey(event) {
     if(this.inlineSaved||this.inlineCategory||event.altKey||(event.ctrlKey&&event.metaKey))return;
-    const source=event.target.closest('[data-item]'),list=q(this.library,'[data-items]');
+    const frame=event.target.closest('[data-saved-row],[data-deleted-row]');
+    const source=event.target.closest('[data-item]')||(event.key==='Delete'?frame?.querySelector('[data-item]'):null),list=q(this.library,'[data-items]');
     if(source?(source.disabled||source.hidden||!source.isConnected||!list.contains(source)):event.target!==list)return;
+    if(event.key==='Delete'){
+      if(event.repeat||event.ctrlKey||event.metaKey||event.shiftKey||!source)return;
+      const saved=this.view==='saved',selection=saved?this.savedSelection:this.deletedSelection;
+      const row=frame||source.closest('[data-saved-row],[data-deleted-row]');
+      const action=selection?.size>1&&selection.has(source.dataset.item)?q(this.library,saved?'[data-delete-selected]':'[data-purge-selected]'):row?.querySelector(saved?'[data-saved-action="delete"]':'[data-deleted-action="purge"]');
+      if(action&&!action.disabled&&!action.hidden&&!action.closest('[hidden]')){event.preventDefault();event.stopPropagation?.();action.click();}return;
+    }
     if((event.ctrlKey||event.metaKey)&&!event.shiftKey&&event.key.toLowerCase()==='a'&&this.client.owned){event.preventDefault();event.stopPropagation?.();return this.selectAllRecordBoards();}
     const current=source?.dataset.item??null,container=source?.closest('[data-saved-row],[data-deleted-row]')||source,step=libraryViewportStep(list.clientHeight,container?.getBoundingClientRect?.().height);
     if(!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&['Home','End'].includes(event.key)){
@@ -540,7 +550,8 @@ export class LibraryPanel {
     const add=q(root,'[data-add-category]');add.textContent=UI_LABELS.AddLibraryCategory;add.title=UI_LABELS.LibraryNewCategoryDropHelp;rail.append(choices,utilities,add);
     q(root,'[data-item-up]').parentElement.classList.add('library-organization-controls');content.append(q(root,'[data-item-up]').parentElement,q(root,'[data-items]'),q(root,'[data-carousel]'),q(root,'[data-empty]'),this.graphicColors,q(root,'.library-detail'));
     this.libraryLayout=installLibraryLayout(root,layout,rail,content,{categoryTabs:true,onResize:()=>this.syncCarouselButtons()});
-    const footer=q(root,'footer'),bundled=q(root,'[data-restore-bundled]'),information=document.createElement('div'),commands=document.createElement('div');information.dataset.libraryFooterInfo='';commands.dataset.libraryFooterActions='';commands.append(...footer.children);const bundledText=document.createElement('span');bundledText.textContent=bundled.textContent;bundled.innerHTML=LIBRARY_BUNDLED_ICON;bundled.append(bundledText);information.append(bundled,q(root,'[data-recovery-selection]'),q(root,'[data-error]'),q(root,'[data-status]'));footer.append(information,commands);footer.prepend(q(root,'[data-refresh-library]'));
+    const footer=q(root,'footer'),bundled=q(root,'[data-restore-bundled]'),information=document.createElement('div'),commands=document.createElement('div');information.dataset.libraryFooterInfo='';commands.dataset.libraryFooterActions='';commands.append(...footer.children);const bundledText=document.createElement('span');bundledText.textContent=bundled.textContent;bundled.innerHTML=LIBRARY_BUNDLED_ICON;bundled.append(bundledText);information.append(bundled,q(root,'[data-recovery-selection]'));footer.append(information,commands);footer.prepend(q(root,'[data-refresh-library]'));
+    this.recoverySurface=installLibraryRecoverySurface(root,layout,{label:LIBRARY_RECOVERY_LABEL,focusTarget:()=>this.rotation?.active?this.rotation.tab:q(root,`[data-view="${this.view}"]`)});
   }
   openAddCategory(parent=this.library) {
     if(this.working||this.client.unresolved||![this.save,this.library].includes(parent)||!parent.open)return;
@@ -905,6 +916,7 @@ export class LibraryPanel {
     this.rotation?.sync();
     this.recordRotations?.sync();
     this.advanced?.sync();
+    this.recoverySurface?.sync();
     for(const dialog of [this.save,this.overwrite,this.library,this.purge,this.edit,this.categoryCreate,this.categoryEdit,this.categoryDelete])syncDialogChrome(dialog);
     if(moveBenchmarkEnabled(this)){this.moveBenchmark??=new LibraryMoveBenchmark(this);this.moveBenchmark.sync();}
     else if(this.moveBenchmark)this.moveBenchmark.root.hidden=true;
@@ -1226,6 +1238,7 @@ export class LibraryPanel {
     this.itemBackwards=backwards;
     this.galleryOffset=Math.min(preferredOffset,Math.max(0,Math.floor((this.pageEntries.length-1)/LIBRARY_THUMBNAILS)*LIBRARY_THUMBNAILS));
     for(const tab of this.library.querySelectorAll('[data-view]'))tab.setAttribute('aria-pressed',String(!this.rotation?.active&&tab.dataset.view===this.view));
+    this.tabNavigation?.sync();
     await this.drawItems(valid,retainedGraphics,prepared?.thumbnails);this.drawCategoryRail(true);q(this.library,'[data-empty]').textContent=this.pageEntries.length?'':this.view==='graphics'?BOARD_LABELS.NoGraphicsAvailable:LIBRARY_EMPTY_TEXT[this.view];this.focusAfter=this.library;
   }
   clearSelection() {this.closeInlineSaved(false);this.savedSelection=new Set();this.savedAnchor=null;this.deletedSelection=new Set();this.deletedAnchor=null;this.selected=null;this.drawGraphicColors();for(const row of this.library.querySelectorAll('[data-item]'))row.setAttribute('aria-pressed','false');if(this.view==='graphics')this.board(q(this.library,'[data-detail]'),blankLibraryMessage());else q(this.library,'[data-detail]').replaceChildren();}

@@ -41,6 +41,12 @@ ALTERNATE = {
 }
 THEME = "VestaHome synthetic modes"
 OTHER_THEME = "VestaHome synthetic alternate"
+COLOR_FORMS = {
+    "VestaHome synthetic named": ("rebeccapurple", "#663399"),
+    "VestaHome synthetic hsl": ("hsl(270 50% 40%)", "#663399"),
+    "VestaHome synthetic invalid": ("not-a-color", "#18bcf2"),
+    "VestaHome synthetic transparent": ("transparent", "#18bcf2"),
+}
 
 
 @pytest.fixture
@@ -49,6 +55,7 @@ def frontend_themes():
     return {
         THEME: {"modes": {mode: dict(tokens) for mode, tokens in PALETTES.items()}},
         OTHER_THEME: {"modes": {mode: dict(tokens) for mode, tokens in ALTERNATE.items()}},
+        **{name: {"primary-color": value} for name, (value, _expected) in COLOR_FORMS.items()},
     }
 
 
@@ -118,7 +125,7 @@ async def test_ha_theme_selection_preserves_product_semantics_draft_focus_and_fi
     themes = await workspace.evaluate(
         "element => element.hass.callWS({type:'frontend/get_themes'})"
     )
-    assert set(themes["themes"]) == {THEME, OTHER_THEME}
+    assert set(themes["themes"]) == {THEME, OTHER_THEME, *COLOR_FORMS}
     assert themes["themes"][THEME]["modes"][mode] == PALETTES[mode]
     capture = workspace.locator("[data-input]")
     cells = workspace.locator("[data-draft] .cell")
@@ -141,7 +148,7 @@ async def test_ha_theme_selection_preserves_product_semantics_draft_focus_and_fi
             assert all(value >= 4.5 for value in contrast.values()), contrast
             await expect(capture).to_be_focused()
             await expect(workspace.locator("[data-draft]")).to_have_css(
-                "background-color", "rgb(212, 211, 203)"
+                "background-color", "rgb(255, 255, 255)"
             )
             assert await cells.all_text_contents() == draft
             assert await workspace.locator("[data-current] .cell").all_text_contents() == current
@@ -182,7 +189,7 @@ async def test_dashboard_and_compose_retain_product_colors_under_host_themes(
         await workspace.locator("[data-input]").focus()
         await assert_workspace_theme(workspace, PALETTES[mode]["primary-color"])
         await expect(workspace.locator("[data-draft]")).to_have_css(
-            "background-color", "rgb(19, 21, 22)"
+            "background-color", "rgb(0, 0, 0)"
         )
         assert (
             await workspace.evaluate("element => element.draft.snapshot().cells") == ["Blank"] * 132
@@ -267,7 +274,7 @@ async def test_profile_theme_picker_mode_reload_and_reset(installation, browser_
         await workspace.locator("[data-input]").focus()
         await assert_workspace_theme(workspace, ALTERNATE["light"]["primary-color"])
         await expect(workspace.locator("[data-draft]")).to_have_css(
-            "background-color", "rgb(19, 21, 22)"
+            "background-color", "rgb(0, 0, 0)"
         )
         await page.goto(origin + "/profile")
         await choose_profile_theme(page, "Home Assistant")
@@ -279,4 +286,19 @@ async def test_profile_theme_picker_mode_reload_and_reset(installation, browser_
         await expect(workspace.locator("[data-send]")).to_be_enabled()
         await expect(workspace.locator(".panel").first).to_have_css("background-color", initial)
         assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        publish.assert_not_awaited()
+
+
+@pytest.mark.parametrize("name", COLOR_FORMS)
+async def test_native_theme_color_forms_keep_fill_and_foreground_consistent(
+    installation, browser_page, name
+):
+    workspace = await open_workspace(installation, browser_page, 1280)
+    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        await workspace.locator("[data-input]").focus()
+        await select_backend_theme(workspace, name)
+        await assert_workspace_theme(workspace, COLOR_FORMS[name][1])
+        contrast = await measure_workspace_contrast(workspace)
+        assert all(value >= 4.5 for value in contrast.values()), contrast
+        assert await workspace.locator("[data-draft] .cell").count() == 132
         publish.assert_not_awaited()

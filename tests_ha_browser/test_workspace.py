@@ -1330,11 +1330,11 @@ async def test_host_theme_tokens_and_physical_finish_are_independent(
         await expect(control).to_have_css("outline-style", "solid")
         await expect(control).to_have_css("outline-width", "2px")
     board = workspace.locator("[data-draft]")
-    await expect(board).to_have_css("background-color", "rgb(19, 21, 22)")
+    await expect(board).to_have_css("background-color", "rgb(0, 0, 0)")
     # The owner removed the finish selector; exercise the renderer's public
     # appearance attribute rather than inventing a replacement settings UI.
     await workspace.evaluate("element=>element.setAttribute('finish','White')")
-    await expect(board).to_have_css("background-color", "rgb(212, 211, 203)")
+    await expect(board).to_have_css("background-color", "rgb(255, 255, 255)")
     await expect(workspace.locator(".panel").first).to_have_css(
         "background-color", "rgb(27, 30, 33)"
     )

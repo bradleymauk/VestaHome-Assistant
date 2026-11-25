@@ -279,6 +279,9 @@ class ScheduleRuntime:
         from .publication_events import begin, end
 
         event_attempt, event_token = begin(target)
+        from .activity import SOURCE, emit_target
+
+        activity_token = SOURCE.set("manual" if manual else "schedule")
         outcome = "delivery_uncertain"
         try:
             if target is None or target.closed:
@@ -388,7 +391,22 @@ class ScheduleRuntime:
             }:
                 event_attempt.settle("publish_blocked")
             end(event_token)
+            SOURCE.reset(activity_token)
         await self.call(self.store.finish, captured, outcome, self.clock())
+        if not manual and outcome in {
+            "quiet_hours",
+            "late",
+            "startup_overdue",
+            "invalid_local_time",
+            "target_unavailable",
+            "busy",
+            "blocked",
+            "rotation_conflict",
+            "rotation_empty",
+            "rotation_minimum",
+            "rotation_source",
+        }:
+            emit_target(target, "schedule_skipped", source="schedule", reason=outcome)
 
     async def manual(self, payload, *, admission=None, connected_access=None):
         if self.connected is not None and connected_access is None:

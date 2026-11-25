@@ -57,6 +57,15 @@ function fixture(){
   value.workspace={isConnected:true,hass:{connection:{}},entryId:'board-a',draft:{cells:['A']},capabilities:{display:{}},libraryPanel:{renderer(){}},update(){},renderPreview(){},applyBoardAppearance(){},stopPreview(){},stopCurrentMotion(){},startCurrentMotion(){}};
   value.settings={dialog:{open:true},current:{finish:'White'}};return {value,nodes};
 }
+
+test('Settings uses the actual native area icon instead of inferring Kitchen artwork from its name',()=>dom(()=>{
+  const {value,nodes}=fixture();value.client={uncertain:false};
+  value.snapshot=snapshot({areas:[{area_id:'kitchen',name:'Kitchen'}],boards:[{...row(),area_id:'kitchen'}]});
+  value.inputs.set('board-a',{value:'Black'});value.workspace.hass.areas={kitchen:{name:'Kitchen',icon:'mdi:countertop-outline'}};
+  value.thumbnail=()=>document.createElement('div');value.draw();
+  const card=nodes.get('[data-board-rows]').children[0],location=card.children[0].children[1];
+  assert.equal(location.children[0].icon,'mdi:countertop-outline');assert.equal(location.children[1].textContent,'Kitchen');
+}));
 function dom(callback){
   const saved=new Map(['document','Option'].map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]));
   const node=()=>({children:[],dataset:{},classList:{add(){}},append(...children){this.children.push(...children);},insertBefore(child,before){this.children.splice(this.children.indexOf(before),0,child);},setAttribute(name,value){this[name]=value;},addEventListener(){},querySelector(){return null;},querySelectorAll(){return [];},showModal(){this.open=true;},close(){this.open=false;},remove(){},focus(){}});
@@ -77,7 +86,7 @@ test('Playground uses the same card and star draft as a physical board, with can
   const {value,nodes}=fixture();let saves=0;value.client={uncertain:false,save(){saves++;}};
   value.adopt(boardSettingsSnapshot(snapshot({boards:[{...row('virtual','Black'),virtual:true},row('physical','White')]})));
   let rows=nodes.get('[data-board-rows]').children;
-  assert.equal(rows[0].className,rows[1].className);assert.equal(rows[0].children[2].children.length,2);assert.equal(rows[1].children[2].children[2].textContent,'Automatic reads off');
+  assert.equal(rows[0].className,rows[1].className);assert.equal(rows[0].children[2].children.length,2);assert.equal(rows[1].children[2].children[2].textContent,'Automatic Reads:\noff');
   rows[0].children[2].children[1].onclick();assert.equal(nodes.get('[data-preferred]').value,'virtual');assert.equal(saves,0);
   rows=nodes.get('[data-board-rows]').children;assert.equal(rows[0].children[2].children[1]['aria-pressed'],'true');
   rows[0].children[2].children[0].onclick();assert.equal(value.editing,'virtual');

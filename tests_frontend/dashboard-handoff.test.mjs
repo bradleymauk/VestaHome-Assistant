@@ -1,16 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {DashboardHandoff,prepareDashboardCard,dashboardCardStub,observeDashboardContext,retireDashboardCard,openDashboardRoute,DASHBOARD_RESOURCE,DASHBOARD_ROUTE,DASHBOARD_RESOURCES_ROUTE} from '../custom_components/vestahome/frontend/dashboard-handoff.js';
+import {DashboardHandoff,dashboardResourceStatus,prepareDashboardCard,dashboardCardStub,observeDashboardContext,retireDashboardCard,openDashboardRoute,DASHBOARD_RESOURCE,DASHBOARD_ROUTE,DASHBOARD_RESOURCES_ROUTE} from '../custom_components/vestahome/frontend/dashboard-handoff.js';
 
 function hass(boards=[{entry_id:'one',name:'One'}]){
   const calls=[],value={connection:{connected:true},user:{id:'admin-a',is_admin:true}};
   value.callWS=async command=>{calls.push(command);return {boards};};return {value,calls};
 }
+
+test('Dashboard setup reads registered modules, accepts cache versions and rejects unrelated or wrong-type resources',async()=>{
+  for(const [resources,expected] of [
+    [[{type:'module',url:DASHBOARD_RESOURCE}],'registered'],
+    [[{type:'module',url:DASHBOARD_RESOURCE+'?v=example'}],'registered'],
+    [[{type:'js',url:DASHBOARD_RESOURCE}],'missing'],
+    [[{type:'module',url:'https://unrelated.invalid'+DASHBOARD_RESOURCE}],'missing'],
+    [[{type:'module',url:DASHBOARD_RESOURCE+'.other'}],'missing'],
+    [[],'missing'],[{},'unavailable'],[null,'unavailable']
+  ]){
+    const f=hass();f.value.callWS=async command=>{assert.deepEqual(command,{type:'lovelace/resources'});return resources;};
+    assert.equal(await dashboardResourceStatus(f.value),expected);
+  }
+  const denied=hass();denied.value.callWS=async()=>{throw new Error('Synthetic private failure');};
+  assert.equal(await dashboardResourceStatus(denied.value),'unavailable');
+  for(const change of [{connection:null},{connection:{connected:false}},{user:{is_admin:false}}]){
+    const f=hass();Object.assign(f.value,change);assert.equal(await dashboardResourceStatus(f.value),'unavailable');assert.deepEqual(f.calls,[]);
+  }
+});
 test('Explicit selected-board intent uses the documented stub with fresh authorized capabilities only',async()=>{
   const f=hass();retireDashboardCard();assert.deepEqual(await dashboardCardStub(f.value),{});assert.equal(f.calls.length,0);
   assert.equal(prepareDashboardCard(f.value,'one','White'),true);
-  assert.deepEqual(await dashboardCardStub(f.value),{entry_id:'one',finish:'White'});
-  assert.deepEqual(await dashboardCardStub(f.value),{entry_id:'one',finish:'White'});
+  assert.deepEqual(await dashboardCardStub(f.value),{entry_id:'one'});
+  assert.deepEqual(await dashboardCardStub(f.value),{entry_id:'one'});
   assert.deepEqual(f.calls,[{type:'vestahome/capabilities'},{type:'vestahome/capabilities'}]);
   retireDashboardCard();assert.deepEqual(await dashboardCardStub(f.value),{});
 });
@@ -51,7 +70,7 @@ test('Authority retirement releases the native picker without waiting for an obs
 });
 
 class Node{
-  constructor(){this.attrs={};this.children=[];this.style={};this.disabled=false;}
+  constructor(){this.attrs={};this.children=[];this.style={};this.dataset={};this.disabled=false;}
   setAttribute(key,value){this.attrs[key]=value;}
   getAttribute(key){return this.attrs[key]??null;}
   addEventListener(){}
@@ -63,7 +82,7 @@ class Node{
   querySelector(){return null;}
 }
 class Dialog extends Node{
-  constructor(){super();this.nodes=new Map();for(const selector of ['h2','[data-board]','[data-resources]','[data-resource]','[data-close]','[data-continue]','[data-error]']){const node=new Node();node.dialog=this;this.nodes.set(selector,node);}}
+  constructor(){super();this.nodes=new Map();for(const selector of ['h2','[data-board]','[data-resources]','[data-resource]','[data-close]','[data-continue]','[data-error]','[data-setup]','[data-resource-details]','[data-instructions]']){const node=new Node();node.dialog=this;this.nodes.set(selector,node);}}
   querySelector(selector){return this.nodes.get(selector)??null;}
   querySelectorAll(selector){return this.nodes.has(selector)?[this.nodes.get(selector)]:[];}
   showModal(){this.open=true;}
@@ -71,9 +90,28 @@ class Dialog extends Node{
 }
 function workspace(){
   const f=hass(),button=new Node(),root=new Node();root.querySelector=()=>button;
+  const resourceCalls=[],callWS=f.value.callWS;f.value.callWS=command=>{if(command.type==='lovelace/resources'){resourceCalls.push(command);return Promise.resolve([]);}return callWS(command);};
   const w={isConnected:true,loading:false,session:{busy:false},entryId:'one',capabilities:{boards:[{entry_id:'one',name:'<private-looking HTML>'}]},hass:f.value,shadowRoot:root,getAttribute:()=> 'White'};
-  return {...f,w,button,owner:new DashboardHandoff(w)};
+  return {...f,w,button,resourceCalls,owner:new DashboardHandoff(w)};
 }
+
+test('Guide silently admits registered setup, replaces instructions on errors and discards retired replies',async()=>{
+  const saved=Object.getOwnPropertyDescriptor(globalThis,'document');globalThis.document={createElement:tag=>tag==='dialog'?new Dialog():new Node()};
+  try{
+    const f=workspace();f.owner.open();const dialog=f.owner.dialog;
+    f.value.callWS=async()=>[{type:'module',url:DASHBOARD_RESOURCE}];
+    await f.owner.checkResources();
+    assert.equal(dialog.querySelector('[data-setup]').textContent,'');assert.equal(dialog.querySelector('[data-resource-details]').hidden,true);assert.equal(dialog.querySelector('[data-instructions]').hidden,false);
+    f.value.callWS=async()=>[];await f.owner.checkResources();
+    assert.equal(dialog.querySelector('[data-resource-details]').hidden,false);assert.equal(dialog.querySelector('[data-setup]').textContent,'Home Assistant Configuration Error');assert.equal(dialog.querySelector('[data-instructions]').hidden,true);
+    f.value.callWS=async()=>{throw new Error('Synthetic private data');};await f.owner.checkResources();
+    assert.equal(dialog.querySelector('[data-setup]').textContent,'Home Assistant Configuration Error');assert.equal(dialog.querySelector('[data-setup]').textContent.includes('private'),false);assert.equal(dialog.querySelector('[data-check]'),null);
+    let release;f.value.callWS=()=>new Promise(resolve=>release=resolve);const pending=f.owner.checkResources();
+    f.value.user={id:'different',is_admin:true};f.owner.sync();release([{type:'module',url:DASHBOARD_RESOURCE}]);await pending;
+    assert.equal(f.owner.continueButton.disabled,true);assert.notEqual(dialog.querySelector('[data-setup]').textContent,'Dashboard card is ready.');
+    f.owner.disconnect();
+  }finally{if(saved)Object.defineProperty(globalThis,'document',saved);else delete globalThis.document;retireDashboardCard();}
+});
 
 test('An in-memory card suggestion never hides or disables the dashboard action or causes placement reads',()=>{
   const f=workspace();
@@ -97,9 +135,9 @@ test('Guided dialog uses the selected board as text and explicit native setup/sa
   try{
     const f=workspace(),draft={content:'Synthetic draft'},state={current:'Synthetic current'};f.w.draft=draft;f.w.session.state=state;
     f.owner.open();const dialog=f.owner.dialog;assert.equal(dialog.open,true);assert.equal(dialog.attrs['aria-labelledby'],'dashboard-handoff-title');
-    assert.equal(dialog.querySelector('[data-board]').textContent,'<private-looking HTML>');assert.equal(dialog.innerHTML.includes('<private-looking HTML>'),false);
+    assert.equal(dialog.querySelector('[data-board]').children[0].children[1].children[0].textContent,'<private-looking HTML>');assert.equal(dialog.innerHTML.includes('<private-looking HTML>'),false);
     assert.equal(dialog.querySelector('[data-resource]').value,DASHBOARD_RESOURCE);assert.equal(dialog.querySelector('[data-resources]').href,DASHBOARD_RESOURCES_ROUTE);
-    assert.match(dialog.innerHTML,/registered as a/);assert.match(dialog.innerHTML,/Take control/);assert.match(dialog.innerHTML,/Add card → VestaHome board/);assert.match(dialog.innerHTML,/Save/);assert.equal(f.calls.length,0);
+    assert.match(dialog.innerHTML,/built-in Overview does not support this card/);assert.match(dialog.innerHTML,/>choose dashboard</);assert.match(dialog.innerHTML,/Add card → VestaHome board/);assert.match(dialog.innerHTML,/Save/);assert.equal(f.calls.length,0);assert.deepEqual(f.resourceCalls,[{type:'lovelace/resources'}]);
     f.w.entryId='other';f.owner.sync();assert.equal(f.owner.continueButton.disabled,true);assert.match(f.owner.error.textContent,/changed/);
     f.owner.disconnect();assert.equal(dialog.removed,true);assert.equal(f.w.draft,draft);assert.equal(f.w.session.state,state);assert.equal(f.calls.length,0);
   }finally{if(saved)Object.defineProperty(globalThis,'document',saved);else delete globalThis.document;retireDashboardCard();}
@@ -142,6 +180,6 @@ test('Navigation reentrancy can detach the workspace without erasing the selecte
   const saved=new Map(['document','history','window'].map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]));
   const f=workspace();globalThis.document={createElement:tag=>tag==='dialog'?new Dialog():new Node()};
   globalThis.history={state:{},pushState:()=>{}};globalThis.window={dispatchEvent:()=>{f.w.isConnected=false;f.owner.disconnect();}};
-  try{f.owner.open();assert.equal(f.owner.continue(),true);assert.deepEqual(await dashboardCardStub(f.value),{entry_id:'one',finish:'White'});assert.deepEqual(f.calls,[{type:'vestahome/capabilities'}]);}
+  try{f.owner.open();assert.equal(f.owner.continue(),true);assert.deepEqual(await dashboardCardStub(f.value),{entry_id:'one'});assert.deepEqual(f.calls,[{type:'vestahome/capabilities'}]);}
   finally{for(const [name,descriptor] of saved){if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}retireDashboardCard();}
 });

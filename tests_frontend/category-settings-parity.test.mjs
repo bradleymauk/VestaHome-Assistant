@@ -38,6 +38,24 @@ test('Application category sections share real inline rows and keep exactly one 
   await app.sections.get('rotations').header.onclick();assert.equal(app.selected,'boards');assert.equal(rotations.editing,null);assert.equal(rotations.page,null);
 }));
 
+for(const section of ['boards','rotations']){
+  test(section+' category loading does not flash footer status while the real read is pending',()=>fixture(async({app,boards,rotations,library})=>{
+    const panel=section==='boards'?boards:rotations,key=section==='boards'?'metadata':'snapshot',original=panel[key].bind(panel);
+    let enter,release;const entered=new Promise(resolve=>enter=resolve),held=new Promise(resolve=>release=resolve);
+    panel[key]=async valid=>{const page=await original(valid);enter();await held;return page;};
+    const work=section==='boards'?app.open():app.switchTo('rotations');
+    try{await entered;assert.equal(library.working,true);assert.equal(panel.q('[data-category-status]').textContent,'');}
+    finally{release();await work;}
+    assert.equal(library.working,false);assert.equal(panel.q('[data-category-status]').textContent,'');
+  }));
+  test(section+' category read failures remain visible with the routine status suppressed',()=>fixture(async({app,boards,rotations})=>{
+    const panel=section==='boards'?boards:rotations,key=section==='boards'?'metadata':'snapshot';
+    panel[key]=async()=>{throw {code:'synthetic_failure'};};
+    if(section==='boards')await app.open();else await app.switchTo('rotations');
+    assert.ok(panel.q('[data-category-error]').textContent);assert.equal(panel.q('[data-category-status]').textContent,'');
+  }));
+}
+
 test('Rehosted footer controls retain section ownership and independent feedback',()=>fixture(async({app,document,boards,rotations})=>{
   const footer=document.createElement('div');for(const row of app.sections.values())footer.append(row.footer);
   await app.open();await app.switchTo('rotations');

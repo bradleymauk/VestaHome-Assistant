@@ -1,10 +1,27 @@
 import {dialogChrome} from './dialog-chrome.js';
-import {boardDisplayName} from './board-identity.js';
+import {boardIdentity} from './board-identity.js';
 
 export const DASHBOARD_RESOURCE='/vestahome-static/index.js';
 export const DASHBOARD_ACTION_LABEL='Add to HA dashboard';
 export const DASHBOARD_ROUTE='/config/lovelace/dashboards';
 export const DASHBOARD_RESOURCES_ROUTE='/config/lovelace/resources';
+
+// Read HA's registered resources, not the currently loaded custom-card list:
+// visiting the workspace can load the card without registering it for dashboards.
+export async function dashboardResourceStatus(hass){
+  if(!hass?.connection||hass.connection.connected===false||hass.user?.is_admin!==true)return 'unavailable';
+  let timeout;
+  try{
+    const resources=await Promise.race([hass.callWS({type:'lovelace/resources'}),new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),8000);})]);
+    if(!Array.isArray(resources))return 'unavailable';
+    const origin=globalThis.location?.origin??'http://vestahome.invalid';
+    return resources.some(resource=>{
+      if(resource?.type!=='module'||typeof resource.url!=='string')return false;
+      try{const url=new URL(resource.url,origin);return url.origin===origin&&url.pathname===DASHBOARD_RESOURCE;}catch{return false;}
+    })?'registered':'missing';
+  }catch{return 'unavailable';}
+  finally{clearTimeout(timeout);}
+}
 
 // One explicit own-card intent, in memory only. It is never dashboard state or
 // permission evidence: HA and the card still authorize every actual read/save.
@@ -26,7 +43,7 @@ export async function dashboardCardStub(hass){
     const capabilities=await Promise.race([hass.callWS({type:'vestahome/capabilities'}),current.retired]);
     if(current!==intent||!sameContext(current,hass))return {};
     if(!capabilities?.boards?.some(board=>board.entry_id===current.entryId)){clearIntent();return {};}
-    return {entry_id:current.entryId,finish:current.finish};
+    return {entry_id:current.entryId};
   }catch{if(intent===current)clearIntent();return {};}
 }
 
@@ -64,14 +81,25 @@ export class DashboardHandoff{
     this.invalidated=false;this.navigationError='';
     this.context={connection:w.hass.connection,user:w.hass.user.id,entryId:w.entryId,finish};
     const dialog=document.createElement('dialog');dialog.className='dashboard-handoff';dialog.setAttribute('aria-labelledby','dashboard-handoff-title');
-    dialog.innerHTML='<h2 id="dashboard-handoff-title">Add to HA dashboard</h2><p data-board></p><ol><li>In <a data-resources target="_blank" rel="noopener noreferrer">Dashboard resources</a>, make sure the resource below is registered as a <strong>JavaScript module</strong>. You only need to add it once.</li><li>Choose a dashboard and view in Home Assistant. If HA asks you to <strong>Take control</strong>, decide there before continuing.</li><li>Choose <strong>Add card → VestaHome board</strong>, review the selected board, and <strong>Save</strong> in Home Assistant.</li></ol><label>Card resource URL<input data-resource readonly></label><p class="muted">This leaves the workspace; save any draft you want to keep first. Nothing is published and the current board stays unchanged.</p><p class="error" role="alert" data-error></p><footer><button type="button" data-close>cancel</button><button type="button" class="primary" data-continue>Choose dashboard</button></footer>';
-    dialog.querySelector('[data-board]').textContent=boardDisplayName(this.board,w.hass);
+    dialog.innerHTML='<h2 id="dashboard-handoff-title">Add to HA dashboard</h2><div data-board></div><p>Use an editable custom dashboard, such as Home. The built-in Overview does not support this card.</p><p class="error" data-setup role="alert" hidden></p><div data-resource-details hidden><p>In <a data-resources target="_blank" rel="noopener noreferrer">Dashboard resources</a>, confirm this URL is registered as a <strong>JavaScript module</strong>. Add it if missing, then close and reopen this guide.</p><label>Card resource URL<input data-resource readonly></label></div><ol data-instructions hidden><li>Open your custom dashboard and edit the desired view.</li><li>Choose <strong>Add card → VestaHome board</strong>, review the selected board, and <strong>Save</strong>.</li></ol><p class="error" role="alert" data-error></p><footer><span class="muted">Save any Playground draft before leaving.</span><button type="button" data-close>cancel</button><button type="button" class="primary" data-continue>choose dashboard</button></footer>';
+    const identity=boardIdentity(this.board,w.hass);identity.querySelector('.board-identity-details')?.remove();dialog.querySelector('[data-board]').append(identity);
     dialog.querySelector('[data-resources]').href=DASHBOARD_RESOURCES_ROUTE;
     const resource=dialog.querySelector('[data-resource]');resource.value=DASHBOARD_RESOURCE;resource.onclick=()=>resource.select();
     const close=dialog.querySelector('[data-close]');this.continueButton=dialog.querySelector('[data-continue]');this.error=dialog.querySelector('[data-error]');this.dialog=dialog;
     close.onclick=()=>dialog.close();this.continueButton.onclick=()=>this.continue();
     dialog.onclose=()=>{dialog.remove();if(this.dialog===dialog){this.dialog=null;this.context=null;}if(w.isConnected&&!this.button?.disabled)this.button?.focus();};
-    w.shadowRoot.append(dialog);dialogChrome(dialog,'[data-close]');this.sync();dialog.showModal();this.continueButton.focus();
+    w.shadowRoot.append(dialog);dialogChrome(dialog,'[data-close]');this.sync();dialog.showModal();this.continueButton.focus();void this.checkResources();
+  }
+  async checkResources(){
+    this.sync();if(!this.dialog||this.invalidated||!this.available)return;
+    const dialog=this.dialog,context=this.context,read={};this.resourceRead=read;
+    const status=dialog.querySelector('[data-setup]'),details=dialog.querySelector('[data-resource-details]'),instructions=dialog.querySelector('[data-instructions]');
+    status.textContent='';status.hidden=true;details.hidden=true;instructions.hidden=true;
+    const result=await dashboardResourceStatus(this.workspace.hass);
+    this.sync();
+    if(this.dialog!==dialog||this.context!==context||this.resourceRead!==read||this.invalidated)return;
+    const ready=result==='registered';status.textContent=ready?'':'Home Assistant Configuration Error';status.hidden=ready;
+    details.hidden=ready;instructions.hidden=!ready;
   }
   continue(){
     this.sync();if(!this.context||this.continueButton.disabled)return false;

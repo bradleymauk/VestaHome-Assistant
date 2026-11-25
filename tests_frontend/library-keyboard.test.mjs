@@ -22,6 +22,18 @@ test('Keyboard targets clamp to the current metadata page and reject unrelated k
   assert.equal(libraryKeyboardTarget(entries,null,'ArrowDown'),'one');assert.equal(libraryKeyboardTarget(entries,null,'ArrowUp'),'three');assert.equal(libraryKeyboardTarget(entries,null,' '),null);
 });
 
+test('Saved and Deleted Delete keys activate the current guarded row or bulk button only',()=>{
+  for(const view of ['saved','deleted'])for(const count of [1,2]){
+    const f=fixture(view);let clicks=0;const button={disabled:false,hidden:false,closest:()=>null,click(){clicks++;}};
+    const frame={querySelector:()=>button};f.rows[0].closest=selector=>selector==='[data-item]'?f.rows[0]:selector==='[data-saved-row],[data-deleted-row]'?frame:null;
+    const query=f.value.library.querySelector;f.value.library.querySelector=selector=>['[data-delete-selected]','[data-purge-selected]'].includes(selector)?button:query(selector);
+    f.value[view==='saved'?'savedSelection':'deletedSelection']=new Set(f.entries.slice(0,count).map(row=>row.id));
+    const event=f.event('Delete');f.value.handleLibraryKey(event);assert.equal(clicks,1);assert.equal(event.defaultPrevented,true);
+    button.disabled=true;f.value.handleLibraryKey(f.event('Delete'));assert.equal(clicks,1);
+    button.disabled=false;for(const flags of [{repeat:true},{ctrlKey:true},{shiftKey:true},{isComposing:true}])f.value.handleLibraryKey(f.event('Delete',0,flags));assert.equal(clicks,1);
+  }
+});
+
 test('Saved and Deleted arrows select pointed rows; Shift extends from the focused row before an anchor exists',async()=>{
   for(const view of ['saved','deleted']){
     const {value,rows,event}=fixture(view),key=event('ArrowDown',0,{shiftKey:true});await value.handleLibraryKey(key);

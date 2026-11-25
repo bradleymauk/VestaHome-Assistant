@@ -1,5 +1,131 @@
 # HA-003 frontend implementation and validation boundary
 
+Advanced source uses WPF-equivalent Consolas at 13 logical pixels on the existing
+light source canvas. A presentation-only mirror colors quoted strings (Sienna),
+numbers (DarkBlue), keywords/literals (Blue), and comments (Green), following
+AvalonEdit's [JavaScript color definitions](https://github.com/icsharpcode/AvalonEdit/blob/master/ICSharpCode.AvalonEdit/Highlighting/Resources/JavaScript-Mode.xshd).
+The dependency-free tokenizer is independently implemented; no third-party code
+or dependency is added. Source is rendered through textContent, never HTML.
+The native textarea alone owns editing, selection, caret, IME and undo; the mirror
+is aria-hidden and cannot receive input. Scroll and caret updates reuse nodes.
+Highlighting is limited to 128 KiB, 4,096 lines and 8,192 scanned parts; larger or
+fragmented input falls back to visible native text without changing validation
+limits. Forced-colors mode likewise retains native visible text. Retirement clears
+both source owners and disconnects resize observation. Compiler, format/repair,
+history, publication and authorization owners are unchanged. Installed desktop
+zoom/wrap/caret visual acceptance remains separate from isolated source checks.
+
+Library carousel holds match WPF's 250 ms initial delay and 25 ms repeat. A
+navigation read still completes before another repeat can start; release,
+hidden controls, lost capture, disabled endpoints and retired sessions stop work.
+Rotation Browse provides Edit / Copy to editor / Delete through the shared themed
+context menu, including ContextMenu and Shift+F10 keyboard access. The menu invokes
+the existing row action owners, rechecks current projection/authority/session,
+omits unavailable Edit and keeps unauthorized Delete disabled. Disabled menu
+items are skipped during keyboard navigation. Closing or replacing the view
+retires the menu; no menu snapshot grants authorization or receipt recovery.
+Saved/Deleted rotation chronology preserves canonical fractional date precision
+below milliseconds, equivalent UTC offsets, identity ties and undated-last order.
+Date keys are computed once per admitted metadata row; no occurrence payload is
+read for sorting and no stored ordering or record is rewritten.
+The canonical numbered WPF/HA Library parity inventory lives in VestaHome TODO.md
+under BACK-150 / HA-003; do not duplicate its open-item status here.
+
+Board rendering retains unchanged preview-marker/accessibility attributes.
+Accessible text is still derived from current logical cells, the current glyph
+map and source on each applicable render; changed content or external attribute
+replacement is corrected. This does not cache message/authority decisions or
+alter cell ownership/caret selection. The owned synthetic DOM probe is
+`tools/retained_attribute_probe.mjs`; it reports writes separately from timings.
+
+Selected secondary row actions paint their contrast surface/accent border from
+selection, without a first hover, across Saved/Deleted boards/rotations, History,
+Scheduled and Settings. Primary/destructive actions keep their semantic colors.
+Automatic Reads uses two lines with the verified board's actual polling interval.
+The shared main/rotation calendar hour field is at least 96 px; time options do
+not wrap. Quiet Hours uses the existing themed popup and explicitly hides its
+native draft input, preserving saved policy values.
+
+Checkbox captions are part of the native toggle/focus hit area. Activities names
+use explicit label associations; other Settings checkboxes retain wrapped labels.
+Quiet Hours skips its scroll frame in Tab order, keeps saved times unchanged and
+uses a single primary-colored SVG clock button for each field. Its themed hour/
+minute popup is built only on first open and applies to the draft on Apply.
+The fourteen fields share one bounded locale formatter, never policy/authority
+state. Row redraw/close disposes picker listeners; busy/recovery locks disable
+the trigger and retire an open popup. Save retains its revision/receipt fences.
+New policy initialization uses unchecked 23:00–06:00 days; it does not migrate
+existing policies. Editor caret accents override the subtle cell-outline rule,
+so pointer selection keeps its visible active cell and keyboard capture focus.
+
+Board finish follows VestaHome/spec/graphics.md: blank/letter faces and the board
+surface are pure black or white. Only editable boards and Playground keyboard
+samples have a subtle gray inset outline. The outline does not affect layout or
+hit testing. Keyboard samples capture the current finish explicitly. Space and
+Delete remain logical Blank, with no native mapping or color-palette change.
+Shared History deletion remains Admin-authorized with snapshot/revision/receipt
+verification; native target IDs are not required for shared entries. The mixed
+History regression covers single/bulk hide, lost replies and execution retention.
+
+Home Assistant Settings has Scripts, Automation and Activities tabs using Library
+tab presentation. The dialog is 975 × 810 logical pixels, capped by the desktop
+viewport. Existing script controls retain their owner; Automation uses accessible
+Enabled/Disabled glyphs; Activities supports mixed per-board preferences and
+explicit baseline-checked saves. See [ACTIVITY.md](ACTIVITY.md) for defaults,
+device feed semantics, discovery limits and uncertain-save recovery.
+Activities keeps unsaved choices per board while the board selector changes.
+All boards edits apply only the changed choice to every currently configured
+board; mixed checkboxes reflect both saved preferences and pending choices.
+Save applies to the selected scope and retains other boards' pending edits with
+their original revision fences. Restore defaults affects only the selected scope.
+Explicit refresh and closing settings discard pending choices; an uncertain save
+still requires a fresh verified read and never replays automatically. The scope,
+mixed choices, Save, defaults and refresh use the workspace themed tooltip owner.
+All three Automation disclosures use the shared themed expander summary and
+Library icon; only Automations using VestaHome is initially expanded. Their
+content shares a 16px inset; event descriptions indent another 15px beneath their
+event names. The empty discovery message is centered secondary text. Open
+automations shares the help-note line inside How to use an event, outside the
+fixed footer. Trigger Copy uses the existing secure clipboard helper; on HTTP
+or a refused clipboard it selects a readonly example for explicit keyboard copy.
+Late copy replies cannot change another tab or steal its focus.
+Activities keeps its instructions, board selector and table header outside the
+independently scrolling table body. Switching tabs retains the shared header and
+footer ownership; only the activity rows scroll.
+Home Assistant page subtext uses the existing Diagnostics inset token. Both its
+page scroller and activity rows reserve an 8px gap around the scrollbar; the
+Future Activity note is centered horizontally and vertically, using secondary
+text, in a fixed minimum-height note area. Automation expanders and the complete
+Activities content share Categories' 15px section inset token; the Activities
+instructions, board selector, table and note remain within that common inset.
+
+Settings action-footers remain silent during routine board/category reads and
+board-save progress; disabled/busy controls still convey admission state. Errors,
+unsaved-draft/persistence warnings and pending-original recovery notices/actions
+remain visible. Explicit user connection tests retain their result: prefix both
+success and failure with the captured board display name (including HA's device
+name override), and omit the redundant publication disclaimer. Late results from
+a retired connection/page remain unable to replace current feedback. Suppress
+routine producers rather than hiding the footer's errors or recovery controls.
+
+Unsupported Note product-choice illustrations contain exactly 45 cells in a
+3-by-15 grid; the decorative Note Array contains four such Notes in a 2-by-2
+layout. These illustrations remove the measured Flagship positioning marker and
+extra cells instead of hiding the tail of a 6-by-22 board. They retain the shared
+bit surfaces without inheriting Flagship absolute cell positions. This changes
+illustrations only: Note/Array setup, transport and publication remain disabled.
+
+Script Ready glyphs use the green success token in both Settings → Home Assistant
+and the script picker, independently of selection and hover styling.
+
+The dashboard card editor reuses the workspace board identity/popover selector,
+including native device-name overrides, room icons and type/finish metadata.
+Selected identity and config-changed remain HA-owned; no board is silently chosen
+when an existing choice becomes unavailable. Disconnection retires pending reads
+and popover handlers. New card suggestions/configurations carry only the board
+identity, with no fallback-finish control or finish override. The selected board's
+configured appearance owns its display; an old finish field cannot override it.
+
 Pending board and rotation category moves hide their source rows without removing
 logical records, queue entries or recovery originals. A rejected or cancelled move
 reveals the retained row. Hidden rotation rows are excluded from range/arrow and
@@ -14,7 +140,8 @@ above Favorite and Refresh, sharing their fixed dimensions and spacing. Its
 accessible name and enabled tooltip remain Add to HA dashboard. The existing
 selected-board guide and administrator/connection/busy checks are preserved.
 The action stays visible; a resource or pending card suggestion is not proof of
-a saved placement. Automatic hiding remains separate BACK-157 backlog work.
+a saved placement. Existing dashboard placement does not hide the action;
+placement detection and automatic hiding are not required.
 
 Native initial setup_retry with no loaded boards owns a bounded read-only
 capabilities recovery sequence. It retries at 1/2/4/8/15/30 seconds, with a
@@ -581,9 +708,16 @@ across cards. The automatic-read status and test-connection rows also retain
 their space when absent. The live-board footer itself reserves one text line
 even before a read or when the virtual target has no label. Desktop resize/zoom
 and installed visual acceptance remain separate from offline checks.
-Rotation recovery feedback occupies a separate footer row beneath the live
-preview, timing and publication controls. A visible refresh action does not move
-the feedback back into the composer row; messages wrap without covering controls.
+Library recovery feedback uses one bounded overlay over the content area, outside
+the list's scrolling surface. General errors/status, read Refresh/Retry, original
+receipt controls and the active rotation's uncertainty notice share this surface.
+Existing live nodes and handlers move intact; it never dispatches an action,
+clears a pending original or replays a write by appearing. The action footer's
+geometry stays fixed. Empty/retired notices disappear, and resolving a notice
+returns focus to the active tab only if focus would otherwise remain hidden.
+Fresh permissions, revisions, receipt verification and recovery remain owned by
+their existing clients. Installed clipping/zoom/focus acceptance remains separate
+from offline DOM and recovery tests.
 
 In VestaHome computer settings, a failed access list read after a confirmed
 change shows Refresh in the settings footer. If the change itself is still
@@ -1262,6 +1396,13 @@ icon. Browsing, selecting and attaching never start the script.
 
 `tab-theme.js` owns tab text, selection, unselected transparency and keyboard
 focus across Settings, Sharing, Playground guide, Manage and Library tabs.
+Library and Advanced source-mode strips also share its manual-activation keyboard
+owner: one roving Tab stop, wrapping Left/Right and Home/End focus movement,
+and native Enter/Space activation through the existing guarded click handlers.
+Arrow movement never reads, changes selection, retires drafts or executes actions.
+Hidden/disabled tabs are skipped; modified keys, composition and editor input stay
+with their owners. Selected state and stable tab/panel labels follow actual
+activation, including asynchronous/busy updates, without stealing focus.
 Panels retain layout only. Unselected tabs use Primary text over a transparent
 surface; selected tabs retain their HA-blue edge/underline and selected surface.
 Numeric steppers use HA-blue + and − glyphs in Playground and Settings.
@@ -1691,7 +1832,8 @@ aligns multiple glyphs while shared 45px rows keep horizontal rules continuous.
 Guide navigation matches WPF's left-aligned rounded category-rail selection,
 36px minimum rows and four-pixel row spacing, not centered underline tabs. Body
 headings align left in the accent color; descriptive text has WPF's 20px inset.
-Library status/recovery information and commands share a two-column footer row.
+Library status/recovery information and exceptional commands use the content
+overlay; the fixed action footer contains normal screen actions only.
 Templates retain their list nodes when selection changes and use fixed editor
 tracks so descriptions and preview/status updates do not move neighboring fields.
 
@@ -1985,13 +2127,22 @@ without rewriting the registration or reselecting the board. Connection and
 Refresh remain independently named diagnostic entities.
 
 The workspace's **Add to HA dashboard** action opens a guided handoff for the
-selected configured board. Register the module resource above once using
-**Settings → Dashboards → Resources**; the guide links to that screen in a
-separate tab. **Choose dashboard** opens HA's dashboard settings. Choose the
-dashboard and view, edit it, choose **Add card → VestaHome board**, review the
-selected board, and **Save** in HA. Home Assistant owns **Take control**, card
-placement and saving. This is a guided native-picker workflow, not one-click
-placement. Navigation leaves the workspace, so save any desired draft first.
+selected configured board. The guide automatically reads HA's registered resources
+using `lovelace/resources`, with an eight-second timeout. An exact same-origin
+`/vestahome-static/index.js` module registration (including a cache-version query)
+shows **Dashboard card is ready** and hides resource setup. Loading the workspace
+alone is not proof of registration. Missing setup or an unavailable check shows
+the resource URL and **Settings → Dashboards → Resources** link; **check setup**
+retries the read after registration. No resource is created or changed automatically.
+Late replies cannot update a closed, replaced or authority-retired guide.
+
+Use an editable custom dashboard, such as Home. HA's current built-in Overview
+does not support this custom card. The lowercase **choose dashboard** action opens
+HA's dashboard settings. Open the custom dashboard and edit the desired view,
+choose **Add card → VestaHome board**, review the selected board, and **Save** in
+HA. Home Assistant owns card placement and saving. This is a guided native-picker
+workflow, not one-click placement. Navigation leaves the workspace, so save any
+desired draft first.
 The action never publishes, edits Current, or writes dashboard/resource storage.
 
 `dashboard-handoff.js` keeps at most one temporary own-card stub intent in module
@@ -3667,6 +3818,16 @@ zero. Root-owned closed before/after traces and the reviewed screenshot are in
 the parent `artifacts/ha-history-navigation-20261122/`. Acceptance performed no
 History mutations or WPF control and does not claim whole-product UX coverage.
 
+RotationCarousel retains occurrence records in short eager and deferred modes.
+Its preview owns retained 132-cell rendering; changed glyphs still repaint and
+changed private/sync flags replace native badges. Unchanged native badges retain
+their nodes. Offscreen bounds and disposal still release unused previews. The
+regression uses the production carousel and renderer, including in-place content
+and badge changes. Compare bounded node identities rather than deep-formatting
+cyclic DOM graphs on assertion failure. The 2026-11-24 probe measured zero new
+cells on refresh versus 264–528 previously, with synthetic geometry; no native
+browser layout/GPU timing claim is implied.
+
 History uses the same keyed, non-animated reconciliation as Schedule. Unchanged
 metadata rows keep their DOM, actions and target cue when another publication
 enters the bounded list. Handlers are rebound to the current admitted entry,
@@ -3676,3 +3837,55 @@ skip any History get/list verification or pending-original recovery. The offline
 probe `node tools/benchmark_history_rows.mjs` measures actual HistoryPanel adoption
 with synthetic DOM/data and denied networking at 10 and 30 rows; its timings are
 not native browser paint or installed-server latency.
+
+Settings presentation parity (BACK-150): Scripts, Automation and Activities use
+the same 25 px content inset as Quiet Hours. Their introductory help uses the
+secondary text color and a divider before the controls. Activities retains its
+fixed scope selector, independently scrolling table and existing footer.
+Application explains that preview preferences are local to this browser and
+groups its controls between dividers at the same inset.
+
+Category move feedback matches WPF: existing categories receive a solid 2 px
+accent outline with 4 px corners only while they are the admitted target;
+Rotations no longer adds dotted borders to every category. Add category retains
+its dotted availability cue and solid active outline. Leaving a target clears
+its outline even within Library; moving into a child retains it. Both board and
+rotation gestures reject the captured source category without reading protected
+drag payloads during hover. Server-side admission and revision/receipt recovery
+remain authoritative; this local identity check only controls hover feedback.
+
+Saved, Deleted, Scheduled and History accept plain Delete through their existing
+admitted row/selection action, including action-button focus. Modified/repeated
+keys and editor input do not dispatch a mutation. History/permanent deletion
+keeps the existing review; cancellation and receipt recovery are unchanged.
+
+Dashboard cards omit the redundant Current board label. Their trailing actions
+are lowercase compose, divider, refresh, with matching 36 px height. The Add to
+HA dashboard guide centers the native board bit/name/room identity, performs
+resource detection automatically and stays quiet on success. Configuration errors
+replace the numbered handoff instructions with a red Home Assistant Configuration
+Error and repair steps. The draft reminder shares the action row. The add action
+stays visible regardless of existing card placement, under its capability gates.
+
+Board Settings uses the same native HA area icon token as the board selector;
+room names do not select substitute artwork. Missing metadata uses the neutral
+MDI location outline.
+
+The dashboard card footer vertically centers read feedback and actions in its
+36 px action row. Read text increases from 12 to 12.6 px and compose from 14 to
+14.7 px (five percent); action height and the compose/divider/refresh order stay
+unchanged. Workspace and Library typography are not affected.
+
+Room selection uses the same grouped area-picker in editing, setup and import.
+An imported missing/ambiguous room is resolved in the original setup form's
+dropdown, without a nested room dialog or Use room button. No room is admitted
+only after an explicit dropdown change when the imported location was unresolved;
+snapshot/generation retirement still blocks the old form.
+
+First-use Playground room setup appears inline in Settings' Boards content,
+never as an automatic room-only modal. An explicit dropdown choice invokes the
+existing reviewed assignment client once, including explicit No room. Closing
+Settings retires its handlers/read owner; a new mount may read fresh status
+without waiting for a retired held request. Uncertainty is retained until a
+successful fresh read, never an automatic repeat. Mounting existing admitted
+state does not reapply native metadata or recursively refresh Settings.

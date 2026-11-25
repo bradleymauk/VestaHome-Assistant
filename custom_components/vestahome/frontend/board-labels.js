@@ -73,6 +73,8 @@ export const ROTATION_LABELS=Object.freeze({
   UseInLibrary:SHARED_UI_LABELS.UseInLibrary,
   RotationLimit:SHARED_UI_LABELS.RotationLimit,
 });
+// HA-only accessible region name; not part of the reviewed WPF label set.
+export const LIBRARY_RECOVERY_LABEL='Library recovery';
 export const BOARD_LABELS=Object.freeze({
   RetryRead:SHARED_UI_LABELS.RetryRead,
   RefreshLibrary:'Refresh Library',
