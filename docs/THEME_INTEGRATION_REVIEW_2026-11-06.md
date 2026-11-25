@@ -19,9 +19,17 @@ recoloring was introduced. Refresh coalescing and detach cancellation remain.
 
 The full offline frontend gate passes 1,693 tests. New native browser cases use
 HA's real authenticated set_theme service for named/HSL/invalid/transparent
-themes; final CI and deployment acceptance are tracked in the parent report
-docs/validation/HA_LIFECYCLE_QUALIFICATION_2026-11-24.md and TODO.md. These notes
-do not claim an unobserved native browser gate or deployment passed.
+themes. Both engines pass all 12 theme cases each, including desktop profiles,
+reload/reset, draft/focus and board-finish independence. The probe lives inside
+the actual shadow tree; an unslotted light-DOM version was rejected by these
+tests and never deployed. All 24 final-source CI jobs pass at c62d322.
+
+The one runtime module was backed up over Samba and deployed; all 485 installed
+runtime hashes match qualification. HA restarted through the Codex browser,
+reconnected and exposed the new inline accent token with the original primary
+and dark surfaces. The consolidated parent report is
+docs/validation/HA_LIFECYCLE_QUALIFICATION_2026-11-24.md. Earlier pending notes
+below are historical; this review and its approved implementation are complete.
 
 Reviewed 2026-11-06. Owner scope: follow HA's primary accent color only. Keep
 VestaHome's dark surfaces, text palette and dark native controls. Do not implement

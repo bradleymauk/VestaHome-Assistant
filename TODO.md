@@ -1,5 +1,21 @@
 # VestaHome Assistant work status
 
+2026-11-24 HA-003 / BACK-123 / BACK-142 / BACK-143 / BACK-147 / BACK-148 /
+BACK-125 completion pass: full foundation 2,424 and frontend 1,693 pass; WPF
+unshown room/import/recovery packet 29 passes. Native Linux 319 passes after a
+test helper waits for the retained metadata observer before its next action.
+Fresh virtual publish/native filtered rows/actual trace, virtual room clear and
+Office restore, custom profile primary, fixed dark surfaces under host Light,
+and original profile restoration verified. A central named/HSL/fallback color
+consistency repair passes both engines' 12 theme cases each; all 24 final-source
+CI jobs pass at c62d322. One module deployed with code backup; all 485 runtime
+hashes match. Restart/readiness and final recording-off/on publication/script/
+native trace acceptance pass. Office, original preferences/profile and blank
+virtual content are restored. No fresh Activity/sensor/schema/script error;
+startup timing warnings remain separate BACK-150 follow-up. Authorized branch:
+codex/ha-lifecycle-qualification; main was not advanced and active work is preserved.
+Parent report: docs/validation/HA_LIFECYCLE_QUALIFICATION_2026-11-24.md.
+
 2026-11-24 retained paint (BACK-150 / HA-003): renderBoard avoids unchanged
 preview-marker/accessible-label writes, while current cells/glyph map/source and
 external changes remain observable. Production synthetic DOM probe: 200 unchanged

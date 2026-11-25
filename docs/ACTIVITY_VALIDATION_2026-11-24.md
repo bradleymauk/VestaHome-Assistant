@@ -1,4 +1,31 @@
 # Virtual Playground Activity qualification — 2026-11-24
+
+## Final lifecycle qualification, 22:00–22:33 Eastern
+
+All 24 final-source HA CI jobs pass at c62d322, including 319 actual HA runtime
+and seven HTTP cases plus both engines' complete browser partitions. New native
+Activity identity/rename and room-inheritance cases executed on Linux; they are
+no longer Windows-only authored checks. The attribution helper awaits the real
+retained room observer before submitting an independent synthetic action; no
+production permission or recovery rule was relaxed.
+
+Fresh 22:00:38 virtual publication verified device/integration Activity filters,
+native script subject more-info, actual cause chain and matching retained trace.
+Office was cleared and restored through the ordinary virtual editor. Its native
+device linkage and Activity Ready source survived HA restart. The accent repair
+was deployed with code backup; all 485 runtime hashes match qualification.
+
+After restart, 22:29:55 virtual publication and script execution succeeded with
+both custom recording options off and no corresponding custom rows. Original
+options were restored; 22:30:59 recorded both rows again, with real more-info,
+cause and matching executed trace. Rotation-member recording stayed off, the
+attachment was unchanged, and blank Current/draft plus Office/profile preferences
+are restored. No physical publication, stored-key read or production SQL was used.
+Final logs have startup warnings and an unrelated VIZIO error, with no new
+Activity/sensor/schema/script error. Exact evidence and the companion WPF room
+qualification are in the parent report
+docs/validation/HA_LIFECYCLE_QUALIFICATION_2026-11-24.md.
+
 ## Combined main-chat acceptance, 17:42–17:48 Eastern
 
 Supersedes the earlier pending rich-link/filter qualification below. Side-chat
