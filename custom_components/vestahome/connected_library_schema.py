@@ -56,11 +56,9 @@ def validate_connected(records, check_deadline):
         "SELECT * FROM item_ownership"
     ):
         check_deadline()
-        require(group_identity(identity) and group_identity(lineage) and private in (0, 1))
-        if owner is not None:
-            require(group_identity(owner))
-        else:
-            require(creator is None and private == 0)
+        require(group_identity(identity) and private in (0, 1))
+        # Ownership freshly validates lineage, owner and creator together. Do not
+        # parse those same canonical identities twice inside this row admission.
         Ownership(owner, creator, bool(private), lineage)
     require(
         connection.execute(

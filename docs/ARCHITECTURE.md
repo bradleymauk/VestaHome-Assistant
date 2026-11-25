@@ -1,5 +1,12 @@
 # Python foundation and boundaries
 
+Connected startup admission validates each row identity and raw SQL privacy flag,
+then uses the existing Ownership constructor to freshly validate lineage, owner
+and creator together. It does not repeat those same canonical UUID parses before
+that constructor. No ownership, role, policy, receipt or cross-row result is
+cached; coherent transaction, deadline, lineage-consistency and integrity checks
+remain unchanged.
+
 Startup item validation reuses only identical complete joined-category values
 inside each existing 64-row scan batch. Changed values, subsequent batches and
 subsequent admissions decode freshly. The coherent SQL transaction, every item's

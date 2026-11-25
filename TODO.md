@@ -1,5 +1,36 @@
 # VestaHome Assistant work status
 
+2026-11-25 deployment qualification: owner authorized qualifying/deploying all
+pending HA changes over Samba, native restart and Codex-browser acceptance.
+The candidate contains only connected-row ownership admission and centered
+retained-empty carousel text, plus their tests/owning documentation. Existing
+local gates pass 2,445 backend and 1,724 frontend tests. Exact-source hosted
+qualification, verified artifact/deployment and installed readback remain
+required; the dated local-only records below describe pre-deployment evidence.
+WPF, Firefox and both AI tabs remain untouched.
+
+2026-11-25 HA-003 / BACK-130 addendum: retained empty-rotation captions now
+span the carousel's entire grid rather than its narrow first arrow column.
+Existing minimum carousel height and centered text keep "no boards included"
+in the preview area; Saved/Deleted share the same rule. Full pinned frontend
+gate passes 1,724 tests, zero failures/skips; source text and diff checks pass.
+Local source only, not deployed. Permissions, selection, loading and recovery
+are unchanged.
+
+2026-11-25 BACK-150 / BACK-158 follow-up: connected-row startup admission
+delegates lineage/owner/creator validation once to the existing fresh Ownership
+constructor, retaining row identity/raw privacy, coherent snapshot, deadlines,
+lineage consistency and all integrity/receipt checks. No authority or cross-row
+cache. Two new corruption/freshness methods pass; full pinned offline foundation
+passes 2,445 tests, zero failures/skips. Source is local only, NOT committed,
+pushed or deployed. Installed 2c36562 remains unchanged. The profiling restart
+returns successful authenticated WPF Library reads and HTTP 200 for the public
+frontend module; Codex IAB still cannot fetch the dynamic app module, so fresh
+native timing/UI acceptance is not claimed. Preserve browser/session data and
+do not switch to Firefox. Parent STARTUP_CONTENTION_FOLLOWUP_2026-11-25.md owns
+paired measurement details and native platform-import limits; parent TODO owns
+the execution queue and owner acceptance.
+
 2026-11-25 installed follow-up (HA-003 / BACK-130 / BACK-150): ee98fcd passes all
 24 jobs (45651079403), verified bundle 45652089677; twelve runtime files deployed
 with backup and all 486 installed hashes verified. Codex restart/readiness pass.

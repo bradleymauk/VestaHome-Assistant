@@ -1,5 +1,11 @@
 # HA-003 frontend implementation and validation boundary
 
+Saved/Deleted retained rotations with no occurrences center their empty message
+across the full carousel grid, including its arrow tracks, rather than placing
+it in the first arrow column. Deferred previews remain distinct from admitted
+empty definitions; row selection, timing, actions and read/recovery owners stay
+unchanged.
+
 Advanced source uses WPF-equivalent Consolas at 13 logical pixels on the existing
 light source canvas. A presentation-only mirror colors quoted strings (Sienna),
 numbers (DarkBlue), keywords/literals (Blue), and comments (Green), following
