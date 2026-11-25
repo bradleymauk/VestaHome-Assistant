@@ -3897,6 +3897,9 @@ neither invents a next page. Empty retained rotation definitions are labeled
 "no boards included", distinct from unread/deferred previews; no occurrence is
 fabricated or recovered by rewriting stored content. Playground and guide cells
 use subtle finish-specific gray outlines; rendered board previews remain unlined.
+The 24-row rotation payload window reserves four rows behind its top and covers
+the visible rows ahead. Deferred preview growth keeps an already-visible focused
+row in view, without reclaiming a caret the user manually scrolled away from.
 
 First-use Playground room setup appears inline in Settings' Boards content,
 never as an automatic room-only modal. An explicit dropdown choice invokes the

@@ -1,5 +1,23 @@
 # VestaHome Assistant work status
 
+2026-11-25 installed follow-up (HA-003 / BACK-130 / BACK-150): ee98fcd passes all
+24 jobs (45651079403), verified bundle 45652089677; twelve runtime files deployed
+with backup and all 486 installed hashes verified. Codex restart/readiness pass.
+Live Saved/Deleted board Shift paging clears the old selection, Saved rotation
+category/timing/occurrence clicks establish focus, and a 244-row range loads the
+final nonempty previews. History and Scheduled Shift selection pass; table/list
+frames are not extra Tab stops. Deleted has no live rotations, so its positive
+cases remain fixture-qualified. No content/settings/delete action was performed.
+Fresh native Library work is 4,812 ms versus 16,106 ms on the earlier restart;
+base 2,811 ms and item rows 1,856 ms. These are uncontrolled host observations,
+not a claimed matched speedup. Follow-up in progress: deferred preview expansion
+could push the visible caret off screen, and the old 20-row backward overscan
+left too few of the 24 retained payload slots for visible compact rows. Added
+visible-window and focus-growth/manual-scroll regressions before final delivery.
+All 1,724 pinned offline frontend tests pass with no failures/skips; backend
+source is unchanged from the 2,443-test qualification. The follow-up still
+requires exact-main CI/bundle and installed retest; no protection is bypassed.
+
 2026-11-25 HA-003 / BACK-130 / BACK-150 follow-up: non-action rotation row
 clicks and carousel occurrence clicks establish the roving row caret, preserving
 Ctrl/Shift intent exactly once. Shift navigation continues through Saved/Deleted

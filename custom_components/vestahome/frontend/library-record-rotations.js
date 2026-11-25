@@ -154,7 +154,7 @@ export class LibraryRecordRotations{
     const page=Math.max(1,Math.floor(this.list.clientHeight/(this.rows.get(entries[index].id)?.row.getBoundingClientRect().height||180))||1),delta=event.key==='PageDown'?page:event.key==='PageUp'?-page:event.key==='ArrowDown'?1:event.key==='ArrowUp'?-1:0,next=event.key==='Home'?0:event.key==='End'?entries.length-1:Math.max(0,Math.min(entries.length-1,index+delta));
     if(event.shiftKey&&!this.anchor)this.anchor=entries[index].id;
     if(!(event.ctrlKey||event.metaKey)||event.shiftKey||event.key===' ')this.select(entries[next],event);else this.focusRecord(entries[next].id);
-    this.rows.get(entries[next].id)?.row.scrollIntoView?.({block:'nearest'});this.queueWindow(Math.max(0,next-LIBRARY_RECORD_ROTATION_BATCH));
+    this.rows.get(entries[next].id)?.row.scrollIntoView?.({block:'nearest'});this.queueWindow(Math.max(0,next-(LIBRARY_RECORD_ROTATION_WINDOW-LIBRARY_RECORD_ROTATION_BATCH)));
   }
   async selectCategory(category){
     if(this.blocked()||this.section!=='rotations'||!this.catalog||category&&!this.catalog.categories.some(row=>row.id===category))return;
@@ -172,7 +172,9 @@ export class LibraryRecordRotations{
   scroll(){
     if(!this.scope||this.section!=='rotations')return;const rows=[...this.rows.values()],top=this.list.getBoundingClientRect().top;let low=0,high=rows.length;
     while(low<high){const middle=(low+high)>>1;if(rows[middle].row.getBoundingClientRect().bottom<top)low=middle+1;else high=middle;}
-    this.queueWindow(Math.max(0,low-LIBRARY_RECORD_ROTATION_BATCH));
+    // Keep four rows behind the viewport, not twenty: a 24-row window must
+    // cover the visible rows below its top as well as the previous overscan.
+    this.queueWindow(Math.max(0,low-(LIBRARY_RECORD_ROTATION_WINDOW-LIBRARY_RECORD_ROTATION_BATCH)));
   }
   queueWindow(start){
     if(this.windowRead&&!this.windowRead.retired&&this.windowRead.start===start&&this.windowRead.count===LIBRARY_RECORD_ROTATION_WINDOW&&this.windowRead.category===this.category)return;
@@ -218,9 +220,15 @@ export class LibraryRecordRotations{
       for(const [id,value]of await this.readPayloads(scope,missing,check))next.set(id,value);
       await libraryRecordRotationPolicy(this.owner.client,scope,check);check();
       const top=this.list.scrollTop,left=this.list.scrollLeft,focused=this.workspace.shadowRoot.activeElement,record=focused?.closest?.('[data-record]')?.dataset.record;
-      const changed=category!==this.category;this.payloads=next;
+      const changed=category!==this.category,focusedRow=record&&this.list.contains(focused)?this.rows.get(record)?.row:null;
+      const frame=focusedRow?.getBoundingClientRect&&this.list.getBoundingClientRect(),before=focusedRow?.getBoundingClientRect();
+      const keepVisible=!changed&&frame&&before&&before.bottom>frame.top&&before.top<frame.bottom;
+      this.payloads=next;
       if(changed){this.category=category;this.selection.clear();this.anchor=null;this.renderCategories();this.render();}else this.paint();
       if(record&&!this.list.contains(focused))(this.rows.get(record)?.choice??this.list).focus({preventScroll:true});this.list.scrollTop=changed?0:top;this.list.scrollLeft=changed?0:left;
+      // Deferred pixels can grow rows above the caret. Retain an already-visible
+      // focused row, but never pull a manually scrolled-away caret back on screen.
+      if(keepVisible&&this.rows.get(record)?.row===focusedRow){const after=focusedRow.getBoundingClientRect();if(after.top<frame.top||after.bottom>frame.bottom)focusedRow.scrollIntoView?.({block:'nearest',inline:'nearest'});}
     }catch(error){
       if(!current()||!this.windowEligible()){if(current())this.retireWindow(true);return;}
       this.retireWindow();
