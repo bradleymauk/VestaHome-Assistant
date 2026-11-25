@@ -1,5 +1,15 @@
 # VestaHome Assistant work status
 
+2026-11-25 dashboard follow-up: owner resumed deployment with the paused startup
+and empty-rotation candidate, then requested a 25% increase in BOTH card width
+and height, vertically centered footer message/actions and NO font increase.
+The card preserves its measured desktop aspect as the native dashboard grid
+widens; the flex footer consumes the remaining below-board space without an
+empty notice spacer. Status/compose remain 12.6/14.7 px and actions 36 px.
+Full pinned frontend passes 1,724 tests, zero failures/skips. Native section/card
+layout changes, exact-source CI/artifact, Samba deployment/restart and measured
+installed acceptance remain required. No WPF, Firefox or AI changes.
+
 2026-11-25 deployment qualification: owner authorized qualifying/deploying all
 pending HA changes over Samba, native restart and Codex-browser acceptance.
 The candidate contains only connected-row ownership admission and centered

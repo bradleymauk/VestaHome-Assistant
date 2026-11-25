@@ -1,5 +1,13 @@
 # HA-003 frontend implementation and validation boundary
 
+Dashboard cards retain their observed 500:315.15625 desktop aspect as the native
+dashboard grid widens them. This enlarges width and height together without
+scaling typography or 36 px action targets. A flex footer centers read status
+and compose/refresh actions in the remaining space below the board; empty notice
+spacers are suppressed, while nonempty failure notices remain visible. Status
+and compose text retain their existing 12.6/14.7 px sizes. Short/narrow desktop
+layouts retain the minimum content height rather than clipping content.
+
 Saved/Deleted retained rotations with no occurrences center their empty message
 across the full carousel grid, including its arrow tracks, rather than placing
 it in the first arrow column. Deferred previews remain distinct from admitted

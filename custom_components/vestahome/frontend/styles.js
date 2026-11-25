@@ -360,10 +360,17 @@ export const styles = `
   .dashboard-handoff input { width:100%;box-sizing:border-box; }
   .board-action-rail { display:flex;flex-direction:column;gap:8px;border-left:1px solid var(--divider-color);padding-left:8px;align-self:end; }
   .card-board-actions{display:flex;align-items:center;gap:8px;margin-inline-start:auto;}
-  .card-shell>.foot{align-items:center;min-block-size:36px;}
+  /* Preserve the measured desktop card proportions when HA widens its grid
+     slot, while typography and action targets keep their original size. */
+  ha-card:has(>.card-shell){display:flex;flex-direction:column;aspect-ratio:500/315.15625;}
+  ha-card>.card-shell{display:flex;flex-direction:column;flex:1;box-sizing:border-box;padding-block-end:0;}
+  .card-shell>.heading,.card-shell>.board{flex:none;}
+  .card-shell>.foot{align-items:center;min-block-size:84px;margin-top:0;flex:1;}
   .card-shell>.foot>[data-health],.card-shell>.foot>.read-feedback{align-self:center;}
   .card-shell>.foot [data-health]{font-size:12.6px;}
   .card-shell>.foot [data-compose]{font-size:14.7px;}
+  .card-shell>[data-notice]:empty{display:none;}
+  .card-shell>[data-notice]:not(:empty){padding-block-end:18px;}
   .settings-board-location ha-icon{--mdc-icon-size:20px;color:var(--vh-text-accent);width:20px;height:20px;flex:none;}
   :host .card-board-actions [data-compose]{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;height:36px;min-height:36px;padding:0 14px;}
   .dashboard-handoff [data-board]{display:flex;justify-content:center;margin-block:20px;}
