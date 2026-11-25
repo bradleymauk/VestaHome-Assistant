@@ -1,5 +1,11 @@
 # VestaHome Assistant
 
+For joined-category admission measurements, use the pinned Python with
+`-B -W error -m tools.category_validation_probe`. It alternates previous/current
+full startup admission over disposable 400/2,500-board stores and compares exact
+metadata. Decoder counting is separate from timing; no live paths/network are
+accepted. Large-case improvement does not establish an installed speedup.
+
 Start with [TODO.md](TODO.md) for current source/deployment evidence. The parent
 VestaHome TODO.md owns the reconciled product roadmap and owner-involvement tags;
 dated reports below do not create competing priorities. HA implements the shared

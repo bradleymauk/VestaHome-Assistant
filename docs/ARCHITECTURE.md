@@ -1,5 +1,11 @@
 # Python foundation and boundaries
 
+Startup item validation reuses only identical complete joined-category values
+inside each existing 64-row scan batch. Changed values, subsequent batches and
+subsequent admissions decode freshly. The coherent SQL transaction, every item's
+payload/metadata/tags, rank and per-row deadline remain. This is bounded structural
+validation reuse, not retained authority, policy, generation or receipt evidence.
+
 Native room presentation has one grouped area-picker in editing/setup/import.
 Missing imported location reconciliation stays in the originating form and
 requires an explicit choice, including No room; snapshot/generation retirement

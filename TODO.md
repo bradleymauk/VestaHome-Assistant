@@ -1,5 +1,24 @@
 # VestaHome Assistant work status
 
+2026-11-25 BACK-150 / ENG-005 / ENG-009 / BACK-158 / BACK-145 / BACK-159:
+deployed the exact green-main 9e23bf7 bundle's six pending frontend modules over
+Samba, backed up originals and verified all 486 runtime hashes. Codex in-app
+restart, virtual readiness and Library/Advanced manual keyboard tab checks pass;
+idle recovery region is outside the footer. Active uncertainty/zoom remain open.
+Fresh setup totals 17,712 ms; Library 16,106 ms and loop lag 45 ms. A candidate
+64-row-batch joined-category reuse reduces 2,500 decodes to 40; paired large starts
+improve 5-8%, small timings vary. Corruption/deadline/fresh-admission regressions
+pass. This backend candidate is NOT in the initial frontend deployment. Added
+disposable worker path/original tests and four real-HA external HTTP/WS fault
+cases; Linux qualification remains required. No production worker or authority
+cache is introduced. Parent evidence: VestaHome
+docs/validation/PERFORMANCE_HARDENING_2026-11-25.md.
+Full pinned offline foundation now passes 2,443 tests and frontend passes 1,714,
+zero failures/skips. WPF's independent audited Release packet passes 413; the
+uncontrolled normal startup is responsive, reaches Library ready in 4,115 ms and
+retains four distinct catalog holds. Apparent legacy paths have current callers
+or retained-original/backup duties; none was proven safe to remove speculatively.
+
 Current execution order and owner-involvement tags are owned by the parent
 VestaHome TODO.md, section "Prioritized product roadmap — reconciled 2026-11-25"
 (BACK-130 / BACK-150 / HA-003 and the existing feature IDs). This file records

@@ -1,5 +1,14 @@
 # Isolated Linux Home Assistant test environment
 
+BACK-145's tests_ha_frontend/test_worker_isolation.py uses this same real HA
+HTTP/WebSocket fixture with a test-only async adapter waiting on an isolated
+synthetic child. A separate thread owns client/deadline clocks. Non-yielding,
+locked-store and pre/post-claim exits must leave HA responsive; claims remain
+absent or exactly uncertain as appropriate. Child paths require the owned
+artifacts/ha-frontend-tests root and explicit disposable marker; child networking
+is denied. Windows offline tests prove path rejection and single-original recovery,
+not native HA isolation. No production worker/service or permission change is made.
+
 HA frontend validation is desktop-only. Browser cases use desktop widths 1280
 and 800, retaining every interaction/assertion and engine partition. Do not add
 phone/mobile viewport tests or emulation without the owner's explicit resumption.

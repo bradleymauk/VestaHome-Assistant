@@ -28,6 +28,10 @@ class ValidationItemScanTests(unittest.TestCase):
             ("UPDATE items SET name_key=x'010203' WHERE id=(SELECT id FROM items LIMIT 1)", ()),
             ("UPDATE items SET payload='{}' WHERE id=(SELECT id FROM items LIMIT 1)", ()),
             (
+                "UPDATE categories SET name_key=x'010203' WHERE id=(SELECT category_id FROM items LIMIT 1)",
+                (),
+            ),
+            (
                 "UPDATE items SET rank=9223372036854775806 WHERE id=(SELECT id FROM items LIMIT 1)",
                 (),
             ),
@@ -83,5 +87,39 @@ class ValidationItemScanTests(unittest.TestCase):
                 self.assertIs(caught.exception, expected)
                 self.assertEqual(checks, 3)
                 self.assertEqual(connection.execute("SELECT count(*) FROM items").fetchone(), (64,))
+        finally:
+            fixture.close()
+
+    def test_category_reuse_never_survives_another_admission(self):
+        fixture = Fixture(128)
+        try:
+            with closing(fixture.repository.database._connect(readonly=False)) as connection:
+                connection.execute("BEGIN IMMEDIATE")
+                records = ConnectedRecords(connection, 0)
+                library_validation_items.validate_items(records, lambda: None, 2**63 - 1)
+                connection.execute(
+                    "UPDATE categories SET name_key=x'010203' WHERE id=(SELECT category_id FROM items LIMIT 1)"
+                )
+                with self.assertRaises(LibraryStorageError):
+                    library_validation_items.validate_items(records, lambda: None, 2**63 - 1)
+                connection.rollback()
+        finally:
+            fixture.close()
+
+    def test_repeated_category_values_are_revalidated_at_the_batch_boundary(self):
+        fixture = Fixture(128)
+        decode = library_validation_items.category_metadata_fields
+        try:
+            with (
+                closing(fixture.repository.database._connect(readonly=True)) as connection,
+                patch.object(
+                    library_validation_items, "category_metadata_fields", wraps=decode
+                ) as admit,
+            ):
+                connection.execute("BEGIN")
+                library_validation_items.validate_items(
+                    ConnectedRecords(connection, 0), lambda: None, 2**63 - 1
+                )
+                self.assertEqual(admit.call_count, 2)
         finally:
             fixture.close()

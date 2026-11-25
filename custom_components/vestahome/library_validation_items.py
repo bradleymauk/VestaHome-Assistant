@@ -15,10 +15,16 @@ def validate_items(records, check_deadline, rank):
     )
     try:
         while batch := cursor.fetchmany(64):
+            # Reuse only identical joined values inside this bounded read batch.
+            # A new batch/call and any changed field require fresh admission.
+            categories = set()
             for row in batch:
                 check_deadline()
                 fields = records._item_fields(row[:12])
-                category_metadata_fields(row[12:18])
+                category = row[12:18]
+                if category not in categories:
+                    category_metadata_fields(category)
+                    categories.add(category)
                 tags = HashtagSet() if row[18] is None else HashtagSet.from_json(row[18])
                 item = LibraryItem(**fields, tags=tags)
                 if item.order > rank:
