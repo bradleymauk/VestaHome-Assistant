@@ -1,11 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {DashboardHandoff,dashboardResourceStatus,prepareDashboardCard,dashboardCardStub,observeDashboardContext,retireDashboardCard,openDashboardRoute,DASHBOARD_RESOURCE,DASHBOARD_ROUTE,DASHBOARD_RESOURCES_ROUTE} from '../custom_components/vestahome/frontend/dashboard-handoff.js';
+import {DashboardHandoff,dashboardResourceForModule,dashboardResourceStatus,prepareDashboardCard,dashboardCardStub,observeDashboardContext,retireDashboardCard,openDashboardRoute,DASHBOARD_RESOURCE,DASHBOARD_ROUTE,DASHBOARD_RESOURCES_ROUTE} from '../custom_components/vestahome/frontend/dashboard-handoff.js';
 
 function hass(boards=[{entry_id:'one',name:'One'}]){
   const calls=[],value={connection:{connected:true},user:{id:'admin-a',is_admin:true}};
   value.callWS=async command=>{calls.push(command);return {boards};};return {value,calls};
 }
+
+test('Dashboard resource uses the current public module directory so relative styles retire with a deployment',()=>{
+  for(const revision of ['a'.repeat(24),'0123456789abcdef01234567']){
+    const directory=`/vestahome-static/${revision}/`;
+    const resource=dashboardResourceForModule('http://vestahome.invalid'+directory+'dashboard-handoff.js');
+    assert.equal(resource,directory+'index.js');
+    assert.equal(new URL('./styles.js','http://vestahome.invalid'+resource).pathname,directory+'styles.js');
+  }
+  for(const path of ['/vestahome-static/dashboard-handoff.js','/unrelated/'+ 'a'.repeat(24)+'/dashboard-handoff.js','/vestahome-static/not-a-revision/dashboard-handoff.js'])assert.equal(dashboardResourceForModule('http://vestahome.invalid'+path),'/vestahome-static/index.js');
+  assert.equal(dashboardResourceForModule(import.meta.url),'/vestahome-static/index.js');
+});
 
 test('Dashboard setup reads registered modules, accepts cache versions and rejects unrelated or wrong-type resources',async()=>{
   for(const [resources,expected] of [

@@ -1,5 +1,14 @@
 # HA-003 frontend implementation and validation boundary
 
+The dashboard setup guide derives its resource URL from the current public
+content-version directory, matching the workspace panel. Versioning just the
+index query does not change relative stylesheet/module cache URLs. After a code
+deployment/restart, update the existing HA JavaScript resource through native
+Resources to that current directory and reload the dashboard. Setup admission
+requires the same-origin, current module path; it does not silently write HA
+resource/dashboard configuration or grant publication authority. File-based
+offline fixtures retain the stable unversioned path.
+
 Dashboard cards retain their observed 500:315.15625 desktop aspect as the native
 dashboard grid widens them. This enlarges width and height together without
 scaling typography or 36 px action targets. A flex footer centers read status

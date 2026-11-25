@@ -1,7 +1,13 @@
 import {dialogChrome} from './dialog-chrome.js';
 import {boardIdentity} from './board-identity.js';
 
-export const DASHBOARD_RESOURCE='/vestahome-static/index.js';
+// Version the directory, not only the entrypoint query: relative ES module
+// imports otherwise retain their old cache URLs when a stylesheet changes.
+export function dashboardResourceForModule(moduleUrl){
+  const url=new URL(moduleUrl);
+  return /^\/vestahome-static\/[a-f0-9]{24}\/[^/]+\.js$/.test(url.pathname)?new URL('./index.js',url).pathname:'/vestahome-static/index.js';
+}
+export const DASHBOARD_RESOURCE=dashboardResourceForModule(import.meta.url);
 export const DASHBOARD_ACTION_LABEL='Add to HA dashboard';
 export const DASHBOARD_ROUTE='/config/lovelace/dashboards';
 export const DASHBOARD_RESOURCES_ROUTE='/config/lovelace/resources';

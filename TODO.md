@@ -1,5 +1,16 @@
 # VestaHome Assistant work status
 
+2026-11-25 HA-003 / BACK-150 / BACK-157 reversion investigation: installed
+4dcdfa8 hashes remain correct, but both current Home cards load old stylesheet
+rules through the unversioned resource graph. Index query versioning and ordinary
+reload do not retire relative module URLs. The guide now derives its resource
+from the current content-version directory already served by frontend setup.
+Fresh source tests cover independent relative style URLs and same-origin/path
+admission. Preserve both user card instances and current grid configuration;
+no layout reset/removal, WPF, Firefox, AI or stored-key access. Qualification,
+verified follow-up deployment/restart, native resource update and repeated live
+reload acceptance remain required before closing this observed cache defect.
+
 2026-11-25 dashboard follow-up: owner resumed deployment with the paused startup
 and empty-rotation candidate, then requested a 25% increase in BOTH card width
 and height, vertically centered footer message/actions and NO font increase.
