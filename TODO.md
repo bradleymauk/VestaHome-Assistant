@@ -10,7 +10,8 @@ Fresh setup totals 17,712 ms; Library 16,106 ms and loop lag 45 ms. A candidate
 improve 5-8%, small timings vary. Corruption/deadline/fresh-admission regressions
 pass. This backend candidate is NOT in the initial frontend deployment. Added
 disposable worker path/original tests and four real-HA external HTTP/WS fault
-cases; Linux qualification remains required. No production worker or authority
+cases. Qualification 45644840191 passes all 24 jobs at source e5edafd, including
+319 native HA and 11 HTTP tests. No production worker or authority
 cache is introduced. Parent evidence: VestaHome
 docs/validation/PERFORMANCE_HARDENING_2026-11-25.md.
 Full pinned offline foundation now passes 2,443 tests and frontend passes 1,714,
@@ -18,6 +19,10 @@ zero failures/skips. WPF's independent audited Release packet passes 413; the
 uncontrolled normal startup is responsive, reaches Library ready in 4,115 ms and
 retains four distinct catalog holds. Apparent legacy paths have current callers
 or retained-original/backup duties; none was proven safe to remove speculatively.
+Source e5edafd is preserved on main; current main gates and the verified bundle
+remain required for delivery. Subsequent backend deployment and native startup
+comparison are recorded in the parent report, separately from the initial
+six-file frontend deployment. Do not infer installed state from Git publication.
 
 Current execution order and owner-involvement tags are owned by the parent
 VestaHome TODO.md, section "Prioritized product roadmap — reconciled 2026-11-25"

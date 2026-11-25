@@ -8,6 +8,10 @@ absent or exactly uncertain as appropriate. Child paths require the owned
 artifacts/ha-frontend-tests root and explicit disposable marker; child networking
 is denied. Windows offline tests prove path rejection and single-original recovery,
 not native HA isolation. No production worker/service or permission change is made.
+Qualification 45644840191 at source e5edafd passes all 24 jobs: 319 native HA
+tests and 11 actual HTTP tests, including the four worker faults. This establishes
+the disposable adapter proof, not production containment, packaged supervision or
+installed-device failure isolation.
 
 HA frontend validation is desktop-only. Browser cases use desktop widths 1280
 and 800, retaining every interaction/assertion and engine partition. Do not add
