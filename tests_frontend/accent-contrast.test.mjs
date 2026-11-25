@@ -40,7 +40,7 @@ test('Browser-normalized colors and unavailable primary colors keep action fills
  for(const [accent,normalized,expected] of [['rebeccapurple','rgb(102, 51, 153)','rgb(102, 51, 153)'],['hsl(270 50% 40%)','rgb(102, 51, 153)','rgb(102, 51, 153)'],['bad color','','#18bcf2'],['transparent','rgba(0, 0, 0, 0)','#18bcf2'],['currentColor','','#18bcf2'],['','','#18bcf2']]){
   const frames=[],writes=new Map();let removed=0,appended=0;
   const probe={hidden:false,style:{},remove:()=>removed++};
-  const host={isConnected:true,append:()=>appended++,style:{setProperty:(key,value)=>writes.set(key,value)},ownerDocument:{createElement:()=>probe,defaultView:{requestAnimationFrame:callback=>(frames.push(callback),frames.length),getComputedStyle:node=>node===probe?{color:normalized}:{getPropertyValue:key=>key==='--primary-color'?accent:'#3a3f44'}}}};
+  const host={isConnected:true,shadowRoot:{append:()=>appended++},append:()=>assert.fail('A custom element probe must be in its rendered shadow tree'),style:{setProperty:(key,value)=>writes.set(key,value)},ownerDocument:{createElement:()=>probe,defaultView:{requestAnimationFrame:callback=>(frames.push(callback),frames.length),getComputedStyle:node=>node===probe?{color:normalized}:{getPropertyValue:key=>key==='--primary-color'?accent:'#3a3f44'}}}};
   scheduleAccentRefresh(host);frames.shift()();
   assert.equal(writes.get('--vh-accent-color'),expected);assert.ok(contrast(writes.get('--vh-text-on-accent'),expected)>=4.5);assert.ok(contrast(writes.get('--vh-text-accent'),'#3a3f44')>=4.5);
   assert.equal(appended,removed);scheduleAccentRefresh(host);frames.shift()();assert.equal(appended,removed);

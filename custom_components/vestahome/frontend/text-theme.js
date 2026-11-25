@@ -19,7 +19,8 @@ function resolvedAccent(host,value){
   if(!probe)return '#18bcf2';
   probe.hidden=true;probe.style.color=value;
   if(!probe.style.color)return '#18bcf2';
-  try{host.append(probe);const normalized=document.defaultView.getComputedStyle(probe).color;return parse(normalized)?normalized:'#18bcf2';}
+  // Unslotted light-DOM children of a custom element have no computed color.
+  try{(host.shadowRoot||host).append(probe);const normalized=document.defaultView.getComputedStyle(probe).color;return parse(normalized)?normalized:'#18bcf2';}
   finally{probe.remove();}
 }
 export function accentPalette(accent,surface='#1b1e21',additionalSurfaces=[]){

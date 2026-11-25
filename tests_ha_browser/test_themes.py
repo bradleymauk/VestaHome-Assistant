@@ -295,6 +295,7 @@ async def test_native_theme_color_forms_keep_fill_and_foreground_consistent(
 ):
     workspace = await open_workspace(installation, browser_page, 1280)
     with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        await workspace.locator("[data-input]").focus()
         await select_backend_theme(workspace, name)
         await assert_workspace_theme(workspace, COLOR_FORMS[name][1])
         contrast = await measure_workspace_contrast(workspace)
