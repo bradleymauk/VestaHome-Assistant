@@ -39,6 +39,9 @@ class PlaygroundCoordinator(PresentationSource):
         from .publication_events import PublicationEvents
 
         self.publication_events = PublicationEvents(hass, target_id, virtual=True)
+        from .activity import BoardActivity
+
+        self.activity = BoardActivity(hass, target_id)
         self._owner = owner
         self._target_id = target_id
         self._action_provider = action_provider
@@ -74,6 +77,10 @@ class PlaygroundCoordinator(PresentationSource):
         return dict(self._visual_transition) if self._visual_transition is not None else None
 
     def _accept(self, snapshot, options=None):
+        if options is not None:
+            self.activity.acknowledged(snapshot.message)
+        else:
+            self.activity.observed(snapshot.message)
         self._snapshot = snapshot
         self._visual_transition = dict(options) if options is not None else None
         self.last_observed_at = (

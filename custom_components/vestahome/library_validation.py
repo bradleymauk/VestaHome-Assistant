@@ -9,6 +9,7 @@ from .library_database import LibraryDatabase, LibraryMetadata, LibraryStorageEr
 from .library_playground import read as read_playground
 from .library_receipts import RECEIPT_WINDOW, decode_result
 from .library_schema import SCHEMA_VERSION, schema_statements
+from .setup_work import validation_section
 
 VALIDATION_SECONDS = 30
 BATCH_SIZE = 64
@@ -67,7 +68,8 @@ def validate(records, *, catalog_text=None, catalog_version=None):
             from .owned_merge_schema import validate as validate_merge
 
             if present(connection):
-                validate_merge(connection)
+                with validation_section("merge"):
+                    validate_merge(connection)
                 expected += STATEMENTS
         from . import rotation_delivery_feed
 
@@ -89,18 +91,22 @@ def validate(records, *, catalog_text=None, catalog_version=None):
             if rotation_history_savers.present(connection):
                 rotation_history_savers.validate(connection, check_deadline)
                 expected += (rotation_history_savers.STATEMENT,)
-        result = _validate(records, check_deadline, expected, version)
+        with validation_section("base"):
+            result = _validate(records, check_deadline, expected, version)
         from .library_tag_records import validate as validate_tags
 
-        validate_tags(records, check_deadline)
+        with validation_section("tags"):
+            validate_tags(records, check_deadline)
         if catalog_text is not None:
             from .library_catalog_schema import validate_catalog_records
 
-            validate_catalog_records(records, catalog_text, check_deadline, version=version)
+            with validation_section("catalog"):
+                validate_catalog_records(records, catalog_text, check_deadline, version=version)
             if version == 7:
                 from .connected_library_schema import validate_connected
 
-                validate_connected(records, check_deadline)
+                with validation_section("connected"):
+                    validate_connected(records, check_deadline)
         check_deadline()
         return result
     except ValueError, TypeError, OverflowError, RecursionError, sqlite3.Error:
@@ -170,10 +176,10 @@ def _validate(records, check_deadline, expected, version):
         ).fetchone()
         is None
     )
-    for (identity,) in _rows(connection, "SELECT id FROM items"):
-        check_deadline()
-        item = records.item(identity)
-        _require(item.order <= rank)
+    from .library_validation_items import validate_items
+
+    with validation_section("item_rows"):
+        validate_items(records, check_deadline, rank)
     for identity, revision in _rows(connection, "SELECT id,revision FROM markers"):
         check_deadline()
         _identity(identity)

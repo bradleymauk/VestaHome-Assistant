@@ -393,6 +393,10 @@ class LibraryService:
             self._state = "failed"
 
     async def _perform(self, call):
+        from .setup_work import SetupWork
+
+        if isinstance(call, SetupWork):
+            call.dispatch()
         changes = getattr(self, "refresh_changes", None)
         if changes is not None:
             changes.bind_sources()
@@ -411,6 +415,9 @@ class LibraryService:
         except Exception as error:
             _unexpected_failure(error)
             return _Outcome(failure="library_unavailable")
+        finally:
+            if isinstance(call, SetupWork):
+                call.returned()
 
     async def _wait(self, task):
         try:
@@ -448,6 +455,8 @@ class LibraryService:
             self._worker.set_result(_Outcome())
 
     def _launch(self, call, *, read=False, ready=None, maintenance=False):
+        from .setup_diagnostics import setup_work
+
         if self._work.full_for(maintenance):
             raise LibraryStorageError("library_busy")
         if self._worker is None or self._worker.done():
@@ -460,7 +469,7 @@ class LibraryService:
             if ready is not None:
                 ready()
 
-        return self._work.submit(call, admitted, read=read, maintenance=maintenance)
+        return self._work.submit(setup_work(call), admitted, read=read, maintenance=maintenance)
 
     async def _backup_call(self, call):
         """Trusted backup-marker writer; reserved admission never bypasses closed storage."""

@@ -7,7 +7,7 @@ export const BOARD_TEXT=Object.freeze({
   networkAddressHelp:P.SetupAddressHelp,
   boardId:'Board ID',boardIdHelp:'In the Vestaboard app, open Settings, then Current Vestaboard. Copy the Board ID below the board name.',
   tokenRequestUrl:'https://www.vestaboard.com/local-api',
-  edit:'Edit board',boardName:'Name',color:'Color',appearance:'Board appearance',save:'save board',manualReads:'Automatic reads off',automaticReads:'Automatic reads (30 minutes)',
+  edit:'Edit board',boardName:'Name',color:'Color',appearance:'Board appearance',save:'save board',manualReads:'Automatic Reads:\noff',automaticReads:'Automatic Reads:\n{minutes} minutes',
   editHelp:'Edit board name, Local API address and preferences. Address changes must pass a new authenticated read before saving.',
   pollInterval:'Polling interval (minutes)',
   pollIntervalInvalid:'Enter a polling interval from 5 to 180 minutes.',
@@ -43,5 +43,5 @@ export const BOARD_TEXT=Object.freeze({
   keyHelp:'Only the explicitly entered key is submitted to Home Assistant’s native configuration flow. It is never stored in this page or the recovery journal.',
   setupFailed:'Connection setup was not confirmed. Check the address and key, or refresh Boards before retrying an uncertain save.',
   setupErrors:Object.freeze({invalid_board_id:'Enter the Board ID copied from the Vestaboard app.',duplicate_configuration_board_id:'This Board ID is already configured. Edit the existing board to update its address.',duplicate_configuration_name:P.ImportDuplicateName,duplicate_configuration_endpoint:P.ImportDuplicateEndpoint,invalid_configuration_file:'The configuration could not be imported. Check the file version, board details and connection, then try again.',duplicate_configuration:'A Vestaboard with this name or address already exists. Edit the existing board in Settings, or change the name in the configuration file.',invalid_name:'Enter a board name between 1 and 256 characters.',invalid_area:'Choose an existing Home Assistant Room before continuing.',invalid_origin:'Enter a valid HTTP board address.',address_unreachable:'Unable to reach the board. Check its address, port and network connection.',invalid_key:'Enter a key or enablement token without whitespace or control characters.',invalid_auth:verificationFailed,cannot_connect:verificationFailed,invalid_response:verificationFailed,board_type_mismatch:P.SetupBoardTypeMismatch}),
-  testDone:'Connection read succeeded. Nothing was published.',testFailed:'Connection test failed. Last observed content is retained.',
+  testDone:'Connection read succeeded.',testFailed:'Connection test failed. Last observed content is retained.',
 });

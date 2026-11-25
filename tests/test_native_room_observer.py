@@ -106,6 +106,31 @@ class NativeRoomObserverTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioT
         self.assertEqual(self.devices.writes, [])
         self.assertEqual(self.entries.writes, [])
 
+    async def test_unchanged_signals_and_catalog_edits_do_not_reinspect_combined_save(self):
+        observed = []
+
+        async def observe(before, after, admission):
+            admission()
+            observed.append((before, after))
+
+        self.observer.observe = observe
+        generation = await self.generation()
+        for _ in range(100):
+            await self.fire()
+        self.assertEqual(observed, [])
+        self.assertEqual(await self.generation(), generation)
+        self.floor["name"] = "Renamed floor"
+        await self.fire("floor")
+        self.assertEqual(observed, [])
+        self.assertEqual(await self.generation(), generation + 1)
+        self.devices.device.area_id = "area-b"
+        await self.fire()
+        self.assertEqual(len(observed), 1)
+        self.assertNotEqual(*observed[0])
+        self.assertEqual(await self.generation(), generation + 2)
+        await self.fire()
+        self.assertEqual(len(observed), 1)
+
     async def test_completed_native_save_then_external_room_remains_healthy_and_invalidates(self):
         async def execute(call):
             return call()

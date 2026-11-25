@@ -1,7 +1,7 @@
 // The Guide shares logical cell rendering, enlarged to WPF's 60x66 samples.
 export function guideBit(workspace,value){
   if(value==='Heart'||value==='Degree')value=workspace.specialBit||'Heart';
-  const visual=document.createElement('span');visual.className='cell';visual.textContent=workspace.capabilities.display[value]||(value==='Heart'?'♥':'');visual.dataset.color=value;visual.setAttribute('aria-label',value);return visual;
+  const visual=document.createElement('span');visual.className='cell';visual.textContent=workspace.capabilities.display[value]||(value==='Heart'?'♥':'');visual.dataset.color=value;visual.dataset.finish=workspace.getAttribute?.('finish')||'Black';visual.setAttribute('aria-label',value);return visual;
 }
 
 export class GuideBitHover {

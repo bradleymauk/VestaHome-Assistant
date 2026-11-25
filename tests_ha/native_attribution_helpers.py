@@ -88,6 +88,13 @@ class NativeLifecycle:
         return entry
 
     async def command(self, user, action="read", settings=None):
+        await self.hass.async_block_till_done()
+        observer = self.owner.native_room_observer
+        if observer is not None:
+            # Registry setup now also creates the native Activity source. HA's
+            # idle helper excludes this retained task; settle its real metadata
+            # invalidation before this fixture submits an independent action.
+            await observer.drain()
         client, responses = connection(self.hass, user=user)
         command = {"id": 1, "type": "vestahome/board_management", "action": action}
         if settings is not None:

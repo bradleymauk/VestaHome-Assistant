@@ -100,11 +100,15 @@ class LibraryDatabase:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         if version != expected_version:
             raise LibraryStorageError("unsupported_library_schema")
-        if integrity and (
-            connection.execute("PRAGMA quick_check(1)").fetchone() != ("ok",)
-            or connection.execute("PRAGMA foreign_key_check").fetchone() is not None
-        ):
-            raise LibraryStorageError("invalid_library_store")
+        if integrity:
+            from .setup_work import validation_section
+
+            with validation_section("integrity"):
+                if (
+                    connection.execute("PRAGMA quick_check(1)").fetchone() != ("ok",)
+                    or connection.execute("PRAGMA foreign_key_check").fetchone() is not None
+                ):
+                    raise LibraryStorageError("invalid_library_store")
         rows = connection.execute(
             "SELECT collection_id, generation, category_count FROM collection LIMIT 2"
         ).fetchall()

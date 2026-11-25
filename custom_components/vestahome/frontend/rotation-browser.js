@@ -76,7 +76,7 @@ export class RotationBrowser{
   }
   startDrag(value,row,event){
     if(!this.canQueue(value,'move')||!event.dataTransfer||event.target.closest('[data-record-action]')){event.preventDefault();return;}
-    event.stopPropagation();this.finishDrag();this.drag={id:value.id,revision:value.revision,epoch:this.editor.epoch,scope:this.editor.scope,...(this.editor.navigation.collection?{collection:this.editor.navigation.collection}:{})};event.dataTransfer.clearData();event.dataTransfer.setData('text/vestahome-rotation',this.editor.scope+':'+value.id);event.dataTransfer.effectAllowed='move';this.editor.owner.library?.classList.add('rotation-category-dragging');const preview=row.querySelector('.board');if(preview)this.dragPreview=libraryDragPreview(preview,event);
+    event.stopPropagation();this.finishDrag();this.drag={id:value.id,revision:value.revision,category_id:value.category_id,epoch:this.editor.epoch,scope:this.editor.scope,...(this.editor.navigation.collection?{collection:this.editor.navigation.collection}:{})};event.dataTransfer.clearData();event.dataTransfer.setData('text/vestahome-rotation',this.editor.scope+':'+value.id);event.dataTransfer.effectAllowed='move';this.editor.owner.library?.classList.add('rotation-category-dragging');const preview=row.querySelector('.board');if(preview)this.dragPreview=libraryDragPreview(preview,event);
   }
   finishDrag(){this.drag=null;this.dragPreview?.();this.dragPreview=null;this.editor.owner.library?.classList.remove('rotation-category-dragging');this.editor.categories?.clearDrops?.();for(const row of this.editor.navigation.host?.querySelectorAll('[data-rotation-drop]')||[])delete row.dataset.rotationDrop;this.schedulePreview();}
   async remove(row){

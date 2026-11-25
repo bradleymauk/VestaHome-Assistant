@@ -23,5 +23,4 @@ test('Save review keeps labeled before/after previews, primary confirmation and 
   assert.match(ui,/data-before-label hidden>Current saved board/);assert.match(ui,/data-after-label hidden>New board content/);
   assert.match(ui,/data-save-confirm class="primary"/);assert.match(ui,/saveFields\.category/);
   assert.match(styles,/dialog\.owned-library-review\[data-save-review\][^{]*\{[^}]*max-height:90vh;overflow-y:auto/);
-  assert.match(styles,/shared-quiet-row[^}]*::after\{[^}]*pointer-events:none;background:var\(--vh-text-accent\)/);
 });

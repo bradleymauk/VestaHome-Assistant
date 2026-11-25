@@ -310,8 +310,16 @@ export class LibraryPanel {
   focusCarouselIdentity(...args) {return this.getLibraryNavigation().focusCarouselIdentity(...args);}
   handleListKey(event) {
     if(this.inlineSaved||this.inlineCategory||event.altKey||(event.ctrlKey&&event.metaKey))return;
-    const source=event.target.closest('[data-item]'),list=q(this.library,'[data-items]');
+    const frame=event.target.closest('[data-saved-row],[data-deleted-row]');
+    const source=event.target.closest('[data-item]')||(event.key==='Delete'?frame?.querySelector('[data-item]'):null),list=q(this.library,'[data-items]');
     if(source?(source.disabled||source.hidden||!source.isConnected||!list.contains(source)):event.target!==list)return;
+    if(event.key==='Delete'){
+      if(event.repeat||event.ctrlKey||event.metaKey||event.shiftKey||!source)return;
+      const saved=this.view==='saved',selection=saved?this.savedSelection:this.deletedSelection;
+      const row=frame||source.closest('[data-saved-row],[data-deleted-row]');
+      const action=selection?.size>1&&selection.has(source.dataset.item)?q(this.library,saved?'[data-delete-selected]':'[data-purge-selected]'):row?.querySelector(saved?'[data-saved-action="delete"]':'[data-deleted-action="purge"]');
+      if(action&&!action.disabled&&!action.hidden&&!action.closest('[hidden]')){event.preventDefault();event.stopPropagation?.();action.click();}return;
+    }
     if((event.ctrlKey||event.metaKey)&&!event.shiftKey&&event.key.toLowerCase()==='a'&&this.client.owned){event.preventDefault();event.stopPropagation?.();return this.selectAllRecordBoards();}
     const current=source?.dataset.item??null,container=source?.closest('[data-saved-row],[data-deleted-row]')||source,step=libraryViewportStep(list.clientHeight,container?.getBoundingClientRect?.().height);
     if(!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&['Home','End'].includes(event.key)){

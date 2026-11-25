@@ -65,12 +65,26 @@ class LogicalMessage:
             )
         except ValueError, RecursionError:
             raise MessageFormatError() from None
+        return cls.from_data(document)
+
+    @classmethod
+    def from_data(cls, document):
+        """Validate a parsed logical object; JSON callers still reject duplicate keys."""
         if type(document) is not dict or set(document) != {"version", "rows", "columns", "bits"}:
             raise MessageFormatError()
         for field, expected in (("version", VERSION), ("rows", ROWS), ("columns", COLUMNS)):
             if type(document[field]) is not int or document[field] != expected:
                 raise MessageFormatError()
         return cls(document["bits"])
+
+    def to_data(self):
+        """Return detached portable rows without a JSON encode/decode round trip."""
+        return {
+            "version": VERSION,
+            "rows": ROWS,
+            "columns": COLUMNS,
+            "bits": [list(row) for row in self.bits],
+        }
 
     def to_json(self):
         """Serialize every position using logical names, never native codes."""

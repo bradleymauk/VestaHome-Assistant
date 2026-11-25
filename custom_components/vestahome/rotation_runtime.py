@@ -27,10 +27,13 @@ class RotationRuntime:
         *,
         monotonic_ticks=lambda: time.monotonic_ns() // 100,
         acknowledged=None,
+        activity=None,
     ):
         self.store, self.call, self.publish, self.authorize = store, call, publish, authorize
         self.clock = monotonic_ticks
         self.acknowledged = acknowledged
+        self.activity = activity
+        self.activity_runs = {}
         self.targets, self.clocks, self.operations = {}, {}, set()
         self.initialize_lock = asyncio.Lock()
         self.initialized = self.closed = False
@@ -110,6 +113,9 @@ class RotationRuntime:
                 )
                 if admitted.status != RunStatus.ACTIVE:
                     return admitted
+                if current and current.status == RunStatus.ACTIVE and current.id != admitted.id:
+                    self.notify_activity(current, "replaced")
+                self.notify_activity(admitted, "started")
                 self.clocks[candidate.target] = (admitted.id, self.clock())
                 result = await self._tick(admitted, 0) or admitted
                 if result.status != RunStatus.ACTIVE:
@@ -122,7 +128,24 @@ class RotationRuntime:
             if current and current.status == RunStatus.ACTIVE and current.group != group:
                 raise RotationConflict(current.id)
 
+    def notify_activity(self, run, status):
+        if status == "started":
+            self.activity_runs[run.id] = run
+        else:
+            self.activity_runs.pop(run.id, None)
+        if self.activity is not None:
+            try:
+                self.activity(run, status)
+            except Exception:
+                pass  # Activity never changes execution or retained evidence.
+
     async def _tick(self, run, elapsed):
+        result = await self._execute_tick(run, elapsed)
+        if result is not None and result.status != RunStatus.ACTIVE:
+            self.notify_activity(result, str(result.status))
+        return result
+
+    async def _execute_tick(self, run, elapsed):
         if not await self.authorize(run):
             return await self.call(self.store.end, run.id, RunStatus.BLOCKED)
         claimed = await self.call(self.store.claim, run.id, elapsed)
@@ -141,7 +164,8 @@ class RotationRuntime:
         except RotationSourceUnavailable:
             return await self.call(self.store.settle, run.id, slot.slot, SlotOutcome.SKIPPED)
         except BaseException:
-            await self.call(self.store.settle, run.id, slot.slot, SlotOutcome.UNCERTAIN)
+            settled = await self.call(self.store.settle, run.id, slot.slot, SlotOutcome.UNCERTAIN)
+            self.notify_activity(settled, str(settled.status))
             raise
         published = await self.call(self.store.settle, run.id, slot.slot, SlotOutcome.PUBLISHED)
         if self.acknowledged is not None:
@@ -201,6 +225,7 @@ class RotationRuntime:
                     if run.group != group and (scheduled or not confirmed or expected != run.id):
                         raise RotationConflict(run.id)
                     stopped = await self.call(self.store.end, run.id, RunStatus.REPLACED)
+                    self.notify_activity(stopped, str(stopped.status))
                     if stopped.status == RunStatus.UNCERTAIN:
                         raise RunError()
                     self.clocks.pop(target, None)
@@ -247,7 +272,10 @@ class RotationRuntime:
         try:
             if self.initialized:
                 await self.call(self.store.interrupt)
+                for run in tuple(self.activity_runs.values()):
+                    self.notify_activity(run, "interrupted")
         finally:
+            self.activity_runs.clear()
             self.clocks.clear()
             self.targets.clear()
         if any(isinstance(error, Exception) for error in failures):

@@ -575,17 +575,15 @@ class VestaHomeCardEditor extends HTMLElement {
   constructor() {
     super();
     const root=this.attachShadow({mode:'open'});
-    root.innerHTML=`<style>${styles}</style><div class="board-card-editor"><label>Vestaboard<select data-board></select></label><label>Fallback board finish<select data-finish><option value="">Default</option><option>Black</option><option>White</option></select></label><p role="status"></p></div>`;
+    root.innerHTML=`<style>${styles}</style><div class="board-card-editor"><label>Vestaboard<select data-board></select></label><p role="status"></p></div>`;
     this.board=root.querySelector('[data-board]');
-    this.finish=root.querySelector('[data-finish]');
     this.status=root.querySelector('p');
     this.board.onchange=()=>this.change('entry_id',this.board.value);
-    this.finish.onchange=()=>this.change('finish',this.finish.value);
     this.boards=[];
   }
-  setConfig(config) { this.config={...config}; this.render(); }
+  setConfig(config) { this.config={...config}; delete this.config.finish; this.render(); }
   connectedCallback() { if(this._hass)this.loadBoards(this._hass); }
-  disconnectedCallback() { this.boardRead=null; }
+  disconnectedCallback() { this.boardRead=null; this.board?.disposeAreaPicker?.(); this.boardPicker?.remove(); this.boardPicker=null; }
   set hass(value) {
     observeDashboardContext(value);
     const previous=this._hass;
@@ -593,7 +591,7 @@ class VestaHomeCardEditor extends HTMLElement {
     this._hass=value;
     if(this.config?.entry_id)retireDashboardCard();
     if(changed&&this.isConnected)this.loadBoards(value);
-    else if(this.isConnected&&previous?.devices!==value.devices)this.render();
+    else if(this.isConnected&&(previous?.devices!==value.devices||previous?.areas!==value.areas))this.render();
   }
   async loadBoards(hass) {
     const read=this.boardRead={};
@@ -616,10 +614,18 @@ class VestaHomeCardEditor extends HTMLElement {
     const missing=current&&!this.boards.some(board=>board.entry_id===current);
     const placeholder=new Option(missing?'Selected Vestaboard is unavailable':'Select a Vestaboard',missing?current:'');
     placeholder.disabled=true;
+    const key=JSON.stringify([placeholder.text,...this.boards.map(board=>[board.entry_id,boardIdentity(board,this._hass).outerHTML])]);
+    if(this.boardPicker?.isConnected&&this.boardPickerKey===key&&this.boardPickerConnection===this._hass?.connection&&this.boardPickerUser===this._hass?.user?.id){
+      this.board.value=current;this.board.syncSelectionPicker();return;
+    }
     this.board.replaceChildren(placeholder,...this.boards.map(board=>new Option(boardDisplayName(board,this._hass),board.entry_id)));
     this.board.value=current;
     this.board.disabled=!this.boards.length;
-    this.finish.value=this.config?.finish||'';
+    this.boardPicker?.remove();
+    this.boardPicker=selectionPicker(this.board,{groups:[{areas:this.boards.map(board=>({...board,id:board.entry_id}))}],label:UI_LABELS.WorkspaceBoardLabel,
+      renderItem:board=>board.entry_id?boardIdentity(board,this._hass):Object.assign(document.createElement('span'),{textContent:board.name})});
+    this.boardPicker.classList.add('board-target-picker');this.boardPicker.querySelector('.area-options').classList.add('board-target-options');this.board.after(this.boardPicker);
+    this.boardPickerKey=key;this.boardPickerConnection=this._hass?.connection;this.boardPickerUser=this._hass?.user?.id;
   }
   change(key,value) {
     const config={...this.config,type:BOARD_CARD_TYPE};
@@ -634,9 +640,8 @@ class VestaHomeCard extends VestaHomeView {
   static getStubConfig(hass) { return dashboardCardStub(hass); }
   setConfig(config) {
     if (!config || typeof config.entry_id!=='string' || !config.entry_id) throw new Error('Select a Vestaboard in the card editor.');
-    if (!['Black','White'].includes(config.finish||'Black')) throw new Error('Select a Black or White board finish.');
-    this.config={entry_id:config.entry_id,finish:config.finish||'Black'};
-    this.legacyFinish=this.config.finish;
+    this.config={entry_id:config.entry_id};
+    this.legacyFinish='Black';
     this.applyBoardAppearance();
     this.stopCurrentMotion();this.startCurrentMotion();
     this.loadGeneration++; this.loading=false;
@@ -646,7 +651,7 @@ class VestaHomeCard extends VestaHomeView {
   getCardSize() { return 4; }
   build() {
     if(this.current) return;
-    this.shadowRoot.innerHTML=`<style>${styles}</style><ha-card><div class="card-shell"><div class="heading"><h2 data-name>Vestaboard</h2><span class="muted">Current board</span></div><div class="board" data-current role="img" aria-describedby="read-health"></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span><nav class="board-action-rail" aria-label="Live board actions"><button data-refresh title="refresh" aria-label="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M20 10a8 8 0 1 0 0 5"/></svg></button></nav><a data-compose class="primary">Compose</a></div><div data-notice class="muted notice" role="status" aria-atomic="true"></div></div></ha-card>`;
+    this.shadowRoot.innerHTML=`<style>${styles}</style><ha-card><div class="card-shell"><div class="heading"><h2 data-name>Vestaboard</h2></div><div class="board" data-current role="img" aria-describedby="read-health"></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span><div class="card-board-actions"><a data-compose class="primary">compose</a><nav class="board-action-rail" aria-label="Live board actions"><button data-refresh title="refresh" aria-label="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M20 10a8 8 0 1 0 0 5"/></svg></button></nav></div></div><div data-notice class="muted notice" role="status" aria-atomic="true"></div></div></ha-card>`;
     this.wireCommon(); this.compose=this.shadowRoot.querySelector('[data-compose]');
   }
 }

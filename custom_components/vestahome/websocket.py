@@ -296,9 +296,11 @@ async def websocket_send(hass, connection, msg):
     entry, coordinator = board
     options = {key: msg[key] for key in _OPTIONS if key in msg}
     admitted_user = connection.user
+    from .activity import begin_request, end_request
     from .publication_events import begin, end
 
     event_attempt, event_token = None, None
+    activity_tokens = None
     try:
         from .computer_host import execution_guard
 
@@ -306,6 +308,7 @@ async def websocket_send(hass, connection, msg):
         from .transition_options import validate_transition
 
         validate_transition(**options)
+        activity_tokens = begin_request(connection, msg)
         event_attempt, event_token = begin(coordinator)
         from .library_host import DATA_KEY
 
@@ -394,6 +397,8 @@ async def websocket_send(hass, connection, msg):
     finally:
         if event_token is not None:
             end(event_token)
+        if activity_tokens is not None:
+            end_request(activity_tokens)
     if connection.user is not admitted_user or admitted_user is None or not admitted_user.is_admin:
         connection.send_error(msg["id"], "unauthorized", "Administrator access is required.")
         return

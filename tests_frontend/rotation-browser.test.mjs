@@ -8,6 +8,42 @@ import {CarouselMutations} from '../custom_components/vestahome/frontend/carouse
 import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
 const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 
+async function contextFixture(document){
+  const value=fixture(2),{browser,editor,host}=value,root=recordNode(),library=recordNode('dialog');
+  library.open=true;library.append(host);root.append(library);editor.owner.library=library;editor.owner.librarySession='first';
+  Object.assign(editor.owner.workspace,{isConnected:true,shadowRoot:root,ownerDocument:document});await browser.read(()=>{});
+  const choice=host.querySelector('.record-row-select'),event=(key=null)=>({key,shiftKey:key==='F10',target:choice,preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;}});
+  return {...value,event,root};
+}
+
+test('Rotation Browse mouse and keyboard context menus route Edit, Copy and Delete to the existing row actions',()=>withRecordDom(async document=>{
+  for(const key of [null,'ContextMenu','F10']){
+    const {browser,host,event}=await contextFixture(document),calls=[];
+    for(const action of ['edit','copy','remove'])browser[action]=row=>calls.push([action,row.id]);
+    for(const [action,method]of [['edit','edit'],['copy','copy'],['delete','remove']]){
+      const request=event(key);host.listeners.get(key?'keydown':'contextmenu')(request);assert.equal(request.prevented,true);assert.equal(request.stopped,true);
+      const buttons=browser.contextMenu.menu.api.choices.querySelectorAll('button');assert.deepEqual(buttons.map(button=>button.dataset.contextAction),['edit','copy','delete']);
+      buttons.find(button=>button.dataset.contextAction===action).click();assert.equal(calls.at(-1)[0],method);assert.equal(browser.contextMenu.menu.api.dialog.open,false);
+    }
+    assert.equal(calls.length,3);
+  }
+}));
+
+test('Rotation context actions retire on page, generation, authority, session, connection or pending-state changes',()=>withRecordDom(async document=>{
+  for(const retire of [value=>value.browser.epoch++,value=>value.editor.epoch++,value=>value.editor.navigation.generation='2',value=>value.editor.navigation.policyRevision='2',value=>value.editor.owner.librarySession='replacement',value=>value.editor.owner.workspace.isConnected=false,value=>value.editor.active=false,value=>value.editor.pending={},value=>value.editor.owner.client.unresolved=true,value=>value.browser.records.clear()]){
+    const value=await contextFixture(document),{browser,host,event}=value;let invoked=0;browser.edit=browser.copy=browser.remove=()=>invoked++;
+    host.listeners.get('contextmenu')(event());const action=browser.contextMenu.menu.api.choices.querySelectorAll('button')[0];retire(value);action.click();assert.equal(invoked,0);assert.equal(browser.contextMenu.menu.api.dialog.open,false);
+  }
+}));
+
+test('Read-only rotation menus keep Copy, omit Edit, disable Delete and skip disabled keyboard targets',()=>withRecordDom(async document=>{
+  const {browser,host,event,root}=await contextFixture(document);browser.records.values().next().value.can_edit=false;
+  host.listeners.get('contextmenu')(event());const menu=browser.contextMenu.menu,buttons=menu.api.choices.querySelectorAll('button');
+  assert.deepEqual(buttons.map(button=>button.dataset.contextAction),['copy','delete']);assert.equal(buttons[1].disabled,true);
+  root.activeElement=buttons[0];menu.key({key:'ArrowDown',preventDefault(){}});assert.equal(buttons[0].tabIndex,0);assert.equal(buttons[1].tabIndex,-1);
+  browser.clear();assert.equal(menu.api.dialog.open,false);let invoked=0;browser.copy=()=>invoked++;buttons[0].click();assert.equal(invoked,0);
+}));
+
 test('A queued rotation move hides its retained row, advances selection and returns on rejection',()=>withRecordDom(async()=>{
   const {browser,editor,host,items}=fixture(3);await browser.read(()=>{});
   const owner=editor.owner;owner.workspace.isConnected=true;owner.library={open:true};owner.librarySession='session';owner.admitsCarouselGesture=()=>true;

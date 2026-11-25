@@ -71,9 +71,13 @@ async def _publish_validated_action(hass, owner, call, entry, coordinator, messa
     actor = PUBLICATION_ACTOR.set(ASSISTANT_ACTOR)
     scope = PUBLICATION_SCOPE.set(PublicationScope(access) if access is not None else None)
     origin = ACTION_ORIGIN.set(True)
+    from .activity import CONTEXT
+
+    activity_context = CONTEXT.set(call.context)
     try:
         await coordinator.async_publish(message, admission=admission)
     finally:
+        CONTEXT.reset(activity_context)
         ACTION_ORIGIN.reset(origin)
         PUBLICATION_SCOPE.reset(scope)
         PUBLICATION_ACTOR.reset(actor)
