@@ -53,7 +53,25 @@ def object_from_json(text, maximum=MAX_CHARACTERS):
 
 def from_json(text):
     try:
-        value = object_from_json(text)
+        return _from_data(object_from_json(text))
+    except ValueError, TypeError, KeyError, RecursionError, OverflowError:
+        raise RotationError() from None
+
+
+def from_data(value):
+    """Admit an already parsed definition with the same nested JSON size bound."""
+    try:
+        # Saved metadata previously encoded this nested definition with json.dumps
+        # defaults before parsing again. Retain that exact length boundary.
+        if len(json.dumps(value)) > MAX_CHARACTERS:
+            raise RotationError()
+        return _from_data(value)
+    except ValueError, TypeError, KeyError, RecursionError, OverflowError:
+        raise RotationError() from None
+
+
+def _from_data(value):
+    try:
         fields(value, ("version", "frequency_minutes", "duration_minutes", "entries"))
         if (
             type(value["version"]) is not int
@@ -76,7 +94,7 @@ def _entry(value):
     return RotationEntry(
         identity(value["id"]),
         identity(value["board"]),
-        LogicalMessage.from_json(json.dumps(value["message"])),
+        LogicalMessage.from_data(value["message"]),
         transition,
     )
 
@@ -92,7 +110,7 @@ def to_data(value):
             dict(
                 id=str(entry.id),
                 board=str(entry.board_id),
-                message=json.loads(entry.message.to_json()),
+                message=entry.message.to_data(),
                 transition=None
                 if entry.transition is None
                 else dict(

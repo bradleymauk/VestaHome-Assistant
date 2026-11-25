@@ -1,5 +1,6 @@
 """HA registry/service adapter; selection and last outcome belong to native entries."""
 
+from contextvars import ContextVar
 from uuid import uuid4
 
 from .publish_action_dispatch import ROTATION_ACTION_METADATA, ActionDispatcher, PublicationIdentity
@@ -14,6 +15,7 @@ from .publish_action_settings import (
 )
 
 KEY = "vestahome_publish_actions"
+_ACTIVITY_REQUEST = ContextVar("vestahome_script_activity_request", default=None)
 
 
 class PublishActionsHost:
@@ -132,8 +134,20 @@ class PublishActionsHost:
         if captured is None:
             return
         identity, selected, originated = captured
-        context = self.make_context()
-        self.dispatcher.acknowledged(identity, selected, context, originated=originated)
+        from .activity import CONTEXT
+
+        parent = CONTEXT.get()
+        # Keep this trusted action root separate from sibling automation runs.
+        context = (
+            self.make_context(parent_id=parent.id, user_id=getattr(parent, "user_id", None))
+            if parent is not None
+            else self.make_context()
+        )
+        token = _ACTIVITY_REQUEST.set({"context": context})
+        try:
+            self.dispatcher.acknowledged(identity, selected, context, originated=originated)
+        finally:
+            _ACTIVITY_REQUEST.reset(token)
 
     def outcome(self, identity, status):
         entry = self.entry(identity.board_id)
@@ -147,6 +161,25 @@ class PublishActionsHost:
         options = dict(entry.options)
         options[OUTCOME] = dict(version=1, publication_id=identity.publication_id, status=status)
         self.volatile_outcomes[entry.entry_id] = options[OUTCOME]
+        from .activity import emit, publication_source
+
+        kind = {
+            "completed": "script_requested",
+            "failed": "script_failed",
+            "uncertain": "script_uncertain",
+            "capacity": "script_capacity",
+        }.get(status)
+        if kind:
+            details = _ACTIVITY_REQUEST.get() or {}
+            emit(
+                self.hass,
+                entry.entry_id,
+                kind,
+                source=publication_source(),
+                context=details.get("run_context", details.get("context")),
+                script_entity_id=details.get("entity_id"),
+                script_name=details.get("name"),
+            )
         try:
             self.hass.config_entries.async_update_entry(entry, options=options)
         except Exception:
@@ -164,16 +197,55 @@ class PublishActionsHost:
         entity = resolve(self.registry, self.hass.states, selected)
         if not self.hass.services.has_service("script", "turn_on"):
             raise PublishActionError("publish_action_unavailable")
+        details = _ACTIVITY_REQUEST.get()
+        remove = None
+        if details is not None and details.get("context") is context:
+            # Snapshot the resolved invocation, never look up a replacement attachment
+            # at outcome time. Metadata/listener failures cannot prevent execution.
+            try:
+                from .activity import label
+
+                row = self.registry.async_get(entity)
+                state = self.hass.states.get(entity)
+                details.update(
+                    entity_id=entity,
+                    name=label(getattr(row, "name", None))
+                    or label(getattr(state, "attributes", {}).get("friendly_name"))
+                    or entity,
+                )
+
+                from homeassistant.core import callback
+
+                @callback
+                def started(event):
+                    run = event.context
+                    if (
+                        event.data.get("entity_id") == entity
+                        and run is not None
+                        and (run.id == context.id or run.parent_id == context.id)
+                    ):
+                        details["run_context"] = run
+
+                remove = self.hass.bus.async_listen("script_started", started)
+            except Exception:
+                pass
         # turn_on waits only for HA to start the script, not for its sequence.
         # Resolve the registry identity immediately before starting; never call a
         # renamed entity's old service or allow an automation through this adapter.
-        await self.hass.services.async_call(
-            "script",
-            "turn_on",
-            dict(entity_id=entity, variables=identity.variables()),
-            blocking=True,
-            context=context,
-        )
+        try:
+            await self.hass.services.async_call(
+                "script",
+                "turn_on",
+                dict(entity_id=entity, variables=identity.variables()),
+                blocking=True,
+                context=context,
+            )
+        finally:
+            if remove is not None:
+                try:
+                    remove()
+                except Exception:
+                    pass
 
     async def stop(self, _event=None):
         if self.remove_listener is not None:

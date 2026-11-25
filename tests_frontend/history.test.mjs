@@ -272,7 +272,7 @@ test('History keyboard range navigation and Delete request confirmation rather t
   const target={},event={target,currentTarget:target,key:'ArrowDown',shiftKey:true,ctrlKey:false,preventDefault:()=>calls.push('prevent')};
   value.key(event,entry,0);assert.deepEqual(calls.at(-1),[second,{ctrlKey:false,shiftKey:true}]);assert.equal(choices[1].tabIndex,0);
   calls.length=0;value.key({...event,ctrlKey:true},entry,0);assert.deepEqual(calls.at(-1),[second,{ctrlKey:true,shiftKey:true}]);
-  calls.length=0;value.key({...event,key:'Delete'},entry,0);assert.equal(calls.at(-1)[0],'delete');assert.equal(calls.includes('edit'),false);
+  calls.length=0;value.key({...event,key:'Delete',shiftKey:false},entry,0);assert.equal(calls.at(-1)[0],'delete');assert.equal(calls.includes('edit'),false);
   calls.length=0;value.key({...event,key:'Delete',target:{}},entry,0);assert.deepEqual(calls,[]);
 });
 test('Multi-selected History may preview a lead but cannot transfer a subset accidentally',()=>historyDocument(async()=>{

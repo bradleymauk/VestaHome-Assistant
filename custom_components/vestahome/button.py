@@ -5,10 +5,12 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .const import DOMAIN
 from .entity import BoardEntity
+from .platform_setup import measure
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities([BoardRefresh(entry)])
+    with measure("button_callback"):
+        async_add_entities([BoardRefresh(entry)])
 
 
 class BoardRefresh(BoardEntity, ButtonEntity):

@@ -77,3 +77,13 @@ test('Category moves preserve captured content/privacy/tags and retain the selec
     assert.equal(calls.includes('refresh'),mode==='committed');
   }
 }));
+
+test('Rotation category hover rejects its captured source category without reading drag payload or mutating',()=>withRecordDom(document=>{
+  const {controls,editor,row,root,category,calls}=fixture(document);editor.scope='scope';
+  editor.browser={drag:{id:id(10),revision:'5',category_id:category.id,epoch:1,scope:'scope'}};
+  const event={target:row,dataTransfer:{types:['text/vestahome-rotation'],dropEffect:'move',getData(){assert.fail('Hover must not read protected payload');}},preventDefault(){this.accepted=true;},stopPropagation(){}};
+  row.dataset.rotationDrop='';editor.navigation.host.listeners.get('dragover')(event);
+  assert.equal(row.dataset.rotationDrop,undefined);assert.equal(event.dataTransfer.dropEffect,'none');assert.notEqual(event.accepted,true);
+  editor.browser.drag.category_id=root.id;editor.navigation.host.listeners.get('dragover')(event);
+  assert.equal(row.dataset.rotationDrop,'');assert.equal(event.dataTransfer.dropEffect,'move');assert.equal(event.accepted,true);assert.deepEqual(calls,[]);
+}));

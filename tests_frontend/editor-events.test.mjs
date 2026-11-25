@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {Draft,EDIT_TEXT} from '../custom_components/vestahome/frontend/editor.js';
 import {boardDisplayName} from '../custom_components/vestahome/frontend/board-identity.js';
 import {flagshipPreviewGeometry,previewBitFace} from '../custom_components/vestahome/frontend/preview-geometry.js';
@@ -53,17 +54,67 @@ test('dashboard editor submits a named board choice through HA config-changed',(
     assert.equal(event.type,'config-changed');
     assert.equal(event.bubbles,true);
     assert.equal(event.composed,true);
-    assert.deepEqual(event.detail.config,{...initial,entry_id:'board-entry'});
+    assert.deepEqual(event.detail.config,{type:'custom:vestahome-board-card',entry_id:'board-entry'});
   };
   editor.change('entry_id','board-entry');
   assert.equal(Object.hasOwn(initial,'entry_id'),false);
+});
+
+function cardEditorFixture(document){
+  const create=document.createElement;
+  document.createElement=tag=>{
+    const node=create(tag);
+    Object.defineProperty(node,'outerHTML',{get:()=>JSON.stringify([node.tag,node.textContent,node.attributes,node.children.map(child=>child.outerHTML??child.textContent)])});
+    return node;
+  };
+  const Editor=registry.get('vestahome-board-card-editor'),editor=Object.create(Editor.prototype),events=[];
+  const parent=document.createElement('label');editor.board=document.createElement('select');parent.append(editor.board);editor.status=document.createElement('p');
+  editor.isConnected=true;editor._hass={connection:{},user:{id:'admin',is_admin:true},devices:{one:{identifiers:[['vestahome','one']],config_entries:['one'],name_by_user:'Living room board'}},areas:{office:{name:'Office',icon:'mdi:laptop'},living:{name:'Living room',icon:'mdi:sofa'}}};
+  editor.boards=[{entry_id:'one',name:'Vestaboard',appearance:'White',virtual:false,area_id:'living'},{entry_id:'two',name:'Virtual board',appearance:'Black',virtual:true,area_id:'office'}];
+  editor.board.onchange=()=>editor.change('entry_id',editor.board.value);
+  editor.board.dispatchEvent=event=>{if(event.type==='change')editor.board.onchange();editor.board.listeners?.get(event.type)?.(event);return true;};
+  editor.dispatchEvent=event=>events.push(event.detail.config);
+  editor.setConfig({type:'custom:vestahome-board-card',entry_id:'one',finish:'Black'});
+  return {editor,events};
+}
+
+test('Dashboard board choice reuses workspace identity and popover while emitting only board configuration',()=>withRecordDom(document=>{
+  const {editor,events}=cardEditorFixture(document),picker=editor.boardPicker,trigger=picker.querySelector('.area-trigger');
+  assert.equal(editor.board.hidden,true);assert.ok(picker.className.includes('board-target-picker'));
+  assert.equal(trigger.querySelector('strong').textContent,'Living room board');
+  assert.equal(trigger.querySelector('.board-identity-details').textContent,'Flagship\nWhite');
+  assert.equal(trigger.querySelector('.board-identity-room').children[1].textContent,'Living room');
+  const choices=picker.querySelectorAll('[data-area-value]');assert.equal(choices.length,2);
+  trigger.onkeydown({key:'ArrowDown',preventDefault(){}});assert.equal(picker.querySelector('.area-options').hidden,false);
+  choices[1].onclick();assert.equal(editor.boardPicker,picker);assert.equal(editor.config.entry_id,'two');
+  assert.deepEqual(events,[{type:'custom:vestahome-board-card',entry_id:'two'}]);
+  assert.equal(trigger.querySelector('strong').textContent,'Playground Assistant');
+  assert.equal(trigger.querySelector('.board-identity-details').textContent,'Virtual\nBlack');
+  editor.disconnectedCallback();choices[0].onclick();assert.equal(events.length,1);assert.equal(editor.boardPicker,null);
+}));
+
+test('Dashboard picker follows native names and rooms and preserves unavailable board identity',()=>withRecordDom(document=>{
+  const {editor,events}=cardEditorFixture(document),old=editor.boardPicker;
+  editor.hass={...editor._hass,devices:{one:{identifiers:[['vestahome','one']],name_by_user:'Renamed board'}},areas:{...editor._hass.areas,living:{name:'Den',icon:'mdi:sofa'}}};
+  assert.notEqual(editor.boardPicker,old);
+  assert.equal(editor.boardPicker.querySelector('strong').textContent,'Renamed board');
+  assert.equal(editor.boardPicker.querySelector('.board-identity-room').children[1].textContent,'Den');
+  editor.boards=editor.boards.slice(1);editor.render();
+  assert.equal(editor.board.value,'one');assert.equal(editor.boardPicker.querySelector('.area-trigger').children[0].textContent,'Selected Vestaboard is unavailable');
+  editor.boards=[];editor.render();assert.equal(editor.boardPicker.querySelector('.area-trigger').disabled,true);
+  assert.equal(events.length,0);editor.disconnectedCallback();
+}));
+
+test('Dashboard card editor exposes no fallback board-finish control',()=>{
+  const source=readFileSync(new URL('../custom_components/vestahome/frontend/index.js',import.meta.url),'utf8');
+  assert.doesNotMatch(source,/Fallback board finish|data-finish/);
 });
 
 test('Native card picker uses the verified selected-board stub and its editor consumes that intent',async()=>{
   const Card=registry.get('vestahome-board-card'),Editor=registry.get('vestahome-board-card-editor'),calls=[];
   const hass={connection:{connected:true},user:{id:'admin',is_admin:true},callWS:async request=>{calls.push(request);return {boards:[{entry_id:'selected-entry'}]};}};
   prepareDashboardCard(hass,'selected-entry','White');
-  const config=await Card.getStubConfig(hass);assert.deepEqual(config,{entry_id:'selected-entry',finish:'White'});
+  const config=await Card.getStubConfig(hass);assert.deepEqual(config,{entry_id:'selected-entry'});
   const editor=Object.create(Editor.prototype);editor.render=()=>{};editor.setConfig({type:'custom:vestahome-board-card',...config});editor.hass=hass;
   assert.deepEqual(await Card.getStubConfig(hass),{});assert.deepEqual(calls,[{type:'vestahome/capabilities'}]);retireDashboardCard();
 });
@@ -134,7 +185,7 @@ test('Detached previews use the explicit board variant and style Heart as a red 
   const original=globalThis.document;globalThis.document={createElement:()=>({dataset:{}})};
   try{
     for(const variant of ['Heart','Degree']){
-      const element={replaceChildren(...children){this.children=children;},setAttribute(){}};
+      const attributes=new Map(),element={replaceChildren(...children){this.children=children;},setAttribute(name,value){attributes.set(name,value);},getAttribute(name){return attributes.get(name)??null;}};
       renderBoard(element,['Heart','Degree'],{},-1,[],'Preview',variant);
       assert.deepEqual(element.children.map(cell=>cell.textContent),Array(2).fill(variant==='Heart'?'♥':'°'));
       assert.deepEqual(element.children.map(cell=>cell.dataset.color),Array(2).fill(variant==='Heart'?'Heart':undefined));
@@ -182,6 +233,7 @@ test('Reapplying card configuration cannot override the saved board appearance',
   w.session={disconnect(){}};w.loadGeneration=0;
   w.setConfig({entry_id:'board-a',finish:'Black'});
   assert.equal(finish,'White');assert.equal(w.legacyFinish,'Black');assert.equal(w.entryId,'board-a');
+  assert.deepEqual(w.config,{entry_id:'board-a'});
 });
 
 test('Startup default is used only without an explicit or active target; missing defaults do not select another board',async()=>{

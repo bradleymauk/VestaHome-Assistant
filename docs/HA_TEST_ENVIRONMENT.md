@@ -36,14 +36,19 @@ installed component while the owner restores an authorized route.
 
 BACK-148's tests_ha/test_board_room_lifecycle.py uses the real device/entity/Area
 registries and HA's target resolver with diagnostic entities explicitly included.
-Physical entity platforms and Playground's native device are the existing product
-fixtures; synthetic future registry entities test device linkage without adding
-an entity platform to the product. The cases assign/move/clear device rooms,
+Physical entity platforms and Playground's native Activity source are product
+fixtures; synthetic future registry entities also test device linkage. The cases
+assign/move/clear device rooms,
 rename a room and preserve entity-level overrides. They require the supported
 Linux harness below. The Windows foundation packet
 tests/test_board_room_lifecycle.py checks the actual NativeBoards adapter over
 disposable registry boundaries, including stale/deleted room and device guards;
 it does not execute HA's entity inheritance engine. TODO owns execution status.
+
+`tests_ha/test_activity_sources.py` checks real physical/Playground Activity sensor
+registration, native device target expansion, owner entity renames and the raw
+event association. It requires the same isolated Linux harness; Windows foundation
+tests cover the adapter and lifecycle boundaries, not native Recorder execution.
 
 `tests_ha/test_publish_actions.py` includes script-only registry/rename/selection
 checks and a native Script integration case whose held sequence outlives the

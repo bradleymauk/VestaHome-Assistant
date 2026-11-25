@@ -1,5 +1,94 @@
 # Python foundation and boundaries
 
+Native room presentation has one grouped area-picker in editing/setup/import.
+Missing imported location reconciliation stays in the originating form and
+requires an explicit choice, including No room; snapshot/generation retirement
+cannot admit its old handler. First-use virtual setup is inline in Settings,
+not an automatic room-only dialog. Its existing reviewed assignment protocol,
+native Save journal, completion marker and recovery remain unchanged. A retired
+UI/read owner is replaced for fresh status, carrying uncertainty until a verified
+read; no assignment is replayed by mounting or refreshing presentation.
+
+Rotation startup admission streams 64 metadata rows at a time in the same
+coherent read transaction. Each batch uses separate bounded source and tag
+queries, preserving full payload, name-key, ownership, lineage and index checks
+without a Cartesian product or per-record point queries. Complete integrity,
+foreign-key and deadline checks remain owned by startup admission.
+
+Platform timings separate integration lookup, platform imports and forwarding,
+with closed scope/cache labels and elapsed/process-CPU durations. Process CPU is
+whole-process activity during the span, not isolated import CPU. The existing
+native loader/cache and awaited registration/cleanup are unchanged.
+
+Quiet Hours opening waits on bounded read-only Library status checks while the
+store is new/starting. Ready is followed by the existing fresh protected read.
+Failed/closed/unauthorized states stop; closing aborts the wait and retires late
+results. No failed write, original or permission decision is replayed or cached.
+
+Startup base admission streams at most 64 joined item/category/tag rows per
+batch in the existing coherent read transaction. It shares full item payload and
+metadata decoding with normal point reads, validates the joined category/tag
+values and constructs the same LibraryItem. Missing references are not filtered
+out (LEFT JOIN), and each row retains its deadline check. Schema, quick_check,
+foreign_key_check, rank, tag-index, ownership and receipt validation remain.
+No collection-sized cache or cross-operation authorization result is retained.
+
+Physical platform forwarding remains awaited within the existing entry cleanup
+guard. The same native HA loader/cache is measured separately from forwarding;
+cached platform imports are reused. Callback and entity-added timing retains
+superclass lifecycle execution, and failures/cancellation propagate to the same
+shutdown/unload owner. No early-ready state or widened concurrency is introduced.
+
+Strict nested rotation JSON is parsed once at the outer envelope. Parsed message
+objects retain exact fields, integer dimensions and all logical-bit checks;
+construction still returns immutable messages, and exported data has detached
+rows. Saved definitions retain the former default-JSON nested length bound before
+direct decoding. Duplicate members and non-finite constants are rejected by the
+outer recursive JSON parser. Canonical output and existing wire/store limits are
+unchanged. No authority, content revision, receipt or validation result is cached.
+
+Native attribution replay verifies the complete requested receipt set in one
+fresh SQLite read transaction after the existing file/schema/integrity checks.
+An already-projected set returns without a writer reservation, preserving the
+first recorded actor. Missing keys retain the original BEGIN IMMEDIATE transaction
+and per-key rechecks, atomic commit and failure behavior. This is metadata
+idempotence, not cached authority or publication-original recovery.
+
+Setup timing is a separate bounded observer of the existing closed setup stages.
+One watchdog and a final total distinguish the active/slowest stage from event-loop
+delay. Fast setup remains DEBUG-only; observers retire on return, failure and
+cancellation. Logging cannot replace setup failures, retry policy or retained work.
+The submitting setup attempt may label at most sixteen Library jobs. Each wrapper
+keeps its original callable and records FIFO queue, default-executor wait, worker
+execution and return-to-loop times separately. Labels are captured before queue
+submission, not inherited from the job that later pumps the scheduler. Completed
+jobs taking at least one second warn; faster jobs remain DEBUG-only. An unfinished
+callable is never reported as completed. Observer retirement prevents background
+tasks inheriting an old setup context from generating further startup job records.
+Eight closed validation sections (merge, base, tags, rotations, catalog, connected,
+item_rows, integrity)
+are measured only inside such a worker. Times are inclusive; tags contains
+rotations; base contains item_rows/integrity. Do not add overlapping spans.
+Thread-local context retires in finally,
+including failures. Sections do not replace deadline, schema, integrity, source,
+authorization or receipt checks, and retain no content or row identities.
+
+[ACTIVITY.md](ACTIVITY.md) owns metadata-only HA device Activity, per-entry
+preferences, unchanged publication automation events, and read-only automation
+discovery. Activity is a best-effort observer of verified outcomes and never
+participates in authorization, publication, receipt settlement or recovery.
+Native Activity descriptions now carry per-category icons and optional invocation-
+time script identity/name snapshots. Real HA publication/run contexts support
+native entity links, causal details and trace navigation; no trace or actor is
+invented. Contexts are metadata only and never replace existing admission fences.
+Each board and Playground also exposes a nonpolling, content-free Activity sensor
+as the full native Activity panel's device/integration filter source. New custom
+events capture its enabled native registry entity ID, while their descriptions
+retain script subjects and actual cause/trace contexts. No per-event sensor state
+writes, history backfill, or publication/recovery dependency is introduced.
+The three automation event payload contracts remain unchanged. ACTIVITY.md owns
+the optional fields, capture lifetime, historical rendering and privacy boundary.
+
 Policy replacement qualification includes real concurrent Windows readers,
 permanent contention and cancellation before/after OS replacement. The existing
 bounded retry never repeats its authority claim. Failure-only diagnostics expose
@@ -4367,6 +4456,12 @@ HA 2026.10.1 coordinator/button source and entity contracts reviewed 2026-10-15:
 
 
 ## Frontend module revisions
+
+Rotation occurrence reconciliation uses stable entry identity in both short eager
+and deferred carousels. Preview surfaces explicitly retain their board cells;
+native occurrence decorations retain identity only while private/sync flags are
+unchanged. Current admitted content is still painted on each render. This is
+presentation reuse, not a permission, definition-revision or recovery cache.
 
 Frontend registration computes a content digest over the packaged JavaScript
 modules and serves the entrypoint beneath a directory containing that digest.

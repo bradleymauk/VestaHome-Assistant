@@ -132,18 +132,23 @@ class LibraryRecords:
             ).fetchone()
             raise LibraryError("item_gone" if gone else "item_missing")
         try:
-            metadata = item_metadata_fields(row[:3] + row[4:])
-            payload = row[3]
-            message = self._decoded_messages.get(payload)
-            if message is None:
-                message = LogicalMessage.from_json(payload)
-                if len(self._decoded_messages) >= 8:
-                    self._decoded_messages.pop(next(iter(self._decoded_messages)))
-                self._decoded_messages[payload] = message
+            fields = self._item_fields(row)
             self.category_state(row[2])
-            return LibraryItem(**metadata, message=message, tags=read_tags(self, identity))
+            return LibraryItem(**fields, tags=read_tags(self, identity))
         except ValueError, TypeError:
             raise LibraryStorageError("invalid_library_store") from None
+
+    def _item_fields(self, row):
+        """Shared full payload/metadata admission for point reads and startup scans."""
+        metadata = item_metadata_fields(row[:3] + row[4:])
+        payload = row[3]
+        message = self._decoded_messages.get(payload)
+        if message is None:
+            message = LogicalMessage.from_json(payload)
+            if len(self._decoded_messages) >= 8:
+                self._decoded_messages.pop(next(iter(self._decoded_messages)))
+            self._decoded_messages[payload] = message
+        return dict(metadata, message=message)
 
     def name_exists(self, key, *, category=False, excluding=None):
         if category:

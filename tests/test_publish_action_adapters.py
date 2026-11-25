@@ -80,6 +80,9 @@ class PublishActionAdapterTests(unittest.IsolatedAsyncioTestCase):
         kind = coordinator_type(send or successful)
         owner = object.__new__(kind)
         owner.hass = self.hass
+        from custom_components.vestahome.activity import BoardActivity
+
+        owner.activity = BoardActivity(self.hass, "physical")
         owner._action_target = "physical"
         owner._history = None
         owner._closing = False

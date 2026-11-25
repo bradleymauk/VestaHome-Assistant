@@ -83,17 +83,17 @@ export class RotationCarousel{
     const retained=new Map([...this.items.children].map(button=>[button.dataset.occurrence,button]));
     const previous=this.records;this.records=new Map();
     const rows=entries.map((entry,index)=>{
-      const button=retained.get(entry.id)||document.createElement('button'),old=this.deferOffscreen&&previous.get(entry.id),record=old?.button===button?old:{button,preview:document.createElement('span'),label:document.createElement('span'),paintedEpoch:null};
+      const button=retained.get(entry.id)||document.createElement('button'),old=previous.get(entry.id),record=old?.button===button?old:{button,preview:document.createElement('span'),label:document.createElement('span'),paintedEpoch:null};
       const {preview,label}=record,bundled=isBundledSource(entry.board);record.entry=entry;record.native=synced;record.presentation=occurrences?.[index]??null;this.records.set(entry.id,record);
       if(this.deferOffscreen&&record.bundled!==bundled){record.bundled=bundled;this.clearRecord(record);}else record.bundled=bundled;
       button.type='button';button.setAttribute('role','option');button.setAttribute('aria-selected',String(entry.id===selected));button.dataset.occurrence=entry.id;
       button.draggable=selected!==null;
       button.disabled=Boolean(this.disabled);
-      preview.className='board';preview.dataset.thumbnail='';if(!this.windowed)this.paintRecord(record);label.textContent=rotationOccurrenceCaption(entry,offset+index+1);
+      preview.className='board';preview.dataset.thumbnail='';preview.dataset.retainBoardCells='true';if(!this.windowed)this.paintRecord(record);label.textContent=rotationOccurrenceCaption(entry,offset+index+1);
       button.title=label.textContent+(entry.name?' · '+entry.name:'');
       preview.setAttribute('aria-hidden','true');button.setAttribute('aria-label',button.title);
       if(synced){const saver=record.presentation?.last_saver;button.setAttribute('aria-label',button.title+' · '+(bundled?'bundled':saver?.name||UI_LABELS.UnknownAuthor)+(record.presentation?.private?' · private':''));}
-      if(synced){const status=record.status??=document.createElement('span');status.className='rotation-occurrence-status';status.replaceChildren(...(record.presentation?.private?[boardStatusBadge('private')]:[]),...(entry.board!==ROTATION_BLANK_ID&&record.presentation?.synced!==false?[boardStatusBadge('synced')]:[]));if(button.children[0]!==preview||button.children[1]!==label||button.children[2]!==status)button.replaceChildren(preview,label,status);}
+      if(synced){const status=record.status??=document.createElement('span'),privateBadge=!!record.presentation?.private,syncBadge=entry.board!==ROTATION_BLANK_ID&&record.presentation?.synced!==false,key=privateBadge+':'+syncBadge;status.className='rotation-occurrence-status';if(record.statusKey!==key){status.replaceChildren(...(privateBadge?[boardStatusBadge('private')]:[]),...(syncBadge?[boardStatusBadge('synced')]:[]));record.statusKey=key;}if(button.children[0]!==preview||button.children[1]!==label||button.children[2]!==status)button.replaceChildren(preview,label,status);}
       else if(button.children[0]!==preview||button.children[1]!==label||button.children.length!==2)button.replaceChildren(preview,label);
       button.onclick=()=>this.onSelect(entry.id);return button;
     });

@@ -148,7 +148,7 @@ class SavedRotation:
             return cls(
                 value["id"],
                 value["name"],
-                rotation_json.from_json(json.dumps(value["definition"])),
+                rotation_json.from_data(value["definition"]),
                 value["categoryId"],
                 HashtagSet(value["tags"]),
                 value["isPrivate"],

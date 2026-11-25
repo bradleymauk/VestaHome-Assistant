@@ -178,7 +178,7 @@ class ConnectedBoardSettings:
                         enabled=False,
                         time_zone=zone,
                         days=[
-                            dict(day=day, enabled=False, start_minute=0, end_minute=0)
+                            dict(day=day, enabled=False, start_minute=1380, end_minute=360)
                             for day in range(7)
                         ],
                     ),

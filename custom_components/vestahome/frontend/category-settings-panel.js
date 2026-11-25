@@ -111,8 +111,7 @@ export class CategorySettingsPanel {
     }
     return {entries,generation,cursor:null,next_cursor:null,canManage:policy?.manage_categories,collection:policy?.collection,policyRevision:policy?.policy_revision};
   }
-  async read(_cursor,valid,{quiet=false}={}){
-    if(!quiet)this.q('[data-category-status]').textContent=UI_LABELS.LoadingCategories;
+  async read(_cursor,valid){
     const page=await this.metadata(valid);valid();this.focusId=this.editing||this.removing||this.focusId;
     this.page=page;this.editing=this.removing=null;this.draw();
     this.q('[data-category-status]').textContent='';

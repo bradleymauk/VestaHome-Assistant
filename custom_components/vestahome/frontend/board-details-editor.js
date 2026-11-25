@@ -84,7 +84,7 @@ export const boardDetailsStyles=`
   .board-details-fields .settings-board-colors{gap:12px;}
   .board-details-fields .settings-board-colors button,.board-details-fields .special-bit-choices button{padding:6px;}
   .board-details-fields .board-detail-field>button[data-setup-discover]{position:absolute;display:flex;align-items:center;justify-content:center;box-sizing:border-box;right:0;top:calc(var(--board-caption-height) + 8px - var(--board-header-action-size)/2);width:var(--board-header-action-size);height:var(--board-header-action-size);min-width:var(--board-header-action-size);min-height:var(--board-header-action-size);padding:6px;overflow:visible;transform:none;}
-  .board-details-fields [data-setup-discover] svg{display:block;flex:none;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;}
+  .board-details-fields [data-setup-discover] svg{display:block;flex:none;width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;}
   .board-details-fields .board-detail-field:has([data-setup-discover])>input{width:calc(100% - var(--board-field-inset));margin-inline-end:0;}
   .board-details-fields .board-setup-area-icon{left:40px;top:36px;bottom:auto;}
   .board-details-fields .board-detail-field>select{padding-inline-start:42px;}

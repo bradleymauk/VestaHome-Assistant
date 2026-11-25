@@ -34,6 +34,9 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
         from .publication_events import PublicationEvents
 
         self.publication_events = PublicationEvents(hass, entry.entry_id)
+        from .activity import BoardActivity
+
+        self.activity = BoardActivity(hass, entry.entry_id)
         self._closing = False
         self._library_owner = history_owner
         self._shutdown_owner = None
@@ -125,10 +128,15 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
                     await self._history.observed(result, capture=bool(self._presentation_listeners))
                     self._require_current_read(generation)
                 self.last_observed_at = utcnow()
+                self.activity.connection(True)
+                self.activity.observed(
+                    result, suppress=self._readback_status == ReadbackStatus.PENDING
+                )
                 return result
             except LocalApiError as error:
                 # Stale failures must not change availability or launch reauth.
                 self._require_current_read(generation)
+                self.activity.connection(False)
                 if isinstance(error, InvalidAuth):
                     raise ConfigEntryAuthFailed("Local API authentication failed.") from None
                 if isinstance(error, CannotConnect):
@@ -263,6 +271,7 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
                 from .publication_events import published
 
                 self._publish_status = PublishStatus.ACKNOWLEDGED
+                self.activity.acknowledged(message)
                 published(self)
                 action_acknowledged = True
                 if self._history is not None and not capture_history:

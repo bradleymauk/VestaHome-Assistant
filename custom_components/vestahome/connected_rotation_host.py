@@ -100,11 +100,18 @@ class ConnectedRotationHost:
         self.store = RotationRuns(self.transaction, self.available)
         options = {} if monotonic_ticks is None else {"monotonic_ticks": monotonic_ticks}
         self.runtime = RotationRuntime(
-            self.store, self.call, self.publish, self.authorize, **options
+            self.store, self.call, self.publish, self.authorize, activity=self.activity, **options
         )
         from .rotation_publication import RotationPublication
 
         self.publications = RotationPublication(self)
+
+    def activity(self, run, status):
+        from .activity import emit_target
+
+        binding = self.bindings.get(run.id)
+        if binding is not None:
+            emit_target(binding.coordinator, "rotation_" + status, source="rotation")
 
     async def call(self, method, *args, **kwargs):
         return await self.connected._call(partial(method, *args, **kwargs))

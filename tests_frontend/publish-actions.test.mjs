@@ -25,7 +25,7 @@ test('Publish-action subtitle is indented, separated, and includes Playground ta
   assert.match(settings,/<p class="settings-subtitle">\$\{ACTION_TEXT.help\}<\/p><hr class="settings-section-divider"><div data-publish-actions>/);
   assert.match(styles,/--settings-title-subtitle-gap:6px/);
   assert.match(styles,/\.settings-section-heading\{[^\n]*margin:0 0 var\(--settings-title-subtitle-gap\)/);
-  assert.match(styles,/\.settings-page-header>\.settings-subtitle\{[^\n]*color:var\(--vh-text-primary\)/);
+  assert.match(styles,/\.settings-page-header>\.settings-subtitle\{[^\n]*color:var\(--vh-text-secondary\)/);
 });
 test('Closing a page fences a delayed read and clears retained metadata',async()=>{
   const value=panel(),pending=deferred();const read=value.run(()=>pending.promise);value.close();pending.resolve(page());await read;assert.equal(value.current,null);assert.equal(value.busy,false);

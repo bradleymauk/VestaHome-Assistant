@@ -1,5 +1,320 @@
 # VestaHome Assistant work status
 
+2026-11-24 retained paint (BACK-150 / HA-003): renderBoard avoids unchanged
+preview-marker/accessible-label writes, while current cells/glyph map/source and
+external changes remain observable. Production synthetic DOM probe: 200 unchanged
+paints 400 to zero writes; caret-only 200 to zero; changed contents 400 to 199.
+Full frontend 1,692 pass. Renderer deployed, all 485 runtime hashes verified;
+backup retained-paint-20261124-211032. Restart/live acceptance passed: 132 editor
+cells and one active caret retained during Right/Left navigation, original
+position restored without a board edit/publication. Mutation counts are offline
+probe evidence, not a browser/screen-reader latency measurement. Root
+report: docs/validation/RETAINED_PAINT_2026-11-24.md.
+
+2026-11-24 contrast/time follow-up (BACK-150 / HA-003): selected secondary actions
+show contrast immediately across record kinds; Automatic Reads displays the
+verified interval on a second line. Shared main/rotation hour menu is 96 px minimum
+and does not wrap. Fresh Quiet Hours uses the themed popup; scoped native-input
+hiding added. Full frontend 1,691 pass. Five runtime modules deployed, all 485
+hashes verified, backup contrast-time-20261124-204453. Restart/live acceptance
+passed: restore contrast before hover, two-line interval, themed Quiet Hours and
+nonwrapping hour options. No deleted rotations exist to test that branch live;
+shared/offline qualification retained without manufacturing production data.
+No restore/delete/publish/schedule/settings save. Root report:
+docs/validation/CONTRAST_TIME_PERFORMANCE_2026-11-24.md.
+
+2026-11-24 room/footer follow-up (BACK-150 / BACK-157): existing common area
+dropdown retained. Dashboard footer text/actions vertically centered; read text
+12.6 px and compose 14.7 px (+5%), buttons remain 36 px. Full frontend 1,688 tests
+pass. Stylesheet deployed; all 485 runtime hashes agree, backup
+room-footer-20261124-194517. Fresh in-app card verified exact center/font sizes
+without restart or content/settings changes. Root report:
+docs/validation/ROOM_DROPDOWN_2026-11-24.md. No commit/push.
+
+Owner follow-up: common dropdown everywhere. Missing/ambiguous imported rooms
+resolve in the existing setup form; first-use Playground room choice is inline
+in Settings' Boards content. No nested room dialog, automatic room-only prompt
+or Use room confirmation. Explicit No room, current snapshot admission, native
+Save/recovery and lost-reply no-replay retained. Full frontend 1,691 tests pass;
+three runtime modules copied over Samba, all 485 hashes verified; backup
+unified-rooms-20261124-201203. Live normal-editor acceptance is recorded in the
+root report/evidence folder.
+
+Final follow-through: explicit No room configuration export retains No Area,
+not an unmapped imported location. Full frontend still passes 1,691 tests; all
+485 hashes reverified, backup unified-rooms-final-20261124-202332. Final source
+revision 4503c93afe60ca282d825c33. A second restart publishes that graph after
+successful normal-editor acceptance on the preceding unified build. Final
+reconnect and normal Settings readiness passed; grouped dropdown and Escape
+were verified again, then both editors cancelled without saving. Final evidence:
+VestaHome artifacts/room-dropdown-20261124/ha-final-room-dropdown.jpg.
+
+2026-11-24 performance-seven (BACK-150 / BACK-158 / ENG-005 / BACK-157): bounded
+rotation startup scans, platform attribution, quiet startup readiness and
+Delete/dashboard/native-room-icon parity pass 2,424 backend and 1,688 frontend
+tests. Thirteen reviewed runtime files deployed; all 485 installed hashes agree.
+Backup performance-seven-20261124-192701. One HA restart completed; live native
+Kitchen icon, dashboard guide/card, cancellable History Delete review and quiet
+Settings loading verified. Frontend 365741bb606c368fc9561547. Library startup
+6.34 s vs prior 18.48 s, but cold platform imports about 20 s remain; do not
+claim an overall startup win. Early-start race/error branch remain offline-only.
+Root report:
+docs/validation/PERFORMANCE_SEVEN_2026-11-24.md. Existing receipt/authority recovery
+and both AI tabs unchanged. No commit/push.
+
+2026-11-24 combined deployment (HA-003 / BACK-150): side-chat completion received.
+All current qualified Activity filtering, earlier tooltips/per-board drafts,
+checkbox captions, themed Quiet Hours and editor focus fixes deployed together.
+All 483 runtime hashes verified; backup quiet-checkbox-20261124-173519. One HA
+restarts completed through Codex in-app browser; combined live acceptance passed.
+Offline: 2,421 backend and final 1,681 frontend tests pass; WPF Release 19 audited tests
+pass without app control. New policies alone default unchecked 23:00–06:00;
+existing policies are retained. Evidence: VestaHome artifacts/quiet-checkbox-20261124/.
+Final frontend 780dd0483d54aeac94639c72. Bit click/arrow focus, caption toggle/focus,
+themed picker and Escape passed. Existing saved Quiet Hours remained unchanged.
+Native new Activity rows survive device and integration filters; script subject,
+real What happened and matching retained trace verified. Recording off still
+publishes virtual Current and executes its script without custom rows. Scoped Save
+retains other-board pending drafts; Close discards those drafts. Original preferences
+and blank virtual content restored. No fresh Activity/sensor/schema errors. Fresh
+setup timings: Library 8.81 s, base 4.17 s, item rows 1.32 s, tags 1.26 s; startup
+validation remains a profiling target. Full report: VestaHome
+ docs/validation/QUIET_CHECKBOX_2026-11-24.md.
+No WPF/Firefox/AI control, stored keys, production SQL, commit or push.
+
+2026-11-24 Activity filtering handoff (side chat):
+Physical boards and Playgrounds now expose a content-free, nonpolling Activity
+sensor. New custom events use its actual enabled registry identity for full-page
+device/integration filtering while script subjects, actual contexts and native
+cause/trace navigation remain intact. Success copy is Board published and
+Script started after Publish: "<script name>". Older events are not backfilled;
+HA owns native cause-row wrapping. Offline foundation passes 2,421 tests and
+frontend passes 1,679, with no failures/skips; current source hashes, lint,
+formatting and text checks pass. A native source/rename/target regression and
+updated virtual room test require the supported Linux HA harness and were not
+executed on Windows. Brad assigned deployment, restart if needed and virtual
+Playground acceptance to the main chat using Codex in-app browser only. These
+changes are not deployed by this side chat. Include the earlier pending Activities
+tooltips and scope-draft fixes. No WPF/Firefox/AI control, production SQL,
+stored credentials, commit or push. Evidence: side-chat activity-settings/filter-fix.
+
+2026-11-24 History/finish parity (HA-003 / BACK-150): complete. Blank/letter faces
+are black/white with the board finish; only editors and keyboard samples use a
+subtle inset outline. Logical Blank, colors and Space/Delete behavior unchanged.
+Frontend gate: 1,675 passed. Six mixed-History regressions passed, including
+Admin deletion, bulk hide and lost replies. Three frontend modules deployed;
+481 runtime hashes match, revision ec6db8e6ce9ad5b4d212fa14; HA restarted. Live
+black preview/editor/guide and row/bulk History availability passed; deletion
+review was cancelled, no production History or board settings changed. White
+finish covered offline. Parent report: VestaHome
+docs/validation/HISTORY_FINISH_2026-11-24.md; evidence:
+artifacts/history-finish-20261124/. No WPF/Firefox/AI control or commit/push.
+
+2026-11-24 Settings/category target parity (HA-003 / BACK-150): completed.
+Scripts, Automation and Activities use Quiet Hours' 25 px inset and secondary
+explanatory text, with introductory dividers. Application has local-preview
+help and controls between dividers. Existing category targets use WPF's solid
+2 px rounded accent outline; Rotations no longer marks every category dotted.
+Source-category rejection and target-exit cleanup have regression coverage.
+All 1,673 frontend tests pass, final syntax/whitespace checks pass. Seven runtime
+modules deployed over Samba; all 480 installed runtime hashes verified. HA
+restarted; in-app desktop checks confirm help text, matching insets/colors,
+dividers and independently scrolling Activities table. Boards/Rotations browse
+loaded; live category moves were not executed. Gesture regression tests use
+isolated data and production handlers. No settings saved, publication, WPF /
+Firefox control, AI changes, commit or push. Authorization and receipt recovery
+are unchanged. Evidence: VestaHome artifacts/ha-settings-parity-20261124/;
+frontend revision 1cfa980eaa1082290f97022e.
+
+2026-11-24 Bounded base validation/platform attribution (BACK-150 / BACK-158):
+Streamed 64-row item/category/tag admission reuses full decoders and preserves
+all integrity, authority, deadline, index and receipt checks. Six alternating
+cold pairs at 2,500 boards reduce SELECTs 16,408 -> 8,908, startup median
+537.263 -> 509.578 ms. All 2,416 backend tests and required synthetic storage/
+scale checks pass. Ten backend files deployed; all 480 runtime hashes match,
+frontend unchanged. In-app restart: base 2.03 s vs prior 6.94 s; total 22.90 s
+with rotation validation 13.13 s, so no whole-startup speedup claim. Native
+entries/two physical entities, workspace, Library and Saved board preview passed.
+Platform imports/forwarding/callback/entity-added spans stayed below the 1 s
+warning threshold; previous 17.21 s delay did not recur. Awaited native setup/
+cleanup preserved; no speculative concurrency or early-ready changes. Next:
+rotation validation and recurrence attribution. No publication/data mutation,
+stored keys, production SQL, WPF/AI/Firefox control, commit or push.
+Parent report: docs/validation/BASE_PLATFORM_HISTORY_2026-11-24.md; evidence:
+artifacts/base-platform-history-20261124/.
+
+2026-11-24 Strict nested codec optimization (BACK-150 / BACK-158 / ENG-005):
+Removed repeated nested JSON round trips while retaining duplicate/non-finite,
+shape/dimension/logical-value and exact nested size checks; canonical output and
+detached rows are preserved. Five cold samples at 2,500 boards/1,250 rotations
+improve startup median 455.031 -> 353.662 ms (22.3%) and codec 248.033 -> 142.902 ms
+(42.4%). All 2,409 backend tests and required synthetic storage/scale checks pass.
+Six backend files deployed, all 478 runtime hashes matched, frontend unchanged.
+In-app restart: Library work 13.19 s (base 6.94, rotations 2.40, inclusive tags
+2.62, catalog 1.50 s), integration total 15.16 s vs prior 24.53 s; live restarts
+are not controlled benchmarks. Separate entry platforms wait is 17.21 s and is
+the next target alongside base validation integrity/items/receipt attribution.
+Workspace/Saved rotations and visible previews recovered; no new VestaHome failure.
+Authorization, receipt verification, recovery, validation deadlines and readiness
+ordering unchanged. No publication/mutation, WPF/AI/Firefox operation, secrets,
+production SQL, commit or push. See docs/STARTUP_CONTENTION_2026-11-24.md and parent
+artifacts/startup-codec-20261124/.
+
+2026-11-24 Library startup attribution (BACK-150 / BACK-158 / ENG-005):
+Bounded startup jobs now separate FIFO/executor waits, actual work and loop
+return, retaining the submitting stage and original entry retry classification.
+All 2,402 final foundation tests pass across exhaustive disjoint Windows
+partitions. Five backend files plus the two handed-back Activities modules
+are deployed; all 478 runtime files match, frontend ee71d027141c6e06a46b3ed5.
+One in-app restart measured 20.53 s Library initialization work, only 0.9/0.7 ms
+queue/executor wait, 1.62 s gateway work and 24.53 s total integration setup.
+Workspace recovered; no new VestaHome failure in filtered logs. This is diagnosis,
+not a startup speedup. Disposable cold 2,500-board/1,250-rotation admission took
+886 ms locally, dominated by semantic/rotation decoding; it does not reproduce
+installed data/hardware. Next: section-level semantic validation attribution,
+then measured streamed decoding/JSON-round-trip optimization with all integrity,
+authorization and recovery checks retained. Activities draft/scope/mixed tooltip
+and virtual-only Save were verified; physical preferences unchanged, virtual
+originals restored and freshly read. Frontend gate evidence: 1,670 passing tests.
+No WPF/AI control, publication, secrets, production SQL, commit or push.
+See docs/STARTUP_CONTENTION_2026-11-24.md and parent
+artifacts/library-startup-breakdown-20261124/.
+
+2026-11-24 Startup/contention (BACK-150 / BACK-158 / ENG-005):
+Unchanged native-attribution replay now proves complete keys/actors in a fresh
+read transaction before using the original write path for missing keys. Five
+warm replays take zero writer reservations instead of five; a reserved-writer
+200-record replay changes from a 358 ms failure to 1.73 ms success. This is a
+contention improvement, not an uncontended CPU or matched startup speedup.
+All 2,397 foundation tests and required synthetic Library/storage scale checks
+pass. Three backend files are installed over Samba, all 477 runtime hashes match,
+and an in-app-browser restart/recovery is verified. New timing identifies 11.35 s
+in Library initialization out of 12.11 s integration setup; watchdog lag is 60 ms.
+Workspace and read-only Library browsing recovered. Next: split Library startup,
+History validation, connected attachment and removal recovery into measured work
+and executor waits before further optimization. Existing authority, receipt and
+recovery fences remain. No WPF/AI control, secrets, production SQL or commit/push.
+Evidence: docs/STARTUP_CONTENTION_2026-11-24.md and parent
+artifacts/ha-startup-contention-20261124/.
+
+2026-11-24 Native Activity descriptions and links (HA-003 / BACK-142):
+Invocation-time script entity/name snapshots, per-category icons, native script
+more-info references and actual event context IDs are implemented. Manual
+publication keeps HA's authenticated user context; the selected script gets a
+dedicated child root so publication/sibling automation contexts cannot gain the
+trusted publish bridge. Only real matching script_started events supply run
+context for native cause/trace navigation. Existing payload schemas, options,
+authorization, revisions and recovery are unchanged. All 2,389 foundation and
+1,668 frontend checks pass, including eight new metadata/lifetime regressions.
+The six backend files are copied to HA with a verified code backup. Main-chat
+Codex in-app acceptance completed after one authorized restart: new 14:42:49 and
+14:47:16 Eastern device Activity rows show captured script names, distinct icons,
+native more-info and a real matching retained trace/cause chain. With both
+publication/request recording off, the 14:45:49 virtual X publication still ran
+the attached script (native executed trace) but added neither VestaHome row.
+Both options were restored and freshly read back; the original blank Current
+and draft were restored. The physical board and its preferred-target setting
+were unchanged. Fresh filtered HA logs show only the setup-over-ten-seconds
+warning, without the prior unscoped registry deprecation or Activity errors.
+One native frontend unknown-subscription warning occurred during navigation.
+No alternate browser, WPF/AI operation, stored key or production SQL access.
+See docs/ACTIVITY_VALIDATION_2026-11-24.md and parent artifacts/ha-activity-live-20261124/.
+
+2026-11-24 HA Activity qualification (HA-003 / BACK-142):
+Categories, Automation expanders and Activities share the 15px section inset;
+the Future Activity note is centered secondary text. Live virtual Playground
+publishes verified publication/script recording independently on/off, with native
+device-page Activity, own-readback deduplication and restored original content/
+preferences. No physical publish, WPF or AI operation. Positive external-change
+detection and muted-baseline/no-replay behavior use the actual virtual coordinator
+with disposable SQLite, not a fabricated live event. The new Activity lookup uses
+the config-entry-scoped registry API after live logs exposed its deprecated
+predecessor. Full foundation 2,381 and frontend 1,668 checks pass. See
+docs/ACTIVITY_VALIDATION_2026-11-24.md for evidence and live acceptance boundaries.
+Both code changes are installed with all 476 runtime hashes verified. Restart
+was requested in the Codex in-app browser; HA subsequently returned HTTP 200 and
+served the frontend. Final post-restart publish/log acceptance remains pending:
+browser reconnection failed, then automatic review rejected further observation
+as outside the requested Codex-only path. No alternative browser was used.
+
+Remaining Activity compatibility: the native full Activity panel resolves device/
+integration source filters to entity IDs, hiding an entity-free Playground's
+custom events despite correct native device-page history. Investigate a supported
+HA solution without inventing publication outcomes or adding duplicate entries.
+The earlier setup-over-ten-seconds warning remains a separate startup opportunity.
+
+2026-11-24 Settings feedback — DEPLOYED after explicit authorization (HA-003/BACK-130):
+The owner lifted the earlier deployment hold. Code-only Samba backups and one
+authenticated restart installed revision 892615217f634c6aaff1332f. All 470 runtime
+files match current source and all six changed public modules match exact bytes.
+Routine Boards/category loading and board-save progress no longer flash text in
+the Settings action footer. Busy/admission behavior remains; errors, unsaved-draft
+warnings and original recovery feedback/actions remain. Explicit connection-test
+results prefix the captured HA board display name; success is now e.g. "Kitchen
+board: Connection read succeeded." without "Nothing was published." Failure
+results are named too, and replaced connections cannot publish stale feedback.
+All 1,655 frontend tests and pinned source checks pass, including pending read/
+save and both category sections. Live Codex DOM samples observed empty footer
+feedback while both Boards and Rotations category reads had aria-busy=true, and
+after settlement. Explicit physical Test connection succeeded with "Vestaboard:
+Connection read succeeded." No disclaimer remained. Settings was cancelled
+without saving configuration or publishing. Previous Settings glyph/script-state
+visual edits were reviewed and included in the same validated bundle. No WPF
+control or AI-tab changes. Source remains uncommitted. Evidence: parent
+artifacts/ha-settings-feedback-deploy-20261124/; offline cases remain under
+artifacts/ha-settings-feedback-20261124/.
+
+2026-11-24 Note product illustration fix (HA-003/BACK-082):
+Decorative Note previews now own exactly 45 cells in a 3x15 grid; the Array owns
+four such Notes (180 cells). They no longer inherit Flagship absolute positioning
+or hide a 132-cell tail. Flagship remains 6x22; unsupported Note/Array admission
+is unchanged. All 1,647 frontend tests and source checks pass. The combined
+candidate includes the latest validated dashboard resource-status guide update.
+Code-only Samba backup/install and restart verified all 470 runtime files at
+d0a238424f09a9232c196a6e with exact served module bytes. Live Codex DOM rectangle
+measurements confirm 3 rows/15 columns/45 visible cells for all five Note tiles,
+and 6 rows/22 columns/132 cells for Flagship. Setup/Settings were cancelled without
+creating a board, changing config or publishing. HA initially reported setup_retry
+and an over-10-second setup warning, then recovered; no backend code changed.
+The previous 2,368 foundation pass remains backend evidence, not a new run for
+this frontend-only fix. Evidence: parent artifacts/ha-note-preview-20261124/.
+Automatic dashboard hiding remains deferred; no WPF or AI-tab changes.
+Newer concurrent changes to board-details-editor.js and styles.js appeared after
+the validated candidate was installed. They remain preserved and excluded from
+this deployment; the Note grid fix remains present in both source and live code.
+
+2026-11-24 remaining dashboard editor deployment (BACK-157/BACK-150/ENG-009):
+All remaining side-chat runtime changes are validated and installed, including
+the shared board identity/popover editor and removal of the fallback-finish
+override. Combined frontend gate passes 1,644; foundation passes 2,368. Samba
+code backups preserve the prior three files; all 470 installed runtime files
+match revision 7a42ebf1be50232fed26ae56 and the three changed public modules match
+their exact source bytes after one authenticated HA restart. Live Codex browser
+verified the native handoff, selected physical board stub, both rich picker
+options, Playground preview and board-only YAML without a finish field. Cancel
+discarded the unsaved test card; no dashboard/resource config was saved and no
+publication occurred. Normal workspace is ready. One generic HA startup console
+Object entry had no VestaHome source attribution; no editor failure was observed.
+The earlier three-file exclusion is superseded by this deployment. Runtime
+evidence: parent artifacts/ha-remaining-20261124/. Source changes remain uncommitted;
+no WPF control or AI-tab changes. BACK-157 automatic hiding remains deferred.
+
+2026-11-24 occurrence reconciliation (BACK-150/BACK-158):
+Short eager and deferred rotation carousels retain occurrence records, board
+cells and unchanged native badges while repainting current content. The production
+component probe measures zero new cells on refresh, previously 264–528 in sampled
+carousels; it is not a native browser/GPU speed comparison. All 1,641 frontend and
+2,368 foundation tests pass. Code-only Samba backup/update and authenticated
+restart verified revision 17b62ef57a468aa2f9724d84 and exact served renderer bytes.
+Live three-move out/return admitted at depth three, restored current fixture
+counts 120/0, measured 1510.7/926.5 ms queues and retained receipt verification
+without named full-reset/fallback timing. Normal URL restored; no final console
+errors. Offline 64/128/200 continuation/recovery probes retain 1/2/4 bounded writes.
+Full evidence/boundaries are owned by the parent eleven-slices validation note.
+Three unrelated local runtime files changed after candidate staging; those edits
+are preserved and excluded from this deployment and the earlier full gate counts.
+Slices 12–15 remain parent backlog; dashboard auto-hiding remains BACK-157.
+
 2026-11-24 pending category moves (BACK-150/BACK-158):
 Board and rotation source rows hide while queued/executing and reappear on failed
 or cancelled moves; retained identity, permissions and receipt recovery remain.
@@ -4888,3 +5203,12 @@ Historical only: [input preparation](docs/archive/checkpoints/through-2026-10-18
 ## Toolchain foundation pass — 2026-10-15
 
 Historical only: [toolchain evidence](docs/archive/checkpoints/through-2026-10-18.md#toolchain-foundation-pass--2026-10-15).
+
+Final visual check: one accent SVG clock, no legacy pseudo-clock, scroll frame
+Tab index -1, Escape stays inside Settings, final revision confirmed. Latest
+restart completed in 20.32 s (Library 18.48 s; tags 4.10 s; rotations 2.84 s;
+platform imports 5.08/4.85 s), slower than the earlier sample. No fresh Activity,
+sensor or schema error listed. BACK-150 / BACK-158 follow-up: startup variation
+and a pre-ready shared Quiet Hours read briefly marked unavailable; verified
+Refresh recovered once startup completed. No cause or startup speedup claimed.
+Final screenshot: VestaHome artifacts/quiet-checkbox-20261124/live/quiet-time-picker-final.jpg.

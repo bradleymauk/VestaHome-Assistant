@@ -60,6 +60,7 @@ def write(records, identity, tags):
 
 def validate(records, check_deadline):
     from .rotation_records import validate as validate_rotations
+    from .setup_work import validation_section
 
     if records.connection.execute(
         "SELECT version FROM library_metadata_schema WHERE singleton=1"
@@ -76,4 +77,5 @@ def validate(records, check_deadline):
         )
         if actual != expected or (tags.tags and not eligible(records, identity)):
             raise LibraryStorageError("invalid_library_store")
-    validate_rotations(records, check_deadline)
+    with validation_section("rotations"):
+        validate_rotations(records, check_deadline)

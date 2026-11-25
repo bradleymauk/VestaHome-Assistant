@@ -1,6 +1,9 @@
 {
   "title": "VestaHome Assistant",
   "entity": {
+    "sensor": {
+      "activity": {"name": "Activity", "state": {"ready": "Ready"}}
+    },
     "binary_sensor": {
       "connection": {"name": "Connection"}
     },

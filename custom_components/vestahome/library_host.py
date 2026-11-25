@@ -207,10 +207,13 @@ class LibraryHost:
 
     async def async_start(self):
         """A Library admission failure must not disable unrelated board features."""
+        from .setup_diagnostics import library_setup_stage as setup_stage
+
         if self._started:
             self.adoption.disable()
         self._started = True
         try:
+            setup_stage("library_start")
             await self.service.async_start()
         except LibraryStorageError as error:
             self.error = error.code
@@ -219,6 +222,7 @@ class LibraryHost:
             self.error = None
         if self.service.history_configured:
             try:
+                setup_stage("library_history")
                 await self.service.async_start_history()
             except (HistoryError, LibraryStorageError) as error:
                 self.history_error = error.code
@@ -246,6 +250,8 @@ class LibraryHost:
 async def async_setup_library(hass):
     """Initialize one domain owner; no board I/O, credentials or automatic repair."""
     from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+
+    from .setup_diagnostics import library_setup_stage as setup_stage
 
     if DATA_KEY in hass.data:
         return hass.data[DATA_KEY]
@@ -282,12 +288,14 @@ async def async_setup_library(hass):
                 raise LibraryError("connected_unauthorized")
 
         try:
+            setup_stage("library_attach")
             await owner.async_attach_existing_connected(current)
         except LibraryError, LibraryStorageError:
             owner.error = "connected_unauthorized"
             _LOGGER.error("Connected Library access is unavailable; existing data is unchanged.")
     if owner.error is None:
         try:
+            setup_stage("library_removals")
             await owner.service._call(
                 lambda: owner.native_removals.recover(
                     owner.service.attribution_store, owner.service._schedules

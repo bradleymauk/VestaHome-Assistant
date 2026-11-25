@@ -204,6 +204,14 @@ class ConnectedBoardSettingsTests(ConnectedLibraryFixture, unittest.IsolatedAsyn
         self.assertEqual(ready["snapshot"]["boards"][0]["name"], "Shared board")
         self.assertNotIn("native", ready["snapshot"]["boards"][0])
         self.assertEqual(ready["snapshot"]["preferred"], None)
+        quiet = ready["snapshot"]["quiet_hours"]
+        self.assertFalse(quiet["enabled"])
+        self.assertTrue(
+            all(
+                not day["enabled"] and day["start_minute"] == 1380 and day["end_minute"] == 360
+                for day in quiet["days"]
+            )
+        )
 
     async def test_stale_initialization_review_and_partial_stores_are_held(self):
         self.setup_settings()

@@ -6,6 +6,20 @@ import {recordNode,withRecordDom} from './record-test-dom.mjs';
 
 const bits=()=>Array.from({length:6},()=>Array(22).fill('Blank'));
 const owner={metadata:{display:{Blank:'',A:'A'}},renderer:renderBoard};
+
+test('Retained board attributes stay quiet until accessible content or its source actually changes',()=>withRecordDom(()=>{
+  const host=recordNode(),cells=bits().flat(),display={A:'A'};host.dataset.retainBoardCells='true';
+  renderBoard(host,cells,display);const first=host.children[0],set=host.setAttribute,writes=[];
+  host.setAttribute=(...args)=>{writes.push(args);return set.apply(host,args);};
+  for(let i=0;i<200;i++)renderBoard(host,cells,display);
+  assert.deepEqual(writes,[]);assert.equal(host.children[0],first);
+  cells[0]='A';renderBoard(host,cells,display);assert.equal(writes.length,1);assert.match(host.getAttribute('aria-label'),/A/);
+  display.A='Changed glyph';renderBoard(host,cells,display);assert.equal(writes.length,2);assert.match(host.getAttribute('aria-label'),/Changed glyph/);
+  renderBoard(host,cells,display,-1,[],'Changed source');assert.equal(writes.length,3);assert.match(host.getAttribute('aria-label'),/^Changed source/);
+  host.setAttribute('aria-label','externally changed');writes.length=0;renderBoard(host,cells,display,-1,[],'Changed source');
+  assert.equal(writes.length,1);assert.match(host.getAttribute('aria-label'),/^Changed source/);
+  writes.length=0;renderBoard(host,cells,display,2,[1,2]);assert.deepEqual(writes,[]);assert.match(host.children[2].className,/active/);
+}));
 test('Library board drawing retains cells while observing changed content and current accessible text',()=>withRecordDom(()=>{
   const host=recordNode(),message={bits:bits()};LibraryPanel.prototype.board.call(owner,host,message);const first=host.children[0];
   for(let index=0;index<100;index++)LibraryPanel.prototype.board.call(owner,host,message);

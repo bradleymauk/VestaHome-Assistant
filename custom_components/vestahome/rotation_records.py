@@ -39,6 +39,11 @@ def read(records, identity):
     ).fetchone()
     if row is None:
         raise LibraryError("unknown_rotation")
+    return read_fields(row)
+
+
+def read_fields(row):
+    """Decode the same authoritative fields for point reads and bounded admission."""
     try:
         value = SavedRotation.from_json(row[6])
         if row[7] != int(value.deleted) or row[:6] != (
@@ -194,8 +199,6 @@ def validate(records, check):
     validate_runs(records, check)
     # Lifecycle/private changes share the same SQL owner; playback owners will
     # fence their captured runs separately rather than replay these edits.
-    from .domain.connected_ownership import Ownership
-
     connection = records.connection
     root = connection.execute(
         "SELECT name,name_key,parent_id,revision FROM rotation_categories WHERE id=?", (ROOT_ID,)
@@ -227,31 +230,9 @@ def validate(records, check):
             if row is None:
                 raise LibraryStorageError("invalid_library_store")
             parent = row[0]
-    for (identity,) in connection.execute("SELECT id FROM rotations"):
-        check()
-        value = read(records, identity)
-        name_key = connection.execute(
-            "SELECT name_key FROM rotations WHERE id=?", (identity,)
-        ).fetchone()[0]
-        if name_key != comparison_key(value.name).encode("utf-8"):
-            raise LibraryStorageError("invalid_library_store")
-        creator, lineage = connection.execute(
-            "SELECT creator,lineage FROM rotations WHERE id=?", (identity,)
-        ).fetchone()
-        Ownership(value.owner_group, creator, value.private, lineage)
-        expected = {(str(entry.id), str(entry.board_id)) for entry in value.definition.entries}
-        actual = set(
-            connection.execute(
-                "SELECT entry_id,source_id FROM rotation_sources WHERE rotation_id=?", (identity,)
-            )
-        )
-        tags = set(
-            connection.execute(
-                "SELECT tag_key,display FROM rotation_tag_keys WHERE rotation_id=?", (identity,)
-            )
-        )
-        if actual != expected or tags != {(tag.key, tag.display) for tag in value.tags.tags}:
-            raise LibraryStorageError("invalid_library_store")
+    from .rotation_validation import validate_rows
+
+    validate_rows(records, check)
 
 
 def source_became_private(records, identity, owner):

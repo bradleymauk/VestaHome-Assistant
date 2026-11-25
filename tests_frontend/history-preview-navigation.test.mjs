@@ -5,6 +5,14 @@ import {historyRenderFixture} from './history-render-fixture.mjs';
 import {RotationHistory} from '../custom_components/vestahome/frontend/rotation-history.js';
 
 const flush=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
+
+test('History Delete works from a row action while modified/repeated Delete remains inert',()=>withRecordDom(document=>{
+  const f=historyRenderFixture(document,2),row=f.host.children[0],action=recordNode('button');row.append(action);let asks=0;
+  f.panel.ask=kind=>{assert.equal(kind,'delete');asks++;};
+  const event=extra=>({target:action,currentTarget:row,key:'Delete',preventDefault(){this.defaultPrevented=true;},stopPropagation(){},...extra});
+  row.onkeydown(event());assert.equal(asks,1);
+  row.onkeydown(event({repeat:true}));row.onkeydown(event({ctrlKey:true}));assert.equal(asks,1);f.cleanup();
+}));
 function key(f,index,name,extra={}){
   const choice=f.host.children[index].querySelector('[data-history-select]');
   const event={target:choice,currentTarget:choice,key:name,preventDefault(){this.prevented=true;},...extra};choice.onkeydown(event);return event;
