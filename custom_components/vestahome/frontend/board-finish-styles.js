@@ -8,6 +8,7 @@ export const boardFinishStyles=`
   :host([finish="White"]) .cell,:host .board[data-finish="White"] .cell{background:#fff;}
   :host .cell[data-finish="Black"]{background:#000;color:#f3f1e9;}
   :host .cell[data-finish="White"]{background:#fff;color:#222526;}
-  :host .edit>.board .cell,:host .playground-guide .cell{box-shadow:inset 0 0 0 1px #555;}
+  :host .edit>.board .cell,:host .playground-guide .cell{box-shadow:inset 0 0 0 1px #303234;}
+  :host([finish="White"]) .edit>.board .cell,:host .edit>.board[data-finish="White"] .cell,:host .playground-guide .cell[data-finish="White"]{box-shadow:inset 0 0 0 1px #d0d2d4;}
   :host .edit>.board .cell.active{box-shadow:inset 0 0 0 2px var(--vh-text-accent);}
 `;

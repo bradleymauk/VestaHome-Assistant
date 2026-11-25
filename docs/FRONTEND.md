@@ -3882,6 +3882,22 @@ dropdown, without a nested room dialog or Use room button. No room is admitted
 only after an explicit dropdown change when the imported location was unresolved;
 snapshot/generation retirement still blocks the old form.
 
+Library scrolling frames and the Activity checkbox table are not extra Tab
+stops. Keyboard focus belongs to the roving row choice or an actual action,
+editor or resize control. Non-action rotation row clicks (including category,
+timing and preview background) focus that choice; preview occurrence selection
+also selects its containing Saved/Deleted rotation. Carousel arrows retain their
+own behavior. Control+navigation moves only the caret, and Shift extends the
+eligible range while deferred preview reads continue through the existing
+bounded, generation-checked owner. Saved/Deleted board Shift+Arrow or Page keys
+cross a page boundary through the verified page owner, clearing the old page's
+selection and anchor rather than retaining cross-page selections. History is
+the existing last-30 snapshot and Scheduled is the admitted at-most-200 snapshot;
+neither invents a next page. Empty retained rotation definitions are labeled
+"no boards included", distinct from unread/deferred previews; no occurrence is
+fabricated or recovered by rewriting stored content. Playground and guide cells
+use subtle finish-specific gray outlines; rendered board previews remain unlined.
+
 First-use Playground room setup appears inline in Settings' Boards content,
 never as an automatic room-only modal. An explicit dropdown choice invokes the
 existing reviewed assignment client once, including explicit No room. Closing

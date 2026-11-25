@@ -47,7 +47,7 @@ test('Wheel navigation crosses only a list edge and preserves the scroll directi
   Object.assign(list,{scrollTop:40,scrollHeight:200,clientHeight:100});
   await navigation.scrollLibraryList(wheel(10));assert.equal(prevented,0);assert.deepEqual(events,[]);
   list.scrollTop=100;await navigation.scrollLibraryList(wheel(10));assert.equal(prevented,1);
-  assert.equal(events.find(event=>event.op).args.cursor,next);assert.equal(list.scrollTop,0);assert.equal(value.focusAfterElement,list);
+  assert.equal(events.find(event=>event.op).args.cursor,next);assert.equal(list.scrollTop,0);assert.equal(value.focusAfterElement,q('[data-item]'));
   await navigation.scrollLibraryList(wheel(-10));assert.equal(prevented,2);assert.equal(events.at(-1).args.backwards,true);assert.equal(list.scrollTop,list.scrollHeight);
 });
 
@@ -72,9 +72,9 @@ test('Late generation category tab session and failed page reads cannot retain o
 });
 
 
-test('Plain arrows cross Saved/Deleted page boundaries, replace old selection and point-validate the new row',async()=>{
-  for(const view of ['saved','deleted'])for(const [name,index,identity,reverse] of [['ArrowDown',2,'new0',false],['ArrowUp',0,'new3',true]]){
-    const {value,key,events}=keyboardFixture(view),event=key(name,index);await value.handleLibraryKey(event);
+test('Plain and Shift arrows cross Saved/Deleted pages, replace old selection and point-validate the new row',async()=>{
+  for(const view of ['saved','deleted'])for(const shiftKey of [false,true])for(const [name,index,identity,reverse] of [['ArrowDown',2,'new0',false],['ArrowUp',0,'new3',true]]){
+    const {value,key,events}=keyboardFixture(view),event=key(name,index,{shiftKey});await value.handleLibraryKey(event);
     assert.equal(event.defaultPrevented,true);assert.equal(event.stopped,true);const pages=events.filter(item=>item.op);assert.equal(pages.length,2);assert.equal(pages[0].args.limit,32);assert.equal(pages[0].args.backwards===true,reverse);assert.equal(pages[1].args.limit,1);
     assert.deepEqual([...(view==='saved'?value.savedSelection:value.deletedSelection)],[identity]);assert.equal(value.selected.id,identity);assert.equal(value.focusAfterElement.dataset.item,identity);assert.equal(events.filter(item=>item.point).length,1);
   }
@@ -87,8 +87,8 @@ test('Plain Page Up/Down carries viewport distance into at most one adjacent met
   const {value,key,q}=keyboardFixture();q('[data-items]').clientHeight=10000;await value.handleLibraryKey(key('PageDown',2));assert.equal(value.selected.id,'new3');
 });
 
-test('Modified navigation remains page-bounded and cannot create an off-page selection',async()=>{
-  for(const view of ['saved','deleted'])for(const modifiers of [{shiftKey:true},{ctrlKey:true},{metaKey:true},{ctrlKey:true,shiftKey:true}]){
+test('Control navigation remains page-bounded and cannot create an off-page selection',async()=>{
+  for(const view of ['saved','deleted'])for(const modifiers of [{ctrlKey:true},{metaKey:true},{ctrlKey:true,shiftKey:true}]){
     const {value,key,events}=keyboardFixture(view);value.savedSelection=value.deletedSelection=new Set(['old2']);value.savedAnchor=value.deletedAnchor='old2';
     const row=key('PageDown',2,modifiers);row.target.focus=()=>{};row.target.scrollIntoView=()=>{};await value.handleLibraryKey(row);
     assert.equal(events.some(item=>item.op&&item.args.limit===32),false);assert.equal(events.some(item=>item.point?.startsWith('new')),false);

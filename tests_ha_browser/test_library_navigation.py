@@ -70,3 +70,39 @@ async def test_boards_deleted_navigation_and_reload_preserve_saved_content_and_d
             library.get_by_role("button", name="Persistent navigation board", exact=True)
         ).to_be_visible()
         publish.assert_not_called()
+
+
+async def test_saved_shift_navigation_loads_adjacent_page_without_retaining_selection(
+    installation, browser_page, hass
+):
+    for index in range(34):
+        await seed(hass, f"Keyboard page {index:02d}")
+    workspace = await open_workspace(installation, browser_page)
+    page, _ = browser_page
+    with patch("custom_components.vestahome.coordinator.async_publish_message") as publish:
+        library = await library_dialog(workspace, view="graphics")
+        await library.locator('[data-view="saved"]').click()
+        choices = library.locator("[data-items] [data-item]")
+        selected = library.locator('[data-items] [data-item][aria-pressed="true"]')
+        await expect(choices).to_have_count(32)
+        first_page = await choices.evaluate_all("rows=>rows.map(row=>row.dataset.item)")
+        await choices.first.click()
+        await expect(choices.first).to_have_attribute("aria-pressed", "true")
+        await page.keyboard.press("Shift+End")
+        await expect(selected).to_have_count(32)
+        await expect(choices.last).to_be_focused()
+        await page.keyboard.press("Shift+ArrowDown")
+        await expect(choices).to_have_count(2)
+        await expect(choices.first).to_be_focused()
+        await expect(selected).to_have_count(1)
+        assert await selected.first.get_attribute("data-item") not in first_page
+        await page.keyboard.press("Shift+ArrowDown")
+        await expect(selected).to_have_count(2)
+        await choices.first.focus()
+        await page.keyboard.press("Shift+ArrowUp")
+        await expect(choices).to_have_count(32)
+        await expect(choices.last).to_be_focused()
+        await expect(selected).to_have_count(1)
+        assert await selected.first.get_attribute("data-item") == first_page[-1]
+        await expect(library.locator("[data-items]")).to_have_attribute("tabindex", "-1")
+        publish.assert_not_called()

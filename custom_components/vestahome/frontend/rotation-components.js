@@ -95,7 +95,7 @@ export class RotationCarousel{
       if(synced){const saver=record.presentation?.last_saver;button.setAttribute('aria-label',button.title+' · '+(bundled?'bundled':saver?.name||UI_LABELS.UnknownAuthor)+(record.presentation?.private?' · private':''));}
       if(synced){const status=record.status??=document.createElement('span'),privateBadge=!!record.presentation?.private,syncBadge=entry.board!==ROTATION_BLANK_ID&&record.presentation?.synced!==false,key=privateBadge+':'+syncBadge;status.className='rotation-occurrence-status';if(record.statusKey!==key){status.replaceChildren(...(privateBadge?[boardStatusBadge('private')]:[]),...(syncBadge?[boardStatusBadge('synced')]:[]));record.statusKey=key;}if(button.children[0]!==preview||button.children[1]!==label||button.children[2]!==status)button.replaceChildren(preview,label,status);}
       else if(button.children[0]!==preview||button.children[1]!==label||button.children.length!==2)button.replaceChildren(preview,label);
-      button.onclick=()=>this.onSelect(entry.id);return button;
+      button.onclick=event=>this.onSelect(entry.id,event);return button;
     });
     reconcileCategoryRows(this.items,rows,{horizontal:true});
     reconcileCategoryRows(this.host,[this.previous,this.items,this.next],{animate:false});this.watchSize();this.sync();this.afterLayout();

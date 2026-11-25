@@ -1125,6 +1125,9 @@ export const styles = `
   .desktop-library[data-deleted-kind="rotations"] [data-library-content]>[data-record-rotations]:not([hidden]){display:flex;flex:1;flex-direction:column;min-height:0;min-width:0;overflow:hidden;}
   .desktop-library{--deleted-preview-inset:15px;}
   .library-record-rotation-list{flex:1;min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable both-edges;padding-inline:8px;background:var(--vh-surface-inset);border:1px solid var(--divider-color);border-radius:6px;}
+  /* Scrolling frames are not keyboard choices. The focused row/control owns
+     the themed focus indicator; browser fallback focus must not frame the list. */
+  :host :is(.durable-library [data-items],.library-record-rotation-list,.rotation-browser-rows,.history-panel [data-entries],.schedule-panel [data-rows],.activity-options tbody,.shared-quiet-week):focus{outline:none;}
   .library-record-rotation-row{margin:0;background:var(--vh-surface-card);}
   .library-record-rotation-row[data-selected="true"]{border-color:var(--vh-text-accent);background:var(--vh-surface-selected);}
   .library-record-rotation-row .record-row-select{background:transparent;border-color:transparent;}

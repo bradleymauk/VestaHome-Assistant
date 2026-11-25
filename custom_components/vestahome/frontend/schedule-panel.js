@@ -96,7 +96,7 @@ export class SchedulePanel {
     this.workspace=workspace;this.renderer=renderer;this.client=new ScheduleClient(()=>workspace._hass,workspace.values);this.epoch=0;
     this.dialog=document.createElement('dialog');this.dialog.className='schedule-panel';this.dialog.setAttribute('aria-label','Schedules');this.dialog.innerHTML='<h2>Schedules</h2><p>Runs on Home Assistant while it is running. Overdue work is marked missed, not silently replayed. Uncertain delivery requires explicit review.</p><p data-status role="status"></p><div data-rows></div><details data-policy><summary>Quiet hours</summary><label><input data-quiet-enabled type="checkbox">Enable for physical boards</label><div data-periods></div><button data-policy-save>save quiet hours</button></details><footer><button data-initialize>Enable scheduling</button><button data-refresh>refresh</button><button data-retry hidden>Check original schedule action</button><button data-review-original hidden>Review current schedules</button><button data-close>Close</button></footer>';
     this.dialog.setAttribute('aria-label',UI_LABELS.ScheduleHeading);this.dialog.querySelector('h2').textContent=UI_LABELS.ScheduleHeading;
-    this.q('[data-rows]').setAttribute('role','listbox');this.q('[data-rows]').setAttribute('aria-label',UI_LABELS.ScheduleHeading);this.q('[data-rows]').setAttribute('aria-multiselectable','true');
+    this.q('[data-rows]').tabIndex=-1;this.q('[data-rows]').setAttribute('role','listbox');this.q('[data-rows]').setAttribute('aria-label',UI_LABELS.ScheduleHeading);this.q('[data-rows]').setAttribute('aria-multiselectable','true');
     this.cancelSelection=new Set();this.bulkCancel=document.createElement('button');this.bulkCancel.type='button';this.bulkCancel.hidden=true;cancelPublishButton(this.bulkCancel,UI_LABELS.CancelPublish);this.bulkCancel.onclick=()=>this.ask('delete_selected');this.q('[data-close]').before(this.bulkCancel);
     this.edit=document.createElement('dialog');this.edit.className='schedule-editor';this.edit.setAttribute('aria-label','Schedule board');
     this.edit.innerHTML=`<h2 data-title>Schedule board</h2><form>
@@ -251,6 +251,7 @@ export class SchedulePanel {
     choice.onkeydown=event=>this.key(event,entry,index);
     row.onkeydown=event=>{if(event.key==='Delete')return this.key(event,entry,index);};
     choice.onclick=event=>{if(this.working)return;if(page.connected&&(event?.ctrlKey||event?.metaKey||event?.shiftKey)){this.toggleCancellation(entry,event);return;}choice.previewRead=this.selectEntry(entry,row,choice);return choice.previewRead;};
+    row.onclick=event=>{if(this.working||event.target.closest('button,input,select,textarea,a'))return;choice.focus({preventScroll:true});if(!event.target.closest('.schedule-inline-preview'))return choice.onclick(event);};
     choice.ondblclick=async()=>{const epoch=this.epoch;await choice.previewRead;if(epoch===this.epoch&&this.page===page&&this.dialog.open&&row.isConnected&&!this.working&&!this.client.pending&&canEditSchedule(page,entry))this.editEntry(entry);};
     for(const button of row.querySelector('.schedule-actions').querySelectorAll('button'))button.onclick=()=>{this.selectedId=entry.id;return button.dataset.scheduleAction==='edit'?this.editEntry(entry):button.dataset.scheduleAction==='delete'?this.cancelEntries([entry]):this.ask(button.dataset.scheduleAction,entry);};
   }

@@ -59,7 +59,11 @@ export function recordRow(record,{select,edit,actions=[],dateText=null,actor=und
   choice.append(authorBadge(explicit?person?.name:record.author,{accent:explicit?person?.accent:record.author_accent}),label);buttons.className='record-row-actions';buttons.setAttribute('role','group');buttons.setAttribute('aria-label',record.name+' actions');buttons.append(...actions);
   const category=document.createElement('span');category.className='record-row-category';category.textContent=record.category_name||'';
   appendPrivacyBadge(category,record);appendRecordListFrame(row,choice,category,buttons,{selectionClass:'record-row-header'});
-  row.onclick=event=>{if(!event.target.closest('[data-record-action]'))select?.(event);};row.ondblclick=event=>{if(!event.target.closest('[data-record-action]'))edit?.(event);};
+  row.onclick=event=>{
+    const control=event.target.closest('button,input,select,textarea,a,[contenteditable="true"]');
+    if(event.target.closest('[data-record-action]')||control&&control!==choice)return;
+    choice.focus({preventScroll:true});select?.(event);
+  };row.ondblclick=event=>{if(!event.target.closest('[data-record-action]'))edit?.(event);};
   for(const action of actions){action.dataset.recordAction='';action.addEventListener('click',event=>event.stopPropagation());action.addEventListener('dblclick',event=>event.stopPropagation());}
   return {row,choice,buttons};
 }

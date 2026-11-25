@@ -1,5 +1,21 @@
 # VestaHome Assistant work status
 
+2026-11-25 HA-003 / BACK-130 / BACK-150 follow-up: non-action rotation row
+clicks and carousel occurrence clicks establish the roving row caret, preserving
+Ctrl/Shift intent exactly once. Shift navigation continues through Saved/Deleted
+board page boundaries through the existing verified read owner and clears the
+previous page's selection/anchor. Rotation metadata ranges keep loading their
+bounded preview window; loaded zero-occurrence retained definitions now say
+"no boards included" instead of looking like an unfinished read. Removed extra
+Activity table/scroll-frame Tab stops and browser-default list focus outlines,
+retaining actual control/row focus. Playground/guide outlines are subtler on both
+finishes; rendered boards remain unlined. Full pinned frontend passes 1,718
+tests, zero failures/skips. Added actual Linux-browser forward/backward Shift
+page-boundary acceptance; execution and combined delivery are pending. Main
+6c8767f's Firefox Playground picker-open timeout is preserved as a separate
+intermittent result, not claimed fixed by these selection changes. Parent
+PERFORMANCE_HARDENING_2026-11-25.md records final source/delivery qualification.
+
 2026-11-25 BACK-150 / ENG-005 / ENG-009 / BACK-158 / BACK-145 / BACK-159:
 deployed the exact green-main 9e23bf7 bundle's six pending frontend modules over
 Samba, backed up originals and verified all 486 runtime hashes. Codex in-app

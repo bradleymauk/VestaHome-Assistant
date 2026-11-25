@@ -25,7 +25,7 @@ export class LibraryRecordRotations{
     this.host=document.createElement('section');this.host.dataset.recordRotations='';this.list=document.createElement('div');this.list.className='library-record-rotation-list';this.list.setAttribute('role','listbox');this.list.setAttribute('aria-multiselectable','true');this.list.setAttribute('aria-label',ROTATION_LABELS.DeletedRotationsHeading);this.host.append(this.list);content.append(this.host);
     this.footer=document.createElement('div');this.footer.className='library-record-rotation-actions';this.purge=this.button(ROTATION_LABELS.PurgeRotation,'Destructive');trashButton(this.purge,ROTATION_LABELS.PurgeRotation);this.restore=this.button(ROTATION_LABELS.RestoreRotation,'Primary');this.restore.textContent=UI_LABELS.RestoreMessage;this.footer.append(this.purge,this.restore);(q('[data-library-footer-actions]')||q('footer')).append(this.footer);this.restore.onclick=()=>this.lifecycle('restore');
     this.purge.onclick=()=>this.lifecycle(this.saved?'delete':'purge');
-    this.list.addEventListener('scroll',()=>this.scroll());this.list.addEventListener('keydown',event=>this.key(event));this.sync();
+    this.list.tabIndex=-1;this.list.addEventListener('scroll',()=>this.scroll());this.list.addEventListener('keydown',event=>this.key(event));this.sync();
     this.categories.addEventListener('keydown',event=>this.categoryKey(event));
   }
   button(text,family='Secondary'){const button=buttonFamily(document.createElement('button'),family);button.type='button';button.textContent=text;return button;}
@@ -124,7 +124,8 @@ export class LibraryRecordRotations{
       if(payload){
         value.preview.removeAttribute('aria-label');const carousel=document.createElement('div'),caption=document.createElement('p');
         caption.className='rotation-record-timing';caption.textContent=rotationTimingCaption(payload.definition);value.preview.append(carousel,caption);
-        value.carousel=new RotationCarousel(carousel,(host,message)=>this.owner.board(host,message),undefined,{deferOffscreen:true});value.carousel.render(payload.definition.entries,null,{occurrences:payload.occurrences,synced:true});
+        value.carousel=new RotationCarousel(carousel,(host,message)=>this.owner.board(host,message),(_id,event)=>this.select(value.entry,event),{deferOffscreen:true});value.carousel.render(payload.definition.entries,null,{occurrences:payload.occurrences,synced:true});
+        if(!payload.definition.entries.length){const empty=document.createElement('p');empty.className='rotation-empty text-secondary';empty.textContent=ROTATION_LABELS.RotationEmpty.split('\n')[0];carousel.append(empty);}
         appendLibraryRecordPreviewBadges(value.preview,value.entry,{synced:this.saved});
       }else{value.preview.setAttribute('aria-label',ROTATION_LABELS.DeletedPreviewDeferred);value.preview.style.minHeight||='120px';}
     }
@@ -136,13 +137,24 @@ export class LibraryRecordRotations{
     else if(control){if(this.selection.has(entry.id))this.selection.delete(entry.id);else this.selection.add(entry.id);this.anchor=entry.id;}
     else{this.selection=new Set([entry.id]);this.anchor=entry.id;}
     if(this.selection.size>1)this.selection=new Set(entries.filter(row=>this.selection.has(row.id)&&(this.saved?this.canAct(row,'delete'):this.canAct(row,'restore')||this.canAct(row,'purge'))).map(row=>row.id));
-    this.sync();
+    this.focusRecord(entry.id);this.sync();
+  }
+  focusRecord(identity){
+    // Keep one row in the Tab order without rewriting every retained button on
+    // each held arrow. A pointer click may already have focused this choice.
+    for(const [id,value]of this.rows){const index=id===identity?0:-1;if(value.choice.tabIndex!==index)value.choice.tabIndex=index;}
+    const choice=this.rows.get(identity)?.choice;if(choice&&this.workspace.shadowRoot.activeElement!==choice)choice.focus({preventScroll:true});
   }
   key(event){
     if(this.blocked()||this.section!=='rotations'||!this.list.contains(event.target)||event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||event.key!=='Delete'&&event.target.closest('[data-record-action]')||event.target.matches?.('input,textarea,select')||event.target.closest('[contenteditable]:not([contenteditable="false"])'))return;const entries=this.filtered(),row=event.target.closest('[data-record]'),index=entries.findIndex(entry=>entry.id===row?.dataset.record);if(index<0)return;
     if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='a'){event.preventDefault();event.stopPropagation();this.selection=new Set(entries.filter(entry=>this.saved?this.canAct(entry,'delete'):this.canAct(entry,'restore')||this.canAct(entry,'purge')).map(entry=>entry.id));this.anchor??=entries[index].id;this.sync();return;}
     if(event.key==='Delete'){if(event.repeat||event.ctrlKey||event.metaKey||event.shiftKey)return;event.preventDefault();event.stopPropagation();if(!this.selection.has(entries[index].id))this.selection=new Set([entries[index].id]);return this.lifecycle(this.saved?'delete':'purge');}
-    if(!['ArrowUp','ArrowDown','Home','End','PageUp','PageDown',' '].includes(event.key)||event.repeat&&event.key===' ')return;event.preventDefault();event.stopPropagation();const page=Math.max(1,Math.floor(this.list.clientHeight/(this.rows.get(entries[index].id)?.row.getBoundingClientRect().height||180))||1),delta=event.key==='PageDown'?page:event.key==='PageUp'?-page:event.key==='ArrowDown'?1:event.key==='ArrowUp'?-1:0,next=event.key==='Home'?0:event.key==='End'?entries.length-1:Math.max(0,Math.min(entries.length-1,index+delta));if(event.shiftKey&&!this.anchor)this.anchor=entries[index].id;this.select(entries[next],event);this.rows.get(entries[next].id)?.choice.focus({preventScroll:true});this.rows.get(entries[next].id)?.row.scrollIntoView?.({block:'nearest'});this.queueWindow(Math.max(0,next-LIBRARY_RECORD_ROTATION_BATCH));
+    if(!['ArrowUp','ArrowDown','Home','End','PageUp','PageDown',' '].includes(event.key)||event.repeat&&event.key===' ')return;
+    event.preventDefault();event.stopPropagation();
+    const page=Math.max(1,Math.floor(this.list.clientHeight/(this.rows.get(entries[index].id)?.row.getBoundingClientRect().height||180))||1),delta=event.key==='PageDown'?page:event.key==='PageUp'?-page:event.key==='ArrowDown'?1:event.key==='ArrowUp'?-1:0,next=event.key==='Home'?0:event.key==='End'?entries.length-1:Math.max(0,Math.min(entries.length-1,index+delta));
+    if(event.shiftKey&&!this.anchor)this.anchor=entries[index].id;
+    if(!(event.ctrlKey||event.metaKey)||event.shiftKey||event.key===' ')this.select(entries[next],event);else this.focusRecord(entries[next].id);
+    this.rows.get(entries[next].id)?.row.scrollIntoView?.({block:'nearest'});this.queueWindow(Math.max(0,next-LIBRARY_RECORD_ROTATION_BATCH));
   }
   async selectCategory(category){
     if(this.blocked()||this.section!=='rotations'||!this.catalog||category&&!this.catalog.categories.some(row=>row.id===category))return;

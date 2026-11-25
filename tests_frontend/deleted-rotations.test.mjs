@@ -108,8 +108,9 @@ test('Deleted headers display the author badge and date without the deleter name
 }));
 
 test('Carousel clicks support Ctrl/Shift selection and only multi-selection exposes footer recovery controls',()=>fixture(async({view})=>{
-  await view.selectSection('rotations');const entries=view.filtered(),first=view.rows.get(entries[0].id),second=view.rows.get(entries[1].id),third=view.rows.get(entries[2].id);first.row.onclick(event(first.preview.querySelector('[data-occurrence]')));assert.deepEqual([...view.selection],[entries[0].id]);assert.equal(view.footer.hidden,true);
-  third.row.onclick(event(third.row,{shiftKey:true}));assert.equal(view.selection.size,3);assert.equal(view.footer.hidden,false);assert.equal(first.restore.hidden,true);second.row.onclick(event(second.row,{ctrlKey:true}));assert.equal(view.selection.size,2);assert.equal(view.restore.textContent,'restore');view.selectSection('boards');assert.equal(view.selection.size,0);assert.equal(view.footer.hidden,true);
+  await view.selectSection('rotations');const entries=view.filtered(),first=view.rows.get(entries[0].id),second=view.rows.get(entries[1].id),third=view.rows.get(entries[2].id),cell=first.preview.querySelector('[data-occurrence]');
+  cell.onclick(event(cell));first.row.onclick(event(cell));assert.deepEqual([...view.selection],[entries[0].id]);assert.equal(view.footer.hidden,true);
+  const thirdCell=third.preview.querySelector('[data-occurrence]');thirdCell.onclick(event(thirdCell,{shiftKey:true}));third.row.onclick(event(thirdCell,{shiftKey:true}));assert.equal(view.selection.size,3);assert.equal(view.footer.hidden,false);assert.equal(first.restore.hidden,true);second.row.onclick(event(second.row,{ctrlKey:true}));assert.equal(view.selection.size,2);assert.equal(view.restore.textContent,'restore');view.selectSection('boards');assert.equal(view.selection.size,0);assert.equal(view.footer.hidden,true);
 }));
 
 test('Progressive payload retention stays bounded, reuses overlap and preserves offscreen metadata selection',()=>fixture(async({view,state})=>{

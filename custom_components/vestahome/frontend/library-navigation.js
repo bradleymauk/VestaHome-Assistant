@@ -114,7 +114,8 @@ export class LibraryNavigation {
       const list=q(this.api.surface,'[data-items]'),row=q(this.api.surface,'[data-item]');
       if(!row)list.tabIndex=-1;
       if(fromScroll)list.scrollTop=direction<0?list.scrollHeight:0;
-      this.api.focusAfterElement=selectionOffset===null?(fromScroll?list:row||list):null;
+      const edge=fromScroll&&direction<0?([...this.api.surface.querySelectorAll('[data-item]')].at(-1)||row):row;
+      this.api.focusAfterElement=selectionOffset===null?(edge||list):null;
     });
     if(selectionOffset===null)return task;
     return Promise.resolve(task).then(()=>this.completeListPageSelection(selectionOffset,{view,scope,admittedScope,epoch,session}));

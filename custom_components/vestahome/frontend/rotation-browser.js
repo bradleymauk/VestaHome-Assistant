@@ -187,7 +187,7 @@ export class RotationBrowser{
       const finishState=beginLibraryTiming('rotation-row-state');
       const focused=editor.owner.workspace.shadowRoot?.activeElement,focusInside=this.host.contains(focused),focusRow=focusInside?focused?.closest?.('[data-record]')?.dataset.record??null:null;
       const scroll=reset?0:oldList?.scrollTop||0,left=reset?0:oldList?.scrollLeft||0;
-      const list=oldList||document.createElement('div');list.className='rotation-browser-rows';this.records.clear();this.carousels.clear();
+      const list=oldList||document.createElement('div');list.className='rotation-browser-rows';list.tabIndex=-1;this.records.clear();this.carousels.clear();
       finishState();
       const next=measureLibraryWork('rotation-row-build',()=>values.map(value=>{const previous=retained.get(value.id),reuse=rows.has(value.id)&&(previous===value||JSON.stringify(previous)===JSON.stringify(value)),record=reuse?previous:value;this.records.set(record.id,record);if(reuse&&oldCarousels.has(record.id))this.carousels.set(record.id,oldCarousels.get(record.id));return reuse?rows.get(record.id):this.row(record);}));
       for(const [id,carousel]of oldCarousels)if(this.carousels.get(id)!==carousel)carousel.dispose();

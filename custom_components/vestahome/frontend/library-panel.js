@@ -328,7 +328,7 @@ export class LibraryPanel {
       if(source&&!this.pageEntries.some(entry=>entry.id===current))return;
       event.preventDefault();event.stopPropagation?.();this.listTypeAhead=null;return this.jumpLibraryList(event.key);
     }
-    if(source&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey){
+    if(source&&!event.ctrlKey&&!event.metaKey){
       const index=this.pageEntries.findIndex(entry=>entry.id===current),direction=['ArrowUp','PageUp'].includes(event.key)?-1:['ArrowDown','PageDown'].includes(event.key)?1:0,distance=event.key.startsWith('Page')?step:1,target=index+direction*distance;
       if(index>=0&&direction&&(target<0||target>=this.pageEntries.length)&&(direction<0?this.itemPrevious:this.itemNext)){
         event.preventDefault();event.stopPropagation?.();this.listTypeAhead=null;

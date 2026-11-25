@@ -33,7 +33,7 @@ test('History row whitespace preserves selection modifiers while preview clicks 
   const entry={id:'history',target_name:'Target',published_utc:'2026-11-04T12:00:00Z',source:'playground',kind:'board'};
   HistoryPanel.prototype.adopt.call(history,{schema_version:5,initialized:true,entries:[entry]});
   const row=q('[data-entries]').children[0],choice=row.querySelector('[data-history-select]'),metadata=row.children[0].children[1];
-  const event={target:metadata,ctrlKey:true,shiftKey:true};row.onclick(event);assert.deepEqual(calls,[{entry,event}]);
+  const event={target:metadata,ctrlKey:true,shiftKey:true};row.onclick(event);assert.deepEqual(calls,[{entry,event}]);assert.equal(choice.focused,true);
   const preview=recordNode();preview.dataset.detail='';row.append(preview);row.onclick({target:preview});assert.equal(choice.focused,true);assert.equal(calls.length,1);
   row.onclick({target:choice});assert.equal(calls.length,1);
 }));

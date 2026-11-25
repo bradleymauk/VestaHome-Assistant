@@ -137,3 +137,12 @@ test('Deleted Shift selection also retains the prior range during verified reads
   const pending=value.handleLibraryKey(event('ArrowDown',1,{shiftKey:true}));assert.deepEqual([...value.deletedSelection],['one','two']);assert.deepEqual(writes,[]);
   release();await pending;assert.deepEqual([...value.deletedSelection],['one','two','three']);assert.deepEqual(writes,[['three','true']]);
 });
+
+test('Saved and Deleted Shift navigation crosses a metadata page through the existing verified page owner',async()=>{
+  for(const view of ['saved','deleted'])for(const [name,index,direction,offset]of [['ArrowDown',2,1,0],['ArrowUp',0,-1,-1],['PageDown',2,1,0]]){
+    const {value,event}=fixture(view),calls=[];value.itemPrevious={before:true};value.itemNext={after:true};
+    value.navigateLibraryPage=(...args)=>calls.push(args);
+    const key=event(name,index,{shiftKey:true});await value.handleLibraryKey(key);
+    assert.equal(key.defaultPrevented,true);assert.deepEqual(calls,[[direction,{selectionOffset:offset}]],view+' '+name);
+  }
+});

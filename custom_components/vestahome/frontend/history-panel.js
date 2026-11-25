@@ -120,6 +120,7 @@ export class HistoryPanel {
     this.dialog.innerHTML=`<h2 id="history-title">${UI_LABELS.History}</h2><p>Boards and rotations · newest first · last 30 across all boards. Select to preview; Ctrl toggles and Shift extends the selection.</p><p data-notice role="status" aria-live="polite"></p><div data-entries role="listbox" aria-label="Board History" aria-multiselectable="true"></div><section data-detail hidden><div class="board" data-preview role="img"></div></section><footer><span data-count aria-live="polite"></span><button data-refresh>refresh</button><button data-initialize hidden>Initialize History</button><button data-upgrade hidden>Upgrade History</button><button data-check hidden>Check original deletion</button><button data-delete-selected hidden disabled>${UI_LABELS.DeleteTitleCase}</button><button data-close>Close</button><button data-load class="primary" disabled>${UI_LABELS.UseInPlayground}</button></footer>`;
     workspace.shadowRoot.append(this.dialog);
     this.rotationHistory=new RotationHistory(this);
+    this.q('[data-entries]').tabIndex=-1;
     this.detail=this.q('[data-detail]');this.previewElement=this.q('[data-preview]');this.q('[data-load]').hidden=true;
     trashButton(this.q('[data-delete-selected]'),BOARD_LABELS.DeleteManageItems);
     this.hover=new BoardHover(this.dialog,(board,message)=>renderer(board,message.bits.flat(),metadata.display,-1,[],'History preview'),{escapeThrough:()=>Boolean(this.manager?.dialog.open),settled:()=>this.manager?.historyWatch?.poke()});
@@ -231,7 +232,7 @@ export class HistoryPanel {
       }
       choice.onclick=event=>{if(!active())return;for(const child of this.q('[data-entries]').children)child.querySelector('[data-history-select]').tabIndex=child===row?0:-1;return this.select(binding.entry,event);};choice.onkeydown=event=>{if(active())return this.key(event,binding.entry,binding.index);};
       row.onkeydown=event=>{if(active()&&event.key==='Delete')return this.key(event,binding.entry,binding.index);};
-      row.onclick=event=>{if(!active()||event.target.closest('button,input,select,a'))return;if(event.target.closest('[data-detail]')){choice.focus();return;}return choice.onclick(event);};
+      row.onclick=event=>{if(!active()||event.target.closest('button,input,select,a'))return;choice.focus({preventScroll:true});if(event.target.closest('[data-detail]'))return;return choice.onclick(event);};
       if(entry.kind!=='rotation')this.hover?.bind(choice,async()=>{const entry=binding.entry,record=await this.client.get(binding.scope,entry);return {name:entry.target_name,message:record.message};},()=>active()&&!this.working&&!this.previewRead&&!this.client.pending&&!this.confirm.open);return row;
   }
   adopt(page,{retain=false}={}) {
