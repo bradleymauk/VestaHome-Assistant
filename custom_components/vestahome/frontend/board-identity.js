@@ -7,15 +7,19 @@ export function boardDisplayName(board,hass){
   const override=typeof device?.name_by_user==='string'?device.name_by_user.trim():'';
   return override&&override.length<=256?override:board.name;
 }
+export function boardRoom(board,hass){
+  const room=document.createElement('span'),icon=document.createElement('ha-icon'),name=document.createElement('span');
+  const device=Object.values(hass?.devices||{}).find(row=>row.config_entries?.includes(board.entry_id));
+  const areaId=Object.hasOwn(board,'area_id')?board.area_id:device?.area_id,area=hass?.areas?.[areaId];
+  room.className='board-identity-room';name.textContent=area?.name||T.noArea;
+  icon.setAttribute('icon',area?.icon||'mdi:map-marker-outline');icon.setAttribute('aria-hidden','true');room.append(icon,name);return room;
+}
 export function boardIdentity(board,hass){
-  const root=document.createElement('span'),brand=document.createElement('span'),body=document.createElement('span'),name=document.createElement('strong'),room=document.createElement('span'),icon=document.createElement('ha-icon'),details=document.createElement('span');
+  const root=document.createElement('span'),brand=document.createElement('span'),body=document.createElement('span'),name=document.createElement('strong'),room=boardRoom(board,hass),details=document.createElement('span');
   const displayName=boardDisplayName(board,hass);
   brand.className='board-identity-bit';brand.dataset.finish=board.appearance||'Black';brand.setAttribute('aria-hidden','true');const initial=([...(displayName||'').trim()][0]||'').toUpperCase();brand.textContent=/^[A-Z0-9!?@#$&()+\-=:;,.%/'"]$/.test(initial)?initial:'';
   root.className='board-identity';
-  name.textContent=displayName;room.className='board-identity-room';
-  const device=Object.values(hass?.devices||{}).find(row=>row.config_entries?.includes(board.entry_id));
-  const areaId=Object.hasOwn(board,'area_id')?board.area_id:device?.area_id;
-  const area=hass?.areas?.[areaId],roomName=document.createElement('span');roomName.textContent=area?.name||T.noArea;icon.setAttribute('icon',area?.icon||'mdi:map-marker-outline');icon.setAttribute('aria-hidden','true');room.append(icon,roomName);
+  name.textContent=displayName;
   body.append(name,room);details.className='board-identity-details';details.textContent=`${board.virtual?'Virtual':'Flagship'}\n${board.appearance||'Black'}`;
   root.append(brand,body,details);return root;
 }

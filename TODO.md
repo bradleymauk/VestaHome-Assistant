@@ -1,5 +1,17 @@
 # VestaHome Assistant work status
 
+2026-11-25 dashboard header addition: show native location icon/name at the upper
+right, on the board-name row, together with the footer-only centering and cache
+versioning fixes. Reuse the shared board identity room renderer, including public
+metadata/No room behavior; keep current dimensions, grid and fonts unchanged.
+
+2026-11-25 owner clarification supersedes card-resizing work below: ONLY center
+the message/actions vertically in the existing below-board space. Preserve the
+current card dimensions, user grid/card instances and all font sizes. Remove
+the previously deployed aspect-ratio preference and redistribute the existing
+footer spacing symmetrically, retaining visible exceptional notices. Include
+the current versioned-resource fix so the appearance survives browser reload.
+
 2026-11-25 HA-003 / BACK-150 / BACK-157 reversion investigation: installed
 4dcdfa8 hashes remain correct, but both current Home cards load old stylesheet
 rules through the unversioned resource graph. Index query versioning and ordinary

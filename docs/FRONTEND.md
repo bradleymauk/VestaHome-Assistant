@@ -1,5 +1,10 @@
 # HA-003 frontend implementation and validation boundary
 
+Dashboard headers show the shared native room icon/name at the upper right on
+the board-name row. They reuse public board/HA area metadata and the same No room
+fallback as board identities. Area-name/icon changes refresh that label without
+new transport reads or changing board ownership, room assignment or publication.
+
 The dashboard setup guide derives its resource URL from the current public
 content-version directory, matching the workspace panel. Versioning just the
 index query does not change relative stylesheet/module cache URLs. After a code
@@ -9,13 +14,13 @@ requires the same-origin, current module path; it does not silently write HA
 resource/dashboard configuration or grant publication authority. File-based
 offline fixtures retain the stable unversioned path.
 
-Dashboard cards retain their observed 500:315.15625 desktop aspect as the native
-dashboard grid widens them. This enlarges width and height together without
-scaling typography or 36 px action targets. A flex footer centers read status
-and compose/refresh actions in the remaining space below the board; empty notice
-spacers are suppressed, while nonempty failure notices remain visible. Status
-and compose text retain their existing 12.6/14.7 px sizes. Short/narrow desktop
-layouts retain the minimum content height rather than clipping content.
+Dashboard cards retain their natural content size and the user's native grid
+configuration. The existing 8 px top gap, 24 px empty notice and 18 px bottom
+padding are redistributed as 25 px above and below the status/action row. This
+centers read status and compose/refresh actions in the existing below-board space
+without changing typography, board size or 36 px action targets. Empty notice
+spacers are suppressed; nonempty failure notices keep the original separate row
+and spacing. Status and compose text retain their existing 12.6/14.7 px sizes.
 
 Saved/Deleted retained rotations with no occurrences center their empty message
 across the full carousel grid, including its arrow tracks, rather than placing

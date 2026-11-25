@@ -360,17 +360,20 @@ export const styles = `
   .dashboard-handoff input { width:100%;box-sizing:border-box; }
   .board-action-rail { display:flex;flex-direction:column;gap:8px;border-left:1px solid var(--divider-color);padding-left:8px;align-self:end; }
   .card-board-actions{display:flex;align-items:center;gap:8px;margin-inline-start:auto;}
-  /* Preserve the measured desktop card proportions when HA widens its grid
-     slot, while typography and action targets keep their original size. */
-  ha-card:has(>.card-shell){display:flex;flex-direction:column;aspect-ratio:500/315.15625;}
-  ha-card>.card-shell{display:flex;flex-direction:column;flex:1;box-sizing:border-box;padding-block-end:0;}
-  .card-shell>.heading,.card-shell>.board{flex:none;}
-  .card-shell>.foot{align-items:center;min-block-size:84px;margin-top:0;flex:1;}
+  /* Redistribute the existing 8 + 24 + 18 px footer spacing evenly, without
+     changing the card's natural size, dashboard grid or text scale. */
+  ha-card>.card-shell{padding-block-end:0;}
+  .card-shell>.heading{flex-wrap:nowrap;align-items:center;gap:12px;}
+  .card-shell>.heading>h2{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .card-room{margin-inline-start:auto;min-width:0;max-width:50%;}
+  .card-room .board-identity-room>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .card-shell>.foot{align-items:center;min-block-size:36px;margin-top:0;padding-block:25px;}
   .card-shell>.foot>[data-health],.card-shell>.foot>.read-feedback{align-self:center;}
   .card-shell>.foot [data-health]{font-size:12.6px;}
   .card-shell>.foot [data-compose]{font-size:14.7px;}
   .card-shell>[data-notice]:empty{display:none;}
   .card-shell>[data-notice]:not(:empty){padding-block-end:18px;}
+  .card-shell:has(>[data-notice]:not(:empty))>.foot{padding-block:0;margin-top:8px;}
   .settings-board-location ha-icon{--mdc-icon-size:20px;color:var(--vh-text-accent);width:20px;height:20px;flex:none;}
   :host .card-board-actions [data-compose]{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;height:36px;min-height:36px;padding:0 14px;}
   .dashboard-handoff [data-board]{display:flex;justify-content:center;margin-block:20px;}

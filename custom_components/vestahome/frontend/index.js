@@ -18,7 +18,7 @@ import {specialBitValue} from './special-bit.js';
 import {WorkspaceErrorOverlay} from './workspace-error.js';
 import {boardFeedback} from './board-feedback.js';
 import {selectionPicker} from './area-picker.js';
-import {boardDisplayName,boardIdentity} from './board-identity.js';
+import {boardDisplayName,boardIdentity,boardRoom} from './board-identity.js';
 import {brandMark} from './brand-mark.js';
 import {ThemedTitles} from './themed-tooltip.js';
 import {scheduleAccentRefresh,cancelAccentRefresh} from './text-theme.js';
@@ -60,7 +60,7 @@ class VestaHomeView extends HTMLElement {
     this._hass = value;
     if(changed){this.metadataWatch?.stop();this.metadataWatch=null;this.nativeRoomRefresh?.disconnect();this.initialRoomSetup?.disconnect();}
     else this.nativeRoomRefresh?.changed(previous,value);
-    if(!changed&&previous?.devices!==value.devices)this.syncBoardHeading();
+    if(!changed&&(previous?.devices!==value.devices||previous?.areas!==value.areas))this.syncBoardHeading();
     if(this.isConnected)scheduleAccentRefresh(this);
     if (this.isConnected && (changed || !this.capabilities)) this.load();
   }
@@ -122,6 +122,7 @@ class VestaHomeView extends HTMLElement {
   syncBoardHeading() {
     const board=this.capabilities?.boards.find(row=>row.entry_id===this.entryId);
     if(this.name&&board)setText(this.name,boardDisplayName(board,this._hass));
+    if(this.cardRoom)this.cardRoom.replaceChildren(...(board?[boardRoom(board,this._hass)]:[]));
   }
   wireCommon() {
     this.current = this.shadowRoot.querySelector('[data-current]');
@@ -129,6 +130,7 @@ class VestaHomeView extends HTMLElement {
     this.currentVisual=new CurrentVisual((cells,active)=>{if(!this.isConnected)return;const virtual=this.session.state?.virtual===true;this.paintBoard(this.current,cells,this.capabilities.display,-1,[],virtual?'Virtual Playground board':'Last observed board');this.current.dataset.animating=String(active);this.current.setAttribute('aria-busy',String(active));});
     this.startCurrentMotion();
     this.name = this.shadowRoot.querySelector('[data-name]');
+    this.cardRoom = this.shadowRoot.querySelector('[data-card-room]');
     this.health = this.shadowRoot.querySelector('[data-health]');
     this.notice = this.shadowRoot.querySelector('[data-notice]');
     this.refresh = this.shadowRoot.querySelector('[data-refresh]');
@@ -651,7 +653,7 @@ class VestaHomeCard extends VestaHomeView {
   getCardSize() { return 4; }
   build() {
     if(this.current) return;
-    this.shadowRoot.innerHTML=`<style>${styles}</style><ha-card><div class="card-shell"><div class="heading"><h2 data-name>Vestaboard</h2></div><div class="board" data-current role="img" aria-describedby="read-health"></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span><div class="card-board-actions"><a data-compose class="primary">compose</a><nav class="board-action-rail" aria-label="Live board actions"><button data-refresh title="refresh" aria-label="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M20 10a8 8 0 1 0 0 5"/></svg></button></nav></div></div><div data-notice class="muted notice" role="status" aria-atomic="true"></div></div></ha-card>`;
+    this.shadowRoot.innerHTML=`<style>${styles}</style><ha-card><div class="card-shell"><div class="heading"><h2 data-name>Vestaboard</h2><span class="card-room muted" data-card-room></span></div><div class="board" data-current role="img" aria-describedby="read-health"></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span><div class="card-board-actions"><a data-compose class="primary">compose</a><nav class="board-action-rail" aria-label="Live board actions"><button data-refresh title="refresh" aria-label="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M20 10a8 8 0 1 0 0 5"/></svg></button></nav></div></div><div data-notice class="muted notice" role="status" aria-atomic="true"></div></div></ha-card>`;
     this.wireCommon(); this.compose=this.shadowRoot.querySelector('[data-compose]');
   }
 }
