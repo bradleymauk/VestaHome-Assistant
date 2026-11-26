@@ -5,7 +5,7 @@ import {UI_LABELS} from './board-labels.js';
 import {BOARD_LABELS,ROTATION_LABELS} from './board-labels.js';
 import {BoardHover} from './board-hover.js';
 import {trashButton} from './library-icons.js';
-import {dialogChrome} from './dialog-chrome.js';
+import {dialogChrome,confirmDialogOnEnter} from './dialog-chrome.js';
 import {friendlyDateTime,fullDateTime} from './date-display.js';
 import {authorBadge,appendAuthorPreview} from './author-badge.js';
 import {recordIdentity,recordTargetBit} from './record-identity.js';
@@ -128,6 +128,7 @@ export class HistoryPanel {
     this.confirm.innerHTML=`<h2 id="history-initialize-title"></h2><p data-confirm-description></p><footer><button data-cancel autofocus>${UI_LABELS.Cancel}</button><button data-confirm></button></footer>`;
     this.confirmRecords=document.createElement('ul');this.confirmRecords.className='record-review-list';this.confirmRecords.hidden=true;this.confirm.querySelector('[data-confirm-description]').after(this.confirmRecords);
     workspace.shadowRoot.append(this.confirm);
+    confirmDialogOnEnter(this.confirm);
     this.q('[data-close]').onclick=()=>this.dialog.close();this.q('[data-refresh]').onclick=()=>this.refresh();
     this.q('[data-load]').onclick=()=>this.load();this.q('[data-initialize]').onclick=()=>this.ask('initialize');
     this.q('[data-upgrade]').onclick=()=>this.ask('upgrade');this.q('[data-delete-selected]').onclick=()=>this.ask('delete');this.q('[data-check]').onclick=()=>this.remove(this.client.pending);
@@ -231,7 +232,7 @@ export class HistoryPanel {
         button.onclick=event=>{event.stopPropagation();if(!active())return;const current=binding.entry;if(action==='delete')this.ask('delete',current,button);else if(current.kind==='rotation')this.loadRotation(current);else this.select(current).then(()=>{if(active()&&this.selected===current&&this.preview)this.load();});};actions.append(button);
       }
       choice.onclick=event=>{if(!active())return;for(const child of this.q('[data-entries]').children)child.querySelector('[data-history-select]').tabIndex=child===row?0:-1;return this.select(binding.entry,event);};choice.onkeydown=event=>{if(active())return this.key(event,binding.entry,binding.index);};
-      row.onkeydown=event=>{if(active()&&event.key==='Delete')return this.key(event,binding.entry,binding.index);};
+      row.onkeydown=event=>{if(active())return this.key(event,binding.entry,binding.index);};
       row.onclick=event=>{if(!active()||event.target.closest('button,input,select,a'))return;choice.focus({preventScroll:true});if(event.target.closest('[data-detail]'))return;return choice.onclick(event);};
       if(entry.kind!=='rotation')this.hover?.bind(choice,async()=>{const entry=binding.entry,record=await this.client.get(binding.scope,entry);return {name:entry.target_name,message:record.message};},()=>active()&&!this.working&&!this.previewRead&&!this.client.pending&&!this.confirm.open);return row;
   }
@@ -268,7 +269,7 @@ export class HistoryPanel {
     if(Number.isFinite(scrollTop))host.scrollTop=scrollTop;if(Number.isFinite(scrollLeft))host.scrollLeft=scrollLeft;
   }
   key(event,entry,index) {
-    if(event.target!==event.currentTarget&&(event.key!=='Delete'||event.target.closest?.('.history-row')!==event.currentTarget)||event.defaultPrevented||event.isComposing||event.altKey||this.working||event.target.matches?.('input,textarea,select')||event.target.closest?.('[contenteditable]:not([contenteditable="false"])'))return;
+    if(event.target!==event.currentTarget&&event.target.closest?.('.history-row')!==event.currentTarget||event.defaultPrevented||event.isComposing||event.altKey||this.working||event.target.matches?.('input,textarea,select')||event.target.closest?.('[contenteditable]:not([contenteditable="false"])'))return;
     const entries=this.scope.entries;
     if(event.key==='Delete'){if(event.repeat||event.ctrlKey||event.metaKey||event.shiftKey)return;event.preventDefault();event.stopPropagation?.();if(!this.selection?.has(entry.id))this.selection=new Set([entry.id]);this.ask('delete',null,event.currentTarget.querySelector?.('[data-history-select]')||event.currentTarget);return;}
     if(event.key===' '&&event.repeat)return;

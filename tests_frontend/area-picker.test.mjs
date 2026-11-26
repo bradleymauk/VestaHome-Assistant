@@ -7,12 +7,20 @@ const hass={floors:{upper:{floor_id:'upper',name:'Upstairs',icon:'mdi:home-floor
 
 test('HA configured registry order and icons survive grouping, independently of snapshot name order',()=>{
   const groups=areaGroups(hass,areas);
-  assert.deepEqual(groups.map(row=>row.name),['Upstairs','Main Floor','Unassigned areas']);
+  assert.deepEqual(groups.map(row=>row.name),['Upstairs','Main Floor','Rooms without a floor']);
   assert.deepEqual(groups.map(row=>row.areas.map(area=>area.id)),[['master'],['living','office'],['gym']]);
   assert.equal(groups[0].icon,'mdi:home-floor-2');assert.equal(groups[1].areas[1].icon,'mdi:laptop');
   assert.equal(areaGroups({...hass,floors:{upper:{floor_id:'upper',name:'Upper',level:2}}},areas)[0].icon,'mdi:home-floor-2');
   assert.deepEqual(areaGroups(null,areas)[0].areas.map(row=>row.id),areas.map(row=>row.area_id));
   assert.match(areaPickerStyles,/padding:7px 12px 7px 32px/);
+});
+
+test('Missing room icons use the WPF marker fallback without replacing configured registry tokens',()=>{
+  const rows=areaGroups(null,[{area_id:'missing',name:'Missing'},{area_id:'explicit',name:'Explicit'}]);
+  assert.equal(rows[0].name,'Rooms without a floor');
+  assert(rows[0].areas.every(row=>row.icon==='mdi:map-marker-outline'));
+  const native={areas:{explicit:{area_id:'explicit',name:'Explicit',icon:'mdi:fan'}},floors:{}};
+  assert.equal(areaGroups(native,[{area_id:'explicit',name:'Explicit'}])[0].areas[0].icon,'mdi:fan');
 });
 
 class Element extends EventTarget{

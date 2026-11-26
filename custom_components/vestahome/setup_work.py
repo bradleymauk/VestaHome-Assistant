@@ -34,8 +34,9 @@ def _section(job, section):
 class SetupWork:
     """Keep queue, executor, callable and loop-return clocks on the same job."""
 
-    def __init__(self, call, phase, stage, *, clock=perf_counter):
+    def __init__(self, call, phase, stage, *, clock=perf_counter, report=None):
         self.call, self.phase, self.stage, self.clock = call, phase, stage, clock
+        self.report = report
         self.queued = clock()
         self.dispatched = self.started = self.finished = None
         self.sections = {}
@@ -64,6 +65,12 @@ class SetupWork:
             now - self.finished,
         )
         total = max(0.0, (now - self.queued) * 1000)
+        if self.report is not None:
+            report, self.report = self.report, None
+            try:
+                report(self.stage, tuple(max(0.0, value * 1000) for value in spans), self.sections)
+            except Exception:
+                pass  # Diagnostic projection cannot replace a worker result/failure.
         _write(
             logging.WARNING if total >= 1000 else logging.DEBUG,
             "VH-SETUP-WORK phase=%s stage=%s queue_ms=%.1f executor_ms=%.1f work_ms=%.1f return_ms=%.1f total_ms=%.1f",

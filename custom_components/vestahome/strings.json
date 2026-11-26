@@ -2,13 +2,28 @@
   "title": "VestaHome Assistant",
   "entity": {
     "sensor": {
-      "activity": {"name": "Activity", "state": {"ready": "Ready"}}
+      "activity": {"name": "Activity", "state": {"ready": "Ready"}},
+      "connection_status": {"name": "Board availability", "state": {"ready": "Ready", "unavailable": "Unavailable"}},
+      "last_observation": {"name": "Last successful observation"},
+      "last_publication": {"name": "Last successful publication"},
+      "next_publication": {"name": "Next scheduled publication"},
+      "rotation": {"name": "Rotation status", "state": {"idle": "Idle", "running": "Running", "uncertain": "Delivery uncertain"}}
     },
+    "calendar": {"schedule": {"name": "Publication schedule"}},
     "binary_sensor": {
       "connection": {"name": "Connection"}
     },
     "button": {
       "refresh": {"name": "Refresh"}
+    }
+  },
+  "device_automation": {
+    "trigger_type": {
+      "published": "Board published", "publish_blocked": "Publication blocked",
+      "publish_failed": "Publication rejected by the board", "observed": "External board change detected",
+      "schedule_skipped": "Scheduled publication missed or skipped", "rotation_started": "Rotation started",
+      "rotation_completed": "Rotation completed", "rotation_interrupted": "Rotation interrupted",
+      "connection_lost": "Connection lost", "connection_restored": "Connection restored"
     }
   },
   "exceptions": {

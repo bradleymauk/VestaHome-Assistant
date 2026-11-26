@@ -1,5 +1,27 @@
 # Isolated Linux Home Assistant test environment
 
+Actual connected-SQL calendar read coverage is in the offline
+tests/test_connected_calendar_reads.py: real role/settings/mutation/SQLite/read
+owners prove privacy/no-write, late-binding refusal and independent corrupt-ledger
+isolation. These three passes complement, but do not execute or replace, the
+registered native calendar service fixtures. Combined native registration/SQL,
+user permissions/HTTP and disabled/recreated target acceptance remain open.
+
+Registered-calendar continuation: tests_ha/test_native_calendar_service.py has
+four authored service-dispatch cases using the real registered HA entity,
+connected authority and retained read/projection path. Only schedule snapshot
+and target discovery are synthetic. These cover privacy/target/terminal rows,
+registry rename, half-open ranges, actual-zone DST policy, oversized ranges and
+read-only feature refusal. Source/lint/format checks are not Linux execution;
+actual connected ScheduleStore SQL/permissions/HTTP/disabled/recreated entity
+acceptance remain separate. Parent HA_CALENDAR_DOC_CONTRACTS report owns evidence.
+
+The registry continuation in tests_ha/test_activity_sources.py adds four authored
+physical/Playground cases for renamed-then-disabled Activity sources and refused
+platform unload preserving the runtime owner/state. Pinned source checks pass;
+these are NOT collected/executed on Windows. The parent HA_STOP_DEPLOYMENT_REGISTRY
+report separates installed readiness from this remaining Linux qualification.
+
 BACK-145's tests_ha_frontend/test_worker_isolation.py uses this same real HA
 HTTP/WebSocket fixture with a test-only async adapter waiting on an isolated
 synthetic child. A separate thread owns client/deadline clocks. Non-yielding,
@@ -62,6 +84,38 @@ it does not execute HA's entity inheritance engine. TODO owns execution status.
 registration, native device target expansion, owner entity renames and the raw
 event association. It requires the same isolated Linux harness; Windows foundation
 tests cover the adapter and lifecycle boundaries, not native Recorder execution.
+
+`tests_ha/test_native_features.py` includes status/calendar registration, native
+administrator/service/script admission, response variables, causal suppression,
+lost-reply original lookup and Activity-independent device triggers. The additional
+2026-11-26 fixtures cover Quiet Hours/conflict refusal, cancellation context cleanup,
+entry unload during source admission, trigger target/kind filtering and detachment,
+and native calendar late-result/privacy boundaries. They are authored and checked
+for lint/format/syntax, NOT executed by the Windows foundation gate. Calendar
+method fixtures use real HA base classes with a synthetic projection seam; they
+do not establish the complete registered calendar API/privacy/DST matrix. Native
+stop/foreign/uncertain outcomes, registry disable/rename/refusal and full range/
+calendar acceptance remain open. The parent BACK-139 owns the remaining native
+packet and installed Playground checklist; see its requirement mapping in
+docs/requirements/native-home-assistant.md. Reuse this isolated Linux environment,
+never the owner's live HA, credentials or physical boards, for those native tests.
+
+`tests_ha/test_native_stop.py` includes eleven native service cases: active stop, no run,
+retained terminal, uncertain, foreign ownership, viewer refusal and precommit HA
+administrator demotion, lost postcommit replies, late admin demotion and single/
+repeated cancellation of the actual service task while a committed reply is held.
+Target discovery is synthetic; connected authority,
+SQLite transactions, RotationRuns, ConnectedRotationHost, HA services/auth and
+CommitFence are actual owners. Fixtures use only the admitted temporary HA config
+root, seed immutable blank definitions through validated run commands, and never
+start provider dispatch. Worker barriers always release/drain before cleanup.
+These cases are authored/lint checked, NOT executed on Windows. They do not
+qualify production target discovery or native postclaim/lost-Stop-reply outcomes. The
+separate offline regression reproduces/fixes terminal Stop reporting stopped
+instead of idle; it cannot establish this native service composition.
+Additional offline SQL fault tests reproduce late authority/result errors and
+early gate release on cancellation, then require uncertain outcomes and retained
+pre/postclaim drainage. Offline proofs are distinct from this native execution.
 
 `tests_ha/test_publish_actions.py` includes script-only registry/rename/selection
 checks and a native Script integration case whose held sequence outlives the

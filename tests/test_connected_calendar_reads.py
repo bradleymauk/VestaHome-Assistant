@@ -1,0 +1,107 @@
+"""Native calendar reads over actual disposable connected SQL and role owners."""
+
+import unittest
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace as NS
+from uuid import uuid4
+
+from custom_components.vestahome.domain.library import LibraryError
+from custom_components.vestahome.gateway_shared_settings import BoardBindings
+from custom_components.vestahome.native_read import NativeScopeChanged, calendar_events
+from tests import test_connected_scheduling as scheduling_fixture
+from tests.test_connected_library import ConnectedLibraryFixture
+from tests.test_gateway_guarded_ledger import PollingWorkerLoop
+from tests.test_scheduling import definition, request
+from tests.test_shared_settings import BOARD
+
+
+class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTestCase):
+    loop_factory = PollingWorkerLoop
+    asyncSetUp = scheduling_fixture.ConnectedScheduleTests.asyncSetUp
+    worker = scheduling_fixture.ConnectedScheduleTests.worker
+    send = scheduling_fixture.ConnectedScheduleTests.send
+
+    async def seed(self, local, *, private=False):
+        state = await self.worker(self.store.snapshot)
+        change = request(state, id=str(uuid4()), definition=definition(target=BOARD, local=local))
+        await self.send("alice", "schedule_change", change=change, private=private, confirmed=False)
+        return change["id"]
+
+    async def test_connected_sql_calendar_filters_private_and_unbound_targets_without_writes(self):
+        public = await self.seed("2026-11-25T12:00")
+        private = await self.seed("2026-11-25T13:00", private=True)
+        before = await self.worker(self.store.snapshot)
+        roles = self.roles.path.read_bytes()
+        hass = NS(data={"vestahome_library": self.library})
+        start = datetime(2026, 11, 25, tzinfo=UTC)
+        result = await calendar_events(hass, "synthetic", start, start + timedelta(days=1))
+        self.assertEqual(len(result), 1)
+        self.assertTrue(result[0]["uid"].startswith(public + ":"))
+        self.assertNotIn(private, str(result))
+        self.assertEqual(result[0]["start"], start + timedelta(hours=12))
+        self.assertEqual(set(result[0]), {"uid", "start", "end", "target"})
+        self.assertEqual(
+            await calendar_events(hass, "unbound", start, start + timedelta(days=1)), []
+        )
+        self.assertEqual(await self.worker(self.store.snapshot), before)
+        self.assertEqual(self.roles.path.read_bytes(), roles)
+        self.assertEqual(self.sends, [])
+
+    async def test_connected_sql_calendar_rejects_retired_binding_after_actual_read(self):
+        await self.seed("2026-11-25T12:00")
+        before = await self.worker(self.store.snapshot)
+        original = self.library.service._read
+        calls = 0
+
+        async def retire(method):
+            nonlocal calls
+            result = await original(method)
+            calls += 1
+            self.binding = BoardBindings({BOARD: "replacement"}, frozenset({BOARD}))
+            return result
+
+        self.library.service._read = retire
+        start = datetime(2026, 11, 25, tzinfo=UTC)
+        try:
+            with self.assertRaises(NativeScopeChanged):
+                await calendar_events(
+                    NS(data={"vestahome_library": self.library}),
+                    "synthetic",
+                    start,
+                    start + timedelta(days=1),
+                )
+        finally:
+            self.library.service._read = original
+        self.assertEqual(calls, 1)
+        self.assertEqual(await self.worker(self.store.snapshot), before)
+        self.assertEqual(self.sends, [])
+
+    async def test_corrupt_sql_snapshot_is_not_an_empty_calendar_or_silently_repaired(self):
+        await self.seed("2026-11-25T12:00")
+
+        def corrupt():
+            with closing(self.store._connect(readonly=False)) as connection:
+                connection.execute("UPDATE state SET digest=?", ("0" * 64,))
+                return connection.execute("SELECT payload,digest FROM state").fetchone()
+
+        damaged = await self.worker(corrupt)
+        start = datetime(2026, 11, 25, tzinfo=UTC)
+        with self.assertRaisesRegex(LibraryError, "invalid_schedule_store"):
+            await calendar_events(
+                NS(data={"vestahome_library": self.library}),
+                "synthetic",
+                start,
+                start + timedelta(days=1),
+            )
+        # A refused independent schedule ledger must not poison unrelated Library
+        # admission. The original invalid ledger remains present and unmodified.
+        self.assertEqual(self.library.service.state, "ready")
+        self.assertTrue((await self.send("alice", "policy"))["collection"])
+
+        def raw():
+            with closing(self.store._connect(readonly=True)) as connection:
+                return connection.execute("SELECT payload,digest FROM state").fetchone()
+
+        self.assertEqual(await self.worker(raw), damaged)
+        self.assertEqual(self.sends, [])

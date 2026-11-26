@@ -1,6 +1,7 @@
 import {SETTINGS_TEXT as S} from './settings-text.js';
 // Local presentation preferences only. HA owns board connections and credentials.
 import {UI_LABELS} from './board-labels.js';
+import {installTabNavigation} from './tab-theme.js';
 import {integerStepper} from './integer-stepper.js';
 import {PublishActionsPanel,ACTION_TEXT} from './publish-actions-panel.js';
 import {HomeAssistantSettings} from './home-assistant-settings.js';
@@ -104,7 +105,8 @@ export class SettingsPanel {
     this.q('form').onsubmit=event=>{event.preventDefault();this.save();};
     this.q('form').oninput=()=>{this.clearFeedback();this.syncEnabled();};
     integerStepper(this.q('[data-speed]'),{buttons:[...this.dialog.querySelectorAll('[data-speed-step]')]});
-    for(const button of this.dialog.querySelectorAll('[data-page]')){button.onclick=()=>this.page(button.dataset.page);button.onkeydown=event=>this.navigate(event,button);}
+    for(const button of this.dialog.querySelectorAll('[data-page]'))button.onclick=()=>this.page(button.dataset.page);
+    this.tabNavigation=installTabNavigation(this.dialog.querySelector('nav'),'[data-page]',tab=>tab.dataset.page===this.pageName,'Settings pages',tab=>this.q('#settings-'+tab.dataset.page),{orientation:'vertical'});
     this.dialog.oncancel=event=>{event.preventDefault();this.dialog.close();};this.dialog.onclose=()=>{if(this.dialog.open)return;this.homeAssistant.close();this.actions.close();this.boards.close();this.categories.close();this.information.close();this.gateway.close();this.quiet.close();this.clearFeedback();this.q('[data-speed]').value='';this.q('[data-enabled]').checked=this.current.animationEnabled;if(workspace.isConnected)this.button.focus();};
     this.profile=new ProfilePanel(this);dialogChrome(this.dialog);this.footer=installSettingsFooter(this.dialog);this.q('[data-speed]').title=this.q('#settings-animation-help').textContent;this.apply(this.current);installSettingsHeaders(this.dialog);this.installRefreshPresentation();this.homeAssistant.attachFooter();
   }
@@ -128,10 +130,10 @@ export class SettingsPanel {
     if(this.pageName==='vestahome'&&name!=='vestahome')this.gateway?.close();
     const changed=this.pageName!==name;if(changed&&this.pageName==='home-assistant')this.actions?.close();this.pageName=name;this.footer?.show(name);
     for(const button of this.dialog.querySelectorAll('[data-page]')){const active=button.dataset.page===name;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;this.q('#settings-'+button.dataset.page).hidden=!active;}
+    this.tabNavigation?.sync();
     if(changed){const body=this.q('.settings-body');if(body)body.scrollTop=0;const content=this.q('#settings-'+name)?.querySelector?.('.settings-page-content');if(content)content.scrollTop=0;}
     if(changed&&this.dialog.open){if(name==='boards')this.boards?.open();if(name==='customization')this.profile?.open();if(name==='scheduling')this.quiet?.open();if(name==='home-assistant'){if(this.homeAssistant)this.homeAssistant.open();else this.actions?.open();}if(name==='categories')this.categories?.open();if(name==='diagnostics')this.information?.open();if(name==='vestahome')this.gateway?.open();}
   }
-  navigate(event,button){const pages=[...this.dialog.querySelectorAll('[data-page]')].map(tab=>tab.dataset.page),index=pages.indexOf(button.dataset.page);const next=event.key==='Home'?0:event.key==='End'?pages.length-1:event.key==='ArrowDown'||event.key==='ArrowRight'?(index+1)%pages.length:event.key==='ArrowUp'||event.key==='ArrowLeft'?(index+pages.length-1)%pages.length:-1;if(next<0)return;event.preventDefault();this.page(pages[next]);this.q(`[data-page="${pages[next]}"]`).focus();}
   async openAddBoard(){
     this.open('boards');
     const read=this.boards.readWork;

@@ -252,7 +252,13 @@ class ReviewRuntime:
         if command.get("type") == "vestahome/source_preview":
             from custom_components.vestahome.source_preview import preview_source
 
-            return preview_source({key: command[key] for key in ("mode", "source", "action")})
+            return preview_source(
+                {
+                    key: command[key]
+                    for key in ("mode", "source", "action", "text_options")
+                    if key in command
+                }
+            )
         # The clock/wake seam is synthetic; all scheduling decisions are product code.
         await self.scheduler.tick()
         kind = command.get("type")

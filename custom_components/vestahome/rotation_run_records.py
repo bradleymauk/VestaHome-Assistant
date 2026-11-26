@@ -253,6 +253,26 @@ class RotationRuns:
     def active(self, target):
         return self.transaction(lambda records: read(records, target, target=True), write=False)
 
+    def active_status(self, target):
+        """Read only the admitted active status, without hydrating source payloads."""
+
+        def project(records):
+            row = records.connection.execute(
+                "SELECT json_extract(r.record,'$.status') FROM rotation_execution_targets t JOIN rotation_runs r ON r.id=t.run WHERE t.target=?",
+                (str(target),),
+            ).fetchone()
+            if row is None:
+                return None
+            try:
+                status = RunStatus(row[0])
+            except ValueError, TypeError:
+                raise LibraryStorageError("invalid_library_store") from None
+            # Target links retain the latest terminal original until replacement
+            # or archival. Valid finished evidence means idle, not corruption.
+            return status if status in {RunStatus.ACTIVE, RunStatus.UNCERTAIN} else None
+
+        return self.transaction(project, write=False)
+
     def admit(self, candidate, expected=None, *, confirmed=False, scheduled=False, savers=None):
         encoded = codec.to_json(candidate)
         fingerprint = hashlib.sha256(encoded.encode()).digest()

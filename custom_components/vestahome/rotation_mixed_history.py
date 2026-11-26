@@ -31,6 +31,52 @@ def _normal(owner):
         return None
 
 
+def _visible_runs(records):
+    """Filter tombstones before SQLite extracts retained JSON metadata.
+
+    Keep only 128 identities per scan chunk, inside the caller's transaction.
+    Neither the tombstones nor any authority survives this projection.
+    """
+    if (
+        records.connection.execute("SELECT 1 FROM rotation_history_hidden LIMIT 1").fetchone()
+        is None
+    ):
+        for row in records.connection.execute(_RUN_METADATA):
+            yield (history_key("rotation", row[0]), *row)
+        return
+    cursor = records.connection.execute("SELECT id FROM rotation_runs ORDER BY id")
+    while batch := cursor.fetchmany(128):
+        keys = {identity: history_key("rotation", identity) for (identity,) in batch}
+        placeholders = ",".join("?" for _ in keys)
+        hidden = {
+            row[0]
+            for row in records.connection.execute(
+                f"SELECT id FROM rotation_history_hidden WHERE id IN ({placeholders})",  # noqa: S608 -- bounded placeholders only
+                tuple(keys.values()),
+            )
+        }
+        visible = [identity for identity, key in keys.items() if key not in hidden]
+        if not visible:
+            continue
+        placeholders = ",".join("?" for _ in visible)
+        for row in records.connection.execute(
+            _RUN_METADATA + f" WHERE r.id IN ({placeholders})",  # noqa: S608 -- bounded placeholders only
+            visible,
+        ):
+            yield (keys[row[0]], *row)
+
+
+_RUN_METADATA = """
+    SELECT r.id,r.target,json_extract(r.record,'$.revision'),
+        json_extract(r.record,'$.name'),json_extract(r.record,'$.publisher'),
+        (SELECT json_extract(s.value,'$.atUtc')
+         FROM json_each(r.record,'$.slots') s
+         WHERE json_extract(s.value,'$.outcome')='published'
+         ORDER BY json_extract(s.value,'$.slot') LIMIT 1)
+    FROM rotation_runs r
+"""
+
+
 def _rows(owner, records, normal):
     rows = (
         [
@@ -47,26 +93,9 @@ def _rows(owner, records, normal):
     )
     # SQLite projects only metadata into Python. Never deserialize hundreds of
     # retained logical definitions to render a bounded History list.
-    query = """
-        SELECT r.id,r.target,json_extract(r.record,'$.revision'),
-            json_extract(r.record,'$.name'),json_extract(r.record,'$.publisher'),
-            (SELECT json_extract(s.value,'$.atUtc')
-             FROM json_each(r.record,'$.slots') s
-             WHERE json_extract(s.value,'$.outcome')='published'
-             ORDER BY json_extract(s.value,'$.slot') LIMIT 1)
-        FROM rotation_runs r
-    """
     authors = {}
-    for identity, target, revision, name, publisher, published in records.connection.execute(query):
+    for key, identity, target, revision, name, publisher, published in _visible_runs(records):
         if published is None:
-            continue
-        key = history_key("rotation", identity)
-        if (
-            records.connection.execute(
-                "SELECT 1 FROM rotation_history_hidden WHERE id=?", (key,)
-            ).fetchone()
-            is not None
-        ):
             continue
         if publisher not in authors:
             authors[publisher] = owner.connected.history_author(publisher) if publisher else None

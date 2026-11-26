@@ -44,14 +44,14 @@ function fixture() {
   return {value,row,item,library,events,nodes};
 }
 
-test('Saved rows contain sibling selection and Delete/Playground actions, never nested buttons or name HTML',()=>withDocument(async()=>{
+test('Saved rows order trash, pencil and Playground actions without nested buttons or name HTML',()=>withDocument(async()=>{
   const {value,row,item}=fixture(),wrapper=value.savedBoardRow(item,row),actions=wrapper.children[1];
   assert.equal(wrapper.dataset.savedRow,item.id);assert.equal(wrapper.children[0].className,'saved-row-selection');assert.equal(wrapper.children[0].children[0],row);assert.equal(row.children.filter(child=>child.tag==='button').length,0);assert.equal(actions.attributes.role,'group');assert.equal(actions.attributes['aria-label'],item.name+' actions');
-  assert.deepEqual(actions.children.map(button=>button.dataset.savedAction),['delete','load']);assert.deepEqual(actions.children.map(button=>button.title),[BOARD_LABELS.DeleteSavedMessages,UI_LABELS.LoadSavedMessageTooltip]);
-  assert.equal(actions.children[1].className,'primary');
+  assert.deepEqual(actions.children.map(button=>button.dataset.savedAction),['delete','edit','load']);assert.deepEqual(actions.children.map(button=>button.title),[BOARD_LABELS.DeleteSavedMessages,UI_LABELS.LibraryCategoryEdit,UI_LABELS.LoadSavedMessageTooltip]);
+  assert.equal(actions.children[2].className,'primary');
   assert.ok(actions.children.every(button=>button.attributes['aria-label'].endsWith(' — '+item.name)));assert.ok(actions.children.every(button=>!button.innerHTML?.includes(item.name)));
   const calls=[];value.activateSavedRow=(source,action)=>calls.push([source,action]);let stopped=0;for(const button of actions.children){await button.onclick({stopPropagation(){stopped++;}});button.ondblclick({stopPropagation(){stopped++;}});}
-  assert.deepEqual(calls,[[row,'delete'],[row,'load']]);assert.equal(stopped,4);
+  assert.deepEqual(calls,[[row,'delete'],[row,'edit'],[row,'load']]);assert.equal(stopped,6);
 }));
 
 test('Saved time uses local culture while UTC metadata and category text stay exact and accessible',()=>withDocument(async()=>{

@@ -5,6 +5,7 @@ import {themedTooltip} from './themed-tooltip.js';
 import {savedFeedback} from './dialog-chrome.js';
 import {LIBRARY_EXPANDER_ICON,LIBRARY_COPY_ICON} from './library-icons.js';
 import {writeCopy} from './editor.js';
+import {installTabNavigation} from './tab-theme.js';
 
 const node=(tag,text)=>{const value=document.createElement(tag);if(text!==undefined)value.textContent=text;return value;};
 const expanderSummary=label=>{const summary=node('summary');summary.className='settings-expander-summary';summary.innerHTML=LIBRARY_EXPANDER_ICON;summary.append(node('span',label));return summary;};
@@ -42,10 +43,11 @@ export class HomeAssistantSettings{
     for(const selector of ['.settings-subtitle','.settings-section-divider','[data-publish-actions]']){const child=this.section.querySelector(selector);if(child)scripts.append(child);}
     this.panels.set('scripts',scripts);
     for(const [name,title] of [['scripts',T.scripts],['automation',T.automation],['activities',T.activities]]){
-      const button=node('button',title);button.type='button';button.id='ha-settings-tab-'+name;button.dataset.haTab=name;button.setAttribute('role','tab');button.setAttribute('aria-controls','ha-settings-page-'+name);button.onclick=()=>this.select(name);button.onkeydown=event=>this.navigate(event,name);tabs.append(button);
+      const button=node('button',title);button.type='button';button.id='ha-settings-tab-'+name;button.dataset.haTab=name;button.setAttribute('role','tab');button.setAttribute('aria-controls','ha-settings-page-'+name);button.onclick=()=>this.select(name);tabs.append(button);
       const panel=this.panels.get(name)||node('div');panel.id='ha-settings-page-'+name;panel.className='ha-settings-page';panel.setAttribute('role','tabpanel');panel.setAttribute('aria-labelledby',button.id);panel.hidden=name!=='scripts';this.panels.set(name,panel);
     }
     this.section.append(tabs,...this.panels.values());this.buildAutomation();this.buildActivities();this.actions=actions;
+    this.tabNavigation=installTabNavigation(tabs,'[data-ha-tab]',tab=>tab.dataset.haTab===this.name,'Home Assistant settings',tab=>this.panels.get(tab.dataset.haTab));
   }
   attachFooter(){
     const host=this.settings.q('[data-settings-footer-page="home-assistant"] .settings-footer-actions'),feedback=this.settings.q('[data-settings-footer-page="home-assistant"] .settings-footer-feedback');
@@ -79,10 +81,10 @@ export class HomeAssistantSettings{
     if(changed)this.actions.close();
     for(const button of this.tabs.querySelectorAll('button')){const active=button.dataset.haTab===name;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;}
     for(const [key,panel] of this.panels)panel.hidden=key!==name;
+    this.tabNavigation?.sync();
     for(const child of this.scriptFooter||[])child.hidden=name!=='scripts';this.actions.feedback.hidden=name!=='scripts';this.automationFooter.hidden=name!=='automation';this.activityFooter.hidden=name!=='activities';this.error.hidden=name!=='activities';
     if(load&&this.settings.dialog.open){if(name==='scripts')this.actions.open();else if(name==='activities')void this.readActivities();else void this.readAutomations();}
   }
-  navigate(event,name){const names=[...this.panels.keys()],index=names.indexOf(name);const next=event.key==='Home'?0:event.key==='End'?2:event.key==='ArrowRight'?(index+1)%3:event.key==='ArrowLeft'?(index+2)%3:-1;if(next<0)return;event.preventDefault();this.select(names[next]);this.tabs.querySelectorAll('button')[next].focus();}
   open(){this.select(this.name);}
   close(){this.epoch++;this.busy=false;this.value=null;this.dirty.clear();this.automationRows.replaceChildren();this.discoveryStatus.textContent='';this.error.textContent='';this.syncSave();}
   context(){const hass=this.workspace.hass,connection=hass?.connection,user=hass?.user,epoch=++this.epoch;return ()=>this.epoch===epoch&&this.workspace.isConnected&&this.settings.dialog.open&&this.settings.pageName==='home-assistant'&&this.workspace.hass?.connection===connection&&connection?.connected!==false&&this.workspace.hass?.user===user&&user?.is_admin===true;}

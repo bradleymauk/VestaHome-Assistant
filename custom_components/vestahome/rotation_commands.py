@@ -166,7 +166,21 @@ class RotationCommands:
             if self.source_privacy(previous.definition, owner) and not previous.private:
                 raise LibraryError("connected_unauthorized")
             return self.owner.warning
-        if command != "rotation_save" or not args["definition"].has_required_occurrences:
+        metadata_only = (
+            previous is not None
+            and not previous.deleted
+            and (
+                args.get("name") != previous.name or args.get("category_id") != previous.category_id
+            )
+            and args.get("definition") == previous.definition
+            and args.get("private") == previous.private
+            and (args.get("tags") is None or args["tags"] == previous.tags)
+        )
+        # Existing retained definitions may be renamed/recategorized without
+        # admitting new content or making an undersized rotation executable.
+        if command != "rotation_save" or (
+            not args["definition"].has_required_occurrences and not metadata_only
+        ):
             raise LibraryError("empty_rotation")
         self.category(args["category_id"])
         target_owner = (

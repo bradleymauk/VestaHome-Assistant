@@ -16,6 +16,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class LibraryNameTests(unittest.TestCase):
+    def test_translation_matches_every_frozen_mapping_and_unmapped_scalar(self):
+        from custom_components.vestahome.domain._library_names import ORDINAL_UPPER
+
+        for code in (*ORDINAL_UPPER, 0x1F642, 0x10FFFF, 0x00DF):
+            source = "x" + chr(code) + "y"
+            name = normalize_name(source)
+            expected = "".join(chr(ORDINAL_UPPER.get(ord(char), ord(char))) for char in name)
+            self.assertEqual(comparison_key(source), expected)
+
     def test_shared_normalization_comparisons_and_utf16_bounds(self):
         vectors = json.loads(
             (ROOT / "contracts/spec/test-vectors/library-naming-v1.json").read_text(

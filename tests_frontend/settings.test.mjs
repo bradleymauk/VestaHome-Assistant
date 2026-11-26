@@ -7,6 +7,7 @@ import {LibraryPanel} from '../custom_components/vestahome/frontend/library-pane
 import {readFileSync} from 'node:fs';
 import {UI_LABELS} from '../custom_components/vestahome/frontend/board-labels.js';
 import {SETTINGS_TEXT} from '../custom_components/vestahome/frontend/settings-text.js';
+import {installTabNavigation} from '../custom_components/vestahome/frontend/tab-theme.js';
 
 test('Presentation settings strictly admit a local boolean and WPF 1–5 speed',()=>{
   for(const animationSpeed of [1,4,5])assert.equal(presentationSettings({...DEFAULT_PRESENTATION,animationSpeed}).animationSpeed,animationSpeed);
@@ -95,10 +96,11 @@ test('Workspace adjacent Settings actions use pinned names without obsolete not-
 });
 
 test('Settings keyboard navigation moves one tab stop without applying or discarding drafts',()=>{
-  const buttons=['general','boards','scheduling'].map(page=>({dataset:{page},attributes:{},setAttribute(name,value){this.attributes[name]=value;},focus(){this.focused=true;}})),panels=new Map(buttons.map(button=>['#settings-'+button.dataset.page,{hidden:false}]));
-  const value=Object.create(SettingsPanel.prototype);value.dialog={querySelectorAll:()=>buttons};value.q=selector=>panels.get(selector)||buttons.find(button=>selector===`[data-page="${button.dataset.page}"]`);value.apply=()=>assert.fail('Navigation must not apply a draft');
+  const handlers={},buttons=['general','boards','scheduling'].map(page=>({dataset:{page},attributes:{},setAttribute(name,value){this.attributes[name]=value;},getAttribute(name){return this.attributes[name];},focus(){handlers.focusin({target:this});}}));
+  const root={setAttribute(){},querySelectorAll:()=>buttons,addEventListener(name,handler){handlers[name]=handler;}};
+  installTabNavigation(root,'[data-page]',tab=>tab===buttons[0],'Settings pages',null,{orientation:'vertical'});
   for(const [index,key,expected] of [[0,'ArrowUp',2],[2,'Home',0],[0,'End',2],[2,'ArrowDown',0]]){
-    let prevented=false;value.navigate({key,preventDefault(){prevented=true;}},buttons[index]);assert.equal(prevented,true);assert.equal(buttons[expected].tabIndex,0);assert.equal(buttons[expected].attributes['aria-selected'],'true');assert.equal([...panels.values()].filter(panel=>!panel.hidden).length,1);
+    let prevented=false;handlers.keydown({key,target:buttons[index],preventDefault(){prevented=true;},stopPropagation(){}});assert.equal(prevented,true);assert.equal(buttons[expected].tabIndex,0);assert.equal(buttons[0].attributes['aria-selected'],'true');
     assert.equal(buttons.filter(button=>button.tabIndex===0).length,1);
   }
 });

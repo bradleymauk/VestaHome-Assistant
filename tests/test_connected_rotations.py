@@ -171,6 +171,47 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
                         },
                     )
 
+    def test_pruned_rotation_name_category_edit_preserves_retained_content_and_minimum(self):
+        folder = str(uuid4())
+        self.execute(
+            "admin",
+            "rotation_add_category",
+            dict(identity=folder, parent=ROOT_ID, name="Metadata edits"),
+        )
+        for remaining in (0, 1):
+            removed = self.create(name=f"Metadata removed {remaining}")
+            kept = self.create(name=f"Metadata kept {remaining}") if remaining else removed
+            saved = self.save("alice", removed, kept, name=f"Metadata {remaining}", tags=["Keep"])
+            self.execute("alice", "delete", self.item_arguments(removed))
+            before = self.query("alice", "rotation_get", identity=saved["id"])
+            args = self.item_arguments(before) | {
+                "name": before["name"] + " renamed",
+                "category_id": folder,
+                "definition": before["definition"],
+                "private": before["private"],
+            }
+            with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                self.prepare("bob", "rotation_save", args)
+            self.execute("alice", "rotation_save", args)
+            after = self.query("alice", "rotation_get", identity=saved["id"])
+            for key in ("id", "definition", "tags", "private", "created_utc", "ownership"):
+                self.assertEqual(after[key], before[key], key)
+            self.assertEqual(after["name"], args["name"])
+            self.assertEqual(after["category_id"], folder)
+            with self.assertRaisesRegex(LibraryError, "stale_revision"):
+                self.prepare("alice", "rotation_save", args)
+            changed = dict(after["definition"], frequency_minutes=2)
+            with self.assertRaisesRegex(LibraryError, "empty_rotation"):
+                self.prepare(
+                    "alice",
+                    "rotation_save",
+                    args | self.item_arguments(after) | {"definition": changed},
+                )
+            with self.assertRaisesRegex(LibraryError, "empty_rotation"):
+                self.prepare(
+                    "alice", "rotation_save", args | {"identity": str(uuid4()), "revision": "0"}
+                )
+
     def test_restore_available_name_does_not_count_namespace_and_keeps_original(self):
         board = self.create()
         saved = self.save("alice", board, name="Available original")

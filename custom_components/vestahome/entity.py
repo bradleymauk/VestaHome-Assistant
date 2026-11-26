@@ -1,15 +1,17 @@
 """Config-entry-scoped entity identity and shared coordinator ownership."""
 
-from homeassistant.const import Platform
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.entity import EntityCategory
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
-
-from .const import DOMAIN
-from .coordinator import BoardCoordinator
 from .platform_setup import measure
 
-PLATFORMS = (Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR)
+with measure("entity_import"):
+    from homeassistant.const import Platform
+    from homeassistant.helpers.device_registry import DeviceInfo
+    from homeassistant.helpers.entity import EntityCategory
+    from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+    from .const import DOMAIN
+    from .coordinator import BoardCoordinator
+
+PLATFORMS = (Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR, Platform.CALENDAR)
 
 
 class BoardEntity(CoordinatorEntity[BoardCoordinator]):

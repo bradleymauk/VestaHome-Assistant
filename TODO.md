@@ -1,5 +1,338 @@
 # VestaHome Assistant work status
 
+## Current delivery reconciliation — 2026-11-26
+
+The owner has explicitly resumed commit/push, main-branch integration, remote CI,
+and a final coherent Samba deployment/readiness check. This supersedes the Git/CI
+holds recorded in the dated evidence below; package publication, physical test
+publication, WPF/Firefox control, AI changes and DPAPI/WACK remain outside scope.
+The parent VestaHome TODO Production review roadmap remains the single active
+backlog owner. Earlier dated entries are evidence of their exact candidates, not
+current delivery restrictions or competing next-work lists.
+
+All three repositories currently have only main and no stashes/open PRs. Assistant
+and WPF accumulated changes are being integrated; Shared has no producer change
+and needs no release. Native calendar qualification now includes two additional
+registered-service/actual-SQL cases (privacy/read-only retention and corrupt-ledger
+refusal without repair). Synthetic target discovery and trusted test seeding are
+explicit boundaries; these do not establish mutation-admission or installed
+acceptance. Native Linux execution and final delivery evidence will be recorded
+before closing their owning slices.
+
+## Previous candidate evidence
+
+2026-11-26 actual connected calendar SQL: three new offline cases retain real
+roles/settings/schedule-change/store/read owners. Public/private target filtering
+does not write; retired bindings reject late results; corrupt schedules remain
+refused/unmodified without disabling unrelated Library admission. Complete
+corrected pinned foundation: 2527 passed, zero failures/skips. Module fixture reuse
+avoids duplicate test discovery. Registered native cases remain source-only;
+combined service/actual-SQL, native permissions/HTTP/lifecycle execution is open.
+Retained-receipt profiling preserves the two-reference bound and does not reproduce
+the installed slow base span. All 500 runtime files match; no deployment/restart.
+Parent TODO 18/16/62/27 and CALENDAR_SQL_PROVENANCE_STARTUP report own evidence.
+No runtime, Git/remote CI/package or AI changes.
+
+2026-11-26 calendar service qualification: four authored cases in
+tests_ha/test_native_calendar_service.py invoke real registered calendar service,
+entity, authority and retained projection owners with synthetic snapshot/target
+data. Target/privacy/rename/range/DST/read-only assertions are source checked,
+NOT Linux-executed. Twenty-one existing offline calendar/read/SQL tests pass.
+All 500 installed runtime files still match; no deployment or restart needed.
+Parent TODO 18/16/27 and HA_CALENDAR_DOC_CONTRACTS_2026-11-26.md own evidence and
+remaining actual connected-snapshot SQL/native permissions/lifecycle acceptance.
+No runtime/AI/Git/CI/package changes in this source-only test continuation.
+
+2026-11-26 native import accounting: current and pinned-baseline HA source showed
+our timing split omitted native WAIT_IMPORT_PLATFORMS context. Restored around
+uncached public-loader await; no new loader/cache/task or timeout. Two old-path
+regressions reproduced; eleven platform / 2524 full offline tests pass, no skips.
+One runtime file deployed with verified backup, 500 hashes, restart and connected
+Library readiness. Native phase-accounting acceptance remains open; no startup
+speedup/root-cause claim. Parent TODO 62/27 and HA_NATIVE_IMPORT_ACCOUNTING report
+own current evidence. Git/CI/package holds and all data/security limits remain.
+
+2026-11-26 startup attribution continuation: 400/2500-board disposable validation
+medians 49.15/242.21ms do not reproduce installed library_start 14128.6ms. Final
+setup log now retains bounded slowest-worker queue/executor/work/return and
+inclusive section clocks; no validation/authority/recovery behavior changes.
+Thirteen focused / 2522 complete offline tests pass, zero failures/skips. Two
+diagnostic modules deployed with verified backup and all 500 runtime hashes;
+restart and connected Library readiness observed. Root cause/speedup unproven.
+Parent TODO 62/27 and HA_STARTUP_ATTRIBUTION_2026-11-26.md own evidence/status.
+Native Linux qualification, Git/CI and package publication remain held.
+
+2026-11-26 authorized Stop deployment: native_actions.py was the sole changed
+installed runtime file. Backed up and replaced; all 500 runtime hashes verified.
+HA restarted through Codex in-app UI; connected Library, Saved Boards and all
+204 Saved Rotations load. Snapshot cca540e04a4a160f1babdca21229cd63a25bc0a4;
+frontend unchanged at 49e33eca8154a568de844eae. Startup still took 20205.0ms,
+including library_start 14128.6ms; no speedup/root-cause claim. Four additional
+physical/Playground registry disable/rename/unload-refusal cases are authored and
+pinned source-checked, NOT Linux-executed. Parent TODO 17/18/27/62 and
+docs/validation/HA_STOP_DEPLOYMENT_REGISTRY_2026-11-26.md own status/evidence.
+Earlier NOT-deployed notes below are historical source checkpoints. No Git action.
+
+2026-11-26 Stop outcome/lifetime follow-up (NOT deployed): disposable SQL faults
+reproduce late postclaim errors escaping as refusal and early target-gate release
+on cancellation. The repair retains possible writes as uncertain, keeps original
+evidence and drains owned work before cancellation releases the target. Preclaim
+refusal, existing worker budgets and no replay/ACK/compensation stay intact. Four
+new native cases are authored (eleven in test_native_stop.py total), not native
+execution passes. Parent TODO 17/27 and docs/validation/HA_STOP_OUTCOMES_2026-11-26.md
+own evidence/remaining native acceptance. No restart, deployment or Git action.
+
+2026-11-26 native Stop follow-up (NOT deployed): six offline terminal-state
+subcases reproduced incorrect stopped results. The source now returns idle for
+an already-terminal Assistant original after unchanged authority/ownership checks,
+without a write or new interruption. Unknown/foreign/uncertain protections remain.
+Seven additional native service/real-authority/SQL fixture cases are authored;
+they are not Windows foundation or Linux execution passes. Parent TODO slice 17
+and docs/validation/HA_NATIVE_STOP_2026-11-26.md own qualification and remaining
+postclaim/registry/calendar gates. No restart, deployment or Git publication.
+
+2026-11-26 native lifecycle fixture review (NOT native-executed): eleven additional
+cases in tests_ha/test_native_features.py cover review refusal, same-service-task
+cancellation cleanup, entry unload during source admission, trigger filter/detach
+and calendar late-result/privacy boundaries. Runtime modules and installation are
+unchanged. These are authored assertions, not Linux or installed passes. Parent
+TODO slices 17–18 own remaining gaps; parent docs/validation/
+HA_NATIVE_LIFECYCLE_REVIEW_2026-11-26.md maps evidence and limitations. Exact-candidate
+Linux/native execution, native stop/uncertain/foreign outcomes, registry lifecycle
+and registered calendar API/privacy/DST acceptance remain open. No Git, remote CI,
+deployment/restart, WPF/Firefox control or stored-key access in this review.
+
+2026-11-26 deployment/continuation: snapshot 20c99f826f3e5c43bdb76bd45df2dbbe976bef3e,
+frontend 49e33eca8154a568de844eae, 500 verified runtime files are installed and
+restarted. Connected Boards/Saved Boards/204 Saved Rotations load. The previous
+16-second import wait did not recur; three Library validation warnings remain.
+Fast DEBUG import values are unavailable, so no root-cause/speedup claim. Parent
+TODO owns active work; parent docs/validation/DEPLOYMENT_SHARED_SETTINGS_2026-11-26.md
+records delivery, limits and the separate local Shared profile/WPF Settings pass.
+Earlier NOT-deployed wording below describes the preceding source checkpoint.
+No WPF/Firefox control, AI changes, Git/package publication, stored-key access,
+production SQL changes or content publication occurred.
+
+2026-11-26 local slices 62/3/13: HA gains bounded before-body/window/tail import
+diagnostics; no competing loader or queue-time claim. All 30 bundled captions and
+seven category captions use identity-keyed imported AppText, preserving user/
+renamed names and frozen artwork/wire identities. The new frontend module is in
+the explicit product preview allowlist; graph completeness remains required.
+WPF delegates typed-bit interpretation to the existing presentation input owner;
+draft/history/authority/receipts remain with their original owners. Parent TODO
+and docs/validation/THREE_AUTONOMOUS_SLICES_2026-11-26.md own current status and
+qualification. These changes are NOT deployed. No WPF/Firefox control, AI changes,
+Git/package publication, key access, production SQL or physical writes.
+
+2026-11-25 authorized catalog/startup delivery: all 499 runtime files match
+snapshot 472e0cb531d0b1e420bb32c97fcaa5c9f8a8d607 after a verified 13-file backup/copy.
+Restart and connected Boards/Saved Boards/204 Saved Rotations readiness observed
+in Codex browser; loaded frontend is 8024808c5946270603c875df. Post-delete repair,
+Color Field text import and module probes are now installed. No live deletion or
+publication was performed this pass. WPF launched without control and remains
+running (first render 738.1ms; Library ready 3449ms). HA import waits still take
+16.3–16.7s with no >=1s module-body warning in the observed group; native loader
+queue/locks/pre-execution costs remain unresolved. Parent TODO owns active status;
+parent docs/validation/CATALOG_STARTUP_DEPLOYMENT_2026-11-25.md records exact
+evidence and native/Linux/release limits. The earlier NOT-deployed checkpoints
+below are historical and superseded by this delivery. Git/CI remain held.
+
+2026-11-25 catalog follow-up (NOT deployed): parent BACK-132/slice 3 owns remaining
+presentation-key work. Actual wire tests cover all 30 default payloads and 48
+variants, 29 replacement/hidden/restore lifecycles and the intentionally protected
+Color Field refusal. The visible Color Field label now references generated
+shared AppText; only the reviewed Playground text hash/allowlist changed, not
+protocol/artwork pins or logical names/IDs. Prior deletion/startup fixes remain
+local and await native acceptance; no repeat live mutations or deployment.
+Parent docs/validation/CATALOG_PARITY_HARDENING_2026-11-25.md records integrated
+gates and exact limits. Final backend 2510 and frontend 1767 pass, no failures/skips;
+parent Core graphics 21 and picker contract pass with zero-warning/error builds.
+Current and preceding scoped source hashes are verified; native/installed limits
+remain open. No Git publication, WPF/Firefox control, AI-tab changes,
+key access or production-SQL changes.
+
+2026-11-25 next local investigation (NOT deployed): Saved rotation delete's
+post-commit access error is reproduced and fixed under parent slice 12/BACK-111/146.
+Verified own deletion detaches only the editor's exact saved identity/revision;
+draft content and fresh source checks remain. Single/bulk/Browse and original-only
+recovery share the helper; lost replies retain the binding until verified lookup,
+never replay. Full frontend 1767 and backend 2509 pass, zero failures/skips;
+exhaustive disjoint backend coverage and 14 scoped source/test hashes recorded.
+Slice 62 adds fixed-label
+own-module import spans and current-thread CPU to separate module work from HA's
+loader wait; import order/cache/lifecycle remain HA-owned. This is attribution
+preparation, not a demonstrated startup speedup. Current installed candidate remains
+97798aadee507dc2535e8f489f26d15404c08904. Parent TODO owns remaining acceptance;
+docs/validation/POST_DELETE_STARTUP_INVESTIGATION_2026-11-25.md records local
+gates and limits. No restart/deployment, Git publication, WPF/Firefox control,
+AI changes, keys, production SQL or live mutations in this pass.
+
+2026-11-25 selected startup/native follow-up: parent roadmap 62/24/25/32 owns
+the remaining work. Initial native metadata is HA-started/unload-owned, with a
+single complete-pair fresh-scope retry only for retired ownership. Full pinned
+foundation passed 2507 (1411 + 1096), no failures/skips; unchanged frontend retains
+exact-byte 1763-test evidence. The coherent 499-file candidate was backed up,
+hash verified, deployed and restarted. Connected WPF passive samples all reach
+Library ready, with one catalog observation each. Native virtual refresh, saved
+publish, rotation minimum refusal, two-blank start/stop, actual script trace and
+filtered Activity are observed. Ten generic Device trigger choices and separate
+native calendars are registered. Recording-off retained v1 publication events;
+original preferences/drafts restored. Test rotation is stopped and recoverably
+Deleted, not purged. Its post-delete access error is a result-presentation follow-up
+under BACK-111/146; no replay or permission bypass. Native selector UUID captions
+and newer By target discovery remain BACK-139 presentation follow-ups.
+Installed publication exposed off-loop status notifications: synchronous native
+listeners now declare HA callback ownership. Full 2507-test callback follow-up
+passed; one file redeployed with all 499 hashes checked, backed up and restarted.
+Fresh 22:24:54 virtual publication updates native Activity/sensors without callback,
+thread or admission error. Final restart still shows 13.3/17.4-second platform
+imports; no stable import speedup is claimed. Final callback qualification/delivery
+and exact remaining native Linux/negative/calendar limits are recorded in parent
+docs/validation/STARTUP_NATIVE_FOUR_SLICES_2026-11-25.md. No Git/CI publication,
+physical board publication, WPF/Firefox control, AI change or key/data inspection.
+Older Unconfirmed/deployment narratives below are historical, not current status.
+
+2026-11-25 Core-log follow-up: HA was running at its direct LAN origin; the Codex
+homeassistant.local origin failed frontend module loading. Core logs then exposed
+invalid_library_store on the first native status poll. The scalar rotation reader
+incorrectly rejected valid retained terminal target links. It now reports those
+as idle; unknown values still close admission, and original evidence is unchanged.
+The failing-before disposable regression, all six terminal states, original and
+corruption checks pass: 76 focused and full 2,503 backend tests, zero failures/skips.
+One runtime file deployed with backup and all 499 hashes verified, followed by
+native System restart. Library Boards/Saved Boards/Saved Rotations load; native
+Playground status became Idle at 21:34:22, with fresh reads still admitted after
+the refresh interval and no new admission-closed error. Initial unavailable status
+recovered; ten-second platform setup timing remains parent roadmap 62. Frontend
+bytes/revision unchanged; no frontend rerun is claimed. Parent TODO owns remaining
+native/WPF qualification; evidence:
+docs/validation/HA_CORE_READINESS_RECOVERY_2026-11-25.md. No stored keys, production
+SQL/data repair, permission changes, physical publication, WPF/Firefox control,
+AI changes, commits or pushes. The earlier failed-restart interpretation below
+is superseded by this Core/direct-origin evidence.
+
+2026-11-25 navigation/Library/readiness follow-up: board
+list key interpretation is owned by LibraryListKeyboard; action-button name jumps
+and Saved/Deleted rotation name jumps use the current loaded metadata/guards.
+A reproduced native projection-refusal failure is isolated from storage admission;
+genuine storage failures still close admission, with closed values-free diagnostics.
+Read-only Codex IAB reproduces installed Library refusal in HA too. Missing computer
+approval and this local defect as the installed cause are NOT established.
+No production repair, configuration/permission change or mutation replay occurred.
+Final pinned gates: 2,501 backend + 1,763 frontend, no failures/skips; parent WPF
+193 continuity/architecture tests and zero-warning/error Release build pass.
+Migrated native fixtures compile but are not native acceptance. Parent TODO owns
+remaining readiness/delivery status; parent evidence:
+docs/validation/NAVIGATION_LIBRARY_READINESS_2026-11-25.md. Subsequently authorized
+HA deployment copied the coherent 499-file code candidate (16 changed), verified
+every installed hash and retained a verified code backup. Frontend revision:
+3fe2f3f4b08b85b731a4655d. Native System restart was submitted via Codex IAB;
+main HA web service remained unavailable after approximately seven minutes;
+native observer reports healthy. Core startup logs are needed before selecting
+recovery. Restart completion/new module loading/Library readiness are unverified.
+No commit/push,
+WPF/Firefox control, AI changes or Shared package changes.
+
+2026-11-25 local startup/contention/cleanup follow-up (NOT deployed): History
+metadata lists return the rows already freshly verified in the same read
+transaction, eliminating the duplicate metadata/receipt/digest pass. A later
+request always revalidates; altered data still refuses without repair. Disposable
+30-row paired median 1.444→1.036ms does not establish installed queue latency.
+Full pinned foundation passed 2,499 tests, zero failures/skips; parent WPF combined
+startup/continuity/merge/recovery packet passed 438 with a zero-warning/error
+Release analyzer build. Frontend runtime unchanged; preceding 1,760-test evidence
+was not rerun. Parent TODO owns remaining status and connection/native boundaries;
+parent docs/validation/STARTUP_CONTENTION_CLEANUP_2026-11-25.md owns evidence.
+No HA deployment/restart, commit, push, package release, WPF control or AI changes.
+
+2026-11-25 local startup/status/Advanced follow-up (NOT deployed): 2,497 backend
+and 1,760 frontend tests pass without failures/skips; parent WPF focused packet
+288 passes, Release analyzer build zero warnings/errors. Receipt reference work
+512 queries becomes 8; 40 overlapping status readers share one schedule read.
+No meaningful total-startup latency improvement is established. Advanced matches
+the owner-approved 131,072 UTF-16-unit admission, preserves rejected source and
+uses authenticated common error text. Parent TODO alone owns remaining status;
+evidence: docs/validation/STARTUP_STATUS_ADVANCED_2026-11-25.md in VestaHome.
+Installed predecessor remains f3feef7ebd49d5e26472920a. No deployment, restart,
+commit, push or package release occurred in this follow-up.
+
+2026-11-25 current installed code: owner-directed working-tree Samba deployment
+completed, 49 changes/additions and all 497 runtime hashes verified; code backup
+retained. Native UI restart/reconnect, current f3feef7ebd49d5e26472920a panel URL,
+workspace and Saved actions observed in Codex IAB. Fresh offline foundation 2,484
+and frontend 1,758 tests pass without failures/skips. No Git/package publication,
+WPF/Firefox control, AI change, data edit or physical test publication. Remaining
+native Linux/installed feature matrices remain open. Fresh Library startup work
+6029.9ms is a measured opportunity, not a setup failure or claimed fix. Evidence:
+parent docs/validation/HA_CODE_DEPLOYMENT_2026-11-25.md. Parent TODO alone owns the
+reconciled full remaining queue, including the new bounded startup slice 62.
+
+Current remaining work is owned only by the parent VestaHome TODO.md's
+Production review roadmap (2026-11-25), including native HA qualification,
+status projection scaling and further bounded Library/style refactoring. The
+selected calendar worker/native-read, common-text, room fallback and presentation
+owner changes are locally implemented; additional Linux fixtures are authored,
+not executed. Exact local evidence and limits are recorded in the parent
+docs/validation/PRODUCTION_OWNER_FIXES_2026-11-25.md. Broader native acceptance
+remains open. Review evidence and coverage limits are
+in parent docs/validation/PRODUCTION_REVIEW_2026-11-25.md; the complete checklist
+disposition is PRODUCTION_BACKLOG_AUDIT_2026-11-25.md. Older paragraphs below are
+dated evidence, not competing priorities or proof of the current dirty candidate.
+No deployment/restart, commit/push or package changes in this follow-up.
+
+2026-11-25 seven selected non-AI parity findings are locally fixed: Advanced Text
+options/defaults, action-button navigation, Enter Saved edits, Saved root display,
+manual tab activation and three-action sizing; the owner reverted this pass's
+Quiet Hours changes, retaining the pre-pass implementation.
+the parent WPF fix also fences Advanced against changed drafts/sessions. Current
+evidence and deployment/native limits are in the parent
+docs/validation/PARITY_EIGHT_FIXES_2026-11-25.md. Parent TODO owns remaining work.
+No deployment/restart, commit/push or WPF/Firefox control in this pass.
+
+2026-11-25 BACK-118/120/130 Saved Boards/Rotations metadata editing is locally
+implemented with trash/pencil/primary actions, primary double-click and
+Escape/deselection cancellation. The existing guarded writers and original-only
+recovery remain. Current evidence and installed/native limits are in the parent
+docs/validation/SAVED_EDITING_PARITY_2026-11-25.md. No deployment, commit or push.
+
+2026-11-25 BACK-139/142/143/121 native HA feature follow-up: saved-board publish,
+rotation start/stop and refresh actions, optional outcomes/native trace context,
+visual device triggers, content-free status and per-board read-only calendars
+are implemented and offline qualified: final foundation 2,479, frontend 1,735
+and focused adapter/lifecycle 36 cases pass, with zero failures/skips. These
+counts are the dated source packet, not a claim about later commits or CI.
+Existing permits, target gates, precommit
+authority, originals and uncertain delivery remain. The parent TODO/spec own
+scope and native/deployed acceptance; the single remaining checklist is BACK-139.
+The parent docs/requirements/native-home-assistant.md maps selected requirements
+to implementation/acceptance; docs/NATIVE_HA_FEATURES.md is the user guide.
+Linux native and installed qualification are not established by the offline gate.
+No deployment/restart, commit/push, WPF/Firefox control or AI changes in this pass.
+
+2026-11-25 BACK-150 / BACK-158 / ENG-009 local continuous-list/performance pass:
+Saved/Deleted Boards append freshly verified 32-row metadata chunks; Shift/End
+continues without replacing earlier rows. Saved/Deleted Rotations and Scheduled
+already expose continuous metadata projections. History keeps its last-30 limit.
+Row spacing/actions now match WPF. Empty History drops a redundant attribution
+transaction; hidden rotation History metadata is scanned in bounded batches.
+Frontend 1,735 and full foundation 2,471 tests pass without failures/skips;
+the two-shard inventory is complete and source hashes unchanged. Local Codex
+product preview verifies Saved 73 and Deleted 40 rows, plus range continuation.
+Full evidence is recorded in
+the parent docs/validation/CONTINUOUS_LIST_PERFORMANCE_2026-11-25.md.
+Not deployed, committed or pushed. No WPF control or AI changes. Owner native
+acceptance and next-build Saved name/category editing remain separate.
+
+2026-11-25 BACK-118/119/121 delete-key parity: local Enter confirmation helper
+installed for Saved/Deleted bulk, History and Schedule review dialogs; one-shot,
+disabled/editor/IME/nested-dialog guards retained. HA History already had only
+one confirmation; regressions now prove single/bulk confirmation invokes its
+existing delete owner exactly once. Schedule key tests cover single/range,
+action focus, permission/claimed/pending/editor guards. Full pinned frontend:
+1,730 passed, zero failures/skips. Not committed, pushed or deployed; owner Git
+hold remains. Next-build Saved name/category pencil and primary double-click
+scope for both products/item kinds is recorded in the parent canonical TODO.
+
 2026-11-25 dashboard header addition: show native location icon/name at the upper
 right, on the board-name row, together with the footer-only centering and cache
 versioning fixes. Reuse the shared board identity room renderer, including public

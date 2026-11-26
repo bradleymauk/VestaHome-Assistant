@@ -36,6 +36,25 @@ def responder():
 
 
 class SourcePreviewTests(unittest.TestCase):
+    def test_utf16_source_budget_depth_and_expanding_output_match_editor_admission(self):
+        message = LogicalMessage.blank().to_json()
+        boundary = " " * (128 * 1024 - len(message)) + message
+        self.assertEqual(self.request(boundary, "logical_json")["message"], json.loads(message))
+        for source, mode, action, code in (
+            ("🙂" * 65537, "text", "preview", "source_too_large"),
+            ("[" * 65 + "0" + "]" * 65, "logical_json", "format", "invalid_json"),
+            ('["' + "é" * 70000 + '"]', "logical_json", "format", "source_too_large"),
+        ):
+            with (
+                self.subTest(mode=mode, action=action, code=code),
+                self.assertRaisesRegex(SourcePreviewError, "^" + code + "$"),
+            ):
+                self.request(source, mode, action)
+        self.assertEqual(
+            self.request('"' + "[" * 100 + '"', "logical_json", "compact")["source"],
+            '"' + "[" * 100 + '"',
+        )
+
     def setUp(self):
         self.loop = SocketFreeTestLoop()
         self.addCleanup(self.loop.close)
@@ -45,11 +64,38 @@ class SourcePreviewTests(unittest.TestCase):
 
     def test_text_returns_complete_logical_board_and_replacement_count(self):
         result = self.request("HELLO\nHOME")
-        self.assertEqual(result["message"]["bits"][0][:5], list("HELLO"))
+        self.assertEqual(result["message"]["bits"][2][8:13], list("HELLO"))
         self.assertEqual(len(result["message"]["bits"]), 6)
         self.assertTrue(all(len(row) == 22 for row in result["message"]["bits"]))
         self.assertEqual(result["warning_count"], 0)
         self.assertEqual(self.request("🙂")["warning_count"], 1)
+
+    def test_text_options_match_wpf_placement_and_rejection_without_mutation(self):
+        request = dict(
+            source="HELLO",
+            mode="text",
+            action="preview",
+            text_options=dict(
+                horizontal_alignment="Right",
+                vertical_alignment="Bottom",
+                unsupported_character_policy="Reject",
+            ),
+        )
+        self.assertEqual(preview_source(request)["message"]["bits"][5][17:22], list("HELLO"))
+        request["source"] = "🙂"
+        with self.assertRaises(SourcePreviewError):
+            preview_source(request)
+        for options in (
+            {},
+            dict(
+                horizontal_alignment="Left",
+                vertical_alignment="Top",
+                unsupported_character_policy=True,
+            ),
+        ):
+            request["text_options"] = options
+            with self.assertRaises(SourcePreviewError):
+                preview_source(request)
 
     def test_overflow_never_returns_a_partial_preview(self):
         with self.assertRaisesRegex(SourcePreviewError, "^text_overflow$"):
@@ -176,7 +222,14 @@ class SourcePreviewTests(unittest.TestCase):
         self.assertFalse(results)
         connection.user.is_admin = True
         self.loop.run_until_complete(handler(hass, connection, request))
-        self.assertEqual(results[-1][1]["message"]["bits"][0][:5], list("HELLO"))
+        self.assertEqual(results[-1][1]["message"]["bits"][2][8:13], list("HELLO"))
+        request["text_options"] = dict(
+            horizontal_alignment="Right",
+            vertical_alignment="Bottom",
+            unsupported_character_policy="Reject",
+        )
+        self.loop.run_until_complete(handler(hass, connection, request))
+        self.assertEqual(results[-1][1]["message"]["bits"][5][17:22], list("HELLO"))
         self.loop.run_until_complete(handler(hass, connection, {**request, "publish": True}))
         self.assertEqual(errors[-1][1], "invalid_source_request")
 

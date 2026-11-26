@@ -169,6 +169,9 @@ def emit(
     try:
         if hass is None or kind not in KINDS:
             return
+        from .native_board_events import emit as emit_native
+
+        emit_native(hass, entry_id, kind, context=context)
         entry = hass.config_entries.async_get_entry(entry_id)
         if entry is None or entry.domain != "vestahome" or not preferences(entry)[KINDS[kind][0]]:
             return

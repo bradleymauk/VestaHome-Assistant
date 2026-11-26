@@ -1,5 +1,6 @@
 import {reconcileCategoryRows} from './library-layout.js';
 import {libraryError} from './library-client.js';
+import {catalogCategoryName} from './catalog-display-text.js';
 
 export async function readLibraryCategories(client,options,valid,prepared=null) {
   const read=cursor=>client.page('page_categories',{limit:32,cursor,...options});
@@ -23,7 +24,7 @@ export async function readLibraryCategories(client,options,valid,prepared=null) 
 
 export function libraryCategoryRows(page,selected,savedId,deleted=false) {
   const field=deleted?'deleted_count':'active_count',total=deleted?'deleted':'active';
-  const rows=[{id:'',name:'All categories',count:page.counts[total]},...page.entries.filter(entry=>entry.id!==savedId).map(entry=>({id:entry.id,name:entry.name,count:entry[field]}))];
+  const rows=[{id:'',name:'All categories',count:page.counts[total]},...page.entries.filter(entry=>entry.id!==savedId).map(entry=>({id:entry.id,name:catalogCategoryName(entry),count:entry[field]}))];
   if(selected?.id&&selected.id!==savedId&&!rows.some(row=>row.id===selected.id))rows.push({id:selected.id,name:selected.name,count:null});
   rows.push({id:savedId,name:'Saved',count:page.counts[deleted?'saved_deleted':'saved_active']});
   return deleted?rows.filter(row=>!row.id||row.id===selected?.id||Number(row.count)>0):rows;

@@ -1,5 +1,5 @@
 import {CategorySettingsPanel} from './category-settings-panel.js';
-import {rotationMetadataPages,rotationCategoryOptions} from './rotation-metadata.js';
+import {rotationMetadataPages,rotationCategoryOptions,rotationDisplayCategories} from './rotation-metadata.js';
 import {libraryError} from './library-client.js';
 import {scheduleId} from './schedule-panel.js';
 import {savedFeedback} from './dialog-chrome.js';
@@ -22,6 +22,7 @@ export class RotationCategorySettings extends CategorySettingsPanel{
     const items=await rotationMetadataPages(request,valid,'rotation_items',{trashed:false,tags:[],match_all:false});
     const after=await this.client.ownedPolicy();valid();
     if(before.collection!==after.collection||before.policy_revision!==after.policy_revision||before.generation!==categories.generation||categories.generation!==items.generation||after.generation!==items.generation)throw libraryError('stale_generation');
+    categories.entries=rotationDisplayCategories(categories.entries);
     const roots=categories.entries.filter(row=>row.parent===null),counter=value=>typeof value==='string'&&/^[1-9][0-9]{0,18}$/.test(value)&&BigInt(value)<2n**63n;
     if(roots.length!==1||categories.entries.some(row=>!counter(row.revision)))throw libraryError('stale_page');
     const labels=new Map(rotationCategoryOptions(categories.entries).map(row=>[row.id,row.label])),counts=new Map(),ids=new Set(categories.entries.map(row=>row.id));

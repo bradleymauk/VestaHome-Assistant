@@ -46,12 +46,28 @@ test('Escape cancels the complete inline draft, restores its row focus and does 
   assert.equal(prevented,true);assert.equal(value.inlineSaved,null);assert.equal(row.hidden,false);assert.equal(row.focused,1);assert.deepEqual(events,[]);
 }));
 
+test('Enter saves one current Saved board edit, but repeat, IME, busy and disabled handlers cannot submit',()=>options(async()=>{
+  const {value,row,events}=fixture();await value.beginSavedEdit(row);const edit=value.inlineSaved;edit.input.value='Enter saved';
+  const key=extra=>({key:'Enter',preventDefault(){},stopPropagation(){},...extra});
+  for(const extra of [{repeat:true},{isComposing:true},{keyCode:229},{ctrlKey:true}])await edit.element.onkeydown(key(extra));
+  value.working=true;await edit.element.onkeydown(key());value.working=false;edit.save.disabled=true;await edit.element.onkeydown(key());assert.equal(events.length,0);
+  edit.save.disabled=false;await edit.element.onkeydown(key());assert.equal(events.length,1);assert.equal(value.inlineSaved,null);
+  await edit.element.onkeydown(key());assert.equal(events.length,1);
+}));
+
 test('Duplicate/invalid names retain both draft fields; busy or uncertain edits cannot start another mutation',()=>options(async()=>{
   const {value,row,events}=fixture();await value.beginSavedEdit(row);const edit=value.inlineSaved;edit.input.value=' ';edit.select.value='destination';
   await assert.rejects(value.saveInlineSaved(),{code:'invalid_library_name'});assert.equal(value.inlineSaved,edit);assert.deepEqual(events,[]);
   edit.input.value='Taken';value.mutation=async()=>{throw {code:'duplicate_name'};};await assert.rejects(value.saveInlineSaved(),{code:'duplicate_name'});assert.equal(edit.input.value,'Taken');assert.equal(edit.select.value,'destination');assert.equal(row.hidden,true);
   value.mutation=()=>assert.fail('No second action');value.client.unresolved=true;await value.saveInlineSaved();value.client.unresolved=false;value.working=true;await value.saveInlineSaved();
   edit.element.onkeydown({key:'Escape',preventDefault(){},stopPropagation(){}});assert.equal(value.inlineSaved,edit);
+}));
+
+test('An uncertain board edit retires its draft without resending when the original is recovered',()=>options(async()=>{
+  const {value,row}=fixture();await value.beginSavedEdit(row);value.inlineSaved.input.value='Submitted name';let writes=0;
+  value.mutation=async()=>{writes++;value.client.unresolved=true;throw {code:'owned_uncertain'};};
+  await assert.rejects(value.saveInlineSaved(),{code:'owned_uncertain'});assert.equal(value.inlineSaved,null);assert.equal(row.hidden,false);
+  value.client.unresolved=false;await value.saveInlineSaved();assert.equal(writes,1);
 }));
 
 test('An inline duplicate error asks for a new name, never an overwrite, and retains the complete draft',()=>options(async()=>{
@@ -140,8 +156,8 @@ test('Slow saved selection retains one double-click intent but not a failed or o
   for(const mode of ['good','generation','session','closed','failure']){
     const {value,row,item}=fixture(),opened=[];let release;const gate=new Promise(resolve=>{release=resolve;});
     value.run=async(_dialog,operation)=>{value.working=true;try{await operation(()=>{});}catch(error){assert.notEqual(mode,'good');assert.equal(error.code,mode==='failure'?'library_unavailable':'library_session_changed');}finally{value.working=false;}};
-    value.client.get=async()=>{await gate;if(mode==='failure')throw {code:'library_unavailable'};return item;};value.beginSavedEdit=source=>opened.push(source);
-    const selecting=value.selectLibraryItem(item,row,{detail:1});value.doubleClickSaved(row);value.doubleClickSaved(row);assert.equal(value.itemSelection.pendingEdit,true);
+    value.client.get=async()=>{await gate;if(mode==='failure')throw {code:'library_unavailable'};return item;};value.activateSavedRow=(source,action)=>{assert.equal(action,'load');opened.push(source);};value.beginSavedEdit=()=>assert.fail('Double-click must not edit');
+    const selecting=value.selectLibraryItem(item,row,{detail:1});value.doubleClickSaved(row);value.doubleClickSaved(row);assert.equal(value.itemSelection.pendingLoad,true);
     if(mode==='generation')value.pageScope.generation='10';if(mode==='session')value.librarySession++;if(mode==='closed')value.library.open=false;
     release();await selecting;assert.deepEqual(opened,mode==='good'?[row]:[]);
   }

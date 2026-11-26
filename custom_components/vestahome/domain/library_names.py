@@ -37,7 +37,10 @@ def normalize_name(value):
 def comparison_key(value):
     """Derive a stable ordinal-ignore-case key; never use it as display text."""
     name = normalize_name(value)
-    return "".join(chr(ORDINAL_UPPER.get(ord(char), ord(char))) for char in name)
+    # Translate with the same frozen ordinal table in C rather than calling
+    # Python once per scalar during each full Library admission. Missing keys
+    # retain their original scalar; this is not Unicode/locale uppercasing.
+    return name.translate(ORDINAL_UPPER)
 
 
 def saved_board_name(value):

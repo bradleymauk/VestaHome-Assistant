@@ -19,7 +19,8 @@ test('Verified rotation moves update counts without detaching category targets o
   assert.equal(root.activeElement,focused);assert.equal(host.scrollTop,89);assert.equal(host.scrollLeft,12);
   assert.equal(selector.value,'first');assert.equal(buttons[1].children[1].textContent,0);
   assert.equal(buttons[2].children[1].textContent,2);
-  assert.equal(buttons[2].getAttribute('aria-label'),'Rotations / Beta (2)');
+  assert.equal(buttons[2].getAttribute('aria-label'),'Saved / Beta (2)');
+  assert.equal(categories[0].name,'Rotations');
 }));
 
 test('Retained navigation choices adopt fresh names, selection and membership; authority clear discards them',()=>withRecordDom(()=>{

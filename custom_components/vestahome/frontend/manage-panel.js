@@ -2,6 +2,7 @@ import {dialogChrome} from './dialog-chrome.js';
 import {UI_LABELS} from './board-labels.js';
 import {installRefreshMenu} from './refresh-menu.js';
 import {watchRefresh} from './refresh-subscription.js';
+import {installTabNavigation} from './tab-theme.js';
 
 // Keep all existing nodes under their panel owner so its scoped handlers and
 // live regions continue to work; only the bordered content surface is nested.
@@ -34,8 +35,8 @@ export class ManagePanel {
     }
     for(const tab of this.dialog.querySelectorAll('[data-manage-tab]')){
       tab.onclick=()=>this.open(tab.dataset.manageTab);
-      tab.onkeydown=async event=>{if(event.defaultPrevented||event.isComposing||event.altKey||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();await this.open(event.key==='Home'?'scheduled':event.key==='End'?'history':tab.dataset.manageTab==='history'?'scheduled':'history');this.dialog.querySelector(`[data-manage-tab="${this.active}"]`)?.focus();};
     }
+    this.tabNavigation=installTabNavigation(this.dialog.querySelector('.manage-tabs'),'[data-manage-tab]',tab=>tab.dataset.manageTab===this.active,title,tab=>this[tab.dataset.manageTab].dialog);
     this.button=workspace.shadowRoot.querySelector('[data-history]');this.button.title=UI_LABELS.OpenManage;this.button.setAttribute('aria-label',UI_LABELS.ScheduleHeading+' / '+UI_LABELS.History);this.button.onclick=()=>this.open('history');
     this.dialog.querySelector(':scope > [data-close]').onclick=()=>this.dismiss();
     this.dialog.oncancel=event=>{event.preventDefault();this.dismiss();};
@@ -73,6 +74,6 @@ export class ManagePanel {
     for(const tab of tabs){tab.setAttribute('aria-selected',String(tab.dataset.manageTab===view));tab.tabIndex=tab.dataset.manageTab===view?0:-1;tab.setAttribute('aria-disabled','true');}
     for(const name of ['history','scheduled'])if(name!==view&&this[name].dialog.open)this[name].dialog.close();
     try{if(view==='history')await this.history.open(true);else await this.scheduled.open(false,true);}
-    finally{for(const tab of tabs)tab.setAttribute('aria-disabled','false');this.syncRefresh();this.watchHistory();}
+    finally{for(const tab of tabs)tab.setAttribute('aria-disabled','false');this.tabNavigation?.sync();this.syncRefresh();this.watchHistory();}
   }
 }

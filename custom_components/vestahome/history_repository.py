@@ -348,8 +348,10 @@ class HistoryRepository:
                 state = self._state(connection)
                 if state.store_id != self._store_id:
                     raise HistoryError("history_store_changed")
-                self._summaries(connection, state)
-                result = operation(connection, state)
+                summaries = self._summaries(connection, state)
+                # A list returns the exact rows just admitted in this transaction,
+                # rather than repeating metadata, receipt and hash verification.
+                result = (state, summaries) if operation is None else operation(connection, state)
                 if write:
                     if self._state(connection).revision != state.revision:
                         attribution_store.commit(connection, state.store_id)
@@ -368,7 +370,7 @@ class HistoryRepository:
 
     def list_metadata(self):
         """At most thirty newest-first summaries; list SQL never selects a payload."""
-        return self._run(lambda connection, state: (state, self._summaries(connection, state)))
+        return self._run(None)
 
     def get(self, record_id, expected_revision):
         """Read one compatible captured board only in its displayed generation."""

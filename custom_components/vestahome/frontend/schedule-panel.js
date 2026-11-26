@@ -8,7 +8,7 @@ import {UI_LABELS} from './board-labels.js';
 import {BOARD_LABELS,ROTATION_LABELS} from './board-labels.js';
 import {boardStatusBadge,cancelPublishButton,editButton} from './library-icons.js';
 import {recordNavigationIndex,recordPageSize} from './record-navigation.js';
-import {dialogChrome,savedFeedback} from './dialog-chrome.js';
+import {dialogChrome,savedFeedback,confirmDialogOnEnter} from './dialog-chrome.js';
 import {friendlyScheduleTime} from './date-display.js';
 import {authorBadge,appendAuthorPreview,ASSISTANT_AUTHOR} from './author-badge.js';
 import {ConnectedScheduleReader} from './connected-schedule-reader.js';
@@ -108,6 +108,7 @@ export class SchedulePanel {
     this.confirm=document.createElement('dialog');this.confirm.className='schedule-confirm';this.confirm.setAttribute('aria-label','Review schedule action');this.confirm.innerHTML='<h2 data-title></h2><p data-description></p><label data-override-label><input data-override type="checkbox">Approve this one publication during quiet hours</label><footer><button data-cancel>Cancel</button><button data-confirm>Confirm</button></footer>';
     this.cancelReviewList=document.createElement('ul');this.cancelReviewList.className='record-review-list';this.cancelReviewList.hidden=true;this.confirm.querySelector('[data-description]').after(this.cancelReviewList);
     workspace.shadowRoot.append(this.dialog,this.edit,this.confirm);
+    confirmDialogOnEnter(this.confirm);
     this.capturedPreview=document.createElement('div');this.capturedPreview.className='board';this.capturedPreview.setAttribute('role','img');this.capturedPreview.setAttribute('aria-label','Captured schedule board');this.edit.querySelector('footer').before(this.capturedPreview);
     const button=workspace.shadowRoot.querySelector('[data-history]');this.button=button;
     const schedule=workspace.shadowRoot.querySelector('[data-schedule]');
@@ -249,7 +250,7 @@ export class SchedulePanel {
     choice.setAttribute('aria-selected',String(entry.id===selected));choice.setAttribute('aria-expanded',String(Boolean(row.querySelector('.schedule-inline-preview'))));
     // Retained nodes must own the fresh entry, index, permissions and generation.
     choice.onkeydown=event=>this.key(event,entry,index);
-    row.onkeydown=event=>{if(event.key==='Delete')return this.key(event,entry,index);};
+    row.onkeydown=event=>this.key(event,entry,index);
     choice.onclick=event=>{if(this.working)return;if(page.connected&&(event?.ctrlKey||event?.metaKey||event?.shiftKey)){this.toggleCancellation(entry,event);return;}choice.previewRead=this.selectEntry(entry,row,choice);return choice.previewRead;};
     row.onclick=event=>{if(this.working||event.target.closest('button,input,select,textarea,a'))return;choice.focus({preventScroll:true});if(!event.target.closest('.schedule-inline-preview'))return choice.onclick(event);};
     choice.ondblclick=async()=>{const epoch=this.epoch;await choice.previewRead;if(epoch===this.epoch&&this.page===page&&this.dialog.open&&row.isConnected&&!this.working&&!this.client.pending&&canEditSchedule(page,entry))this.editEntry(entry);};
@@ -358,7 +359,7 @@ export class SchedulePanel {
     },true).then(()=>{if(epoch===this.epoch&&this.page===scope&&this.selectedId===entry.id&&this.dialog.open&&choice.isConnected)choice.focus({preventScroll:true});});
   }
   key(event,entry,index){
-    if(event.target!==event.currentTarget&&(event.key!=='Delete'||event.target.closest?.('.schedule-row')!==event.currentTarget)||event.defaultPrevented||event.isComposing||event.altKey||this.working||event.target.matches?.('input,textarea,select')||event.target.closest?.('[contenteditable]:not([contenteditable="false"])'))return;
+    if(event.target!==event.currentTarget&&event.target.closest?.('.schedule-row')!==event.currentTarget||event.defaultPrevented||event.isComposing||event.altKey||this.working||event.target.matches?.('input,textarea,select')||event.target.closest?.('[contenteditable]:not([contenteditable="false"])'))return;
     if(this.page.connected&&(event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='a'){
       event.preventDefault();if(this.client.pending)return;
       this.cancelSelection=new Set(this.page.entries.filter(row=>canCancelSchedule(this.page,row)).map(row=>row.id));this.cancelAnchor=entry.id;this.syncCancelSelection();return;

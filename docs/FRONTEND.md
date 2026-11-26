@@ -1,5 +1,108 @@
 # HA-003 frontend implementation and validation boundary
 
+All thirty bundled board captions and seven category captions use authenticated
+shared AppText through catalog-display-text. Stable original IDs select labels;
+category mapping also requires the unchanged logical name. Renamed categories,
+user boards and unknown identities retain their names. The exact text allowlist
+and reviewed Playground snapshot/hash are updated together. Logical names,
+artwork/IDs and catalog revisions remain unchanged; presentation keys are not new
+wire fields. Parent BACK-132 owns separate installed visual acceptance.
+
+LibraryListKeyboard owns Saved/Deleted board-list key interpretation; its state
+getters and callbacks borrow the current panel's selection, verified append and
+mutation/recovery owners. Pure helpers remain re-exported by library-panel.js.
+Saved/Deleted rotation rows reuse the name-prefix helper, retiring its state on
+pointer selection, category/catalog change and close. Row actions participate in
+name jumps like record bodies. Editors, IME and shortcuts stay excluded. Search
+uses loaded metadata only; it grants no permissions or independent writes.
+
+Advanced's source limit is 131,072 UTF-16 units, matching the owner-approved WPF
+limit. Both client/model and backend enforce it; rejected model edits cannot
+enter the source or undo history, and late replies cannot validate an old source.
+A subsequent admitted edit/mode change retires the rejection. Explicit Validate
+can re-admit the retained safe source after a rejected insertion; automatic preview
+cannot retry that oversized insertion. JSON work depth is
+64, with string-aware pre-admission followed by the unchanged real parser. Format
+expansion beyond the source limit cannot replace the draft. The common size-error
+label is authenticated AppText, not independent HA copy. Undo/Redo remains 25
+snapshots per mode and retires on close. No source enters a writer or publication
+command merely by editing, validating or formatting it.
+
+record-row.js owns record frame, selection and collection styles as well as the
+record component. styles.js emits those extracted rules at their original
+cascade positions; this does not silently remove later state-specific overrides.
+library-board-rows.js owns retained Saved/Deleted board-row reconciliation using
+the current Library callbacks, context and records. It does not own admission,
+selection, writes or pending-original recovery. Metadata refresh keeps existing
+buttons/handlers only for the same original and row context.
+
+After a verified original rotation-delete receipt, RotationDraftRefresh's narrow
+detachment helper retires only the matching saved identity/revision link. Saved
+single/bulk deletion, Browse deletion and original-only recovery use that same
+helper. Current editable occurrences and the dirty baseline remain; fresh source
+admission still runs before retaining/revealing pixels. Uncertain, rejected or
+unrelated/newer-revision results cannot detach a saved link. An externally deleted
+or no-longer-viewable source still follows the ordinary fail-closed retirement.
+This prevents a successful own deletion from becoming a spurious permission
+error when Library refresh checks the now-deleted saved-record link.
+
+Advanced formatting labels, Saved root display and Rooms without a floor use
+generated shared labels from the exact AppText importer allowlist. The reviewed
+working-text hash mode promotes only Playground/Settings snapshots; all other
+contract pins/hashes remain unchanged. Missing room icons use map-marker-outline;
+configured HA icon tokens and registry ordering take precedence. See the parent
+docs/validation/PRODUCTION_OWNER_FIXES_2026-11-25.md for gates and preview limits.
+
+Escape or deselecting a row cancels its unsaved inline edit, including Saved
+Boards/Rotations and categories. Replacing or extending selection retires that
+draft; focus movement inside its controls does not. Submitted saves retain
+their existing writer and original-receipt recovery; cancellation never replays
+or discards uncertain operations.
+
+Saved Boards and Rotations offer trash, pencil, primary action in that order.
+Pencil opens the existing inline name/category form without loading content into
+Playground/the rotation editor. Multiple selection hides single-row actions.
+Saved board double-click uses the existing Playground action; Saved rotation
+double-click uses the existing editor transfer and dirty-draft protection.
+Controls/editors stop double-click propagation. Exact pending board selection
+intent may finish once; stale row/session/generation intent is discarded.
+
+Rotation metadata forms have opening/closing policy and exact payload proofs,
+then fresh pre-write scope/revision/permission checks through the existing writer.
+Only name/category are submitted with the freshly verified unchanged definition.
+Cancel writes nothing; uncertain submitted forms retire rather than replaying.
+Verified fresh editor adoption clears only the obsolete saved-record-changed
+notice, preserving real uncertain-publication feedback. No live HA acceptance or
+deployment follows from offline/source/browser-preview evidence.
+
+Saved/Deleted Boards form one continuous logical view: append verified 32-row
+metadata chunks near the scroll boundary or when keyboard navigation needs the
+next row. Earlier rows, focus and Shift anchors remain within that view; category
+or tab changes clear selection. There are no separately navigated board pages.
+Each continuation has fresh opening/closing policy proofs and matching signed
+cursor scope, collection, revision and generation. Reject duplicates, stalled
+cursors and retired reads. Refresh revalidates the visible window through bounded
+reads; continuation does not cache authority or own writes/receipts/recovery.
+Optional lifecycle flags in metadata are validated when supplied; the admitted
+request and signed cursor own the lifecycle filter. The explicit private-preview
+module closure includes library-continuous-boards.js.
+
+Saved/Deleted Rotations already use a complete metadata projection with bounded
+deferred previews. Scheduled records already present their complete projection.
+History remains continuous within its last-30 projection; Boards Browse remains
+a carousel. Record geometry matches WPF: 56px collapsed body, 5px divider region,
+4px vertical margins (69px pitch), 8px padding, 36px actions, 46px destructive and
+138px primary/restore widths. Expanded preview sizing remains independent.
+
+Saved/Deleted bulk delete, History and Schedule cancellation reviews accept
+unmodified Enter on the enabled confirmation, including initial Cancel focus.
+The shared dialog helper delegates the existing click owner once and excludes
+repeat, composing/editing, nested dialogs, disabled controls and modified keys.
+History has one confirmation for single or selected deletion, with no second
+footer stage. Scheduled Delete reuses the existing single/selected cancellation
+review and keeps claimed, unauthorized, pending and editor guards. Authorization,
+snapshot/receipt checks and original-only recovery are unchanged.
+
 Dashboard headers show the shared native room icon/name at the upper right on
 the board-name row. They reuse public board/HA area metadata and the same No room
 fallback as board identities. Area-name/icon changes refresh that label without
@@ -1102,7 +1205,13 @@ not enable deferred Templates or AI.
 
 The native admin command `vestahome/source_preview` accepts exactly mode
 (`text`, `vbml`, `logical_json`), source and action (`preview`, `format`, `compact`,
-`repair`). Source and formatted output are limited to 131072 characters. Preview
+`repair`), plus optional Text-only `text_options`. That object requires exactly
+`horizontal_alignment` (Left/Center/Right), `vertical_alignment` (Top/Center/Bottom)
+and `unsupported_character_policy` (AutoReplace/Reject). Missing options default
+to Center/Center/AutoReplace; malformed options fail closed. Advanced snapshots
+these session-local settings and exposes labeled choices without changing the
+Playground or explicit VBML/JSON placement. Source and formatted output are limited
+to 131072 characters. Preview
 returns a complete logical message and replacement count; formatting returns
 source only and requires fresh preview before applying changed content. Repair
 removes comments/trailing commas only; duplicate members remain errors.
@@ -1424,13 +1533,23 @@ icon. Browsing, selecting and attaching never start the script.
 
 `tab-theme.js` owns tab text, selection, unselected transparency and keyboard
 focus across Settings, Sharing, Playground guide, Manage and Library tabs.
-Library and Advanced source-mode strips also share its manual-activation keyboard
-owner: one roving Tab stop, wrapping Left/Right and Home/End focus movement,
+Library, Advanced, Manage, Settings, HA subtabs and Playground guide share its
+manual-activation keyboard owner: one roving Tab stop, wrapping Left/Right
+(Up/Down for vertical Settings/guide) and Home/End focus movement,
 and native Enter/Space activation through the existing guarded click handlers.
 Arrow movement never reads, changes selection, retires drafts or executes actions.
 Hidden/disabled tabs are skipped; modified keys, composition and editor input stay
 with their owners. Selected state and stable tab/panel labels follow actual
 activation, including asynchronous/busy updates, without stealing focus.
+
+Saved record rows reserve their actual visible action width, rather than a
+two-button constant; metadata clips with ellipsis within its own column. Enter
+submits the current Saved metadata form once through its existing save owner;
+composition, repeat, modifiers, busy/disabled or retired forms cannot replay it.
+Row navigation also accepts action-button descendants while actual editors retain
+their keys. Rotation-root presentation is Saved; original metadata identity/name
+remain unchanged. This pass's Quiet Hours locale-choice changes were reverted
+at the owner's request; its pre-pass implementation remains.
 Panels retain layout only. Unselected tabs use Primary text over a transparent
 surface; selected tabs retain their HA-blue edge/underline and selected surface.
 Numeric steppers use HA-blue + and − glyphs in Playground and Settings.

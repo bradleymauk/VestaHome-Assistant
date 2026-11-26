@@ -4,6 +4,8 @@ public static partial class AppText
 {
     #region Pinned to HA
 
+    public const string HomeAssistantRoomPickerNoFloor = "Rooms without a floor";
+
     public const string SettingsDescription =
         "Manage your Vestaboards and application preferences.";
     public const string SettingsApplication = "Application";

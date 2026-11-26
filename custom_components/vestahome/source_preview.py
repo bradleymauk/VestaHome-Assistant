@@ -7,6 +7,36 @@ from .domain.message import LogicalMessage, MessageFormatError
 from .vbml import VbmlError, compile_vbml
 
 MAX_SOURCE_CHARACTERS = 128 * 1024
+MAX_JSON_DEPTH = 64
+
+
+def _within_source_limit(source):
+    # Match JavaScript/.NET UTF-16 length, including astral characters. This
+    # check is bounded before parsing and does not transform the source.
+    return len(source) <= MAX_SOURCE_CHARACTERS and (
+        len(source) + sum(ord(char) > 0xFFFF for char in source) <= MAX_SOURCE_CHARACTERS
+    )
+
+
+def _json_depth(source):
+    """Admission budget only; actual syntax/duplicates still belong to JSON."""
+    depth, quoted, escaped = 0, False, False
+    for char in source:
+        if quoted:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                quoted = False
+        elif char == '"':
+            quoted = True
+        elif char in "[{":
+            depth += 1
+            if depth > MAX_JSON_DEPTH:
+                raise SourcePreviewError("invalid_json")
+        elif char in "]}":
+            depth -= 1
 
 
 class SourcePreviewError(ValueError):
@@ -83,7 +113,10 @@ def _repair(source):
 
 def preview_source(request):
     """Return logical preview or conservative JSON formatting; never publish/store."""
-    if type(request) is not dict or set(request) != {"mode", "source", "action"}:
+    if type(request) is not dict or set(request) not in (
+        {"mode", "source", "action"},
+        {"mode", "source", "action", "text_options"},
+    ):
         raise SourcePreviewError("invalid_source_request")
     mode, source, action = (request[key] for key in ("mode", "source", "action"))
     if (
@@ -94,14 +127,40 @@ def preview_source(request):
         or type(source) is not str
     ):
         raise SourcePreviewError("invalid_source_request")
-    if len(source) > MAX_SOURCE_CHARACTERS:
+    if not _within_source_limit(source):
         raise SourcePreviewError("source_too_large")
+    options = request.get(
+        "text_options",
+        dict(
+            horizontal_alignment="Center",
+            vertical_alignment="Center",
+            unsupported_character_policy="AutoReplace",
+        ),
+    )
+    allowed = dict(
+        horizontal_alignment=("Left", "Center", "Right"),
+        vertical_alignment=("Top", "Center", "Bottom"),
+        unsupported_character_policy=("AutoReplace", "Reject"),
+    )
+    if (
+        type(options) is not dict
+        or set(options) != set(allowed)
+        or any(
+            type(options[key]) is not str or options[key] not in choices
+            for key, choices in allowed.items()
+        )
+        or "text_options" in request
+        and mode != "text"
+    ):
+        raise SourcePreviewError("invalid_source_request")
     try:
         if action != "preview":
             if mode == "text":
                 raise SourcePreviewError("source_action_unavailable")
+            parsing_source = _repair(source) if action == "repair" else source
+            _json_depth(parsing_source)
             value = json.loads(
-                _repair(source) if action == "repair" else source,
+                parsing_source,
                 object_pairs_hook=_unique,
                 parse_constant=_constant,
             )
@@ -112,13 +171,14 @@ def preview_source(request):
                 indent=None if action == "compact" else 2,
                 separators=(",", ":") if action == "compact" else None,
             )
-            if len(formatted) > MAX_SOURCE_CHARACTERS:
+            if not _within_source_limit(formatted):
                 raise SourcePreviewError("source_too_large")
             return {"source": formatted}
         if mode == "text":
-            result = format_text(source)
+            result = format_text(source, **options)
             message, warnings = result.message, len(result.warnings)
         else:
+            _json_depth(source)
             message = compile_vbml(source) if mode == "vbml" else LogicalMessage.from_json(source)
             warnings = 0
         return {"message": json.loads(message.to_json()), "warning_count": warnings}

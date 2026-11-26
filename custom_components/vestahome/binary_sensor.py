@@ -1,9 +1,11 @@
 """Last verified connection health without exposing board content to Recorder."""
 
-from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
-
-from .entity import BoardEntity
 from .platform_setup import measure
+
+with measure("binary_sensor_import"):
+    from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
+
+    from .entity import BoardEntity
 
 
 async def async_setup_entry(hass, entry, async_add_entities):

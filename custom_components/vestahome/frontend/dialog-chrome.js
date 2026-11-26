@@ -19,6 +19,21 @@ export function savedFeedback(button,{label:feedbackLabel='Saved'}={}){
 }
 
 const escapeDialogs=new WeakSet();
+const confirmDialogs=new WeakSet();
+
+// Enter confirms only this open review; retained actions still own admission.
+// Consume auto-repeat so it cannot submit a subsequent review.
+export function confirmDialogOnEnter(dialog,selector='[data-confirm]'){
+  if(confirmDialogs.has(dialog))return;
+  confirmDialogs.add(dialog);
+  dialog.addEventListener('keydown',event=>{
+    if(event.key!=='Enter'||event.defaultPrevented||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||!dialog.open||event.composedPath().find(node=>node instanceof HTMLDialogElement)!==dialog||event.target.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])'))return;
+    const button=dialog.querySelector(selector);
+    if(!button||button.hidden||button.disabled)return;
+    event.preventDefault();event.stopPropagation();
+    if(!event.repeat)button.click();
+  });
+}
 
 export function dismissDialogOnEscape(dialog,canDismiss=()=>true) {
   if(escapeDialogs.has(dialog))return;

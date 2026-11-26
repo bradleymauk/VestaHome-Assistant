@@ -1,5 +1,6 @@
 import {BOARD_TEXT as T} from './board-management-text.js';
 import {libraryChevron} from './library-icons.js';
+import {UI_LABELS} from './shared-labels.js';
 
 let sequence=0;
 // HA preserves registry order when constructing its Areas/Floors hierarchy.
@@ -11,10 +12,10 @@ export function areaGroups(hass,allowed){
   const floors=Object.values(hass?.floors||{}),known=new Set(floors.map(row=>row.floor_id));
   const levels=new Map([[-1,'mdi:home-floor-negative-1'],[0,'mdi:home-floor-0'],[1,'mdi:home-floor-1'],[2,'mdi:home-floor-2'],[3,'mdi:home-floor-3']]);
   const groups=floors.map(floor=>({id:floor.floor_id,name:floor.name,icon:floor.icon||levels.get(floor.level)||'mdi:home',areas:[]}));
-  const byId=new Map(groups.map(group=>[group.id,group])),unassigned={id:null,name:'Unassigned areas',icon:null,areas:[]};
+  const byId=new Map(groups.map(group=>[group.id,group])),unassigned={id:null,name:UI_LABELS.HomeAssistantRoomPickerNoFloor,icon:null,areas:[]};
   for(const row of rows){
     if(seen.has(row.area_id))continue;seen.add(row.area_id);
-    const area={id:row.area_id,name:admitted.get(row.area_id).name,icon:row.icon||'mdi:sofa'};
+    const area={id:row.area_id,name:admitted.get(row.area_id).name,icon:row.icon||'mdi:map-marker-outline'};
     (known.has(row.floor_id)?byId.get(row.floor_id):unassigned).areas.push(area);
   }
   return [...groups.filter(group=>group.areas.length),...(unassigned.areas.length?[unassigned]:[])];

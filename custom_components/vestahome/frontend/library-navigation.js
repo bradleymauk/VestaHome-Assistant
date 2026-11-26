@@ -93,6 +93,7 @@ export class LibraryNavigation {
   }
 
   scrollLibraryList(event) {
+    if(this.api.continuous){if(event.deltaY>0)return this.api.observeBoards();return;}
     if(!['saved','deleted'].includes(this.api.view)||!event.deltaY||event.ctrlKey||event.shiftKey)return;
     const list=q(this.api.surface,'[data-items]'),direction=Math.sign(event.deltaY);
     const atEdge=direction<0?list.scrollTop<=1:list.scrollHeight-list.clientHeight-list.scrollTop<=1;
@@ -101,9 +102,10 @@ export class LibraryNavigation {
     event.preventDefault();
     return this.navigateLibraryPage(direction,{fromScroll:true});
   }
-  navigateLibraryPage(direction,{selectionOffset=null,fromScroll=false}={}) {
+  navigateLibraryPage(direction,{selectionOffset=null,fromScroll=false,modifiers={}}={}) {
     if(this.api.working||this.api.unresolved||this.api.dragging||!this.api.surface.open||!this.api.connected||!this.api.pageScope||!['graphics','saved','deleted'].includes(this.api.view)||![-1,1].includes(direction))return;
     if(this.api.modalOpen)return;
+    if(this.api.continuous)return direction>0?this.api.appendBoards({selectionOffset,modifiers}):undefined;
     if(selectionOffset!==null&&(!Number.isInteger(selectionOffset)||Math.abs(selectionOffset)>64||!['saved','deleted'].includes(this.api.view)))return;
     const cursor=direction<0?this.api.itemPrevious:this.api.itemNext;if(!cursor)return;
     const view=this.api.view,scope=this.api.pageScope,epoch=this.api.epoch,session=this.api.session;let admittedScope=null;
@@ -123,6 +125,7 @@ export class LibraryNavigation {
   async jumpLibraryList(key) {
     if(this.api.working||this.api.unresolved||this.api.dragging||this.api.hasInlineEditor||!this.api.surface.open||!this.api.connected||!this.api.pageScope||!['saved','deleted'].includes(this.api.view)||!['Home','End'].includes(key))return;
     if(this.api.modalOpen)return;
+    if(this.api.continuous)return key==='End'?this.api.endBoards():this.selectListPageIndex(0);
     const end=key==='End',view=this.api.view,scope=this.api.pageScope,epoch=this.api.epoch,session=this.api.session;
     if(!(end?this.api.itemNext:this.api.itemPrevious))return this.selectListPageIndex(end?this.api.entries.length-1:0);
     let admittedScope=null;

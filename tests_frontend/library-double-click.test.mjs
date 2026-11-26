@@ -7,8 +7,8 @@ function fixture() {
   const item={id:'board',revision:'1',category_id:'category',is_original:false,trashed:false,message:{bits:[[1]]}};
   const library={open:true,contains:node=>node===row,querySelector:key=>key==='[data-load]'?load:detail,querySelectorAll:()=>[row],close(){this.open=false;}};
   const value=Object.assign(Object.create(LibraryPanel.prototype),{library,view:'graphics',epoch:1,librarySession:1,working:false,
-    pageEntries:[item],pageScope:{generation:'1',category_id:null},selected:item,
-    client:{unresolved:false,get:async()=>item},workspace:{isConnected:true,values:[],edit:action=>{events.push('edit');action();},draft:{load:message=>events.push(message)}}});
+    pageEntries:[item],pageScope:{generation:'1',category_id:null},categoryPage:{generation:'1'},selected:item,
+    client:{unresolved:false,get:async()=>item,page:async()=>({generation:'1'})},workspace:{isConnected:true,values:[],edit:action=>{events.push('edit');action();},draft:{load:message=>events.push(message)}}});
   value.run=async(_dialog,action)=>{value.working=true;try{await action(()=>{if(!library.open||!value.workspace.isConnected)throw Error('obsolete');});}catch{events.push('rejected');}finally{value.working=false;value.buttons();}};
   value.buttons=()=>{load.disabled=value.working||!value.selected;};
   value.clearSelection=()=>{value.selected=null;};value.drawGraphicColors=value.board=()=>{};
@@ -71,9 +71,9 @@ test('Carousel activation ignores detached, foreign, unadmitted and differently 
   }
 });
 
-test('Saved name double-click keeps inline editing rather than Playground activation',async()=>{
+test('Saved name double-click uses the primary Playground action and never opens editing',async()=>{
   const {value,row,events}=fixture();value.view='saved';value.beginSavedEdit=target=>events.push(target);
-  await value.doubleClickSaved(row);assert.deepEqual(events,[row]);
+  await value.doubleClickSaved(row);assert.deepEqual(events,['edit',value.pageEntries[0].message]);assert.equal(value.library.open,false);
 });
 
 test('Shortcut revalidation rejects changed or deleted payloads without touching the draft',async()=>{

@@ -113,6 +113,7 @@ test('Projected action permissions exclude ineligible range members without bloc
 test('Production keyboard routing extends Saved and Deleted ranges without waiting for selection reads',async()=>{
   for(const view of ['saved','deleted']){
     const f=fixture();f.panel.view=view;
+    f.panel.getListKeyboard=LibraryPanel.prototype.getListKeyboard;
     const list=recordNode('div');list.dataset.items='';f.panel.library.replaceChildren(list);list.append(...f.rows);
     let focused=f.rows[0];
     for(const row of f.rows)row.focus=()=>{focused=row;};

@@ -1,11 +1,13 @@
 """User-initiated, read-only refresh through the shared coordinator."""
 
-from homeassistant.components.button import ButtonEntity
-from homeassistant.exceptions import HomeAssistantError
-
-from .const import DOMAIN
-from .entity import BoardEntity
 from .platform_setup import measure
+
+with measure("button_import"):
+    from homeassistant.components.button import ButtonEntity
+    from homeassistant.exceptions import HomeAssistantError
+
+    from .const import DOMAIN
+    from .entity import BoardEntity
 
 
 async def async_setup_entry(hass, entry, async_add_entities):

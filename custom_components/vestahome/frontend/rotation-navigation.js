@@ -1,4 +1,4 @@
-import {rotationCategoryOptions} from './rotation-metadata.js';
+import {rotationCategoryOptions,rotationCategoryDisplayName,rotationDisplayCategories} from './rotation-metadata.js';
 import {ROTATION_LABELS} from './board-labels.js';
 import {recordNavigationIndex} from './record-navigation.js';
 import {beginLibraryTiming} from './library-timing.js';
@@ -21,6 +21,7 @@ export class RotationNavigation{
     host.onkeydown=event=>this.key(event);
   }
   update(categories,items,{collection=null,generation=null,policyRevision=null}={}){
+    categories=rotationDisplayCategories(categories);
     this.loaded=true;
     this.collection=collection;this.generation=generation;this.policyRevision=policyRevision;
     this.categories=categories;this.items=items;this.options=rotationCategoryOptions(categories);
@@ -51,7 +52,7 @@ export class RotationNavigation{
     publishChoices(this.host,[{id:'',label:ROTATION_LABELS.AllRotations},...options].map(row=>{
       const button=retained.get(row.id)||document.createElement('button'),category=byId.get(row.id),name=button.children[0]||document.createElement('span'),count=button.children[1]||document.createElement('span');
       button.type='button';button.dataset??={};button.dataset.rotationCategoryId=row.id;
-      const label=category?.name??row.label,total=row.id===''?this.items.length:this.byCategory.get(row.id)?.length||0;
+      const label=category?rotationCategoryDisplayName(category):row.label,total=row.id===''?this.items.length:this.byCategory.get(row.id)?.length||0;
       if(name.textContent!==label)name.textContent=label;if(String(count.textContent)!==String(total))count.textContent=total;
       name.className='rotation-category-name';count.className='category-count text-secondary';if(button.children[0]!==name)button.replaceChildren(name,count);
       const accessible=row.label+' ('+count.textContent+')',pressed=String(row.id===this.selected);

@@ -24,18 +24,19 @@ export class LibraryInlineEditors {
     const state=this.api.state();
     if(restore&&editing.row.isConnected&&!editing.row.disabled&&state.connected&&state.open)editing.row.focus();
   }
-  createSaved(item,row) {
+  createSaved(item,row,kind='board') {
     const element=document.createElement('div');element.className='saved-inline-editor';element.setAttribute('role','group');element.setAttribute('aria-label','Edit saved board');element.dataset.savedEditor='';
     element.innerHTML=`<label><input data-library-name maxlength="80" aria-label="Saved board name"></label><label><select data-category aria-label="${UI_LABELS.CategoryName}"></select></label><div class="saved-edit-actions"><button data-inline-cancel>${UI_LABELS.Cancel}</button><button data-inline-save class="primary">${UI_LABELS.Save}</button></div>`;
     const input=q(element,'[data-library-name]'),select=q(element,'[data-category]'),save=q(element,'[data-inline-save]');input.value=item.name;
-    const state=this.api.state();return {element,input,select,save,row,identity:item.id,revision:item.revision,generation:state.generation,epoch:state.epoch,session:state.session};
+    if(kind==='rotation'){element.setAttribute('aria-label','Edit saved rotation');input.setAttribute('aria-label','Saved rotation name');}
+    const state=this.api.state();return {element,input,select,save,row,kind,identity:item.id,revision:item.revision,generation:state.generation,epoch:state.epoch,session:state.session};
   }
   attachSaved(editing) {
     const current=()=>this.current('saved',editing);
     editing.input.oninput=()=>{if(current())this.api.changed();};
     const cancel=()=>{if(current()&&!this.api.state().working){this.close('saved');this.api.changed();}};
     q(editing.element,'[data-inline-cancel]').onclick=cancel;
-    editing.element.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();cancel();}};
+    editing.element.onkeydown=event=>{if(!['Escape','Enter'].includes(event.key)||event.isComposing||event.keyCode===229||event.repeat||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;event.preventDefault();event.stopPropagation();if(event.key==='Escape')cancel();else if(current()&&!this.api.state().working&&!editing.save.disabled)return this.api.saveSaved();};
     editing.save.onclick=()=>{if(current())return this.api.saveSaved();};
     editing.row.parentElement.insertBefore(editing.element,editing.row.nextSibling);editing.row.hidden=true;this.api.focus(editing.input);
   }

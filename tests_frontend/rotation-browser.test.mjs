@@ -329,7 +329,7 @@ test('Scrolling extends verified rotations without paging buttons or replacing r
 }));
 
 test('Deleting a browse row captures its revision, preserves the editable draft and holds noncommitted results',()=>withRecordDom(async()=>{
-  for(const committed of [true,false]){const {browser,editor,items,calls}=fixture();await browser.read(()=>{});const value=browser.records.get(items[0].id),draft=editor.entries;editor.saved={id:value.id};editor.owner.client.mutate=async(command,args)=>{calls.push({command,args});return {status:committed?'committed':'uncertain'};};await browser.remove(value);assert.equal(editor.entries,draft);assert.deepEqual(calls.find(call=>call.command).args,{identity:value.id,revision:'3'});assert.equal(calls.includes('refresh'),committed);assert.equal(editor.saved===null,committed);}
+  for(const committed of [true,false]){const {browser,editor,items,calls}=fixture();await browser.read(()=>{});const value=browser.records.get(items[0].id),draft=editor.entries;editor.saved={id:value.id,revision:value.revision};editor.owner.client.mutate=async(command,args)=>{calls.push({command,args});return {status:committed?'committed':'uncertain'};};await browser.remove(value);assert.equal(editor.entries,draft);assert.deepEqual(calls.find(call=>call.command).args,{identity:value.id,revision:'3'});assert.equal(calls.includes('refresh'),committed);assert.equal(editor.saved===null,committed);}
 }));
 
 test('Empty folders use secondary empty text and busy/retired rows cannot act',()=>withRecordDom(async()=>{

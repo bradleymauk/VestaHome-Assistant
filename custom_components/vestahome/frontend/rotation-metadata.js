@@ -1,3 +1,6 @@
+import {ROTATION_LABELS} from './board-labels.js';
+export const rotationCategoryDisplayName=row=>row.parent===null?ROTATION_LABELS.DefaultCategory:row.name;
+export const rotationDisplayCategories=rows=>rows.map(row=>row.parent===null?{...row,name:rotationCategoryDisplayName(row)}:row);
 // Metadata only: definitions remain point reads. Every page belongs to one
 // captured generation; never adopt a partial tree after a concurrent edit.
 export async function rotationMetadataPages(request,check,op,args={}){
@@ -20,7 +23,7 @@ export function rotationCategoryOptions(categories){
   if(byId.size!==categories.length)throw new Error('Rotation category tree changed.');
   return categories.map(row=>{
     const names=[],seen=new Set();let current=row;
-    while(current){if(seen.has(current.id)||typeof current.name!=='string'||!current.name.length)throw new Error('Rotation category tree changed.');seen.add(current.id);names.unshift(current.name);if(current.parent!==null&&!byId.has(current.parent))throw new Error('Rotation category tree changed.');current=current.parent===null?null:byId.get(current.parent);}
+    while(current){if(seen.has(current.id)||typeof current.name!=='string'||!current.name.length)throw new Error('Rotation category tree changed.');seen.add(current.id);names.unshift(rotationCategoryDisplayName(current));if(current.parent!==null&&!byId.has(current.parent))throw new Error('Rotation category tree changed.');current=current.parent===null?null:byId.get(current.parent);}
     return {id:row.id,label:names.join(' / ')};
   }).sort((a,b)=>a.label.localeCompare(b.label)||a.id.localeCompare(b.id));
 }

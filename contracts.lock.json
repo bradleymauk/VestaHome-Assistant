@@ -60,10 +60,9 @@
     "src/VestaHome.Wpf/Resources/Text/AppText.SpecialBit.cs": "31bd49724c5faf41d38fab16f61959c6d9e3de9d8b636263bb20e21bfe181318",
     "src/VestaHome.Wpf/Resources/Text/AppText.Setup.cs": "41e56950fe42c0c95cbaa7ca25a2f60f84ad19252845599d755c593be3e20241",
     "src/VestaHome.Wpf/Resources/Text/AppText.cs": "4b803bbe61379254902920ac4630fea591d5593b37ba3d7f2a818da3b73e94b8",
-    "src/VestaHome.Wpf/Resources/Text/AppText.Playground.cs": "af6eb02894c824fa61039b0cca250fc66931f3b67a1616333ec88daea452bbf7",
-    "src/VestaHome.Wpf/Resources/Text/AppText.Settings.cs": "5723e6bdf322ba420fc1bb5e359a86ef410aaabc411300214eac96fcda5f1c2b",
+    "src/VestaHome.Wpf/Resources/Text/AppText.Playground.cs": "5dfc0b992aa26e58acd123becc2721df7583a5846514c538ab80d47cc931aaa8",
+    "src/VestaHome.Wpf/Resources/Text/AppText.Settings.cs": "e0722fcd85c8e0f222562b52bfd6d837613c36b97c1ddac244c301cd73756646",
     "src/VestaHome.Wpf/Resources/Text/AppText.Diagnostics.cs": "2e486f07a92c98121bb4da36a4706daab8867490882bc65ac71acd3434d65465",
     "src/VestaHome.Wpf/Resources/Text/AppText.About.cs": "9be5a70d24ddd7b37f63c997d2b1de8e9e7b0ef87f7498a74dc20414512825e1"
-  },
-  "textResourceRevision": "2bd90ebcb7c9c9af81b4b7a2632fe417a76547e0"
+  }
 }

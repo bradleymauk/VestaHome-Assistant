@@ -3,6 +3,8 @@ import {UI_LABELS as SHARED_UI_LABELS} from './shared-labels.js';
 export const ADVANCED_LABELS=Object.freeze({
   Tab:'Advanced',Heading:'Vestaboard references:',Help:'Advanced edits remain local until applied.',
   Source:'Source',Preview:'Preview',PreviewHelp:'Advanced edits remain local until applied.',
+  Horizontal:SHARED_UI_LABELS.AdvancedEditorHorizontal,Vertical:SHARED_UI_LABELS.AdvancedEditorVertical,Unsupported:SHARED_UI_LABELS.AdvancedEditorUnsupported,
+  UnsupportedInput:'Source contains unsupported characters. Change the source or choose AutoReplace.',
   Text:'Text',Vbml:'VBML',LogicalJson:'Logical JSON',Format:'Format',Compact:'Compact',Repair:'Repair',Validate:'Validate',
   Undo:'Undo',Redo:'Redo',Ready:'Changes need validation.',Checking:'Checking source…',
   Valid:'valid Flagship message · 6 rows × 22 columns · no unsupported values',
@@ -12,7 +14,7 @@ export const ADVANCED_LABELS=Object.freeze({
   InvalidLogical:'Use a complete 6 × 22 logical message with supported bit values.',
   Duplicate:'JSON contains a duplicate property. Remove it before continuing.',
   Overflow:'This source does not fit the board. Shorten it and validate again.',
-  TooLarge:'Source is too large. Limit it to 131,072 characters.',
+  TooLarge:SHARED_UI_LABELS.AdvancedEditorSourceTooLarge,
   PlaygroundChanged:'The Playground changed. Reopen the Library before applying this source.',
   VbmlGuide:'VBML guide',Characters:'Characters',ApiReference:'API message format',
   OfficialTemplate:'Official template',ChooseTemplate:'choose a template',NoteUnsupported:'Vestaboard Note uses a 3 × 15 layout; this app currently targets the 6 × 22 Flagship board.',
@@ -26,6 +28,7 @@ export const ADVANCED_LABELS=Object.freeze({
 });
 // Shared wording comes from hash-reviewed WPF text; HA-only state stays local.
 export const ROTATION_LABELS=Object.freeze({
+  DefaultCategory:SHARED_UI_LABELS.SavedMessagesHeading,
   EditRotation:SHARED_UI_LABELS.RotationEdit,
   RotationTab:SHARED_UI_LABELS.RotationTab,
   Rotations:SHARED_UI_LABELS.Rotations,
@@ -95,7 +98,7 @@ export const BOARD_LABELS=Object.freeze({
   OverwriteRecoveryHelp:'The previous contents will be kept in Deleted\nThe existing category and position will stay unchanged.',
   GraphicDensityTooltip:'Adjust how many board positions the board fills.',
   LibraryCategoryEdit:'edit',
-  GraphicColorField:'Color Field',
+  GraphicColorField:SHARED_UI_LABELS.GraphicColorField,
   DeleteTitleCase:'delete',
   LibraryGraphicsTab:'Boards',
   PreviousGraphics:'Previous boards',
@@ -123,7 +126,7 @@ export const BOARD_LABELS=Object.freeze({
 });
 
 export function savedBoardDeletePrompt(count) { return `Move the ${count} selected saved boards to Deleted?`; }
-export function rotationCategoryDeleteHelp(count){return `It contains ${count} ${count===1?'rotation':'rotations'}. Rotations and subcategories move to the parent category.`;}
+export function rotationCategoryDeleteHelp(count,destination=ROTATION_LABELS.DefaultCategory){return `It contains ${count} ${count===1?'rotation':'rotations'}. Rotations will be reassigned to ${destination}.`;}
 export function boardCategoryDeleteHelp(count){return `It contains ${count} ${Number(count)===1?'board':'boards'}. Delete all of them, or keep them in Saved.`;}
 
 export const UI_LABELS=Object.freeze({...SHARED_UI_LABELS,...BOARD_LABELS,

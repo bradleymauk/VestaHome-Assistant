@@ -3,6 +3,15 @@ import {ROTATION_LABELS} from './board-labels.js';
 
 const content=editor=>{const value=JSON.parse(editor.draftSnapshot());delete value.category;return JSON.stringify(value);};
 
+// Call only after the original deletion receipt is verified. Detach the exact
+// saved revision, not the editable draft; refresh still admits every source.
+export function detachDeletedRotationDraft(editor,targets){
+  const saved=editor?.saved;
+  if(!saved||!targets.some(row=>row.id===saved.id&&row.revision===saved.revision))return false;
+  editor.saved=null;if(editor.savedSelect.value===saved.id)editor.savedSelect.value='';
+  return true;
+}
+
 // One read-only refresh borrows the editor's existing draft. No copied payload
 // store, write, retry or execution state is introduced. Hidden content is only
 // revealed after every distinct source and the enclosing authority are current.

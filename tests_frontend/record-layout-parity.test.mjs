@@ -19,7 +19,8 @@ test('Saved Deleted rotations and History use the same selection metadata and ac
 }));
 
 test('Common row styles reserve metadata and actions independently of hidden controls and keep primary info color',()=>{
-  assert.match(recordListStyles,/grid-template-columns:minmax\(0,1fr\) calc\(var\(--record-list-icon-width\) \+ var\(--vh-action-gap\) \+ var\(--record-list-action-width\)\)/);
+  assert.match(recordListStyles,/grid-template-columns:minmax\(0,1fr\) max-content/);
+  assert.match(recordListStyles,/white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
   assert.match(recordListStyles,/grid-template-columns:minmax\(0,1fr\) var\(--record-list-category-width\)/);
   assert.match(recordListStyles,/--record-list-action-width:138px;--record-list-icon-width:46px/);
   assert.match(recordListStyles,/not\(:has\(\[data-saved-editor\]\)\)/);

@@ -13,6 +13,79 @@ from tests.test_animation_player import SocketFreeTestLoop
 class SetupWorkTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
 
+    async def test_final_setup_row_retains_slowest_completed_job_and_inclusive_sections(self):
+        now = 0.0
+        timing = SetupTiming("integration", clock=lambda: now)
+        try:
+            timing.record_work(
+                "library_start",
+                (100.0, 200.0, 3000.0, 400.0),
+                {"base": 2500.0, "item_rows": 2000.0, "private-label": 99.0},
+            )
+            expected = timing.work_summary
+            timing.record_work("library_history", (1.0, 2.0, 3.0, 4.0), {})
+            self.assertEqual(timing.work_summary, expected)
+            self.assertEqual(timing.work_total_ms, 3700.0)
+            self.assertIn("work_ms=3000.0", expected)
+            self.assertIn("base_ms=2500.0,item_rows_ms=2000.0", expected)
+            self.assertIn("rotations_ms=-1.0", expected)
+            self.assertNotIn("private-label", expected)
+            now = 15.0
+            with patch("custom_components.vestahome.setup_timing._LOGGER.log") as log:
+                timing.finish("returned")
+            self.assertEqual(log.call_args.args[-1], expected)
+            self.assertLess(len(expected), 400)
+            timing.record_work("library_history", (10000.0, 0.0, 0.0, 0.0), {})
+            self.assertEqual(timing.work_summary, expected)
+        finally:
+            timing.timer.cancel()
+
+    async def test_owned_worker_reports_once_after_settlement_and_not_before(self):
+        report = []
+        job = setup_work.SetupWork(
+            lambda: None, "integration", "library_start", report=lambda *args: report.append(args)
+        )
+        job.dispatch()
+        job.returned()
+        self.assertEqual(report, [])
+        job()
+        job.returned()
+        job.returned()
+        self.assertEqual(len(report), 1)
+        self.assertIsNone(job.report)
+        self.assertEqual(report[0][0], "library_start")
+        self.assertEqual(len(report[0][1]), 4)
+
+    async def test_summary_failure_cannot_replace_actual_worker_value_or_failure(self):
+        async def executor(call):
+            return call()
+
+        service = LibraryService(object(), executor)
+        result = object()
+        for failure in (False, True):
+            original = ValueError("synthetic")
+
+            def call(failure=failure, original=original):
+                if failure:
+                    raise original
+                return result
+
+            def broken(*_args):
+                raise RuntimeError("synthetic diagnostic failure")
+
+            job = setup_work.SetupWork(call, "integration", "library_start", report=broken)
+            if failure:
+                with self.assertRaises(ValueError) as caught:
+                    job()
+                self.assertIs(caught.exception, original)
+                job.dispatch()
+                job.returned()
+            else:
+                outcome = await service._perform(job)
+                self.assertIs(outcome.value, result)
+                self.assertIsNone(outcome.failure)
+            self.assertIsNone(job.report)
+
     async def test_clocks_separate_queue_executor_work_and_loop_return(self):
         now = 0.0
         result = object()

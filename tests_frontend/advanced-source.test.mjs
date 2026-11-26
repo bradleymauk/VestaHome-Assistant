@@ -1,11 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {AdvancedSource,SOURCE_LIMIT} from '../custom_components/vestahome/frontend/advanced-source.js';
+import {AdvancedPanel} from '../custom_components/vestahome/frontend/advanced-panel.js';
 
 const blank=()=>({version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))});
 const reply=()=>({message:blank(),warning_count:0});
 const held=()=>{let resolve,reject;const promise=new Promise((ok,no)=>{resolve=ok;reject=no;});return {promise,resolve,reject};};
 const model=call=>new AdvancedSource(call,new Set(['Blank','A']));
+
+test('Advanced Text captures centered defaults and explicit alignment/policy independently of caller changes',async()=>{
+  const calls=[],source=model(async request=>{calls.push(request);return reply();});source.open(blank());source.edit('A');await source.run();
+  assert.deepEqual(calls[0].text_options,{horizontal_alignment:'Center',vertical_alignment:'Center',unsupported_character_policy:'AutoReplace'});
+  const options={horizontal_alignment:'Right',vertical_alignment:'Bottom',unsupported_character_policy:'Reject'};source.configureText(options);options.horizontal_alignment='Left';await source.run();
+  assert.equal(calls[1].text_options.horizontal_alignment,'Right');assert.equal(calls[1].text_options.unsupported_character_policy,'Reject');
+  assert.throws(()=>source.configureText({...options,vertical_alignment:'Unknown'}));
+  source.select('logical_json');await source.run();assert.equal(calls.at(-1).text_options,undefined);
+});
 
 test('source modes retain separate drafts and compile only through the read-only command',async()=>{
   const calls=[],source=model(async request=>{calls.push(request);return reply();});source.open(blank());
@@ -58,6 +68,20 @@ test('invalid replies and read failures clear preview and do not retain private 
 test('oversized source is rejected before transport',async()=>{
   let calls=0;const source=model(async()=>{calls++;return reply();});source.open(blank());source.edit('A'.repeat(SOURCE_LIMIT+1));await source.run();
   assert.equal(calls,0);assert.equal(source.error,'source_too_large');assert.equal(source.valid,false);
+});
+
+test('oversized model edits never enter current source or undo history and recover on an admitted edit',async()=>{
+  let calls=0;const source=model(async()=>{calls++;return reply();});source.open(blank());source.edit('retained');
+  const undo=[...source.histories.text.undo];source.edit('A'.repeat(SOURCE_LIMIT+1));await source.run();
+  assert.equal(source.source,'retained');assert.deepEqual(source.histories.text.undo,undo);assert.equal(calls,0);
+  source.edit('fresh');await source.run();assert.equal(calls,1);assert.equal(source.valid,true);
+});
+
+test('explicit Validate can re-admit retained source after a rejected insertion without replaying the oversized edit',async()=>{
+  const calls=[],source=model(async request=>{calls.push(request.source);return reply();});source.open(blank());source.edit('retained');
+  source.edit('A'.repeat(SOURCE_LIMIT+1));await source.run();assert.deepEqual(calls,[]);
+  await AdvancedPanel.prototype.validateNow.call({active:true,session:source,timer:undefined},true);
+  assert.deepEqual(calls,['retained']);assert.equal(source.valid,true);assert.equal(source.source,'retained');
 });
 
 test('a rejected oversized insertion retires an in-flight preview without changing source',async()=>{

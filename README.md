@@ -1,5 +1,9 @@
 # VestaHome Assistant
 
+Native HA actions, visual device triggers, content-free status and per-board
+read-only schedule calendars are documented in [Native HA features](docs/NATIVE_HA_FEATURES.md).
+Source qualification is separate from installed/native acceptance.
+
 For joined-category admission measurements, use the pinned Python with
 `-B -W error -m tools.category_validation_probe`. It alternates previous/current
 full startup admission over disposable 400/2,500-board stores and compares exact

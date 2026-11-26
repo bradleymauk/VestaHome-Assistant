@@ -8,7 +8,7 @@ import {sourceEditorIcon} from './library-icons.js';
 import {SourceEditor} from './source-editor.js';
 import {installTabNavigation} from './tab-theme.js';
 
-const errors={text_overflow:TEXT.Overflow,duplicate_json_member:TEXT.Duplicate,source_too_large:TEXT.TooLarge,invalid_source_request:TEXT.Invalid,invalid_json:TEXT.InvalidJson,invalid_logical_message:TEXT.InvalidLogical};
+const errors={text_overflow:TEXT.Overflow,unsupported_character:TEXT.UnsupportedInput,duplicate_json_member:TEXT.Duplicate,source_too_large:TEXT.TooLarge,invalid_source_request:TEXT.Invalid,invalid_json:TEXT.InvalidJson,invalid_logical_message:TEXT.InvalidLogical};
 export class AdvancedPanel {
   constructor(owner){
     this.owner=owner;this.workspace=owner.workspace;
@@ -49,6 +49,12 @@ export class AdvancedPanel {
       const tab=document.createElement('button');tab.type='button';tab.textContent=label;tab.dataset.sourceMode=mode;tab.setAttribute('role','tab');tab.onclick=()=>{this.session.select(mode);this.input.value=this.session.source;this.validateNow();};this.host.querySelector('.advanced-modes').append(tab);
     }
     this.modeNavigation=installTabNavigation(this.host.querySelector('.advanced-modes'),'[data-source-mode]',tab=>tab.dataset.sourceMode===this.session.mode,TEXT.Heading,()=>this.host.querySelector('.advanced-columns'));
+    this.textOptions=document.createElement('div');this.textOptions.className='advanced-text-options';this.textOptionsControls={};
+    for(const [key,label,choices]of [['horizontal_alignment',TEXT.Horizontal,['Left','Center','Right']],['vertical_alignment',TEXT.Vertical,['Top','Center','Bottom']],['unsupported_character_policy',TEXT.Unsupported,['AutoReplace','Reject']]]){
+      const field=document.createElement('label'),select=document.createElement('select');field.textContent=label;select.setAttribute('aria-label',label);for(const value of choices)select.append(new Option(value,value));field.append(select);this.textOptions.append(field);this.textOptionsControls[key]=select;
+      select.onchange=()=>{if(!this.active)return;this.session.configureText(Object.fromEntries(Object.entries(this.textOptionsControls).map(([name,control])=>[name,control.value])));this.validateNow();};
+    }
+    this.host.querySelector('.advanced-tools').before(this.textOptions);
     for(const [action,label]of [['format',TEXT.Format],['compact',TEXT.Compact],['repair',TEXT.Repair]]){
       const button=buttonFamily(document.createElement('button'),'Icon');button.type='button';button.innerHTML=sourceEditorIcon(action);button.setAttribute('aria-label',label);button.title=TEXT[label+'Help'];button.dataset.sourceAction=action;button.onclick=async()=>{await this.session.run(action);if(this.active){this.input.value=this.session.source;this.sourceEditor.update();}};this.host.querySelector('.advanced-tools').insertBefore(button,this.caret);
     }
@@ -61,7 +67,7 @@ export class AdvancedPanel {
     this.input.addEventListener('paste',event=>guardInsertion(event,event.clipboardData?.getData('text/plain')));
     this.input.addEventListener('beforeinput',event=>{if(event.inputType?.startsWith('insert'))guardInsertion(event,event.data??event.dataTransfer?.getData('text/plain'));});
     this.input.onkeydown=event=>{if(!event.isComposing&&!event.altKey&&Boolean(event.ctrlKey)!==Boolean(event.metaKey)&&['z','y'].includes(event.key.toLowerCase())){event.preventDefault();event.stopPropagation();this.history(event.key.toLowerCase()==='y'||event.shiftKey);}};
-    this.validate.onclick=()=>this.validateNow();this.use.onclick=()=>this.apply();
+    this.validate.onclick=()=>this.validateNow(true);this.use.onclick=()=>this.apply();
     owner.library.addEventListener('click',event=>{const target=event.target.closest('[data-view],[data-rotation-tab]');if(this.active&&target&&target!==this.tab)this.leave();},true);
     owner.library.addEventListener('close',()=>{if(owner.library.open)return;this.retire();});
     const style=document.createElement('style');style.textContent=`
@@ -92,7 +98,7 @@ export class AdvancedPanel {
   }
   retire(){clearTimeout(this.timer);this.active=false;this.session?.close();this.sourceEditor?.clear();this.sync();}
   leave(){if(!this.active)return;this.retire();this.owner.buttons();}
-  validateNow(){clearTimeout(this.timer);if(this.active)return this.session.run();}
+  validateNow(explicit=false){clearTimeout(this.timer);if(this.active){if(explicit)this.session.revise();return this.session.run();}}
   history(redo){this.session.history(redo);this.input.value=this.session.source;this.validateNow();this.input.focus();}
   sync(){
     const active=Boolean(this.active),session=this.session;if(!session)return;
@@ -103,6 +109,7 @@ export class AdvancedPanel {
     for(const button of this.host.querySelectorAll('[data-source-action]'))button.disabled=session.busy||session.mode==='text';
     for(const button of this.host.querySelectorAll('[data-source-history]'))button.disabled=button.dataset.sourceHistory==='undo'?!session.canUndo:!session.canRedo;
     this.templateLabel.hidden=session.mode!=='vbml';this.template.disabled=session.busy;
+    this.textOptions.hidden=session.mode!=='text';for(const [key,control]of Object.entries(this.textOptionsControls)){control.value=session.textOptions[key];control.disabled=session.busy;}
     this.validate.disabled=session.busy||!active;
     const unchanged=this.capture?.revision===this.workspace.draft.revision&&this.capture?.load===this.workspace.loadGeneration;
     this.use.disabled=!active||!session.valid||!unchanged||this.owner.working||this.owner.client.unresolved||!this.workspace._hass?.connection?.connected;

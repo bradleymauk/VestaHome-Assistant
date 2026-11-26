@@ -1,6 +1,7 @@
 """Single-loop async Library service; host owns registration, path and executor."""
 
 import asyncio
+import json
 import logging
 import math
 import sqlite3
@@ -23,6 +24,17 @@ from .library_receipts import ORDER_IDS, OperationToken
 from .library_work import LibraryWork
 
 _LOGGER = logging.getLogger(__name__)
+_STORAGE_FAILURE_CODES = frozenset(
+    {
+        "library_not_ready",
+        "library_store_missing",
+        "invalid_library_store",
+        "unsupported_library_schema",
+        "library_unavailable",
+        "library_closed",
+        "library_shutdown_incomplete",
+    }
+)
 
 
 def _unexpected_failure(error):
@@ -155,6 +167,13 @@ def _history_request(
     from .owned_merge_history import authors
 
     encoded = dispatch(history, payload)
+    # Dispatch already performs fresh store admission. An empty projection has
+    # no author/saver subjects, so a second admitted read cannot decorate it.
+    document = json.loads(encoded)
+    if document.get("entries") == [] and not any(
+        key in document for key in ("record", "entry", "id")
+    ):
+        return encoded
     repository = getattr(history, "repository", history)
     imported = authors(repository) if hasattr(repository, "_run") else {}
     return present(
@@ -443,12 +462,25 @@ class LibraryService:
             raise LibraryStorageError("library_not_ready")
 
     def _work_completed(self, outcome):
+        previous = self._state
         if outcome is None:
             self._state = "closing"
         elif self._state == "starting":
             self._state = "ready" if outcome.failure is None else "failed"
         elif outcome.failure is not None and outcome.storage and self._state == "ready":
             self._state = "failed"
+        if self._state == "failed" and previous != "failed" and outcome is not None:
+            # A later carrier refusal must have a values-free causal breadcrumb.
+            # Never log exception text, submitted codes, SQL, paths or payloads.
+            reason = (
+                outcome.failure
+                if type(outcome.failure) is str and outcome.failure in _STORAGE_FAILURE_CODES
+                else "other"
+            )
+            try:
+                _LOGGER.error("Library admission closed: phase=%s reason=%s", previous, reason)
+            except Exception:
+                pass  # Diagnostics cannot replace the retained operation result.
 
     def _work_idle(self):
         if self._worker is not None and not self._worker.done():

@@ -1,4 +1,5 @@
 import {validateRotation} from './rotation-components.js';
+import {ROTATION_LABELS} from './board-labels.js';
 
 // History and Saved borrow the existing Library editor/review. A failed read
 // keeps the old draft. Saved links an editable record only with fresh authority.
@@ -38,6 +39,8 @@ export class RotationHistoryTransfer{
           editor.layout?.restoreDraftTiming?.();name.value=captured.name;frequency.value=captured.definition.frequency_minutes;duration.value=captured.definition.duration_minutes;
           if(linked){const category=field('[data-rotation-category]');if(category)category.value=captured.category_id;editor.markDraftClean();}
           else editor.cleanDraft=null;
+          const notice=(editor.notice??editor.host).querySelector('[data-rotation-status]');
+          if(notice?.textContent===ROTATION_LABELS.RotationDraftRecordChanged)notice.textContent='';
           editor.boardsNav.open=true;editor.rotationsNav.open=false;editor.render();adopted=true;
         }catch(error){failure=error;throw error;}
       });

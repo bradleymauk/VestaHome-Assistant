@@ -1,0 +1,395 @@
+"""Native projections use an owned synthetic worker, never HA/device I/O or SQL."""
+
+import asyncio
+import sys
+import threading
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock, patch
+
+from custom_components.vestahome.native_read import NativeRead, NativeScopeChanged, calendar_events
+from tests.test_gateway_guarded_ledger import PollingWorkerLoop
+
+
+class NativeReadTests(unittest.IsolatedAsyncioTestCase):
+    loop_factory = PollingWorkerLoop
+
+    async def asyncSetUp(self):
+        self.pool = ThreadPoolExecutor(max_workers=2)
+
+    async def asyncTearDown(self):
+        self.pool.shutdown(wait=True)
+
+    def status(self, hass):
+        from tests.test_schedule_authority import production_body
+
+        namespace = dict(
+            DataUpdateCoordinator=object,
+            NativeRead=NativeRead,
+            NativeScopeChanged=NativeScopeChanged,
+            UpdateFailed=RuntimeError,
+            callback=lambda function: function,
+        )
+        from pathlib import Path
+
+        kind = production_body(
+            Path(__file__).parents[1] / "custom_components/vestahome/native_status.py",
+            "NativeStatus",
+            namespace,
+        )
+        status = object.__new__(kind)
+        status.hass = hass
+        status.entry = NS(entry_id="virtual", runtime_data=NS(closed=False))
+        status.board = status.entry.runtime_data
+        return status
+
+    async def test_initial_status_waits_for_ha_started_and_retired_board_never_reads(self):
+        from pathlib import Path
+
+        from tests.test_schedule_authority import production_body
+
+        pending, cleanup = [], []
+        remove = AsyncMock()
+
+        def at_started(hass, callback):
+            pending.append((hass, callback))
+            return remove
+
+        class Coordinator:
+            def __init__(self, hass, _logger, **_kwargs):
+                self.hass = hass
+                self.async_refresh = AsyncMock()
+
+        kind = production_body(
+            Path(__file__).parents[1] / "custom_components/vestahome/native_status.py",
+            "NativeStatus",
+            dict(
+                DataUpdateCoordinator=Coordinator,
+                timedelta=timedelta,
+                callback=lambda function: function,
+            ),
+        )
+        hass = NS()
+        entry = NS(runtime_data=NS(closed=False), async_on_unload=cleanup.append)
+        with patch.dict(
+            sys.modules, {"homeassistant.helpers.start": NS(async_at_started=at_started)}
+        ):
+            status = kind(hass, entry)
+        status.async_refresh.assert_not_awaited()
+        self.assertFalse(status.last_update_success)
+        self.assertEqual(cleanup, [remove])
+        await pending[0][1](hass)
+        status.async_refresh.assert_awaited_once()
+        entry.runtime_data.closed = True
+        await pending[0][1](hass)
+        status.async_refresh.assert_awaited_once()
+
+    async def test_status_scope_turnover_restarts_pair_once_with_fresh_owners(self):
+        hass, owner, row = self.fixture()
+        status = self.status(hass)
+        reads = 0
+
+        async def changing(function):
+            nonlocal reads
+            reads += 1
+            result = await self.worker(function)
+            if reads == 1:
+                owner.connected_library = object()
+                row["local"] = "2101-01-01T12:00"
+            return result
+
+        row["local"] = "2100-01-01T12:00"
+        owner.service._read = changing
+        value = await status._async_update_data()
+        self.assertEqual(reads, 2)
+        self.assertEqual(value["next_publication"].year, 2101)
+        self.assertIsNone(value["rotation"])
+
+    async def test_status_repeated_turnover_is_bounded_and_storage_failure_never_retries(self):
+        from custom_components.vestahome.domain.library import LibraryError
+        from custom_components.vestahome.library_database import LibraryStorageError
+
+        hass, owner, row = self.fixture()
+        status = self.status(hass)
+        calls = 0
+
+        async def changing(function):
+            nonlocal calls
+            calls += 1
+            result = await self.worker(function)
+            owner.connected_library = object()
+            return result
+
+        owner.service._read = changing
+        with self.assertRaisesRegex(RuntimeError, "status is unavailable"):
+            await status._async_update_data()
+        self.assertEqual(calls, 2)
+
+        async def corrupt(_function):
+            nonlocal calls
+            calls += 1
+            raise LibraryStorageError("invalid_library_store")
+
+        owner.service._read = corrupt
+        with self.assertRaisesRegex(RuntimeError, "status is unavailable"):
+            await status._async_update_data()
+        self.assertEqual(calls, 3)
+
+        async def revoked(_function):
+            nonlocal calls
+            calls += 1
+            raise LibraryError("connected_unauthorized")
+
+        owner.service._read = revoked
+        with self.assertRaisesRegex(RuntimeError, "status is unavailable"):
+            await status._async_update_data()
+        self.assertEqual(calls, 4)
+
+    async def test_status_cancellation_never_retries_or_abandons_the_owned_wave(self):
+        hass, owner, _row = self.fixture()
+        status = self.status(hass)
+        entered, release = asyncio.Event(), asyncio.Event()
+        calls = 0
+
+        async def held(function):
+            nonlocal calls
+            calls += 1
+            entered.set()
+            await release.wait()
+            return await self.worker(function)
+
+        owner.service._read = held
+        task = asyncio.create_task(status._async_update_data())
+        await entered.wait()
+        wave = hass.data["vestahome_native_schedule_wave"].task
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertFalse(wave.done())
+        release.set()
+        await wave
+        self.assertEqual(calls, 1)
+
+    async def worker(self, function):
+        future = self.pool.submit(function)
+        deadline = time.monotonic() + 4
+        while not future.done():
+            if time.monotonic() > deadline:
+                raise AssertionError("Synthetic worker did not drain")
+            await asyncio.sleep(0.001)
+        return future.result()
+
+    def fixture(self):
+        row = dict(
+            id="one",
+            target_id="virtual",
+            local="2026-11-25T12:00",
+            zone="UTC",
+            repeat="daily",
+            state="active",
+        )
+        service = NS(
+            backup_paused=False, _schedules=NS(snapshot=lambda: dict(state="ready", entries=[row]))
+        )
+        service._read = self.worker
+        owner = NS(
+            service=service,
+            _stop_task=None,
+            connected_schedules=None,
+            connected_library=None,
+            connected_rotations=None,
+        )
+        return (
+            NS(
+                data={"vestahome_library": owner},
+                async_create_background_task=lambda coroutine, _name: asyncio.create_task(
+                    coroutine
+                ),
+            ),
+            owner,
+            row,
+        )
+
+    async def test_calendar_expansion_runs_on_worker_and_closes_current_scope(self):
+        hass, owner, row = self.fixture()
+        entered, release = threading.Event(), threading.Event()
+        loop_thread = threading.get_ident()
+        from custom_components.vestahome.native_projection import schedule_occurrences
+
+        def blocked(*args):
+            self.assertNotEqual(threading.get_ident(), loop_thread)
+            entered.set()
+            if not release.wait(3):
+                raise AssertionError("Synthetic projection was not released")
+            return schedule_occurrences(*args)
+
+        start = datetime(2026, 11, 25, tzinfo=UTC)
+        with patch(
+            "custom_components.vestahome.native_projection.schedule_occurrences",
+            side_effect=blocked,
+        ):
+            task = asyncio.create_task(
+                calendar_events(hass, "virtual", start, start + timedelta(days=1))
+            )
+            try:
+                deadline = time.monotonic() + 3
+                while not entered.is_set():
+                    self.assertLess(time.monotonic(), deadline)
+                    await asyncio.sleep(0.001)
+                # This executes on the loop while actual expansion is retained.
+                self.assertFalse(task.done())
+                owner._stop_task = object()
+            finally:
+                release.set()
+            with self.assertRaises(ValueError):
+                await task
+
+    async def test_overlapping_status_reads_share_one_worker_but_never_completed_evidence(self):
+        hass, owner, row = self.fixture()
+        row["local"] = "2100-01-01T12:00"
+        release = asyncio.Event()
+        entered = asyncio.Event()
+        reads = 0
+
+        async def held(function):
+            nonlocal reads
+            reads += 1
+            entered.set()
+            await release.wait()
+            return await self.worker(function)
+
+        owner.service._read = held
+        first = asyncio.create_task(NativeRead(hass).next_publication("virtual"))
+        await entered.wait()
+        second = asyncio.create_task(NativeRead(hass).next_publication("virtual"))
+        await asyncio.sleep(0)
+        first.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await first
+        release.set()
+        self.assertIsNotNone(await second)
+        self.assertEqual(reads, 1)
+        await NativeRead(hass).next_publication("virtual")
+        self.assertEqual(reads, 2)
+        await asyncio.sleep(0)
+        self.assertNotIn("vestahome_native_schedule_wave", hass.data)
+
+    async def test_status_wave_rejects_scope_retired_while_projecting(self):
+        hass, owner, row = self.fixture()
+        row["local"] = "2100-01-01T12:00"
+
+        async def retire(function):
+            result = await self.worker(function)
+            owner._stop_task = object()
+            return result
+
+        owner.service._read = retire
+        with self.assertRaises(ValueError):
+            await NativeRead(hass).next_publication("virtual")
+
+    async def test_failed_wave_is_not_cached_or_replayed(self):
+        hass, owner, row = self.fixture()
+        row["local"] = "2100-01-01T12:00"
+
+        async def failed(_function):
+            raise OSError("Synthetic read failure")
+
+        owner.service._read = failed
+        with self.assertRaises(OSError):
+            await NativeRead(hass).next_publication("virtual")
+        owner.service._read = self.worker
+        self.assertIsNotNone(await NativeRead(hass).next_publication("virtual"))
+
+    async def test_single_board_does_not_parse_unrelated_schedule_dates(self):
+        from custom_components.vestahome.native_projection import instant
+
+        hass, owner, row = self.fixture()
+        row["local"] = "2100-01-01T12:00"
+        other = [dict(row, id=str(index), target_id="other") for index in range(100)]
+        owner.service._schedules.snapshot = lambda: dict(state="ready", entries=[row, *other])
+        with patch("custom_components.vestahome.native_projection.instant", wraps=instant) as parse:
+            self.assertIsNotNone(await NativeRead(hass).next_publication("virtual"))
+            self.assertEqual(parse.call_count, 1)
+
+    async def test_late_unprojected_target_starts_fresh_work(self):
+        hass, owner, row = self.fixture()
+        row["local"] = "2100-01-01T12:00"
+        other = dict(row, id="other", target_id="other")
+        owner.service._schedules.snapshot = lambda: dict(state="ready", entries=[row, other])
+        entered, release = asyncio.Event(), asyncio.Event()
+        calls = 0
+
+        async def held(function):
+            nonlocal calls
+            calls += 1
+            entered.set()
+            await release.wait()
+            return await self.worker(function)
+
+        owner.service._read = held
+        first = asyncio.create_task(NativeRead(hass).next_publication("virtual"))
+        await entered.wait()
+        second = asyncio.create_task(NativeRead(hass).next_publication("other"))
+        for _ in range(4):
+            await asyncio.sleep(0)
+        release.set()
+        self.assertIsNotNone(await first)
+        self.assertIsNotNone(await second)
+        self.assertEqual(calls, 2)
+
+    async def test_new_owner_never_joins_or_retires_an_old_owners_wave(self):
+        hass, owner, row = self.fixture()
+        row["local"] = "2100-01-01T12:00"
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def held(function):
+            entered.set()
+            await release.wait()
+            return await self.worker(function)
+
+        owner.service._read = held
+        old = asyncio.create_task(NativeRead(hass).next_publication("virtual"))
+        await entered.wait()
+        _other, replacement, fresh = self.fixture()
+        fresh["local"] = "2101-01-01T12:00"
+        hass.data["vestahome_library"] = replacement
+        current = await NativeRead(hass).next_publication("virtual")
+        self.assertEqual(current.year, 2101)
+        release.set()
+        with self.assertRaises(ValueError):
+            await old
+        self.assertEqual((await NativeRead(hass).next_publication("virtual")).year, 2101)
+
+    async def test_private_metadata_filter_and_target_are_preserved_in_worker(self):
+        hass, owner, row = self.fixture()
+        secret = dict(
+            row, id="private", ownership={"private": True}, message="synthetic private payload"
+        )
+        owner.service._schedules.snapshot = lambda: dict(state="ready", entries=[row, secret])
+        start = datetime(2026, 11, 25, tzinfo=UTC)
+        events = await calendar_events(hass, "virtual", start, start + timedelta(days=1))
+        self.assertEqual(len(events), 1)
+        self.assertNotIn("message", events[0])
+        self.assertEqual(
+            await calendar_events(hass, "another", start, start + timedelta(days=1)), []
+        )
+        with self.assertRaises(ValueError):
+            await calendar_events(hass, "virtual", start, start + timedelta(days=367))
+
+    async def test_captured_read_refuses_owner_service_backup_and_binding_replacement(self):
+        for change in ("owner", "service", "backup", "schedules", "library", "rotations"):
+            hass, owner, _ = self.fixture()
+            read = NativeRead(hass)
+            if change == "owner":
+                hass.data["vestahome_library"] = object()
+            elif change == "service":
+                owner.service = object()
+            elif change == "backup":
+                owner.service.backup_paused = True
+            else:
+                setattr(owner, "connected_" + change, object())
+            with self.assertRaises(ValueError):
+                await read.schedules()

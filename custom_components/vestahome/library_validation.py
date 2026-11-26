@@ -9,6 +9,7 @@ from .library_database import LibraryDatabase, LibraryMetadata, LibraryStorageEr
 from .library_playground import read as read_playground
 from .library_receipts import RECEIPT_WINDOW, decode_result
 from .library_schema import SCHEMA_VERSION, schema_statements
+from .library_validation_receipts import REFERENCE_BATCH, validate_references
 from .setup_work import validation_section
 
 VALIDATION_SECONDS = 30
@@ -195,6 +196,7 @@ def _validate(records, check_deadline, expected, version):
         (RECEIPT_WINDOW + 1,),
     ).fetchall()
     _require(len(receipts) == min(sequence, RECEIPT_WINDOW))
+    references = []
     for expected, (actual, nonce, fingerprint, payload) in enumerate(
         receipts, max(1, sequence - RECEIPT_WINDOW + 1)
     ):
@@ -213,16 +215,10 @@ def _validate(records, check_deadline, expected, version):
                 == payload
             )
             for identity, revision in outcome.references:
-                sql = "SELECT revision FROM categories WHERE id=? UNION ALL SELECT revision FROM items WHERE id=? UNION ALL SELECT revision FROM markers WHERE id=?"
-                parameters = (identity, identity, identity)
-                sql += " UNION ALL SELECT revision FROM rotations WHERE id=? UNION ALL SELECT revision FROM rotation_categories WHERE id=?"
-                parameters += (identity, identity)
-                if version >= 5:
-                    sql += " UNION ALL SELECT revision FROM catalog_overlays WHERE id=?"
-                    parameters += (identity,)
-                row = connection.execute(
-                    sql,
-                    parameters,
-                ).fetchone()
-                _require(row is not None and row[0] >= revision)
+                references.append((identity, revision))
+                if len(references) == REFERENCE_BATCH:
+                    validate_references(connection, references, version, check_deadline)
+                    references.clear()
+    if references:
+        validate_references(connection, references, version, check_deadline)
     return LibraryMetadata(collection, generation)

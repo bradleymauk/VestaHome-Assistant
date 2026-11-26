@@ -39,6 +39,31 @@ test('List type-ahead reuses pointed selection but Ctrl letters and IME never se
   for(const extra of [{ctrlKey:true},{metaKey:true},{altKey:true},{isComposing:true},{keyCode:229}]){const {value,event,events}=fixture();await value.handleLibraryKey(event('b',0,extra));assert.deepEqual(events,[]);}
 });
 
+test('Saved and Deleted name jumps route from row actions but leave editors and composition alone',async()=>{
+  for(const view of ['saved','deleted']){
+    const {value,rows,event}=fixture(view),frame={querySelector:()=>rows[0]};
+    const action={matches:()=>false,closest:selector=>selector==='[data-saved-row],[data-deleted-row]'?frame:null};
+    const key=event('b',0,{target:action});await value.handleLibraryKey(key);
+    assert.equal(key.defaultPrevented,true);assert.equal(value.focusAfterElement.dataset.item,'2');
+  }
+  for(const mode of ['input','editable','composing','handled']){
+    const {value,event,events}=fixture(),target={matches:()=>mode==='input',closest:selector=>mode==='editable'&&selector.startsWith('[contenteditable]')?{}:null};
+    const key=event('b',0,{target,isComposing:mode==='composing',defaultPrevented:mode==='handled'});
+    await value.handleLibraryKey(key);assert.deepEqual(events,[]);
+  }
+});
+
+test('Extracted key owner borrows new page state and delegates append boundaries with the current anchor',async()=>{
+  const {value,rows,event}=fixture(),calls=[];
+  value.itemNext='next';value.savedAnchor='4';value.navigateLibraryPage=(...args)=>calls.push(args);
+  const frame={querySelector:()=>rows.at(-1)},action={matches:()=>false,closest:selector=>selector==='[data-saved-row],[data-deleted-row]'?frame:null};
+  await value.handleLibraryKey(event('ArrowDown',5,{target:action,shiftKey:true}));
+  assert.deepEqual(calls,[[1,{selectionOffset:0,modifiers:{shiftKey:true,selectionAnchor:'4'}}]]);
+  const owner=value.getListKeyboard();value.pageEntries=[];value.itemNext=null;
+  await value.handleLibraryKey(event('b'));assert.equal(value.getListKeyboard(),owner);
+  assert.equal(value.savedSelection.size,0);assert.equal(calls.length,1);
+});
+
 test('Hover paints only its separate tooltip after point and generation validation',()=>authorDocument(async()=>{
   for(const view of ['saved','deleted']){const {value,rows,host,events,entries}=fixture(view),selected={id:'selected'};value.selected=selected;await value.requestLibraryHover(rows[0]);assert.equal(host.hidden,false);assert.equal(value.selected,selected);assert.equal(value.savedSelection.size,0);assert.equal(value.deletedSelection.size,0);assert.equal(events.filter(event=>typeof event==='string'&&event.startsWith('get:')).length,1);assert.ok(events.includes(entries[0].message));assert.ok(Number.parseInt(host.style.left)>=12);assert.equal(value.hoverTask,null);value.cancelLibraryHover();assert.equal(host.hidden,true);}
 }));

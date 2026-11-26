@@ -1,3 +1,58 @@
+publish_saved_board:
+  name: Publish saved board
+  description: Publish a public saved board through VestaHome's existing authorization, Quiet Hours and delivery recovery. Requires an HA administrator or an internal HA automation. Never retries uncertain delivery.
+  fields:
+    config_entry_id:
+      name: Board
+      required: true
+      selector:
+        config_entry:
+          integration: vestahome
+    saved_board_id:
+      name: Saved board
+      description: Select public saved content, or enter its exact ID. Choices refresh periodically; execution always checks the current record.
+      required: true
+      selector:
+        select:
+          custom_value: true
+          options: []
+start_rotation:
+  name: Start saved rotation
+  description: Start a public saved rotation. Quiet Hours or an existing run requiring confirmation must be reviewed in VestaHome. Starting does not mean the rotation has finished.
+  fields:
+    config_entry_id:
+      name: Board
+      required: true
+      selector:
+        config_entry:
+          integration: vestahome
+    rotation_id:
+      name: Saved rotation
+      required: true
+      selector:
+        select:
+          custom_value: true
+          options: []
+stop_rotation:
+  name: Stop rotation
+  description: Stop future members of a rotation started by HA. This does not undo the displayed board, cancel already dispatched animation or acknowledge uncertain delivery.
+  fields:
+    config_entry_id:
+      name: Board
+      required: true
+      selector:
+        config_entry:
+          integration: vestahome
+refresh_board:
+  name: Refresh board
+  description: Request a read through the existing coordinator. This does not publish or change the board.
+  fields:
+    config_entry_id:
+      name: Board
+      required: true
+      selector:
+        config_entry:
+          integration: vestahome
 publish_from_action:
   name: Publish from selected action
   description: Publish a logical board from a script or automation selected in VestaHome Assistant. Existing admission and rotation rules apply. Follow-up publish actions are suppressed. Other call contexts are rejected.

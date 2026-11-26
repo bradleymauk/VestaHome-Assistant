@@ -58,7 +58,7 @@ export async function deletedFixture(document,count=40){
           if(request.delta&&state.mode!=='omit-delta')result.delta={format:1,collection:state.collection,base_generation:request.generation,generation:result.generation,policy_revision:state.revision,entries:[],category_order:null,removed};
           break;
         }
-        entry.revision=String(Number(entry.revision)+1);if(request.command==='rotation_restore'){entry.trashed=false;entry.deleted_utc=null;}else if(request.command==='rotation_delete'){entry.trashed=true;entry.deleted_utc='2026-11-05T12:00:00Z';}else if(request.command==='rotation_purge')state.entries=state.entries.filter(row=>row!==entry);else throw Error('Unexpected mutation');state.generation++;
+        entry.revision=String(Number(entry.revision)+1);if(request.command==='rotation_restore'){entry.trashed=false;entry.deleted_utc=null;}else if(request.command==='rotation_delete'){entry.trashed=true;entry.deleted_utc='2026-11-05T12:00:00Z';}else if(request.command==='rotation_purge')state.entries=state.entries.filter(row=>row!==entry);else if(request.command==='rotation_save')Object.assign(entry,{name:request.arguments.name,category_id:request.arguments.category_id,definition:request.arguments.definition,private:request.arguments.private});else throw Error('Unexpected mutation');state.generation++;
         if(state.mode==='unknown'&&state.executions===state.failAt)throw libraryError('library_unavailable');
         result={generation:String(state.generation),references:request.command==='rotation_purge'?[]:[[entry.id,entry.revision]],affected:null};break;
       }

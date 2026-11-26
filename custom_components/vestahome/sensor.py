@@ -1,16 +1,20 @@
 """A content-free native Activity source for physical and virtual boards."""
 
-from homeassistant.components.sensor import SensorEntity
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.entity import EntityCategory
-
-from .const import CONF_PLAYGROUND, DOMAIN
 from .platform_setup import measure
+
+with measure("sensor_import"):
+    from homeassistant.components.sensor import SensorEntity
+    from homeassistant.helpers.device_registry import DeviceInfo
+    from homeassistant.helpers.entity import EntityCategory
+
+    from .const import CONF_PLAYGROUND, DOMAIN
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
+    from .native_status import sensors
+
     with measure("sensor_callback"):
-        async_add_entities([BoardActivitySource(entry)])
+        async_add_entities([BoardActivitySource(entry), *sensors(hass, entry)])
 
 
 class BoardActivitySource(SensorEntity):

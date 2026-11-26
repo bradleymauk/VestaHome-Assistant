@@ -335,6 +335,15 @@ test('Legacy upgrade confirmation is Cancel-first and rejects changed scope, epo
   }
 });
 
+test('History single and bulk confirmation invoke deletion once with no second confirmation stage',()=>{
+  for(const ids of [[identity],[identity,third]]){
+    const {value}=panel(),payload={identities:ids},calls=[];value.client.generation=1;
+    value.confirm=historyNode('dialog');value.confirmAction={kind:'delete',payload,scope:value.scope,epoch:value.epoch,generation:1};
+    value.remove=actual=>calls.push(actual);value.confirmChoice();value.confirmChoice();
+    assert.deepEqual(calls,[payload]);assert.equal(value.confirmAction,null);assert.equal(value.confirm.open,false);
+  }
+});
+
 test('Upgrade client accepts only the same store upgraded beyond the original revision',async()=>{
   const legacy={...scope,schema_version:1},reply={store_id:store,revision:'4',schema_version:3,entries};
   assert.equal((await client(reply).upgrade(legacy)).schema_version,3);

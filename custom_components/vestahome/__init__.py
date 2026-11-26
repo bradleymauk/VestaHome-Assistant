@@ -104,6 +104,11 @@ async def async_setup(hass, config):
     library.scheduler.start()
     await async_set_discovery_ready(hass, True)
     finish_setup(hass, connection_state)
+    from .native_actions import setup as setup_native_actions
+    from .native_catalogue import setup as setup_native_catalogue
+
+    setup_native_actions(hass)
+    setup_native_catalogue(hass)
     return True
 
 
@@ -159,14 +164,16 @@ async def async_setup_entry(hass, entry):
             await coordinator.async_start()
             entry.runtime_data = coordinator
             setup_stage("platforms")
-            await forward(hass, entry, (Platform.SENSOR,))
+            await forward(hass, entry, (Platform.SENSOR, Platform.CALENDAR))
         except BaseException:
             try:
                 await coordinator.async_shutdown()
             finally:
                 if getattr(entry, "runtime_data", None) is coordinator:
                     try:
-                        await hass.config_entries.async_unload_platforms(entry, (Platform.SENSOR,))
+                        await hass.config_entries.async_unload_platforms(
+                            entry, (Platform.SENSOR, Platform.CALENDAR)
+                        )
                     finally:
                         entry.runtime_data = None
             raise
@@ -220,7 +227,9 @@ async def async_unload_entry(hass, entry):
     if entry.data.get(CONF_PLAYGROUND) is True:
         from homeassistant.const import Platform
 
-        if not await hass.config_entries.async_unload_platforms(entry, (Platform.SENSOR,)):
+        if not await hass.config_entries.async_unload_platforms(
+            entry, (Platform.SENSOR, Platform.CALENDAR)
+        ):
             return False
         await entry.runtime_data.async_shutdown()
         entry.runtime_data = None

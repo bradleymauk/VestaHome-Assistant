@@ -28,7 +28,8 @@ class SetupTimingTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(timing.timer.cancelled())
         self.assertEqual(log.call_args.args[0], logging.WARNING)
         self.assertEqual(
-            log.call_args.args[2:], ("integration", "returned", 14000.0, "library", 11000.0, 2000.0)
+            log.call_args.args[2:],
+            ("integration", "returned", 14000.0, "library", 11000.0, 2000.0, "unavailable"),
         )
 
     async def test_fast_setup_stays_debug_only_and_retains_no_timer(self):

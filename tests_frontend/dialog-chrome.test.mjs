@@ -1,6 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {dialogChrome,syncDialogChrome,savedFeedback,dismissRowEditOnOutsidePointer,restoreActionFocus} from '../custom_components/vestahome/frontend/dialog-chrome.js';
+import {dialogChrome,syncDialogChrome,savedFeedback,dismissRowEditOnOutsidePointer,restoreActionFocus,confirmDialogOnEnter} from '../custom_components/vestahome/frontend/dialog-chrome.js';
+
+test('Enter confirms only the active enabled review once, preserving editors and nested dialogs',()=>{
+  const previous=globalThis.HTMLDialogElement;globalThis.HTMLDialogElement=class {};
+  try{
+    for(const mode of ['confirm','repeat','disabled','hidden','closed','nested','editing','composing','modified','handled']){
+      let handler,calls=0,prevented=0,installed=0;
+      const button={disabled:mode==='disabled',hidden:mode==='hidden',click(){calls++;}},dialog=new HTMLDialogElement();
+      Object.assign(dialog,{open:mode!=='closed',querySelector:()=>button,addEventListener(type,callback){installed++;handler=callback;}});
+      confirmDialogOnEnter(dialog);confirmDialogOnEnter(dialog);assert.equal(installed,1);
+      handler({key:'Enter',repeat:mode==='repeat',isComposing:mode==='composing',ctrlKey:mode==='modified',defaultPrevented:mode==='handled',target:{closest:()=>mode==='editing'?{}:null},composedPath:()=>mode==='nested'?[new HTMLDialogElement(),dialog]:[dialog],preventDefault(){prevented++;},stopPropagation(){}});
+      assert.equal(calls,mode==='confirm'?1:0,mode);assert.equal(prevented,['confirm','repeat'].includes(mode)?1:0,mode);
+    }
+  }finally{if(previous===undefined)delete globalThis.HTMLDialogElement;else globalThis.HTMLDialogElement=previous;}
+});
 
 test('Completed reads restore only their own vacated focus and never steal a newer choice',()=>{
   for(const mode of ['vacated','host','editor','outside','detached','disabled','unfocused']){

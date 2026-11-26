@@ -1,9 +1,9 @@
 // Manual activation keeps keyboard exploration from starting reads or retiring drafts.
 let tabGroupSequence=0;
-export function installTabNavigation(root,selector,selected,label,panelFor=null){
+export function installTabNavigation(root,selector,selected,label,panelFor=null,{orientation='horizontal'}={}){
   const identity=`vh-tabs-${++tabGroupSequence}`;
   root.setAttribute('role','tablist');root.setAttribute('aria-label',label);
-  root.setAttribute('aria-orientation','horizontal');
+  root.setAttribute('aria-orientation',orientation);
   let focused=null;
   const tabs=()=>[...root.querySelectorAll(selector)].filter(tab=>!tab.hidden&&!tab.disabled&&tab.getAttribute('aria-disabled')!=='true');
   const sync=()=>{
@@ -27,7 +27,7 @@ export function installTabNavigation(root,selector,selected,label,panelFor=null)
   root.addEventListener('keydown',event=>{
     if(event.defaultPrevented||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
     const available=tabs(),index=available.indexOf(event.target);if(index<0)return;
-    const next=event.key==='Home'?0:event.key==='End'?available.length-1:event.key==='ArrowRight'?(index+1)%available.length:event.key==='ArrowLeft'?(index+available.length-1)%available.length:-1;
+    const next=event.key==='Home'?0:event.key==='End'?available.length-1:event.key===(orientation==='vertical'?'ArrowDown':'ArrowRight')?(index+1)%available.length:event.key===(orientation==='vertical'?'ArrowUp':'ArrowLeft')?(index+available.length-1)%available.length:-1;
     if(next<0)return;
     event.preventDefault();event.stopPropagation();focused=available[next];sync();focused.focus();
   });

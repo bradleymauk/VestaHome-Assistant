@@ -1,4 +1,5 @@
 import {libraryError} from './library-client.js';
+import {detachDeletedRotationDraft} from './rotation-draft-refresh.js';
 import {VerifiedLibraryBatches,LIBRARY_SELECTION_LIMIT,readBulkBoardSelection,verifyBulkBoardTargets,verifiedBulkBoardProjection,bulkFailureText} from './library-bulk-actions.js';
 import {UI_LABELS as SHARED_UI_LABELS,BOARD_LABELS,permanentBoardDeletePrompt,savedBoardDeletePrompt} from './board-labels.js';
 const UI_LABELS=Object.freeze({...SHARED_UI_LABELS,...BOARD_LABELS});
@@ -195,6 +196,11 @@ export class LibraryRecovery {
       if(this.api.purge.open)this.api.purge.close();
       if(progress.completed<progress.total)q(this.api.library,'[data-error]').textContent=bulkFailureText(progress);
       return;
+    }
+    const original=this.api.client.pending?.descriptor;
+    if(result.status==='committed'&&['rotation_delete','rotation_delete_selected'].includes(original?.command)){
+      valid();const args=original.arguments;
+      detachDeletedRotationDraft(this.api.rotation,(original.command==='rotation_delete'?[args]:args.targets).map(row=>({id:row.identity,revision:row.revision})));
     }
     const deleted=this.deletedActionCapture,descriptor=this.api.client.pending.descriptor;
     if(deleted&&deleted.command===descriptor.command&&deleted.id===descriptor.arguments?.identity&&this.api.library.open){this.api.recordResult(descriptor.command,result);await this.api.finishDeletedAction(deleted,result,valid,true);this.deletedActionCapture=null;if(this.api.purge.open)this.api.purge.close();return;}

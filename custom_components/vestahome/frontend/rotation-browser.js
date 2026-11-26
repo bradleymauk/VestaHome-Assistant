@@ -8,6 +8,7 @@ import {recordNavigationIndex,recordPageSize} from './record-navigation.js';
 import {readRotationPreviewPage,ROTATION_PREVIEW_BATCH_SIZE} from './rotation-preview-reader.js';
 import {beginLibraryTiming,measureLibraryWork} from './library-timing.js';
 import {RotationBrowseMenu} from './rotation-browser-menu.js';
+import {detachDeletedRotationDraft} from './rotation-draft-refresh.js';
 
 export const ROTATION_BROWSER_PAGE_SIZE=ROTATION_PREVIEW_BATCH_SIZE;
 const EMPTY=Object.freeze([]);
@@ -88,7 +89,7 @@ export class RotationBrowser{
         {expectedGeneration:nav.generation,expectedCollection:nav.collection,expectedPolicyRevision:nav.policyRevision,requestDelta:true});check();
       if(result.status!=='committed')return;
       // Deleting a saved source does not discard its current editable draft.
-      if(this.editor.saved?.id===target.id)this.editor.saved=null;
+      detachDeletedRotationDraft(this.editor,[target]);
       if(this.editor.savedSelect.value===target.id)this.editor.savedSelect.value='';
       if(!result.delta||!await this.editor.applyBrowseRotationDelta(result,row,null,check))await this.editor.refreshSources(check);
     }));

@@ -23,6 +23,7 @@ class _PreviewLease:
         probatio.Required("mode"): str,
         probatio.Required("source"): str,
         probatio.Required("action"): str,
+        probatio.Optional("text_options"): dict,
     }
 )
 @websocket_api.require_admin
@@ -32,7 +33,10 @@ async def websocket_source_preview(hass, connection, msg):
     if not getattr(getattr(connection, "user", None), "is_admin", False):
         connection.send_error(msg["id"], "unauthorized", "Administrator access is required.")
         return
-    if set(msg) != {"id", "type", "mode", "source", "action"}:
+    if set(msg) not in (
+        {"id", "type", "mode", "source", "action"},
+        {"id", "type", "mode", "source", "action", "text_options"},
+    ):
         connection.send_error(msg["id"], "invalid_source_request", "Source request is invalid.")
         return
     if _LEASE in connection.subscriptions:
@@ -58,7 +62,12 @@ async def websocket_source_preview(hass, connection, msg):
     try:
         worker = asyncio.ensure_future(
             hass.async_add_executor_job(
-                preview_source, {key: msg[key] for key in ("mode", "source", "action")}
+                preview_source,
+                {
+                    key: msg[key]
+                    for key in ("mode", "source", "action", "text_options")
+                    if key in msg
+                },
             )
         )
         worker.add_done_callback(drained)

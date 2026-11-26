@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {RotationHistory} from '../custom_components/vestahome/frontend/rotation-history.js';
 import {RotationHistoryTransfer} from '../custom_components/vestahome/frontend/rotation-history-transfer.js';
 import {RotationEditor} from '../custom_components/vestahome/frontend/rotation-editor.js';
+import {ROTATION_LABELS} from '../custom_components/vestahome/frontend/board-labels.js';
 
 const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 const message=()=>({version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))});
@@ -29,6 +30,17 @@ function transfer({dirty=false,decision='overwrite'}={}){
   editor.markDraftClean();if(dirty)fields.get('[data-name]').value='Dirty draft';
   const read=async check=>{calls.push('read');check();return {name:'Captured rotation',definition:definition(17)};},current=()=>{if(state.retired)throw Error('retired');};return {editor,state,calls,read,current};
 }
+test('Verified draft adoption retires only its obsolete saved-record warning',async()=>{
+  for(const text of [ROTATION_LABELS.RotationDraftRecordChanged,'Uncertain publication remains unresolved']){
+    const f=transfer(),notice={textContent:text};f.editor.notice={querySelector:()=>notice};
+    assert.equal(await new RotationHistoryTransfer(f.editor).load(f.read,f.current),true);
+    assert.equal(notice.textContent,text===ROTATION_LABELS.RotationDraftRecordChanged?'':text);
+  }
+  const f=transfer(),notice={textContent:ROTATION_LABELS.RotationDraftRecordChanged};f.editor.notice={querySelector:()=>notice};
+  await assert.rejects(new RotationHistoryTransfer(f.editor).load(async()=>{throw Error('failed read');},f.current));
+  assert.equal(notice.textContent,ROTATION_LABELS.RotationDraftRecordChanged);
+});
+
 test('History adoption creates a detached dirty draft only after complete reads and current source admission',async()=>{
   const f=transfer(),loaded=await new RotationHistoryTransfer(f.editor).load(f.read,f.current);assert.equal(loaded,true);assert.equal(f.editor.entries.length,17);assert.equal(f.editor.saved,null);assert.equal(f.editor.cleanDraft,null);assert.equal(f.editor.host.querySelector('[data-name]').value,'Captured rotation');assert.deepEqual(f.calls,['read',['source',id(2)],'render']);
 });

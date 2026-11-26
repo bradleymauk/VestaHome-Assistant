@@ -53,6 +53,12 @@ test('Schedule Delete dispatches a single eligible cancellation directly and ign
   panel.key(key(choice,'Delete'),panel.page.entries[7],7);assert.equal(calls.length,0);
   panel.key(key(choice,'Delete'),panel.page.entries[0],0);assert.deepEqual(calls,[['0']]);panel.client.pending={};panel.key(key(choice,'Delete'),panel.page.entries[0],0);assert.equal(calls.length,1);
 }));
+
+test('Schedule action-button arrows use the same bounded selection and never activate the button',()=>withRecordDom(async()=>{
+  const panel=schedule(),rows=panel.q('[data-rows]').children,action=rows[0].querySelector('[data-schedule-action="edit"]');let selected;
+  panel.selectEntry=async entry=>{selected=entry.id;};
+  await rows[0].onkeydown(key(action,'ArrowDown',{currentTarget:rows[0]}));assert.equal(selected,'1');assert.equal(rows[1].querySelector('.schedule-select').focused,true);
+}));
 test('Scheduled Shift range and Select All skip entries without cancellation permission',()=>withRecordDom(()=>{
   const panel=schedule(),entries=panel.page.entries,choices=panel.q('[data-rows]').querySelectorAll('.schedule-select');
   panel.cancelSelection=new Set();panel.selectedId=entries[1].id;entries[3].can_cancel=false;
@@ -76,6 +82,14 @@ test('History supports Command selection and page navigation without triggering 
   const panel=Object.create(HistoryPanel.prototype);panel.scope={entries};panel.q=()=>host;panel.clear=()=>{};panel.controls=()=>{};const selects=[];panel.select=(entry,event)=>selects.push([entry.id,event]);const choice=host.children[0].children[0];
   panel.key(key(choice,'PageDown'),entries[0],0);assert.equal(selects[0][0],'5');panel.key(key(choice,'End',{metaKey:true}),entries[0],0);assert.equal(selects.length,1);
   panel.key(key(choice,'a',{metaKey:true}),entries[0],0);assert.equal(panel.selection.size,8);panel.key(key(choice,' ',{metaKey:true}),entries[0],0);assert.equal(selects.at(-1)[1].ctrlKey,true);
+}));
+
+test('History action-button arrows navigate without invoking publication or deletion',()=>withRecordDom(()=>{
+  const host=recordNode(),entries=[{id:'one'},{id:'two'}];
+  for(const entry of entries){const row=recordNode();row.className='history-row';const choice=recordNode('button');choice.dataset.historySelect='';row.append(choice);host.append(row);}
+  const action=recordNode('button');host.children[0].append(action);const panel=Object.create(HistoryPanel.prototype);panel.scope={entries};panel.q=()=>host;let selected;
+  panel.select=entry=>{selected=entry.id;};panel.key(key(action,'ArrowDown',{currentTarget:host.children[0]}),entries[0],0);
+  assert.equal(selected,'two');assert.equal(host.children[1].children[0].focused,true);
 }));
 test('Schedule double-click waits for its exact admitted preview and cannot edit after panel retirement',()=>withRecordDom(async()=>{
   for(const retire of [false,true]){

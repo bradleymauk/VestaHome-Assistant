@@ -123,7 +123,7 @@ class ReviewLibrary:
                 if "id" in value:
                     raise LibraryError("invalid_library_request")
             elif value["type"] == "vestahome/source_preview":
-                fields(value, {"type", "mode", "source", "action"})
+                fields(value, {"type", "mode", "source", "action"}, {"text_options"})
             elif value["type"] == "vestahome/profile":
                 fields(value, {"type", "action"})
                 if value["action"] != "read":

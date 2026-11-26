@@ -3,8 +3,56 @@ import assert from 'node:assert/strict';
 import {withRecordDom} from './record-test-dom.mjs';
 import {deletedFixture,deletedId,deletedFlush} from './deleted-rotation-fixture.mjs';
 import {LIBRARY_RECORD_ROTATION_BATCH,LIBRARY_RECORD_ROTATION_WINDOW,libraryRecordRotationMetadata} from '../custom_components/vestahome/frontend/library-record-rotation-reader.js';
+import {RotationDraftRefresh,detachDeletedRotationDraft} from '../custom_components/vestahome/frontend/rotation-draft-refresh.js';
+import {LibraryRecovery} from '../custom_components/vestahome/frontend/library-recovery.js';
 
 const event=(target,extra={})=>({target,preventDefault(){this.prevented=true;},stopPropagation(){},...extra});
+
+for(const bulk of [false,true])test(`Verified Saved rotation ${bulk?'bulk':'single'} deletion preserves the draft without rereading its deleted saved link`,()=>withRecordDom(async document=>{
+  const {view,owner,state,initialize,client}=await deletedFixture(document,2);
+  owner.view='saved';for(const row of state.entries)Object.assign(row,{trashed:false,deleted_utc:null});
+  await initialize();await view.selectSection('rotations');
+  const target=view.filtered()[0],editor=owner.rotation;
+  const stored=state.entries.find(row=>row.id===target.id);stored.ownership={private:false};
+  client.validateRotationSource=async identity=>assert.equal(identity,stored.definition.entries[0].board);
+  const draft=structuredClone(stored.definition.entries);draft.reverse();const before=JSON.stringify(draft);
+  Object.assign(editor,{epoch:1,saved:target,entries:draft,cleanDraft:JSON.stringify({entries:stored.definition.entries}),navigation:{selected:''},savedSelect:{value:target.id},browser:{retirePreview(){},host:{querySelector(){return null;}}},draftSnapshot:()=>JSON.stringify({entries:draft}),sync(){}});
+  editor.owner=owner;editor.draftRefresh=new RotationDraftRefresh(editor);
+  owner.items=async(_cursor,check)=>{const capture=editor.draftRefresh.begin({retainPixels:true});await editor.draftRefresh.validate(capture,await client.ownedPolicy(),check);};
+  state.mode='omit-delta';
+  const work=view.lifecycle('delete',bulk?view.filtered().map(row=>row.id):[target.id]);
+  if(bulk){await deletedFlush();view.review.querySelector('footer').children.at(-1).click();}
+  await work;
+  assert.equal(state.entries.find(row=>row.id===target.id).trashed,true);
+  assert.equal(owner.library.querySelector('[data-error]').textContent,'');
+  assert.equal(editor.saved,null);assert.equal(editor.savedSelect.value,'');
+  assert.equal(editor.entries,draft);assert.equal(JSON.stringify(editor.entries),before);
+  assert.equal(state.executions,1);assert.equal(client.unresolved,false);
+}));
+
+test('Deletion detachment never adopts another identity or revision and leaves source refusal intact',()=>withRecordDom(async document=>{
+  const {owner,state,client}=await deletedFixture(document,1),editor=owner.rotation,source=state.entries[0];
+  Object.assign(editor,{saved:{id:source.id,revision:'2'},savedSelect:{value:source.id},entries:[source.definition.entries[0]],cleanDraft:JSON.stringify({entries:[]}),epoch:1,owner,navigation:{selected:''},draftSnapshot:()=>JSON.stringify({entries:editor.entries})});
+  assert.equal(detachDeletedRotationDraft(editor,[{id:deletedId(90),revision:'2'}]),false);
+  assert.equal(detachDeletedRotationDraft(editor,[{id:source.id,revision:'1'}]),false);
+  assert.equal(editor.saved.revision,'2');
+  assert.equal(detachDeletedRotationDraft(editor,[{id:source.id,revision:'2'}]),true);
+  client.validateRotationSource=async()=>{throw Object.assign(Error('synthetic'),{code:'connected_unauthorized'});};
+  const refresh=new RotationDraftRefresh(editor),capture={epoch:1,content:JSON.stringify({entries:editor.entries}),saved:null,category:''};
+  await assert.rejects(refresh.validate(capture,await client.ownedPolicy(),()=>{}),{code:'connected_unauthorized'});
+}));
+
+test('Lost delete reply retains the saved binding until verified original-only recovery without replay',()=>withRecordDom(async document=>{
+  const f=await deletedFixture(document,1);f.owner.view='saved';const row=f.state.entries[0];Object.assign(row,{trashed:false,deleted_utc:null});
+  await f.initialize();await f.view.selectSection('rotations');
+  const editor=f.owner.rotation;editor.saved={id:row.id,revision:row.revision};editor.savedSelect={value:row.id};
+  f.state.mode='unknown';f.state.failAt=1;
+  await f.view.lifecycle('delete',[row.id]);assert.equal(f.client.unresolved,true);assert.equal(editor.saved.revision,'2');
+  const call=f.client.hass.callWS;f.client.hass.callWS=async frame=>JSON.parse(frame.payload).op==='reconcile'?{payload:JSON.stringify({version:2,result:{generation:String(f.state.generation),references:[[row.id,row.revision]],affected:null}})}:call(frame);
+  const result=await f.client.reconcile();f.owner.recordResult=()=>{};
+  await new LibraryRecovery(f.owner).confirmRecovered(f.owner.library,result,()=>{});
+  assert.equal(editor.saved,null);assert.equal(editor.savedSelect.value,'');assert.equal(f.state.executions,1);
+}));
 async function fixture(action,count=40){return withRecordDom(async document=>{const value=await deletedFixture(document,count);await value.initialize();assert.equal(value.q('[data-error]').textContent,'');await action(value);});}
 
 test('Saved uses active previews, preserves peer View, and confirms only the captured eligible deletes',()=>withRecordDom(async document=>{

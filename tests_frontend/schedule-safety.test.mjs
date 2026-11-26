@@ -9,6 +9,17 @@ const message=()=>({version:1,rows:6,columns:22,bits:Array.from({length:6},()=>A
 const response=outcome=>({payload:JSON.stringify({state:'ready',store_id:identity,generation:'2',operation_id:requestId,publication_outcome:outcome,entries:[],quiet:{enabled:false,periods:Array.from({length:7},()=>({enabled:true,start:'20:30',end:'07:00'}))}})});
 const deferred=()=>{let resolve;return {promise:new Promise(yes=>resolve=yes),resolve};};
 
+test('Scheduled Delete uses one existing cancellation review for single and selected rows, including action-button focus',()=>{
+  for(const mode of ['single','bulk','action-focus','repeat','claimed','denied','pending','editor']){
+    const calls=[],entry={id:identity,state:mode==='claimed'?'claimed':'missed',can_cancel:mode!=='denied'},row={},target=mode==='action-focus'?{closest:selector=>selector==='.schedule-row'?row:null}:row;
+    const panel=Object.assign(Object.create(SchedulePanel.prototype),{page:{connected:true},client:{pending:mode==='pending'?{}:null},cancelSelection:new Set(mode==='bulk'?[identity,requestId]:[]),cancelEntries:rows=>calls.push(['single',rows]),ask:kind=>calls.push([kind])});
+    if(mode==='editor')target.matches=()=>true;
+    panel.key({key:'Delete',target,currentTarget:row,repeat:mode==='repeat',preventDefault(){},stopPropagation(){}},entry,0);
+    assert.equal(calls.length,['single','bulk','action-focus'].includes(mode)?1:0,mode);
+    if(calls.length)assert.equal(calls[0][0],mode==='bulk'?'delete_selected':'single');
+  }
+});
+
 test('Default schedule time uses the scheduler zone, rounds up, and carries midnight',()=>{
   assert.equal(defaultScheduleLocal(new Date('2026-11-10T04:54:01Z'),'America/New_York'),'2026-11-10T00:00');
   assert.equal(defaultScheduleLocal(new Date('2026-11-09T14:20:00Z'),'America/New_York'),'2026-11-09T09:25');

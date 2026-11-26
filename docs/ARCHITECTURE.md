@@ -1,5 +1,165 @@
 # Python foundation and boundaries
 
+The platform timing split retains HA's native async_pause_setup /
+WAIT_IMPORT_PLATFORMS context around the awaited uncached public loader call.
+Native forwarding otherwise sees cached modules and cannot account for that
+earlier import wait. This is accounting, not executor/scheduler control; cache,
+shared futures, setup locks, cancellation and awaited forwarding stay HA-owned.
+
+Setup diagnostics retain one bounded numeric/string summary of the slowest
+completed owned worker (queue, executor, callable, loop return and eight fixed
+inclusive validation sections). Final setup logging repeats it so HA's grouped
+five-message display cannot hide worker attribution behind later imports. No
+content/results/authority or job list is retained. Reporting is once after
+settlement; retired observers ignore it, and diagnostic failure cannot replace
+worker outcomes. Timers, sixteen-job observer bound and admission stay unchanged.
+
+Native Stop preserves the existing target gate, current authority and precommit
+fence. After ownership validation, a terminal Assistant original reports idle
+without a write or interruption notification; uncertainty is never acknowledged
+or replayed by Stop. Native fixtures use real connected authority, transactional
+SQL and rotation owners; only discovery is synthesized. Linux/installed execution
+is separate from the source and offline foundation gates.
+Stop's operation-local thread-safe marker records successful commit claim, not
+COMMIT. Late worker-result/scope failure after that boundary returns uncertain.
+The parent operation owns one shielded worker-call task and retains its target
+lease through actual settlement, even on repeated cancellation. Cancellation
+retires the fence before drain; known preclaim errors retain their classification.
+No result/authority cache, mutation retry, stale original read or new timeout is
+introduced. Existing shutdown owners retain incomplete work under their budgets.
+
+HA platform_setup retains only six fixed-label module timing spans, protected
+by a short lock. The existing HA-owned import await reports first-body offset,
+body window and tail without summing nested spans or claiming the first interval
+is executor queue time. Cached and overlapping imports remain HA-owned; original
+exceptions/cancellation and awaited forwarding are unchanged. No task, authority,
+payload or entry owner is retained by these diagnostics. Native measurement is
+pending the next authorized deployment; parent roadmap 62 owns that follow-up.
+
+Catalog validation parity remains independent of presentation text: Python and
+.NET admit the frozen version-one inventory and logical variants, while display
+captions use the reviewed AppText import through a stable-identity presentation
+map. Renamed categories and user rows retain their names. Current wire names, assigned
+identities, hidden-original links and replacement recovery do not become resource
+keys. Color Field remains protected against replacement; other originals retain
+their own identity/payload while separate replacement records are restored or
+retained. See parent BACK-132 and CATALOG_PARITY_HARDENING_2026-11-25.md.
+
+Native schedule/status projection refusal is separate from storage admission.
+Known unavailable metadata and ValueError/OverflowError from pure projection
+computation raise LibraryError without poisoning the shared Library worker.
+Snapshot, authority and integrity checks stay outside that conversion; actual
+LibraryStorageError still closes admission. A transition to failed state logs
+only a controlled phase and allowlisted storage reason (otherwise other), never
+exception text, SQL, paths or payloads. Diagnostic sink failure cannot replace
+the retained operation result. This fixes an isolated failure mode; it does not
+establish the cause or resolution of an installed Unconfirmed incident.
+
+Startup receipt references are validated in blocks of at most 64 within the same
+read transaction, preserving old UNION ALL/fetchone table precedence. Every
+reference/revision, nonce, fingerprint, canonical result and integrity/deadline
+check remains required. Block maps are discarded immediately; no receipt or
+authority cache survives an admission. Library names use str.translate with the
+exact frozen ordinal table, never locale/Unicode uppercasing.
+
+NativeRead shares only overlapping next-publication projections with identical
+captured scope. HA owns the background task; failed/completed waves retire, and
+every waiter checks current scope after completion. A cancelled waiter cannot
+cancel shared work. A wave seals its requested targets after one loop turn,
+before worker submission. A late new target starts fresh work; a single-board
+read does not parse unrelated schedule dates. This groups the schedule read only: rotation scalar reads
+remain independently admitted. Selector refresh is single-flight, drops late
+schema publication on stop and discloses its existing up-to-512-item limit.
+
+Native status captures one coherent schedule/rotation pair. If its captured
+ownership changes during that read, both values are discarded and a fresh pair
+is attempted once after retained work drains. Only NativeScopeChanged admits
+that bounded retry; authority/storage failures and cancellation are never retried.
+A second turnover remains unavailable. No result or authority survives a read.
+The optional initial status projection starts through HA's async_at_started
+callback, with its unsubscribe owned by entry unload. Entity registration no
+longer awaits that metadata read; physical board first-read verification remains
+awaited before platforms. Schedule/rotation entities stay unavailable until the
+first successful projection, while current board observations keep their own
+verified coordinator state. This adds no independent timer or polling loop.
+Native status publication and presentation listeners explicitly use HA's callback
+declaration: their synchronous entity-listener notifications must execute on the
+event loop, never be dispatched by HA as executor jobs. Publication timestamps
+remain verified event metadata; the callback does not perform storage or replay.
+
+Platform timing separates HA-owned group import/forward awaits from six fixed
+local module-import spans (binary_sensor, button, sensor, calendar, native_status
+and entity). Module probes wrap the same imports in the same order, never install
+global import hooks or replace HA's cache/in-flight loader. Wall, process CPU and
+current-thread CPU are distinct; nested/concurrent spans must not be summed.
+Slow spans use the existing one-second warning threshold; fast spans remain debug.
+Labels are closed constants and contain no identities, configuration or payloads.
+Logging failure cannot replace import exceptions or alter lifecycle admission.
+
+Rotation target links deliberately retain the latest terminal run until replacement
+or archival. The native scalar status reader validates against every RunStatus:
+active/uncertain retain their distinct states; a known terminal original projects
+to idle without hydrating its definition or rewriting its receipt. Unknown status
+values remain storage-integrity failures and close Library admission. Never classify
+valid stopped/completed/replaced/empty/blocked/acknowledged evidence as corruption.
+
+The parent VestaHome docs/validation/PRODUCTION_REVIEW_2026-11-25.md records the
+fresh non-AI production review and measured native calendar expansion cost.
+Parent TODO.md's Production review roadmap owns corrective/refactoring and native
+qualification order. Selected implementations and local evidence are recorded in
+the parent docs/validation/PRODUCTION_OWNER_FIXES_2026-11-25.md. Quiet Hours
+redesign remains reverted. No schema or mutation-authority change is introduced.
+
+NativeRead is the narrow native schedule/status read owner. It captures current
+Library, service, connected owners, bindings and virtual provider on the loop;
+metadata filtering and calendar expansion run inside the existing retained
+Library worker. Connected authority is freshly captured and checked around that
+projection, followed by a closing loop-side ownership/binding check. Paused,
+replaced or retired scopes cannot return new native metadata. Privacy, range and
+occurrence limits remain unchanged. No detached worker, cache or second scheduler
+is introduced; cancellation does not release admitted work before completion.
+
+The existing rotation_save contract also admits a changed name/category on a
+retained undersized rotation only when its definition, privacy and tags are
+identical to the currently admitted record. Identity, owner, lineage and creation
+time remain with the existing writer. New/changed content and publication still
+enforce the minimum independently. This is not a new wire command or an authority
+cache; fresh prepare/execute validation and original receipt recovery remain.
+
+The parent docs/requirements/native-home-assistant.md maps the native HA packet
+to existing owners and acceptance evidence. Its spec/home-assistant-native-features.md
+owns behavior, while parent BACK-139 alone owns current remaining delivery gates.
+Earlier event/device qualification is not native action/calendar acceptance.
+
+Native HA actions use administrator/internal HA call authority and fresh
+connected Library policy as Assistant, preserving one-use permits, target gates,
+source eligibility, Quiet Hours, originals and uncertain-result recovery. They
+do not replace the linked-computer carrier or selected-origin publish bridge.
+Device triggers borrow native event/context attachment independently of Activity
+recording. Content-free status and read-only per-board calendars share a metadata
+coordinator; no extra board poll or source payload cache is introduced. Active
+rotation state has a scalar-only retained-worker read. Calendar recurrence uses
+the scheduler's timezone rules and only public active entries. See
+docs/NATIVE_HA_FEATURES.md and the parent spec/home-assistant-native-features.md.
+
+History metadata lists return the exact summaries already admitted by _run in
+that same read transaction, avoiding a second receipt/digest/metadata pass.
+Every subsequent call still opens and validates a fresh transaction; no rows or
+authority are cached between requests. Non-list reads and write commit/recovery
+fences retain their existing owners.
+
+History reads retain fresh admission and integrity validation. Empty response
+projections skip author attribution when there are no subjects; nonempty replies
+keep the existing author owner. Mixed rotation History streams metadata directly
+when no hidden-run markers exist, otherwise tests membership in bounded 128-ID
+batches and extracts JSON metadata only for visible runs. All reads share the
+caller's coherent transaction; no tombstone, authority, policy or receipt cache
+survives a projection. Existing ordering, redaction and last-30 retention remain.
+
+Continuous frontend board loading is a metadata projection owner, separate from
+mutation authority and original-only receipt recovery. See docs/FRONTEND.md and
+the parent spec/connected-access-policy-v1.md for continuation retirement rules.
+
 Connected startup admission validates each row identity and raw SQL privacy flag,
 then uses the existing Ownership constructor to freshly validate lineage, owner
 and creator together. It does not repeat those same canonical UUID parses before
@@ -1049,6 +1209,9 @@ read-only load owner for Check again; it creates no publication or polling path.
 Advanced source preview has no publication/storage owner. source_preview reuses
 the existing pure Text/VBML/logical parsers, bounds input/output, rejects duplicate
 members and repairs only comments/trailing commas. The native administrator
+command accepts optional, strictly validated Text-only alignment/character options,
+defaulting to Center/Center/AutoReplace. The browser captures them per session;
+options never confer write authority or change explicit VBML/JSON placement. The
 responder runs compilation on HA's executor and admits one worker per connection;
 disconnect, principal replacement and demotion suppress late results.
 Handler cancellation does not cancel the executor future or release its slot

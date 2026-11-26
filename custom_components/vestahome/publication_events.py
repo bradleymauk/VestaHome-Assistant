@@ -47,6 +47,9 @@ class PublicationEvents:
             or outcome not in {"published", "publish_failed", "publish_blocked"}
         ):
             return
+        from .native_action_result import record
+
+        record(self.entry_id, outcome)
         try:
             from .activity import CONTEXT
 

@@ -59,7 +59,7 @@ test('Category navigation filters saved metadata and never loads another draft o
     const categories=[{id:id(1),name:'Rotations',parent:null},{id:id(2),name:'Family',parent:id(1)},{id:id(3),name:'Birthdays',parent:id(2)}];
     navigation.update(categories,[{id:id(4),name:'Parent rotation',category_id:id(2)},{id:id(5),name:'Birthday',category_id:id(3)}]);
     navigation.select(id(3));assert.deepEqual(selector.options.map(option=>option.text),['Saved rotations','Birthday']);
-    assert.deepEqual(changes,[id(3)]);assert.equal(host.children.find(button=>button.attributes['aria-label']==='Rotations / Family / Birthdays (1)').attributes['aria-pressed'],'true');
+    assert.deepEqual(changes,[id(3)]);assert.equal(host.children.find(button=>button.attributes['aria-label']==='Saved / Family / Birthdays (1)').attributes['aria-pressed'],'true');
     navigation.sync(true);assert.equal(selector.disabled,true);assert.ok(host.children.every(button=>button.disabled));
     navigation.update(categories.slice(0,2),[]);assert.equal(navigation.selected,'');assert.equal(host.children[0].children[0].textContent,'All Rotations');
   }finally{globalThis.document=oldDocument;globalThis.Option=oldOption;}

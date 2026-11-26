@@ -21,7 +21,8 @@ test('Rotation metadata refuses changed generations, repeated cursors and cancel
 });
 test('Rotation category paths include all ancestors and reject broken or cyclic trees',()=>{
   const rows=[{id:id(1),name:'Rotations',parent:null},{id:id(2),name:'Family',parent:id(1)},{id:id(3),name:'Birthdays',parent:id(2)}];
-  assert.equal(rotationCategoryOptions(rows).find(row=>row.id===id(3)).label,'Rotations / Family / Birthdays');
+  assert.equal(rotationCategoryOptions(rows).find(row=>row.id===id(3)).label,'Saved / Family / Birthdays');
+  assert.equal(rows[0].name,'Rotations','Presentation must not rename protocol metadata');
   assert.throws(()=>rotationCategoryOptions(rows.slice(1)));
   assert.throws(()=>rotationCategoryOptions([{...rows[0],parent:id(3)},...rows.slice(1)]));
 });

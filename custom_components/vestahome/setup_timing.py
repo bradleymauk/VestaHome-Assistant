@@ -25,6 +25,8 @@ class SetupTiming:
         self.slowest_ms = self.loop_lag_ms = 0.0
         self.warned = False
         self.work_count = 0
+        self.work_total_ms = -1.0
+        self.work_summary = "unavailable"
         self.active = True
         self.deadline = self.started + _SLOW_SECONDS
         self.timer = asyncio.get_running_loop().call_later(_SLOW_SECONDS, self._warn)
@@ -36,7 +38,40 @@ class SetupTiming:
         if not self.active or self.work_count >= 16:
             return call
         self.work_count += 1
-        return SetupWork(call, self.phase, stage)
+        return SetupWork(call, self.phase, stage, report=self.record_work)
+
+    def record_work(self, stage, spans, sections):
+        """Keep only numeric attribution for the slowest completed owned job.
+
+        HA groups log records and retains only recent messages. Repeat this bounded
+        summary in the final setup row so later imports cannot hide worker costs.
+        Section clocks are inclusive; they must never be summed into elapsed work.
+        """
+        if not self.active:
+            return
+        total = sum(spans)
+        if total <= self.work_total_ms:
+            return
+        self.work_total_ms = total
+        fields = [f"stage={stage}"]
+        fields.extend(
+            f"{name}_ms={value:.1f}"
+            for name, value in zip(("queue", "executor", "work", "return"), spans, strict=True)
+        )
+        fields.extend(
+            f"{name}_ms={sections.get(name, -1.0):.1f}"
+            for name in (
+                "integrity",
+                "merge",
+                "base",
+                "item_rows",
+                "tags",
+                "rotations",
+                "catalog",
+                "connected",
+            )
+        )
+        self.work_summary = ",".join(fields)
 
     def _stage_elapsed(self, now):
         elapsed = max(0.0, (now - self.stage_started) * 1000)
@@ -83,11 +118,12 @@ class SetupTiming:
             self.loop_lag_ms = max(0.0, (now - self.deadline) * 1000)
         _write(
             logging.WARNING if slow else logging.DEBUG,
-            "VH-SETUP-TOTAL phase=%s outcome=%s total_ms=%.1f slowest=%s slowest_ms=%.1f loop_lag_ms=%.1f",
+            "VH-SETUP-TOTAL phase=%s outcome=%s total_ms=%.1f slowest=%s slowest_ms=%.1f loop_lag_ms=%.1f slow_work=%s",
             self.phase,
             outcome,
             (now - self.started) * 1000,
             self.slowest,
             self.slowest_ms,
             self.loop_lag_ms,
+            self.work_summary,
         )

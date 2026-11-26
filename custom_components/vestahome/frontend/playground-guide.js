@@ -3,6 +3,7 @@ import {actionIcon} from './action-icons.js';
 import {dialogChrome} from './dialog-chrome.js';
 import {EDIT_HISTORY_CAPACITY} from './editor.js';
 import {guideBit,GuideBitHover} from './guide-bit-hover.js';
+import {installTabNavigation} from './tab-theme.js';
 
 export const GUIDE_HISTORY_TEXT=`Ctrl+Z undoes. Ctrl+Y or Ctrl+Shift+Z redoes. Up to ${EDIT_HISTORY_CAPACITY} undo and ${EDIT_HISTORY_CAPACITY} redo states are retained. Enter moves to the first bit of the next row; Enter on the last row stays put.\n\nThis is Playground edit history, separate from published-board History in Manage. Undo and redo do not publish a board.`;
 
@@ -32,13 +33,14 @@ export class PlaygroundGuide {
       ['Copy/Paste',UI_LABELS.PlaygroundGuideClipboardHeading,UI_LABELS.PlaygroundGuideClipboardBody+'\n\nOn an HTTP connection, automatic clipboard access may be unavailable. Use the manual Copy dialog or the browser’s Ctrl+C/Ctrl+V.'],
       [UI_LABELS.History,UI_LABELS.PlaygroundGuideHistoryHeading,GUIDE_HISTORY_TEXT]
     ];
-    const select=index=>{this.bitHover?.cancel();for(const [i,page]of pages.entries())page.hidden=i!==index;for(const [i,tab]of [...tabs.children].entries()){tab.setAttribute('aria-selected',String(i===index));tab.tabIndex=i===index?0:-1;if(i===index)tab.focus();}};
+    let activePage=0;
+    const select=index=>{this.bitHover?.cancel();activePage=index;for(const [i,page]of pages.entries())page.hidden=i!==index;this.tabNavigation.sync();};
     for(const [index,[label,heading,text]]of definitions.entries()){
       const section=document.createElement('section'),h=document.createElement('h3'),p=document.createElement('p'),tab=document.createElement('button');
       h.textContent=heading;p.textContent=text;p.style.whiteSpace='pre-line';if(index===0)p.className='text-secondary';section.append(h,p);section.setAttribute('role','tabpanel');section.id=`guide-page-${index}`;section.setAttribute('aria-labelledby',`guide-tab-${index}`);section.hidden=index!==0;body.append(section);pages.push(section);
       tab.type='button';tab.id=`guide-tab-${index}`;tab.textContent=label;tab.setAttribute('role','tab');tab.setAttribute('aria-controls',section.id);tab.setAttribute('aria-selected',String(index===0));tab.tabIndex=index===0?0:-1;tabs.append(tab);tab.onclick=()=>select(index);
-      tab.onkeydown=event=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(event.key))return;event.preventDefault();select(event.key==='Home'?0:event.key==='End'?3:(index+(['ArrowRight','ArrowDown'].includes(event.key)?1:3))%4);};
     }
+    this.tabNavigation=installTabNavigation(tabs,'button',tab=>tab===tabs.children[activePage],UI_LABELS.PlaygroundGuideTitle,tab=>pages[[...tabs.children].indexOf(tab)],{orientation:'vertical'});
     const map=document.createElement('div');map.className='guide-keymap';pages[0].append(map);
     this.bitHover=new GuideBitHover(this.dialog,workspace);
     const renderKeys=()=>{map.replaceChildren();

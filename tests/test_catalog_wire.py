@@ -43,6 +43,13 @@ class CatalogWireTests(CatalogMutationFixture, unittest.TestCase):
         variants = 0
         for asset in catalog.assets:
             original = self.call("get_original", identity=asset.identity)
+            self.assertEqual(original["id"], asset.identity)
+            self.assertEqual(original["category_id"], asset.category_id)
+            self.assertEqual(original["name"], asset.name)
+            self.assertEqual(original["message"], json.loads(asset.message.to_json()))
+            self.assertTrue(original["is_original"])
+            self.assertFalse(original["hidden"])
+            self.assertIsNone(original["replacement_id"])
             self.assertEqual(original["colors"], [color for color, _ in asset.variants])
             self.assertEqual(original["color_pattern"], asset.preset_key == "FullColorSolid")
             self.assertEqual(original["color"], asset.default_color if asset.variants else None)
@@ -72,6 +79,49 @@ class CatalogWireTests(CatalogMutationFixture, unittest.TestCase):
             with self.assertRaises(LibraryError):
                 dispatch(self.store, json.dumps(request))
         self.assertEqual(self.path.read_bytes(), before)
+
+    def test_every_original_keeps_identity_and_payload_through_hidden_replacement_and_restore(self):
+        from custom_components.vestahome.domain.graphic_catalog import parse_catalog
+
+        replacements = set()
+        for asset in parse_catalog(self.text).assets:
+            with self.subTest(asset=asset.preset_key):
+                original = self.call("get_original", identity=asset.identity)
+                review = self.call("review_original", identity=asset.identity)
+                if asset.preset_key == "FullColorSolid":
+                    with self.assertRaisesRegex(LibraryError, "protected_name"):
+                        self.mutate("replace_original", review=review, message=self.message)
+                    self.assertEqual(self.call("get_original", identity=asset.identity), original)
+                    continue
+                created = self.mutate("replace_original", review=review, message=self.message)
+                identity = created["references"][0]["id"]
+                self.assertNotEqual(identity, asset.identity)
+                self.assertNotIn(identity, replacements)
+                replacements.add(identity)
+                hidden = self.call("get_original", identity=asset.identity)
+                self.assertEqual(hidden["id"], asset.identity)
+                self.assertEqual(hidden["replacement_id"], identity)
+                self.assertTrue(hidden["hidden"])
+                self.assertEqual(hidden["message"], original["message"])
+                replacement = self.call("get", identity=identity)
+                self.assertFalse(replacement["is_original"])
+                self.assertEqual(replacement["message"], self.message)
+                self.mutate(
+                    "restore_original",
+                    identity=asset.identity,
+                    revision=hidden["revision"],
+                    generation=created["generation"],
+                )
+                restored = self.call("get_original", identity=asset.identity)
+                self.assertEqual(restored["id"], original["id"])
+                self.assertEqual(restored["message"], original["message"])
+                self.assertFalse(restored["hidden"])
+                self.assertIsNone(restored["replacement_id"])
+                retained = self.call("get", identity=identity)
+                self.assertEqual(retained["message"], replacement["message"])
+                self.assertFalse(retained["trashed"])
+        self.assertEqual(len(replacements), 29)
+        self.store.validate_startup()
 
     def call(self, op, **values):
         return json.loads(dispatch(self.store, json.dumps({"op": op, **values})))

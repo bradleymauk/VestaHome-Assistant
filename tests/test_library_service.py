@@ -7,6 +7,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace as NS
 from unittest.mock import patch
 from uuid import UUID
 
@@ -22,6 +23,60 @@ from tests.test_animation_player import SocketFreeTestLoop
 
 class LibraryServiceTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
+
+    async def test_native_projection_refusal_does_not_poison_storage_or_weaken_integrity(self):
+        from custom_components.vestahome.native_read import NativeRead
+
+        await self.service.async_start()
+        self.service._schedules = NS(snapshot=lambda: dict(state="ready", entries=[]))
+        owner = NS(service=self.service, _stop_task=None, connected_schedules=None)
+        reader = NativeRead(NS(data={"vestahome_library": owner}))
+
+        def invalid_projection(_rows, _targets):
+            raise ValueError("Private synthetic projection input")
+
+        with self.assertRaisesRegex(LibraryError, "native_projection_unavailable"):
+            await reader.schedules(invalid_projection)
+        self.assertEqual(self.service.state, "ready")
+        self.assertEqual(
+            (await self.service._read(self.store.validate_startup)).collection_id,
+            self.service._startup_collection,
+        )
+        self.service._schedules.snapshot = lambda: dict(state="unavailable")
+        with self.assertRaisesRegex(LibraryError, "native_metadata_unavailable"):
+            await reader.schedules()
+        self.assertEqual(self.service.state, "ready")
+
+        def corrupt_snapshot():
+            raise LibraryStorageError("invalid_library_store")
+
+        self.service._schedules.snapshot = corrupt_snapshot
+        with self.assertRaisesRegex(LibraryStorageError, "invalid_library_store"):
+            await reader.schedules()
+        self.assertEqual(
+            self.service.state, "failed", "Storage integrity failures must still close admission."
+        )
+
+    async def test_storage_refusal_diagnostics_are_closed_and_keep_the_original_failure(self):
+        await self.service.async_start()
+
+        def refused():
+            raise LibraryStorageError("Private synthetic error input")
+
+        with self.assertLogs("custom_components.vestahome.library_service", level="ERROR") as logs:
+            with self.assertRaises(LibraryStorageError):
+                await self.service._read(refused)
+        self.assertEqual(self.service.state, "failed")
+        self.assertIn("phase=ready reason=other", logs.output[0])
+        self.assertNotIn("Private synthetic", "\n".join(logs.output))
+        await self.service.async_start()
+        with patch(
+            "custom_components.vestahome.library_service._LOGGER.error",
+            side_effect=RuntimeError("Synthetic log sink failure"),
+        ):
+            with self.assertRaises(LibraryStorageError):
+                await self.service._read(refused)
+        self.assertEqual(self.service.state, "failed")
 
     async def asyncSetUp(self):
         directory = TemporaryDirectory()

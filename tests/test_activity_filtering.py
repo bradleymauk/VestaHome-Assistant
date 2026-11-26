@@ -134,7 +134,7 @@ class ActivityPlatformLifecycleTests(unittest.IsolatedAsyncioTestCase):
         modules = {
             "homeassistant.const": NS(
                 CONF_API_KEY="api_key",
-                Platform=NS(SENSOR="sensor"),
+                Platform=NS(SENSOR="sensor", CALENDAR="calendar"),
                 EVENT_HOMEASSISTANT_STOP="stop",
             ),
             "homeassistant.exceptions": NS(ConfigEntryError=ValueError),
@@ -162,10 +162,10 @@ class ActivityPlatformLifecycleTests(unittest.IsolatedAsyncioTestCase):
                     await setup(hass, entry)
                 coordinator.async_shutdown.assert_awaited_once()
                 self.assertIsNone(entry.runtime_data)
-                unload.assert_awaited_once_with(entry, ("sensor",))
+                unload.assert_awaited_once_with(entry, ("sensor", "calendar"))
             else:
                 self.assertTrue(await setup(hass, entry))
-                forward.assert_awaited_once_with(hass, entry, ("sensor",))
+                forward.assert_awaited_once_with(hass, entry, ("sensor", "calendar"))
                 teardown = production_body(
                     ROOT / "__init__.py",
                     "async_unload_entry",

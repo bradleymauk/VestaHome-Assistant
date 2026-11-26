@@ -4,6 +4,12 @@ public static partial class AppText
 {
     #region Pinned to HA
 
+    public const string AdvancedEditorHorizontal = "Horizontal";
+    public const string AdvancedEditorVertical = "Vertical";
+    public const string AdvancedEditorUnsupported = "Unsupported characters";
+    public const string AdvancedEditorSourceTooLarge = "Source is too large. Reduce it to 131,072 characters or fewer.";
+    public const string SavedMessagesHeading = "Saved";
+
     public const string CopyLive = "Copy Live";
     public const string CopyLiveHelp = "Copy the current Live board to Playground";
     public const string LiveBoardHeading = "Live board";
@@ -39,7 +45,7 @@ public static partial class AppText
     public const string DeletedHeading = "Deleted";
     public const string RestoreMessage = "restore";
     public const string RestoreAllBundled = "restore all bundled";
-    public const string RestoreSelectedDeletedItems = "restore all selected";
+    public const string RestoreSelectedDeletedItems = "restore";
     public const string NoScheduledMessages = "no scheduled publishes";
     public const string NoTemplatesAvailable = "no templates are available";
     public const string DeleteSavedMessages = "Delete saved boards";
@@ -83,10 +89,56 @@ public static partial class AppText
     public const string ConnectedScheduleRedacted = "Private · timing only; content is unavailable";
     public const string OwnedLibraryPurge = "delete permanently";
     public const string DeleteManageItemsConfirmationTitle = "Delete permanently?";
+    public const string GraphicColorField = "Color Field";
+    public const string GraphicBirthdayCandle = "Candle";
+    public const string GraphicBirthdayCake = "Cake";
+    public const string GraphicBirthdayBalloons = "Balloons";
+    public const string GraphicSportsScoreboard = "Scoreboard";
+    public const string GraphicSportsPennant = "Pennant";
+    public const string GraphicSportsFootballField = "Football field";
+    public const string GraphicMusicGuitar = "Guitar";
+    public const string GraphicHolidayTree = "Tree";
+    public const string GraphicHolidayHeart = "Heart";
+    public const string GraphicHolidayFireworks = "Fireworks";
+    public const string GraphicHolidayUnitedStatesFlag = "U.S. flag";
+    public const string GraphicHolidayTurkey = "Turkey";
+    public const string GraphicHolidayPumpkin = "Pumpkin";
+    public const string GraphicHolidayWitchHat = "Witch hat";
+    public const string GraphicHolidayBlackCat = "Black cat";
+    public const string GraphicHolidayEaster = "Easter";
+    public const string GraphicHolidayValentinesDay = "Valentine’s Day";
+    public const string GraphicWeatherSunny = "Sunny";
+    public const string GraphicWeatherPartlyCloudy = "Partly cloudy";
+    public const string GraphicWeatherCloudy = "Cloudy";
+    public const string GraphicWeatherRain = "Rain";
+    public const string GraphicWeatherThunderstorm = "Thunderstorm";
+    public const string GraphicWeatherSnow = "Snow";
+    public const string GraphicWeatherWindy = "Windy";
+    public const string GraphicFoodCoffee = "Coffee";
+    public const string GraphicFoodWine = "Wine";
+    public const string GraphicFoodBeer = "Beer";
+    public const string GraphicFoodMargarita = "Margarita";
+    public const string GraphicFoodCheeseburger = "Cheeseburger";
+    public const string GraphicCategoryColor = "Color";
+    public const string GraphicCategoryBirthday = "Birthday";
+    public const string GraphicCategorySports = "Sports";
+    public const string GraphicCategoryMusic = "Music";
+    public const string GraphicCategoryHolidays = "Holidays";
+    public const string GraphicCategoryWeather = "Weather";
+    public const string GraphicCategoryFood = "Food";
 
     #endregion
 
     #region WPF only
+
+    public const string DeletedBulkPurgeButton = "delete permanently";
+    public const string SavedUseInEditor = "use in editor";
+    public const string DeleteSavedSelectionTitle = "Delete saved items?";
+    public static string FormatMoveSavedSelectionToDeleted(int count, bool rotations) => rotations
+        ? $"Move the {count} selected rotations to Deleted?"
+        : FormatDeleteSavedMessagesConfirmation(count);
+
+    public const string LibraryCategoryWaitForRefresh = "Wait for the Library to finish updating before adding the category.";
 
     public const string CopyLiveApplied = "Live board copied to Playground. Nothing published.";
     public const string AllLibraryCategories = "All categories";
@@ -128,6 +180,7 @@ public static partial class AppText
     public const string AdvancedEditorUseTooltip = "Resolve source validation errors before using this board in the playground.";
     public const string AdvancedEditorLocalNotice = "Advanced edits remain local until applied.";
     public const string AdvancedEditorReadyToValidate = "Changes need validation.";
+    public const string AdvancedEditorPlaygroundChanged = "The Playground changed. Reopen Advanced before applying this source.";
     public const string AdvancedEditorEmptyVbml = "Enter VBML or choose a template to preview.";
     public const string AdvancedEditorValid = "valid Flagship message · 6 rows × 22 columns · no unsupported values";
     public const string AdvancedEditorApplied = "Advanced composition applied to the playground.";
@@ -138,6 +191,7 @@ public static partial class AppText
     public const string AdvancedEditorApiReference = "Message format";
     public const string MessageLibraryHeading = ApplicationName + " library";
     public const string ManageHeading = ApplicationName + " Schedule";
+    public const string ScheduledHeading = "Scheduled";
     public const string PublishNowOptionTooltip = "Publish the current playground immediately.";
     public const string PublishScheduledOptionTooltip = "Choose a date, time, and recurrence.";
     public const string PublishRequiresBoardTooltip = "Configure a board before publishing.";
@@ -242,9 +296,9 @@ public static partial class AppText
     public const string AiComposerSavePromptTemplate = "save template";
     public const string AiComposerSavePromptTemplateDisabledTooltip =
         "Keep {{REQUEST}}, {{VALUES}}, and {{APPEARANCE}} in their labeled sections before saving.";
-    public const string AiComposerRestorePromptTemplate = "restore installed master";
+    public const string AiComposerRestorePromptTemplate = "restore bundled master";
     public const string AiComposerPromptTemplateSaved = "Prompt template saved.";
-    public const string AiComposerPromptTemplateRestored = "Installed prompt template restored.";
+    public const string AiComposerPromptTemplateRestored = "Bundled prompt template restored.";
     public const string AiComposerPromptTemplateFailed = "The prompt template could not be read or saved.";
     public const string AiComposerPromptTemplateValidationHeading = "Prompt template needs attention";
     public const string AiComposerAssistedRequestLabel = "What should the board show?";
@@ -275,10 +329,9 @@ public static partial class AppText
     public const string RestoreOriginalHelp = "Restore the bundled original with its bundled name. Any active saved replacement stays in Saved as name - revised, with a sequence number if needed. Its contents, category and position are unchanged. Already-deleted replacements stay in Deleted.";
     public static string FormatOverwriteBoard(string name, string category) => $"{name} · {category}";
     public static string FormatRestoredNameSuffix(int number) => $" (restored {number})";
-    public const string SavedMessagesHeading = "Saved";
     public const string LibraryNewCategoryDrop = AddLibraryCategory;
     public const string LibraryCategoryNameRequired = "Enter a category name of 1–80 characters.";
-    public const string LibraryCategoryNameExists = "That category already exists";
+    public const string LibraryCategoryNameExists = "Category already exists";
     public const string LibraryCategoryReorder = "Reorder category";
     public const string LibraryCategoryKeep = "Keep templates in Saved";
     public const string LibraryCategoryDeleteAll = "Delete all templates";
@@ -287,9 +340,9 @@ public static partial class AppText
     public static string FormatLibraryTemplateCount(int count) => count == 1 ? "1 template" : $"{count} templates";
     public static string FormatCategoryDeleteTitle(string? name) => $"Delete category '{name}'?";
     public static string FormatCategoryDeletion(int count) =>
-        $"It contains {FormatLibraryTemplateCount(count)}. Delete all of them, or keep them in Saved.";
+        $"It contains {count} {(count == 1 ? "board" : "boards")}. Boards will be reassigned to {SavedMessagesHeading}.";
     public const string SaveCategoryAdd = "add";
-    public const string LibraryCategoryExists = "That category already exists.";
+    public const string LibraryCategoryExists = LibraryCategoryNameExists;
     public const string BundledTemplateTooltip = "bundled";
     public const string LibraryUnsavedChanges = "Library changes are not saved. Retry before exiting; unsaved changes will be lost.";
     public const string RetryLibrarySave = "Retry save";
@@ -310,43 +363,7 @@ public static partial class AppText
     public const string BoardSelectorBusyTooltip = "A board selection change is in progress.";
     public const string BoardSelectorChooseTooltip = "Select a board or the local Playground.";
     public const string BoardSelectorLocalOnlyTooltip = "Only the local Playground is available. Use add board to configure a physical board.";
-    public const string GraphicColorField = "Color Field";
     public const string DeletedDatePrefix = "deleted: ";
-    public const string GraphicCategoryBirthday = "Birthday";
-    public const string GraphicCategorySports = "Sports";
-    public const string GraphicCategoryMusic = "Music";
-    public const string GraphicCategoryHolidays = "Holidays";
-    public const string GraphicCategoryWeather = "Weather";
-    public const string GraphicCategoryFood = "Food";
-    public const string GraphicBirthdayCandle = "Candle";
-    public const string GraphicBirthdayCake = "Cake";
-    public const string GraphicBirthdayBalloons = "Balloons";
-    public const string GraphicSportsScoreboard = "Scoreboard";
-    public const string GraphicSportsPennant = "Pennant";
-    public const string GraphicSportsFootballField = "Football field";
-    public const string GraphicMusicGuitar = "Guitar";
-    public const string GraphicHolidayTree = "Tree";
-    public const string GraphicHolidayHeart = "Heart";
-    public const string GraphicHolidayFireworks = "Fireworks";
-    public const string GraphicHolidayUnitedStatesFlag = "U.S. flag";
-    public const string GraphicHolidayTurkey = "Turkey";
-    public const string GraphicHolidayPumpkin = "Pumpkin";
-    public const string GraphicHolidayWitchHat = "Witch hat";
-    public const string GraphicHolidayBlackCat = "Black cat";
-    public const string GraphicHolidayEaster = "Easter";
-    public const string GraphicHolidayValentinesDay = "Valentine’s Day";
-    public const string GraphicWeatherSunny = "Sunny";
-    public const string GraphicWeatherPartlyCloudy = "Partly cloudy";
-    public const string GraphicWeatherCloudy = "Cloudy";
-    public const string GraphicWeatherRain = "Rain";
-    public const string GraphicWeatherThunderstorm = "Thunderstorm";
-    public const string GraphicWeatherSnow = "Snow";
-    public const string GraphicWeatherWindy = "Windy";
-    public const string GraphicFoodCoffee = "Coffee";
-    public const string GraphicFoodWine = "Wine";
-    public const string GraphicFoodBeer = "Beer";
-    public const string GraphicFoodMargarita = "Margarita";
-    public const string GraphicFoodCheeseburger = "Cheeseburger";
     public const string TemplateWelcomeName = "Warm welcome";
     public const string TemplateWelcomeCategory = "Welcome";
     public const string TemplateWelcomeDescription = "A centered welcome for guests or a visiting team.";
@@ -380,7 +397,8 @@ public static partial class AppText
     public static string FormatHistoryDisplayName(string name) => name.StartsWith(PublishedHistoryPrefix, StringComparison.Ordinal)
         ? name[PublishedHistoryPrefix.Length..] : name;
     public static string FormatObservedHistoryName(string boardName) => $"Observed on {boardName}";
-    public static string FormatScheduledMessageName(DateTime timestamp) => $"Scheduled {FormatDisplayDateTime(timestamp)}";
+    public static string FormatScheduledMessageName(DateTime timestamp) =>
+        $"Scheduled {timestamp.ToString(FriendlyDateTimeFormat, System.Globalization.CultureInfo.CurrentCulture)}";
     public static string FormatStartupMissedScheduleAlert(int count) => count == 1
         ? "A scheduled publish is in the past and needs your attention."
         : $"{count} scheduled publishes are in the past and need your attention.";
