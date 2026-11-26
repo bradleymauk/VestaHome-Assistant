@@ -53,6 +53,7 @@ class BoardCoordinator(PresentationSource, DataUpdateCoordinator[LogicalMessage]
         self._readback_status = ReadbackStatus.IDLE
         self.last_observed_at = None
         self._presentation_listeners = {}
+        self._metadata_listeners = {}
         self._history = (
             PublishHistory(
                 history_owner.service,

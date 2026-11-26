@@ -47,6 +47,7 @@ class PlaygroundCoordinator(PresentationSource):
         self._action_provider = action_provider
         self._closing = False
         self._presentation_listeners = {}
+        self._metadata_listeners = {}
         self._write_task = None
         self._snapshot = None
         self._visual_transition = None

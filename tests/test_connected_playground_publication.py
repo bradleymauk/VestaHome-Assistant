@@ -110,6 +110,26 @@ class ConnectedPlaygroundPublicationTests(
             options={},
         )
 
+    async def test_passive_metadata_observer_does_not_acquire_content_view_or_polling(self):
+        target = await self.virtual(history=False)
+        updates, closes = [], []
+        with patch.object(
+            target, "_attach_presentation", side_effect=AssertionError("No content-view admission")
+        ):
+            remove = target.async_add_metadata_listener(
+                lambda: updates.append(True), lambda: closes.append(True)
+            )
+            self.assertFalse(target._presentation_listeners)
+            self.assertEqual(len(target._metadata_listeners), 1)
+            target._notify_presentation()
+            self.assertEqual(updates, [True])
+            self.assertIsNone(remove())
+            self.assertIsNone(remove())
+            self.assertFalse(target._metadata_listeners)
+            target._notify_presentation()
+            self.assertEqual(updates, [True])
+            self.assertEqual(closes, [])
+
     async def test_playground_ack_runs_selected_action_once_and_current_reads_do_not_repeat_it(
         self,
     ):

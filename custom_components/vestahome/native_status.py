@@ -47,7 +47,7 @@ class NativeStatus(DataUpdateCoordinator):
             await self.async_refresh()
 
     def current(self):
-        return self.entry.runtime_data is self.board and not self.board.closed
+        return getattr(self.entry, "runtime_data", None) is self.board and not self.board.closed
 
     @callback
     def push(self):
@@ -93,7 +93,7 @@ def owner(hass, entry):
         return status
     status = owners[entry.entry_id] = NativeStatus(hass, entry)
     entry.async_on_unload(hass.bus.async_listen("vestahome_published", status.publication))
-    entry.async_on_unload(status.board.async_add_presentation_listener(status.push, status.push))
+    entry.async_on_unload(status.board.async_add_metadata_listener(status.push, status.push))
 
     @callback
     def retire():

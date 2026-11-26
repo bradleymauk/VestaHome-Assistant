@@ -34,7 +34,7 @@ class BoardScheduleCalendar(CoordinatorEntity, CalendarEntity):
     @property
     def available(self):
         return (
-            self.entry.runtime_data is self.board
+            getattr(self.entry, "runtime_data", None) is self.board
             and not self.board.closed
             and self.coordinator.last_update_success
         )

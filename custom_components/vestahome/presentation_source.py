@@ -42,10 +42,27 @@ class PresentationSource:
         return remove
 
     @callback
+    def async_add_metadata_listener(self, update, close):
+        """Observe settled state without content-view, History or polling admission."""
+        if self.closed or len(self._metadata_listeners) >= MAX_PRESENTATION_LISTENERS:
+            raise OperationBusy()
+        token = object()
+        self._metadata_listeners[token] = (update, close)
+
+        @callback
+        def remove():
+            self._metadata_listeners.pop(token, None)
+
+        return remove
+
+    @callback
     def _notify_presentation(self):
         if self.closed:
             return
-        for update, close in list(self._presentation_listeners.values()):
+        for update, close in [
+            *self._presentation_listeners.values(),
+            *self._metadata_listeners.values(),
+        ]:
             try:
                 update()
             except Exception:
@@ -62,5 +79,8 @@ class PresentationSource:
 
     @callback
     def _close_presentations(self):
-        for _, close in list(self._presentation_listeners.values()):
+        for _, close in [
+            *self._presentation_listeners.values(),
+            *self._metadata_listeners.values(),
+        ]:
             self._close_presentation(close)

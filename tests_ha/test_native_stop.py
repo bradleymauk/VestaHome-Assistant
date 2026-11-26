@@ -50,27 +50,24 @@ async def native_stop(hass, playground, monkeypatch):
     virtual = NS(identity=str(target), native=playground.entry_id)
     calls = []
 
-    class TargetDiscovery:
-        def __getattr__(self, name):
-            return getattr(connected, name)
+    original_request = connected.request
 
-        async def request(self, actor, payload, check):
-            check()
-            op = json.loads(payload)["op"]
-            calls.append(op)
-            if op == "policy":
-                result = json.loads(await connected.request(actor, payload, check))["result"]
-            elif op == "targets":
-                await connected._call(lambda: connected.authority.capture(actor).check(), read=True)
-                result = json.dumps({"result": {"targets": [{"id": str(target)}]}})
-            else:
-                raise AssertionError("Stop must not prepare, publish, acknowledge or replay.")
-            check()
-            return result
+    async def request(actor, payload, check):
+        check()
+        op = json.loads(payload)["op"]
+        calls.append(op)
+        if op == "policy":
+            result = await original_request(actor, payload, check)
+        elif op == "targets":
+            await connected._call(lambda: connected.authority.capture(actor).check(), read=True)
+            result = json.dumps({"result": {"targets": [{"id": str(target)}]}})
+        else:
+            raise AssertionError("Stop must not prepare, publish, acknowledge or replay.")
+        check()
+        return result
 
-    proxy = TargetDiscovery()
     host = ConnectedRotationHost(
-        proxy, lambda entry_id: board if entry_id == playground.entry_id else None
+        connected, lambda entry_id: board if entry_id == playground.entry_id else None
     )
     # Blank sources are immutable and admitted by the domain. The seed callback
     # supplies data availability only; actual authority/transactions stay intact.
@@ -106,7 +103,7 @@ async def native_stop(hass, playground, monkeypatch):
         return await host.call(store.original, candidate.id)
 
     with monkeypatch.context() as changes:
-        changes.setattr(library, "connected_library", proxy)
+        changes.setattr(connected, "request", request)
         changes.setattr(library, "connected_rotations", host)
         changes.setattr(library, "connected_schedules", NS(bindings=lambda: binding))
         changes.setattr(library, "assistant_playground", lambda: virtual, raising=False)
