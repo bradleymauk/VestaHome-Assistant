@@ -478,3 +478,22 @@ key, failed/cancelled/abandoned verification, before/after duplicate checks,
 concurrent edits and real entry reload with old-coordinator shutdown. Reload
 scheduling assertions and an actual isolated reload test are separate; no live
 network or production persistence is involved.
+
+## Native integration delivery qualification — 2026-11-26
+
+Candidate 1a61cf4 passes 363 native Linux cases and 11 separate HTTP cases in
+GitHub Validation run 45860732772. This includes registered calendar service over
+real disposable schedule SQL, privacy/digest refusal, real user demotion, Stop
+pre/postclaim faults and cancellation, unload/reload and retired metadata reads.
+Fixture discovery/seed seams remain explicit; this does not establish installed
+hardware, all manual flows or public release acceptance.
+
+Calendar's HTTP dependency registers actual native services/routes in the
+socket-denied HA lane. Only HomeAssistantHTTP._async_create_server is replaced
+with a synthetic server; no socket allowance, fake calendar platform or real HA
+connection is introduced. The separate HTTP lane retains actual private-loopback
+transport. Native pytest uses the same two exact pinned HA 2026.10.1 aiohttp
+AppKey/RequestKey compatibility warning scopes already reviewed for that lane;
+product warnings and all other warnings remain fatal. The environment lock still
+requires re-review on any baseline upgrade. Existing subscriber capacity and
+History tests remain unchanged: passive metadata does not count as a content view.

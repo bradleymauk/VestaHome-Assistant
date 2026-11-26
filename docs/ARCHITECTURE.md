@@ -1,5 +1,13 @@
 # Python foundation and boundaries
 
+Native status uses PresentationSource's bounded passive metadata registry. It
+does not acquire the active content-view registry, websocket capacity, History
+observation baseline or physical polling listener. Both registries receive
+settled notifications and owned teardown; the native coordinator still owns its
+existing metadata-only interval. Native owner retirement is a synchronous HA
+callback returning None; HA removes runtime_data after unloading, so retained
+status/calendar instances treat a missing runtime as retired/unavailable.
+
 The platform timing split retains HA's native async_pause_setup /
 WAIT_IMPORT_PLATFORMS context around the awaited uncached public loader call.
 Native forwarding otherwise sees cached modules and cannot account for that

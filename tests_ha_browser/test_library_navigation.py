@@ -72,7 +72,7 @@ async def test_boards_deleted_navigation_and_reload_preserve_saved_content_and_d
         publish.assert_not_called()
 
 
-async def test_saved_shift_navigation_loads_adjacent_page_without_retaining_selection(
+async def test_saved_shift_navigation_appends_rows_and_keeps_the_continuous_range(
     installation, browser_page, hass
 ):
     for index in range(34):
@@ -90,19 +90,27 @@ async def test_saved_shift_navigation_loads_adjacent_page_without_retaining_sele
         await expect(choices.first).to_have_attribute("aria-pressed", "true")
         await page.keyboard.press("Shift+End")
         await expect(selected).to_have_count(32)
+        # End selected the loaded endpoint. Scrolling it into view may already
+        # append the next chunk, so a dynamic .last is no longer that endpoint.
+        endpoint = library.locator(f'[data-items] [data-item="{first_page[-1]}"]')
+        await expect(endpoint).to_be_focused()
+        await page.keyboard.press("Shift+ArrowDown")
+        await expect(choices).to_have_count(34)
+        await expect(choices.nth(32)).to_be_focused()
+        await expect(selected).to_have_count(33)
+        assert (
+            await choices.evaluate_all("rows=>rows.slice(0,32).map(row=>row.dataset.item)")
+            == first_page
+        )
+        await page.keyboard.press("Shift+ArrowDown")
+        await expect(selected).to_have_count(34)
         await expect(choices.last).to_be_focused()
-        await page.keyboard.press("Shift+ArrowDown")
-        await expect(choices).to_have_count(2)
-        await expect(choices.first).to_be_focused()
-        await expect(selected).to_have_count(1)
-        assert await selected.first.get_attribute("data-item") not in first_page
-        await page.keyboard.press("Shift+ArrowDown")
-        await expect(selected).to_have_count(2)
-        await choices.first.focus()
         await page.keyboard.press("Shift+ArrowUp")
-        await expect(choices).to_have_count(32)
-        await expect(choices.last).to_be_focused()
+        await expect(choices).to_have_count(34)
+        await expect(choices.nth(32)).to_be_focused()
+        await expect(selected).to_have_count(33)
+        await choices.first.click()
         await expect(selected).to_have_count(1)
-        assert await selected.first.get_attribute("data-item") == first_page[-1]
+        assert await selected.first.get_attribute("data-item") == first_page[0]
         await expect(library.locator("[data-items]")).to_have_attribute("tabindex", "-1")
         publish.assert_not_called()

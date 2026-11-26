@@ -19,6 +19,15 @@ explicit boundaries; these do not establish mutation-admission or installed
 acceptance. Native Linux execution and final delivery evidence will be recorded
 before closing their owning slices.
 
+Native repair candidate 1a61cf4 now passes all 363 required Linux HA cases and
+11 separate real loopback HTTP cases in run 45860732772. Earlier attempts
+8b60e06/e372a35 remain failed evidence, not passes. The native run reproduced and
+resolved real unload-result, retired-runtime and passive-observer defects;
+status observation no longer acquires content-view/History/polling admission.
+The registered-service/actual-SQL calendar cases and full Stop native matrix now
+execute successfully. Browser matrices, exhaustive OS shards, final immutable
+imports and installed deployment remain separate until their current runs pass.
+
 ## Previous candidate evidence
 
 2026-11-26 actual connected calendar SQL: three new offline cases retain real
