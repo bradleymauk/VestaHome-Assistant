@@ -229,6 +229,7 @@ async def test_native_status_owner_retires_on_unload_and_reloads_fresh(hass, pla
     assert current is not prior and current.current()
 
 
+@pytest.mark.parametrize("playground", ["before_start"], indirect=True)
 async def test_native_initial_metadata_waits_until_ha_started(hass, playground, monkeypatch):
     from custom_components.vestahome.native_status import owner
 
@@ -266,6 +267,7 @@ async def test_native_publication_listener_updates_only_on_ha_loop(hass, playgro
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("playground", ["before_start"], indirect=True)
 async def test_native_initial_metadata_unload_cancels_pending_started_callback(
     hass, playground, monkeypatch
 ):
@@ -312,7 +314,9 @@ async def test_native_status_calendar_and_response_action(hass, loaded, playgrou
 
 async def test_device_trigger_works_with_activity_recording_disabled(hass, playground):
     registry = device_registry.async_get(hass)
-    device = registry.async_get_device(identifiers={(DOMAIN, playground.entry_id)})
+    device = registry.async_get_device_by_identifier(
+        (DOMAIN, playground.entry_id), playground.entry_id
+    )
     assert device is not None
     triggers = await async_get_triggers(hass, device.id)
     assert {"published", "observed", "schedule_skipped"} <= {row["type"] for row in triggers}
@@ -399,8 +403,8 @@ async def test_native_entry_unload_during_source_read_refuses_prepare(
 
 
 async def test_native_trigger_filters_target_and_kind_and_detaches(hass, playground):
-    device = device_registry.async_get(hass).async_get_device(
-        identifiers={(DOMAIN, playground.entry_id)}
+    device = device_registry.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, playground.entry_id), playground.entry_id
     )
     assert device is not None
     invoked = AsyncMock()

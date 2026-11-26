@@ -27,7 +27,11 @@ from tests_ha.ws_helpers import connection
 
 
 @pytest.fixture
-async def playground(hass):
+async def playground(hass, request):
+    if getattr(request, "param", None) == "before_start":
+        from homeassistant.core import CoreState
+
+        hass.state = CoreState.not_running
     entry = MockConfigEntry(
         domain="vestahome",
         title="Playground",

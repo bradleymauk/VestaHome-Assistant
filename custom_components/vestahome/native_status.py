@@ -94,9 +94,15 @@ def owner(hass, entry):
     status = owners[entry.entry_id] = NativeStatus(hass, entry)
     entry.async_on_unload(hass.bus.async_listen("vestahome_published", status.publication))
     entry.async_on_unload(status.board.async_add_presentation_listener(status.push, status.push))
-    entry.async_on_unload(
-        lambda: owners.pop(entry.entry_id, None) if owners.get(entry.entry_id) is status else None
-    )
+
+    @callback
+    def retire():
+        # HA interprets a non-None unload result as an awaitable. Removing this
+        # exact owner is synchronous and must not return the removed instance.
+        if owners.get(entry.entry_id) is status:
+            owners.pop(entry.entry_id)
+
+    entry.async_on_unload(retire)
     return status
 
 

@@ -59,7 +59,7 @@ async def native_stop(hass, playground, monkeypatch):
             op = json.loads(payload)["op"]
             calls.append(op)
             if op == "policy":
-                result = await connected.request(actor, payload, check)
+                result = json.loads(await connected.request(actor, payload, check))["result"]
             elif op == "targets":
                 await connected._call(lambda: connected.authority.capture(actor).check(), read=True)
                 result = json.dumps({"result": {"targets": [{"id": str(target)}]}})
