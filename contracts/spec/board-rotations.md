@@ -168,6 +168,13 @@ outer horizontal scrollbar. Carousel interaction selects its containing rotation
 Ctrl/Shift selection supports restoring or confirmed purging of the captured set.
 Saved and Deleted show an empty rotation category only after its current row
 projection has loaded.
+Windows Browse, Saved and Deleted share the same rotation viewport coordinator.
+It requests a bounded continuation within one viewport of the loaded end, so
+keyboard navigation need not reach the final pixel before more rows arrive.
+Windows retains one scroll-edge read intent while a rotation projection is busy.
+After settlement it rechecks the active section, category and current viewport;
+scrolling away or leaving the view cancels that intent. Each continuation uses
+the existing bounded definition read and current authority/generation checks.
 Each item retains its existing authority, revision and original-receipt checks;
 changed authority or uncertainty stops the remaining batch without replaying it.
 Existing collision recovery and retained-original behavior apply. Local display
@@ -310,16 +317,19 @@ A rotation has stable identity and metadata, ordered occurrences, frequency and
 total duration. Each occurrence references the stable Library board identity and
 captures complete logical 6 by 22 content and its transition. Names are labels,
 never foreign keys. Changing a source selection later cannot mutate an already captured occurrence.
-Empty and one-board drafts are allowed; saving, explicitly publishing or scheduling
+Empty and one-board drafts are allowed; saving new/changed content, explicitly publishing or scheduling
 requires at least two included occurrences. Disabled actions explain this minimum
 in their tooltips. Repeated boards remain allowed. If source deletion reduces an active run to fewer
 than two included occurrences, stop future members and leave the last displayed
 board. Retained/pruned definitions and originals remain readable for recovery.
-An existing retained rotation may change category even with zero or one remaining
+An existing retained rotation may change its name/category even with zero or one remaining
 occurrence. This is a metadata-only operation: preserve its exact definition,
-identity, name, ownership, privacy, tags and creation time, and verify the current
+identity, ownership, privacy, tags and creation time, and verify the current
 revision, destination and source access. It does not restore membership or admit
-a new save, publication or schedule. WPF and HA must enforce the same boundary.
+a new content save, publication or schedule. A submitted definition, privacy or
+tag change cannot use this exception; an unchanged no-op is not a new save.
+WPF and HA must enforce the same boundary, including fresh pre-write permission,
+revision and source checks and original-only recovery for a lost execute reply.
 Service admission enforces the minimum independently of UI state. Deletion with
 one remaining occurrence interrupts the run; zero remaining occurrences use the
 existing empty outcome. An already claimed delivery settles before termination:
@@ -474,6 +484,12 @@ case-insensitive sibling name collisions. Removing a folder reparents contained
 saved/trashed definitions and child folders to its parent atomically; collision
 or insufficient content authority refuses the whole change. Deleting a category
 does not delete its rotations or grant access to another user's private content.
+WPF displays the default root folder as Saved, matching Boards. The section/tab
+remains Rotations. A flat category's confirmation says "It contains n rotations.
+Rotations will be reassigned to Saved." Root identity, stored/transport root name
+and revision rules remain compatible; display aliasing never renames protocol
+metadata or rewrites existing records. Existing nested-folder reparenting remains
+unchanged, with its actual destination name used in confirmation when applicable.
 Definition edits preserve authoritative tags; explicit tag replacement clears or
 replaces them under the same content edit roles/confirmation as the definition.
 

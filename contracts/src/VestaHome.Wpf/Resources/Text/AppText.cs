@@ -144,6 +144,7 @@ public static partial class AppText
         $"{boardName} ({deviceType} / {providerKind}): {message}";
     public const string ToastNotificationsLabel = "Enable toast notifications";
     public const string RunAtStartupLabel = "Start " + ApplicationName + " with Windows";
+    public const string ToastOpenAction = "open";
     public const string ToastDurationLabel = "Toast duration (1–30s)";
     public const string TestToast = "test toast";
     public const string TestToastTitle = ApplicationName + " notification";

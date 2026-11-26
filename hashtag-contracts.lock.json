@@ -1,7 +1,7 @@
 {
   "version": 1,
   "files": {
-    "spec/library-hashtags.md": "64a3107d48f44d0df9e01df59ddef097944089d3a82c7c458c87ffcbabfcf958",
+    "spec/library-hashtags.md": "6b1f171304fc25cf927c0ea41186f189fedf98b0759d68f09fa078e4afa51d0c",
     "spec/hashtag-characters-v1.json": "58a945ebcaf1814971c6d4098e3dc49162388cffa15b323de0b8554852fefcd2",
     "spec/hashtag-casefold-v1.json": "883a5110ad92c3276c841a3bbdf07eb5b3623603de1c522a90b5cd869aa580e8",
     "spec/test-vectors/library-hashtags-v1.json": "8bb6fe800f5d1fe2ed7e8cc965b0c471974b694728b2db66dd6f978dc65db3f1",

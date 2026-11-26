@@ -341,6 +341,67 @@ async def test_device_trigger_works_with_activity_recording_disabled(hass, playg
         remove()
 
 
+async def test_real_automation_attaches_device_trigger_without_activity_recording(hass, playground):
+    device = device_registry.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, playground.entry_id), playground.entry_id
+    )
+    assert device is not None
+    captured = []
+
+    async def capture(call):
+        captured.append(call)
+
+    hass.services.async_register("synthetic", "capture_native_trigger", capture)
+    hass.config_entries.async_update_entry(
+        playground, options={**playground.options, OPTION: dict.fromkeys(DEFAULTS, False)}
+    )
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": [
+                {
+                    "id": "native-observed-qualification",
+                    "alias": "Native observed qualification",
+                    "triggers": [
+                        {
+                            "trigger": "device",
+                            "domain": DOMAIN,
+                            "device_id": device.id,
+                            "type": "observed",
+                        }
+                    ],
+                    "actions": [
+                        {
+                            "action": "synthetic.capture_native_trigger",
+                            "data": {"entry_id": "{{ trigger.event.data.entry_id }}"},
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+    entity_id = "automation.native_observed_qualification"
+    assert hass.states.get(entity_id).state == "on"
+    hass.bus.async_fire(EVENT, {"entry_id": str(uuid4()), "kind": "observed"})
+    emit(hass, playground.entry_id, "published")
+    await hass.async_block_till_done()
+    assert not captured
+    context = Context()
+    emit(hass, playground.entry_id, "observed", context=context)
+    await hass.async_block_till_done()
+    assert len(captured) == 1
+    assert captured[0].data == {"entry_id": playground.entry_id}
+    assert captured[0].context.parent_id == context.id
+    await hass.services.async_call(
+        "automation", "turn_off", {"entity_id": entity_id}, blocking=True
+    )
+    emit(hass, playground.entry_id, "observed")
+    await hass.async_block_till_done()
+    assert len(captured) == 1
+
+
 @pytest.mark.parametrize("service", ["publish_saved_board", "start_rotation"])
 @pytest.mark.parametrize("review", ["quiet", "conflict"])
 async def test_native_review_required_never_executes_or_looks_up_an_original(

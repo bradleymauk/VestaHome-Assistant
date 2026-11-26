@@ -46,6 +46,7 @@ export const ROTATION_LABELS=Object.freeze({
   DeleteSavedRotations:'Delete saved rotations?',
   UseInEditor:'use in editor',
   NoSavedRotations:SHARED_UI_LABELS.NoSavedRotations,
+  NoRotationsInCategory:SHARED_UI_LABELS.NoRotationsInCategory,
   NoDeletedRotations:'no deleted rotations',
   DeletedRotationsHeading:'Deleted rotations',
   UnknownDeletedAuthor:SHARED_UI_LABELS.UnknownAuthor,

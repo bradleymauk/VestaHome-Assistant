@@ -90,12 +90,18 @@ administrator/service/script admission, response variables, causal suppression,
 lost-reply original lookup and Activity-independent device triggers. The additional
 2026-11-26 fixtures cover Quiet Hours/conflict refusal, cancellation context cleanup,
 entry unload during source admission, trigger target/kind filtering and detachment,
-and native calendar late-result/privacy boundaries. They are authored and checked
-for lint/format/syntax, NOT executed by the Windows foundation gate. Calendar
-method fixtures use real HA base classes with a synthetic projection seam; they
-do not establish the complete registered calendar API/privacy/DST matrix. Native
-stop/foreign/uncertain outcomes, registry disable/rename/refusal and full range/
-calendar acceptance remain open. The parent BACK-139 owns the remaining native
+and native calendar late-result/privacy boundaries. They execute in the required
+Linux lane, never in the Windows foundation gate. Calendar method fixtures retain
+their synthetic projection seam; separate registered-calendar cases compose real
+service/entity permissions, privacy/DST/range rejection and disposable SQL reads.
+The 8591f84 main candidate passed all 364 native and 11 separate HTTP cases in
+Validation 45861874193, including Stop foreign/uncertain/rollback/cancellation
+and registry lifecycle cases. A further real automation regression attaches the
+device trigger through HA's automation component, checks target/type filtering,
+recording-off execution and causal parent, then detaches it on turn-off. Its exact
+current Linux result remains required; lint or source presence is not execution.
+These isolated results do not establish final installed or physical acceptance.
+The parent BACK-139 owns the remaining native
 packet and installed Playground checklist; see its requirement mapping in
 docs/requirements/native-home-assistant.md. Reuse this isolated Linux environment,
 never the owner's live HA, credentials or physical boards, for those native tests.

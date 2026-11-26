@@ -679,6 +679,11 @@ each selected contract. `contracts/` contains byte-for-byte LF snapshots, not a
 second specification owner. The pinned WPF AppText source subset additionally
 owns matching command-bar wording/case, generated into shared-labels.js; HA-only
 messages remain local. Normal tests/checks never download or update these inputs.
+The 2026-11-26 reviewed promotion pins committed VestaHome main source at
+956904e156513fbb87f32863045411876be8cc81 and retires the temporary text overrides.
+Every declaration in an imported `Pinned to HA` region must exactly match the
+explicit label allowlist; the offline gate rejects missing or extra declarations.
+Independent adoption, rotation and hashtag evidence retains its own import owner.
 An explicit offline import reads committed Git blobs from a supplied source checkout:
 
 ```powershell

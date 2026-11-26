@@ -10,60 +10,10 @@ namespace VestaHome.Wpf.Services.Messages;
 internal static class PlaygroundAssetCatalog
 {
     public static IReadOnlyList<GraphicCategoryOption> CreateGraphicCategories() =>
-    [
-        new(AppText.Color,
-        [
-            new(AppText.GraphicColorField, VestaboardGraphicPreset.FullColorSolid, true),
-        ]),
-        new(AppText.GraphicCategoryBirthday,
-        [
-            new(AppText.GraphicBirthdayCandle, VestaboardGraphicPreset.BirthdayCandle, true),
-            new(AppText.GraphicBirthdayCake, VestaboardGraphicPreset.BirthdayCake, true),
-            new(AppText.GraphicBirthdayBalloons, VestaboardGraphicPreset.BirthdayBalloons, false),
-        ]),
-        new(AppText.GraphicCategorySports,
-        [
-            new(AppText.GraphicSportsScoreboard, VestaboardGraphicPreset.SportsScoreboard, true),
-            new(AppText.GraphicSportsPennant, VestaboardGraphicPreset.SportsPennant, true),
-            new(AppText.GraphicSportsFootballField, VestaboardGraphicPreset.SportsFootballField, false),
-        ]),
-        new(AppText.GraphicCategoryMusic,
-        [
-            new(AppText.GraphicMusicGuitar, VestaboardGraphicPreset.MusicGuitar, false),
-        ]),
-        new(AppText.GraphicCategoryHolidays,
-        [
-            new(AppText.GraphicHolidayTree, VestaboardGraphicPreset.HolidayTree, false),
-            new(AppText.GraphicHolidayHeart, VestaboardGraphicPreset.HolidayHeart, true,
-                DefaultColor: VestaboardBitValue.Red),
-            new(AppText.GraphicHolidayFireworks, VestaboardGraphicPreset.HolidayFireworks, false),
-            new(AppText.GraphicHolidayUnitedStatesFlag, VestaboardGraphicPreset.HolidayUnitedStatesFlag, false),
-            new(AppText.GraphicHolidayTurkey, VestaboardGraphicPreset.HolidayTurkey, false),
-            new(AppText.GraphicHolidayPumpkin, VestaboardGraphicPreset.HolidayPumpkin, false),
-            new(AppText.GraphicHolidayWitchHat, VestaboardGraphicPreset.HolidayWitchHat, false),
-            new(AppText.GraphicHolidayBlackCat, VestaboardGraphicPreset.HolidayBlackCat, false),
-            new(AppText.GraphicHolidayEaster, VestaboardGraphicPreset.HolidayEaster, false),
-            new(AppText.GraphicHolidayValentinesDay, VestaboardGraphicPreset.HolidayValentinesDay, false),
-        ]),
-        new(AppText.GraphicCategoryWeather,
-        [
-            new(AppText.GraphicWeatherSunny, VestaboardGraphicPreset.WeatherSunny, false),
-            new(AppText.GraphicWeatherPartlyCloudy, VestaboardGraphicPreset.WeatherPartlyCloudy, false),
-            new(AppText.GraphicWeatherCloudy, VestaboardGraphicPreset.WeatherCloudy, false),
-            new(AppText.GraphicWeatherRain, VestaboardGraphicPreset.WeatherRain, false),
-            new(AppText.GraphicWeatherThunderstorm, VestaboardGraphicPreset.WeatherThunderstorm, false),
-            new(AppText.GraphicWeatherSnow, VestaboardGraphicPreset.WeatherSnow, false),
-            new(AppText.GraphicWeatherWindy, VestaboardGraphicPreset.WeatherWindy, false),
-        ]),
-        new(AppText.GraphicCategoryFood,
-        [
-            new(AppText.GraphicFoodCoffee, VestaboardGraphicPreset.FoodCoffee, false),
-            new(AppText.GraphicFoodWine, VestaboardGraphicPreset.FoodWine, false),
-            new(AppText.GraphicFoodBeer, VestaboardGraphicPreset.FoodBeer, false),
-            new(AppText.GraphicFoodMargarita, VestaboardGraphicPreset.FoodMargarita, false),
-            new(AppText.GraphicFoodCheeseburger, VestaboardGraphicPreset.FoodCheeseburger, false),
-        ]),
-    ];
+        BundledGraphicCatalog.Categories.Select(static category => new GraphicCategoryOption(CatalogDisplayText.Category(category.Id, category.Name),
+            category.Assets.Select(static asset => new GraphicPresetOption(
+                CatalogDisplayText.Preset(asset.Preset),
+                asset.Preset, asset.SupportsColor, asset.DeviceType, asset.DefaultColor)).ToArray())).ToArray();
 
     public static IReadOnlyList<GraphicColorOption> CreateGraphicColors() =>
     [

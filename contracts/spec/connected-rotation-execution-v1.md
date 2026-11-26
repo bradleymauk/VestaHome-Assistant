@@ -58,6 +58,35 @@ timestamps and the corresponding logical entries with per-entry transitions.
 Planned, skipped and uncertain content is excluded. Display name/accent resolves
 the original publisher dynamically. The run ledger is the History evidence;
 rotation slots do not create duplicate ordinary single-board History records.
+Rotation admission can capture a saver for each occurrence when its authorized
+source still matches the captured content. History detail projects the optional
+`record.last_savers` array in the same order as the acknowledged page entries.
+Null entries represent unknown attribution. Captured savers survive later
+edits and deletion of the source, independently of the run's publisher.
+
+### Connected publication notifications
+
+The authenticated connection descriptor advertises `rotation-deliveries-v1`.
+On a current content-approved Resume, `rotation_deliveries` takes version 2,
+collection, and the previous `after` position, `epoch` and `token`. All three
+position fields are null to start at the current head. The response echoes
+collection and returns epoch, position, token, gap, more and deliveries.
+Rows carry position, token, run UUID, display name and a first-delivery flag.
+The feed exposes neither logical board content nor publisher identity.
+
+Home Assistant appends one row in the same transaction as a confirmed slot
+settlement. It retains the latest 4,096 deliveries and returns up to 64 per
+page in ascending position order, independently of History visibility and
+retention. Retention gaps return available later rows and set gap. A mismatched
+epoch or retained position token, or a position ahead of the store, returns
+the new baseline with gap and no replay.
+
+WPF retains its cursor across reconnects for the same collection, client and
+effective group during the desktop session. An initial baseline does not
+replay past sends. An immediate first acknowledgment and its feed row share
+the same run identity and produce one toast. WPF reports feed gaps and
+continues with recoverable deliveries. Older peers retain the bounded
+History-based behavior.
 
 The HA controller's `rotation_history_mixed` refresh projects normal captures
 and acknowledged rotations into one newest-first list, globally limited to 30.
@@ -207,3 +236,10 @@ of compact UTF-8 logical definition JSON. Both implementations reject exceeding
 either limit before dispatch. Recovery codecs may retain a larger historical
 metadata definition; retaining it does not authorize execution. Authority loss
 clears captured private editor drafts, including an in-flight New action.
+# Background recovery read admission
+
+A busy carrier has not performed its recovery read. Background startup inspection
+defers without treating that as malformed data or confirmed absence of a hold.
+Publication preparation must refuse until inspection succeeds; deferral cannot
+authorize a prepare, execute or replay. Existing uncertain-original retention and
+actor/context checks remain mandatory.

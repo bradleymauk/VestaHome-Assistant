@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -10,6 +11,18 @@ from tools import import_contracts
 
 
 class ContractDeliveryTests(unittest.TestCase):
+    def test_pinned_text_regions_match_the_explicit_import_allowlist(self):
+        for filename, names in import_contracts.LABEL_NAMES.items():
+            path = import_contracts.ROOT / "contracts/src/VestaHome.Wpf/Resources/Text" / filename
+            regions = re.findall(
+                r"^\s*#region Pinned to HA[ \t]*\n(.*?)^\s*#endregion",
+                path.read_text(encoding="utf-8"),
+                re.MULTILINE | re.DOTALL,
+            )
+            exports = re.findall(r"public const string (\w+) =", "\n".join(regions))
+            with self.subTest(filename=filename):
+                self.assertCountEqual(exports, names)
+
     def test_text_overrides_are_bounded_to_reviewed_text_sources_and_valid_hashes(self):
         original = import_contracts.load_lock()
         for overrides in (
@@ -164,7 +177,7 @@ class ContractDeliveryTests(unittest.TestCase):
 
     def test_settings_source_is_authenticated_but_only_reviewed_literal_names_are_generated(self):
         lock = import_contracts.load_lock()
-        self.assertEqual(lock["revision"], "3b63597ddca8fd1274f2482d9bba3e6695414512")
+        self.assertEqual(lock["revision"], "956904e156513fbb87f32863045411876be8cc81")
         contents = {
             path: (import_contracts.ROOT / "contracts" / path).read_bytes()
             for path in import_contracts.PATHS

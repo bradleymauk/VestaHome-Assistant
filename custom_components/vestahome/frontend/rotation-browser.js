@@ -194,7 +194,7 @@ export class RotationBrowser{
       for(const [id,carousel]of oldCarousels)if(this.carousels.get(id)!==carousel)carousel.dispose();
       measureLibraryWork('rotation-row-reconcile',()=>{
         reconcileCategoryRows(list,next);reconcileCategoryRows(this.host,[list]);list.scrollTop=scroll;
-        if(!values.length){const empty=document.createElement('p');empty.className='rotation-browser-empty text-secondary';empty.textContent=editor.showDeleted?ROTATION_LABELS.NoDeletedRotations:category?'no rotations in this category':ROTATION_LABELS.NoSavedRotations;list.append(empty);}
+        if(!values.length){const empty=document.createElement('p');empty.className='rotation-browser-empty text-secondary';empty.textContent=editor.showDeleted?ROTATION_LABELS.NoDeletedRotations:category?ROTATION_LABELS.NoRotationsInCategory:ROTATION_LABELS.NoSavedRotations;list.append(empty);}
       });
       this.sync();
       measureLibraryWork('rotation-row-focus',()=>{

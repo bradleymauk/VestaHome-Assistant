@@ -1,5 +1,19 @@
 # Existing-data adoption execution candidate (BACK-054 / BACK-055)
 
+## Transport requirement update (2026-11-02)
+
+[LAN-only client transport](home-assistant-client-transport.md) supersedes earlier
+HTTPS/WSS-only admission in this document for Windows and future macOS clients.
+Local HTTP/WS and optional HTTPS/WSS share LAN admission; HTTPS retains normal
+certificate checks. Installed/runtime acceptance remains separate from offline proof.
+
+The owner-approved automatic owned merge contract in `connected-local-merge.md`
+supersedes this document's manual migration-choice/review UX. The v1 framing,
+repository restrictions, retained originals and compatibility guards below remain
+the description of the existing implementation; they must not be repurposed as
+an automatic owned merge capability by removing confirmations. BACK-103 owns the
+separate implementation and activation.
+
 Status: approved execution policies and explicitly composed candidate backend,
 2026-10-26. Installed production capability and provider activation remain gated.
 The ordinary mutation command set remains rename/move/edit; adoption uses its
@@ -60,7 +74,7 @@ Optional trusted local HA configuration supplies the existing provider through
 `vestahome.gateway`. Absence/null or exactly `{enabled:false}` keeps it disabled
 without opening gateway files. Enabled configuration contains exactly
 `enabled:true`, `origin` and `checkpoint_directory`. The origin must satisfy the
-existing protected HTTPS-root contract; it is never inferred from discovery,
+LAN HTTP/HTTPS-root contract; it is never inferred from discovery,
 client requests, forwarding headers, Describe or Local API board addresses.
 The checkpoint path must be absolute and outside, and not an ancestor of, HA's
 configuration directory. Existing worker-level plain-file/reparse and distinct
@@ -120,7 +134,7 @@ Exact actions are:
   These are the administrator's explicit independent first-use assertions;
   filesystem absence alone is not treated as proof of freshness. Read-only review
   returns `state:review`, a fresh operation UUID, one confirmation UUID and the
-  configured HTTPS origin. It creates no files and expires after 30 seconds.
+  configured local HTTP/HTTPS origin. It creates no files and expires after 30 seconds.
 - `confirm`: requires that exact `operation`, `confirmation` and `confirmed:true`.
   The review is one-use, bound to the same live connection/user/token ID, unchanged
   target Library collection/configuration and owner generation. Another browser,
@@ -691,7 +705,12 @@ The Windows connection service retains explicitly created history and live revie
 owners under that selected application-data root. Offline inventory construction
 and loading never Resume, negotiate, resend or create a missing first-use store.
 Live review requires explicit compatible negotiation on the retained connection;
-selection changes and re-negotiation invalidate earlier choice reviews. Before
+selection changes and re-negotiation invalidate earlier choice reviews. The
+Gateway retains the exact immutable compatibility negotiation at adoption
+admission and checks that same object again inside the owned transport gate,
+immediately before dispatch. A completed replacement negotiation invalidates
+that admission even on the same Resume lease; stale support cannot send an
+adoption frame. Refusal never implicitly negotiates again or replays work. Before
 credential replacement, explicit retirement or shutdown, the service fences new
 admission, cancels and drains actual review/history work, and only then releases
 Resume/pairing and credential storage. Pairing operations that can replace Resume

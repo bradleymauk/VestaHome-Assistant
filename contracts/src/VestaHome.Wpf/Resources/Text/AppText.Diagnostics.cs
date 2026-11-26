@@ -18,8 +18,9 @@ public static partial class AppText
     public const string DiagnosticsLibrarySizeUnavailable = "Local Library database size unavailable";
     public static string FormatDiagnosticsLibrarySize(long bytes) => $"Local Library database size: {FormatFileSize(bytes)}";
     public const string DiagnosticsLogPathLabel = "Active log file";
+    public const string DiagnosticsDebugLogPathLabel = "Debug timing log file";
+    public const string DiagnosticsEnableDebugLog = "Enable debug timing log";
     public const string DiagnosticsOpenFolder = "open log folder";
-    public const string DiagnosticsFolderOpened = "The diagnostic log folder was opened.";
     public const string DiagnosticsLogNotCreated = "The log file has not been created yet.";
 
     private static string FormatFileSize(long bytes) => bytes switch

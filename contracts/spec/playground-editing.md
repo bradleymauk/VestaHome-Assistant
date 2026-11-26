@@ -7,11 +7,19 @@ Library/Publish History retention. Owner decisions recorded 2026-10-18:
 - Keep at most 25 changed-board undo and redo snapshots with their selection.
   No-op edits preserve redo; a real new edit clears redo. Ctrl+Z undoes;
   Ctrl+Y and Ctrl+Shift+Z redo. Library deletion recovery remains separately bounded.
+- With the editable board focused, Ctrl+A selects all 132 bits without changing
+  board content or undo history. Text fields retain normal text selection and
+  read-only displays do not select for editing. HA also accepts Command+A.
 - Delete blanks current then advances; Backspace blanks current then moves left,
   wrapping across rows. A selected rectangle is blanked without collapsing it.
   Modified Delete/Backspace must not mutate the board.
 - Enter collapses to column one of the next row from the active corner. On the
   last row it leaves content/selection unchanged quietly, without wrapping.
+- Plain Escape collapses a multi-bit selection to its original start anchor,
+  including reverse drags and Shift extensions. The next typed bit starts there;
+  content and undo history are unchanged. An open palette dismisses first and
+  retains the range. Single/no selection, read-only displays, modified Escape
+  and IME processing retain their existing host/editor behavior.
 - Supported direct typing advances across rows. After the last bit, keep it
   selected and quietly ignore further typed/delete input until selection moves.
   Unsupported direct characters are quiet no-ops. External text paste is atomic
@@ -39,7 +47,7 @@ Clipboard errors use equivalent central wording: invalid data is “The clipboar
 does not contain a recognized logical bit value.” Selection overflow is “The copied
 selection does not fit from the selected position.” OS-specific clipboard guidance
 may differ. HA retains accepted external multiline text paste and desktop browser
-Home/End, Select All and Escape-collapse extras; these are explicit extensions.
+Home/End navigation as an explicit extension.
 
 Shared synthetic cases are in test-vectors/playground-editing-v1.json. HA may
 stage a byte-identical test-only candidate before an authorized source commit;

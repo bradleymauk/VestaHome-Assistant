@@ -1,5 +1,21 @@
 # Animation Contract
 
+`transitions-v1.json` owns the ordered transition names, descriptions, logical
+strategy names and existing API strategy strings for both presentations. WPF
+embeds this catalog; HA imports a reviewed hash-bound copy and generates its
+picker metadata and backend strategy vocabulary. Classic has null strategy/API
+code and sends no overrides. This metadata does not redefine provider animation
+ordering, API behavior or acknowledgement semantics. Collapsed transition
+selectors expose the selected description as their tooltip.
+
+Existing strategy strings and the Wave/Drift/Curtain aliases were rechecked
+against the official [Local API endpoints documentation](https://docs.vestaboard.com/docs/local-api/endpoints/)
+on 2026-11-05. The catalog adds no strategy or timing parameter.
+
+Clear and Copy Live are unavailable during an active Playground transition
+preview. Completing/stopping the preview restores their ordinary admission;
+blocked actions cannot stop the preview or mutate its retained draft.
+
 ## Shared preview evidence
 
 `test-vectors/animation-v1.json` freezes cumulative logical activation groups,

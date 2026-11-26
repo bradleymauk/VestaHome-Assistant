@@ -46,10 +46,23 @@ matching the default color. Shape details and fixed-color accents can differ.
 
 The initial data was exported through the actual PlaygroundAssetCatalog and
 VestaboardGraphicGenerator, not reconstructed from screenshots. The Windows
-GraphicCatalogContractTests compares all labels/grouping/defaults/variants with
-the current source generator, while retaining the manifest's assigned IDs.
+GraphicCatalogContractTests checks the picker labels, grouping, defaults and
+generator output against the manifest, including the order and IDs.
 Independent Python validation/known-cell checks are required before HA adoption.
 This is application-authored artwork, not an additional Vestaboard protocol fact.
+
+Windows reads all bundled categories and static artwork directly from the
+registry. The picker uses the registry's order and color metadata. Presentation
+maps typed presets/stable original IDs to common pinned AppText captions,
+independently imported by HA, including the established Color Field casing.
+Category display mapping requires both the stable identity and unchanged logical
+name; renamed categories, user records and unknown IDs retain their names.
+Display resources never rewrite logical names, identities or frozen artwork.
+The Core graphic
+generator returns independent mutable copies of the packaged default or selected
+variant, so edits cannot change installed originals. Random and scattered color
+patterns remain procedural. Windows continues to use the existing typed preset
+keys for callers and persisted references.
 
 ## Immutability and implementation boundary
 

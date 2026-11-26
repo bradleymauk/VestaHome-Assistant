@@ -4,7 +4,8 @@ Owner-approved scope (2026-10-31): complete the non-UX foundation before the fir
 release so release 2 needs only presentation, interaction and accessibility work.
 TODO BACK-105 owns the feature, BACK-122 the backend foundation, and
 BACK-118/120/121 its rotation/storage, connected and recovery acceptance consumers.
-This document defines required behavior; current implementation is not tag-ready.
+This document defines required behavior. TODO.md owns implementation status and
+the distinction between offline backend proof and installed release acceptance.
 
 ## Confirmed metadata contract
 
@@ -61,6 +62,11 @@ This document defines required behavior; current implementation is not tag-ready
    language is required. Paging/cursors must bind the tag query and current
    authority. Counts/suggestions cannot reveal peer-private tags. Queries preserve
    stable item identity and ordering; bundled originals are never tag results.
+   Metadata-only board/rotation queries validate projected metadata in the current
+   transaction without decoding logical board bits. Full logical payload
+   validation remains mandatory at startup, full content reads and mutation
+   admission. Metadata summaries do not prove that a payload can be published;
+   publishing must still read/admit complete content under current authority.
 3. **Integration.** Extend strict client/server DTOs, negotiated capabilities,
    metadata edits, snapshots/deltas, caches and offline reconciliation for tags.
    Reuse current content-edit role and confirmation rules, together with

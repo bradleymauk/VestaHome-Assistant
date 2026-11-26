@@ -17,6 +17,11 @@ graphic previews, detached displays and intermediate animation frames. Heart is
 red (#C83034) on either finish; Degree keeps the normal glyph color. An explicit
 Bit option preview always shows its own variant rather than the active board's.
 
+WPF tooltips cross a separate presentation tree. Their preview inherits the
+active selection from the placement target, including ordinary Border/Grid row
+containers, and updates when that selection changes. Shared tooltip styling
+must preserve this bridge without attached-property binding errors.
+
 Shift+H types logical Heart on Heart-configured Flagship. Degree-configured
 Flagship retains letter H. Asterisk/degree input remains logical Degree and uses
 the configured glyph. Guide shortcuts reflect the current selection.

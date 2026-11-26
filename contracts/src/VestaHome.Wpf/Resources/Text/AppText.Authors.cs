@@ -11,7 +11,7 @@ public static partial class AppText
     #region WPF only
 
     public const string AuthorDateUnavailable = "Created date unavailable";
-    public const string AuthorInstalled = "installed";
+    public const string AuthorBundled = "bundled";
     public const string MyNameCharacterHelp = "Use letters, numbers and spaces only.";
 
     #endregion

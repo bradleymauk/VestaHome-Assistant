@@ -10,23 +10,24 @@ The parent VestaHome TODO Production review roadmap remains the single active
 backlog owner. Earlier dated entries are evidence of their exact candidates, not
 current delivery restrictions or competing next-work lists.
 
-All three repositories currently have only main and no stashes/open PRs. Assistant
-and WPF accumulated changes are being integrated; Shared has no producer change
-and needs no release. Native calendar qualification now includes two additional
-registered-service/actual-SQL cases (privacy/read-only retention and corrupt-ledger
-refusal without repair). Synthetic target discovery and trusted test seeding are
-explicit boundaries; these do not establish mutation-admission or installed
-acceptance. Native Linux execution and final delivery evidence will be recorded
-before closing their owning slices.
+All three repositories have only main and no stashes/open PRs. WPF's integrated
+source is committed at 956904e; Shared has no producer change and needs no release.
+Assistant 8591f84 passes complete Validation 45861874193 and verified bundle
+45863500755, including 364 native HA and 11 real HTTP cases, exhaustive OS shards,
+frontend, scale and all 14 browser partitions. Native execution resolved real
+unload-result, retired-runtime and passive-observer defects; status observation
+no longer acquires content-view/History/polling admission. Native calendar cases
+now compose registered services, actual isolated SQL and real entity permissions.
+Trusted seed/target-discovery boundaries remain explicit, not mutation admission.
 
-Native repair candidate 1a61cf4 now passes all 363 required Linux HA cases and
-11 separate real loopback HTTP cases in run 45860732772. Earlier attempts
-8b60e06/e372a35 remain failed evidence, not passes. The native run reproduced and
-resolved real unload-result, retired-runtime and passive-observer defects;
-status observation no longer acquires content-view/History/polling admission.
-The registered-service/actual-SQL calendar cases and full Stop native matrix now
-execute successfully. Browser matrices, exhaustive OS shards, final immutable
-imports and installed deployment remain separate until their current runs pass.
+That candidate was deployed with a code backup and all 500 runtime hashes
+verified. HA-started and Library/Saved/204 Rotations readiness were observed in
+the Codex browser after restart. Startup import delay remains a measured finding,
+not a claimed performance fix. The final contract promotion authenticates the
+committed WPF source through the existing import owners; two missing rotation
+labels are now allowlisted and a strict region/allowlist regression prevents
+recurrence. Final current-main validation/deployment follows this promotion;
+the parent main-delivery report owns the exact evidence and acceptance limits.
 
 ## Previous candidate evidence
 

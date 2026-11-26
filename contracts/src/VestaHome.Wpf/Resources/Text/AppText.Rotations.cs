@@ -5,6 +5,7 @@ public static partial class AppText
     #region Pinned to HA
 
     public const string NoSavedRotations = "no saved rotations";
+    public const string NoRotationsInCategory = "no rotations in this category";
     public const string RotationEdit = "edit rotation";
     public const string RotationOverwriteHeading = "Overwrite existing rotation";
     public const string RotationTab = "Rotations";
@@ -21,12 +22,16 @@ public static partial class AppText
     public const string RotationDraftHelp = "Save this draft before opening the selected rotation, or overwrite the draft.";
     public const string RotationSaveHeading = "Save rotation";
     public const string RotationName = "Rotation name";
+    public const string RotationNameExists = "A saved rotation with this name already exists";
     public const string RotationRemove = "remove";
     public const string RotationEmpty = "no boards included\n\ndrag or add at least 2 boards to create a rotation";
 
     #endregion
 
     #region WPF only
+
+    public const string RotationCopyToEditor = "copy rotation to editor";
+    public const string RotationClearEditor = "clear rotation editor";
 
     public const string RotationDeliveryGap = "Some rotation publication notifications could not be recovered.";
     public const string DeletedUnavailable = "Deleted could not be refreshed.";
@@ -36,8 +41,8 @@ public static partial class AppText
     public const string DeleteRotationsConfirmation = "Delete the {0} selected rotations?";
     public const string DeletedRotationsPurgeButton = "Permanently delete rotations";
     public const string RotationConfirm = "confirm";
-    public static string FormatRotationCategoryDeletion(int count) =>
-        $"It contains {count} {(count == 1 ? "rotation" : "rotations")}. Rotations and subcategories move to the parent category.";
+    public static string FormatRotationCategoryDeletion(int count, string? destination = null) =>
+        $"It contains {count} {(count == 1 ? "rotation" : "rotations")}. Rotations will be reassigned to {destination ?? SavedMessagesHeading}.";
     public const string RotationHistoryPage = "{0}–{1} of {2} acknowledged boards";
     public const string RotationAdd = "add board";
     public const string RotationFrequency = "Rotation Frequency (minutes)";
@@ -63,7 +68,6 @@ public static partial class AppText
     public const string NoDeletedRotations = "no deleted rotations";
     public const string RotationReview = "This change affects another user's rotation. Confirm the reviewed change to continue.";
     public const string RotationHeld = "The original outcome is pending. Check it in the Shared Library before making another change.";
-    public const string RotationPrivate = "Private to your linked user group";
     public const string RotationCategory = "Rotation category";
 
     #endregion

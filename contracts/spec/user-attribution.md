@@ -12,13 +12,98 @@ with horizontal padding and a 64px minimum; save retains its accent
 treatment. Enter saves. Editing supports save/cancel and
 Escape cancels editing before window dismissal. Successful save re-renders the
 badge with the committed current name. Startup asks for a name in a modal if none is saved. Closing
-the prompt leaves the name unset and asks again on the next application start.
+the prompt without a saved name exits startup; it cannot continue to the workspace.
+Automatic startup with no saved name also exits quietly. The prompt textbox uses
+the Settings editor's 30px name font, 52px height and centered text.
+Its editor area is vertically centered, the identifying hint uses muted text,
+and Save is anchored at the bottom right of the modal. Enter activates Save when
+the name is valid, using the same validation and persistence command.
 Name validation trims leading/trailing whitespace, allows only letters, numbers
 and ordinary internal spaces, and rejects blank or longer-than-100-character input.
 The same rule applies to stored profiles; the owner confirms no existing names
 need a compatibility exception. Failed persistence must not publish a successful rename.
 
 ## Reusable author presentation
+
+### Cross-client customization (BACK-081)
+
+A successfully saved user-name change must propagate to VestaHome Assistant
+and all connected VestaHome clients that resolve that user's identity. Update
+displayed names, badge initials, tooltips/accessibility labels and historical
+attribution resolved through that identity, without rewriting original actions
+or changing their stable actor references.
+
+The user's selected accent color must propagate with their identity and supply
+the fill color for that user's badges across VestaHome clients, including
+VestaHome Assistant. A viewer's own accent must not recolor another user's badge.
+Badge text must retain accessible contrast. This does not make HA's application
+accent customizable or change the fixed product-brand and error/success colors.
+The chosen accent also supplies the Playground selected-bit highlight. Updating
+that highlight never edits a logical bit value or its physical color face.
+
+My Name remains editable in both Application and Customization; both locations
+use the same profile, validation and save workflow.
+The required first-run name prompt uses that same accent picker, centered below
+the name input without a visible color label. A fresh profile defaults orange;
+choosing a color does not satisfy or dismiss the required name entry.
+
+Linked computers share Name, Accent color and Simple/Realistic board-preview
+style at ownership-group
+scope. A successful change from any linked computer must update both the saved
+customization and its presentation on every linked computer, plus VestaHome
+Assistant, without restarting clients. Update names, badge initials/fills,
+tooltips and current-name attribution consistently; do not rewrite stable actors
+or use these values for permissions. No member has special editing authority
+merely because it supplied the initial presentation identity.
+
+The most recent successfully accepted change wins for the changed setting,
+ordered by authoritative HA commit revision, not client wall clocks. A Name-only
+edit must not overwrite a newer Accent color, and vice versa. Clients receive
+the accepted group state and converge on it. Reconnecting clients read that state;
+stale local settings must not silently replace it. The same independent-field
+rule applies to preview style. Future customization settings default to shared
+across linked computers; explicitly document any computer-local exception when
+introducing it. Rendering preferences never change logical messages, physical
+board appearance or provider behavior.
+
+When linking groups with different customizations, the linking review selects
+one primary user whose customization values initialize the shared presentation.
+After linking, changes from any member apply equally across the linked group.
+HA management headings and fixed details identity use that shared badge/name;
+missing profile data is shown as unavailable, never inferred from an HA account,
+enrollment ID, role or computer label.
+
+Shared Name, Accent and preview edits use strict v2 `customization_get`,
+`customization_initialize`, `customization_update` and `customization_original`
+requests on the exact accepted Resume. Initialization seeds only an absent
+group; later reads never upload stale local settings. Updates carry one field
+and a unique operation UUID, with actor-bound original receipts. A busy refusal
+occurs before sending and may yield to foreground work. A sent write is never
+automatically resent after a lost reply; the retired connection cannot publish
+late data, and a later Resume reads accepted state.
+
+The retained one-second client monitor reads current presentation independently
+of UI navigation. WPF applies it through guarded profile persistence and its
+captured dispatcher, preserving local actor/action references. Both My Name
+editors share this workflow. HA watches policy revisions while Users is open;
+owned Library reads resolve names/accents from stored group references, including
+aliases. A viewer's accent cannot recolor a resolved author's badge. Missing
+legacy attribution stays unknown; presentation never invents actor provenance.
+
+The first-run window is titled `VestaHome Setup`; it omits the former name-help
+label. Startup and Customization both offer selectable examples labelled `simple`
+and `realistic`, with Realistic selected by default. Examples show the same welcome text
+and color tiles at both edges. Simple uses flat faces without flap shading, seams
+or hinges. Realistic retains the established rendering. Both preserve bit selection,
+dead-bit indicators, special bits, logical messages and Black/White appearance.
+The accepted preference updates existing and newly created WPF boards and bit
+previews, including detached previews. Comparison examples keep their explicit
+style. Choosing a preview preference does not satisfy the required name entry.
+Preview changes use the same independent-field synchronization and guarded
+persistence as Name/Accent; neither can discard the other's latest accepted value.
+Shared validation cases are in `test-vectors/shared-customization-v1.json`.
+
+### Current presentation
 
 HA uses the fixed, uneditable display identity `VestaHome Assistant`, requires no
 personal name and never prompts for one. Its profile read returns that identity;
@@ -127,6 +212,16 @@ observations never inherit a surrounding publication context. Actor context is
 restored after each request, and captured immutable History records retain it
 through detached persistence. Creator names resolve against the current profile.
 Disconnected/replaced sessions receive no late private profile reply.
+
+When connected VestaHome publishes through VestaHome Assistant, History retains
+the original requesting VestaHome actor. Routing through Assistant does not make
+Assistant the publisher. The authenticated connected session supplies the stable
+actor; submitted display names or actor IDs cannot establish attribution. The
+publisher may differ from the board's creator or saved-item author. Resolve the
+publisher's current name and accent using linked-group customization, preserving
+the stable reference through asynchronous capture and original-outcome lookup.
+Missing provenance stays unknown. `connected-publication-v2.md` owns the routing
+and admission contract; its implementation/validation status remains in TODO.md.
 
 This is not a complete audit trail: Windows retains the latest stamp per
 action/subject; HA retains first ownership per original/revision. Both bound
@@ -239,3 +334,25 @@ selection retains the normal Linux/dependency/warning/socket/no-skip admission.
 Source/foundation validation does not establish that these HA cases ran. Serialized
 entry receipts, reload and private-worker reopening are separate from a whole HA
 process/configuration restart or real HTTP authentication/browser acceptance.
+## Confirmed profile receipts
+
+BACK-156 allows a paired client to retire its own exact profile receipt after
+verified readback. A reserved, read-only `customization_original` probe using
+`00000000-0000-4000-8000-000000000156` returns `retirement_version: 1`
+on supporting Assistants. Older Assistants retain the original write flow.
+Retirable writes use a version-seven operation ID and a required
+`base_revision` that must match the current revision on first execution.
+An exact retry while the receipt exists returns that receipt. After retirement,
+the old base revision prevents that request from executing again.
+
+`customization_retire` matches the current actor, operation, receipt revision
+and fingerprint before removing the receipt. It leaves the accepted profile
+intact. Repeated retirement after removal is a no-op. Unverified, uncertain and
+legacy receipts stay retained. The 256-entry limit still applies to outstanding
+receipts.
+
+An original can be looked up by its exact operation identity after HA restarts
+or a backup containing it is restored. Restore admission still requires review
+and fresh approval. Retrying a retirement after a lost acknowledgement is
+idempotent. A backup taken after retirement keeps the original absent and the
+old write ineligible for replay.

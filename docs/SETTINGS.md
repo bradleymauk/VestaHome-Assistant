@@ -306,9 +306,11 @@ match WPF. Unpublished privacy/release-note destinations remain non-clickable te
 External links use `noopener noreferrer` and never open automatically.
 
 `tools/import_contracts.py` authenticates complete WPF AppText.About.cs,
-AppText.Diagnostics.cs and AppLinks.cs blobs at the unchanged pinned revision
-16718752a263b2350880132ae1b265f7d342502f. `contracts.lock.json` records their SHA-256
-hashes. Only reviewed plain labels and literal official HTTPS/support links are
+AppText.Diagnostics.cs and AppLinks.cs blobs at the exact committed revision
+recorded in `contracts.lock.json`, alongside their SHA-256 hashes. The reviewed
+2026-11-26 promotion uses VestaHome 956904e156513fbb87f32863045411876be8cc81;
+later documentation-only commits need not repin identical source bytes.
+Only reviewed plain labels and literal official HTTPS/support links are
 generated; C# is never executed. Windows log/autosave/update/channel behavior and
 AI links are not imported as HA functionality. The generated settings-resources.js
 also checks exact HA manifest URLs and version shape; generated drift fails the

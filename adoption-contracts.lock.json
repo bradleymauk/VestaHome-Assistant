@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "repository": "https://github.com/bradleymauk/VestaHome.git",
-  "revision": "f6cfe90270e8bb4fe26497c9ce415a9d83f872c7",
+  "revision": "956904e156513fbb87f32863045411876be8cc81",
   "files": {
     "spec/home-assistant-library-adoption-v1.json": "1feb265193d74ea120a22b46b643c4ad3fdc79b067c98f785375a199265ab3e0",
-    "spec/home-assistant-library-adoption.md": "4cb2d1662ee9473673a4b5041b695c67e07659162e49164f9e9a61acaac183f9",
+    "spec/home-assistant-library-adoption.md": "4155c95ec7ccd3282ec16519571d9430df525fe7ae0ec1d475b53b0a93389e03",
     "spec/test-vectors/home-assistant-library-adoption-negotiation-v1.json": "e2707c7ec331296e1a34cd53b5de8585332677789bdb37f0d52cf637d39311f2",
     "spec/test-vectors/home-assistant-library-adoption-v1.json": "04e27eb98b2ef2156b68b3f936f726012d0cad4858d666d859f27e949adaf941"
   }
