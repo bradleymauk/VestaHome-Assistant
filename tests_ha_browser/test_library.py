@@ -122,7 +122,7 @@ async def create_category(workspace, library, name):
     if not graphics:
         await library.locator('[data-view="graphics"]').click()
     await library.locator("[data-add-category]").click()
-    dialog = workspace.locator("[data-add-library-category]")
+    dialog = workspace.locator("dialog[data-add-library-category][open]")
     await expect(dialog.locator("[data-category-name]")).to_be_focused()
     await dialog.locator("[data-category-name]").fill(name)
     await dialog.locator("[data-submit]").click()
@@ -533,7 +533,7 @@ async def test_category_rename_protection_empty_removal_and_keep_items(
     await expect(rename.locator("[data-category-inline-save]")).to_be_disabled()
     await name.fill(" saved ")
     await rename.locator("[data-category-inline-save]").click()
-    await expect(library.locator("[data-error]")).to_have_text("That category already exists")
+    await expect(library.locator("[data-error]")).to_have_text("Category already exists")
     await name.fill("  Celebrations  ")
     await rename.locator("[data-category-inline-save]").click()
     await expect(rename).not_to_be_visible()

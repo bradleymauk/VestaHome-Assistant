@@ -17,7 +17,7 @@ from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.domain.presentation import review_metadata
 from tests_ha_browser.library_ui import dismiss_tooltip, select_category
 from tools.bootstrap_ha_browser import browser_entries, check_browser_review
-from tools.build_private_preview import MODULES
+from tools.build_private_preview import MODULES, review_module_path
 from tools.run_ha_browser_tests import browser_engines
 
 ROOT = Path(__file__).parents[1]
@@ -260,9 +260,7 @@ async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
     )
     assets = {"index.html": html}
     for name in MODULES:
-        assets[name] = (ROOT / "custom_components/vestahome/frontend" / name).read_text(
-            encoding="utf-8"
-        )
+        assets[name] = (ROOT / review_module_path(name)).read_text(encoding="utf-8")
 
     async def synthetic_asset(route):
         name = urlsplit(route.request.url).path.removeprefix(prefix)
@@ -711,13 +709,14 @@ async def test_accessible_status_and_focus_recovery(installation, browser_page, 
     await expect(health).to_contain_text("Unavailable")
     await expect(notice).to_contain_text("Connection lost")
     await expect(workspace.locator("[data-send]")).to_be_disabled()
+    reconnect = workspace.get_by_role("alertdialog", name="Reconnecting to VestaHome")
+    await expect(reconnect.get_by_role("heading")).to_be_focused()
+    assert await workspace.locator("[data-draft] .cell").all_text_contents() == draft
+    await reconnect.get_by_role("button", name="Reconnect", exact=True).click()
+    await expect(workspace.locator("[data-send]")).to_be_enabled()
+    await expect(reconnect).not_to_be_visible()
     await expect(capture).to_be_focused()
     assert await workspace.locator("[data-draft] .cell").all_text_contents() == draft
-    await workspace.get_by_role("button", name="Reconnect", exact=True).click()
-    await expect(workspace.locator("[data-send]")).to_be_enabled()
-    await expect(
-        workspace.get_by_role("button", name="Refresh current board", exact=True)
-    ).to_be_focused()
 
 
 async def test_host_theme_tokens_preserve_product_contrast_and_focus(installation, browser_page):
@@ -728,7 +727,8 @@ async def test_host_theme_tokens_preserve_product_contrast_and_focus(installatio
         const tokens={'--card-background-color':'#14202b','--primary-text-color':'#ffffff',
           '--secondary-text-color':'#d7e5ef','--primary-color':'#86c8ff',
           '--text-primary-color':'#102332','--error-color':'#ffb4ab'};
-        for(const [key,value] of Object.entries(tokens)) element.parentElement.style.setProperty(key,value);
+        const host=element.getRootNode().host;
+        for(const [key,value] of Object.entries(tokens)) host.style.setProperty(key,value);
         element.hass=element.hass;
     }""")
     contrast = await measure_workspace_contrast(workspace)
@@ -1294,7 +1294,8 @@ async def test_host_theme_tokens_and_physical_finish_are_independent(
     # Synthetic inherited HA tokens, not proof of every installed/custom HA theme.
     await workspace.evaluate(
         """(element, colors) => {
-        for (const [key, value] of Object.entries(colors)) element.parentElement.style.setProperty(key, value);
+        const host=element.getRootNode().host;
+        for (const [key, value] of Object.entries(colors)) host.style.setProperty(key, value);
         element.hass=element.hass;
     }""",
         {

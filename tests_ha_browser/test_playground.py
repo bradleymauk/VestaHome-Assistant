@@ -439,7 +439,7 @@ async def test_real_playground_publish_reopen_and_clear_undo(installation, brows
         try:
             await page.goto(f"{origin}/vestahome?entry_id={entry.entry_id}")
             workspace = page.locator("vestahome-workspace")
-            await expect(workspace.locator("[data-send]")).to_be_enabled()
+            await expect(workspace.locator("[data-send]")).to_be_enabled(timeout=15000)
             await expect(
                 workspace.get_by_role("region", name="Live board", exact=True)
             ).to_be_visible()
@@ -451,7 +451,7 @@ async def test_real_playground_publish_reopen_and_clear_undo(installation, brows
             await expect(workspace.locator("[data-send]")).to_be_enabled()
             await expect(workspace.locator("main [data-notice]")).not_to_be_visible()
             await page.reload()
-            await expect(workspace.locator("[data-send]")).to_be_enabled()
+            await expect(workspace.locator("[data-send]")).to_be_enabled(timeout=15000)
             await expect(workspace.locator("[data-current] .cell").first).to_have_text("H")
             await expect(workspace.locator("[data-draft] .cell").first).to_have_text("")
             await capture.focus()

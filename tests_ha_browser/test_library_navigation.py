@@ -35,7 +35,9 @@ async def test_saved_boards_are_available_in_boards_and_in_saved(installation, b
         first = library.locator("[data-saved-row]").filter(has_text="Navigation first")
         await first.locator("[data-item]").click()
         await expect(first.locator("[data-inline-board-preview] .cell")).to_have_count(132)
-        await expect(first.locator('[data-board-status="synced"]')).to_be_visible()
+        await expect(
+            first.locator('[data-board-category] > [data-board-status="synced"]')
+        ).to_be_visible()
         await expect(first.locator('[data-saved-action="load"]')).to_be_enabled()
         await expect(first.locator('[data-saved-action="delete"]')).to_be_enabled()
         publish.assert_not_called()

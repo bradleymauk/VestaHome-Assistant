@@ -98,7 +98,7 @@ async def test_library_stable_tabs_empty_graphics_divider_and_modal_category_cre
             await expect(separator).to_be_visible()
             await expect(library.locator("[data-library-paging]")).to_have_count(0)
     await library.locator("[data-add-category]").click()
-    category = workspace.locator("[data-add-library-category]")
+    category = workspace.locator("dialog[data-add-library-category][open]")
     await expect(category.locator("[data-category-name]")).to_be_focused()
     bounds = await category.bounding_box()
     assert bounds is not None and bounds["width"] <= 421 and bounds["height"] < initial["height"]
