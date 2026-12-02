@@ -5,6 +5,7 @@ import contextvars
 import json
 import re
 
+from .connected_library_wire import is_rotation_preview_request
 from .gateway_client_frame import read_resume
 from .gateway_reconciliation import read_document
 from .guided_gateway_websocket import MAX_MESSAGE_BYTES
@@ -62,11 +63,12 @@ def _decision_watch(request):
 
 
 class _Relay:
-    """One command/result and one acknowledged event on the existing HA socket."""
+    """One primary command, one optional Rotation preview and one acknowledged event."""
 
     def __init__(self, client, upstream, previous):
         self.client, self.upstream, self.previous = client, upstream, previous
         self.pending = None
+        self.preview_id = None
         self.subscription, self.scopes = None, None
         self.sequence, self.outstanding = 0, False
         self.client_started, self.closed, self.observing = False, False, False
@@ -76,8 +78,17 @@ class _Relay:
         if type(identifier) is not int or not self.previous < identifier <= 2147483647:
             raise ValueError("Gateway command is out of scope")
         if kind == _CLIENT:
-            if set(request) != {"id", "type", "payload"} or type(request["payload"]) is not str:
+            fields = {"id", "type", "payload"}
+            if request.get("rotation_preview") is True:
+                fields.add("rotation_preview")
+            if set(request) != fields or type(request["payload"]) is not str:
                 raise ValueError("Gateway command is out of scope")
+            if "rotation_preview" in fields and (
+                not self.observing
+                or self.preview_id is not None
+                or not is_rotation_preview_request(request["payload"].encode("utf-8"))
+            ):
+                raise ValueError("Gateway preview is out of scope")
         elif kind == _OBSERVE:
             if (
                 not self.client_started
@@ -109,6 +120,11 @@ class _Relay:
             while raw is not None:
                 request = _document(raw)
                 self.command(request)
+                if request.get("rotation_preview") is True:
+                    self.preview_id = request["id"]
+                    await self.upstream.send(raw)
+                    raw = await self.client.receive()
+                    continue
                 completed = asyncio.get_running_loop().create_future()
                 self.pending = request, completed
                 await self.upstream.send(raw)
@@ -178,6 +194,14 @@ class _Relay:
             response = _document(raw)
             if response.get("type") == "event":
                 self.event(response)
+                await self.client.send(raw)
+                continue
+            if (
+                response.get("type") == "result"
+                and type(response.get("id")) is int
+                and response["id"] == self.preview_id
+            ):
+                self.preview_id = None
                 await self.client.send(raw)
                 continue
             if self.pending is None:
@@ -295,7 +319,7 @@ async def _handshake(client, upstream):
 
 
 async def relay_guided_gateway(client, upstream):
-    """Preserve native HA authentication and retain one command at a time."""
+    """Preserve native HA authentication and serialize primary commands."""
     async with asyncio.timeout(_COMMAND_SECONDS):
         identifier = await _handshake(client, upstream)
     if identifier is not None:

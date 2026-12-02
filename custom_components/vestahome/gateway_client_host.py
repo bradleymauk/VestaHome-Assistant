@@ -7,6 +7,7 @@ from dataclasses import replace
 
 from .connected_library_authority import ServerActor
 from .connected_library_wire import is_request as is_connected_library_request
+from .connected_library_wire import is_rotation_preview_request
 from .gateway_adoption_negotiation import read_request as read_adoption_negotiation
 from .gateway_approvals import ApprovalError
 from .gateway_board_provisioning import request as read_credential_request
@@ -41,7 +42,7 @@ class _Client:
     def __init__(self, manager, connection):
         self.manager, self.connection = manager, connection
         self.client = None
-        self.active, self.busy = True, False
+        self.active, self.busy, self.preview_busy = True, False, False
         self.closed = asyncio.Event()
         self.loop = asyncio.get_running_loop()
         manager.clients.add(self)
@@ -368,7 +369,7 @@ async def _dispatch(manager, client, payload, library=None, check_current=None, 
 
 
 async def async_client(hass, connection, message, *, bind):
-    """Exact opaque string carrier; one live principal and serialized owner per socket."""
+    """One live principal, one primary exchange and one optional Rotation preview."""
     request_id = message.get("id")
     if type(request_id) is not int or not 1 <= request_id <= 2147483647:
         return
@@ -380,8 +381,12 @@ async def async_client(hass, connection, message, *, bind):
         connection.send_error(request_id, code, "Gateway client exchange was not confirmed.")
 
     payload = message.get("payload")
+    rotation_preview = message.get("rotation_preview") is True
+    fields = {"id", "type", "payload"}
+    if rotation_preview:
+        fields.add("rotation_preview")
     if (
-        set(message) != {"id", "type", "payload"}
+        set(message) != fields
         or message.get("type") != COMMAND
         or type(payload) is not str
         or len(payload) > MAX_BYTES
@@ -394,6 +399,9 @@ async def async_client(hass, connection, message, *, bind):
         error("invalid_format")
         return
     if len(payload) > MAX_BYTES:
+        error("invalid_format")
+        return
+    if rotation_preview and not is_rotation_preview_request(payload):
         error("invalid_format")
         return
     manager = hass.data.get(STATE_KEY)
@@ -433,9 +441,16 @@ async def async_client(hass, connection, message, *, bind):
             return
         holder.close()
         holder = None
-    if holder is not None and (holder.busy or holder.client is None):
-        error("busy")
-        return
+    preview_client = None
+    if rotation_preview:
+        if holder is None or holder.client is None or holder.client._resumed_client is None:
+            error("denied")
+            return
+        preview_client = holder.client._resumed_client
+    if holder is not None:
+        if holder.client is None or (holder.preview_busy if rotation_preview else holder.busy):
+            error("busy")
+            return
     acquired = False
     failure_phase = "admission"
     try:
@@ -449,6 +464,8 @@ async def async_client(hass, connection, message, *, bind):
             holder.client = await GatewayClientConnection.open(
                 hass, connection, manager.sessions, current, bind=bind
             )
+        elif preview_client is not None:
+            holder.preview_busy = acquired = True
         else:
             holder.busy = acquired = True
 
@@ -462,6 +479,8 @@ async def async_client(hass, connection, message, *, bind):
             ):
                 raise ApprovalError()
             holder.client.check()
+            if preview_client is not None and holder.client._resumed_client != preview_client:
+                raise ApprovalError()
             if (
                 adoption_frame
                 and type(library) is LibraryHost
@@ -497,7 +516,9 @@ async def async_client(hass, connection, message, *, bind):
             holder.close()
     finally:
         if holder is not None:
-            if acquired:
+            if acquired and preview_client is not None:
+                holder.preview_busy = False
+            elif acquired:
                 holder.busy = False
             if holder.client is None or not holder.active or not current(manager.owner):
                 holder.close()

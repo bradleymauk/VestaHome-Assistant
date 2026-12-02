@@ -8,7 +8,9 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
+from custom_components.vestahome import gateway_client_host
 from custom_components.vestahome.gateway_authorization import GatewayAuthorizationError
 from custom_components.vestahome.gateway_client_frame import read_resume
 from custom_components.vestahome.gateway_client_host import COMMAND, async_client
@@ -57,12 +59,12 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
             hass, connection, owner, current, listen=hass.bus.async_listen, now=lambda: self.clock
         )
 
-    async def send(self, value=None, *, raw=None, **fields):
+    async def send(self, value=None, *, raw=None, request_id=1, **fields):
         payload = raw if raw is not None else json.dumps(value or self.describe)
         await async_client(
             self.hass,
             self.connection,
-            {"id": 1, "type": COMMAND, "payload": payload, **fields},
+            {"id": request_id, "type": COMMAND, "payload": payload, **fields},
             bind=self.client_bind,
         )
         return self.responses[-1] if self.responses else None
@@ -656,6 +658,43 @@ class ClientTransportTests(unittest.IsolatedAsyncioTestCase):
         await task
         self.assertEqual(len(self.responses), count)
         self.assertEqual(self.manager.clients, set())
+
+    async def test_rotation_preview_does_not_hold_primary_mutation_admission(self):
+        _, mutation = await self.mutation_fixture()
+        preview = {
+            "version": 2,
+            "op": "rotation_get",
+            "collection": "11111111-1111-4111-8111-111111111111",
+            "identity": "22222222-2222-4222-8222-222222222222",
+        }
+        self.assertEqual((await self.send(mutation, rotation_preview=True))[1], "invalid_format")
+        entered, release = asyncio.Event(), asyncio.Event()
+        dispatch = gateway_client_host._dispatch
+
+        async def hold_preview(manager, client, payload, library, current, closed):
+            if json.loads(payload).get("op") == "rotation_get":
+                current()
+                entered.set()
+                await release.wait()
+                return b'{"version":2,"result":{}}'
+            return await dispatch(manager, client, payload, library, current, closed)
+
+        with patch.object(gateway_client_host, "_dispatch", hold_preview):
+            task = asyncio.create_task(self.send(preview, request_id=2, rotation_preview=True))
+            try:
+                await asyncio.wait_for(entered.wait(), 1)
+                self.assertEqual(
+                    (await self.send(preview, request_id=3, rotation_preview=True))[1], "busy"
+                )
+                prepared = json.loads((await self.send(mutation, request_id=4))[1])
+                execution = dict(mutation, phase="execute", token=prepared["token"])
+                committed = json.loads((await self.send(execution, request_id=5))[1])
+                self.assertEqual(committed["status"], "committed")
+                self.assertFalse(task.done())
+            finally:
+                release.set()
+                await asyncio.wait_for(task, 1)
+        self.assertEqual(self.responses[-1], (2, '{"version":2,"result":{}}'))
 
     async def test_cancellation_during_resume_drops_owner_without_late_activation(self):
         frame = await self.prepare_resume()

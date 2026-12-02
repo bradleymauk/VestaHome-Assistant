@@ -78,18 +78,34 @@ class NativeBoardEditRequest:
 
 
 def is_request(payload):
+    return _request_object(payload) is not None
+
+
+def is_rotation_preview_request(payload):
+    """Only Rotation definition reads may use the optional carrier slot."""
+    value = _request_object(payload)
+    return (
+        value is not None
+        and type(value["op"]) is str
+        and value["op"] in {"rotation_get", "rotation_get_batch"}
+    )
+
+
+def _request_object(payload):
     if type(payload) is not bytes or len(payload) > wire.REQUEST_BYTES:
-        return False
+        return None
     try:
         value = wire.parse(payload.decode("utf-8"))
-        return (
+        if (
             type(value) is dict
             and type(value.get("version")) is int
             and value["version"] == 2
             and "op" in value
-        )
+        ):
+            return value
     except ValueError, UnicodeError:
-        return False
+        pass
+    return None
 
 
 def arguments(command, value):

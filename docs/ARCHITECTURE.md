@@ -2471,6 +2471,13 @@ portable response. Windows service composition can explicitly download and cache
 validated pages; Windows pairing controls are described above. Production HA
 provider activation and Library presentation remain separate work.
 
+The installed desktop gateway and pinned relay allow one marked Rotation
+definition preview to remain in flight alongside the primary exchange.
+The same resumed principal and content grant apply to the preview, including
+the check before delivery. The relay correlates the two response IDs on one
+socket. Policy checks, mutations, and original-outcome reads still use the
+serialized primary exchange.
+
 The generated bundled `Color field` (`FullColorSolid`) name is protected even
 when its original is hidden or purged. Original lookup and both memory/SQL
 mutation owners reject replacement and rename-to-name with `protected_name`;

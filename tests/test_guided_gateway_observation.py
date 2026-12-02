@@ -107,6 +107,38 @@ class GuidedGatewayObservationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(upstream.maximum_readers, 1)
 
+    async def test_held_rotation_preview_allows_primary_result_to_overtake_it(self):
+        preview = dict(
+            id=4,
+            type="vestahome/gateway/client",
+            payload=json.dumps(dict(version=2, op="rotation_get")),
+            rotation_preview=True,
+        )
+        primary = dict(id=5, type="vestahome/gateway/client", payload="{}")
+
+        class HeldPreviewPeer(NativeObservationPeer):
+            async def send(self, raw):
+                request = json.loads(raw)
+                if request.get("rotation_preview") is True:
+                    self.sent.append(request)
+                    return
+                await super().send(raw)
+                if request.get("id") == 5:
+                    self.incoming.put_nowait(dict(id=4, type="result", success=True))
+
+        async def received(client, value):
+            if value.get("id") == 3:
+                client.incoming.put_nowait(preview)
+                client.incoming.put_nowait(primary)
+            elif value.get("id") == 4:
+                client.incoming.put_nowait(None)
+
+        upstream, client = HeldPreviewPeer(), InteractiveClient(received)
+        await asyncio.wait_for(relay_guided_gateway(client, upstream), 2)
+        self.assertEqual(upstream.sent[-2:], [preview, primary])
+        self.assertEqual([row["id"] for row in client.sent[-2:]], [5, 4])
+        self.assertEqual(upstream.maximum_readers, 1)
+
     async def test_terminal_bypasses_unacknowledged_event_and_is_forwarded_once(self):
         terminal = dict(version=1, subscription=3, closed=True, reason="authority_changed")
 
