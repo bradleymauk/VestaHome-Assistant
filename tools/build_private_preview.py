@@ -45,6 +45,7 @@ MODULES = (
     "library-timing.js",
     "live-board-favorite.js",
     "library-move-benchmark.js",
+    "library-move-projection.js",
     "library-names.js",
     "category-name-feedback.js",
     "library-panel.js",
