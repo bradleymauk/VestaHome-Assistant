@@ -282,7 +282,10 @@ async def test_registered_calendar_composes_real_sql_privacy_and_retains_ledger(
     assert len(result) == 2
     assert dt_util.parse_datetime(result[0]["start"]) == start + timedelta(hours=12)
     assert result[1]["summary"] == "Private scheduled publication"
-    assert "Scheduled by:" not in result[1]["description"]
+    assert result[1]["description"].splitlines() == [
+        "Target board: Playground",
+        "Scheduled by: VestaHome Assistant",
+    ]
     assert "message" not in json.dumps(result)
     assert await fixture.library.service._read(fixture.store.snapshot) == fixture.before
     assert not fixture.library.service._gateway_fences
