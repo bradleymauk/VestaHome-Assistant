@@ -21,14 +21,30 @@ export async function deletedFixture(document,count=40){
       case 'policy':result={collection:state.collection,generation:String(state.generation),policy_revision:state.revision,group:null,role:null,aliases:{}};break;
       case 'rotation_categories':case 'rotation_items':{
         const all=(request.op==='rotation_categories'?state.categories:state.entries.filter(row=>row.trashed===request.trashed).map(metadata)).filter(row=>row.id>(request.cursor?.last||'')).sort((a,b)=>a.id.localeCompare(b.id)),entries=all.slice(0,request.limit);
-        result={format:1,generation:String(state.generation),entries,next:all.length>entries.length?{collection:state.collection,generation:String(state.generation),scope:request.op,last:entries.at(-1).id}:null};break;
+        result={format:1,generation:String(state.generation),entries,next:all.length>entries.length?{collection:state.collection,generation:String(state.generation),scope:request.op,last:entries.at(-1).id}:null};
+        if(request.observation_policy_revision!==undefined){
+          if(request.observation_policy_revision!==state.revision)throw libraryError('connected_unauthorized');
+          result.observation_policy_revision=state.revision;
+          result.categories={format:1,generation:String(state.generation),entries:state.categories.slice().sort((a,b)=>a.id.localeCompare(b.id)),next:null};
+        }
+        break;
       }
       case 'rotation_get_batch':{
         const entries=request.identities.slice(0,state.previewLimit).map(id=>state.entries.find(row=>row.id===id));
         if(state.reversePreviews)entries.reverse();
         result={generation:String(state.generation),entries};break;
       }
-      case 'rotation_get':result=state.entries.find(row=>row.id===request.identity);if(!result)throw libraryError('unknown_rotation');break;
+      case 'rotation_get':{
+        const row=state.entries.find(row=>row.id===request.identity);
+        if(request.preview_revision!==undefined){
+          if(request.policy_revision!==state.revision)throw libraryError('connected_unauthorized');
+          result={policy_revision:state.revision,entry:row?.revision===request.preview_revision?row:null};
+        }else{
+          if(!row)throw libraryError('unknown_rotation');
+          result=row;
+        }
+        break;
+      }
       case 'rotation_metadata':result=metadata(state.entries.find(row=>row.id===request.identity));break;
       case 'rotation_metadata_batch':result={generation:String(state.generation),entries:request.identities.map(id=>metadata(state.entries.find(row=>row.id===id)))};break;
       case 'get_boards':{
@@ -42,9 +58,15 @@ export async function deletedFixture(document,count=40){
       case 'items':{
         if(!request.observation||request.observation.collection!==state.collection||request.observation.policy_revision!==state.revision)throw libraryError('connected_unauthorized');
         const generation=String(state.generation),counts={active:'0',deleted:'0',saved_active:'0',saved_deleted:'0'};
-        result={generation,entries:[],next_cursor:null,observation:request.observation,
-          category_page:{generation,entries:[],next_cursor:null,counts},
-          ...(request.preview_count?{previews:[]}:{ }),...(request.trashed?{deleted_originals:{generation,entries:[]}}:{ })};break;
+        const details=state.observedBoards??[],entries=details.map(({message:_,device_type,captured_utc,trashed,deleted_utc,...row})=>
+          request.include_details?{...row,captured_utc,category_name:'Family',...(deleted_utc?{deleted_utc}:{})}:row);
+        const count=String(entries.length);
+        counts[request.trashed?'deleted':'active']=count;
+        const categories=entries.length?[{id:folder,name:'Family',revision:'1',category_id:null,
+          active_count:counts.active,deleted_count:counts.deleted}]:[];
+        result={generation,entries,next_cursor:null,observation:request.observation,
+          category_page:{generation,entries:categories,next_cursor:null,counts},
+          ...(request.preview_count?{previews:details}:{ }),...(request.trashed?{deleted_originals:{generation,entries:[]}}:{ })};break;
       }
       case 'prepare':{
         if(request.command==='rotation_restore_selected'&&request.arguments.targets.some(target=>!state.entries.some(row=>row.id===target.identity&&row.trashed&&row.revision===target.revision&&(row.can_restore??row.can_edit))))throw libraryError('stale_revision');

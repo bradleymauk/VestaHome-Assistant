@@ -25,6 +25,8 @@ def parse(value):
         required |= {"identities", "generation"}
     elif op in {"rotation_get", "rotation_metadata"}:
         required.add("identity")
+        if op == "rotation_get" and "preview_revision" in value:
+            required |= {"preview_revision", "policy_revision"}
     elif op in {"rotation_items", "rotation_tags", "rotation_categories"}:
         required |= {"limit", "cursor"}
         if op != "rotation_categories":
@@ -36,6 +38,8 @@ def parse(value):
             required |= {"tags", "match_all"}
             if "category_id" in value:
                 required.add("category_id")
+            if "observation_policy_revision" in value:
+                required.add("observation_policy_revision")
     else:
         raise LibraryError("invalid_operation")
     if op in {"rotation_get", "rotation_get_batch"} and "presentation" in value:
@@ -46,6 +50,9 @@ def parse(value):
     result = dict(op=op, collection=_identity(value["collection"]))
     if "presentation" in required:
         result["presentation"] = value["presentation"]
+    if "preview_revision" in required:
+        result["preview_revision"] = wire.counter(value["preview_revision"], positive=True)
+        result["policy_revision"] = wire.counter(value["policy_revision"])
     if op in {"rotation_get_batch", "rotation_metadata_batch"}:
         identities = value["identities"]
         minimum = 1 if op == "rotation_metadata_batch" else 2
@@ -71,6 +78,10 @@ def parse(value):
         if type(value["match_all"]) is not bool:
             raise LibraryError("invalid_library_request")
         result.update(tags=HashtagSet(value["tags"]), match_all=value["match_all"])
+    if "observation_policy_revision" in required:
+        if value["cursor"] is not None:
+            raise LibraryError("invalid_library_request")
+        result["observation_policy_revision"] = wire.counter(value["observation_policy_revision"])
     return result
 
 
@@ -116,10 +127,12 @@ def query(catalog, access, request, *, page_bytes=PAGE_BYTES):
     if request["collection"] != collection:
         raise LibraryError("connected_library_changed")
     if request["op"] == "rotation_blank_source":
-        return blank_source() | dict(
-            generation=str(catalog.records.generation), excluded_source=_excluded_source(catalog)
-        )
+        return blank_source_projection(catalog)
+    if "observation_policy_revision" in request:
+        return _observation(catalog, access, request, page_bytes)
     if request["op"] == "rotation_get":
+        if "preview_revision" in request:
+            return _preview(catalog, access, request)
         return _item(
             catalog,
             access,
@@ -190,6 +203,45 @@ def query(catalog, access, request, *, page_bytes=PAGE_BYTES):
         )
         if more
         else None,
+    )
+
+
+def _observation(catalog, access, request, page_bytes):
+    if request["observation_policy_revision"] != access.revision:
+        raise LibraryError("connected_unauthorized")
+    rows = query(
+        catalog,
+        access,
+        {key: value for key, value in request.items() if key != "observation_policy_revision"},
+        page_bytes=min(page_bytes, 128 * 1024),
+    )
+    categories = query(
+        catalog,
+        access,
+        dict(op="rotation_categories", collection=request["collection"], limit=256, cursor=None),
+        page_bytes=48 * 1024,
+    )
+    return rows | dict(categories=categories, observation_policy_revision=str(access.revision))
+
+
+def _preview(catalog, access, request):
+    if request["policy_revision"] != access.revision:
+        raise LibraryError("connected_unauthorized")
+    identity = request["identity"]
+    revision = catalog.connection.execute(
+        "SELECT revision FROM rotations WHERE id=?", (identity,)
+    ).fetchone()
+    entry = None
+    if revision == (request["preview_revision"],):
+        entry = _item(
+            catalog, access, identity, content=True, presentation=request.get("presentation", False)
+        )
+    return dict(policy_revision=str(access.revision), entry=entry)
+
+
+def blank_source_projection(catalog):
+    return blank_source() | dict(
+        generation=str(catalog.records.generation), excluded_source=_excluded_source(catalog)
     )
 
 

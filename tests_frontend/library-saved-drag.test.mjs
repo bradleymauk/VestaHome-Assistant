@@ -326,7 +326,7 @@ test(`A held HA preview exchange does not delay 73 Saved ${kind} writes from ${s
   const generation=String(f.state.generation);
   const publish=f.owner.publishSavedMoveCounts;
   let started;
-  let previewRetired=false;
+  let previewTask,acceptedPreview=false;
   f.owner.publishSavedMoveCounts=function(...args){
     publish.apply(this,args);
     const initial=new Map([[f[source],'73'],[f[destination],'0']]);
@@ -340,17 +340,15 @@ test(`A held HA preview exchange does not delay 73 Saved ${kind} writes from ${s
   f.state.hook=async request=>{
     if(request.op==='rotation_get_batch'){entered.resolve();await release.promise;return;}
     if(request.op!=='execute')return;
-    if(f.state.executions===0)f.owner.queueSavedMoveTab(recordNode('button'),async check=>{
-      const capturedGeneration=String(f.state.generation);
-      const request=(op,args)=>f.client.readRequest({version:2,op,collection:f.state.collection,...args},check);
-      try{
+    if(f.state.executions===0){
+      f.owner.queueSavedMoveTab(recordNode('button'),async check=>{
+        const capturedGeneration=String(f.state.generation);
+        const request=(op,args)=>f.client.readRequest({version:2,op,collection:f.state.collection,...args},check);
         await readRotationPreviewPage(request,capturedGeneration,f.entries.slice(0,2),check,
-          ()=>assert.fail('An overtaken preview must not validate against old metadata'),()=>libraryError('stale_page'));
-      }catch(error){
-        if(error.code==='stale_page')previewRetired=true;
-        throw error;
-      }
-    });
+          ()=>{acceptedPreview=true;},()=>libraryError('stale_page'));
+      });
+      previewTask=f.owner.savedMoveBrowsing.navigationTask;
+    }
   };
   const captured=f.drag.capture(kind,f.entries[0]);
   started=performance.now();
@@ -361,11 +359,15 @@ test(`A held HA preview exchange does not delay 73 Saved ${kind} writes from ${s
       const timer=setTimeout(()=>reject(Error('A preview exchange held up the final verified count')),10000);completed.promise.then(()=>clearTimeout(timer));
     })]);
     assert.equal(f.client.busy,true);
+    const settlementDeadline=AbortSignal.timeout(1000);
+    const whileHeld=await Promise.race([drop,new Promise(resolve=>settlementDeadline.addEventListener('abort',()=>resolve(false),{once:true}))]);
+    assert.equal(whileHeld,true,'Write settlement must finish while the obsolete browse exchange is held');
   }finally{release.resolve();}
   assert.equal(await drop,true);
   assert.equal(f.state.executions,f.entries.length);
   assert.equal(f.client.unresolved,false);
-  assert.equal(previewRetired,true);
+  await previewTask;
+  assert.equal(acceptedPreview,false);
   assert.ok(f.state.entries.every(entry=>entry.category_id===f[destination]));
   assert.equal(timing.length,1);
   const summary=timing[0];
@@ -407,6 +409,34 @@ for(const kind of ['boards','rotations'])test(`Saved ${kind}: the latest destina
   assert.equal(f.owner.savedMoveBrowsing,null);
   assert.equal(f.state.executions,f.entries.length);
   assert.equal(recoveryVisible(),false);
+}));
+
+test('A newer move-time tab intent paints before a retired read returns',()=>withRecordDom(async document=>{
+  const f=await fixture(document,'boards');
+  const entered=Promise.withResolvers(),release=Promise.withResolvers(),painted=[];
+  const button=recordNode('button');
+  f.owner.working=true;
+  const move=f.owner.beginSavedMoveBrowsing('boards',f.entries,f.empty,()=>{});
+  try{
+    assert.equal(f.owner.queueSavedMoveTab(button,async current=>{
+      entered.resolve();
+      await release.promise;
+      current();
+      painted.push('retired');
+    }),true);
+    const oldRead=move.navigationTask;
+    await entered.promise;
+    assert.equal(f.owner.queueSavedMoveTab(button,async current=>{
+      current();
+      painted.push('latest');
+    }),true);
+    await move.navigationTask;
+    assert.deepEqual(painted,['latest']);
+    release.resolve();
+    await oldRead;
+    assert.deepEqual(painted,['latest']);
+    assert.equal(move.navigationDeferred,false);
+  }finally{release.resolve();f.owner.retireSavedMoveBrowsing();f.owner.working=false;}
 }));
 
 for(const mode of ['restore','purge','cancel','changed','uncertain'])test(`Deleted Board ${mode} waits for the Saved move and keeps the original review`,()=>withRecordDom(async document=>{
@@ -475,6 +505,27 @@ test('A reviewed Deleted rotation batch completes after leaving Deleted on the s
   assert.equal(f.state.entries.some(row=>row.id===target.id),false);
 }));
 
+test('Opening Saved Rotations hydrates an exact preview before a local Board move settles',()=>withRecordDom(async document=>{
+  const f=await fixture(document,'boards');
+  f.select(f.entries);
+  const rotation={...f.state.entries[0],id:'000004c3-1111-4111-8111-111111111111'};
+  f.state.entries.push(rotation);
+  f.owner.items=async()=>{throw Error('Saved Rotations must not reload the Board page');};
+  let during;
+  f.state.hook=async request=>{
+    if(request.op!=='execute')return;
+    if(f.state.executions===0)f.view.selectSection('rotations');
+    if(f.state.executions!==1)return;
+    await f.owner.savedMoveBrowsing.navigationTask;
+    await f.view.windowTask;
+    during={section:f.view.section,row:f.view.rows.has(rotation.id),preview:f.view.payloads.has(rotation.id),writeBlocked:f.view.blocked()};
+  };
+  const completed=await f.drag.drop(f.drag.capture('boards',f.entries[0]),{id:f.empty});
+  assert.deepEqual(during,{section:'rotations',row:true,preview:true,writeBlocked:true});
+  assert.equal(completed,true);
+  assert.equal(f.state.executions,3);
+}));
+
 test('Deleted Board multi-select can queue one reviewed batch during a Saved move',()=>withRecordDom(async document=>{
   const f=await fixture(document,'boards');addLibraryTabs(f);f.select(f.entries);
   const entries=['one','two'].map(id=>({id,name:id,revision:'1',category_id:f.empty,is_original:false,can_restore:true,can_purge:true}));
@@ -503,6 +554,101 @@ test('Deleted Board multi-select can queue one reviewed batch during a Saved mov
   assert.equal(await f.drag.drop(f.drag.capture('boards',f.entries[0]),{id:f.empty}),true);
   assert.equal(captured.length,1);assert.equal(captured[0].reviewed,true);assert.equal(captured[0].moveCount,3);
   assert.equal(captured[0].capture.command,'purge_selected');assert.deepEqual(captured[0].capture.entries,entries);
+}));
+
+test('Switching from Saved to Boards keeps the carousel and reads usable during the move',()=>withRecordDom(async document=>{
+  const f=await fixture(document,'boards',5);addLibraryTabs(f);f.select(f.entries);
+  const {owner,state}=f;
+  for(const key of ['carousel','carouselPrev','carouselNext','carouselPosition','empty']){
+    const control=recordNode('button');control.dataset[key]='';owner.library.append(control);
+  }
+  owner.selectInitialLibraryItem=async()=>{};
+  owner.items=async(_cursor,valid)=>{
+    valid();owner.galleryReady=true;owner.galleryOffset=0;owner.pageEntries=f.entries;
+  };
+  const painted=[];
+  owner.drawItems=async valid=>{valid();painted.push(owner.galleryOffset);};
+  let browse;
+  state.hook=async request=>{
+    if(request.op!=='execute')return;
+    if(state.executions===0)owner.switchLibraryView('graphics');
+    if(state.executions===1){
+      await owner.savedMoveBrowsing.navigationTask;
+      assert.equal(owner.view,'graphics');
+      assert.equal(owner.boardCategoryNavigationBusy,false);
+      owner.syncCarouselButtons();
+      assert.equal(f.q('[data-carousel-next]').disabled,false);
+      browse=owner.navigateLibraryCarousel(1);
+    }
+    if(state.executions===2){
+      await browse;
+      assert.deepEqual(painted,[4]);
+      assert.equal(owner.canBrowseBoardGallery,true);
+      assert.equal(owner.working,true);
+    }
+  };
+  assert.equal(await f.drag.drop(f.drag.capture('boards',f.entries[0]),{id:f.empty}),true);
+  assert.equal(state.executions,5);
+  assert.equal(f.client.unresolved,false);
+}));
+
+test('The Boards rail and Saved consume the same receipt-driven count updates',()=>withRecordDom(async document=>{
+  const f=await fixture(document,'boards');
+  const {owner,state,folder,empty}=f;
+  const initial=String(state.generation);
+  owner.view='graphics';owner.categoryUsersOnly=false;
+  owner.categoryPage={generation:initial,counts:{active:'73',saved_active:'0'},
+    entries:[{id:folder,active_count:'73'},{id:empty,active_count:'0'}]};
+  const painted=[];
+  owner.getCategoryRail=()=>({paintActiveCounts(snapshot){painted.push([snapshot.entries[folder],snapshot.entries[empty]]);}});
+  const move=owner.beginSavedMoveBrowsing('boards',[],empty);
+  for(let index=0;index<73;index++)
+    owner.publishSavedMoveCounts(move,{category_id:folder},empty,String(state.generation+index+1));
+  assert.deepEqual(painted,Array.from({length:73},(_,index)=>[String(72-index),String(index+1)]));
+  owner.view='saved';owner.categoryUsersOnly=true;
+  assert.equal(owner.savedBoardMoveCounts().entries[empty],'73');
+  owner.retireSavedMoveBrowsing();
+}));
+
+for(const view of ['graphics','saved','deleted'])
+test(`A cold ${view} Board view observes the catalog while all 73 Rotation moves verify`,{timeout:10000},()=>withRecordDom(async document=>{
+  const f=await fixture(document,'rotations',73,'folder');addLibraryTabs(f);f.select(f.entries);
+  const {owner,state}=f;
+  const source=state.entries[0].definition.entries[0];
+  const board={id:source.board,name:'Unaffected board',revision:'1',category_id:f.folder,is_original:false,
+    ownership:{owner_group:null,creator_computer:null,lineage:source.board,private:false},
+    message:source.message,device_type:'Flagship',captured_utc:'2026-11-03T10:00:00Z',trashed:view==='deleted',
+    deleted_utc:view==='deleted'?'2026-11-03T11:00:00Z':null,
+    ...(view==='deleted'?{can_delete:false,can_restore:true,can_purge:true}:{})};
+  state.observedBoards=[board];
+  const seen=[];
+  owner.items=async(_cursor,check,_offset,{prepared}={})=>{
+    check();
+    if(!prepared)return;
+    seen.push(state.executions);
+    assert.equal(prepared.categories.counts[view==='deleted'?'deleted':'active'],'1');
+    assert.equal(prepared.page.entries[0].id,board.id);
+    if(view==='graphics')assert.deepEqual(prepared.thumbnails[0].message,board.message);
+    owner.pageEntries=prepared.page.entries;
+    owner.pageScope={generation:prepared.page.generation,authority:{collection:state.collection,policy_revision:state.revision}};
+  };
+  state.hook=async request=>{
+    if(request.op!=='execute')return;
+    if(state.executions===0){
+      if(view==='saved')f.view.selectSection('boards');
+      else owner.switchLibraryView(view);
+    }
+    if(state.executions===3){
+      await owner.savedMoveBrowsing.navigationTask;
+      assert.ok(seen.length,'The Board snapshot should be ready during the Rotation move.');
+    }
+  };
+  assert.equal(await f.drag.drop(f.drag.capture('rotations',f.entries[0]),{id:f.empty}),true);
+  assert.ok(seen[0]>0&&seen[0]<73);
+  assert.equal(state.executions,73);
+  assert.equal(owner.pageEntries[0].id,board.id);
+  assert.equal(f.client.unresolved,false);
+  assert.equal(f.q('[data-error]').textContent,'');
 }));
 
 test('Returning to Saved during a move selects unaffected Boards and skips the captured moving rows',()=>withRecordDom(async document=>{

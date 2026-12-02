@@ -91,7 +91,8 @@ export class AdvancedPanel {
     if(this.active||(!valid&&this.owner.working)||this.owner.client.unresolved)return;
     valid?.();
     this.build();
-    this.owner.rotation.close();this.owner.cancelLibraryHover();this.owner.closeLibraryContext(false);this.owner.closeInlineCategory(false);this.owner.closeInlineSaved(false);
+    this.owner.rotation.close();this.owner.cancelLibraryHover();this.owner.closeLibraryContext(false);this.owner.closeInlineCategory(false);
+    this.owner.clearSelection();this.owner.recordRotations?.resetNavigation();
     this.active=true;this.owner.view='advanced';this.capture={revision:this.workspace.draft.revision,load:this.workspace.loadGeneration};
     this.session.open(this.workspace.draft.message());
     this.template.value='';

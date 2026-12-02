@@ -23,6 +23,7 @@ function keyboardFixture(view='saved') {
   const old=['old0','old1','old2'].map(entry),fresh=['new0','new1','new2','new3'].map(entry);
   const render=()=>{rows=value.pageEntries.map(item=>({dataset:{item:item.id},isConnected:true,disabled:false,hidden:false,matches:()=>false,closest(selector){return selector==='[data-item]'?this:null;},getBoundingClientRect:()=>({height:40}),setAttribute(){}}));};
   value.pageEntries=old;render();value.library.querySelectorAll=()=>rows;q('[data-items]').clientHeight=120;q('[data-items]').contains=row=>rows.includes(row);
+  Object.assign(q('[data-items]'),{clientTop:0,scrollTop:0,getBoundingClientRect:()=>({top:0})});
   value.drawItems=async()=>{render();value.galleryReady=true;};value.buttons=value.board=()=>{};value.workspace.edit=()=>assert.fail('Navigation cannot load or publish');
   value.client.get=async id=>{events.push({point:id});return [...old,...fresh].find(item=>item.id===id);};
   value.client.page=async(op,args)=>{events.push({op,args});return args.limit===1?{generation:'9'}:{generation:'9',entries:fresh,next_cursor:null,previous_cursor:null};};

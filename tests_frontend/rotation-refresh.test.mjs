@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
 import {refreshFixture,withRefreshClock,refreshId,observe} from './rotation-refresh-fixture.mjs';
 import {libraryError} from '../custom_components/vestahome/frontend/library-client.js';
+import {RotationComposerLayout} from '../custom_components/vestahome/frontend/rotation-composer-layout.js';
 
 const run=action=>withRecordDom(()=>withRefreshClock(action));
 
@@ -29,8 +30,9 @@ test('Boards refresh verifies a retained draft and defers the hidden Rotation ca
     assert.ok(state.requests.some(({op})=>op==='get'));
     assert.ok(state.requests.some(({op})=>op==='rotation_metadata'));
     await editor.open();
-    assert.ok(state.requests.some(({op})=>op==='rotation_categories'));
-    assert.ok(state.requests.some(({op})=>op==='rotation_items'));
+    await editor.chooseNavigation('rotations');
+    assert.ok(state.requests.some(request=>request.op==='rotation_items'&&request.observation_policy_revision==='7'));
+    assert.equal(state.requests.some(({op})=>op==='rotation_categories'),false);
     assert.ok(state.requests.some(({op})=>op==='get'));
     assert.equal(panel.library.querySelector('[data-error]').textContent,'');
   }finally{panel.policyWatch?.cancel();}
@@ -58,13 +60,14 @@ test('An admitted empty Board category retains the Rotation composer through a h
   panel.policyWatch?.cancel();
 }));
 
-test('Failed native target metadata clears pending UI and permits a fresh tab open without losing the draft',()=>run(async()=>{
+test('Failed native target metadata leaves Library navigation open and permits a fresh target read',()=>run(async()=>{
   const {panel,editor,state}=await refreshFixture({active:false}),before=editor.draftSnapshot();
   const call=panel.workspace._hass.callWS;
   panel.workspace._hass.callWS=command=>command.type==='vestahome/capabilities'?Promise.reject(libraryError('library_unavailable')):call(command);
   await editor.open();
-  assert.equal(editor.active,false);assert.equal(editor.refreshPending,false);assert.equal(panel.working,false);
-  assert.equal(editor.draftSnapshot(),before);assert.ok(panel.library.querySelector('[data-error]').textContent);
+  await editor.targetRead;
+  assert.equal(editor.active,true);assert.equal(editor.refreshPending,false);assert.equal(panel.working,false);
+  assert.equal(editor.draftSnapshot(),before);assert.equal(panel.library.querySelector('[data-error]').textContent,'');
   assert.equal(state.requests.filter(row=>row.op==='targets_activate').length,0);
   panel.workspace._hass.callWS=call;await editor.open();
   assert.equal(editor.active,true);assert.equal(editor.refreshPending,false);assert.equal(panel.library.querySelector('[data-error]').textContent,'');
@@ -74,18 +77,156 @@ test('Failed native target metadata clears pending UI and permits a fresh tab op
 test('Opening Rotation reads native targets and Library metadata without activation or touching the draft',()=>run(async()=>{
   const {panel,editor,state}=await refreshFixture({active:false}),entries=structuredClone(editor.entries),baseline=editor.cleanDraft;
   await editor.open();
+  await editor.targetRead;
   assert.equal(panel.library.querySelector('[data-error]').textContent,'');assert.equal(editor.active,true);assert.equal(editor.refreshPending,false);
   assert.deepEqual(editor.entries,entries);assert.equal(editor.cleanDraft,baseline);
-  const operations=state.requests.map(row=>row.op);assert.ok(operations.includes('rotation_categories'));
+  const operations=state.requests.map(row=>row.op);assert.ok(!operations.includes('rotation_categories'));
+  assert.ok(state.requests.some(request=>request.op==='items'&&request.rotation_sources));
   assert.ok(operations.every(op=>!['targets_activate','schedules','prepare','execute','rotation_publish_execute'].includes(op)));
   assert.equal(editor.target.children[1].value,refreshId(200));assert.equal(panel.workspace.capabilities.boards[0].shared_board,refreshId(200));panel.policyWatch?.cancel();
 }));
 
-test('Opening Rotation exposes an inert structural editor while metadata is held, then restores admission',()=>run(async()=>{
+test('Opening the previously unopened Rotation Board picker during peer writes publishes the atomic page without the hidden catalog',()=>run(async()=>{
+  const {panel,editor,state,root}=await refreshFixture({active:false});
+  editor.entries=[];editor.saved=null;editor.markDraftClean();editor.navigation.clear();
+  state.includeBoard=true;
+  let previews;
+  const draw=panel.drawItems.bind(panel);
+  panel.drawItems=(check,graphics,prepared)=>{previews=prepared;return draw(check,graphics,prepared);};
+  state.hook=request=>{
+    if(request.op==='items'&&request.rotation_sources)state.generation=String(Number(state.generation)+1);
+    if(['rotation_categories','rotation_items','rotation_blank_source','get_boards'].includes(request.op))
+      assert.fail('The first visible picker page must not wait for '+request.op);
+  };
+  try{
+    await editor.open();
+    assert.equal(panel.pageScope.generation,'3');
+    assert.equal(panel.railReady,true);
+    assert.equal(panel.galleryReady,true);
+    assert.deepEqual(panel.pageEntries.map(row=>row.name),['blank','Source board']);
+    assert.deepEqual(previews.map(row=>row.name),['blank','Source board']);
+    assert.equal(panel.categoryPage.counts.active,'1');
+    assert.equal(panel.library.querySelector('[data-empty]').textContent,'');
+    assert.equal(panel.working,false);
+    assert.equal(editor.refreshPending,false);
+    panel.library.querySelector('[data-category]').value=root;
+    await panel.run(panel.library,check=>panel.navigateLibraryItems(check),{readOnly:true});
+    assert.equal(panel.pageScope.generation,'4');
+    assert.equal(panel.pageScope.category_id,root);
+    assert.deepEqual(previews.map(row=>row.name),['Source board']);
+    assert.equal(panel.railReady,true);
+    assert.equal(panel.library.querySelector('[data-error]').textContent,'');
+    state.revision='8';
+    await panel.run(panel.library,check=>panel.navigateLibraryItems(check),{readOnly:true});
+    assert.equal(panel.pageScope,null);
+    assert.equal(panel.pageEntries.length,0);
+    assert.equal(panel.railReady,false);
+  }finally{panel.policyWatch?.cancel();}
+}));
+
+test('A cold Boards tab retains its count and thumbnail during incoming Rotation generations',()=>run(async()=>{
+  const {panel,editor,state,source}=await refreshFixture({active:false});
+  editor.entries=[];editor.saved=null;editor.markDraftClean();
+  panel.view='saved';state.includeBoard=true;
+  const paints=[],draw=panel.drawItems.bind(panel);
+  panel.drawItems=(check,scope,previews)=>{paints.push(previews);return draw(check,scope,previews);};
+  let remoteMoves=0;
+  const advance=count=>{remoteMoves+=count;state.generation=String(Number(state.generation)+count);};
+  state.hook=request=>{
+    // Simulate a peer's Rotation-only receipt overtaking each Board page.
+    if(request.op==='items'&&request.observation&&remoteMoves<73)advance(1);
+  };
+  try{
+    await panel.switchLibraryView('graphics');
+    assert.equal(remoteMoves,1);
+    assert.equal(panel.pageEntries[0].id,source);
+    assert.equal(panel.categoryPage.counts.active,'1');
+    assert.equal(paints[0][0].id,source);
+    assert.equal(panel.galleryReady,true);
+    for(let index=0;index<3;index++){
+      advance(23);
+      await panel.refreshOwnedLibrary({epoch:panel.epoch,session:panel.librarySession,scope:panel.pageScope});
+      assert.equal(panel.pageEntries[0].id,source);
+      assert.equal(panel.categoryPage.counts.active,'1');
+      assert.deepEqual(paints.at(-1)[0].message,paints[0][0].message);
+      assert.equal(panel.library.querySelector('[data-error]').textContent,'');
+    }
+    assert.equal(remoteMoves,73);
+    assert.equal(paints.length,4);
+  }finally{panel.policyWatch?.cancel();}
+}));
+
+test('A peer Rotation move keeps the composer timing and target stable while publication rechecks authority',()=>run(async()=>{
+  const {panel,editor,state}=await refreshFixture();
+  state.includeBoard=true;
+  await editor.targetPreview.refreshTargets(()=>{});
+  editor.targetPreview.populate(refreshId(200));
+  const footer=recordNode('footer');
+  for(const key of ['frequency','duration','now','schedule','save'])
+    footer.append(editor.host.querySelector('[data-'+key+']'));
+  footer.append(editor.target.parentElement);
+  panel.library.append(footer);
+  editor.layout=Object.assign(Object.create(RotationComposerLayout.prototype),{
+    editor,footer,empty:recordNode('p'),clear:recordNode('button'),minimum:recordNode('p')
+  });
+  await panel.items(null,()=>{});
+  const frequency=footer.querySelector('[data-frequency]'),duration=footer.querySelector('[data-duration]');
+  const now=footer.querySelector('[data-now]'),target=editor.target,option=target.children[1];
+  panel.workspace.shadowRoot.activeElement=frequency;
+  assert.equal(now.disabled,false);
+  panel.watchOwnedLibrary();
+  state.requests.length=0;
+  try{
+    for(const count of [1,24,24,24]){
+      const held=Promise.withResolvers(),entered=Promise.withResolvers();
+      state.generation=String(Number(state.generation)+count);
+      state.hook=request=>{if(request.op==='items'){entered.resolve();return held.promise;}};
+      const observation=observe(panel);
+      try{
+        await entered.promise;
+        assert.equal(footer.hidden,false);
+        assert.equal(frequency.disabled,false);
+        assert.equal(duration.disabled,false);
+        assert.equal(target.disabled,false);
+        assert.equal(now.disabled,true);
+        duration.value='35';
+      }finally{held.resolve();await observation;}
+      assert.equal(panel.workspace.shadowRoot.activeElement,frequency);
+      assert.equal(footer.querySelector('[data-frequency]'),frequency);
+      assert.equal(footer.querySelector('[data-duration]'),duration);
+      assert.equal(target.children[1],option);
+      assert.equal(target.value,refreshId(200));
+      assert.equal(duration.value,'35');
+      assert.equal(now.disabled,false);
+      assert.equal(panel.library.querySelector('[data-error]').textContent,'');
+    }
+    assert.equal(panel.pageScope.generation,state.generation);
+    assert.ok(state.requests.every(({op})=>!['rotation_categories','rotation_items','prepare','execute','rotation_publish_execute'].includes(op)));
+  }finally{panel.policyWatch?.cancel();}
+}));
+
+test('Foreground tab navigation retires the peer refresh backoff immediately',()=>run(async clock=>{
+  const {panel}=await refreshFixture({active:false});
+  panel.libraryObservation=panel.waitForObservationRetry(4);
+  assert.equal(clock.queue.size,1);
+  try{
+    let navigated=false;
+    await panel.run(panel.library,check=>{check();navigated=true;},{readOnly:true});
+    assert.ok(navigated);
+    assert.equal(clock.queue.size,0);
+    assert.equal(panel.working,false);
+  }finally{panel.policyWatch?.cancel();}
+}));
+
+test('Opening Rotation restores editor navigation even while native target metadata is held',()=>run(async()=>{
   const {panel,editor,state}=await refreshFixture({active:false}),call=panel.workspace._hass.callWS;let release;
   const held=new Promise(resolve=>release=resolve);panel.workspace._hass.callWS=async command=>{if(command.type==='vestahome/capabilities')await held;return call(command);};
   const pending=editor.open();assert.equal(editor.host.hidden,false);assert.equal(editor.host.inert,true);assert.equal(editor.opening,true);assert.equal(editor.carousel.disabled,true);
-  release();await pending;assert.equal(editor.host.hidden,false);assert.equal(editor.host.inert,false);assert.equal(editor.opening,false);assert.equal(state.requests.some(row=>row.op==='targets_activate'),false);panel.policyWatch?.cancel();
+  try{
+    await pending;
+    assert.equal(editor.host.hidden,false);assert.equal(editor.host.inert,false);assert.equal(editor.opening,false);
+    assert.equal(state.requests.some(row=>row.op==='targets_activate'),false);
+  }finally{release();await editor.targetRead;panel.policyWatch?.cancel();}
 }));
 
 test('A fresh native target stays browseable and only explicit execution activation resolves its portable identity',()=>run(async()=>{
@@ -109,19 +250,39 @@ test('Execution activation refuses a target changed while metadata was awaiting'
 
 test('Ordinary generation changes refresh metadata while preserving edited pixels, order, timing, name and clean baseline',()=>run(async clock=>{
   const {panel,editor,state,client,collection}=await refreshFixture({browsing:true}),before=editor.draftSnapshot(),baseline=editor.cleanDraft,original=editor.saved,pending={phase:'unknown',descriptor:{command:'rotation_save'},reserved:{nonce:'retained'}};client.pending=pending;editor.pending={collection,operation:'original-publication'};
-  try{panel.watchOwnedLibrary();await observe(panel);assert.equal(editor.draftSnapshot(),before);assert.equal(editor.cleanDraft,baseline);assert.equal(editor.saved,original);assert.equal(editor.active,true);assert.equal(editor.refreshPending,false);assert.equal(editor.browser.records.size,1);assert.equal(panel.pageScope.generation,'2');assert.equal(panel.pageScope.authority.policy_revision,'7');assert.equal(client.pending,pending);assert.equal(editor.pending.operation,'original-publication');assert.equal(clock.queue.size,0);assert.equal(state.requests.filter(request=>request.op==='get').length,1);assert.ok(state.requests.every(request=>!['prepare','execute','rotation_publish_execute'].includes(request.op)));assert.equal(panel.library.querySelector('[data-error]').textContent,'');assert.equal(panel.library.querySelector('[data-status]').textContent,'');}
+  try{panel.watchOwnedLibrary();await observe(panel);await editor.rotationBrowseRead?.task;assert.equal(editor.draftSnapshot(),before);assert.equal(editor.cleanDraft,baseline);assert.equal(editor.saved,original);assert.equal(editor.active,true);assert.equal(editor.refreshPending,false);assert.equal(editor.browser.records.size,1);assert.equal(panel.pageScope.generation,'2');assert.equal(panel.pageScope.authority.policy_revision,'7');assert.equal(client.pending,pending);assert.equal(editor.pending.operation,'original-publication');assert.equal(clock.queue.size,0);assert.equal(state.requests.filter(request=>request.op==='get').length,1);assert.ok(state.requests.every(request=>!['prepare','execute','rotation_publish_execute'].includes(request.op)));assert.equal(panel.library.querySelector('[data-error]').textContent,'');assert.equal(panel.library.querySelector('[data-status]').textContent,'');}
   finally{panel.policyWatch?.cancel();}
 }));
 
+test('A peer Board move overtaking draft revalidation keeps the Rotation Board picker and skips the hidden catalog',()=>run(async()=>{
+  const {panel,editor,state}=await refreshFixture(),before=editor.draftSnapshot();
+  await panel.items(null,()=>{});
+  state.requests.length=0;state.generation='3';
+  let moved=false;
+  state.hook=request=>{
+    if(request.op==='get'&&!moved){moved=true;state.generation='4';assert.equal(editor.host.hidden,false);assert.equal(panel.railReady,true);}
+  };
+  try{
+    panel.watchOwnedLibrary();await observe(panel);
+    assert.equal(moved,true);assert.equal(panel.pageScope.generation,'4');assert.equal(panel.railReady,true);
+    assert.equal(editor.draftSnapshot(),before);assert.equal(editor.refreshPending,false);assert.equal(editor.host.hidden,false);
+    assert.equal(editor.navigation.generation,'2');
+    assert.ok(state.requests.every(({op})=>!['rotation_categories','rotation_items','prepare','execute'].includes(op)));
+    await editor.chooseNavigation('rotations');
+    assert.equal(editor.navigation.generation,'4');
+    assert.ok(state.requests.some(({op})=>op==='rotation_items'));
+  }finally{panel.policyWatch?.cancel();}
+}));
+
 test('Admitted draft and browser previews retain inert pixels during source revalidation',()=>run(async clock=>{
-  const {panel,editor,state}=await refreshFixture({browsing:true});const cached=recordNode();cached.textContent='Old source thumbnail';panel.library.querySelector('[data-items]').append(cached);panel.selected={name:'Old cached source'};let release;state.sourceGate=new Promise(resolve=>{release=resolve;});panel.watchOwnedLibrary();const pending=observe(panel);for(let i=0;i<200&&!state.requests.some(request=>request.op==='get');i++)await Promise.resolve();assert.ok(state.requests.some(request=>request.op==='get'));assert.equal(editor.refreshPending,true);assert.equal(editor.host.hidden,true);assert.equal(editor.browser.host.hidden,false);assert.equal(editor.browser.records.size,0);assert.equal(editor.carousel.host.querySelectorAll('[data-occurrence]').length,2);assert.equal(panel.library.querySelector('[data-items]').children[0],cached);assert.equal(panel.working,false);assert.equal(editor.target.disabled,true);assert.equal(panel.selected,null);release();await pending;assert.equal(editor.refreshPending,false);assert.equal(editor.browser.host.hidden,false);assert.equal(editor.carousel.host.querySelectorAll('[data-occurrence]').length,2);panel.policyWatch?.cancel();
+  const {panel,editor,state}=await refreshFixture({browsing:true});const cached=recordNode();cached.textContent='Old source thumbnail';panel.library.querySelector('[data-items]').append(cached);const selection=panel.selected={name:'Old cached source'};let release;state.sourceGate=new Promise(resolve=>{release=resolve;});panel.watchOwnedLibrary();const pending=observe(panel);for(let i=0;i<200&&!state.requests.some(request=>request.op==='get');i++)await Promise.resolve();assert.ok(state.requests.some(request=>request.op==='get'));assert.equal(editor.refreshPending,true);assert.equal(editor.host.hidden,true);assert.equal(editor.browser.host.hidden,false);assert.equal(editor.browser.records.size,0);assert.equal(editor.carousel.host.querySelectorAll('[data-occurrence]').length,2);assert.equal(panel.library.querySelector('[data-items]').children[0],cached);assert.equal(panel.working,false);assert.equal(editor.target.disabled,true);assert.equal(panel.selected,selection);release();await pending;await editor.rotationBrowseRead?.task;assert.equal(panel.selected,null);assert.equal(editor.refreshPending,false);assert.equal(editor.browser.host.hidden,false);assert.equal(editor.carousel.host.querySelectorAll('[data-occurrence]').length,2);panel.policyWatch?.cancel();
 }));
 
 test('Quiet metadata staging preserves dirty rotation controls and drains before a foreground action dispatches',()=>run(async clock=>{
   const {panel,editor,state}=await refreshFixture({browsing:true}),draft=editor.draftSnapshot();let release,actions=0;
   state.metadataGate=new Promise(resolve=>release=resolve);panel.watchOwnedLibrary();const observation=observe(panel);
   for(let i=0;i<200&&!state.requests.some(request=>request.op==='items');i++)await Promise.resolve();
-  assert.ok(panel.libraryObservation);assert.equal(panel.working,false);assert.equal(editor.draftSnapshot(),draft);assert.equal(editor.refreshPending,undefined);
+  assert.ok(panel.libraryObservation);assert.equal(panel.working,false);assert.equal(editor.draftSnapshot(),draft);assert.equal(editor.refreshPending,true);
   const action=panel.run(panel.library,async valid=>{valid();actions++;});await Promise.resolve();await Promise.resolve();assert.equal(actions,0);
   release();await Promise.all([observation,action]);assert.equal(actions,1);assert.equal(editor.draftSnapshot(),draft);assert.equal(panel.libraryObservation,null);panel.policyWatch?.cancel();
 }));
@@ -211,8 +372,49 @@ test('A changed public saved record detaches its stale overwrite binding but ret
   const {panel,editor,state}=await refreshFixture(),before=editor.draftSnapshot();state.savedRevision='2';panel.watchOwnedLibrary();await observe(panel);assert.equal(editor.draftSnapshot(),before);assert.equal(editor.saved,null);assert.equal(editor.cleanDraft,null);assert.match(editor.host.querySelector('[data-rotation-status]').textContent,/draft is retained/);assert.ok(state.requests.every(request=>!['prepare','execute'].includes(request.op)));panel.policyWatch?.cancel();
 }));
 
-test('Authority or generation changes during revalidation cannot reveal an unvalidated draft',()=>run(async clock=>{
-  for(const mode of ['policy','generation']){const {panel,editor,state}=await refreshFixture();state.hook=request=>{if(request.op==='rotation_items'){if(mode==='policy')state.revision='8';else state.generation='3';}};panel.watchOwnedLibrary();await observe(panel);assert.equal(editor.entries.length,0);assert.equal(editor.refreshPending,false);assert.equal(editor.active,false);assert.equal(panel.pageScope,null);}
+test('Rotation observation retires on real authority loss and keeps rows across ordinary Board writes',()=>run(async()=>{
+  for(const mode of ['policy','generation']){
+    const {panel,editor,state}=await refreshFixture({browsing:true});
+    state.hook=request=>{if(request.op==='rotation_items'){if(mode==='policy')state.revision='8';else state.generation='3';}};
+    panel.watchOwnedLibrary();
+    await observe(panel);await editor.rotationBrowseRead?.task;
+    assert.equal(editor.refreshPending,false);
+    if(mode==='policy'){
+      assert.equal(editor.entries.length,0);assert.equal(editor.active,false);assert.equal(panel.pageScope,null);
+    }else{
+      assert.equal(editor.entries.length,2);assert.equal(editor.active,true);assert.equal(editor.navigation.generation,'3');
+      assert.equal(editor.browser.records.size,1);assert.equal(panel.library.querySelector('[data-error]').textContent,'');
+    }
+    panel.policyWatch?.cancel();
+  }
+}));
+
+test('A cold Rotations expander paints current previews, skips changed revisions and keeps tab navigation available',()=>run(async()=>{
+  const {panel,editor,state}=await refreshFixture();
+  state.moreRotations=[4,5,6].map(n=>({...editor.saved,id:refreshId(n),ownership:{...editor.saved.ownership,lineage:refreshId(n)}}));
+  let enter,release;
+  const last=refreshId(6),started=new Promise(resolve=>{enter=resolve;});
+  const held=new Promise(resolve=>{release=resolve;});
+  state.hook=async request=>{
+    if(request.preview_revision===undefined)return;
+    state.generation=String(Number(state.generation)+1);
+    if(request.identity===refreshId(4))state.moreRotations.find(row=>row.id===request.identity).revision='2';
+    if(request.identity===last){enter();await held;}
+  };
+  const browse=editor.chooseNavigation('rotations');
+  await started;
+  try{
+    assert.equal(panel.working,false);
+    assert.equal(editor.browser.records.size,4);
+    assert.equal([...editor.browser.records.values()].filter(row=>row.definition).length,2);
+    assert.equal(editor.browser.records.get(refreshId(4)).definition,undefined);
+    assert.equal(editor.browser.authorized(),false);
+    assert.equal((await panel.client.ownedPolicy()).generation,state.generation);
+    await editor.chooseNavigation('boards');
+    assert.equal(editor.boardsNav.open,true);
+  }finally{release();await browse;panel.policyWatch?.cancel();}
+  assert.equal(editor.browser.records.size,0);
+  assert.equal(panel.library.querySelector('[data-error]').textContent,'');
 }));
 
 test('Inactive cached drafts are also revalidated before a later Rotation activation',()=>run(async clock=>{

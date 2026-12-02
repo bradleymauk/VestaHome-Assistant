@@ -74,6 +74,18 @@ test('Async category completion focuses the retained category without scrolling 
   assert.equal(value.root.activeElement,value.row('restore'));assert.equal(value.host.scrollTop,123);
 }));
 
+test('Saved Board page completion can restore Library focus without pulling the category rail',()=>withDOM(value=>{
+  value.api.view='saved';value.rail.draw(true);
+  const retained=value.row('restore'),owner={};
+  const library={open:true,contains:element=>value.host.contains(element)};
+  const panel=Object.assign(Object.create(LibraryPanel.prototype),{workOwner:owner,working:true,epoch:1,library,
+    workspace:{isConnected:true},focusAfterElement:retained,buttons(){}});
+  value.host.scrollTop=123;
+  panel.finishWork(owner,1,[]);
+  assert.equal(value.root.activeElement,retained);
+  assert.equal(value.host.scrollTop,123);
+}));
+
 test('Obsolete category handlers cannot act between a view change and its new projection',()=>withDOM(value=>{
   value.rail.draw(true);const previous=value.row('restore').onclick;value.api.view='graphics';previous({detail:1});
   assert.deepEqual(value.selected,[]);value.rail.draw(true);value.row('restore').onclick({detail:1});

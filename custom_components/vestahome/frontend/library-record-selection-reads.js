@@ -1,4 +1,5 @@
 import {libraryError} from './library-client.js';
+import {revealLibraryRecord} from './library-layout.js';
 
 // Read-only presentation intent. Mutation owners still capture and authorize
 // their own selection, revisions, prepared token and receipt independently.
@@ -17,7 +18,12 @@ export class LibraryRecordSelectionReads{
     this.latest=read;p[key]=new Set(selected.identities);p[anchor]=selected.anchor;p.selected=null;p.cancelLibraryHover?.();p.closeLibraryContext?.(false);p.closeInlineSaved?.(false);
     p.library.dataset.recordSelectionPending='true';
     for(const row of p.library.querySelectorAll('[data-item]')){const pressed=String(p[key].has(row.dataset.item));if(row.getAttribute('aria-pressed')!==pressed)row.setAttribute('aria-pressed',pressed);}
-    const choice=[...p.library.querySelectorAll('[data-item]')].find(row=>row.dataset.item===entry.id);choice?.focus({preventScroll:true});choice?.scrollIntoView?.({block:'nearest'});
+    const list=p.library.querySelector('[data-items]');
+    const choice=[...p.library.querySelectorAll('[data-item]')].find(row=>row.dataset.item===entry.id);
+    if(choice&&list.contains(choice)){
+      choice.focus({preventScroll:true});
+      revealLibraryRecord(list,choice);
+    }
     p.buttons();return this.sync();
   }
   current(read){const p=this.panel;return read.serial===this.serial&&read.scope===p.pageScope&&read.epoch===p.epoch&&read.session===p.librarySession&&read.view===p.view&&this.eligible();}

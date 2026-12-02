@@ -25,15 +25,16 @@ test('Opening selection previews the first verified board and marks its whole ca
   assert.deepEqual(events,['first',{host:detail,message:first.message},'colors']);
 });
 
-test('Category activation selects and previews its first fresh board only after its page read succeeds',async()=>{
+test('Category activation leaves a fresh page unselected and clicking it again does not reread it',async()=>{
   for(const fail of [false,true]){
-    const {value,events,first,detail}=fixture(),category={value:''};value.library.querySelector=selector=>selector==='[data-category]'?category:detail;
+    const {value,events,detail}=fixture(),category={value:''};value.library.querySelector=selector=>selector==='[data-category]'?category:detail;
     value.getSelectionContinuation=()=>({begin:()=>({}),complete:()=>false});
     value.run=async(_dialog,operation)=>{try{await operation(()=>{});}catch{events.push('failed');}};
     value.items=async()=>{events.push('items');if(fail)throw Error('synthetic page failure');};
     await value.selectCategoryRow({id:'new-category'},{},{detail:1});
-    assert.equal(category.value,'new-category');assert.equal(value.selected?.id,fail?undefined:first.id);
-    assert.deepEqual(events,fail?['items','failed']:['items','first',{host:detail,message:first.message},'colors']);
+    assert.equal(category.value,'new-category');assert.equal(value.selected,null);
+    if(!fail)await value.selectCategoryRow({id:'new-category'},{},{detail:1});
+    assert.deepEqual(events,fail?['items','failed']:['items']);
   }
 });
 

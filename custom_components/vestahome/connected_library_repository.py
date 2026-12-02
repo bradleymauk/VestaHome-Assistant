@@ -780,7 +780,13 @@ class ConnectedLibraryRepository(CatalogRepository):
                 raise LibraryError("stale_generation")
             result["category_page"] = categories
         if count := request.get("preview_count"):
-            identities = [entry["id"] for entry in result["entries"][:count]]
+            from .domain.connected_access import COLOR_FIELD
+
+            identities = [
+                entry["id"]
+                for entry in result["entries"]
+                if not request.get("rotation_sources") or entry["id"] != COLOR_FIELD
+            ][:count]
             result["previews"] = (
                 self._board_details(catalog, access, {"identities": identities}, generation)[
                     "entries"
@@ -788,6 +794,13 @@ class ConnectedLibraryRepository(CatalogRepository):
                 if identities
                 else []
             )
+        if request.get("rotation_sources"):
+            from .rotation_queries import blank_source_projection
+
+            blank = blank_source_projection(catalog)
+            if blank["generation"] != result["generation"]:
+                raise LibraryError("stale_generation")
+            result["rotation_blank"] = blank
         return result
 
     def _query_item_categories(self, catalog, access, request):

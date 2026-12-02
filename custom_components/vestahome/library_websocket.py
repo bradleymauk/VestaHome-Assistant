@@ -97,6 +97,8 @@ class _RequestGroup:
 
 
 def _code(value):
+    if value == "stale_rotation_cursor":
+        return "stale_page"
     return value if type(value) is str and value in _ERRORS else "library_unavailable"
 
 

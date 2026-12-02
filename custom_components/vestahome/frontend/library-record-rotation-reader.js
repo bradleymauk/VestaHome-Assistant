@@ -1,6 +1,6 @@
-import {rotationMetadataPages,rotationCategoryOptions,rotationDisplayCategories} from './rotation-metadata.js';
+import {readPresentedRotations,rotationMetadataPages,rotationCategoryOptions,rotationDisplayCategories} from './rotation-metadata.js';
 import {validateRotation} from './rotation-components.js';
-import {readRotationPreviewPage,ROTATION_PREVIEW_BATCH_SIZE} from './rotation-preview-reader.js';
+import {readRotationPreviewPage,readVisibleRotationPreviews,ROTATION_PREVIEW_BATCH_SIZE} from './rotation-preview-reader.js';
 import {libraryError} from './library-client.js';
 
 export const LIBRARY_RECORD_ROTATION_BATCH=ROTATION_PREVIEW_BATCH_SIZE;
@@ -38,15 +38,29 @@ export function sortLibraryRecordDates(entries,field){
   return entries.sort((a,b)=>{const left=dates.get(a),right=dates.get(b);return left===right?(a.id===b.id?0:a.id<b.id?-1:1):left===null?1:right===null?-1:left>right?-1:1;});
 }
 
-export async function readLibraryRecordRotations(client,scope,check,trashed=true){
+export async function readLibraryRecordRotations(client,scope,check,trashed=true,observed=false){
   // Library.items owns the initial and closing policy proof for this staged catalog.
   const request=(op,args)=>client.transport('request',{version:2,op,collection:scope.collection,...args});
-  const categories=await rotationMetadataPages(request,check,'rotation_categories'),items=await rotationMetadataPages(request,check,'rotation_items',{trashed,tags:[],match_all:false});check();
-  if(categories.generation!==scope.generation||items.generation!==scope.generation)throw libraryError('stale_page');
+  let categories,items;
+  if(observed){
+    [categories,items]=await readPresentedRotations(client,check,
+      {collection:scope.collection,policy_revision:scope.policyRevision,generation:scope.generation},{trashed});
+    scope={...scope,generation:items.generation};
+  }else{
+    categories=await rotationMetadataPages(request,check,'rotation_categories');
+    items=await rotationMetadataPages(request,check,'rotation_items',{trashed,tags:[],match_all:false});
+    if(categories.generation!==scope.generation||items.generation!==scope.generation)throw libraryError('stale_page');
+  }
+  check();
   rotationCategoryOptions(categories.entries);const ids=new Set(categories.entries.map(row=>row.id));
   if(categories.entries.filter(row=>row.parent===null).length!==1)throw libraryError('stale_page');
   for(const row of items.entries){libraryRecordRotationMetadata(row,trashed);if(!ids.has(row.category_id))throw libraryError('stale_page');}
   return {scope,categories:rotationDisplayCategories(categories.entries),entries:sortLibraryRotationRecords(items.entries,trashed)};
+}
+export async function readObservedRecordPreviews(client,scope,entries,values,check,trashed,paint){
+  const request=(op,args)=>client.readRequest({version:2,op,collection:scope.collection,...args},check);
+  return readVisibleRotationPreviews(request,scope.policyRevision,entries,check,
+    (value,row)=>validatePreview(value,row,values,trashed),paint,()=>libraryError('stale_page'));
 }
 export async function readLibraryRecordRotationPayloads(client,scope,entries,values,check,trashed=true){
   const request=(op,args)=>client.readRequest({version:2,op,collection:scope.collection,...args},check);

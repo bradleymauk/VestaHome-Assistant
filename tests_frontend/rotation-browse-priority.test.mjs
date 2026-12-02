@@ -14,7 +14,7 @@ async function fixture(action){return withRecordDom(async document=>{
   const host=recordNode('section'),rail=recordNode('nav'),savedSelect=recordNode('select');owner.library.append(host,rail,savedSelect);
   const editor=owner.rotation=Object.assign(Object.create(RotationEditor.prototype),{owner,host:recordNode(),savedSelect,active:true,epoch:1,
     entries:[{draft:'preserved'}],rotationsNav:{open:true},boardsNav:{open:false},scope:'browse',pending:null,
-    sync(){this.browser?.sync();},async refreshSources(){owner.refreshes++;}});
+    sync(){this.browser?.sync();},retryRotationBrowse(){owner.refreshes++;}});
   editor.navigation=new RotationNavigation(rail,savedSelect,()=>editor.browse());
   editor.navigation.update(state.categories,state.entries,{collection:state.collection,generation:String(state.generation),policyRevision:state.revision});
   const browser=editor.browser=new RotationBrowser(editor,host);
@@ -185,7 +185,8 @@ test('Current Browse generation, authority and malformed-definition failures kee
     }
     assert.equal(host.getAttribute('aria-busy'),null);
     assert.equal(owner.refreshes,mode==='generation'?1:0);assert.equal(state.executions,0);
-    if(mode!=='generation')assert.ok(owner.library.querySelector('[data-error]').textContent);
+    assert.equal(owner.invalidations,mode==='authority'?1:0);
+    if(mode==='malformed')assert.ok(owner.library.querySelector('[data-error]').textContent);
   });
 });
 
@@ -195,6 +196,82 @@ test('The fixed Browse target keeps keyboard focus and the scrolling list keeps 
   home.insertBefore=()=>assert.fail('The shared footer must never be reparented during Browse.');
   await editor.browse({reset:false});assert.equal(owner.workspace.shadowRoot.activeElement,target);assert.equal(label.parentElement,home);assert.equal(list.scrollTop,219);assert.equal(list.scrollLeft,31);assert.equal(browser.authorized(),true);
 }));
+
+test('Exact Rotation preview hydration retains the focused row and scroll position',()=>fixture(async({editor,browser,owner,host})=>{
+  const verified=browser.records.values().next().value;
+  const {definition,occurrences,...metadata}=verified;
+  browser.paintRows([metadata],editor.navigation.selected,false);
+  const row=host.querySelector('[data-record]'),control=row.querySelector('.record-row-select'),list=row.parentElement;
+  owner.workspace.shadowRoot.activeElement=control;
+  list.scrollTop=137;list.scrollLeft=9;
+  browser.paintPreview(metadata,{...metadata,definition,occurrences});
+  assert.equal(host.querySelector('[data-record]'),row);
+  assert.equal(row.querySelector('.record-row-select'),control);
+  assert.equal(owner.workspace.shadowRoot.activeElement,control);
+  assert.deepEqual([list.scrollTop,list.scrollLeft],[137,9]);
+  assert.equal(row.querySelector('[data-rotation-preview]').tag,'div');
+}));
+
+test('A captured preview for the selected Rotation cannot publish after that Rotation moves', {timeout:5000},
+  ()=>fixture(async({editor,browser,state,client,folder,root})=>{
+    editor.navigation.select(root);
+    await editor.browse();
+    const selected=browser.records.values().next().value;
+    assert.equal(selected.category_id,root);
+    browser.select(selected);
+    const published=[];
+    editor.publish=value=>published.push(value);
+    editor.publishFromFooter();
+    assert.deepEqual(published,[selected]);
+    published.length=0;
+
+    const entered=deferred(),release=deferred(),previousCall=client.hass.callWS;
+    client.hass.callWS=async function(frame){
+      const result=await previousCall.call(this,frame);
+      const request=frame.payload&&JSON.parse(frame.payload);
+      if(request?.op==='rotation_get_batch'&&request.identities.includes(selected.id)){
+        entered.resolve();
+        await release.promise;
+      }
+      return result;
+    };
+    const pending=editor.browse({reset:false});
+    const latePaints=[];
+    try{
+      await entered.promise;
+      const paintRows=browser.paintRows.bind(browser);
+      browser.paintRows=(values,...args)=>{
+        latePaints.push(...values.filter(row=>row.id===selected.id&&row.definition&&row.revision===selected.revision));
+        return paintRows(values,...args);
+      };
+      state.generation++;
+      state.entries=state.entries.map(row=>row.id===selected.id
+        ? {...row,category_id:folder,revision:String(BigInt(row.revision)+1n)} : row);
+      editor.navigation.update(state.categories,state.entries,
+        {collection:state.collection,generation:String(state.generation),policyRevision:state.revision});
+      browser.sync();
+      editor.publishFromFooter();
+      assert.equal(published.length,0);
+    }finally{
+      client.hass.callWS=previousCall;
+      release.resolve();
+      await pending;
+    }
+    assert.deepEqual(latePaints,[]);
+    assert.equal(browser.current(selected),false);
+    editor.publishFromFooter();
+    assert.equal(published.length,0);
+    await editor.browse();
+    assert.equal(browser.records.has(selected.id),false);
+    editor.navigation.select(folder);
+    await editor.browse();
+    const moved=browser.records.get(selected.id);
+    assert.equal(moved.category_id,folder);
+    assert.equal(BigInt(moved.revision),BigInt(selected.revision)+1n);
+    browser.select(moved);
+    editor.publishFromFooter();
+    assert.deepEqual(published,[moved]);
+  }));
 
 test('A navigation scope replaced during preview retires quietly and leaves old rows inert until a new proof',()=>fixture(async({editor,browser,owner,state,host})=>{
   const entered=deferred(),release=deferred();let held=false,runs=0;const run=owner.run.bind(owner);

@@ -49,7 +49,16 @@ export async function refreshFixture({browsing=false,active=true}={}){
       case 'policy':result={collection:state.collection,generation:state.generation,policy_revision:state.revision,group:null,role:null,aliases:{}};break;
       case 'board_category_counts':result={collection:state.collection,generation:state.generation,policy_revision:state.revision,active:'0',saved_active:'0',entries:{[root]:'0'}};break;
       case 'deleted_originals':result={generation:state.generation,entries:[]};break;
-      case 'items':await state.metadataGate;result={generation:state.generation,entries:[],next_cursor:null,...(request.include_categories?{category_page:{generation:state.generation,entries:[{id:root,name:'Saved',revision:'1',category_id:null,active_count:'0',deleted_count:'0'}],counts:{active:'0',deleted:'0',saved_active:'0',saved_deleted:'0'},next_cursor:null}}:{})};break;
+      case 'items':{
+        await state.metadataGate;
+        const entries=state.includeBoard?[{id:source,name:'Source board',revision:'2',category_id:root,is_original:false,ownership}]:[];
+        const count=String(entries.length);
+        result={generation:state.generation,entries,next_cursor:null,...(request.include_categories?{category_page:{generation:state.generation,entries:[{id:root,name:'Saved',revision:'1',category_id:null,active_count:count,deleted_count:'0'}],counts:{active:count,deleted:'0',saved_active:count,saved_deleted:'0'},next_cursor:null}}:{})};
+        if(request.observation)result.observation={collection:state.collection,policy_revision:state.revision};
+        if(request.preview_count)result.previews=entries.map(entry=>({...entry,device_type:'Flagship',message,trashed:false,captured_utc:'2026-11-03T12:00:00Z',deleted_utc:null}));
+        if(request.rotation_sources)result.rotation_blank={id:'0fd4e1d3-afa4-5788-9408-0e1ca5c24eb2',name:'blank',immutable:true,message,generation:state.generation,excluded_source:null};
+        break;
+      }
       case 'rotation_blank_source':result={id:'0fd4e1d3-afa4-5788-9408-0e1ca5c24eb2',name:'blank',immutable:true,message:{version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))},generation:state.generation,excluded_source:null};break;
       case 'categories':result={generation:state.generation,entries:[{id:root,name:'Saved',revision:'1',category_id:null,active_count:'0',deleted_count:'0'}],counts:{active:'0',deleted:'0',saved_active:'0',saved_deleted:'0'},next_cursor:null};break;
       case 'get_category':if(state.filterMissing)throw libraryError('category_missing');result={id:request.identity,name:'Saved',revision:'1'};break;
@@ -63,8 +72,25 @@ export async function refreshFixture({browsing=false,active=true}={}){
       }
       case 'rotation_metadata':if(state.savedPrivate)throw libraryError('connected_unauthorized');result={...saved,revision:state.savedRevision,trashed:!!state.savedDeleted};delete result.definition;break;
       case 'rotation_categories':result={format:1,generation:state.generation,entries:[{id:root,name:'Rotations',parent:null,revision:'1'},...(state.extraCategory?[{id:refreshId(4),name:'Another',parent:root,revision:'1'}]:[])],next:null};break;
-      case 'rotation_items':result={format:1,generation:state.generation,entries:state.savedPrivate?[]:[{...saved,revision:state.savedRevision}],next:null};break;
-      case 'rotation_get':result={...saved,revision:state.savedRevision};break;
+      case 'rotation_items':{
+        const entries=state.savedPrivate?[]:[saved,...(state.moreRotations??[])].map(({definition,...row})=>({...row,revision:row.id===savedId?state.savedRevision:row.revision}));
+        result={format:1,generation:state.generation,entries,next:null};
+        if(request.observation_policy_revision!==undefined){
+          if(request.observation_policy_revision!==state.revision)throw libraryError('connected_unauthorized');
+          result.observation_policy_revision=state.revision;
+          result.categories={format:1,generation:state.generation,entries:[{id:root,name:'Rotations',parent:null,revision:'1'},...(state.extraCategory?[{id:refreshId(4),name:'Another',parent:root,revision:'1'}]:[])],next:null};
+        }
+        break;
+      }
+      case 'rotation_get':{
+        const row=[{...saved,revision:state.savedRevision},...(state.moreRotations??[])].find(row=>row.id===request.identity);
+        result=row;
+        if(request.preview_revision!==undefined){
+          if(request.policy_revision!==state.revision)throw libraryError('connected_unauthorized');
+          result={policy_revision:state.revision,entry:row?.revision===request.preview_revision?row:null};
+        }
+        break;
+      }
       default:throw Error('Unexpected synthetic operation '+request.op);
     }
     return {payload:JSON.stringify({version:2,result})};

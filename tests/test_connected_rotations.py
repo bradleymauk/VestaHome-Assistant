@@ -24,6 +24,69 @@ from tests.test_connected_library import ConnectedLibraryFixture, Fence
 
 
 class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_first_preview_uses_exact_revision_and_policy_across_board_writes(self):
+        source = self.create(name="Preview source")
+        rotation = self.save("alice", source)
+        before = self.request("alice", "policy")
+        self.create(name="Unrelated board")
+        after = self.request("alice", "policy")
+        self.assertNotEqual(before["generation"], after["generation"])
+        args = dict(
+            identity=rotation["id"],
+            preview_revision=rotation["revision"],
+            policy_revision=before["policy_revision"],
+        )
+        self.assertEqual(
+            self.query("alice", "rotation_get", **args),
+            dict(policy_revision=before["policy_revision"], entry=rotation),
+        )
+        changed = args | {"preview_revision": str(int(rotation["revision"]) + 1)}
+        self.assertIsNone(self.query("alice", "rotation_get", **changed)["entry"])
+        denied = args | {"policy_revision": str(int(before["policy_revision"]) + 1)}
+        with self.assertRaises(LibraryError) as failure:
+            self.query("alice", "rotation_get", **denied)
+        self.assertEqual(failure.exception.code, "connected_unauthorized")
+
+    def test_observed_catalog_and_presented_previews_are_bound_to_current_policy(self):
+        source = self.create(name="Preview source")
+        rotations = [
+            self.save("alice", source, name=f"Preview rotation {index}") for index in range(3)
+        ]
+        policy = self.request("alice", "policy")
+        args = dict(
+            limit=256,
+            cursor=None,
+            tags=[],
+            match_all=False,
+            trashed=False,
+            observation_policy_revision=policy["policy_revision"],
+        )
+        self.create(name="First unrelated Board")
+        observed = self.query("alice", "rotation_items", **args)
+        self.assertEqual(observed["observation_policy_revision"], policy["policy_revision"])
+        self.assertEqual(observed["generation"], observed["categories"]["generation"])
+        self.assertNotEqual(observed["generation"], policy["generation"])
+        self.assertEqual(
+            {row["id"] for row in observed["entries"]}, {row["id"] for row in rotations}
+        )
+        for index, rotation in enumerate(rotations):
+            self.create(name=f"Unrelated Board {index}")
+            preview = self.query(
+                "alice",
+                "rotation_get",
+                identity=rotation["id"],
+                preview_revision=rotation["revision"],
+                policy_revision=policy["policy_revision"],
+                presentation=True,
+            )
+            self.assertEqual(preview["entry"]["definition"], rotation["definition"])
+            self.assertEqual(
+                len(preview["entry"]["occurrences"]), len(rotation["definition"]["entries"])
+            )
+        denied = args | {"observation_policy_revision": str(int(policy["policy_revision"]) + 1)}
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            self.query("alice", "rotation_items", **denied)
+
     def test_storage_diagnostics_report_counts_and_exact_owned_file_sizes(self):
         active = self.create(name="Active fixture")
         deleted = self.create(name="Deleted fixture")

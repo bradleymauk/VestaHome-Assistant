@@ -79,7 +79,11 @@ export class RotationComposerLayout{
   }
   sync(){return measureLibraryWork('rotation-footer',()=>this.syncControls());}
   syncControls(){
-    const editor=this.editor,browsing=Boolean(editor.active&&editor.rotationsNav?.open),record=browsing?editor.browser?.records.get(editor.savedSelect.value):null,minimum=(browsing?(record?.definition.entries.length??0):editor.entries.length)<2;this.empty.hidden=editor.entries.length!==0;this.minimum.textContent=minimum?ROTATION_LABELS.RotationMinimum:'';
+    const editor=this.editor,browsing=Boolean(editor.active&&editor.rotationsNav?.open),record=browsing?editor.browser?.records.get(editor.savedSelect.value):null;
+    const definition=record?.definition,minimum=(browsing?(definition?.entries.length??0):editor.entries.length)<2;
+    this.empty.hidden=editor.entries.length!==0;
+    const minimumText=minimum?ROTATION_LABELS.RotationMinimum:'';
+    if(this.minimum.textContent!==minimumText)this.minimum.textContent=minimumText;
     this.syncClear();
     if(!editor.entries.length){editor.carousel.items.replaceChildren(this.emptyCarousel);editor.carousel.host.replaceChildren(editor.carousel.previous,editor.carousel.items,editor.carousel.next);editor.carousel.sync();}
     else if(editor.opening&&!editor.carousel.host.contains(editor.carousel.items))editor.carousel.host.replaceChildren(editor.carousel.previous,editor.carousel.items,editor.carousel.next);
@@ -87,12 +91,20 @@ export class RotationComposerLayout{
     const frequency=this.footer.querySelector('[data-frequency]'),duration=this.footer.querySelector('[data-duration]');
     if(browsing){
       this.draftTiming??={frequency:frequency.value,duration:duration.value};
-      frequency.value=String(record?.definition.frequency_minutes??this.draftTiming.frequency);duration.value=String(record?.definition.duration_minutes??this.draftTiming.duration);
+      const shownFrequency=String(definition?.frequency_minutes??this.draftTiming.frequency);
+      const shownDuration=String(definition?.duration_minutes??this.draftTiming.duration);
+      if(frequency.value!==shownFrequency)frequency.value=shownFrequency;
+      if(duration.value!==shownDuration)duration.value=shownDuration;
     }else this.restoreDraftTiming();
+    const timingDisabled=browsing||this.blocked()||Boolean(editor.opening||editor.refreshPending&&!editor.refreshRetained);
+    for(const control of [frequency,duration]){
+      if(control.disabled!==timingDisabled)control.disabled=timingDisabled;
+      for(const button of control.closest('.integer-stepper')?.querySelectorAll('button')||[])
+        if(button.disabled!==timingDisabled)button.disabled=timingDisabled;
+    }
     this.footer.hidden=!editor.active||!browsing&&editor.host.hidden;this.footer.inert=Boolean(editor.opening);editor.owner.library.dataset.rotationComposing=String(!this.footer.hidden);
     if(browsing){
-      const blocked=this.blocked()||editor.refreshPending||Boolean(editor.pending)||!record?.available||(record?.definition.entries.length??0)<2||!editor.browser.authorized();
-      for(const key of ['frequency','duration']){const control=this.footer.querySelector('[data-'+key+']');control.disabled=true;for(const button of control.closest('.integer-stepper')?.querySelectorAll('button')||[])button.disabled=true;}
+      const blocked=this.blocked()||editor.refreshPending||Boolean(editor.pending)||!record?.available||minimum||!editor.browser.authorized();
       this.footer.querySelector('[data-now]').disabled=blocked||!editor.target.value;this.footer.querySelector('[data-schedule]').disabled=blocked;
     }
     for(const selector of ['save','now','schedule']){const button=this.footer.querySelector('[data-'+selector+']');button.title=minimum?ROTATION_LABELS.RotationMinimum:selector==='save'?ROTATION_LABELS.SaveRotationHeading:'';if(minimum)button.setAttribute('aria-describedby',this.minimum.id);else button.removeAttribute('aria-describedby');}

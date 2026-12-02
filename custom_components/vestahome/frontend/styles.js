@@ -1088,7 +1088,7 @@ export const styles = `
   .desktop-library [data-rotation-editor] [data-transition]>label{display:grid;gap:4px;align-content:start;min-width:0;margin:0;color:var(--vh-text-secondary);font-size:12px;}
   .desktop-library .rotation-draft-footer{--rotation-target-width:265px;grid-template-columns:minmax(165px,calc((100% - 236px)/2 + 35px)) 140px minmax(145px,1fr) 48px;align-items:start;gap:16px;}
   .desktop-library .rotation-draft-footer>.rotation-save-actions{align-self:end;}
-  .desktop-library[data-rotation-opening="true"] :is(.category-sidebar,[data-rotation-editor],.rotation-draft-footer){pointer-events:none;}
+  .desktop-library[data-rotation-opening="true"] :is([data-rotation-editor],.rotation-draft-footer){pointer-events:none;}
   .desktop-library[data-rotation-opening="true"] [data-rotation-editor] [data-occurrence]{visibility:hidden;}
   .desktop-library .rotation-draft-footer .publish-mode{display:grid;grid-template-columns:1fr 1fr;gap:0;}
   .desktop-library .rotation-draft-footer .publish-mode>button{border:1px solid transparent;background:transparent;color:var(--vh-text-secondary);min-width:0;}

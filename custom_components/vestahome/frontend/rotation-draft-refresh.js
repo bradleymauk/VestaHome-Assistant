@@ -1,7 +1,7 @@
 import {libraryError} from './library-client.js';
 import {ROTATION_LABELS} from './board-labels.js';
 
-const content=editor=>{const value=JSON.parse(editor.draftSnapshot());delete value.category;return JSON.stringify(value);};
+const content=editor=>JSON.stringify({entries:JSON.parse(editor.draftSnapshot()).entries});
 
 // Call only after the original deletion receipt is verified. Detach the exact
 // saved revision, not the editable draft; refresh still admits every source.
@@ -22,6 +22,10 @@ export class RotationDraftRefresh{
     editor.refreshPending=true;editor.refreshRetained=retainPixels;editor.categories?.cancel(false);if(!retainPixels){editor.browser.clear();editor.navigation.clear();editor.carousel.host.replaceChildren();}editor.sync();return capture;
   }
   current(capture,check){check();if(capture.epoch!==this.editor.epoch||capture.content!==content(this.editor)||capture.saved!==this.editor.saved)throw libraryError('owned_cancelled');}
+  hasReferences(capture){
+    const editor=this.editor;
+    return Boolean(capture.saved||editor.entries.length||editor.cleanDraft&&JSON.parse(editor.cleanDraft).entries.length);
+  }
   async validate(capture,policy,check){
     const editor=this.editor;this.current(capture,check);
     // The dirty baseline can still contain an occurrence removed from the

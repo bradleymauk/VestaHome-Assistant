@@ -38,14 +38,28 @@ export function selectionPicker(select,{groups,label,empty=false,renderItem=null
   if(options!==popup){options.className='area-scroll-options';popup.append(options);}
   const icon=value=>{const node=document.createElement('ha-icon');node.setAttribute('icon',value);node.setAttribute('aria-hidden','true');return node;};
   const close=(focus=false)=>{if(typeof popup.hidePopover==='function'&&popup.matches?.(':popover-open'))popup.hidePopover();popup.hidden=true;trigger.setAttribute('aria-expanded','false');listeners?.abort();listeners=null;if(focus)trigger.focus();};
+  let displayedItem,displayedName;
   const sync=()=>{
     if(disposed)return;
-    const selected=items.get(select.value)||{name:select.selectedOptions?.[0]?.textContent||T.noArea,icon:'mdi:map-marker-off-outline'};
-    const text=document.createElement('span'),chevron=document.createElement('span');text.textContent=selected.name;chevron.innerHTML=libraryChevron();chevron.className='area-chevron';
-    trigger.replaceChildren(...(renderItem?[renderItem(selected),chevron]:[icon(selected.icon),text,chevron]));trigger.disabled=select.disabled;
-    for(const name of ['aria-invalid','aria-describedby']){const value=select.getAttribute?.(name);if(value==null)trigger.removeAttribute?.(name);else trigger.setAttribute(name,value);}
-    for(const button of choices){const selected=button.dataset.areaValue===select.value;button.setAttribute('aria-selected',String(selected));button.tabIndex=selected?0:-1;}
-    if(trigger.disabled)close();
+    const item=items.get(select.value),name=item?.name??(select.selectedOptions?.[0]?.textContent||T.noArea);
+    if(item!==displayedItem||name!==displayedName){
+      const selected=item??{name,icon:'mdi:map-marker-off-outline'};
+      const text=document.createElement('span'),chevron=document.createElement('span');text.textContent=name;chevron.innerHTML=libraryChevron();chevron.className='area-chevron';
+      trigger.replaceChildren(...(renderItem?[renderItem(selected),chevron]:[icon(selected.icon),text,chevron]));
+      displayedItem=item;displayedName=name;
+    }
+    if(trigger.disabled!==select.disabled)trigger.disabled=select.disabled;
+    for(const attr of ['aria-invalid','aria-describedby']){
+      const value=select.getAttribute?.(attr);
+      if(trigger.getAttribute?.(attr)===value)continue;
+      if(value==null)trigger.removeAttribute?.(attr);else trigger.setAttribute(attr,value);
+    }
+    for(const button of choices){
+      const selected=button.dataset.areaValue===select.value,pressed=String(selected),tabIndex=selected?0:-1;
+      if(button.getAttribute?.('aria-selected')!==pressed)button.setAttribute('aria-selected',pressed);
+      if(button.tabIndex!==tabIndex)button.tabIndex=tabIndex;
+    }
+    if(trigger.disabled&&!popup.hidden)close();
   };
   const add=(parent,item,noArea=false)=>{
     items.set(item.id,item);const button=document.createElement('button'),text=document.createElement('span');button.type='button';button.className='area-option';button.dataset.areaValue=item.id;if(noArea)button.dataset.noArea='';button.setAttribute('role','option');text.textContent=item.name;button.append(...(renderItem?[renderItem(item)]:[icon(item.icon),text]));

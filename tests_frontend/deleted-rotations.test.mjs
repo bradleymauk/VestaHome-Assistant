@@ -8,6 +8,27 @@ import {LibraryRecovery} from '../custom_components/vestahome/frontend/library-r
 
 const event=(target,extra={})=>({target,preventDefault(){this.prevented=true;},stopPropagation(){},...extra});
 
+for(const saved of [true,false])test(`${saved?'Saved':'Deleted'} Rotation expansion retries a peer Board generation without refreshing Boards`,()=>withRecordDom(async document=>{
+  const {owner,view,state}=await deletedFixture(document,2);
+  owner.view=saved?'saved':'deleted';
+  for(const row of state.entries)Object.assign(row,{trashed:!saved,deleted_utc:saved?null:row.deleted_utc});
+  owner.pageScope={generation:'99',authority:{collection:state.collection,policy_revision:state.revision}};
+  owner.items=()=>assert.fail('Rotation expansion should not reread the hidden Board list');
+  let moved=false;
+  state.hook=request=>{
+    if(request.op==='rotation_items'&&!moved){moved=true;state.generation++;}
+  };
+  await view.selectSection('rotations');
+  assert.equal(moved,true);
+  assert.equal(view.scope.generation,'101');
+  assert.equal(owner.pageScope.generation,'99');
+  assert.equal(view.host.hidden,false);
+  assert.equal(view.rows.size,2);
+  assert.ok(view.categories.children.length>1);
+  assert.equal(owner.invalidations,0);
+  assert.equal(state.executions,0);
+}));
+
 for(const bulk of [false,true])test(`Verified Saved rotation ${bulk?'bulk':'single'} deletion preserves the draft without rereading its deleted saved link`,()=>withRecordDom(async document=>{
   const {view,owner,state,initialize,client}=await deletedFixture(document,2);
   owner.view='saved';for(const row of state.entries)Object.assign(row,{trashed:false,deleted_utc:null});

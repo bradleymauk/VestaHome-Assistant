@@ -14,7 +14,7 @@ import {buttonFamily} from './button-families.js';
 import {boardFeedback} from './board-feedback.js';
 import {observeQuietly} from './quiet-observation.js';
 import {themedTooltip} from './themed-tooltip.js';
-import {matchesProjectionValue,reconcileCategoryRows,retainedProjectionRow} from './library-layout.js';
+import {matchesProjectionValue,reconcileCategoryRows,retainedProjectionRow,revealLibraryRecord} from './library-layout.js';
 import {recordReadCurrent,retainRecordPreview,retainRecordSelection} from './record-read-scope.js';
 
 export {historyCaptureWarning} from './board-feedback.js';
@@ -273,8 +273,9 @@ export class HistoryPanel {
     const host=this.q('[data-entries]');let next=recordNavigationIndex(event.key,index,entries.length,recordPageSize(host,host.children[index]));
     if(next===null){if(event.key!==' ')return;next=index;}
     event.preventDefault();const row=host.children[next];
-    for(const child of this.q('[data-entries]').children)child.querySelector('[data-history-select]').tabIndex=child===row?0:-1;row.querySelector('[data-history-select]').focus();
-    row.querySelector('[data-history-select]').scrollIntoView?.({block:'nearest'});
+    for(const child of host.children)child.querySelector('[data-history-select]').tabIndex=child===row?0:-1;
+    const choice=row.querySelector('[data-history-select]');
+    choice.focus({preventScroll:true});revealLibraryRecord(host,choice);
     if(modifier&&!event.shiftKey&&event.key!==' ')return;
     if(event.shiftKey&&!this.anchor)this.anchor=entry.id;
     this.select(entries[next],{ctrlKey:modifier&&(event.key===' '||event.shiftKey),shiftKey:event.shiftKey});

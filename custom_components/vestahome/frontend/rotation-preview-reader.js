@@ -1,5 +1,20 @@
 export const ROTATION_PREVIEW_BATCH_SIZE=20;
 
+// Each result is admitted against a row revision and policy in one read.
+// A changed member is skipped so the rest of the visible window can paint.
+export async function readVisibleRotationPreviews(request,policyRevision,entries,check,validate,paint,stale){
+  let changed=false;
+  for(const row of entries){
+    check();
+    const reply=await request('rotation_get',{identity:row.id,preview_revision:row.revision,policy_revision:policyRevision,presentation:true});check();
+    if(reply?.policy_revision!==policyRevision||!Object.hasOwn(reply,'entry'))throw stale();
+    if(reply.entry===null){changed=true;paint(row,null);continue;}
+    validate(reply.entry,row);validateOccurrencePresentation(reply.entry,stale);
+    paint(row,reply.entry);
+  }
+  return changed;
+}
+
 // Read ordered, byte-bounded prefixes. The owner validates each definition
 // against its catalog and obtains live policy proof before publishing the page.
 export async function readRotationPreviewPage(request,generation,entries,check,validate,stale){

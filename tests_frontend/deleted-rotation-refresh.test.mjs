@@ -11,7 +11,13 @@ async function fixture(action){return withRecordDom(()=>withRefreshClock(async()
   client.connect({...original,async callWS(frame){
     if(frame.action==='request'){const request=JSON.parse(frame.payload);let result;
       if(request.op==='deleted_originals')result={generation:state.generation,entries:[]};
-      else if(request.op==='rotation_items'&&request.trashed)result={format:1,generation:state.generation,entries:[entry],next:null};
+      else if(request.op==='rotation_items'&&request.trashed){
+        result={format:1,generation:state.generation,entries:[entry],next:null};
+        if(request.observation_policy_revision!==undefined){
+          result.observation_policy_revision=state.revision;
+          result.categories={format:1,generation:state.generation,entries:[{id:root,name:'Rotations',revision:'1',parent:null}],next:null};
+        }
+      }
       else if(request.op==='rotation_get'&&request.identity===identity){if(state.retireDeleted)state.revision='8';result={...entry,definition};}
       if(result!==undefined){state.requests.push(request);return {payload:JSON.stringify({version:2,result})};}
     }
@@ -37,9 +43,9 @@ test('Authority changes during Deleted preview loading retire the previously ver
   assert.equal(panel.recordRotations.scope,null);assert.equal(panel.recordRotations.rows.size,0);assert.equal(panel.recordRotations.payloads.size,0);assert.equal(editor.entries.length,0);assert.equal(panel.pageScope,null);
 }));
 
-test('Deferred rotation expansion can refresh the actual page after its generation changes',()=>fixture(async({panel,state,identity})=>{
+test('Deferred rotation expansion can verify a newer generation while the hidden Board page stays in place',()=>fixture(async({panel,state,identity})=>{
   await panel.items(null,()=>{});state.generation='3';
   await panel.recordRotations.selectSection('rotations');
-  assert.equal(panel.pageScope?.generation,'3');assert.equal(panel.recordRotations.scope?.generation,'3');assert.equal(panel.recordRotations.payloads.has(identity),true);
+  assert.equal(panel.pageScope?.generation,'2');assert.equal(panel.recordRotations.scope?.generation,'3');assert.equal(panel.recordRotations.payloads.has(identity),true);
   assert.equal(panel.library.querySelector('[data-error]').textContent,'');assert.equal(state.requests.some(row=>['prepare','execute'].includes(row.op)),false);
 }));

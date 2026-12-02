@@ -95,6 +95,28 @@ class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
             self.page("controller", observation=observation | {"policy_revision": "999"})
         self.assertEqual(failure.exception.code, "connected_unauthorized")
 
+    def test_rotation_sources_share_the_board_observation_transaction(self):
+        policy = self.request("controller", "policy")
+        observation = {key: policy[key] for key in ("collection", "policy_revision")}
+        original = self.repository._transaction
+        with patch.object(self.repository, "_transaction", wraps=original) as transaction:
+            page = self.page(
+                "controller", observation=observation, preview_count=4, rotation_sources=True
+            )
+        self.assertEqual(transaction.call_count, 1)
+        blank = page["rotation_blank"]
+        self.assertEqual(blank["generation"], page["category_page"]["generation"])
+        self.assertEqual(blank["generation"], page["generation"])
+        self.assertTrue(blank["immutable"])
+        color = blank["excluded_source"]["id"]
+        self.assertEqual(
+            [row["id"] for row in page["previews"]],
+            [row["id"] for row in page["entries"] if row["id"] != color][:4],
+        )
+        with self.assertRaises(LibraryError) as failure:
+            self.page("controller", preview_count=4, rotation_sources=True)
+        self.assertEqual(failure.exception.code, "invalid_page")
+
     def test_category_supplement_is_bounded_and_continues_with_existing_cursor(self):
         for index in range(65):
             self.execute("alice", "add_category", {"name": f"Folder {index:02d}"})

@@ -11,6 +11,10 @@ export function isPresentationAttached(owner,dialog){
   return owner.workspace.isConnected!==false&&owner.workspace._hass?.connection?.connected!==false&&dialog?.open!==false;
 }
 
+export function canReadLibraryPresentation(owner){
+  return (!owner.working&&!owner.client.unresolved)||Boolean(owner.canBrowseSavedMove);
+}
+
 export function retainRecordPreview(previous,sameAuthority,stillMatches){
   return previous&&sameAuthority&&stillMatches(previous)?previous:null;
 }

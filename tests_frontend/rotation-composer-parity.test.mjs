@@ -10,9 +10,10 @@ import {friendlyDateTime} from '../custom_components/vestahome/frontend/date-dis
 const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 
 test('Rotation navigation always chooses one section and cancels inline category editing',()=>{
-  const calls=[],editor=Object.assign(Object.create(RotationEditor.prototype),{active:true,owner:{working:false,client:{unresolved:false}},navigation:{items:[{}]},boardsNav:{open:true},rotationsNav:{open:false},categories:{cancel:()=>calls.push('cancel')},browser:{clear:()=>calls.push('clear'),browse:()=>calls.push('read')},run:action=>action(()=>{}),sync:()=>{}});
+  const calls=[],editor=Object.assign(Object.create(RotationEditor.prototype),{active:true,owner:{working:false,client:{unresolved:false},clearSelection:()=>calls.push('unselect')},savedSelect:{value:'selected'},navigation:{items:[{}]},boardsNav:{open:true},rotationsNav:{open:false},categories:{cancel:()=>calls.push('cancel')},browser:{clear:()=>calls.push('clear'),browse:()=>calls.push('read')},run:action=>action(()=>{}),sync:()=>{}});
   editor.chooseNavigation('rotations');assert.equal(editor.boardsNav.open,false);assert.equal(editor.rotationsNav.open,true);
-  editor.chooseNavigation('boards');assert.equal(editor.boardsNav.open,true);assert.equal(editor.rotationsNav.open,false);assert.deepEqual(calls,['cancel','read','cancel','clear']);
+  assert.equal(editor.savedSelect.value,'');
+  editor.chooseNavigation('boards');assert.equal(editor.boardsNav.open,true);assert.equal(editor.rotationsNav.open,false);assert.deepEqual(calls,['unselect','cancel','read','unselect','cancel','clear']);
   editor.owner.working=true;editor.chooseNavigation('rotations');assert.equal(editor.boardsNav.open,true);assert.equal(editor.rotationsNav.open,false);
 });
 
@@ -20,11 +21,11 @@ test('Rotation expander reads at the next Saved move receipt without waiting for
   let checkpoint,reads=0;
   const header={};
   const editor=Object.assign(Object.create(RotationEditor.prototype),{
-    active:true,epoch:1,owner:{working:true,client:{unresolved:false},queueSavedMoveTab(button,open){
+    active:true,epoch:1,owner:{working:true,client:{unresolved:false},clearSelection(){},queueSavedMoveTab(button,open){
       assert.equal(button,header);checkpoint=open;return true;
     }},
-    navigation:{loaded:true},boardsNav:{open:true},rotationsNav:{open:false,querySelector:()=>header},
-    refreshSources:(check,reason)=>{check();assert.equal(reason,'navigation');reads++;},sync:()=>{},
+    savedSelect:{value:'selected'},navigation:{loaded:true},boardsNav:{open:true},rotationsNav:{open:false,querySelector:()=>header},
+    refreshRotationBrowse:()=>{reads++;},sync:()=>{},
   });
   await editor.chooseNavigation('rotations');
   assert.equal(editor.rotationsNav.open,false);
@@ -222,3 +223,36 @@ test('Target metadata repair is bounded and cannot adopt late results after clos
     }
   }
 }));
+test('Background Rotation refresh keeps footer timing stable when only metadata is available',()=>withRecordDom(document=>{
+  const {editor,layout}=composer(document);
+  const frequency=layout.footer.querySelector('[data-frequency]');
+  const duration=layout.footer.querySelector('[data-duration]');
+  frequency.value='5';duration.value='20';
+  editor.refreshRetained=true;editor.refreshPending=true;
+  layout.sync();
+  assert.equal(frequency.disabled,false);
+  assert.equal(duration.disabled,false);
+  const row={id:id(88),available:true};
+  editor.browser={records:new Map([[row.id,row]])};editor.savedSelect={value:row.id};editor.rotationsNav={open:true};
+  layout.sync();
+  assert.equal(frequency.disabled,true);
+  assert.equal(duration.disabled,true);
+  assert.equal(frequency.value,'5');
+  assert.equal(duration.value,'20');
+}));
+
+test('An admitted Board move leaves both Rotation expanders immediately navigable',()=>{
+  const moves={},opened=[];
+  const editor=Object.assign(Object.create(RotationEditor.prototype),{
+    active:true,owner:{working:true,canBrowseSavedMove:true,savedMoveBrowsing:moves,
+      clearSelection(){},scheduleSavedMoveBoardGallery(move){assert.equal(move,moves);opened.push('board refresh');},
+      queueSavedMoveTab(){assert.fail('An already open Rotation tab must not wait for the next receipt');}},
+    savedSelect:{value:''},navigation:{loaded:true},boardsNav:{open:true},rotationsNav:{open:false},
+    browser:{browse(){opened.push('rotation read');},clear(){opened.push('rotation retired');}},sync(){},
+  });
+  editor.chooseNavigation('rotations');
+  assert.equal(editor.rotationsNav.open,true);
+  editor.chooseNavigation('boards');
+  assert.equal(editor.boardsNav.open,true);
+  assert.deepEqual(opened,['rotation read','rotation retired','board refresh']);
+});

@@ -1,4 +1,5 @@
 import {libraryError} from './library-client.js';
+import {revealLibraryRecord} from './library-layout.js';
 import {recordSelectAllKey,recordSelection} from './record-navigation.js';
 const q=(root,selector)=>root.querySelector(selector);
 
@@ -63,7 +64,10 @@ export class LibraryListKeyboard {
     const control=event.ctrlKey||event.metaKey,space=[' ','Spacebar'].includes(event.key);
     // Control+navigation moves the keyboard caret only; it neither selects nor
     // requests a board. Space explicitly toggles that caret's item instead.
-    if(loadedOnly||control&&!event.shiftKey&&!space){row.focus();row.scrollIntoView?.({block:'nearest'});}
+    if(loadedOnly||control&&!event.shiftKey&&!space){
+      row.focus({preventScroll:true});
+      revealLibraryRecord(list,row);
+    }
     if(control&&!event.shiftKey&&!space)return;
     const anchor=this.api.view==='saved'?this.api.savedAnchor:this.api.deletedAnchor,modifiers={ctrlKey:control,shiftKey:typed?false:event.shiftKey,selectionAnchor:anchor||source?.dataset.item||identity};
     const entry=this.api.pageEntries.find(value=>value.id===identity);

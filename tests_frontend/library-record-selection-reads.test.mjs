@@ -7,8 +7,9 @@ import {LibraryClient} from '../custom_components/vestahome/frontend/library-cli
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
 function fixture(){
   const library=recordNode('dialog');library.open=true;
+  const list=recordNode();list.dataset.items='';library.append(list);
   const entries=Array.from({length:200},(_,index)=>({id:String(index),revision:'1',is_original:false}));
-  const rows=entries.map(entry=>{const row=recordNode('button');row.dataset.item=entry.id;library.append(row);return row;});
+  const rows=entries.map(entry=>{const row=recordNode('button');row.dataset.item=entry.id;list.append(row);return row;});
   let gets=0,proofs=0,refreshes=0;
   const panel={library,pageEntries:entries,view:'deleted',epoch:1,librarySession:1,pageScope:{category_id:'category',generation:'1',authority:{collection:'collection',policy_revision:'1'}},workspace:{isConnected:true},client:{owned:true,busy:false,unresolved:false},buttons(){reader.sync();},
     async run(_dialog,action){reader.retire();this.working=true;try{await action(()=>{});}finally{this.working=false;}},async items(){refreshes++;}};

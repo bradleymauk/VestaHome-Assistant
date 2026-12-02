@@ -1,14 +1,17 @@
 import {ROTATION_LABELS} from './board-labels.js';
+import {libraryError} from './library-client.js';
 export const rotationCategoryDisplayName=row=>row.parent===null?ROTATION_LABELS.DefaultCategory:row.name;
 export const rotationDisplayCategories=rows=>rows.map(row=>row.parent===null?{...row,name:rotationCategoryDisplayName(row)}:row);
 // Metadata only: definitions remain point reads. Every page belongs to one
 // captured generation; never adopt a partial tree after a concurrent edit.
-export async function rotationMetadataPages(request,check,op,args={}){
+export async function rotationMetadataPages(request,check,op,args={},firstPage=null){
   const validId=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)&&value!=='00000000-0000-0000-0000-000000000000';
   const entries=[],ids=new Set();let cursor=null,generation=null,scope=null;
   do{
-    check();const page=await request(op,{...args,limit:100,cursor});check();
-    if(page?.format!==1||typeof page.generation!=='string'||!/^(0|[1-9][0-9]{0,18})$/.test(page.generation)||BigInt(page.generation)>=2n**63n||!Array.isArray(page.entries)||page.entries.length>100||generation!==null&&page.generation!==generation)throw new Error('Rotation Library changed.');
+    const limit=firstPage?256:100;
+    check();const page=firstPage??await request(op,{...args,limit,cursor});check();firstPage=null;
+    if(page?.format!==1||typeof page.generation!=='string'||!/^(0|[1-9][0-9]{0,18})$/.test(page.generation)||BigInt(page.generation)>=2n**63n||!Array.isArray(page.entries)||page.entries.length>limit)throw new Error('Rotation Library changed.');
+    if(generation!==null&&page.generation!==generation)throw libraryError('stale_page');
     generation=page.generation;
     for(const row of page.entries){if(!validId(row.id)||ids.has(row.id)||cursor&&row.id<=cursor.last)throw new Error('Rotation Library changed.');ids.add(row.id);entries.push(row);}
     const next=page.next;
@@ -16,6 +19,50 @@ export async function rotationMetadataPages(request,check,op,args={}){
     cursor=next;
   }while(cursor!==null);
   return {entries,generation};
+}
+
+export async function readObservedRotationMetadata(request,check,policy,{trashed=false}={}){
+  const filter={tags:[],match_all:false,trashed};
+  const page=await request('rotation_items',{...filter,limit:256,cursor:null,observation_policy_revision:policy.policy_revision});check();
+  if(page?.observation_policy_revision!==policy.policy_revision)throw libraryError('connected_unauthorized');
+  if(!page.categories)throw libraryError('invalid_library_response');
+  const [categories,items]=await Promise.all([
+    rotationMetadataPages(request,check,'rotation_categories',{},page.categories),
+    rotationMetadataPages(request,check,'rotation_items',filter,page)
+  ]);check();
+  if(categories.generation!==items.generation)throw libraryError('stale_page');
+  return [categories,items];
+}
+
+const observedCatalogs=new WeakMap();
+
+// Browse surfaces share an authenticated metadata snapshot. Each caller
+// still checks its own navigation and performs its own closing authority proof.
+export async function readPresentedRotations(client,check,policy,{trashed=false}={}){
+  check();
+  let cache=observedCatalogs.get(client);
+  if(!cache||cache.generation!==client.generation||cache.epoch!==client.readEpoch){
+    cache={generation:client.generation,epoch:client.readEpoch,active:null,deleted:null};
+    observedCatalogs.set(client,cache);
+  }
+  const slot=trashed?'deleted':'active';
+  const key=JSON.stringify([policy.collection,policy.policy_revision,policy.generation]);
+  let entry=cache[slot];
+  if(entry?.key!==key){
+    const current=()=>{
+      if(cache.generation!==client.generation||cache.epoch!==client.readEpoch)
+        throw libraryError('owned_cancelled');
+    };
+    const request=(op,args)=>client.readRequest({version:2,op,collection:policy.collection,...args},current);
+    entry={key,task:readObservedRotationMetadata(request,current,policy,{trashed})};
+    cache[slot]=entry;
+  }
+  let result;
+  try{result=await entry.task;}
+  catch(error){if(cache[slot]===entry)cache[slot]=null;throw error;}
+  if(cache.generation!==client.generation||cache.epoch!==client.readEpoch)throw libraryError('owned_cancelled');
+  check();
+  return structuredClone(result);
 }
 
 export function rotationCategoryOptions(categories){

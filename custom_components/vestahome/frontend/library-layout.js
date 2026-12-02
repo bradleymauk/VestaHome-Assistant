@@ -20,6 +20,17 @@ export function retainedProjectionRow(records,id,host,sameContext){
   return prior?.row.parentElement===host?prior:null;
 }
 
+// Keep keyboard reveal inside the records viewport so it cannot move the dialog.
+export function revealLibraryRecord(list,row){
+  if(!row||!list.clientHeight)return;
+  const viewportTop=list.getBoundingClientRect().top+list.clientTop;
+  const viewportBottom=viewportTop+list.clientHeight;
+  const {top,bottom}=row.getBoundingClientRect();
+  if((top>=viewportTop&&bottom<=viewportBottom)||(top<viewportTop&&bottom>viewportBottom))return;
+  if(top<viewportTop)list.scrollTop+=top-viewportTop;
+  else if(bottom>viewportBottom)list.scrollTop+=bottom-viewportBottom;
+}
+
 export function paintProjectionCount(button,count,caption,value){
   const text=String(value??'—');
   const label=caption+(text==='—'?' (count unavailable)':' ('+text+')');

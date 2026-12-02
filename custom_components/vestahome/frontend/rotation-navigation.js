@@ -36,7 +36,13 @@ export class RotationNavigation{
     if(this.order&&this.collection){const root=this.categories.find(row=>row.parent===null);this.options=this.order.project(this.collection,rotationCategoryOptions(this.categories),root?.id);}
     this.render();
   }
-  select(id){if(id!==''&&!this.categories.some(row=>row.id===id))return;this.selected=id;this.render();return this.onSelect(id);}
+  select(id){
+    if(id===this.selected||id!==''&&!this.categories.some(row=>row.id===id))return;
+    this.selected=id;
+    this.selector.value='';
+    this.render();
+    return this.onSelect(id);
+  }
   async key(event){
     if(event.defaultPrevented||event.isComposing||event.altKey||event.target.closest('input,select,textarea'))return;
     const row=event.target.closest('[data-rotation-category-id]'),rows=[...this.host.querySelectorAll('[data-rotation-category-id]')],index=rows.indexOf(row),next=recordNavigationIndex(event.key,index,rows.length);
@@ -52,14 +58,19 @@ export class RotationNavigation{
     const retained=new Map([...this.host.children].map(button=>[button.dataset?.rotationCategoryId,button]));
     publishChoices(this.host,[{id:'',label:ROTATION_LABELS.AllRotations},...options].map(row=>{
       const button=retained.get(row.id)||document.createElement('button'),category=byId.get(row.id),name=button.children[0]||document.createElement('span'),count=button.children[1]||document.createElement('span');
-      button.type='button';button.dataset??={};button.dataset.rotationCategoryId=row.id;
+      if(!retained.has(row.id)){
+        button.type='button';button.dataset??={};button.dataset.rotationCategoryId=row.id;
+        name.className='rotation-category-name';count.className='category-count text-secondary';
+        button.replaceChildren(name,count);
+        button.onclick=()=>this.select(row.id);
+      }
       const label=category?rotationCategoryDisplayName(category):row.label,total=row.id===''?this.items.length:this.byCategory.get(row.id)?.length||0;
       if(name.textContent!==label)name.textContent=label;paintProjectionCount(button,count,row.label,total);
-      name.className='rotation-category-name';count.className='category-count text-secondary';if(button.children[0]!==name)button.replaceChildren(name,count);
       const pressed=String(row.id===this.selected);
       if(button.getAttribute?.('aria-pressed')!==pressed)button.setAttribute('aria-pressed',pressed);
-      button.tabIndex=row.id===this.selected?0:-1;
-      button.onclick=()=>this.select(row.id);return button;
+      const tabIndex=row.id===this.selected?0:-1;
+      if(button.tabIndex!==tabIndex)button.tabIndex=tabIndex;
+      return button;
     }));
     const selected=this.selector.value;
     const items=this.selected===''?this.items:this.byCategory.get(this.selected)||[];
@@ -70,5 +81,8 @@ export class RotationNavigation{
     this.afterRender?.();
     }finally{finish();}
   }
-  sync(busy){for(const button of this.host.querySelectorAll('button'))button.disabled=busy;this.selector.disabled=busy;}
+  sync(busy){
+    for(const button of this.host.children)if(button.disabled!==busy)button.disabled=busy;
+    if(this.selector.disabled!==busy)this.selector.disabled=busy;
+  }
 }

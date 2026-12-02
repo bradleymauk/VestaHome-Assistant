@@ -619,6 +619,7 @@ def parse(payload):
                 "include_permissions",
                 "preview_count",
                 "observation",
+                "rotation_sources",
             }
             if op == "items"
             else set()
@@ -675,6 +676,14 @@ def parse(payload):
                 ):
                     raise LibraryError("invalid_page")
                 result["preview_count"] = preview_count
+            if "rotation_sources" in value:
+                if (
+                    value["rotation_sources"] is not True
+                    or not result.get("observation")
+                    or not result.get("preview_count")
+                ):
+                    raise LibraryError("invalid_page")
+                result["rotation_sources"] = True
             if result["include_permissions"] and not presentation:
                 raise LibraryError("invalid_page")
             if result["include_categories"] and not presentation:
@@ -905,7 +914,13 @@ def dispatch(repository, authority, actor, payload, fence, attribution=None):
     }:
         from .connected_customization import decorate
 
-        decorate(result, authority.store.read())
+        entry = (
+            result.get("entry")
+            if op == "rotation_get" and "preview_revision" in request
+            else result
+        )
+        if entry is not None:
+            decorate(entry, authority.store.read())
     if op == "library_peer_delta" and result["delta"] is not None:
         from .connected_customization import decorate
 
@@ -937,7 +952,8 @@ def dispatch(repository, authority, actor, payload, fence, attribution=None):
     ):
         # Captured board content stays available; unknown badges are preferable
         # to exceeding the carrier or inventing a saver from the rotation owner.
-        for entry in result.get("entries", [result]):
+        preview = result.get("entry") if "preview_revision" in request else result
+        for entry in preview.get("entries", [preview]) if preview is not None else ():
             entry["occurrences"] = None
         response = encode(op, result)
     if op == "items" and request.get("include_categories") and len(response) > MAX_BYTES:

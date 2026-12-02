@@ -21,7 +21,7 @@ import {watchRefresh} from './refresh-subscription.js';
 import {installBoardTargetPicker} from './board-identity.js';
 import {recordReadCurrent,retainRecordPreview,retainRecordSelection} from './record-read-scope.js';
 import {scheduleCalendar} from './schedule-calendar.js';
-import {matchesProjectionValue,reconcileCategoryRows,retainedProjectionRow} from './library-layout.js';
+import {matchesProjectionValue,reconcileCategoryRows,retainedProjectionRow,revealLibraryRecord} from './library-layout.js';
 
 const recurrenceSelect = `<select data-repeat aria-label="${UI_LABELS.Recurrence}" title="${UI_LABELS.RecurrenceTooltip}"><option value="once">Once</option><option value="daily">Daily</option><option value="weekly">Weekly</option></select>`;
 const timingFields = () => `<div class="schedule-date-field"><label for="schedule-edit-date">${UI_LABELS.ScheduleDateAndTime}</label><input id="schedule-edit-date" data-local type="datetime-local" required></div><label>${UI_LABELS.Recurrence}${recurrenceSelect}</label>`;
@@ -425,7 +425,7 @@ export class SchedulePanel {
     const host=this.q('[data-rows]'),next=recordNavigationIndex(event.key,index,this.page.entries.length,recordPageSize(host,host.children[index]));
     if(next===null)return;event.preventDefault();const row=host.children[next],choice=row.querySelector('.schedule-select');
     for(const button of this.dialog.querySelectorAll('.schedule-select'))button.tabIndex=button===choice?0:-1;
-    choice.focus();choice.scrollIntoView?.({block:'nearest'});
+    choice.focus({preventScroll:true});revealLibraryRecord(host,choice);
     if(this.page.connected&&event.shiftKey)this.toggleCancellation(this.page.entries[next],event);else if(!event.ctrlKey&&!event.metaKey)this.selectEntry(this.page.entries[next],row,choice);
   }
   async createInline(){

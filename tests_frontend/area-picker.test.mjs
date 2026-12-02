@@ -45,6 +45,19 @@ test('A retired picker cannot dispatch a stale choice or clear its replacement h
   descendants(replacement).find(node=>node.dataset.areaValue==='gym').onclick();assert.equal(select.value,'gym');assert.equal(changed,1);
 }));
 
+test('Refreshing an unchanged picker retains its trigger content and open list',()=>fixture(()=>{
+  const select=new Element('select');select.value='office';
+  const [trigger,popup]=areaPicker(select,{hass,areas}).children;
+  trigger.onclick();
+  const original=trigger.children;
+  for(let index=0;index<73;index++)select.syncSelectionPicker();
+  assert.equal(trigger.children,original);
+  assert.equal(popup.hidden,false);
+  select.value='gym';select.syncSelectionPicker();
+  assert.notEqual(trigger.children,original);
+  assert.equal(trigger.children[0].getAttribute('icon'),'mdi:dumbbell');
+}));
+
 test('Only rooms and No Area are selectable; keyboard navigation skips headings and choice updates the original field',()=>fixture(()=>{
   const select=new Element('select');select.value='office';const host=areaPicker(select,{hass,areas}),[trigger,popup]=host.children;
   const choices=descendants(popup).filter(node=>node.getAttribute('role')==='option'),headings=descendants(popup).filter(node=>node.dataset.floorHeading!==undefined);

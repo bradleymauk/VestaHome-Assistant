@@ -3,7 +3,7 @@
 import {validateMessage} from './editor.js';
 import {OwnedLibraryWriter} from './owned-library-writer.js';
 import {beginLibraryTiming,beginLibraryReadTiming,libraryTurnTiming} from './library-timing.js';
-import {ROTATION_BLANK_ID,validateRotationBlank} from './rotation-blank-source.js';
+import {ROTATION_BLANK_ID,ROTATION_COLOR_FIELD_ID,validateRotationBlank} from './rotation-blank-source.js';
 
 const MAX_BYTES=256*1024;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -80,13 +80,13 @@ export class LibraryClient {
     // server's exact-generation transaction checks still apply.
     return this.transport('request',payload,true,true);
   }
-  async transport(action,payload,readAdmitted=false,savedMove=false) {
+  async transport(action,payload,readAdmitted=false,concurrent=false) {
     if(!readAdmitted&&action==='request'&&READ_OPERATIONS.has(payload?.op))return this.readRequest(payload);
-    if(!savedMove&&this.busy){const error=libraryError('library_busy');error.localAdmissionBusy=true;throw error;}
+    if(!concurrent&&this.busy){const error=libraryError('library_busy');error.localAdmissionBusy=true;throw error;}
     if(!this.hass?.callWS||this.hass.connection?.connected===false){const error=libraryError('library_unavailable');error.localUndispatched=true;throw error;}
     const generation=this.generation,hass=this.hass;
     let release,finishResponse=()=>{};const idleTask=new Promise(resolve=>{release=resolve;});
-    if(!savedMove){this.busy=true;this.idleTask=idleTask;}
+    if(!concurrent){this.busy=true;this.idleTask=idleTask;}
     try {
       const request={type:'vestahome/library',action};
       if(payload!==undefined){request.payload=JSON.stringify(this.owned&&payload.version!==2?ownedLibraryRead(payload):payload);if(bytes(request.payload)>MAX_BYTES)throw libraryError('operation_too_large');}
@@ -100,7 +100,7 @@ export class LibraryClient {
       require(object(reply)&&typeof reply.payload==='string'&&bytes(reply.payload)<=MAX_BYTES);
       const finishDecode=beginLibraryTiming('response-decode');
       try{const decoded=JSON.parse(reply.payload);if(this.owned){require(object(decoded)&&Object.keys(decoded).length===2&&decoded.version===2&&Object.hasOwn(decoded,'result'));return decoded.result;}return decoded;}catch{throw libraryError('invalid_library_response');}finally{finishDecode();}
-    } catch(error) {throw libraryError(error?.code);} finally {finishResponse();if(!savedMove){this.busy=false;if(this.idleTask===idleTask)this.idleTask=null;}release();}
+    } catch(error) {throw libraryError(error?.code);} finally {finishResponse();if(!concurrent){this.busy=false;if(this.idleTask===idleTask)this.idleTask=null;}release();}
   }
   status(retry=false) {return this.transport(retry?'retry':'status');}
   async readRequest(payload,check=null){
@@ -116,21 +116,43 @@ export class LibraryClient {
     let reading=this.reads.get(key);
     if(!reading){
       if(this.reads.size>=32)throw libraryError('library_busy');
-      reading=this.readOperation(request,this.readEpoch,this.readRetirement,check);this.reads.set(key,reading);
+      const observedRotation=request.op==='rotation_items'&&Object.hasOwn(request,'observation_policy_revision');
+      const exactPreview=request.op==='rotation_get'&&Object.hasOwn(request,'preview_revision');
+      reading=check&&(observedRotation||exactPreview)
+        ?this.readRotationPresentation(request,this.readEpoch,this.readRetirement,check)
+        :this.readOperation(request,this.readEpoch,this.readRetirement,check);
+      this.reads.set(key,reading);
     }
     try{return structuredClone(await reading);}
     finally{if(this.reads.get(key)===reading)this.reads.delete(key);}
   }
-  async readOperation(request,epoch,retired,check=null,savedMove=false){
+  readRotationPresentation(request,epoch,retired,check){
+    // One optional request borrows native socket capacity without occupying the
+    // primary lane. Keep the slot until the actual exchange has settled.
+    const connection=this.hass?.connection;
+    return this.readOperation(request,epoch,retired,check,async payload=>{
+      while(this.rotationPresentationExchange&&this.rotationPresentationExchange.connection===connection){
+        await Promise.race([this.rotationPresentationExchange.drained,retired]);
+        if(epoch!==this.readEpoch)throw libraryError('owned_cancelled');
+        check();
+      }
+      const response=this.transport('request',payload,true,true);
+      const exchange={connection,drained:response.then(()=>{},()=>{})};
+      this.rotationPresentationExchange=exchange;
+      try{return await response;}
+      finally{if(this.rotationPresentationExchange===exchange)this.rotationPresentationExchange=null;}
+    });
+  }
+  async readOperation(request,epoch,retired,check=null,exchange=null){
     const generation=this.generation,connection=this.hass?.connection;
     const delays=[50,100,200,400,600,800,800];
     for(let attempt=0;;attempt++){
-      if(!savedMove&&this.busy){const finish=beginLibraryTiming('read-admission');try{await Promise.race([this.waitForIdle(),retired]);}finally{finish();}}
+      if(!exchange&&this.busy){const finish=beginLibraryTiming('read-admission');try{await Promise.race([this.waitForIdle(),retired]);}finally{finish();}}
       if(generation!==this.generation||connection!==this.hass?.connection)throw libraryError('library_session_changed');
       if(epoch!==this.readEpoch)throw libraryError('owned_cancelled');
       check?.();
       try{
-        const result=await Promise.race([savedMove?this.savedMoveTransport(request):this.transport('request',request,true),retired]);
+        const result=await Promise.race([exchange?exchange(request):this.transport('request',request,true),retired]);
         if(generation!==this.generation)throw libraryError('library_session_changed');
         if(epoch!==this.readEpoch)throw libraryError('owned_cancelled');
         check?.();
@@ -151,7 +173,7 @@ export class LibraryClient {
     const finish=beginLibraryTiming(phase);
     try{
     const request={op:'policy',...(categoryPermissions?{category_permissions:1}:{})};
-    const value=await (savedMove?this.readOperation(request,this.readEpoch,this.readRetirement,check,true):this.readRequest(request,check));
+    const value=await (savedMove?this.readOperation(request,this.readEpoch,this.readRetirement,check,payload=>this.savedMoveTransport(payload)):this.readRequest(request,check));
     require(object(value)&&id(value.collection)&&count(value.generation)&&count(value.policy_revision)&&value.group===null&&value.role===null&&object(value.aliases));
     if(categoryPermissions)require(typeof value.manage_categories==='boolean');
     this.ownedWriter.restoreOriginal(value);
@@ -170,13 +192,17 @@ export class LibraryClient {
       &&BigInt(value.saved_active)<=BigInt(value.active));
     return value;
   }
-  async boardObservationPage(category,observation,{previewCount=0,usersOnly=false,trashed=false,includePermissions=false}={},check){
+  async boardObservationPage(category,observation,{previewCount=0,usersOnly=false,trashed=false,includePermissions=false,rotationSources=false}={},check){
     const page=await this.page('page_items',{limit:32,category_id:category,trashed,include_categories:true,observation,
       ...(previewCount?{preview_count:previewCount}:{recent:true,include_details:true}),...(usersOnly?{users_only:true}:{}),
-      ...(includePermissions?{include_permissions:true}:{})},check);
+      ...(includePermissions?{include_permissions:true}:{}),...(rotationSources?{rotation_sources:true}:{})},check);
     if(page.observation?.collection!==observation.collection||page.observation?.policy_revision!==observation.policy_revision)
       throw libraryError('connected_unauthorized');
     if(trashed)require(this.validateDeletedOriginals(page.deleted_originals).generation===page.generation);
+    if(rotationSources){
+      try{require(validateRotationBlank(page.rotation_blank).generation===page.generation);}
+      catch{throw libraryError('invalid_library_response');}
+    }
     return page;
   }
   async page(op,options={},check=null) {
@@ -197,7 +223,7 @@ export class LibraryClient {
       if(page.category_page!==null){this.validatePage('page_categories',page.category_page,{include_counts:true,users_only:usersOnly},options.observation?128:64);require(page.category_page.generation===page.generation);}
     }
     if(options.preview_count){
-      const expected=page.entries.slice(0,options.preview_count);
+      const expected=page.entries.filter(row=>!options.rotation_sources||row.id!==ROTATION_COLOR_FIELD_ID).slice(0,options.preview_count);
       require(Array.isArray(page.previews)&&page.previews.length===expected.length);
       page.previews.forEach((row,index)=>{
         if(row?.is_original===true)this.validateOriginal(row);else this.validateItem(row);

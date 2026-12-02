@@ -1,0 +1,111 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Offline Library move render probe</title>
+<style>
+  body { font: 16px system-ui; color: #eee; background: #1a1d20; padding: 1.5rem; }
+  nav { width: 22rem; }
+  button { display: flex; justify-content: space-between; width: 100%; padding: 0.6rem; }
+  pre { white-space: pre-wrap; }
+</style>
+<h1>Offline Library move render probe</h1>
+<nav aria-label="Category counts"></nav>
+<pre role="status">Running…</pre>
+<script type="module">
+import { LibraryCategoryRail } from '../custom_components/vestahome/frontend/library-category-rail.js';
+import { LibraryMoveProjection } from '../custom_components/vestahome/frontend/library-move-projection.js';
+import { LibraryRecordRotations } from '../custom_components/vestahome/frontend/library-record-rotations.js';
+import { readRotationPreviewPage } from '../custom_components/vestahome/frontend/rotation-preview-reader.js';
+
+const host = document.querySelector('nav');
+const output = document.querySelector('pre');
+const frame = () => new Promise(requestAnimationFrame);
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const check = (condition, message) => { if (!condition) throw new Error(message); };
+const corpus = await (await fetch('./fixtures/saved-move-73-v1.json')).json();
+const categories = [{id: 'left', name: 'Source', parent: null}, {id: 'right', name: 'Destination', parent: 'left'}];
+
+function renderer(kind, rows, projection, baseline) {
+  if (kind === 'rotations') {
+    const view = Object.assign(Object.create(LibraryRecordRotations.prototype), {
+      catalog: {entries: rows, categories}, categories: host, scope: {generation: '1'},
+      owner: {view: 'saved', savedMoveCategoryCounts: (...args) => projection.counts(...args)},
+      workspace: {shadowRoot: document}, category: '',
+      order: {project: (_collection, options) => options}
+    });
+    return () => view.renderCategories();
+  }
+  const selector = document.createElement('select');
+  const rail = new LibraryCategoryRail({
+    host, selector, savedId: 'saved', view: 'saved', closeEditor() {}, syncInsets() {},
+    page: {counts: {active: String(rows.length), saved_active: '0'}, entries: categories.map(row =>
+      ({...row, active_count: baseline.get(row.id)}))}
+  });
+  rail.draw(true);
+  return () => rail.paintActiveCounts({active: rows.length, saved_active: 0,
+    entries: Object.fromEntries(projection.counts(kind, '1', baseline))});
+}
+
+async function run(kind, from, to) {
+  host.replaceChildren();
+  const rows = corpus.rows.map(row => ({id: kind === 'boards' ? row.boardId : row.rotationId,
+    category_id: from, revision: String(corpus.revision)}));
+  const baseline = new Map([[from, String(rows.length)], [to, '0']]);
+  const projection = new LibraryMoveProjection(kind);
+  const render = renderer(kind, rows, projection, baseline);
+  render();
+  const lookup = id => host.querySelector(`[data-category-id="${id}"],[data-deleted-rotation-category="${id}"]`);
+  const source = lookup(from), destination = lookup(to);
+  check(destination.getBoundingClientRect().height > 0, 'Count rail has no visible layout');
+  destination.focus();
+  const reply = Promise.withResolvers();
+  let generation = 1, previewFinished = false;
+  const preview = readRotationPreviewPage(async () => reply.promise, '1', rows.slice(0, 2),
+    () => { if (generation !== 1) throw new Error('retired'); }, () => {}, () => new Error('stale'))
+    .then(() => { throw new Error('Obsolete preview accepted'); }, error => {
+      if (error.message !== 'retired') throw error;
+      previewFinished = true;
+    });
+  await frame();
+  const started = performance.now(), frames = [];
+  const samples = [];
+  const sample = time => {
+    const total = Number(destination.lastElementChild.textContent);
+    frames.push(time);
+    if (samples.at(-1)?.total !== total) samples.push({total, ms: performance.now() - started});
+  };
+  let running = true;
+  const observe = time => { sample(time); if (running) requestAnimationFrame(observe); };
+  requestAnimationFrame(observe);
+  for (const [index, row] of rows.entries()) {
+    projection.record(row, to, String(++generation));
+    render();
+    check(Number(source.lastElementChild.textContent) === rows.length - index - 1, 'Incorrect source count');
+    check(Number(destination.lastElementChild.textContent) === index + 1, 'Incorrect destination count');
+    if (index < rows.length - 1) await delay(4);
+  }
+  await frame();
+  await frame();
+  running = false;
+  check(!previewFinished, 'The preview must still be held at the final rendered count');
+  check(lookup(to) === destination && document.activeElement === destination, 'Category node or focus changed');
+  check(samples.some(({total}) => total > 0 && total < rows.length), 'No progressive browser frame');
+  const first = samples.find(({total}) => total > 0), last = samples.find(({total}) => total === rows.length);
+  check(last, 'No final browser frame');
+  reply.resolve({generation: '1', entries: []});
+  await preview;
+  const gaps = frames.slice(1).map((time, i) => time - frames[i]);
+  return {kind, direction: `${from} → ${to}`, firstFrameMs: first.ms.toFixed(1),
+    finalFrameMs: last.ms.toFixed(1), countFrames: samples.filter(({total}) => total > 0).length,
+    maxFrameGapMs: Math.max(...gaps).toFixed(1)};
+}
+
+try {
+  const results = [];
+  for (const kind of ['boards', 'rotations']) {
+    results.push(await run(kind, 'left', 'right'), await run(kind, 'right', 'left'));
+  }
+  output.textContent = JSON.stringify(results, null, 2);
+} catch (error) {
+  output.textContent = error.stack;
+}
+</script>

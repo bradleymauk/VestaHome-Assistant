@@ -18,9 +18,15 @@ export function canRetryStaleLibraryPage(view,reason,rotationActive,code,attempt
     &&attempt<MAX_STALE_PAGE_RETRIES;
 }
 
-export function waitForLibraryRetryDelay(attempt){
+export function waitForLibraryRetryDelay(attempt,signal=null){
   const delay=Math.min(MAX_PAGE_RETRY_DELAY_MS,FIRST_PAGE_RETRY_DELAY_MS*2**(attempt-1));
-  return new Promise(resolve=>setTimeout(resolve,delay));
+  return new Promise(resolve=>{
+    if(signal?.aborted){resolve();return;}
+    const complete=()=>{clearTimeout(timer);signal?.removeEventListener('abort',complete);resolve();};
+    const timer=setTimeout(complete,delay);
+    signal?.addEventListener('abort',complete,{once:true});
+  });
+
 }
 const measuredClamps=new WeakMap();
 function rememberClamp(list,direction){
@@ -55,6 +61,7 @@ export function libraryCarouselScrollTarget(list,direction) {
 // collection storage and mutation owners remain behind explicit callbacks.
 export class LibraryNavigation {
   constructor(api) {this.api=api;}
+  get carouselBlocked(){return this.api.carouselBlocked??(this.api.working||this.api.unresolved);}
 
   async recoverStalePage({view,reason,authority,attempt,check,admitted,current,readTicket}){
     const finishRetry=beginLibraryPageRetry(view,reason);
@@ -89,7 +96,7 @@ export class LibraryNavigation {
     }
   }
   navigateLibraryCarousel(direction,{selectEdge=false}={}) {
-    if(this.api.working||this.api.unresolved||this.api.dragging||this.api.view!=='graphics'||!this.api.galleryReady||![-1,1].includes(direction))return;
+    if(this.carouselBlocked||this.api.dragging||this.api.view!=='graphics'||!this.api.galleryReady||![-1,1].includes(direction))return;
     const list=q(this.api.surface,'[data-items]'),scroll=libraryCarouselScrollState(list);
     if(!selectEdge&&(direction<0?scroll.previous:scroll.next)){
       this.api.cancelHover();const before=list.scrollLeft;list.scrollLeft=libraryCarouselScrollTarget(list,direction);
@@ -113,7 +120,7 @@ export class LibraryNavigation {
     return Promise.resolve(task).then(()=>this.focusCarouselBoundary(direction,{scope,admittedScope,epoch,session}));
   }
   async jumpLibraryCarousel(key) {
-    if(this.api.working||this.api.unresolved||this.api.dragging||this.api.view!=='graphics'||!this.api.galleryReady||!this.api.pageScope||!['Home','End'].includes(key))return;
+    if(this.carouselBlocked||this.api.dragging||this.api.view!=='graphics'||!this.api.galleryReady||!this.api.pageScope||!['Home','End'].includes(key))return;
     const end=key==='End',scope=this.api.pageScope,epoch=this.api.epoch,session=this.api.session;
     if(!(end?this.api.itemNext:this.api.itemPrevious)){const entry=end?this.api.entries.at(-1):this.api.entries[0];if(entry)return this.api.focusCarouselIdentity(entry.id);return;}
     let admittedScope=null;
@@ -124,16 +131,16 @@ export class LibraryNavigation {
     return this.focusCarouselBoundary(end?-1:1,{scope,admittedScope,epoch,session});
   }
   focusCarouselBoundary(direction,{scope,admittedScope,epoch,session}) {
-    if(this.api.working||this.api.unresolved||this.api.dragging||!this.api.galleryReady||!this.api.surface.open||!this.api.connected||this.api.view!=='graphics'||this.api.epoch!==epoch||this.api.session!==session||this.api.pageScope!==admittedScope||this.api.pageScope===scope||this.api.pageScope?.generation!==scope.generation||this.api.pageScope?.category_id!==scope.category_id)return;
+    if(this.carouselBlocked||this.api.dragging||!this.api.galleryReady||!this.api.surface.open||!this.api.connected||this.api.view!=='graphics'||this.api.epoch!==epoch||this.api.session!==session||this.api.pageScope!==admittedScope||this.api.pageScope===scope||this.api.pageScope?.generation!==scope.generation||this.api.pageScope?.category_id!==scope.category_id)return;
     const entry=direction<0?this.api.entries.at(-1):this.api.entries[0];if(entry)return this.api.focusCarouselIdentity(entry.id);
   }
   async focusCarouselIdentity(identity,{revealOnly=false}={}) {
-    if(this.api.working||this.api.unresolved||this.api.dragging||this.api.view!=='graphics'||!this.api.galleryReady)return;
+    if(this.carouselBlocked||this.api.dragging||this.api.view!=='graphics'||!this.api.galleryReady)return;
     if(revealOnly&&this.api.selected?.id!==identity)return;
     const index=this.api.entries.findIndex(entry=>entry.id===identity);if(index<0)return;
     const scope=this.api.pageScope,epoch=this.api.epoch,session=this.api.session,offset=Math.floor(index/LIBRARY_THUMBNAILS)*LIBRARY_THUMBNAILS;
     if(offset!==this.api.galleryOffset)await this.api.run(async valid=>{this.api.galleryOffset=offset;await this.api.drawItems(valid,revealOnly?{preserveSelection:true}:null);});
-    if(this.api.working||this.api.unresolved||!this.api.galleryReady||this.api.view!=='graphics'||this.api.pageScope!==scope||this.api.epoch!==epoch||this.api.session!==session||!this.api.surface.open||!this.api.connected)return;
+    if(this.carouselBlocked||!this.api.galleryReady||this.api.view!=='graphics'||this.api.pageScope!==scope||this.api.epoch!==epoch||this.api.session!==session||!this.api.surface.open||!this.api.connected)return;
     const row=[...this.api.surface.querySelectorAll('[data-item]')].find(value=>value.dataset.item===identity);if(!row?.isConnected||row.disabled)return;
     row.scrollIntoView?.({block:'nearest',inline:'nearest'});
     const list=this.api.surface.querySelector?.('[data-items]');
@@ -199,7 +206,7 @@ export class LibraryNavigation {
   }
 
   syncCarouselButtons() {
-    const graphics=this.api.view==='graphics',scroll=libraryCarouselScrollState(q(this.api.surface,'[data-items]')),blocked=this.api.working||this.api.unresolved||!graphics||!this.api.galleryReady;
+    const graphics=this.api.view==='graphics',scroll=libraryCarouselScrollState(q(this.api.surface,'[data-items]')),blocked=this.carouselBlocked||!graphics||!this.api.galleryReady;
     q(this.api.surface,'[data-carousel]').hidden=!graphics;
     q(this.api.surface,'[data-carousel-prev]').disabled=blocked||!scroll.previous&&this.api.galleryOffset===0&&!this.api.itemPrevious;
     q(this.api.surface,'[data-carousel-next]').disabled=blocked||!scroll.next&&this.api.galleryOffset+LIBRARY_THUMBNAILS>=this.api.entries.length&&!this.api.itemNext;

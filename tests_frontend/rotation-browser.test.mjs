@@ -136,7 +136,7 @@ function fixture(count=2){
   const message={version:1,rows:6,columns:22,bits:Array.from({length:6},()=>Array(22).fill('Blank'))},definition={version:1,frequency_minutes:5,duration_minutes:20,entries:[1,2].map(n=>({id:id(n),board:id(99),message,transition:null}))};
   const items=Array.from({length:count},(_,n)=>({id:id(n+10),revision:'3',name:'Rotation '+n,category_id:id(3),created_utc:'2026-11-03T14:00:00Z',author:'Alex',author_accent:'#f59e0b',can_edit:true,trashed:false,definition})),calls=[],host=recordNode(),editor={active:true,epoch:1,entries:[{draft:'preserved'}],savedSelect:{value:''},rotationsNav:{open:true},navigation:{selected:'',items,byCategory:new Map([[id(3),items]])},
     owner:{working:false,client:{unresolved:false,async mutate(command,args){calls.push({command,args});return {status:'committed'};}},workspace:{values:new Set(['Blank'])},board(host,message){assert.equal(message.bits.length,6);host.dataset.rendered='';}},
-    async request(op,args){calls.push({op,args});return structuredClone(op==='rotation_get_batch'?{generation:args.generation,entries:args.identities.map(identity=>items.find(row=>row.id===identity))}:items.find(row=>row.id===args.identity));},selectSaved(){calls.push('selection');browser.sync();},load(){calls.push('edit');},async refreshSources(){calls.push('refresh');},async run(action){this.owner.working=true;try{await action(()=>{if(this.retired)throw Error('retired');});}finally{this.owner.working=false;browser.sync();}}};
+    async request(op,args){calls.push({op,args});return structuredClone(op==='rotation_get_batch'?{generation:args.generation,entries:args.identities.map(identity=>items.find(row=>row.id===identity))}:items.find(row=>row.id===args.identity));},selectSaved(){calls.push('selection');browser.sync();},load(){calls.push('edit');},retryRotationBrowse(){calls.push('refresh');},async refreshSources(){calls.push('refresh');},async run(action){this.owner.working=true;try{await action(()=>{if(this.retired)throw Error('retired');});}finally{this.owner.working=false;browser.sync();}}};
   Object.assign(editor.navigation,{loaded:true,collection:id(100),generation:'1',policyRevision:'1'});editor.owner.client.ownedPolicy=async()=>({collection:editor.navigation.collection,generation:editor.navigation.generation,policy_revision:editor.navigation.policyRevision});const browser=new RotationBrowser(editor,host);editor.browser=browser;editor.browse=RotationEditor.prototype.browse;return {browser,editor,host,items,calls};
 }
 
@@ -217,13 +217,12 @@ test('Unchanged rotation control sync skips disabled writes but authority loss d
   editor.navigation.policyRevision='2';browser.sync();assert.ok(writes>0);assert.ok(controls.every(control=>control.disabled));
 }));
 
-test('Opening Browse with an older generation takes one read-only refresh before loading definitions',()=>withRecordDom(async()=>{
-  const {editor,calls}=fixture();let mode;
-  const run=editor.run;
-  editor.run=(action,options)=>{mode=options;return run.call(editor,action);};
+test('Opening Browse with an older generation schedules one independent refresh',()=>withRecordDom(async()=>{
+  const {editor,calls}=fixture();let foreground=0;
+  editor.run=()=>{foreground++;};
   editor.owner.client.ownedPolicy=async()=>({collection:editor.navigation.collection,generation:'2',policy_revision:'1'});
   await editor.browse();
-  assert.deepEqual(mode,{readOnly:true});
+  assert.equal(foreground,0);
   assert.deepEqual(calls.map(call=>call.op??call),['refresh']);
 }));
 

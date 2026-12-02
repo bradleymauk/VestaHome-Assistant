@@ -131,7 +131,7 @@ export class LibrarySavedDrag{
       }
       const pendingRows=[];
       try{
-        if(source.entries.length)admission=this.owner.beginSavedMoveBrowsing?.(source.kind,source.entries,destination);
+        if(source.entries.length)admission=this.owner.beginSavedMoveBrowsing?.(source.kind,source.entries,destination,check);
         for(const entry of source.entries){
           if(entry.category_id===destination)continue;
           const row=source.kind==='boards'?this.owner.library.querySelector(`[data-saved-row="${entry.id}"]`):this.records.rows.get(entry.id)?.row;
@@ -156,17 +156,27 @@ export class LibrarySavedDrag{
           scope={...scope,generation:result.generation};
           if(source.kind==='boards'&&admission)this.owner.settleSavedMoveSourceBoard?.(entry,scope,admission);
           if(source.kind==='rotations'&&admission)this.records.settleSavedMoveSourceRotation?.(entry,scope,admission);
-          if(admission)this.owner.publishSavedMoveCounts(admission,entry,destination,scope.generation);
+          if(admission)this.owner.publishSavedMoveCounts(admission,entry,destination,scope.generation,scope);
           this.owner.loadSavedMoveTab?.(admission,check);
         }
         await this.policy(scope,check,true);
+        settledGeneration=scope.generation;
+        if(admission&&!admission.recovery&&(admission.galleryRefresh||admission.navigationTask||admission.navigation)){
+          admission.refreshAfterSettlement=true;
+          return;
+        }
+        await admission?.galleryRefresh;
+        check();
         await this.owner.settleSavedMoveNavigation?.(admission,check);
         if(!admission?.navigation&&this.owner.view!=='advanced'){
           if(!admission?.navigated)await this.owner.categories(this.owner.library,null,valid);
-          if(!admission?.navigated||admission.navigationDeferred||this.owner.pageScope?.generation!==scope.generation)
+          if(admission?.navigated&&this.owner.rotation?.active&&this.owner.rotation.rotationsNav?.open)
+            void this.owner.rotation.refreshRotationBrowse();
+          else if(admission?.navigated&&this.records.active()&&this.records.section==='rotations')
+            void this.records.openCatalog({waitForPreview:false});
+          else if(!admission?.navigated||admission.navigationDeferred||this.owner.pageScope?.generation!==scope.generation)
             await this.owner.items(null,valid,0,{reason:'mutation-fallback'});
         }
-        settledGeneration=scope.generation;
       }catch(error){
         // Advanced hides the Library recovery surface. Bring it back when a
         // move needs attention, without triggering a read or replaying a write.

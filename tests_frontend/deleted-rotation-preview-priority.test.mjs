@@ -15,14 +15,14 @@ for(const saved of [false,true])test(`${saved?'Saved':'Deleted'} rotation viewpo
 },{saved}));
 
 for(const saved of [false,true])for(const visible of [false,true])test(`${saved?'Saved':'Deleted'} deferred preview growth ${visible?'keeps the visible caret on screen':'does not reclaim a manually scrolled-away caret'}`,()=>fixture(async({view,owner})=>{
-  const record=view.rows.get(view.filtered()[32].id);let grown=false;const reveals=[];
-  view.list.scrollTop=420;view.list.getBoundingClientRect=()=>({top:0,bottom:400,height:400});
+  const record=view.rows.get(view.filtered()[32].id);let grown=false;
+  Object.assign(view.list,{scrollTop:420,clientHeight:400,clientTop:0,getBoundingClientRect:()=>({top:0,bottom:400,height:400})});
   record.row.getBoundingClientRect=()=>({top:grown?650:visible?300:500,bottom:grown?800:visible?390:590,height:90});
-  record.row.scrollIntoView=options=>reveals.push(options);owner.workspace.shadowRoot.activeElement=record.choice;
+  owner.workspace.shadowRoot.activeElement=record.choice;
   const paint=owner.board;owner.board=(...args)=>{grown=true;return paint(...args);};
   await view.loadWindow(24);
-  assert.equal(grown,true);assert.deepEqual(reveals,visible?[{block:'nearest',inline:'nearest'}]:[]);
-  assert.equal(owner.workspace.shadowRoot.activeElement,record.choice);assert.equal(view.list.scrollTop,420);
+  assert.equal(grown,true);
+  assert.equal(owner.workspace.shadowRoot.activeElement,record.choice);assert.equal(view.list.scrollTop,visible?820:420);
 },{saved}));
 
 for(const count of [64,128,200])for(const saved of [false,true])test(`${count} ${saved?'Saved deletes':'Deleted restores'} fence a coalesced preview burst and retain the survivor`,()=>fixture(async({view,owner,state})=>{

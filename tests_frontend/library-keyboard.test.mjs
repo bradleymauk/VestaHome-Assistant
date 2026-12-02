@@ -5,14 +5,15 @@ import {LibraryPanel,libraryKeyboardTarget,libraryDeletedSelection} from '../cus
 // Ownership/focus-request doubles, not native key defaults or screen-reader proof.
 function fixture(view='saved') {
   const entries=['one','two','three'].map(id=>({id,revision:'1',category_id:'category',is_original:false,trashed:view==='deleted',message:{synthetic:id}})),events=[];
-  const rows=entries.map(entry=>({dataset:{item:entry.id},isConnected:true,disabled:false,hidden:false,setAttribute(key,value){this[key]=value;},focus(){events.push('focus:'+entry.id);},scrollIntoView(){events.push('scroll:'+entry.id);}}));
-  const list={contains:row=>rows.includes(row)},detail={replaceChildren(){}},library={open:true,querySelector:key=>key==='[data-items]'?list:detail,querySelectorAll:()=>rows};
+  const rows=entries.map((entry,index)=>({dataset:{item:entry.id},isConnected:true,disabled:false,hidden:false,setAttribute(key,value){this[key]=value;},focus(options){events.push('focus:'+entry.id);this.preventScroll=options?.preventScroll;},getBoundingClientRect(){return {top:index*40-list.scrollTop,bottom:(index+1)*40-list.scrollTop,height:40};}}));
+  const list={contains:row=>rows.includes(row),clientTop:0,clientHeight:80,scrollTop:0,getBoundingClientRect:()=>({top:0})};
+  const detail={replaceChildren(){}},library={open:true,querySelector:key=>key==='[data-items]'?list:detail,querySelectorAll:()=>rows};
   const value=Object.assign(Object.create(LibraryPanel.prototype),{library,workspace:{isConnected:true},view,pageEntries:entries,pageScope:{generation:'9',category_id:null,users_only:view==='saved'},categoryPage:{generation:'9'},savedSelection:new Set(),deletedSelection:new Set(),epoch:1,librarySession:1,undo:[],
     client:{catalog:true,unresolved:false,get:async id=>{events.push('get:'+id);return entries.find(entry=>entry.id===id);},page:async(op,args)=>{events.push({op,args});return {generation:'9'};}}});
   value.buttons=value.closeInlineSaved=value.drawGraphicColors=()=>{};value.board=()=>events.push('preview');value.run=async(_dialog,operation)=>operation(()=>{});
   rows.forEach(row=>{row.matches=()=>false;row.closest=selector=>selector==='[data-item]'?row:null;});
   const event=(key,index=0,modifiers={})=>({key,target:rows[index],...modifiers,preventDefault(){this.defaultPrevented=true;},stopPropagation(){this.stopped=true;}});
-  return {value,rows,entries,events,event};
+  return {value,rows,entries,events,event,list};
 }
 
 test('Keyboard targets clamp to the current metadata page and reject unrelated keys/identities',()=>{
@@ -45,8 +46,8 @@ test('Saved and Deleted arrows select pointed rows; Shift extends from the focus
 
 test('Control navigation moves focus only, then Control Space toggles the caret without changing another selection',async()=>{
   for(const view of ['saved','deleted']){
-    const {value,event,events}=fixture(view),selection=new Set(['one']);if(view==='saved')value.savedSelection=selection;else value.deletedSelection=selection;
-    const key=event('End',0,{ctrlKey:true});await value.handleLibraryKey(key);assert.deepEqual(events,['focus:three','scroll:three']);assert.deepEqual([...selection],['one']);assert.equal(key.defaultPrevented,true);
+    const {value,event,events,list,rows}=fixture(view),selection=new Set(['one']);if(view==='saved')value.savedSelection=selection;else value.deletedSelection=selection;
+    const key=event('End',0,{ctrlKey:true});await value.handleLibraryKey(key);assert.deepEqual(events,['focus:three']);assert.equal(rows[2].preventScroll,true);assert.equal(list.scrollTop,40);assert.deepEqual([...selection],['one']);assert.equal(key.defaultPrevented,true);
     events.length=0;await value.handleLibraryKey(event(' ',2,{ctrlKey:true}));assert.deepEqual([...(view==='saved'?value.savedSelection:value.deletedSelection)],['one','three']);assert.ok(events.includes('get:three'));
     assert.equal(events.some(value=>value?.command),false);
   }
@@ -139,7 +140,7 @@ test('Deleted Shift selection also retains the prior range during verified reads
 });
 
 test('Saved and Deleted Shift navigation gives its range anchor to the verified continuation owner',async()=>{
-  for(const view of ['saved','deleted'])for(const [name,index,direction,offset]of [['ArrowDown',2,1,0],['ArrowUp',0,-1,-1],['PageDown',2,1,0]]){
+  for(const view of ['saved','deleted'])for(const [name,index,direction,offset]of [['ArrowDown',2,1,0],['ArrowUp',0,-1,-1],['PageDown',2,1,1]]){
     const {value,event}=fixture(view),calls=[];value.itemPrevious={before:true};value.itemNext={after:true};
     value.navigateLibraryPage=(...args)=>calls.push(args);
     const key=event(name,index,{shiftKey:true});await value.handleLibraryKey(key);
