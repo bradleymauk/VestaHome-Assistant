@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
+from custom_components.vestahome.attribution_retention import _expired_history_keys
 from custom_components.vestahome.connected_library_wire import dispatch
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.library_names import comparison_key
@@ -416,6 +417,19 @@ class HistoricalMergeTests(ConnectedLibraryFixture, unittest.TestCase):
             for key in ("version", "collection", "source", "kind", "identity", "operation")
         } | {"op": "merge_original"}
         self.assertEqual(result, self.call(query))
+        state = self.history.validate_startup()
+        expired = str(uuid4())
+        self.assertEqual(
+            _expired_history_keys(
+                self.directory,
+                state,
+                (
+                    (state.store_id, "publish", result["canonical"], "alice"),
+                    (state.store_id, "publish", expired, "alice"),
+                ),
+            ),
+            ((state.store_id, "publish", expired),),
+        )
 
     def test_capture_retention_order_and_deletion_never_reimport(self):
         values = [

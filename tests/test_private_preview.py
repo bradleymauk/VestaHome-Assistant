@@ -21,10 +21,7 @@ def synthetic_sources():
         "artifacts/private.txt": b"must-not-be-packaged",
     }
     sources.update(
-        {
-            "custom_components/vestahome/frontend/" + name: b"// Synthetic module\n"
-            for name in builder.MODULES
-        }
+        {builder.review_module_path(name): b"// Synthetic module\n" for name in builder.MODULES}
     )
     return sources
 
@@ -42,11 +39,10 @@ class PublishActionPackageTests(unittest.TestCase):
 
 class PrivatePreviewTests(unittest.TestCase):
     def test_review_allowlist_contains_the_complete_product_module_graph(self):
-        assets = builder.ROOT / "custom_components/vestahome/frontend"
         admitted = set(builder.MODULES)
         self.assertEqual(len(admitted), len(builder.MODULES))
         for name in admitted:
-            source = (assets / name).read_text(encoding="utf-8")
+            source = (builder.ROOT / builder.review_module_path(name)).read_text(encoding="utf-8")
             for child in re.findall(r"(?:from\s*|import\s*)['\"]\./([^'\"]+\.js)['\"]", source):
                 with self.subTest(parent=name, child=child):
                     self.assertIn(child, admitted)
@@ -150,12 +146,13 @@ class PrivatePreviewTests(unittest.TestCase):
         )
         product = b"import { Draft } from './editor.js';\nimport './styles.js';\nimport './shared-labels.js';\n"
         sources["custom_components/vestahome/frontend/index.js"] = product
-        sources["custom_components/vestahome/frontend/library-review.js"] = (
-            b'import "./editor.js";\n'
-        )
+        sources["tests_frontend/library-review.js"] = b'import "./editor.js";\n'
         revision = "b" * 40
         with zipfile.ZipFile(io.BytesIO(builder.package_bytes(sources, revision, {}))) as archive:
             self.assertEqual(archive.read("custom_components/vestahome/frontend/index.js"), product)
+            self.assertNotIn(
+                "custom_components/vestahome/frontend/library-review.js", archive.namelist()
+            )
             self.assertIn(
                 ("./index.js?v=" + revision).encode(),
                 archive.read("www/vestahome-preview/index.html"),

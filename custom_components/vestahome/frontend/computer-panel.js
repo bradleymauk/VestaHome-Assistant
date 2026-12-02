@@ -1,5 +1,5 @@
 import {UI_LABELS} from './board-labels.js';
-import {dialogChrome} from './dialog-chrome.js';
+import {dialogChrome,confirmDialogOnEnter} from './dialog-chrome.js';
 import {ConnectedComputers} from './connected-computers.js';
 import {CONNECTED_COMPUTER_TEXT as T} from './connected-computer-text.js';
 
@@ -48,6 +48,6 @@ export class ComputerPanel{
   confirm(title,description,apply,confirmLabel=T.confirm,{destructive=false}={}){
     if(this.busy||this.confirmation?.open)return;const dialog=this.confirmation=document.createElement('dialog');const heading=document.createElement('h2'),text=document.createElement('p'),footer=document.createElement('footer'),cancel=document.createElement('button'),confirm=document.createElement('button');heading.textContent=title;text.textContent=description;cancel.textContent=UI_LABELS.Cancel;confirm.textContent=confirmLabel;confirm.className='primary';cancel.onclick=()=>dialog.close();confirm.onclick=()=>{dialog.close();apply();};footer.append(cancel);
     if(destructive){dialog.className='computer-removal-confirmation';confirm.className='';confirm.dataset.buttonFamily='Destructive';}
-    footer.append(confirm);dialog.append(heading,text,footer);this.workspace.shadowRoot.append(dialog);dialogChrome(dialog);dialog.onclose=()=>{dialog.remove();if(this.confirmation===dialog)this.confirmation=null;this.roles.refreshWatch?.poke();};dialog.showModal();cancel.focus();
+    footer.append(confirm);dialog.append(heading,text,footer);this.workspace.shadowRoot.append(dialog);dialogChrome(dialog);confirmDialogOnEnter(dialog,confirm);dialog.onclose=()=>{dialog.remove();if(this.confirmation===dialog)this.confirmation=null;this.roles.refreshWatch?.poke();};dialog.showModal();cancel.focus();
   }
 }

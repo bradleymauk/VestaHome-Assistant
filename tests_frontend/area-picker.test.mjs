@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {areaGroups,areaPicker,areaPickerStyles} from '../custom_components/vestahome/frontend/area-picker.js';
+import {areaGroups,areaPicker,areaPickerStyles,selectionPicker} from '../custom_components/vestahome/frontend/area-picker.js';
 
 const areas=[{area_id:'office',name:'Office'},{area_id:'master',name:'Master'},{area_id:'gym',name:'Gym'},{area_id:'living',name:'Living room'}];
 const hass={floors:{upper:{floor_id:'upper',name:'Upstairs',icon:'mdi:home-floor-2'},main:{floor_id:'main',name:'Main Floor',icon:'mdi:home-floor-1'}},areas:{living:{area_id:'living',floor_id:'main',icon:'mdi:sofa'},master:{area_id:'master',floor_id:'upper',icon:'mdi:bed'},office:{area_id:'office',floor_id:'main',icon:'mdi:laptop'},gym:{area_id:'gym',floor_id:null,icon:'mdi:dumbbell'},private:{area_id:'not-admitted',floor_id:'upper',name:'Excluded'}}};
@@ -70,4 +70,21 @@ test('Closing the owning dialog hides an open picker and disposal removes the cl
   const [trigger,popup]=areaPicker(select,{hass,areas}).children;trigger.onclick();assert.equal(popup.hidden,false);
   dialog.dispatchEvent(new Event('close'));assert.equal(popup.hidden,true);assert.equal(trigger.getAttribute('aria-expanded'),'false');
   select.disposeAreaPicker();popup.hidden=false;dialog.dispatchEvent(new Event('close'));assert.equal(popup.hidden,false);
+}));
+
+test('A bounded category list scrolls separately from Add and leaves the draft category unchanged when Add opens',()=>fixture(()=>{
+  const select=new Element('select');select.value='saved';
+  let added=0;
+  const [trigger,popup]=selectionPicker(select,{groups:[{areas:[{id:'saved',name:'Saved'},{id:'music',name:'Music'}]}],
+    label:'Category name',scrollOptionsHeight:260,action:{label:'add',accessibleLabel:'Add category',run:()=>added++}}).children;
+  trigger.onclick();
+  const [options,divider,footer]=popup.children;
+  assert.equal(options.style.maxHeight,'260px');
+  assert.equal(divider.className,'area-action-divider');
+  assert.equal(select.selectionPickerTrigger,trigger);
+  footer.children[0].onclick();assert.equal(added,1);assert.equal(select.value,'saved');assert.equal(popup.hidden,true);
+  trigger.onclick();descendants(options).find(row=>row.dataset.areaValue==='music').onclick();
+  assert.equal(select.value,'music');
+  select.disabled=true;select.syncSelectionPicker();trigger.onclick();assert.equal(popup.hidden,true);
+  select.disposeAreaPicker();assert.equal(select.selectionPickerTrigger,undefined);
 }));

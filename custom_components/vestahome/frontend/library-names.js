@@ -1,6 +1,11 @@
 // Shared frontend consumer of the authenticated naming metadata; the backend is
 // still authoritative. No locale-dependent comparison or ASCII-only trimming.
 function fail(code) {const error=new Error(code);error.code=code;throw error;}
+export function categoryNameConflict(names,value,existing){
+  if(!existing.length||!value)return false;
+  try{const key=names.key(value);return existing.some(name=>names.key(name)===key);}
+  catch(error){if(error.code==='invalid_library_name')return false;throw error;}
+}
 export class LibraryNames {
   constructor(rules) {this.rules=rules;this.spaces=new Set(rules.trimCodePoints);this.upper=new Map(rules.ordinalUpperPairs);}
   normalize(value) {

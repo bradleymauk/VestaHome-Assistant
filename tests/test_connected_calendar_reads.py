@@ -22,25 +22,43 @@ class ConnectedCalendarReadTests(ConnectedLibraryFixture, unittest.IsolatedAsync
     worker = scheduling_fixture.ConnectedScheduleTests.worker
     send = scheduling_fixture.ConnectedScheduleTests.send
 
-    async def seed(self, local, *, private=False):
+    async def seed(self, local, *, private=False, repeat="once"):
         state = await self.worker(self.store.snapshot)
-        change = request(state, id=str(uuid4()), definition=definition(target=BOARD, local=local))
+        change = request(
+            state, id=str(uuid4()), definition=definition(target=BOARD, local=local, repeat=repeat)
+        )
         await self.send("alice", "schedule_change", change=change, private=private, confirmed=False)
         return change["id"]
 
-    async def test_connected_sql_calendar_filters_private_and_unbound_targets_without_writes(self):
-        public = await self.seed("2026-11-25T12:00")
-        private = await self.seed("2026-11-25T13:00", private=True)
+    async def test_connected_sql_calendar_shows_scheduler_of_public_and_private_slots(self):
+        await self.send(
+            "alice",
+            "customization_initialize",
+            operation=str(uuid4()),
+            profile=dict(name="Alex", accent="#F59E0B", preview="Realistic"),
+        )
+        public = await self.seed("2026-11-25T12:00", repeat="weekly")
+        private = await self.seed("2026-11-25T13:00", private=True, repeat="daily")
         before = await self.worker(self.store.snapshot)
         roles = self.roles.path.read_bytes()
         hass = NS(data={"vestahome_library": self.library})
         start = datetime(2026, 11, 25, tzinfo=UTC)
         result = await calendar_events(hass, "synthetic", start, start + timedelta(days=1))
-        self.assertEqual(len(result), 1)
+        self.assertEqual(len(result), 2)
         self.assertTrue(result[0]["uid"].startswith(public + ":"))
-        self.assertNotIn(private, str(result))
         self.assertEqual(result[0]["start"], start + timedelta(hours=12))
-        self.assertEqual(set(result[0]), {"uid", "start", "end", "target"})
+        self.assertEqual(result[0]["author"], "Alex")
+        self.assertEqual(result[0]["repeat"], "weekly")
+        self.assertEqual(result[0]["publication_type"], "board")
+        self.assertTrue(result[1]["uid"].startswith(private + ":"))
+        self.assertTrue(result[1]["private"])
+        self.assertEqual(result[1]["author"], "Alex")
+        self.assertEqual(result[1]["repeat"], "daily")
+        self.assertIsNone(result[1]["publication_type"])
+        self.assertEqual(
+            set(result[0]),
+            {"uid", "start", "end", "target", "private", "author", "repeat", "publication_type"},
+        )
         self.assertEqual(
             await calendar_events(hass, "unbound", start, start + timedelta(days=1)), []
         )

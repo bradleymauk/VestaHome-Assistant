@@ -5,6 +5,7 @@ import {ApplicationCategorySettings} from '../custom_components/vestahome/fronte
 import {categoryDeleteReview} from '../custom_components/vestahome/frontend/category-delete-review.js';
 import {RotationNavigation} from '../custom_components/vestahome/frontend/rotation-navigation.js';
 import {RotationEditor} from '../custom_components/vestahome/frontend/rotation-editor.js';
+import {LibraryNames} from '../custom_components/vestahome/frontend/library-names.js';
 
 const root='11111111-1111-4111-8111-111111111111',folder='22222222-2222-4222-8222-222222222222',collection='33333333-3333-4333-8333-333333333333',item='44444444-4444-4444-8444-444444444444';
 
@@ -21,7 +22,7 @@ async function fixture(action){return withRecordDom(async document=>{
     page:async()=>({generation:state.generation,entries:[{id:'board-folder',revision:'1',name:'Boards category',active_count:'0'}],next_cursor:null}),
     transport:async(type,args)=>{calls.push({type,args});return {format:1,generation:state.generation,entries:args.op==='rotation_categories'?state.categories:state.items,next:null};},
     mutate:async(command,args,options)=>{calls.push({command,args,options});return {status:'committed',references:[]};}};
-  const library={client,working:false,savedId:'saved',names:{normalize:value=>{if(!value.trim())throw {code:'invalid_library_name'};return value.trim();}},buttons(){},recordResult(){}};
+  const library={client,working:false,savedId:'saved',names:new LibraryNames({maximumUtf16Units:80,trimCodePoints:[32],ordinalUpperPairs:Array.from({length:26},(_,i)=>[97+i,65+i])}),buttons(){},recordResult(){}};
   const settings={workspace:{shadowRoot,isConnected:true,hass:{connection:{}},libraryPanel:library},dialog,pageName:'categories',q:selector=>selector==='[data-category-settings]'?host:null};
   const app=new ApplicationCategorySettings(settings);await action({app,settings,state,client,calls,document,library,boards:app.sections.get('boards').panel,rotations:app.sections.get('rotations').panel});
 });}

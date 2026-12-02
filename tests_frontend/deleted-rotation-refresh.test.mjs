@@ -17,6 +17,7 @@ async function fixture(action){return withRecordDom(()=>withRefreshClock(async()
     }
     return original.callWS(frame);
   }});
+  const add=recordNode('button');add.dataset.addCategory='';sidebar.append(add);
   panel.recordRotations=new LibraryRecordRotations(panel);const before=editor.draftSnapshot();
   try{await action({...base,identity,before});}finally{panel.policyWatch?.cancel();}
 }));}
@@ -31,8 +32,9 @@ test('The Library admits Deleted Boards before requesting any rotation definitio
   assert.equal(editor.draftSnapshot(),before);assert.equal(state.requests.some(row=>['prepare','execute'].includes(row.op)),false);
 }));
 
-test('Authority changes while Deleted payloads are staged cannot reveal rows or leave prior draft captures',()=>fixture(async({panel,state,editor})=>{
-  panel.recordRotations.section='rotations';state.retireDeleted=true;await assert.rejects(panel.items(null,()=>{}),{code:'connected_unauthorized'});assert.equal(panel.recordRotations.scope,null);assert.equal(panel.recordRotations.rows.size,0);assert.equal(panel.recordRotations.payloads.size,0);assert.equal(editor.entries.length,0);assert.equal(panel.pageScope,null);
+test('Authority changes during Deleted preview loading retire the previously verified metadata and draft captures',()=>fixture(async({panel,state,editor})=>{
+  panel.recordRotations.section='rotations';state.retireDeleted=true;await panel.items(null,()=>{});await panel.recordRotations.windowTask;
+  assert.equal(panel.recordRotations.scope,null);assert.equal(panel.recordRotations.rows.size,0);assert.equal(panel.recordRotations.payloads.size,0);assert.equal(editor.entries.length,0);assert.equal(panel.pageScope,null);
 }));
 
 test('Deferred rotation expansion can refresh the actual page after its generation changes',()=>fixture(async({panel,state,identity})=>{

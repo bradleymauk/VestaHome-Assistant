@@ -184,10 +184,129 @@ test('A coherent refresh updates selected preview and rows together without movi
   assert.equal(list.scrollLeft,85);assert.equal(list.scrollTop,23);assert.equal(selector.value,'category');assert.equal(root.activeElement,row);
 }));
 
+for(const [view,code] of [['saved','stale_page'],['deleted','stale_page']])
+test(`A ${view} background stage with ${code} falls back to a fresh authorized first page`,()=>withRecordDom(async()=>{
+  const {value}=fixture();
+  value.view=view;
+  const scope=value.pageScope;
+  value.prepareLibraryRefresh=async()=>{throw {code};};
+  let reads=0;
+  value.items=async(cursor,check,offset,options)=>{
+    check();reads++;
+    assert.equal(cursor,null);
+    assert.equal(offset,0);
+    assert.deepEqual(options,{authority:scope.authority,reason:'background'});
+  };
+  value.invalidateOwnedLibrary=()=>assert.fail('A stale stage must not revoke the Library');
+  assert.equal(await value.refreshOwnedLibrary({epoch:1,session:1,scope}),true);
+  assert.equal(reads,1);
+}));
+
+test('Boards quietly stages stale peer reads without clearing or repainting the existing preview',()=>withRecordDom(async()=>{
+  const {value,list,detail}=fixture(),selected=board('old');
+  await value.drawItems(()=>{},{scrollLeft:85},[selected]);value.selected=selected;value.board(detail,selected.message);
+  const row=list.querySelector('[data-item]'),scope=value.pageScope,held=deferred();
+  let attempts=0,commits=0;
+  value.prepareLibraryRefresh=async()=>{
+    if(++attempts===1)throw {code:'stale_generation'};
+    if(attempts===2)throw {code:'stale_page'};
+    await held.promise;
+    return {policy:policy('2'),category:'category',selection:selected,offset:0};
+  };
+  value.waitForLibraryPageRetry=async()=>{};
+  value.items=async(_cursor,valid,_offset,{prepared})=>{valid();assert.equal(prepared.quietBoards,true);commits++;};
+  const read=value.refreshOwnedLibrary({epoch:1,session:1,scope});
+  assert.equal(list.querySelector('[data-item]'),row);
+  assert.equal(value.selected,selected);assert.equal(commits,0);
+  held.resolve();await read;
+  assert.equal(attempts,3);assert.equal(commits,1);assert.equal(value.invalidations,undefined);
+}));
+
 test('Changed authority during selected-preview staging rejects before publication',()=>withRecordDom(async()=>{
   const {value,list}=fixture();refreshTransport(value,{offscreen:true,revoke:true});
   await assert.rejects(value.prepareLibraryRefresh(value.pageScope,()=>{},board('old')),{code:'connected_unauthorized'});
   assert.equal(list.children.length,0);
+}));
+
+test('A complete Board observation paints the destination while newer moves are still arriving',()=>withRecordDom(async()=>{
+  const {value,names}=fixture(),incoming=board('incoming','2','Blue');
+  const categories={generation:'2',entries:[{id:'category',name:'Category',active_count:'1',deleted_count:'0',revision:'1'}],
+    counts:{active:'1',saved_active:'0',deleted:'0',saved_deleted:'0'},next_cursor:null};
+  value.client.boardObservationPage=async(category,observation,options)=>{
+    assert.equal(category,'category');assert.equal(options.previewCount,4);
+    return {generation:'2',entries:[incoming],previews:[incoming],next_cursor:null,category_page:categories,observation};
+  };
+  value.client.ownedPolicy=async()=>assert.fail('The authorized snapshot already includes the closing proof');
+  await value.refreshOwnedLibrary({epoch:1,session:1,scope:value.pageScope});
+  assert.deepEqual(names(),['incoming']);assert.equal(value.pageScope.generation,'2');
+  assert.equal(value.thumbnailPayloads.get('incoming').message.bits[0][0],'Blue');
+}));
+
+test('Saved Boards stage peer observations without replacing the visible Library with a retry screen',()=>withRecordDom(async()=>{
+  const {value}=fixture(),scope=value.pageScope,incoming=board('incoming','2','Blue');
+  value.view='saved';value.recordRotations={section:'boards'};
+  const page={generation:'2',entries:[incoming],category_page:{generation:'2',entries:[{id:'category'}],next_cursor:null},observation:scope.authority};
+  value.client.boardObservationPage=async(_category,_authority,options)=>{
+    assert.equal(options.previewCount,0);
+    return page;
+  };
+  value.items=async(_cursor,valid,_offset,{prepared})=>{
+    valid();assert.equal(prepared.quietBoards,true);assert.equal(prepared.page,page);
+    value.pageEntries=prepared.page.entries;
+  };
+  value.invalidateOwnedLibrary=()=>assert.fail('A verified observation must keep Saved available');
+  await value.refreshOwnedLibrary({epoch:1,session:1,scope});
+  assert.deepEqual(value.pageEntries,[incoming]);
+}));
+
+test('Switching from Boards to Deleted reads the destination with the current authority in one observation',()=>withRecordDom(async()=>{
+  const {value}=fixture(),scope=value.pageScope,originals={generation:'2',entries:[]};
+  value.client.boardObservationPage=async(category,authority,options)=>{
+    assert.equal(category,null);assert.equal(authority,scope.authority);assert.equal(options.trashed,true);
+    return {generation:'2',entries:[],category_page:{generation:'2',entries:[],next_cursor:null},observation:authority,deleted_originals:originals};
+  };
+  value.items=async(cursor,valid,offset,{prepared,reason})=>{
+    valid();assert.equal(cursor,null);assert.equal(offset,0);assert.equal(reason,'navigation');
+    assert.equal(prepared.originals,originals);assert.equal(prepared.policy.generation,'2');
+  };
+  await value.loadLibraryView('deleted',()=>{});
+  assert.equal(value.view,'deleted');
+}));
+
+test('Saved category navigation uses its requested category with freshly acquired authority',()=>withRecordDom(async()=>{
+  const {value,selector}=fixture(),incoming=board('incoming','2','Blue');
+  value.view='saved';value.pageScope=null;value.recordRotations={section:'boards'};selector.value='category';
+  value.client.ownedPolicy=async()=>policy('2');
+  value.client.boardObservationPage=async(category,observation)=>{
+    assert.equal(category,'category');assert.equal(observation.policy_revision,policy('2').policy_revision);
+    return {generation:'3',entries:[incoming],category_page:{generation:'3',entries:[{id:category}],next_cursor:null},observation};
+  };
+  value.items=async(_cursor,valid,_offset,{prepared})=>{
+    valid();assert.equal(prepared.category,'category');assert.equal(prepared.page.entries[0],incoming);
+  };
+  await value.navigateLibraryItems(()=>{});
+}));
+
+test('Peer Board counts advance during page recovery and ignore old or retired replies',()=>withRecordDom(async()=>{
+  const {value}=fixture(),paints=[];
+  value.workspace.capabilities={observation_version:1};
+  value.getCategoryRail=()=>({paintActiveCounts:snapshot=>paints.push(snapshot.entries)});
+  const response=(generation,source,destination)=>({generation,active:'73',saved_active:'0',entries:{source,destination}});
+  let reply=response('2','72','1');
+  value.client.boardCategoryCounts=async authority=>{assert.deepEqual(authority,scope('1').authority);return reply;};
+  value.watchBoardCategoryCounts();
+  const watcher=value.boardCountWatch.watcher;
+  value.pageScope=null;
+  await watcher.invalidate();
+  reply=response('3','70','3');await watcher.invalidate();
+  reply=response('2','72','1');await watcher.invalidate();
+  assert.deepEqual(paints,[{source:'72',destination:'1'},{source:'70',destination:'3'}]);
+  const late=deferred();reply=late.promise;
+  const running=watcher.invalidate();await Promise.resolve();
+  value.view='saved';late.resolve(response('4','69','4'));
+  await running;
+  assert.equal(paints.length,2);
+  value.stopBoardCountWatch();
 }));
 
 test('Late thumbnails cannot publish after category, view, window, session or lifecycle retirement',()=>withRecordDom(async()=>{

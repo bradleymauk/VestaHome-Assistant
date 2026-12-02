@@ -107,13 +107,27 @@ class ConnectedLibraryDeltaTests(ConnectedLibraryFixture, unittest.TestCase):
         self.create("bob", "Later public")
         self.assertIsNone(self.peer_read(base))
 
-    def test_peer_history_retains_only_the_latest_32_generations(self):
+    def test_peer_projection_keeps_the_32_row_limit(self):
         base = self.generation()
         for index in range(33):
             self.create("bob", f"Window board {index}")
         self.assertIsNone(self.peer_read(base))
         delta = self.peer_read(str(int(base) + 1))
         self.assertEqual(len(delta["entries"]), 32)
+
+    def test_peer_window_collapses_repeated_changes_and_remains_bounded(self):
+        board = self.create("bob")
+        base = self.generation()
+        for index in range(129):
+            current = self.request("bob", "get", identity=board["id"])
+            self.execute(
+                "bob", "rename", self.item_arguments(current) | {"name": f"Window edit {index}"}
+            )
+        self.assertIsNone(self.peer_read(base))
+        delta = self.peer_read(str(int(base) + 1))
+        self.assertEqual(len(delta["entries"]), 1)
+        self.assertEqual(delta["entries"][0]["name"], "Window edit 128")
+        self.assertEqual(delta["entries"][0]["revision"], "130")
 
     def delta(self, command, arguments, actor="alice", confirmed=False):
         prepared, generation = self.prepare(actor, command, arguments)

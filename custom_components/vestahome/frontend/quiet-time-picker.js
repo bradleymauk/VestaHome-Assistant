@@ -50,7 +50,6 @@ export const quietTimeStyles=`
   .quiet-time-field{min-width:0;}
   .quiet-time-field>input[hidden]{display:none!important;}
   .shared-quiet-row td:has(.quiet-time-field)::after{content:none;}
-  .activity-options td>label{display:flex;align-items:center;min-height:24px;cursor:pointer;}
   :host .quiet-time-trigger{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:40px;padding:0 12px;background:var(--vh-surface-inset);border:1px solid var(--divider-color);font-variant-numeric:tabular-nums;}
   .quiet-time-trigger svg{width:16px;height:16px;flex:none;margin-inline-start:8px;fill:none;stroke:var(--vh-text-accent);stroke-width:1.7;}
   .quiet-time-popup[popover]{position:fixed;inset:auto;margin:0;width:244px;box-sizing:border-box;display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:14px;background:var(--vh-surface-card);color:var(--vh-text-primary);border:1px solid var(--vh-text-accent);border-radius:8px;}

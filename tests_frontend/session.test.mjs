@@ -54,6 +54,23 @@ test('Repeated ready events do not replace an already pending read subscription'
   assert.equal(f.callbacks.length,1);held.resolve(()=>{});await connecting;session.disconnect();
 });
 
+test('Restart keeps reconnect visible across a failed subscription and resumes only the read stream',async()=>{
+  const original=globalThis.setTimeout,clear=globalThis.clearTimeout,timers=[];
+  globalThis.setTimeout=(callback,delay)=>{timers.push({callback,delay});return timers.length;};globalThis.clearTimeout=()=>{};
+  const f=fake(),session=new BoardSession(()=>{}),subscribe=f.hass.connection.subscribeMessage;
+  try{
+    await session.connect(f.hass,'board',values);f.callbacks[0]({sequence:1,state:state()});
+    f.handlers.get('disconnected')();
+    assert.equal(session.reconnecting,true);assert.equal(session.canSend,false);
+    f.hass.connection.subscribeMessage=async()=>{throw Error('Home Assistant still starting');};
+    f.handlers.get('ready')();await Promise.resolve();
+    assert.equal(session.reconnecting,true);assert.equal(timers[0].delay,1000);
+    f.hass.connection.subscribeMessage=subscribe;timers[0].callback();await Promise.resolve();
+    f.callbacks[1]({sequence:1,state:state()});
+    assert.equal(session.reconnecting,false);assert.equal(session.ready,true);assert.deepEqual(f.commands,[]);
+  }finally{session.disconnect();globalThis.setTimeout=original;globalThis.clearTimeout=clear;}
+});
+
 test('Native reload silently reattaches only the cached stream; no notifications, reads or sends',async()=>{
   const original=globalThis.setTimeout,clear=globalThis.clearTimeout,timers=[];
   globalThis.setTimeout=(callback,delay)=>{timers.push({callback,delay});return timers.length;};globalThis.clearTimeout=()=>{};

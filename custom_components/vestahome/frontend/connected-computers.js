@@ -1,6 +1,6 @@
 import {operationUuid} from './operation-uuid.js';
 import {CONNECTED_COMPUTER_TEXT as T} from './connected-computer-text.js';
-import {dialogChrome} from './dialog-chrome.js';
+import {dialogChrome,confirmDialogOnEnter} from './dialog-chrome.js';
 import {boardFeedback} from './board-feedback.js';
 import {validatedField,setFieldError} from './field-validation.js';
 import {authorBadge} from './author-badge.js';
@@ -206,7 +206,7 @@ export class ConnectedComputers{
       body.append(identity,element('p',T.forgetWarning));
     }else if(proposal.revokes_source){const warning=element('p',T.replaceWarning);warning.className=proposal.kind==='revoke'?'text-primary':'text-warning';body.append(warning);}
     const cancel=button(T.cancel,()=>dialog.close()),apply=button(forget?T.confirmForget:proposal.kind==='revoke'?T.confirmRevoke:T.confirm,()=>{dialog.close();if(this.state===state){if(primary&&primary.value!==proposal.primary_group)this.commitPrimary(proposal,state,primary.value);else this.commit(proposal);}});
-    cancel.dataset.close='';if(destructive)apply.dataset.buttonFamily='Destructive';else apply.className='primary';footer.append(cancel,apply);dialog.append(heading,body,footer);this.panel.workspace.shadowRoot.append(dialog);dialogChrome(dialog);
+    cancel.dataset.close='';if(destructive)apply.dataset.buttonFamily='Destructive';else apply.className='primary';footer.append(cancel,apply);dialog.append(heading,body,footer);this.panel.workspace.shadowRoot.append(dialog);dialogChrome(dialog);confirmDialogOnEnter(dialog,apply);
     dialog.onclose=()=>{dialog.remove();if(this.confirmation===dialog)this.confirmation=null;this.refreshWatch?.poke();};dialog.showModal();cancel.focus();
   }
   async commitPrimary(proposal,state,primary){

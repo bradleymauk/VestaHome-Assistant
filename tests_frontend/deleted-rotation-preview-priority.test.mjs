@@ -102,7 +102,7 @@ test('Rapid scroll requests coalesce to the latest window without publishing the
 test('A category preview load remains background work while the replacement category stages',()=>fixture(async({view,owner,state,folder})=>{
   const entered=deferred(),release=deferred();state.hook=async request=>{if(request.op==='rotation_get_batch'){entered.resolve();await release.promise;}};
   const pending=view.selectCategory(folder);await entered.promise;
-  assert.equal(view.category,'');assert.equal(owner.working,false);assert.equal(view.boardHeader.disabled,false);
+  assert.equal(view.category,folder);assert.ok(view.rows.size>0);assert.equal(owner.working,false);assert.equal(view.boardHeader.disabled,false);
   release.resolve();await pending;assert.equal(view.category,folder);assert.equal(owner.invalidations,0);
 }));
 
@@ -155,8 +155,8 @@ test('Superseded category reads publish only the latest choice, including return
     state.hook=async request=>{if(request.op==='rotation_get_batch'&&!held){held=true;entered.resolve();await release.promise;}};
     const pending=view.selectCategory(folder);await entered.promise;const latest=view.selectCategory(cancel?'':empty);release.resolve();
     await pending;await latest;assert.equal(view.category,cancel?'':empty);assert.equal(owner.invalidations,0);
-    if(cancel){assert.equal(view.list.children[0],firstRow);assert.equal(view.rows.size,100);assert.equal(state.requests.length,1);}
-    else{assert.equal(view.rows.size,0);assert.equal(view.payloads.size,0);assert.deepEqual(state.requests.map(request=>request.op),['rotation_get_batch','policy']);}
+    if(cancel){assert.equal(view.list.children[0].dataset.record,firstRow.dataset.record);assert.equal(view.rows.size,100);}
+    else{assert.equal(view.rows.size,0);assert.equal(view.payloads.size,0);assert.deepEqual(state.requests.map(request=>request.op),['rotation_get_batch']);}
   });
 });
 

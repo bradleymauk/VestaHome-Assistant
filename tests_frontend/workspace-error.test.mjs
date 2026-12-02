@@ -25,6 +25,7 @@ test('Setup failure owns one blocking accessible dialog with local read-only rec
 });
 test('Setup retry and unconfigured guidance remain distinct and contain no supplied error text',()=>{
   const f=fixture();f.overlay.sync('setup_retry');assert.match(f.nodes.get('h2').textContent,/waiting/);
+  f.overlay.sync('reconnecting');assert.equal(f.nodes.get('h2').textContent,'Reconnecting to VestaHome');assert.equal(f.nodes.get('[data-workspace-retry]').textContent,'Reconnect');
   f.overlay.sync('not_configured');assert.equal(f.nodes.get('[data-log-help]').hidden,true);assert.match(f.nodes.get('#workspace-error-help').textContent,/Add a Vestaboard/);
   f.overlay.sync('<private payload>');assert.equal(f.nodes.get('h2').textContent.includes('private'),false);assert.equal(f.nodes.get('[data-log-help]').hidden,false);
 });

@@ -214,23 +214,112 @@ Do not label the dirty working tree with HEAD's commit ID or bypass that guard.
 
 ## Attribution retention (BACK-078)
 
-There is no automatic aging or budget eviction. Stop HA and close clients before
-using the package-owned `content_admin` commands. `review-attribution --directory
-<data> --host-stopped --clients-closed` returns only counts and an exact plan
-token. Create and verify a fresh matching `backup` bundle, then apply with
-`retain-attribution --directory <data> --bundle <verified-bundle> --plan-token
-<reviewed-token> --host-stopped --clients-closed --confirm`.
+HA's actor store admits up to 20,000 entries. Each entry describes an action
+or record revision, so this bound is independent of the number of Boards.
+
+The exact-key review covers retired scopes and eligible category, ordering and
+move stamps. The review reports counts for three additional removal groups.
+`expired_history` covers canonical publisher IDs absent from the verified
+History entries and retained import associations. `purged_library` covers
+allowlisted purge nonces outside the retained receipt windows, and known display
+revisions backed by a permanent-deletion marker with no surviving record or
+retained Library, merge or adoption reference. `expired_operations` covers
+allowlisted Library operation UUIDs outside retained reservations and receipts,
+with no matching content, History, schedule, import or adoption identity.
+Record-revision stamps are outside this operation rule. Retained History entries,
+recoverable authorship, scheduler and native configuration evidence stay
+protected. Unknown action and revision evidence in the current scopes needs
+separate qualification. The review prints counts and an exact plan token.
+
+### Prepare the maintenance window
+
+Use the already configured direct SSH session from Windows PowerShell to the
+Terminal & SSH app on HA Green. That shell stays available while Core is
+stopped. Confirm that the next installed package contains the expanded offline
+tool, and that `python3 --version` and the following help command work in that
+SSH session before stopping Core.
+
+```sh
+cd -P /config
+python3 -B -W error -m custom_components.vestahome.content_admin review-attribution --help
+```
+
+Close WPF and all VestaHome browser clients. From the **SSH session** run
+`ha core stop` and wait for successful completion. Keep Core stopped until
+the final review succeeds. Keep the Terminal & SSH app running.
+
+### Review and back up
+
+Run the following in that same remote shell. `cd -P` uses the canonical
+configuration directory and the timestamp gives the new backup its own path.
+For installations with adoption enabled, append `--require-adoption` to
+the `backup` command.
+
+```sh
+cd -P /config
+data="$(pwd -P)/vestahome"
+bundle="$(pwd -P)/vestahome-attribution-backup-$(date +%Y%m%d-%H%M%S)"
+python3 -B -W error -m custom_components.vestahome.content_admin review-attribution \
+  --directory "$data" --host-stopped --clients-closed
+python3 -B -W error -m custom_components.vestahome.content_admin backup \
+  --directory "$data" --destination "$bundle" --host-stopped --clients-closed
+python3 -B -W error -m custom_components.vestahome.content_admin validate --bundle "$bundle"
+```
+
+Record `removable`, `retained`, `expired_history`, `purged_library` and
+`expired_operations` from the fresh review. If a breakdown field is missing,
+install the expanded tool and rerun the review in the next maintenance window.
+The 1,580 expired operations are a snapshot estimate. The fresh review
+controls the operation. Proceed only after
+reviewing the current counts and receiving both `backup_verified` and
+`bundle_verified`.
+
+### Apply and verify
+
+```sh
+read -r -p 'Paste the reviewed plan token: ' plan_token
+python3 -B -W error -m custom_components.vestahome.content_admin retain-attribution \
+  --directory "$data" --bundle "$bundle" --plan-token "$plan_token" \
+  --host-stopped --clients-closed --confirm
+python3 -B -W error -m custom_components.vestahome.content_admin review-attribution \
+  --directory "$data" --host-stopped --clients-closed
+```
+
+Require `attribution_retained` with the reviewed removal count, then
+`removable: 0` and the reviewed retained count on the final review. Keep
+the verified bundle and the counts. If a command reports a stale plan or any
+other error, stop the apply sequence and re-review before retrying. A lost
+acknowledgement calls for a fresh read-only review first.
+
+After successful verification, run `ha core start`. Check Saved and Deleted
+Boards and Rotations, History and Scheduled, then confirm VestaHome Assistant
+debug logging is enabled. Reopen paired clients after HA Library readiness.
+Any pending change still uses original-outcome lookup. If recovery is needed,
+keep the post-cleanup directory and the verified pre-cleanup bundle. Follow
+the [staged restore procedure](#offline-restore-and-rollback-procedure)
+using the whole bundle and review the separate scheduling hold.
 
 Adoption participation is included in this archive fingerprint and its read lock
 is retained during the metadata-only write. A new pending adoption original
 invalidates an older plan/archive even when Library generation stays unchanged.
 Attribution retention never prunes adoption receipts.
 
-The plan protects current Library/History/schedule store identities, all native
-board receipts and every schedule creator reference. It can remove only actor
-rows for retired scopes. Names, legacy profile references, native removal
-receipts and current content remain unchanged. The matching complete sealed
-bundle is the archive; ordinary new-directory restore can recover its metadata.
+The plan protects current Library, History and schedule attribution, including
+creator, saver and deletion stamps, native board receipts and schedule creator
+references. Within the current Library it can retire redundant stamps from
+Board and Rotation placement, category creation, Board category ordering and
+Board item ordering. A canonical operation nonce must be absent from all
+retained receipts and reservations. A record stamp must have a revision that
+does not exceed a known Library revision or permanent-deletion marker and has
+no retained receipt reference. Ordering commands admit operation stamps only.
+Unknown identities, future revisions and unfamiliar subjects stay protected.
+Retired scopes retain their existing eligibility rules.
+
+The plan token binds the exact eligible keys as well as the complete input
+bundle fingerprint. Changing the inputs or eligibility policy requires a fresh
+review. Applying removes only those keys in one transaction. Names, content,
+receipts and legacy profile references remain available. The matching sealed
+bundle preserves the complete pre-maintenance attribution for offline restore.
 Stale plans, changed content/names/receipts, incomplete or mismatched backups,
 pending restore and failed SQL commits refuse pruning. No browser accepts file
 paths or starts retention. A store full of protected rows still refuses new

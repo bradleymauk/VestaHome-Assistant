@@ -13,7 +13,20 @@ test('Automation sections share themed summaries, only discovery opens initially
   assert.equal(panel.children[0].className,'ha-settings-subtext');assert.equal(panel.children[1].tag,'hr');assert.equal(panel.children[1].className,'settings-section-divider');
   const details=panel.querySelectorAll('details');assert.equal(details.length,3);assert.deepEqual(details.map(section=>section.open),[false,false,true]);
   assert.ok(details.every(section=>section.querySelector('summary').className==='settings-expander-summary'));assert.ok(details.every(section=>section.children[1].className==='ha-automation-content'));
-  assert.equal(panel.querySelector('a').parentElement.className,'automation-help-footer');assert.equal(value.automationFooter.querySelector('a'),null);assert.equal(details[1].querySelector('pre').textContent,TRIGGER_EXAMPLE);
+  assert.equal(panel.querySelector('a').parentElement.className,'ha-settings-help-footer');assert.equal(value.automationFooter.querySelector('a'),null);assert.equal(details[1].querySelector('pre').textContent,TRIGGER_EXAMPLE);
+}));
+
+test('Calendars explains the read-only publication view using the shared help footer and native link',()=>withRecordDom(()=>{
+  const value=Object.create(HomeAssistantSettings.prototype),panel=recordNode();
+  value.panels=new Map([['calendars',panel]]);value.buildCalendars();
+  assert.equal(panel.children[0].className,'ha-settings-subtext');
+  assert.match(panel.children[0].textContent,/read-only/);
+  assert.equal(panel.children[1].className,'settings-section-divider');
+  assert.match(panel.children[2].textContent,/Private publications appear as busy time slots.*with the content hidden/);
+  assert.match(panel.children[2].textContent,/Public and private events show “Scheduled by” when the scheduler’s display name is known/);
+  const link=panel.querySelector('a');assert.equal(link.href,'/calendar');
+  assert.equal(link.textContent,'open calendars');
+  assert.equal(link.parentElement.className,'ha-settings-help-footer');
 }));
 
 test('Trigger copy writes exactly the public example and reports success only after the clipboard accepts it',()=>withRecordDom(async()=>{

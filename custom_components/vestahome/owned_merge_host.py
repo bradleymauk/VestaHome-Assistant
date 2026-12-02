@@ -217,7 +217,38 @@ async def _request(host, captured, admission, claim, *, legacy=False, reviewed=F
     if op in _TRACED:
         outcome = result.get("state") if isinstance(result, dict) else None
         safe_outcome = outcome if outcome in ("committed", "held") else "no receipt"
-        _LOGGER.debug("Library merge %s (%s): store returned %s", op, value["kind"], safe_outcome)
+        if outcome == "held":
+            reason = result.get("reason")
+            safe_reason = (
+                reason
+                if reason
+                in (
+                    CLOSED,
+                    "merge_category_unavailable",
+                    "merge_deletion_time_unavailable",
+                    "merge_catalog_permission",
+                    "merge_catalog_changed",
+                    "merge_catalog_unavailable",
+                    "merge_rotation_source",
+                    "merge_schedule_context",
+                    "merge_schedule_target",
+                    "merge_schedule_time",
+                    "merge_schedule_capacity",
+                    "merge_schedule_identity",
+                    "merge_schedule_source",
+                )
+                else "other"
+            )
+            _LOGGER.debug(
+                "Library merge %s (%s): store returned held; reason=%s",
+                op,
+                value["kind"],
+                safe_reason,
+            )
+        else:
+            _LOGGER.debug(
+                "Library merge %s (%s): store returned %s", op, value["kind"], safe_outcome
+            )
     await host._call(access.check)
     admission()
     if (

@@ -1,7 +1,27 @@
 import {libraryError} from './library-client.js';
+import {beginLibraryPageRetry} from './library-timing.js';
 const q=(root,selector)=>root.querySelector(selector);
 
 export const LIBRARY_THUMBNAILS=4;
+const MAX_STALE_PAGE_RETRIES=14;
+const FIRST_PAGE_RETRY_DELAY_MS=250;
+const MAX_PAGE_RETRY_DELAY_MS=4000;
+const STALE_PAGE_CODES=new Set(['stale_page','stale_generation']);
+const STALE_PAGE_RETRY_REASONS=new Set(['initial','navigation','page','manual','background']);
+
+export function canRetryStaleLibraryPage(view,reason,rotationActive,code,attempt){
+  // A Rotation draft still fails closed when background revalidation loses
+  // its generation. Foreground navigation can rebuild under fresh proof.
+  const eligibleView=view==='saved'||view==='deleted'
+    ||view==='graphics'&&(!rotationActive||reason!=='background');
+  return eligibleView&&STALE_PAGE_CODES.has(code)&&STALE_PAGE_RETRY_REASONS.has(reason)
+    &&attempt<MAX_STALE_PAGE_RETRIES;
+}
+
+export function waitForLibraryRetryDelay(attempt){
+  const delay=Math.min(MAX_PAGE_RETRY_DELAY_MS,FIRST_PAGE_RETRY_DELAY_MS*2**(attempt-1));
+  return new Promise(resolve=>setTimeout(resolve,delay));
+}
 const measuredClamps=new WeakMap();
 function rememberClamp(list,direction){
   const cards=list.querySelectorAll?.('[data-item]'),frame=list.getBoundingClientRect?.();
@@ -35,6 +55,39 @@ export function libraryCarouselScrollTarget(list,direction) {
 // collection storage and mutation owners remain behind explicit callbacks.
 export class LibraryNavigation {
   constructor(api) {this.api=api;}
+
+  async recoverStalePage({view,reason,authority,attempt,check,admitted,current,readTicket}){
+    const finishRetry=beginLibraryPageRetry(view,reason);
+    const options={authority,reason,pageRetry:attempt+1,readTicket};
+    try{
+      if(reason==='navigation'&&!attempt&&this.api.canPrepareRetryBoardPage){
+        try{
+          options.prepared=await this.api.prepareRetryBoardPage(authority,check);
+          check();
+        }catch(error){
+          check();
+          if(!STALE_PAGE_CODES.has(error.code)&&error.code!=='library_busy'){
+            this.api.invalidateRead(error.code);
+            throw error;
+          }
+        }
+      }
+      if(!options.prepared){
+        this.api.surface.dataset.stalePageRecovery='';
+        q(this.api.surface,'[data-empty]').textContent='Updating Library…';
+        if(attempt)await this.api.waitForPageRetry(attempt);
+      }
+      check();
+      const result=await this.api.items(null,admitted,0,options);
+      finishRetry(null);
+      return result;
+    }catch(error){
+      finishRetry(error?.code);
+      throw error;
+    }finally{
+      if(current())delete this.api.surface.dataset.stalePageRecovery;
+    }
+  }
   navigateLibraryCarousel(direction,{selectEdge=false}={}) {
     if(this.api.working||this.api.unresolved||this.api.dragging||this.api.view!=='graphics'||!this.api.galleryReady||![-1,1].includes(direction))return;
     const list=q(this.api.surface,'[data-items]'),scroll=libraryCarouselScrollState(list);

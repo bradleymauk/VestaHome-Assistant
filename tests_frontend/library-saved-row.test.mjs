@@ -56,7 +56,8 @@ test('Saved rows order trash, pencil and Playground actions without nested butto
 
 test('Saved time uses local culture while UTC metadata and category text stay exact and accessible',()=>withDocument(async()=>{
   const {value,row,item}=fixture();item.category_name='<Birthday>';const wrapper=value.savedBoardRow(item,row),time=row.children[1].children[1],category=wrapper.children[0].children[1];
-  assert.equal(time.tag,'time');assert.equal(time.dateTime,item.captured_utc);assert.equal(time.title,item.captured_utc);assert.equal(category.textContent,'<Birthday>');assert.equal(category.innerHTML,undefined);assert.equal(row.attributes['aria-describedby'],time.id+' '+category.id);
+  const name=category.children.find(child=>'boardCategoryName' in child.dataset);
+  assert.equal(time.tag,'time');assert.equal(time.dateTime,item.captured_utc);assert.equal(time.title,item.captured_utc);assert.equal(name.textContent,'<Birthday>');assert.equal(name.title,'<Birthday>');assert.equal(name.innerHTML,undefined);assert.equal(row.attributes['aria-describedby'],time.id+' '+category.id);
   for(const locale of ['en-US','en-GB'])assert.equal(libraryCapturedLabel(item.captured_utc,locale),new Intl.DateTimeFormat(locale,{year:'numeric',month:'long',day:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(item.captured_utc)));
   assert.throws(()=>libraryCapturedLabel('2026-02-30T00:00:00Z'),{code:'invalid_library_response'});
 }));
@@ -91,6 +92,9 @@ test('Changed row revision generation connection session or projection cannot de
 test('Saved row groups hide for multiple selection or inline editing and lock every action on busy or uncertain outcomes',()=>withDocument(async()=>{
   const {value,row,item,library}=fixture(),wrapper=value.savedBoardRow(item,row);library.replaceChildren(wrapper);const group=wrapper.children[1];
   value.syncSavedRowActions();assert.equal(group.hidden,false);assert.ok(group.children.every(button=>!button.disabled));
+  assert.equal(wrapper.dataset.selected,'false');
+  value.savedSelection=new Set([item.id]);value.syncSavedRowActions();assert.equal(wrapper.dataset.selected,'true');
+  value.savedSelection=new Set(['previous']);value.syncSavedRowActions();assert.equal(wrapper.dataset.selected,'false');
   value.working=true;value.syncSavedRowActions();assert.ok(group.children.every(button=>button.disabled));value.working=false;value.client.unresolved=true;value.syncSavedRowActions();assert.ok(group.children.every(button=>button.disabled));
   value.client.unresolved=false;value.savedSelection.add('target');value.syncSavedRowActions();assert.equal(group.hidden,true);value.savedSelection.clear();value.inlineSaved={};value.syncSavedRowActions();assert.equal(group.hidden,true);value.inlineSaved=null;value.syncSavedRowActions();assert.equal(group.hidden,false);assert.ok(group.children.every(button=>!button.disabled));
 }));

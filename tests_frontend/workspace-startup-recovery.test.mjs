@@ -21,10 +21,53 @@ test('Startup discovery retires late connection, generation, target and original
     release({boards:[{entry_id:'native'}],setup_status:'ready'});await task;assert.deepEqual(f.adopted,[]);f.recovery.stop();assert.equal(f.timers.size,0);
   }
 });
+test('Startup recovery discovers readiness on a slow boot without a manual reload',async()=>{
+  const f=fixture();let elapsed=0;
+  f.w._hass.callWS=async()=>elapsed>=71000
+    ?{boards:[{entry_id:'native'}],setup_status:'ready',preferred_entry_id:'native'}
+    :{boards:[],setup_status:'setup_retry'};
+  f.recovery.start();
+  while(f.timers.size){elapsed+=[...f.timers.values()][0].ms;await f.step();}
+  assert.equal(elapsed,75000);
+  assert.deepEqual(f.adopted,['native']);
+});
+
+test('Startup discovery waits for the same Home Assistant connection to reconnect',async()=>{
+  const f=fixture(),connection=f.w._hass.connection;
+  f.recovery.start();
+  connection.connected=false;
+  await f.step();
+  assert.equal(f.reads,0);
+  assert.equal(f.timers.size,1);
+  connection.connected=true;
+  await f.step();
+  assert.deepEqual(f.adopted,['native']);
+  assert.equal(f.reads,1);
+  assert.equal(f.timers.size,0);
+});
+
 test('Startup retry budget, denied reads and held-read deadline are bounded',async()=>{
-  const f=fixture();let reads=0;f.w._hass.callWS=async()=>{reads++;return {boards:[],setup_status:'setup_retry'};};f.recovery.start();while(f.timers.size)await f.step();assert.equal(reads,6);
-  const denied=fixture();denied.w._hass.callWS=async()=>{throw Error('denied');};denied.recovery.start();await denied.step();assert.equal(denied.timers.size,0);assert.deepEqual(denied.adopted,[]);
-  const held=fixture();let release;held.w._hass.callWS=()=>new Promise(resolve=>release=resolve);held.recovery.start();const task=held.step();assert.equal([...held.timers.values()][0].ms,15000);await held.step();await task;release({boards:[{entry_id:'native'}],setup_status:'ready'});await Promise.resolve();assert.deepEqual(held.adopted,[]);assert.equal(held.timers.size,0);
+  const f=fixture();let reads=0,elapsed=0;
+  f.w._hass.callWS=async()=>{reads++;return {boards:[],setup_status:'setup_retry'};};
+  f.recovery.start();
+  while(f.timers.size){const delay=[...f.timers.values()][0].ms;assert.ok(delay<=10000);elapsed+=delay;await f.step();}
+  assert.equal(reads,12);assert.equal(elapsed,95000);
+  const denied=fixture();denied.w._hass.callWS=async()=>{throw {code:'unauthorized'};};denied.recovery.start();await denied.step();assert.equal(denied.timers.size,0);assert.deepEqual(denied.adopted,[]);
+  const held=fixture();let release;held.w._hass.callWS=()=>new Promise(resolve=>release=resolve);held.recovery.start();const task=held.step();assert.equal([...held.timers.values()][0].ms,15000);await held.step();await task;release({boards:[{entry_id:'native'}],setup_status:'ready'});await Promise.resolve();assert.deepEqual(held.adopted,[]);assert.equal(held.timers.size,1);held.recovery.stop();
+});
+
+test('Initial capabilities failure and timeout recover without an existing workspace snapshot',async()=>{
+  const f=fixture(),draft={};f.w.draft=draft;f.w.capabilities=null;
+  f.w._hass.callWS=()=>new Promise(()=>{});
+  const read=f.recovery.readInitial(f.w._hass),rejected=assert.rejects(read,/interrupted/);
+  await f.step();await rejected;
+  f.w.workspaceFailure='reconnecting';
+  const fresh={boards:[{entry_id:'native'}],setup_status:'ready'};
+  let requests=0,adopted;
+  f.w._hass.callWS=async()=>{if(++requests===1)throw Error('Home Assistant reconnecting');return fresh;};
+  f.w.load=async value=>{adopted=value;f.recovery.stop();};
+  f.recovery.start();await f.step();assert.equal(f.timers.size,1);await f.step();
+  assert.equal(adopted,fresh);assert.equal(f.w.draft,draft);assert.equal(requests,2);assert.equal(f.timers.size,0);
 });
 
 test('A retired held startup reply cannot clear or populate its replacement owner',async()=>{

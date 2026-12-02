@@ -90,8 +90,9 @@ class HistoryRepository:
     is added here. Each call closes its own same-thread connection.
     """
 
-    def __init__(self, path):
+    def __init__(self, path, *, attribution=None):
         self._path = Path(path)
+        self._attribution = attribution
         self._admitted = False
         self._store_id = None
         if not self._path.is_absolute() or str(self._path).startswith("\\\\"):
@@ -343,7 +344,7 @@ class HistoryRepository:
                 if prepare is not None:
                     prepare(connection)
                 if write:
-                    attribution_store.prepare(connection)
+                    attribution_store.prepare(connection, self._attribution)
                 connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 state = self._state(connection)
                 if state.store_id != self._store_id:
@@ -422,6 +423,8 @@ class HistoryRepository:
 
     def _append_record(self, connection, state, record, expected_revision):
         """Transaction-local write shared with the atomic virtual publisher."""
+        from .attribution_store import retire_history_records
+
         if record.summary.source == "observed" and state.schema_version < 3:
             raise HistoryError("history_upgrade_required")
         record_id = record.summary.identity
@@ -452,6 +455,8 @@ class HistoryRepository:
             raise HistoryError("history_exhausted")
         revision = state.revision + 1
         summary = record.summary
+        # An old store may have an orphaned display stamp for this newly admitted ID.
+        retire_history_records(connection, state.store_id, (record_id,))
         connection.execute(
             "INSERT INTO entries VALUES(?,?,?,?,?,?,?)",
             (
@@ -474,14 +479,23 @@ class HistoryRepository:
                     rows, key=lambda row: (capture_key(row[1]), row[0]), reverse=True
                 )[:30]
             }
-            connection.executemany(
-                "DELETE FROM entries WHERE id=?", ((row[0],) for row in rows if row[0] not in keep)
-            )
+            removed = tuple(row[0] for row in rows if row[0] not in keep)
         else:
-            connection.execute(
-                "DELETE FROM entries WHERE sequence NOT IN (SELECT sequence FROM entries ORDER BY sequence DESC LIMIT 30)"
+            removed = tuple(
+                row[0]
+                for row in connection.execute(
+                    "SELECT id FROM entries ORDER BY sequence DESC LIMIT -1 OFFSET 30"
+                )
             )
+        self._remove_entries(connection, state.store_id, removed)
         return self._advance(connection, state, revision)
+
+    @staticmethod
+    def _remove_entries(connection, store_id, identities):
+        from .attribution_store import retire_history_records
+
+        connection.executemany("DELETE FROM entries WHERE id=?", ((value,) for value in identities))
+        retire_history_records(connection, store_id, identities)
 
     def upgrade(self, store_id, expected_revision):
         """Explicit atomic upgrade; preserve identities, content and deletion receipts."""
@@ -559,9 +573,7 @@ class HistoryRepository:
             available = {summary.identity for summary in self._summaries(connection, state)}
             if not set(identities) <= available:
                 raise HistoryError("history_missing")
-            connection.executemany(
-                "DELETE FROM entries WHERE id=?", ((value,) for value in identities)
-            )
+            self._remove_entries(connection, store_id, identities)
             connection.execute(
                 "INSERT INTO deletions VALUES(?,?,?,?,?)",
                 (operation_id, expected_revision, state.revision + 1, fingerprint, len(identities)),

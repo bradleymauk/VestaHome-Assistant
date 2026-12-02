@@ -125,6 +125,83 @@ class ConnectedLibraryFixture:
 
 
 class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_browser_active_counts_are_atomic_visibility_filtered_and_policy_bound(self):
+        first = self.create(name="First")
+        self.create(name="Second", private=True)
+        destination = self.execute("alice", "add_category", {"name": "Move destination"})[
+            "references"
+        ][0][0]
+        policy = self.request("controller", "policy")
+        binding = {key: policy[key] for key in ("collection", "policy_revision")}
+
+        def read():
+            counts = self.request("controller", "board_category_counts", **binding)
+            page = self.request("controller", "categories", presentation=True, limit=64)
+            self.assertEqual(counts["generation"], page["generation"])
+            self.assertEqual(counts["active"], page["counts"]["active"])
+            self.assertEqual(counts["saved_active"], page["counts"]["saved_active"])
+            self.assertEqual(
+                counts["entries"], {row["id"]: row["active_count"] for row in page["entries"]}
+            )
+            return counts
+
+        before = read()
+        receipt = self.execute(
+            "alice", "move", self.item_arguments(first) | {"category_id": destination}
+        )
+        between = read()
+        self.assertEqual(between["generation"], receipt["generation"])
+        self.assertEqual(int(between["saved_active"]), int(before["saved_active"]) - 1)
+        self.assertEqual(int(between["entries"][destination]), 1)
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            self.request("alice", "board_category_counts", **binding)
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            self.request(
+                "controller", "board_category_counts", **(binding | {"collection": str(uuid4())})
+            )
+        roles = self.roles.read()
+        self.roles.set_role(
+            roles["revision"], roles["computers"]["alice"]["group"], "Owner", before_commit=live
+        )
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            self.request("controller", "board_category_counts", **binding)
+
+    def test_saved_move_policy_fence_rejects_changed_role_before_and_after_prepare(self):
+        item = self.create()
+        folder = self.execute("alice", "add_category", {"name": "Move destination"})
+        args = self.item_arguments(item) | {"category_id": folder["references"][0][0]}
+        policy = self.request("alice", "policy")
+        request = dict(
+            command="move",
+            arguments=args,
+            collection=policy["collection"],
+            generation=policy["generation"],
+        )
+        prepared = self.request(
+            "alice", "prepare", **request, policy_revision=policy["policy_revision"]
+        )
+        value = self.roles.read()
+        group = value["computers"]["alice"]["group"]
+        self.roles.set_role(value["revision"], group, "Owner", before_commit=live)
+        with self.assertRaisesRegex(LibraryError, "connected_policy_changed"):
+            self.request("alice", "prepare", **request, policy_revision=policy["policy_revision"])
+        self.assertEqual(
+            self.request(
+                "alice",
+                "prepare",
+                **request,
+                policy_revision=policy["policy_revision"],
+                rejections=2,
+            ),
+            {"rejection": "connected_policy_changed"},
+        )
+        with self.assertRaisesRegex(LibraryError, "connected_policy_changed"):
+            self.request("alice", "execute", **request, token=prepared["token"], confirmed=False)
+        self.assertIsNone(self.request("alice", "reconcile", token=prepared["token"]))
+        self.assertEqual(
+            self.request("alice", "get", identity=item["id"])["revision"], item["revision"]
+        )
+
     def test_saved_board_batch_soft_delete_projects_55_compact_rows_and_preserves_survivor(self):
         survivor = self.create(name="Keep me")
         boards = [self.create(name=f"Delete test {index}") for index in range(55)]

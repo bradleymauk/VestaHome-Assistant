@@ -13,7 +13,13 @@ from homeassistant.const import EVENT_COMPONENT_LOADED
 
 from custom_components.vestahome import async_setup
 from custom_components.vestahome.frontend_revision import asset_revision
-from custom_components.vestahome.frontend_setup import STATIC_URL, async_register_frontend
+from custom_components.vestahome.frontend_setup import (
+    CARD_RESOURCE_URL,
+    STATIC_URL,
+    WORKSPACE_LOADER_URL,
+    WORKSPACE_REVISION_URL,
+    async_register_frontend,
+)
 from tests_ha.ws_helpers import connection
 
 
@@ -56,7 +62,22 @@ async def test_real_registration_handles_both_frontend_startup_orders(
     assert panel.require_admin
     assert panel.sidebar_title == "VestaHome"
     revision = asset_revision(Path(__file__).parents[1] / "custom_components/vestahome/frontend")
-    assert panel.config["_panel_custom"]["module_url"] == f"{STATIC_URL}/{revision}/index.js"
+    assert panel.config["_panel_custom"]["module_url"] == WORKSPACE_LOADER_URL
+    assert panel.config["_panel_custom"]["name"] == "vestahome-workspace-loader"
+    router = registered_http.app.router
+    request = make_mocked_request("GET", WORKSPACE_REVISION_URL, app=registered_http.app)
+    match = await router.resolve(request)
+    response = await match.handler(request)
+    assert response.text == revision
+    assert response.headers["Cache-Control"] == "no-store"
+    retry_path = f"{STATIC_URL}/{revision}-retry-1/session.js"
+    request = make_mocked_request("GET", retry_path, app=registered_http.app)
+    match = await router.resolve(request)
+    response = await match.handler(
+        make_mocked_request("GET", retry_path, app=registered_http.app, match_info=match)
+    )
+    assert isinstance(response, web.FileResponse)
+    assert response._path.name == "session.js"
     resources = tuple(registered_http.app.router.resources())
     assert await async_setup(hass, {})
     await async_register_frontend(hass, "frontend")
@@ -82,6 +103,11 @@ async def test_actual_static_handler_resolves_packaged_module(
     )
     request = make_mocked_request("GET", path, app=registered_http.app, match_info=match)
     response = await match.handler(request)
+    if path == CARD_RESOURCE_URL:
+        assert response.content_type == "text/javascript"
+        assert response.headers["Cache-Control"] == "no-store"
+        assert response.text == f'import "{STATIC_URL}/{revision}/dashboard-card.js";\n'
+        return
     assert isinstance(response, web.FileResponse)
     # FileResponse does not read the file until transport preparation. Inspect
     # its pinned aiohttp path here; starting a transport would violate isolation.

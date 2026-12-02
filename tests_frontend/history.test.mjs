@@ -311,7 +311,11 @@ test('History rows use metadata-only bit initials and sibling actions, hidden fo
   const {value,events}=panel();value.client.pending=null;
   value.adopt({...scope,entries:[{...entry,target_name:'<Synthetic>'},entries[1]]});
   const rows=value.q('[data-entries]').children,choice=rows[0].querySelector('[data-history-select]'),actions=rows[0].children[1];
-  assert.equal(choice.tag,'button');assert.equal(choice.attributes.role,'option');assert.equal(rows[0].children[0].children[1].children[0].attributes['aria-hidden'],'true');assert.equal(choice.children[1].children[0].textContent,'<Synthetic>');assert.equal(choice.children[1].children[1].dateTime,entry.published_utc);
+  assert.equal(choice.tag,'button');assert.equal(choice.attributes.role,'option');
+  const [bit,author,label]=choice.children;
+  assert.equal(bit.className,'history-initial');assert.equal(bit.attributes['aria-hidden'],'true');
+  assert.match(author.className,/\bauthor-badge\b/);assert.deepEqual(rows[0].children[0].children,[choice]);
+  assert.equal(label.children[0].textContent,'<Synthetic>');assert.equal(label.children[1].dateTime,entry.published_utc);
   assert.equal(choice.children.some(child=>child.tag==='button'),false);assert.equal(actions.attributes.role,'group');assert.deepEqual(actions.children.map(button=>button.dataset.rowAction),['delete','load']);assert.equal(events.length,2); // One logical bit badge per metadata row, never a board payload read.
   value.dialog.querySelectorAll=()=>[];value.controls=HistoryPanel.prototype.controls;value.selection=new Set([identity,second]);value.controls();assert(actions.children.every(button=>button.hidden));assert.equal(value.q('[data-load]').disabled,true);assert.equal(value.q('[data-count]').textContent,'');
   value.selection=new Set([identity]);value.controls();assert(actions.children.every(button=>!button.hidden));assert.equal(choice.attributes['aria-selected'],'true');

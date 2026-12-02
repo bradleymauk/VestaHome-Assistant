@@ -142,8 +142,8 @@ def execute(host, access, request, before_commit, *, legacy=False):
                     rows, key=lambda row: (capture_key(row[1]), row[0]), reverse=True
                 )[:30]
             }
-            connection.executemany(
-                "DELETE FROM entries WHERE id=?", ((row[0],) for row in rows if row[0] not in kept)
+            repository._remove_entries(
+                connection, state.store_id, tuple(row[0] for row in rows if row[0] not in kept)
             )
             return (
                 canonical,

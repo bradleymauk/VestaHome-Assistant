@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
+from custom_components.vestahome import native_catalogue
 from custom_components.vestahome.native_projection import (
     next_scheduled_publication,
     next_scheduled_publications,
@@ -46,7 +47,7 @@ class NativeEfficiencyTests(unittest.IsolatedAsyncioTestCase):
         tasks, schemas, intervals, stops = [], [], [], []
         calls = 0
 
-        async def choices(_hass):
+        async def choices(_hass, _cache):
             nonlocal calls
             calls += 1
             entered.set()
@@ -63,7 +64,12 @@ class NativeEfficiencyTests(unittest.IsolatedAsyncioTestCase):
                 asyncio.create_task(coroutine)
             ),
         )
-        namespace = dict(choices=choices, timedelta=timedelta, DOMAIN="vestahome")
+        namespace = dict(
+            choices=choices,
+            timedelta=timedelta,
+            DOMAIN="vestahome",
+            _SelectorCache=native_catalogue._SelectorCache,
+        )
         setup = production_body(ROOT / "native_catalogue.py", "setup", namespace)
         modules = {
             "homeassistant.const": NS(EVENT_HOMEASSISTANT_STOP="stop"),
@@ -88,7 +94,7 @@ class NativeEfficiencyTests(unittest.IsolatedAsyncioTestCase):
         tasks, schemas, intervals = [], [], []
         calls = 0
 
-        async def choices(_hass):
+        async def choices(_hass, _cache):
             nonlocal calls
             calls += 1
             return [dict(value=str(calls), label="Synthetic")], []
@@ -106,7 +112,12 @@ class NativeEfficiencyTests(unittest.IsolatedAsyncioTestCase):
         setup = production_body(
             ROOT / "native_catalogue.py",
             "setup",
-            dict(choices=choices, timedelta=timedelta, DOMAIN="vestahome"),
+            dict(
+                choices=choices,
+                timedelta=timedelta,
+                DOMAIN="vestahome",
+                _SelectorCache=native_catalogue._SelectorCache,
+            ),
         )
         with patch.dict(
             sys.modules,
@@ -125,3 +136,32 @@ class NativeEfficiencyTests(unittest.IsolatedAsyncioTestCase):
         field = schemas[-2]["fields"]["saved_board_id"]
         self.assertIn("512", field["description"])
         self.assertEqual(field["selector"]["select"]["options"][0]["value"], "2")
+
+    async def test_selector_reuses_labels_only_after_current_policy_read(self):
+        library = NS(connected_library=object(), _stop_task=None)
+        hass = NS(data={"vestahome_library": library})
+        cache = native_catalogue._SelectorCache()
+        policy = dict(collection="catalogue", generation="1", policy_revision="1")
+        calls = []
+
+        async def request(_connected, _actor, check, op, **_fields):
+            check()
+            calls.append(op)
+            if op == "policy":
+                return dict(policy)
+            return dict(generation=policy["generation"], entries=[], next_cursor=None)
+
+        with patch.object(native_catalogue, "request", request):
+            initial = await native_catalogue.choices(hass, cache)
+            self.assertEqual(calls, ["policy", "items", "rotation_items", "policy"])
+            calls.clear()
+            self.assertIs(await native_catalogue.choices(hass, cache), initial)
+            self.assertEqual(calls, ["policy"])
+            policy["policy_revision"] = "2"
+            calls.clear()
+            self.assertIsNot(await native_catalogue.choices(hass, cache), initial)
+            self.assertEqual(calls, ["policy", "items", "rotation_items", "policy"])
+            library.connected_library = object()
+            calls.clear()
+            await native_catalogue.choices(hass, cache)
+            self.assertEqual(calls, ["policy", "items", "rotation_items", "policy"])

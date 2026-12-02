@@ -40,7 +40,7 @@ test('Opt-in retirement diagnostics redact unknown labels and stay silent by def
   const prior=Object.getOwnPropertyDescriptor(globalThis,'location'),debug=console.debug,rows=[];
   t.after(()=>{console.debug=debug;if(prior)Object.defineProperty(globalThis,'location',prior);else delete globalThis.location;});
   Object.defineProperty(globalThis,'location',{configurable:true,value:{search:''}});console.debug=(...args)=>rows.push(args);
-  const panel={client:{hass:{user:{is_admin:true}}}};
+  const panel=Object.assign(Object.create(LibraryPanel.prototype),{client:{hass:{user:{is_admin:true}}}});
   Object.defineProperty(panel,'boardListRows',{set(){throw Error('fixture retirement boundary');}});
   const retire=()=>LibraryPanel.prototype.invalidateOwnedLibrary.call(panel,undefined,{phase:'private-phase',reason:'private-message'});
   assert.throws(retire,/fixture retirement boundary/);assert.deepEqual(rows,[]);
@@ -74,6 +74,18 @@ async function clock(run) {
   try {await run({queue,tick(){const [id,fn]=queue.entries().next().value;queue.delete(id);return fn();}});}
   finally {globalThis.setTimeout=set;globalThis.clearTimeout=clear;}
 }
+
+test('A generation advance during deferred validation retries and preserves authority checks',()=>clock(async c=>{
+  const authority={collection:'collection',policy_revision:'7'},scope={generation:'1',authority};
+  let hooks,advanced=true,revision='7',retired;
+  const watcher=new LibraryPolicyWatch({read:async()=>({...authority,policy_revision:revision,generation:'3'}),
+    current:()=>true,blocked:()=>false,contentBlocked:()=>true,changed:()=>{},revoked:reason=>{retired=reason;},
+    validateDeferred:async()=>{if(advanced)throw {code:'stale_page'};},subscribe:options=>{hooks=options;return {stop(){},retry:()=>hooks.read()};}});
+  watcher.start({epoch:1,session:1,scope});await hooks.read();
+  assert.equal(retired,undefined);assert.equal(c.queue.size,1);
+  advanced=false;await c.tick();await watcher.drain();assert.equal(watcher.deferred.validated,true);
+  revision='8';await hooks.read();assert.equal(retired.reason,'authority_changed');watcher.cancel();
+}));
 
 test('One exhausted busy probe keeps the verified view; repeated failure closes it',()=>clock(async c=>{
   let revoked=0,busy=true;const scope={generation:'1',authority:{collection:'same',policy_revision:'2'}};

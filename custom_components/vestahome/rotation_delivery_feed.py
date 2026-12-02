@@ -82,10 +82,14 @@ def read(connection, request):
     after = request["after"]
     if after is None:
         return dict(epoch=epoch, position=high, token=last, gap=False, more=False, deliveries=[])
+    same_epoch = request["epoch"] == epoch
+    if not same_epoch or after >= high:
+        gap = not same_epoch or after != high or request["token"] != last
+        return dict(epoch=epoch, position=high, token=last, gap=gap, more=False, deliveries=[])
     anchor = connection.execute(
         "SELECT token FROM rotation_delivery_feed WHERE sequence=?", (after,)
     ).fetchone()
-    if request["epoch"] != epoch or after > high or (anchor and anchor[0] != request["token"]):
+    if anchor and anchor[0] != request["token"]:
         return dict(epoch=epoch, position=high, token=last, gap=True, more=False, deliveries=[])
     rows = connection.execute(
         "SELECT * FROM rotation_delivery_feed WHERE sequence>? ORDER BY sequence LIMIT ?",

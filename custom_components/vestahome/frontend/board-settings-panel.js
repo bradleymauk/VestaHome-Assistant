@@ -5,7 +5,7 @@ import {editButton,trashButton} from './library-icons.js';
 import {BOARD_TEXT as T} from './board-management-text.js';
 import {BoardNativeActions} from './board-native-actions.js';
 import {boardDetailsEditor,validateBoardDetails,setBoardFieldError} from './board-details-editor.js';
-import {dialogChrome,syncDialogChrome,savedFeedback} from './dialog-chrome.js';
+import {dialogChrome,syncDialogChrome,savedFeedback,confirmDialogOnEnter} from './dialog-chrome.js';
 import {boardFeedback} from './board-feedback.js';
 import {NativeBoardMetadataSync,changedNativeBoards} from './native-board-metadata-sync.js';
 import {boardIdentity,boardDisplayName} from './board-identity.js';
@@ -210,7 +210,7 @@ export class BoardSettingsPanel {
       if(destructive){dialog.className='board-delete-review';body.className='board-delete-body';yes.classList.add('delete-button');}
       if(board)body.append(boardIdentity(board,this.workspace.hass));body.append(text);dialog.append(heading,body,footer);footer.append(cancel,yes);
       let accepted=false;yes.onclick=()=>{accepted=true;dialog.close();};cancel.onclick=()=>dialog.close();dialog.onclose=()=>{dialog.remove();if(this.confirmDialog===dialog)this.confirmDialog=null;resolve(accepted&&this.settings.dialog.open);};
-      this.workspace.shadowRoot.append(dialog);dialogChrome(dialog,'[data-cancel]');dialog.showModal();cancel.focus();
+      this.workspace.shadowRoot.append(dialog);dialogChrome(dialog,'[data-cancel]');confirmDialogOnEnter(dialog,yes);dialog.showModal();cancel.focus();
     });
   }
   drawRecovery(){

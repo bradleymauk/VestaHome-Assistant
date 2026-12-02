@@ -12,9 +12,12 @@ test('Setup Note previews own 3x15 cells without Flagship positioning; Array ret
   const content=document.createElement('div'),submitted=[];
   boardTypeChoices({panel},content,value=>submitted.push(value),['board']);
   const cards=content.children[0],flagship=cards.children[0],note=cards.children[1],array=cards.children[2];
-  assert.equal(flagship.children[0].children.length,132);
-  assert.notEqual(flagship.children[0].getAttribute('data-flagship-preview'),null);
-  const notes=[note.children[0],...array.children[0].children];
+  for(const card of cards.children)assert.equal(card.children[0].className,'board-type-preview');
+  assert.deepEqual(cards.children.map(card=>card.children[1].textContent),['Vestaboard','Note','Note Array']);
+  const flagshipBoard=flagship.children[0].children[0];
+  assert.equal(flagshipBoard.children.length,132);
+  assert.notEqual(flagshipBoard.getAttribute('data-flagship-preview'),null);
+  const notes=[note.children[0].children[0],...array.children[0].children[0].children];
   assert.equal(notes.length,5);
   for(const board of notes){
     assert.equal(board.children.length,45);

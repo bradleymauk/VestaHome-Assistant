@@ -6,7 +6,7 @@ from .domain.template_presets import PRESETS, PresetError, preset, render_preset
 from .library_wire import counter, fields, parse
 
 
-def dispatch(store, payload, *, library=None):
+def dispatch(store, payload, *, library=None, attribution=None):
     if type(payload) is not str or not 1 <= len(payload) <= 8192:
         raise PresetError("invalid_template_request")
     request = parse(payload)
@@ -15,7 +15,7 @@ def dispatch(store, payload, *, library=None):
     if request.get("op") in ("mixed_prepare", "mixed_execute", "mixed_reconcile"):
         from .mixed_recovery_wire import dispatch as mixed_dispatch
 
-        return mixed_dispatch(library, store, request)
+        return mixed_dispatch(library, store, request, attribution=attribution)
     if request.get("op") in ("status", "initialize"):
         fields(request, {"op"})
         state = store.initialize() if request["op"] == "initialize" else store.snapshot()

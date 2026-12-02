@@ -58,20 +58,30 @@ export class OwnedLibraryWriter {
     try{return await this.#mutate(command,args,options);}
     finally{this.#writing=false;}
   }
-  async #mutate(command,args,{expectedGeneration,expectedCollection,expectedPolicyRevision,removalDelta=false,requestDelta=false}){
+  async #mutate(command,args,{expectedGeneration,expectedCollection,expectedPolicyRevision,removalDelta=false,requestDelta=false,checkCurrent=null,savedMove=false}){
     requestDelta ||= removalDelta;
     if(expectedGeneration!==undefined&&!count(expectedGeneration))throw this.error('invalid_library_request');
     if(expectedCollection!==undefined&&!id(expectedCollection)||expectedPolicyRevision!==undefined&&!count(expectedPolicyRevision))throw this.error('invalid_library_request');
-    const generation=this.client.generation,descriptor=freeze(JSON.parse(JSON.stringify({command,arguments:args}))),policy=await this.client.ownedPolicy(false,null,'write-policy');this.current(generation);
+    const moveLane=savedMove&&['move','rotation_move'].includes(command);
+    const transport=payload=>moveLane?this.client.savedMoveTransport(payload):this.client.transport('request',payload);
+    const generation=this.client.generation,descriptor=freeze(JSON.parse(JSON.stringify({command,arguments:args}))),policy=await this.client.ownedPolicy(false,null,'write-policy',moveLane);this.current(generation);
+    // The panel owns view retirement; the writer owns transport and reservation checks.
+    checkCurrent?.();
     if(this.client.unresolved)throw this.error('library_action_pending');
     // A reviewed collection snapshot can fence prepare as well as execute. In
     // particular, an empty-category shortcut cannot adopt newly added content.
     if(expectedGeneration!==undefined&&expectedGeneration!==policy.generation)throw this.error('stale_generation');
     if(expectedCollection!==undefined&&expectedCollection!==policy.collection||expectedPolicyRevision!==undefined&&expectedPolicyRevision!==policy.policy_revision)throw this.error('library_session_changed');
-    const request=freeze({version:2,op:'prepare',collection:policy.collection,generation:policy.generation,...descriptor});
+    const move=descriptor.arguments;
+    const matchingFence=expectedGeneration===policy.generation&&expectedCollection===policy.collection&&expectedPolicyRevision===policy.policy_revision;
+    const validMove=object(move)&&id(move.identity)&&count(move.revision)&&move.revision!=='0'&&id(move.category_id);
+    const boundedMove=savedMove&&['move','rotation_move'].includes(command)&&typeof checkCurrent==='function'&&matchingFence&&validMove;
+    const request=freeze({version:2,op:'prepare',collection:policy.collection,generation:policy.generation,...descriptor,
+      ...(boundedMove?{policy_revision:expectedPolicyRevision}:{})});
     const finishPrepare=beginLibraryTiming('prepare');let prepared;
-    try{prepared=await this.client.transport('request',request);}finally{finishPrepare();}
+    try{prepared=await transport(request);}finally{finishPrepare();}
     this.current(generation);
+    checkCurrent?.();
     this.require(object(prepared)&&Object.keys(prepared).length===2&&typeof prepared.confirmation_required==='boolean'&&object(prepared.token)&&Object.keys(prepared.token).length===3);
     const reserved=freeze({...prepared.token});this.require(reserved.collection_id===policy.collection&&id(reserved.nonce)&&count(reserved.sequence)&&reserved.sequence!=='0');
     const pending={owned:true,descriptor,reserved,policy,generation,request,phase:'prepared',outcome:null};this.client.pending=pending;
@@ -105,20 +115,19 @@ export class OwnedLibraryWriter {
       const fencedBulk=requestDelta&&!prepared.confirmation_required&&(bulkBoards||bulkRotations)
         &&expectedGeneration===policy.generation&&expectedCollection===policy.collection
         &&expectedPolicyRevision===policy.policy_revision;
-      const move=descriptor.arguments;
-      const fencedRotationMove=command==='rotation_move'&&requestDelta&&(!prepared.confirmation_required||immediateIntent)
-        &&expectedGeneration===policy.generation&&expectedCollection===policy.collection
-        &&expectedPolicyRevision===policy.policy_revision
-        &&object(move)&&id(move.identity)&&count(move.revision)&&move.revision!=='0'&&id(move.category_id);
-      if(!fencedDelete&&!fencedBulk&&!fencedRotationMove){
-        const live=await this.client.ownedPolicy(false,null,'execute-policy');this.current(generation);
+      const deltaRotationMove=command==='rotation_move'&&requestDelta&&matchingFence&&validMove;
+      const fencedMove=boundedMove&&!prepared.confirmation_required
+        ||deltaRotationMove&&(!prepared.confirmation_required||immediateIntent);
+      if(!fencedDelete&&!fencedBulk&&!fencedMove){
+        const live=await this.client.ownedPolicy(false,null,'execute-policy',moveLane);this.current(generation);
         if(live.collection!==policy.collection||live.generation!==policy.generation||live.policy_revision!==policy.policy_revision)throw this.error('stale_generation');
       }
       // Wait only before dispatch. The reservation is still checked by the server
       // against current generation and authority when execute reaches it.
       const finishAdmission=beginLibraryTiming('execute-admission');
-      try{while(this.client.busy)await this.client.waitForIdle();}finally{finishAdmission();}
+      try{while(!moveLane&&this.client.busy)await this.client.waitForIdle();}finally{finishAdmission();}
       this.current(generation);
+      checkCurrent?.();
       if(this.client.pending!==pending)throw this.error('library_action_pending');
     }catch(error){if(pending.phase==='prepared'&&this.client.pending===pending)this.client.pending=null;throw error;}
     pending.phase='executing';
@@ -126,7 +135,8 @@ export class OwnedLibraryWriter {
     const finishExecute=beginLibraryTiming('execute-receipt');
     try{
       let value;const finishWire=beginLibraryTiming('execute-wire');
-      try{value=await this.client.transport('request',{...request,op:'execute',token:reserved,confirmed:prepared.confirmation_required,...(requestDelta?{delta:1}:{})});}
+      try{value=await transport({version:2,op:'execute',collection:policy.collection,generation:policy.generation,
+        ...descriptor,token:reserved,confirmed:prepared.confirmation_required,...(requestDelta?{delta:1}:{})});}
       finally{finishWire();}
       const finishVerify=beginLibraryTiming('receipt-verify');
       try{

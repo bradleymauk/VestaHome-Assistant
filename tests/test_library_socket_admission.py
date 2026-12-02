@@ -90,3 +90,30 @@ class LibrarySocketAdmissionTests(IsolatedAsyncioTestCase):
 
     async def test_disconnect_retires_every_private_delivery_without_cancelling_sql(self):
         await self.check_requests(disconnect=True)
+
+    async def test_storage_diagnostics_drops_results_after_admin_revocation(self):
+        run = self.adapter()
+        results, errors = [], []
+        user = SimpleNamespace(is_admin=True)
+        connection = SimpleNamespace(
+            subscriptions={},
+            user=user,
+            send_result=lambda *row: results.append(row),
+            send_error=lambda *row: errors.append(row),
+        )
+
+        async def read():
+            user.is_admin = False
+            return {"total_bytes": 128}
+
+        owner = SimpleNamespace(
+            service=SimpleNamespace(state="ready", async_storage_diagnostics=read)
+        )
+        await run(
+            SimpleNamespace(data={"owner": owner}),
+            connection,
+            dict(id=1, type="vestahome/library", action="storage_diagnostics"),
+        )
+        self.assertEqual(results, [])
+        self.assertEqual(errors[0][1], "unauthorized")
+        self.assertEqual(connection.subscriptions, {})

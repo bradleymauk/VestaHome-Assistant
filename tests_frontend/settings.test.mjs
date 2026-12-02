@@ -89,7 +89,7 @@ test('Changing Settings tabs resets the shared scroller so every heading starts 
 });
 
 test('Workspace adjacent Settings actions use pinned names without obsolete not-implemented tooltips',()=>{
-  const source=readFileSync(new URL('../custom_components/vestahome/frontend/index.js',import.meta.url),'utf8');
+  const source=['index.js','board-view.js'].map(file=>readFileSync(new URL('../custom_components/vestahome/frontend/'+file,import.meta.url),'utf8')).join('\n');
   assert.equal(UI_LABELS.LiveBoardHeading,'Live board');assert.equal(UI_LABELS.WorkspaceBoardLabel,'Board');
   for(const name of ['LiveBoardHeading','WorkspaceBoardLabel','OpenLibraryTooltip','SaveBoardHeading','OpenManage','Close'])assert.ok(source.includes('UI_LABELS.'+name));
   assert.doesNotMatch(source,/Permanent Library (UI|saving) is not connected yet|Schedules and history are not implemented/);
@@ -155,7 +155,8 @@ test('Saved local flap preferences reach both preview consumers and use authenti
   assert.equal(UI_LABELS.UseFlapAnimationLabel,'Use physical flap animation for previews');
   assert.equal(UI_LABELS.FlapAnimationSpeedLabel,'Flap animation speed (1–5)');
   const source=readFileSync(new URL('../custom_components/vestahome/frontend/index.js',import.meta.url),'utf8');
-  assert.match(source,/useFlaps:this.animationEnabled!==false/);
+  const live=readFileSync(new URL('../custom_components/vestahome/frontend/board-view.js',import.meta.url),'utf8');
+  assert.match(live,/useFlaps:this.animationEnabled!==false/);
   assert.match(source,/options,this.animationSpeed\?\?4,this.animationEnabled!==false/);
   assert.doesNotMatch(source,/previewPlayback\(/);
 });

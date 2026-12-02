@@ -26,6 +26,15 @@ from .library_work import LibraryWork
 _LOGGER = logging.getLogger(__name__)
 _STORAGE_FAILURE_CODES = frozenset(
     {
+        "adoption_receipts_unavailable",
+        "attribution_unavailable",
+        "catalog_candidate_requires_fresh_transaction",
+        "catalog_maintenance_unavailable",
+        "catalog_startup_required",
+        "catalog_transaction_required",
+        "content_restore_pending",
+        "invalid_owned_merge_extension",
+        "library_busy",
         "library_not_ready",
         "library_store_missing",
         "invalid_library_store",
@@ -33,6 +42,9 @@ _STORAGE_FAILURE_CODES = frozenset(
         "library_unavailable",
         "library_closed",
         "library_shutdown_incomplete",
+        "library_validation_incomplete",
+        "mixed_recovery_unavailable",
+        "unsupported_library_metadata",
     }
 )
 
@@ -532,6 +544,14 @@ class LibraryService:
     async def _call(self, method, *args, **kwargs):
         return await self._typed_call(method, args, kwargs, read=False)
 
+    async def async_storage_diagnostics(self):
+        """Read aggregate storage statistics through the bounded Library worker."""
+        from .diagnostic_storage import snapshot
+
+        return await self._scheduled(
+            partial(snapshot, self._repository.database, self.attribution_store), read=True
+        )
+
     async def _read(self, method, *args, **kwargs):
         return await self._typed_call(method, args, kwargs, read=True)
 
@@ -749,7 +769,15 @@ class LibraryService:
         if self._templates is None or type(payload) is not str or not 1 <= len(payload) <= 8192:
             raise PresetError("templates_unavailable")
         return await self._wait(
-            self._launch(partial(dispatch, self._templates, payload, library=self._repository))
+            self._launch(
+                partial(
+                    dispatch,
+                    self._templates,
+                    payload,
+                    library=self._repository,
+                    attribution=self.attribution_store,
+                )
+            )
         )
 
     async def async_record_history(self, record, status, revision):

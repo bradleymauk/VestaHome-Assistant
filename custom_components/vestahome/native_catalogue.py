@@ -1,5 +1,6 @@
 """Bounded public selector labels; never cached execution/permission evidence."""
 
+from dataclasses import dataclass
 from datetime import timedelta
 
 from .connected_library_authority import ServerActor
@@ -8,12 +9,25 @@ from .native_actions import request
 from .publication_author import ASSISTANT_ACTOR
 
 
-async def choices(hass):
+@dataclass
+class _SelectorCache:
+    owner: object = None
+    connected: object = None
+    policy: dict | None = None
+    labels: list | None = None
+
+    def clear(self):
+        self.owner = self.connected = self.policy = self.labels = None
+
+
+async def choices(hass, cache=None):
     from .library_host import DATA_KEY
 
     library = hass.data.get(DATA_KEY)
     connected = getattr(library, "connected_library", None)
     if connected is None:
+        if cache is not None:
+            cache.clear()
         return [], []
 
     def check():
@@ -26,6 +40,13 @@ async def choices(hass):
 
     actor = ServerActor(None, ASSISTANT_ACTOR, ASSISTANT_ACTOR, True)
     policy = await request(connected, actor, check, "policy")
+    if (
+        cache is not None
+        and cache.owner is library
+        and cache.connected is connected
+        and cache.policy == policy
+    ):
+        return cache.labels
     result = []
     for rotation in (False, True):
         labels, cursor = [], None
@@ -51,6 +72,15 @@ async def choices(hass):
             if cursor is None:
                 break
         result.append(labels)
+    if cache is not None:
+        if await request(connected, actor, check, "policy") != policy:
+            raise ValueError("Native selector catalogue changed.")
+        cache.owner, cache.connected, cache.policy, cache.labels = (
+            library,
+            connected,
+            policy,
+            result,
+        )
     return result
 
 
@@ -61,6 +91,7 @@ def setup(hass):
 
     closed = False
     refreshing = False
+    cache = _SelectorCache()
 
     async def refresh(_now=None):
         nonlocal refreshing
@@ -69,12 +100,14 @@ def setup(hass):
         refreshing = True
         try:
             try:
-                boards, rotations = await choices(hass)
+                boards, rotations = await choices(hass, cache)
             except Exception:
+                cache.clear()
                 boards, rotations = [], []
         finally:
             refreshing = False
         if closed:
+            cache.clear()
             return
         for service, field, label, values in (
             ("publish_saved_board", "saved_board_id", "Saved board", boards),
@@ -110,6 +143,7 @@ def setup(hass):
     def stop(_event):
         nonlocal closed
         closed = True
+        cache.clear()
         remove()
 
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop)

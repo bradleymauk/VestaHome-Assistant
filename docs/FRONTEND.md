@@ -1,5 +1,157 @@
 # HA-003 frontend implementation and validation boundary
 
+After a Core restart, the stable admin panel loader displays a reconnect
+dialog while it fetches the current public asset revision. Failed workspace
+imports retry the full versioned module graph at a fresh URL so cached import
+failures do not keep the panel blank. After mounting, the workspace retries
+initial capabilities and can restore its read subscription after reconnect.
+Retry budgets are bounded and expose a manual action. Recovery retains the
+in-memory draft and does not replay writes or publications.
+The startup card carries its own reconnect styling and diagnostic links so
+it can match the mounted workspace dialog before the versioned styles load.
+Only the mounted workspace has an in-memory draft to report as retained.
+If Home Assistant recreates the panel mid-reconnect, only the committed
+Playground edit and its undo/redo history can transfer. The handoff expires
+within the current document and requires the same administrator and panel URL
+plus fresh capabilities. No draft is written to browser storage.
+
+The parent VestaHome presentation review and TODO slices 64, 65, 66 and 68
+own the current lifecycle, text, row-style and paint-work findings. Keep one
+close/retire owner per mounted Library opening so late close or observer
+callbacks cannot affect the next opening. Reuse the record row's semantic
+tracks and button state rules. Verify the effective cascade for each
+collection before deleting overrides. Review copy by action and outcome
+using the AppText importer, keeping HA-native guidance under its own owner.
+
+The Library lifecycle now retires layout capture and resize observation on
+close, reset and reopening. A retired observer cannot update a newly mounted
+view. Saved and Deleted Rotation category rows retain their nodes when counts
+change. Single-selection changes leave unchanged actions and carousel layout
+alone. The record row stylesheet supplies the shared primary-action width.
+Advanced source actions and duplicate-category feedback consume reviewed
+AppText. The carousel caption and the editor creation instruction have separate
+keys. Tests use disposable data and exercise the existing authorization and
+receipt owners.
+
+Saved Boards/Rotations support single and selected multi-drag between their own
+categories. LibrarySavedDrag captures the loaded identities/revisions plus view,
+section, category, epoch, session and authority; client/writer owners retain
+fresh admission, receipt verification and original-only recovery. Before the
+first move all targets are rechecked; bounded sequential writes stop on a
+conflict or uncertainty without retaining a continuation. No content is edited.
+For a successful direct move of n items, the coordinator reads policy once at
+preflight and once at completion. The writer reads fresh policy for prepare and
+execute for every item and checks caller retirement after policy and prepare
+awaits and immediately before dispatch. This totals 2n + 2 policy reads.
+Board sorting delegates the existing category owner; rotation sorting reuses
+RotationCategoryOrder. Both expanders expose empty destinations and keep their
+add-category targets outside the scrolling rail. Drop-to-create borrows the
+existing naming/creation dialog; cancel writes nothing, and verified creation
+precedes any move. Pending Saved Board rows stay visible with actions disabled.
+Remove each source Board only after its matching move receipt verifies.
+Pending Rotation rows hide until settled or original recovery refresh.
+While a Saved move is awaiting its normal receipt, switching to Deleted keeps
+mutation recovery controls out of the list. An uncertain receipt still exposes
+original-outcome recovery and stops the remaining moves.
+Up and Down navigate verified rows already loaded in Saved or Deleted during a
+Saved move. Both tabs also accept Boards and Rotations expander and category
+changes between verified receipts. The latest navigation request takes
+precedence and uses the normal authorized read path. A Board category highlights
+immediately and filters a complete verified All categories window in place.
+An incomplete window shows a loading state while the authoritative read waits.
+The active Saved category rail continues counting each verified receipt after
+a category switch. Saved row actions wait for the move to settle.
+The visible destination list applies the verified move projection after each
+receipt. Board rows keep their capture-time order. Rotation previews reuse
+loaded definitions only when the projection proves the definition is unchanged.
+If the server omits a usable projection, the closing authorized read supplies
+the missing rows.
+Returning to Saved
+keeps captured moving rows hidden. The queued
+Deleted action retains its captured targets even when selection changes.
+A Boards, Saved or Deleted read superseded by a peer generation retries from the first
+page under the same authority, including observation refreshes. Backoff caps
+at four seconds. The read stops if the view retires, authority changes, or the
+14-retry budget runs out. This path submits no writes.
+
+In Boards, Library change notifications also coalesce a count-only read.
+The HA controller reads the two category totals and all other active counts
+in one authorized SQL snapshot. The rail applies a newer count snapshot
+without adopting its generation for row actions or waiting on thumbnail
+reads. Counts from retired sessions, older generations or changed authority
+are discarded. `?vestahome_timing=1` reports adopted count-read durations
+as `peer-board-counts`.
+
+During a peer refresh, Boards stages retries before replacing its last
+verified rail, gallery or selected preview. It only replaces them after
+the page, thumbnails and any retained draft pass closing verification.
+Ordinary content-generation advances leave the verified counts visible.
+
+For comparable bulk-move profiling, enable VestaHome Assistant debug logging,
+keep both Saved category counts visible, and move items between existing
+categories. Core logs one `Saved bulk move browser timing` summary with requested
+and verified counts, receipt times, settlement, and final count paint. A null
+count paint means the browser could not observe the verified counts. The
+`?vestahome_timing=1` URL also prints the summary and per-phase detail to the
+browser console. The summary contains no record or category IDs.
+For connected Saved Board multi-moves, the browser verifies the full
+captured selection in generation-scoped reads of up to 16 Boards before
+preparing the first move. The server still admits every write separately and
+the browser checks every original receipt before updating rows and counts.
+During a Saved Board or Rotation move, pending source rows stay visible and
+inactive. Each verified receipt removes its matching source revision. Opening
+the Rotations section from the Rotations tab during a Saved move uses the same
+navigation as switching Library tabs. A receipt can start the newest pending
+browse without pausing the next write. The owned move writer and the browse
+each use bounded carrier admission and verify their own results. A newer browse
+retires its predecessor. A stale browse can wait for the settling read while
+verified writes continue. Each receipt updates the count model once. Rotation
+views publish admitted row metadata before the authorized preview reads.
+Boards, Rotations, Saved, Deleted, Schedule and History use the same
+connection and request lifetime check before painting a response. The owner
+supplies its active view, category or selection and its display proof. Preview
+retention requires matching authority and row or definition evidence. Write
+admission and recovery remain with each operation owner.
+Saved record drags use the grabbed board or the grabbed rotation's first board
+as the pointer preview. A compact name is used while authorized pixels are
+unavailable. The late preview is discarded when its gesture retires. Add
+category keeps duplicate names in the dialog and sends no create or move for
+known matches using the existing name normalization rules.
+Boards, Rotations, Saved and category Settings use one duplicate-name warning
+and invalid-field presentation. The Library popup revalidates after its dialog
+lifecycle clears the previous input error. Each category owner still supplies
+its own name scope and retains its existing write and recovery checks.
+The add-category layouts reserve space for the warning so editing a name
+keeps the dialog and action buttons in place.
+Enter in a category name field invokes the same enabled Add action as clicking
+it. Holding Enter does not repeat the action, and input composition can finish
+without submitting the name.
+
+Picking a rotation in Browse updates selection and publication controls without
+resyncing the category expanders. Browse rows reserve their full carousel and
+timing height in the scrolling list. Library, History and Schedule record rows
+draw a single separator. Deleted Board Restore uses selected-row contrast
+before hover, including when selection comes from the keyboard.
+Shared record headers reserve the action column when multi-selection hides
+individual actions, keeping the category label in the same position.
+Rotation carousel tiles size to the fitted board, caption and status. Inner
+padding keeps the board clear of the inset keyboard focus ring.
+
+The shared Schedule and History dialog uses the active tab in its visible
+heading and accessible name. Its workspace toolbar action opens History.
+
+Rotation Browse holds previously admitted row metadata when a preview is
+overtaken or busy. Previews and their actions await a fresh matching read.
+An authority failure clears the view. Library page retry logic belongs to
+the navigation owner, with authorization and mutations kept in their clients.
+
+Schedule/History places `view calendars` at the far right of its shared pill
+header, outside the two-tab ARIA tablist. It uses the same native external-link
+builder as Advanced official references and Settings About: plain text,
+`target=_blank`, `rel=noopener noreferrer`. Callers select trusted destinations;
+the helper owns DOM construction only. Calendar navigation retains the current
+panel, drafts, selection and recovery owners instead of closing the workspace.
+
 All thirty bundled board captions and seven category captions use authenticated
 shared AppText through catalog-display-text. Stable original IDs select labels;
 category mapping also requires the unchanged logical name. Renamed categories,
@@ -96,8 +248,10 @@ a carousel. Record geometry matches WPF: 56px collapsed body, 5px divider region
 
 Saved/Deleted bulk delete, History and Schedule cancellation reviews accept
 unmodified Enter on the enabled confirmation, including initial Cancel focus.
-The shared dialog helper delegates the existing click owner once and excludes
-repeat, composing/editing, nested dialogs, disabled controls and modified keys.
+The shared dialog helper delegates to the existing click action once. It
+consumes Enter while the designated action is disabled and leaves composition,
+editable controls, nested dialogs and modified keys with their own handlers.
+Multiple-choice and original-outcome review dialogs require an explicit choice.
 History has one confirmation for single or selected deletion, with no second
 footer stage. Scheduled Delete reuses the existing single/selected cancellation
 review and keeps claimed, unauthorized, pending and editor guards. Authorization,
@@ -125,11 +279,23 @@ without changing typography, board size or 36 px action targets. Empty notice
 spacers are suppressed; nonempty failure notices keep the original separate row
 and spacing. Status and compose text retain their existing 12.6/14.7 px sizes.
 
-Saved/Deleted retained rotations with no occurrences center their empty message
+Rotation Browse and Saved/Deleted records with no occurrences center their empty message
 across the full carousel grid, including its arrow tracks, rather than placing
 it in the first arrow column. Deferred previews remain distinct from admitted
 empty definitions; row selection, timing, actions and read/recovery owners stay
 unchanged.
+
+Selected Library rows apply their contrast fill and border to secondary and
+icon actions from the row's selection state. This covers Saved board and
+rotation edit actions, Rotation Browse copy, and Deleted Board Restore.
+Board category creation and drag-to-add use the same live duplicate feedback
+and block both Add and Enter for a known duplicate. The write still checks the
+current category namespace and authority.
+Saved Boards and Rotations retire a previous drag when a new gesture
+starts, including when the new source is rejected. Leaving a marked
+category or Add Category target clears its highlight even inside the
+Library. Movement between children of the same target keeps the highlight.
+An event without drag transfer data cannot admit a move.
 
 Advanced source uses WPF-equivalent Consolas at 13 logical pixels on the existing
 light source canvas. A presentation-only mirror colors quoted strings (Sienna),
@@ -155,6 +321,9 @@ the existing row action owners, rechecks current projection/authority/session,
 omits unavailable Edit and keeps unauthorized Delete disabled. Disabled menu
 items are skipped during keyboard navigation. Closing or replacing the view
 retires the menu; no menu snapshot grants authorization or receipt recovery.
+With focus on a Browse record, Enter edits the selected rotation and Delete
+requests deletion through the same actions. Editable fields and explicitly
+focused row buttons keep their own Enter behavior.
 Saved/Deleted rotation chronology preserves canonical fractional date precision
 below milliseconds, equivalent UTC offsets, identity ties and undated-last order.
 Date keys are computed once per admitted metadata row; no occurrence payload is
@@ -223,12 +392,23 @@ Late copy replies cannot change another tab or steal its focus.
 Activities keeps its instructions, board selector and table header outside the
 independently scrolling table body. Switching tabs retains the shared header and
 footer ownership; only the activity rows scroll.
-Home Assistant page subtext uses the existing Diagnostics inset token. Both its
+Home Assistant page subtext uses the shared Settings content inset. Both its
 page scroller and activity rows reserve an 8px gap around the scrollbar; the
 Future Activity note is centered horizontally and vertically, using secondary
 text, in a fixed minimum-height note area. Automation expanders and the complete
 Activities content share Categories' 15px section inset token; the Activities
 instructions, board selector, table and note remain within that common inset.
+
+Diagnostics uses Connection, Board activity, Library and admin-only Data
+tabs. Each tab labels its action `refresh`. Connection and Board activity
+refresh session presentation and Library refresh reads the existing status.
+Data refresh requests a new aggregate snapshot and discards late responses
+when Settings, the tab, the connection or the administrator changes. The tab
+explains attribution and reports the snapshot time, database-file sizes in
+decimal mb or kb, active and recoverable saved record counts, and attribution
+capacity. The inset is 30px beyond the base panel spacing. Table cells use
+5px inline padding, detail labels are indented, and the Total row uses a
+lighter accent background.
 
 Settings action-footers remain silent during routine board/category reads and
 board-save progress; disabled/busy controls still convey admission state. Errors,
@@ -275,9 +455,13 @@ a saved placement. Existing dashboard placement does not hide the action;
 placement detection and automatic hiding are not required.
 
 Native initial setup_retry with no loaded boards owns a bounded read-only
-capabilities recovery sequence. It retries at 1/2/4/8/15/30 seconds, with a
-15-second read deadline, and stops on denied access, permanent setup failure,
+capabilities recovery sequence. It retries after 1/2/4/8 seconds, then up to
+eight times at ten-second intervals. The scheduled delays total 95 seconds
+apart from read time. One read may be outstanding, with a 15-second deadline.
+The sequence stops on a read timeout, denied access, permanent setup failure,
 missing configuration, changed connection/generation/target or exhausted budget.
+An offline interval on the same Home Assistant connection consumes the normal
+retry budget without sending reads or adopting a board while disconnected.
 The exact explicit/active/requested target is preserved; only otherwise may the
 fresh startup preference choose a board. Adoption updates the existing metadata
 object and connects that native read stream without rebuilding the editor or
@@ -330,7 +514,9 @@ The live rotation target preview resolves the exact native mapping and session
 on every update. Unchanged presentation retains its cells; content/display
 changes (including mutation in place), target/name/special-bit changes, session
 or connection changes, stale/readiness state and close/reopen invalidate that
-presentation. Picker availability still synchronizes on every call. Disconnection
+presentation. The status dot uses the main view's friendly date formatter and
+last observation. Timestamp-only updates refresh its tooltip without repainting
+the board. Picker availability still synchronizes on every call. Disconnection
 clears the live capture. This does not reuse authority or command decisions.
 
 Row reconciliation skips geometry reads for identical ordered nodes unless a
@@ -819,6 +1005,8 @@ zoom and trailing padding cannot strand an enabled arrow at a clamped offset.
 The next frame/page is admitted only once the current cards are visible.
 Opt-in Library timings distinguish policy/delete wire waits, response validation
 and event-loop-turn delay; ordinary operation emits none of these messages.
+With `vestahome_timing=1`, a stale-page retry logs its view, read reason,
+classified outcome and duration. It omits record and connection identifiers.
 
 A verified ordinary delete may leave a shorter first carousel page instead of
 immediately refilling its metadata. The current frame must remain full and the
@@ -1313,7 +1501,9 @@ Boards exposes its category rail directly; Rotation immediately follows Boards,
 with the same underline treatment. Rotation's Boards/Rotations headings appear
 only when saved rotations exist, retain exactly one open section and cancel idle
 category edits when switching. Background metadata refresh preserves that section
-while revalidating the draft. Explicit hidden rules prevent layout display styles
+while revalidating the draft. On the Rotations tab, only the Rotations expander
+offers Add category. The Boards expander remains a source for the editor.
+Explicit hidden rules prevent layout display styles
 from resurrecting inactive Rotation or Deleted navigation. Deleted retains its
 own exclusive sections, shared category spacing and Secondary counts. Rotation's
 footer responds to the actual editor width, including a resized category rail.
@@ -1345,6 +1535,9 @@ single selection with pointer modifiers and keyboard navigation. Selected-row
 Publish/Schedule use captured saved content, leaving the draft untouched; the
 target selector is shared and returns to its original composer order on exit.
 Existing original/uncertainty review remains accessible from the browser.
+An eligible rotation can be dragged from its name button or row. An empty
+rotation follows the pointer as a compact name label. A populated rotation
+uses its first board preview when available.
 
 The Save category picker reuses the Board picker's Add footer. The rail, Save
 picker and drag-to-create share rotation-category-creation.js: blank naming,
@@ -1475,8 +1668,19 @@ do not grant content rights, hydrate Trash or own execution/recovery storage.
 
 On the main workspace, Schedule switches the publish controls to inline date,
 time, and recurrence. Submitting schedules the current draft for the selected
-workspace board. Editing an existing schedule uses the workspace-style board
-picker, restricted to the targets admitted for that schedule.
+workspace board. The Playground and Rotations publication controls share the
+inline date/time and recurrence builder. Both create schedules through the
+existing schedule writer. Existing-schedule edits appear below the visible
+Schedule list, with browsing suspended and the selection preview replaced.
+The workspace-style board picker remains restricted to admitted targets.
+After the verified change is applied, the editor closes and the row's Edit
+button briefly confirms the save. Multi-selection hides row actions while
+preserving their width. The Schedule summary stays transparent when focused or
+selected, so the row itself provides the selection and focus treatment. The
+secondary Edit action uses the selected-row button contrast.
+Ctrl-click adds or removes a cancellable row from the current selection.
+Multiple selected schedules collapse the preview. When one remains, only that
+row's verified preview can appear. Clearing the selection hides the preview.
 
 The normal Schedule screen detects connected host status and reads strict v2
 `schedules`/`schedule_get` through the existing controller Library carrier.
@@ -1616,14 +1820,24 @@ remains accurate; the token is not persisted. Dismissal, Back and submission
 clear secret fields. The existing new-key confirmation/recovery flow stays owned
 by HA's native config flow; no stored key is displayed.
 
-Add Board begins with Vestaboard, Note and Note Array cards matching WPF;
+Add Board begins with Vestaboard, Note and Note Array cards. Each preview
+occupies the same sized slot so the three names share a baseline.
 Note and Note Array remain disabled with `not yet supported`. A separate
 `use playground` action retains the virtual flow. No device support is implied
 by the decorative unavailable cards.
 
+Saved Board and Rotation metadata editing replaces the display row with one
+center-aligned name, category, Cancel and Save row. Its category picker reuses
+the themed picker and matches the WPF 260-pixel category scroll region with a
+fixed Add footer. Escape closes the picker first, then cancels the draft when
+the picker is closed. Category selection still feeds the existing draft owner.
+
 Save Board and inline Saved editing use the same category Add footer, separated
 from real categories by a divider. Choosing Add restores the prior selection;
-creation only updates the draft. Save Board fields have symmetric label insets,
+creation only updates the draft. Saved Boards and Rotations replace the read-only
+row content with one editor row. Name and category align with the right-side
+Cancel and Save actions. Save becomes available when valid metadata changes.
+Save Board fields have symmetric label insets,
 inline category editors retain focus-outline clearance, and Add category has
 the WPF textbox-to-actions gap. Diagnostic Refresh joins the common far-left
 footer placement. Routine refresh success remains silent.
@@ -1959,6 +2173,8 @@ The content column mirrors the actual category-button-to-sidebar inset, includin
 native scrollbar space, in addition to each side's grid gap. Only the inner
 category rail scrolls; Flat Saved/Deleted layouts omit that inset. Insets are
 remeasured after category rendering and divider resizing so visible gaps match.
+Saved and Deleted measure the open Boards or Rotations rail. Hidden rows and
+rows without usable bounds fall back to the standard 8px content inset.
 The category scroller reserves a stable native scrollbar gutter plus 16px of
 inner end spacing, keeping overlay thumbs outside category borders and counts.
 That extra 16px is added outside the preferred category width rather than
@@ -2250,7 +2466,9 @@ streams and disables sending. Static JavaScript contains no private data and is
 not itself an authentication boundary. Every data/action command still requires HA
 administrator authentication. Browser/HA debug logging caveats in ARCHITECTURE.md apply.
 
-The module also defines `custom:vestahome-board-card`. Dashboard configuration is
+The stable dashboard resource loads the versioned board-card entry point. The
+sidebar loader independently starts the workspace and handles startup recovery.
+Both share board rendering and session code. Dashboard configuration is
 explicit, not an automatic edit of the user's dashboard/resource storage. In a
 separately authorized disposable installation, add this module resource:
 
@@ -2276,27 +2494,30 @@ Refresh remain independently named diagnostic entities.
 The workspace's **Add to HA dashboard** action opens a guided handoff for the
 selected configured board. The guide automatically reads HA's registered resources
 using `lovelace/resources`, with an eight-second timeout. An exact same-origin
-`/vestahome-static/index.js` module registration (including a cache-version query)
-shows **Dashboard card is ready** and hides resource setup. Loading the workspace
-alone is not proof of registration. Missing setup or an unavailable check shows
-the resource URL and **Settings → Dashboards → Resources** link; **check setup**
-retries the read after registration. No resource is created or changed automatically.
+`/vestahome-static/index.js` module registration (including an existing query)
+shows the placement steps. Loading the workspace alone cannot verify registration.
+Missing setup or an unavailable check shows the resource URL and
+**Settings → Dashboards → Resources** link. Reopen the guide after changing a
+resource. Replace an older revision-specific URL in the existing resource once.
+Home Assistant continues to own resource registration.
 Late replies cannot update a closed, replaced or authority-retired guide.
 
 Use an editable custom dashboard, such as Home. HA's current built-in Overview
-does not support this custom card. The lowercase **choose dashboard** action opens
-HA's dashboard settings. Open the custom dashboard and edit the desired view,
+does not support this custom card. The **Open dashboards** action opens
+HA's dashboard settings in a new tab. The Playground and its draft stay in
+the original tab. Open the custom dashboard and edit the desired view,
 choose **Add card → VestaHome board**, review the selected board, and **Save** in
-HA. Home Assistant owns card placement and saving. This is a guided native-picker
-workflow, not one-click placement. Navigation leaves the workspace, so save any
-desired draft first.
+HA. Home Assistant owns card placement and saving.
 The action never publishes, edits Current, or writes dashboard/resource storage.
 
-`dashboard-handoff.js` keeps at most one temporary own-card stub intent in module
-memory: board config-entry ID, visual finish, and the exact HA connection/user.
-It stores no pixels, credentials or user profile data, and uses no browser
-storage or URL payload. The documented asynchronous `getStubConfig` hook makes a
-fresh administrator capabilities read before suggesting that board. Missing or
+`dashboard-handoff.js` puts a 15-minute board suggestion in the new tab's
+session storage. The suggestion contains the board config-entry ID, visual
+finish and HA user ID. The browser severs the new tab's opener before navigation.
+The documented asynchronous `getStubConfig` hook consumes the suggestion,
+checks the user and binds it to the current administrator connection. It makes
+a fresh capabilities read before suggesting that board. The URL contains no
+handoff data. If session storage is unavailable, the native picker can still
+open and the user can select the board there. Missing or
 denied targets, disconnect, connection/user replacement and lost administrator
 authority retire the intent; late replies cannot restore it. Opening the card
 editor consumes it. Subsequent card creation uses normal HA target selection.
@@ -2309,9 +2530,10 @@ Disabled actions expose their reason through an accessible description and
 tooltip. Administrator gating matches the existing administrator-only workspace
 and capabilities contract, and the guided route includes HA's administrator
 dashboard/resource configuration; it does not infer a broader edit permission
-from ordinary dashboard visibility. The existing unversioned
-`/vestahome-static/index.js` alias remains registered alongside versioned workspace
-assets in `frontend_setup.py`, so the resource URL is stable across deployments.
+from ordinary dashboard visibility. The unversioned
+`/vestahome-static/index.js` resource returns a no-store module that imports the
+exact versioned entry point used by the workspace. Both surfaces use the same
+module graph, including the one-time card intent.
 
 The handoff was checked against Home Assistant's official documentation and
 frontend source on 2026-11-22. The public
@@ -2861,7 +3083,7 @@ and storage described above supersede the parallel demo, its 50-state undo,
 earlier Enter/paste rules and unavailable scheduling. Playground editing follows
 the imported shared contract and 25-state history. TODO.md owns remaining work.
 
-The synthetic review alone imports schedule-review.js for a temporary scheduling
+The early synthetic review had a temporary scheduling
 UX: Now/Schedule, captured board/transition preview, explicit target, future local
 date/time, Once/Daily/Weekly recurrence, visible demo scheduler zone, and editable/
 deletable memory-only drafts. No timers, background tasks, storage, HA commands,
@@ -2871,7 +3093,7 @@ unimplemented and are stated in the dialog. The installed workspace's Schedule
 action remains disabled, with an explanation, until an admitted backend exists.
 This UI request does not resume schedule sync, failover or live execution.
 
-The synthetic review alone imports library-review.js for temporary Save/Library
+The early synthetic review used library-review.js for temporary Save/Library
 dialogs. Installed index.js does not import or mount it. These prototype actions
 create no browser/HA durable storage, issue no Library/device API calls and retain
 no data across reload. They demonstrate category selection, duplicate review,
@@ -3131,6 +3353,14 @@ Rendered synthetic checks do not establish installed HA/auth, Firefox/IME,
 screen-reader certification or native HTML drag parity. TODO.md owns current
 evidence and remaining decisions.
 
+The rotation editor reserves one track height with and without occurrences.
+Saved Board and Rotation metadata edits use the same row replacement and retain
+the normal row's identity and actions for cancellation. During a Saved move,
+the Deleted view can capture an ordinary Board or Rotation recovery action.
+Permanent delete opens its confirmation immediately. The queued action waits
+for the move's verified settlement and rechecks current authority and the
+captured revisions before any write. An unresolved move stops that handoff.
+
 Run both local gates from the repository root:
 
 ```powershell
@@ -3344,6 +3574,24 @@ must not be repeated. No automatic retry, Save/Publish or board request is added
 The authored installed cancel/confirm/reload case remains unexecuted while CI is
 deferred; offline DOM checks are not native focus/layout proof.
 
+Deleted rotation confirmation captures the exact identities and revisions. A
+Saved move from another client can advance the Library while confirmation is
+open. Confirmation revalidates current authority and the captured deleted
+targets, and submits against the newly verified generation if those targets
+are unchanged. A changed target refreshes the view for a new selection.
+
+During an admitted Saved Board or Rotation category move, the latest Library
+tab choice loads at the next verified receipt boundary. Its reads use the
+existing connection before the next item prepares. The original move retains
+its captured targets and fresh write checks even after the source view retires.
+Mutation controls stay gated until settlement. The visible catalog is then
+refreshed only if its generation needs to catch up.
+Ordinary Deleted Board restore and purge checks tolerate an unrelated peer
+generation advance after exact-target and current-policy validation. The
+Deleted list can queue one disjoint ordinary row action behind a single
+Restore. Purge still opens its own named confirmation. A stale target, changed
+authority, retired session or unresolved original prevents dispatch.
+
 Deleted supports native-button Ctrl-click toggles and Shift-click ranges on its
 current metadata page. Pressed state and a selection-count/instruction status are
 explicit. Changing page, category, tab, connection or closing Library discards the
@@ -3437,7 +3685,8 @@ applies to legacy and catalog pages, including context-menu generation probes.
 
 ## History management acceptance (HA-003)
 
-The authenticated History dialog now has metadata-only initial-bit rows with
+The authenticated History dialog puts the target's initial bit at the left of
+the row, followed by publisher and name/date. It uses metadata-only rows with
 sibling Delete/use in playground actions, extended Ctrl/Shift selection, a count,
 Cancel-first single/bulk deletion confirmation and post-deletion adjacent focus.
 Only one selected entry may transfer to the draft. Schema-one stores offer a
@@ -3753,6 +4002,18 @@ regressions and all 645 frontend cases pass; actual modules are packaged.
 Source guards inspect the extracted owner as well as the panel. This adds no
 wire/schema/browser persistence and supplies no installed/native focus proof.
 
+After a verified Saved Board bulk-delete receipt, a fallback display refresh
+can retry once on stale-page or busy reads while retaining the original
+collection and policy checks. If refresh still fails, the Library recovery
+overlay shows the receipt-confirmed count and stops the remaining batches.
+When more batches remain after an ordinary Saved delete fallback, refresh
+rebuilds the current category with bounded, permission-bearing metadata reads.
+It uses the receipt generation and matching collection and policy. Later
+batches still check fresh policy and target revisions. Recovery of an uncertain
+original uses the ordinary display refresh and leaves unsubmitted batches stopped.
+Saved and Deleted Board headers reserve the same first grid track when
+collapsed and expanded. The preview occupies a separate track.
+
 The post-extraction review found that a closed/reset confirmation could retain
 a deleted-action name after the client had independently retained its original.
 LibraryRecovery.retire now clears bulkCapture, purgeMode, purgeTarget,
@@ -3797,6 +4058,12 @@ reuse publicationControls for Now/Schedule/Publish presentation and the existing
 schedule editor. Their operation owners retain their own validation/execution.
 The rotation publication controls are rehosted in the real Library footer;
 the draft's scroll region must not be covered by a sticky publication panel.
+The reduced live-board preview shares its width cap with the target picker and
+aligns at the top of the desktop timing and publication groups. Rotation source
+tiles use the editor's copy eligibility, independent of Library category writes.
+Saved and Deleted board headers reserve the private badge, sync badge and
+category label in that order. The category wraps to two lines and retains
+its full tooltip. The action column sizes to its buttons in either selection state.
 refresh-menu.js rehosts each screen's actual read button, retaining its command
 and busy state. Its inline Retry helper takes an explicit owner failure predicate
 and delegates only to that read action. It owns neither polling nor mutation
@@ -4055,3 +4322,11 @@ Settings retires its handlers/read owner; a new mount may read fresh status
 without waiting for a retired held request. Uncertainty is retained until a
 successful fresh read, never an automatic repeat. Mounting existing admitted
 state does not reapply native metadata or recursively refresh Settings.
+
+### Saved Rotation move preflight
+
+The Saved Rotation drag checks multi-selection targets with ordered metadata
+reads of up to 20 identities at the captured Library generation. It verifies
+every target before preparing the first move. The metadata response carries
+no definitions or preview data. The existing writer checks authorization
+and settles each original separately.

@@ -70,6 +70,11 @@ export class LibraryPolicyWatch {
       this.pending=false;
     } catch(error) {
       if(!this.valid(ticket,context))return;
+      if(['stale_page','stale_generation'].includes(error?.code)){
+        // A moving generation cannot authorize the retained draft. Retry
+        // the visibility read or finish the ordinary refresh when it unlocks.
+        this.pending=false;this.retry(ticket,context);return false;
+      }
       // A single exhausted contention window is not evidence of revocation.
       // Keep the verified view for one scheduled probe; repeated failures still
       // fail closed and fresh server authority remains mandatory for writes.

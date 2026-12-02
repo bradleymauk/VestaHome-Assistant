@@ -1,4 +1,5 @@
 import {BOARD_TEXT as T} from './board-management-text.js';
+import {selectionPicker} from './area-picker.js';
 
 // Public native metadata only; never inspect a connection credential.
 export function boardDisplayName(board,hass){
@@ -22,6 +23,13 @@ export function boardIdentity(board,hass){
   name.textContent=displayName;
   body.append(name,room);details.className='board-identity-details';details.textContent=`${board.virtual?'Virtual':'Flagship'}\n${board.appearance||'Black'}`;
   root.append(brand,body,details);return root;
+}
+export function installBoardTargetPicker(select,hass,{rows,label,action=null,pickerClass='board-target-picker',optionsClass='board-target-options'}){
+  const picker=selectionPicker(select,{groups:[{areas:rows}],label,action,
+    renderItem:row=>row.entry_id?boardIdentity(row,hass):Object.assign(document.createElement('span'),{textContent:row.name})});
+  picker.classList.add(pickerClass);
+  if(optionsClass)picker.querySelector('.area-options').classList.add(optionsClass);
+  select.after(picker);return picker;
 }
 export const boardIdentityStyles=`
   .board-identity{display:flex;align-items:center;gap:12px;min-width:0;flex:1;text-align:start;}

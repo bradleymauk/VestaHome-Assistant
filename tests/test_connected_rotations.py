@@ -5,8 +5,11 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
+from custom_components.vestahome.attribution_retention import _library_organization_keys
+from custom_components.vestahome.attribution_store import AttributionStore
 from custom_components.vestahome.connected_library_repository import ConnectedLibraryRepository
 from custom_components.vestahome.connected_library_wire import dispatch
+from custom_components.vestahome.diagnostic_storage import snapshot
 from custom_components.vestahome.domain import rotation_json
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.message import LogicalMessage
@@ -21,6 +24,221 @@ from tests.test_connected_library import ConnectedLibraryFixture, Fence
 
 
 class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_storage_diagnostics_report_counts_and_exact_owned_file_sizes(self):
+        active = self.create(name="Active fixture")
+        deleted = self.create(name="Deleted fixture")
+        self.save("alice", active, name="Active rotation")
+        rotation = self.save("alice", active, name="Deleted rotation")
+        self.execute("alice", "delete", self.item_arguments(deleted))
+        self.execute("alice", "rotation_delete", self.item_arguments(rotation))
+        audit = AttributionStore(self.directory / "action-attribution.sqlite3")
+        audit.record("synthetic", (("create", "private-subject", "private-actor"),))
+        (self.directory / "unrelated").write_bytes(b"not a diagnostic store")
+        value = snapshot(self.repository.database, audit)
+        self.assertEqual(value["boards"], (1, 1))
+        self.assertEqual(value["rotations"], (1, 1))
+        self.assertEqual(value["attribution"]["used"], 1)
+        self.assertEqual(value["stores"]["library"], self.repository.database._path.stat().st_size)
+        self.assertEqual(
+            value["total_bytes"],
+            self.repository.database._path.stat().st_size + audit.path.stat().st_size,
+        )
+        self.assertNotIn("private", json.dumps(value))
+        self.assertFalse((self.directory / "templates.sqlite3").exists())
+
+    def test_category_creation_and_ordering_recover_without_actor_stamps(self):
+        folder = self.execute("admin", "add_category", {"name": "Order fixtures"})
+        category = folder["references"][0][0]
+        boards = [
+            self.execute(
+                "alice",
+                "create",
+                dict(name=name, category_id=category, message=self.message, private=False),
+            )["references"][0][0]
+            for name in ("First board", "Second board")
+        ]
+        category_rows = self.request("admin", "categories")["entries"]
+        category_order = [category] + [row["id"] for row in category_rows if row["id"] != category]
+        rotation_category = str(uuid4())
+        collection = self.request("admin", "policy")["collection"]
+        audit = AttributionStore(self.directory / "action-attribution.sqlite3")
+        audit.record(collection, (("create", f"record:{boards[0]}:1", "alice"),))
+        before = audit.snapshot()
+
+        for actor, command, arguments in (
+            ("admin", "reorder_categories", {"identities": category_order}),
+            ("admin", "reorder_items", {"category_id": category, "identities": boards}),
+            ("alice", "add_category", {"name": "New Board category"}),
+            (
+                "alice",
+                "rotation_add_category",
+                {"identity": rotation_category, "name": "New Rotation category", "parent": ROOT_ID},
+            ),
+        ):
+            with self.subTest(command=command):
+                if command.startswith("reorder_"):
+                    arguments = arguments | {"generation": self.generation()}
+                    with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                        self.prepare("alice", command, arguments)
+                prepared, generation = self.prepare(actor, command, arguments)
+                payload = json.dumps(
+                    dict(
+                        version=2,
+                        op="execute",
+                        command=command,
+                        arguments=arguments,
+                        generation=generation,
+                        collection=collection,
+                        token=prepared["token"],
+                        confirmed=False,
+                    )
+                )
+                with patch("custom_components.vestahome.attribution_store.LIMIT", 1):
+                    result = json.loads(
+                        dispatch(
+                            self.repository,
+                            self.authority,
+                            self.actors[actor],
+                            payload,
+                            Fence(),
+                            audit,
+                        )
+                    )["result"]
+                self.assertGreater(int(self.generation()), int(generation))
+                self.assertEqual(self.request(actor, "reconcile", token=prepared["token"]), result)
+                with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                    self.request("bob", "reconcile", token=prepared["token"])
+                self.assertEqual(audit.snapshot(), before)
+
+    def test_category_names_keep_authorization_and_receipts_without_actor_stamps(self):
+        board_category = self.execute("admin", "add_category", {"name": "Board folder"})
+        rotation_folder = str(uuid4())
+        self.execute(
+            "admin",
+            "rotation_add_category",
+            dict(identity=rotation_folder, parent=ROOT_ID, name="Rotation folder"),
+        )
+        identity, revision = board_category["references"][0]
+        collection = self.request("admin", "policy")["collection"]
+        audit = AttributionStore(self.directory / "action-attribution.sqlite3")
+        audit.record(collection, (("create", "existing-author", "alice"),))
+        before = audit.snapshot()
+        for command, arguments in (
+            ("rename_category", dict(identity=identity, revision=revision, name="Boards renamed")),
+            (
+                "rotation_update_category",
+                dict(
+                    identity=rotation_folder, revision="1", name="Rotations renamed", parent=ROOT_ID
+                ),
+            ),
+        ):
+            with self.subTest(command=command):
+                with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                    self.prepare("alice", command, arguments)
+                prepared, generation = self.prepare("admin", command, arguments)
+                payload = json.dumps(
+                    dict(
+                        version=2,
+                        op="execute",
+                        command=command,
+                        arguments=arguments,
+                        generation=generation,
+                        collection=collection,
+                        token=prepared["token"],
+                        confirmed=False,
+                    )
+                )
+                with patch("custom_components.vestahome.attribution_store.LIMIT", 1):
+                    result = json.loads(
+                        dispatch(
+                            self.repository,
+                            self.authority,
+                            self.actors["admin"],
+                            payload,
+                            Fence(),
+                            audit,
+                        )
+                    )["result"]
+                self.assertEqual(
+                    self.request("admin", "reconcile", token=prepared["token"]), result
+                )
+                with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                    self.request("alice", "reconcile", token=prepared["token"])
+                self.assertEqual(audit.snapshot(), before)
+
+    def test_board_and_rotation_category_moves_reconcile_with_full_attribution_store(self):
+        board = self.create()
+        rotation = self.save("alice", board)
+        board_folder = self.execute("alice", "add_category", {"name": "Move boards"})
+        rotation_folder = str(uuid4())
+        self.execute(
+            "admin",
+            "rotation_add_category",
+            dict(identity=rotation_folder, parent=ROOT_ID, name="Move rotations"),
+        )
+        collection = self.request("alice", "policy")["collection"]
+        audit = AttributionStore(self.directory / "action-attribution.sqlite3")
+        audit.record(collection, (("create", f"record:{board['id']}:1", "alice"),))
+        before = audit.snapshot()
+        for command, row, destination in (
+            ("move", board, board_folder["references"][0][0]),
+            ("rotation_move", rotation, rotation_folder),
+        ):
+            with self.subTest(command=command):
+                arguments = self.item_arguments(row) | {"category_id": destination}
+                prepared, generation = self.prepare("alice", command, arguments)
+                payload = json.dumps(
+                    dict(
+                        version=2,
+                        op="execute",
+                        command=command,
+                        arguments=arguments,
+                        generation=generation,
+                        collection=collection,
+                        token=prepared["token"],
+                        confirmed=False,
+                    )
+                )
+                with patch("custom_components.vestahome.attribution_store.LIMIT", 1):
+                    result = json.loads(
+                        dispatch(
+                            self.repository,
+                            self.authority,
+                            self.actors["alice"],
+                            payload,
+                            Fence(),
+                            audit,
+                        )
+                    )["result"]
+                    self.assertEqual(
+                        self.request("alice", "reconcile", token=prepared["token"]), result
+                    )
+                    with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                        self.request("bob", "reconcile", token=prepared["token"])
+                self.assertEqual(audit.snapshot(), before)
+
+    def test_retention_keeps_superseded_rotation_revision_while_receipt_is_retained(self):
+        board = self.create()
+        saved = self.save("alice", board)
+        folder = str(uuid4())
+        self.execute(
+            "admin", "rotation_add_category", dict(identity=folder, parent=ROOT_ID, name="Move")
+        )
+        self.execute("alice", "rotation_move", self.item_arguments(saved) | {"category_id": folder})
+        collection = self.request("alice", "policy")["collection"]
+        identity = saved["id"]
+        expired = str(uuid4())
+        rows = (
+            (collection, "rotation_move", expired, "alice"),
+            (collection, "rotation_move", f"record:{identity}:1", "alice"),
+            (collection, "rotation_move", f"record:{identity}:2", "alice"),
+            (collection, "rotation_delete", f"record:{identity}:1", "alice"),
+        )
+        self.assertEqual(
+            _library_organization_keys(self.directory, collection, rows),
+            ((collection, "rotation_move", expired),),
+        )
+
     def test_active_native_rotation_reads_do_not_scan_deletion_attribution(self):
         board = self.create()
         saved = self.save("alice", board, board)
@@ -388,6 +606,50 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
             result["delta"]["removed"], [[item["identity"], item["revision"]] for item in targets]
         )
 
+    def test_rotation_purge_retires_only_purged_display_stamps_and_keeps_original(self):
+        board = self.create()
+        rotation = self.save("alice", board)
+        other = self.save("alice", board, name="Other rotation")
+        deleted = self.execute("alice", "rotation_delete", self.item_arguments(rotation))
+        identity, revision = deleted["references"][0]
+        arguments = dict(targets=[dict(identity=identity, revision=revision)])
+        collection = self.request("alice", "policy")["collection"]
+        audit = AttributionStore(self.directory / "action-attribution.sqlite3")
+        prepared, generation = self.prepare("alice", "rotation_purge_selected", arguments)
+        deleted_key = f"record:{identity}:{revision}"
+        other_key = f"record:{other['id']}:{other['revision']}"
+        audit.record(
+            collection,
+            (
+                ("rotation_delete", deleted_key, "alice"),
+                ("rotation_save", other_key, "alice"),
+            ),
+        )
+        payload = json.dumps(
+            dict(
+                version=2,
+                op="execute",
+                command="rotation_purge_selected",
+                arguments=arguments,
+                generation=generation,
+                collection=collection,
+                token=prepared["token"],
+                confirmed=False,
+            )
+        )
+        with patch("custom_components.vestahome.attribution_store.LIMIT", 2):
+            result = json.loads(
+                dispatch(
+                    self.repository, self.authority, self.actors["alice"], payload, Fence(), audit
+                )
+            )["result"]
+        self.assertEqual(result["affected"], 1)
+        self.assertEqual(self.request("alice", "reconcile", token=prepared["token"]), result)
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            self.request("bob", "reconcile", token=prepared["token"])
+        self.assertIsNone(audit.resolve(collection, "rotation_delete", deleted_key))
+        self.assertEqual(audit.resolve(collection, "rotation_save", other_key), "alice")
+
     def test_rotation_folder_rename_and_remove_project_member_counts(self):
         identity = str(uuid4())
         self.execute(
@@ -569,6 +831,43 @@ class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
                 identities=[*identities, str(uuid4())],
                 generation=generation,
             )
+
+    def test_move_checks_return_only_ordered_current_metadata(self):
+        board = self.create()
+        first = self.save("alice", board, name="First move check")
+        second = self.save("alice", board, name="Second move check")
+        identities = [second["id"], first["id"]]
+        generation = self.generation()
+        fields = ("id", "category_id", "revision", "trashed", "can_edit")
+        self.assertEqual(
+            self.query(
+                "alice", "rotation_metadata_batch", identities=identities, generation=generation
+            ),
+            {
+                "generation": generation,
+                "entries": [{field: row[field] for field in fields} for row in (second, first)],
+            },
+        )
+        self.assertEqual(
+            self.query(
+                "alice", "rotation_metadata_batch", identities=identities[:1], generation=generation
+            )["entries"],
+            [{field: second[field] for field in fields}],
+        )
+        with self.assertRaisesRegex(LibraryError, "unknown_rotation"):
+            self.query(
+                "alice",
+                "rotation_metadata_batch",
+                identities=[first["id"], str(uuid4())],
+                generation=generation,
+            )
+        self.create(name="Changed during preflight")
+        self.assertEqual(
+            self.query(
+                "alice", "rotation_metadata_batch", identities=identities, generation=generation
+            ),
+            {"generation": self.generation(), "entries": []},
+        )
 
     def test_peer_rotation_delta_projects_metadata_and_falls_back_for_private_save(self):
         board = self.create()

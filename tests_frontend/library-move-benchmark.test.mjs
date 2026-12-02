@@ -80,7 +80,7 @@ test('Diagnostic cannot dispatch purge or unchecked recoverable targets',async t
 
 function rotationFixture(t){
   const f=fixture(t),p=f.panel;
-  const rows=Array.from({length:4},(_,i)=>({id:'rotation-'+i,name:'Reviewed rotation '+i,revision:'1',category_id:'source',can_edit:true}));
+  const rows=Array.from({length:4},(_,i)=>({id:'rotation-'+i,name:'Reviewed rotation '+i,revision:'1',category_id:'source',can_edit:true,definition:{entries:[]}}));
   p.workspace={isConnected:true};p.getCarouselMutations=()=>p.carouselMutations;
   p.admitsCarouselGesture=()=>!p.client.unresolved&&p.library.open&&p.workspace.isConnected;
   const e=p.rotation={owner:p,active:true,rotationsNav:{open:true},showDeleted:false,scope:'rotations-source',epoch:2,

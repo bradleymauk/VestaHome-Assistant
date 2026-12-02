@@ -18,6 +18,15 @@ HA-003 implements standalone HA-owned scheduling, governed by VestaHome's
 `spec/scheduling.md`. This is not Windows/HA content sync, ownership handoff or
 the future shared occurrence/retry protocol. TODO.md owns delivery and acceptance.
 
+## Calendar navigation
+
+The Schedule/History header has a far-right `view calendars` link in both panels.
+It opens HA's `/calendar` page in a separate tab with `noopener noreferrer`,
+leaving managed drafts, selection, pending confirmations and original-only
+receipt recovery intact. It sits outside the two-tab ARIA tablist; it neither
+changes the active panel nor grants authorization or executes a schedule.
+The caption is imported from WPF's pinned AppText through the contract importer.
+
 ## Product behavior
 
 The workspace schedule command captures the complete current Playground board,

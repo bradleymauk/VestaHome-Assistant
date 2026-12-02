@@ -73,7 +73,7 @@ export class RotationCategories{
   }
   async create(drag=null){
     if(this.blocked()||drag&&(drag.epoch!==this.editor.epoch||drag.scope!==this.editor.scope))return;this.cancel(false);
-    await this.editor.run(async check=>{const created=await rotationCategoryCreation(this.editor).create(check,{prompt:()=>this.name()});check();if(!created)return;if(drag)await this.moveCurrent(drag,created.category,check,created.collection);else await this.editor.refreshSources(check);});
+    await this.editor.run(async check=>{const created=await rotationCategoryCreation(this.editor).create(check,{prompt:options=>this.name(options)});check();if(!created)return;if(drag)await this.moveCurrent(drag,created.category,check,created.collection);else await this.editor.refreshSources(check);});
   }
   async move(drag,category){
     const browser=this.editor.browser;
@@ -103,7 +103,7 @@ export class RotationCategories{
         if(!result.delta||!await this.editor.applyBrowseRotationDelta(result,source,target.id,check))await this.editor.refreshSources(check);
       }
   }
-  name(){return rotationCategoryCreation(this.editor).name();}
+  name(options){return rotationCategoryCreation(this.editor).name(null,options);}
   async remove(category){
     if(this.blocked()||!category.parent||!this.editor.navigation.categories.includes(category))return;
     const target={...category};this.cancel(false);

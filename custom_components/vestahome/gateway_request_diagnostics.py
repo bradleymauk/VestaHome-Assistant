@@ -6,9 +6,21 @@ import logging
 from .domain.library import LibraryError
 
 _LOGGER = logging.getLogger(__name__)
+_ERROR_FAMILIES = {
+    ValueError: "value",
+    TypeError: "type",
+    RuntimeError: "runtime",
+    TimeoutError: "timeout",
+    OSError: "io",
+}
 _OPERATIONS = frozenset(
     {
         "policy",
+        "categories",
+        "items",
+        "rotation_categories",
+        "rotation_items",
+        "library_peer_delta",
         "prepare",
         "execute",
         "reconcile",
@@ -23,6 +35,8 @@ _COMMANDS = frozenset(
         "rotation_save",
         "rotation_delete",
         "rotation_restore",
+        "rotation_purge",
+        "rotation_purge_selected",
         "move",
         "reorder_categories",
     }
@@ -37,6 +51,7 @@ _REASONS = frozenset(
         "connected_library_changed",
         "stale_generation",
         "stale_revision",
+        "stale_page",
         "unknown_rotation",
         "unknown_rotation_category",
         "unavailable_rotation_source",
@@ -69,9 +84,10 @@ def failure(payload, error, phase):
         else "other"
     )
     _LOGGER.warning(
-        "Gateway request failed: phase=%s operation=%s command=%s reason=%s",
+        "Gateway request failed: phase=%s operation=%s command=%s reason=%s family=%s",
         phase if phase in {"admission", "dispatch", "delivery"} else "other",
         operation,
         command,
         reason,
+        "library" if isinstance(error, LibraryError) else _ERROR_FAMILIES.get(type(error), "other"),
     )

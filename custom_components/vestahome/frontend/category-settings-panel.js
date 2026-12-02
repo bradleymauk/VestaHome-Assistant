@@ -4,6 +4,8 @@ import {BOARD_LABELS,UI_LABELS,ROTATION_LABELS,boardCategoryDeleteHelp} from './
 import {libraryError} from './library-client.js';
 import {libraryOrder,moveLibraryIdentity,insertLibraryIdentity} from './library-panel.js';
 import {dialogChrome,savedFeedback,dismissRowEditOnOutsidePointer} from './dialog-chrome.js';
+import {categoryNameConflict} from './library-names.js';
+import {addCategoryOnEnter,showCategoryNameConflict} from './category-name-feedback.js';
 import {editButton,trashButton} from './library-icons.js';
 import {SAVE_CATEGORY_ADD,libraryDragPreview,reconcileCategoryRows} from './library-layout.js';
 export {reconcileCategoryRows} from './library-layout.js';
@@ -31,18 +33,19 @@ export class CategorySettingsPanel {
     this.q('[data-category-status]').className='muted';
     this.helpId='settings-'+noun+'-category-drag-help';this.q('.settings-accessible-help').id=this.helpId;
     this.q('[data-category-error]').id='settings-'+noun+'-category-error';
-    this.create=document.createElement('dialog');this.create.className='durable-library settings-category-create';this.create.dataset.compactCategory='';
+    this.create=document.createElement('dialog');this.create.className='durable-library settings-category-create';this.create.dataset.compactCategory='';this.create.dataset.addLibraryCategory='';
     this.create.setAttribute('aria-label',UI_LABELS.AddLibraryCategoryHeading);
-    this.create.innerHTML=`<h2>${UI_LABELS.AddLibraryCategoryHeading}</h2><form><input maxlength="80" aria-label="${UI_LABELS.CategoryName}"><p data-create-error class="error" role="alert"></p><footer><button type="button" data-create-cancel>${UI_LABELS.Cancel}</button><button type="submit" class="primary">${SAVE_CATEGORY_ADD}</button></footer></form>`;
+    this.create.innerHTML=`<h2>${UI_LABELS.AddLibraryCategoryHeading}</h2><form><input data-category-name maxlength="80" aria-label="${UI_LABELS.CategoryName}"><p data-create-error data-error class="error" role="alert"></p><footer><button type="button" data-create-cancel>${UI_LABELS.Cancel}</button><button type="submit" class="primary">${SAVE_CATEGORY_ADD}</button></footer></form>`;
     this.workspace.shadowRoot.append(this.create);dialogChrome(this.create,'[data-create-cancel]');
     this.create.querySelector('[data-create-cancel]').onclick=()=>this.create.close();
     this.create.querySelector('form').onsubmit=event=>{event.preventDefault();this.add();};
+    this.create.querySelector('input').onkeydown=event=>addCategoryOnEnter(event,this.create.querySelector('[type="submit"]'));
     this.create.onclose=()=>{this.create.querySelector('input').value='';this.create.querySelector('[data-create-error]').textContent='';if(this.active())this.q('[data-category-add]').focus();};
-    this.q('[data-category-add]').onclick=()=>{if(this.locked())return;this.create.querySelector('[data-create-error]').textContent='';this.create.showModal();this.create.querySelector('input').focus();};
+    this.q('[data-category-add]').onclick=()=>{if(this.locked())return;this.create.querySelector('[data-create-error]').textContent='';this.create.showModal();this.syncCreateName();this.create.querySelector('input').focus();};
     this.q('[data-category-refresh]').onclick=()=>this.open();
     this.q('[data-category-outcome]').onclick=()=>this.outcome(false);this.q('[data-category-retry]').onclick=()=>this.outcome(true);
     this.host.onkeydown=event=>{if(event.isComposing||event.repeat)return;if(event.key==='Escape'&&this.drag){event.preventDefault();event.stopPropagation();this.clearDrag();}else if(event.key==='Escape'&&(this.editing||this.removing)){event.preventDefault();event.stopPropagation();this.editing=this.removing=null;this.draw();}};
-    this.create.querySelector('input').oninput=()=>{setFieldError(this.create.querySelector('input'));this.create.querySelector('[data-create-error]').textContent='';};
+    this.create.querySelector('input').oninput=()=>this.syncCreateName();
     dismissRowEditOnOutsidePointer(this.settings.dialog,{
       row:()=>[...this.host.querySelectorAll('[data-category-id]')].find(row=>row.dataset.categoryId===this.editing),
       blocked:()=>!this.active()||this.locked()||this.create.open,
@@ -63,7 +66,8 @@ export class CategorySettingsPanel {
     this.q('[data-category-add]').disabled=locked;
     for(const button of this.host.querySelectorAll('.settings-category-actions button'))button.disabled=this.managementLocked();
     for(const input of this.host.querySelectorAll('input'))input.disabled=locked;
-    for(const button of this.create.querySelectorAll('button[type="submit"],input'))button.disabled=locked;
+    this.create.querySelector('input').disabled=locked;
+    this.create.querySelector('[type="submit"]').disabled=locked||!this.validCreateName();
     const idle=!this.busy&&!this.library.working&&!this.client.busy;
     this.q('[data-category-refresh]').disabled=!idle||Boolean(this.editing);this.q('[data-category-refresh]').title=this.editing?UI_LABELS.RefreshNeedsSavedDraft:UI_LABELS.DiagnosticsRefresh;
     this.readRetry?.sync();
@@ -157,7 +161,10 @@ export class CategorySettingsPanel {
     await this.commit('delete_category',{identity:fresh.id,revision:fresh.revision,generation:page.generation,disposition},valid);await this.read(null,valid);
   });}
   confirmRemoval(entry){return categoryDeleteReview(this,ROTATION_LABELS.DeleteCategoryHeading.replace('{0}',entry.name),boardCategoryDeleteHelp(entry.active_count),[[BOARD_LABELS.KeepBoardsInSaved,'keep','Primary'],[BOARD_LABELS.DeleteAllBoards,'delete','Destructive']]);}
-  add(){if(this.locked()||!this.create.open)return;return this.run(async valid=>{const name=this.library.names.normalize(this.create.querySelector('input').value);await this.commit('add_category',{name},valid);await this.read(null,valid);this.create.close();});}
+  createNameConflict(){return categoryNameConflict(this.library.names,this.create.querySelector('input').value,(this.page?.entries??[]).flatMap(row=>row.display_name?[row.name,row.display_name]:[row.name]));}
+  validCreateName(){try{this.library.names.normalize(this.create.querySelector('input').value);return !this.createNameConflict();}catch{return false;}}
+  syncCreateName(){const input=this.create.querySelector('input');showCategoryNameConflict(input,this.create.querySelector('[data-create-error]'),this.createNameConflict());this.create.querySelector('[type="submit"]').disabled=this.locked()||!this.validCreateName();}
+  add(){if(this.locked()||!this.create.open||!this.validCreateName())return;return this.run(async valid=>{const name=this.library.names.normalize(this.create.querySelector('input').value);await this.commit('add_category',{name},valid);await this.read(null,valid);this.create.close();});}
   rename(entry,value){if(this.locked()||entry.id===this.library.savedId)return;return this.run(async valid=>{const name=this.library.names.normalize(value),button=[...this.q('[data-category-rows]').querySelectorAll('button')].find(button=>button.textContent===UI_LABELS.Save);await this.commit('rename_category',{identity:entry.id,revision:entry.revision,name},valid);await savedFeedback(button);valid();await this.read(this.page.cursor,valid);});}
   reorder(entry,direction,drop=null){if(this.locked()||entry.id===this.library.savedId||!this.page)return;const snapshot=this.page;return this.run(async valid=>{
     const order=this.client.owned?snapshot:await libraryOrder(this.client,'page_categories',{},valid);

@@ -251,6 +251,7 @@ async def async_setup_library(hass):
     """Initialize one domain owner; no board I/O, credentials or automatic repair."""
     from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 
+    from .attribution_store import AttributionStore
     from .setup_diagnostics import library_setup_stage as setup_stage
 
     if DATA_KEY in hass.data:
@@ -258,10 +259,13 @@ async def async_setup_library(hass):
     repository = InstallationRepository(
         hass.config.path(DOMAIN, "library.sqlite3"), connected_fresh=True
     )
+    attribution = AttributionStore(hass.config.path(DOMAIN, "action-attribution.sqlite3"))
     owner = LibraryHost(
         repository,
         lambda call: _retained_executor_job(hass, call),
-        history=HistoryInstallation(hass.config.path(DOMAIN, "history.sqlite3")),
+        history=HistoryInstallation(
+            hass.config.path(DOMAIN, "history.sqlite3"), attribution=attribution
+        ),
         templates=TemplateStore(hass.config.path(DOMAIN, "templates.sqlite3")),
         schedules=ScheduleStore(hass.config.path(DOMAIN, "schedules.sqlite3")),
     )
@@ -270,11 +274,7 @@ async def async_setup_library(hass):
 
     owner.profiles = UserProfiles(hass.config.path(DOMAIN, "user-profiles.json"))
     owner.service.legacy_profiles = owner.profiles
-    from .attribution_store import AttributionStore
-
-    owner.service.attribution_store = AttributionStore(
-        hass.config.path(DOMAIN, "action-attribution.sqlite3")
-    )
+    owner.service.attribution_store = attribution
     from .native_removals import FILENAME, NativeRemovals
 
     owner.native_removals = NativeRemovals(hass.config.path(DOMAIN, FILENAME))

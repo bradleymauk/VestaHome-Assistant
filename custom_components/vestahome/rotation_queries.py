@@ -21,7 +21,7 @@ def parse(value):
     required = {"version", "op", "collection"}
     if op == "rotation_blank_source":
         pass
-    elif op == "rotation_get_batch":
+    elif op in {"rotation_get_batch", "rotation_metadata_batch"}:
         required |= {"identities", "generation"}
     elif op in {"rotation_get", "rotation_metadata"}:
         required.add("identity")
@@ -46,9 +46,10 @@ def parse(value):
     result = dict(op=op, collection=_identity(value["collection"]))
     if "presentation" in required:
         result["presentation"] = value["presentation"]
-    if op == "rotation_get_batch":
+    if op in {"rotation_get_batch", "rotation_metadata_batch"}:
         identities = value["identities"]
-        if type(identities) is not list or not 2 <= len(identities) <= ROTATION_BATCH_SIZE:
+        minimum = 1 if op == "rotation_metadata_batch" else 2
+        if type(identities) is not list or not minimum <= len(identities) <= ROTATION_BATCH_SIZE:
             raise LibraryError("invalid_library_request")
         result["identities"] = tuple(_identity(identity) for identity in identities)
         if len(set(result["identities"])) != len(identities):
@@ -152,6 +153,14 @@ def query(catalog, access, request, *, page_bytes=PAGE_BYTES):
         return dict(generation=str(generation), entries=rows)
     if request["op"] == "rotation_metadata":
         return metadata.read(catalog, access, request["identity"])
+    if request["op"] == "rotation_metadata_batch":
+        generation = catalog.records.generation
+        entries = (
+            metadata.move_checks(catalog, access, request["identities"])
+            if generation == request["generation"]
+            else []
+        )
+        return dict(generation=str(generation), entries=entries)
     generation = catalog.records.generation
     scope, cursor = query_scope(access, request), request["cursor"]
     check_cursor(cursor, collection, generation, scope, "stale_rotation_cursor")

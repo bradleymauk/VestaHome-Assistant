@@ -4,7 +4,13 @@ import json
 import unittest
 from unittest.mock import patch
 
-from custom_components.vestahome.library_read_timing import encode, execute, query, scheduled_read
+from custom_components.vestahome.library_read_timing import (
+    encode,
+    execute,
+    log_browser_bulk_timing,
+    query,
+    scheduled_read,
+)
 from tests.test_animation_player import SocketFreeTestLoop
 
 LOGGER = "custom_components.vestahome.library_read_timing"
@@ -12,6 +18,31 @@ LOGGER = "custom_components.vestahome.library_read_timing"
 
 class LibraryReadTimingTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
+
+    def test_browser_bulk_summary_logs_only_bounded_aggregate_fields(self):
+        sample = dict(
+            kind="boards",
+            requested=70,
+            verified=70,
+            outcome="settled",
+            firstReceiptMs=110,
+            lastReceiptMs=5600,
+            settledMs=5700,
+            countPaintMs=5731.5,
+        )
+        with self.assertLogs(LOGGER, "DEBUG") as logs:
+            self.assertTrue(log_browser_bulk_timing(sample))
+        self.assertIn('"verified": 70', logs.output[0])
+        self.assertIn('"countPaintMs": 5731.5', logs.output[0])
+        with self.assertNoLogs(LOGGER, "DEBUG"):
+            for changes in (
+                {"board": "PRIVATE"},
+                {"verified": 69},
+                {"settledMs": float("nan")},
+                {"countPaintMs": 5000},
+                {"firstReceiptMs": True},
+            ):
+                self.assertFalse(log_browser_bulk_timing({**sample, **changes}))
 
     async def test_rotation_move_worker_timings_preserve_admission_and_redact_payload(self):
         for op in ("prepare", "execute"):

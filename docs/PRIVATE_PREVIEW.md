@@ -135,8 +135,8 @@ Their behavior belongs to their recorded source identity, not this implementatio
 Their original package instructions remain inside the unchanged artifact.
 
 The current static graph is fifteen files: index.html plus the fourteen modules
-declared by tools/build_private_preview.py. library-review.js is only a loopback
-transport; schedule-review.js is no longer a product/static module. Static hosting
+declared by tools/build_private_preview.py. tests_frontend/library-review.js is
+the loopback transport and is packaged only for the private preview. Static hosting
 on HA cannot provide the local synthetic storage endpoint or page capability.
 The page warns about that limitation and refuses HA/remote-origin storage calls;
 there is no fallback to a parallel Library. Static editor-only viewing is not

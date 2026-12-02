@@ -24,6 +24,15 @@ from tests.test_animation_player import SocketFreeTestLoop
 class LibraryServiceTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = SocketFreeTestLoop
 
+    async def test_storage_diagnostics_use_the_retained_reader_and_respect_backup_admission(self):
+        await self.service.async_start()
+        result = await self.service.async_storage_diagnostics()
+        self.assertEqual(result["boards"], (0, 0))
+        self.assertIsNone(result["attribution"]["used"])
+        await self.service.async_pause_for_backup()
+        with self.assertRaisesRegex(LibraryStorageError, "library_busy"):
+            await self.service.async_storage_diagnostics()
+
     async def test_native_projection_refusal_does_not_poison_storage_or_weaken_integrity(self):
         from custom_components.vestahome.native_read import NativeRead
 
@@ -69,6 +78,15 @@ class LibraryServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.service.state, "failed")
         self.assertIn("phase=ready reason=other", logs.output[0])
         self.assertNotIn("Private synthetic", "\n".join(logs.output))
+        await self.service.async_start()
+
+        def attribution_refused():
+            raise LibraryStorageError("attribution_unavailable")
+
+        with self.assertLogs("custom_components.vestahome.library_service", level="ERROR") as known:
+            with self.assertRaisesRegex(LibraryStorageError, "attribution_unavailable"):
+                await self.service._read(attribution_refused)
+        self.assertIn("phase=ready reason=attribution_unavailable", known.output[0])
         await self.service.async_start()
         with patch(
             "custom_components.vestahome.library_service._LOGGER.error",

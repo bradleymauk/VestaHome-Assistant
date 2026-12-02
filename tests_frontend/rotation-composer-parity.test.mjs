@@ -5,6 +5,7 @@ import {RotationComposerLayout} from '../custom_components/vestahome/frontend/ro
 import {RotationTargetPreview} from '../custom_components/vestahome/frontend/rotation-target-preview.js';
 import {RotationEditor} from '../custom_components/vestahome/frontend/rotation-editor.js';
 import {RotationCarousel} from '../custom_components/vestahome/frontend/rotation-components.js';
+import {friendlyDateTime} from '../custom_components/vestahome/frontend/date-display.js';
 
 const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 
@@ -13,6 +14,24 @@ test('Rotation navigation always chooses one section and cancels inline category
   editor.chooseNavigation('rotations');assert.equal(editor.boardsNav.open,false);assert.equal(editor.rotationsNav.open,true);
   editor.chooseNavigation('boards');assert.equal(editor.boardsNav.open,true);assert.equal(editor.rotationsNav.open,false);assert.deepEqual(calls,['cancel','read','cancel','clear']);
   editor.owner.working=true;editor.chooseNavigation('rotations');assert.equal(editor.boardsNav.open,true);assert.equal(editor.rotationsNav.open,false);
+});
+
+test('Rotation expander reads at the next Saved move receipt without waiting for the batch',async()=>{
+  let checkpoint,reads=0;
+  const header={};
+  const editor=Object.assign(Object.create(RotationEditor.prototype),{
+    active:true,epoch:1,owner:{working:true,client:{unresolved:false},queueSavedMoveTab(button,open){
+      assert.equal(button,header);checkpoint=open;return true;
+    }},
+    navigation:{loaded:true},boardsNav:{open:true},rotationsNav:{open:false,querySelector:()=>header},
+    refreshSources:(check,reason)=>{check();assert.equal(reason,'navigation');reads++;},sync:()=>{},
+  });
+  await editor.chooseNavigation('rotations');
+  assert.equal(editor.rotationsNav.open,false);
+  await checkpoint(()=>{});
+  assert.equal(editor.rotationsNav.open,true);
+  assert.equal(editor.boardsNav.open,false);
+  assert.equal(reads,1);
 });
 const event=(target,extra={})=>({target,clientX:2,clientY:2,preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;},...extra});
 function composer(document){
@@ -38,13 +57,36 @@ function composer(document){
   const transition=recordNode();transition.dataset.transition='';host.append(transition);
   library.append(recordNode('footer'));
   const source=recordNode('button');source.dataset.item=id(20);library.append(source);const workspace={isConnected:true,ownerDocument:document,shadowRoot:recordNode()},calls=[];
-  const editor=Object.assign(Object.create(RotationEditor.prototype),{owner:{workspace,library,working:false,client:{unresolved:false},pageEntries:[{id:id(20)}]},host,target,active:true,epoch:1,boardsNav:{open:true},entries:[{id:id(1),board:id(20),message:{same:true},transition:{strategy:'wave'}},{id:id(2),board:id(20),message:{same:true},transition:{strategy:'row'}}],selected:id(1),async add(identity){calls.push(identity);}});
+  const editor=Object.assign(Object.create(RotationEditor.prototype),{owner:{workspace,library,working:false,client:{unresolved:false},galleryReady:true,pageEntries:[{id:id(20),can_move:false}]},host,target,active:true,epoch:1,boardsNav:{open:true},entries:[{id:id(1),board:id(20),message:{same:true},transition:{strategy:'wave'}},{id:id(2),board:id(20),message:{same:true},transition:{strategy:'row'}}],selected:id(1),async add(identity){calls.push(identity);}});
   editor.carousel=new RotationCarousel(carouselHost,()=>{});let layout;editor.render=()=>{editor.carousel.render(editor.entries,editor.selected);layout?.sync();};layout=new RotationComposerLayout(editor);editor.layout=layout;editor.render();return {editor,layout,source,calls,fields};
 }
 
 test('Composer rehosts timing/publication/save controls, hides inline names and provides the shared empty/minimum hint',()=>withRecordDom(document=>{
-  const {editor,layout,fields}=composer(document),footer=layout.footer;assert.equal(footer.parentElement.tag,'footer');assert.equal(editor.host.contains(footer),false);assert.equal(footer.children[0],editor.target.parentElement);assert.equal(footer.querySelector('[data-frequency]').closest('label').parentElement.className,'rotation-timing-group');assert.equal(fields.hidden,true);assert.equal(editor.host.querySelector('[data-left]').hidden,true);assert.equal(footer.querySelector('[data-save]').dataset.buttonFamily,'Icon');assert.equal(editor.host.querySelector('[data-new]').parentElement,editor.host.querySelector('[data-add]').parentElement);assert.equal(layout.clear.textContent,'clear');
-  editor.entries=[];editor.render();assert.equal(layout.empty.hidden,false);assert.match(layout.minimum.textContent,/at least two/);assert.match(footer.querySelector('[data-now]').title,/at least two/);editor.entries=[{id:id(1),message:{}}];editor.render();assert.equal(layout.empty.hidden,true);assert.match(layout.minimum.textContent,/at least two/);
+  const {editor,layout,fields}=composer(document),footer=layout.footer;assert.equal(footer.parentElement.tag,'footer');assert.equal(editor.host.contains(footer),false);assert.equal(footer.children[0],editor.target.parentElement);assert.equal(footer.querySelector('[data-frequency]').closest('label').parentElement.className,'rotation-timing-group');assert.equal(fields.hidden,true);assert.equal(editor.host.querySelector('[data-left]').hidden,true);assert.equal(footer.querySelector('[data-save]').dataset.buttonFamily,'Icon');
+  const preview=editor.host.querySelector('.rotation-draft-preview'),caption=preview.querySelector('.rotation-preview-caption');
+  assert.equal(layout.clear.parentElement,caption.parentElement);assert.equal(caption.parentElement.parentElement,preview);assert.equal(layout.clear.textContent,'clear');
+  assert.equal(layout.clear.hidden,false);assert.equal(layout.clear.disabled,false);
+  editor.entries=[];editor.markDraftClean();editor.render();
+  assert.equal(layout.clear.hidden,true);assert.equal(layout.clear.disabled,true);assert.equal(caption.parentElement.parentElement,preview);
+  assert.equal(layout.empty.hidden,false);assert.match(layout.minimum.textContent,/at least two/);assert.match(footer.querySelector('[data-now]').title,/at least two/);
+  const frequency=footer.querySelector('[data-frequency]'),defaultFrequency=frequency.value;
+  frequency.value='10';frequency.listeners.get('change')();assert.equal(layout.clear.hidden,false);
+  frequency.value=defaultFrequency;frequency.listeners.get('input')();assert.equal(layout.clear.hidden,true);
+  editor.entries=[{id:id(1),message:{}}];editor.render();
+  assert.equal(layout.clear.hidden,false);assert.equal(layout.empty.hidden,true);assert.match(layout.minimum.textContent,/at least two/);
+  editor.owner.working=true;layout.sync();assert.equal(layout.clear.hidden,false);assert.equal(layout.clear.disabled,true);
+}));
+
+test('Board carousel copies a read-only source into the empty rotation draft',()=>withRecordDom(async document=>{
+  const {editor,layout,source,calls}=composer(document),data=new Map();
+  editor.entries=[];editor.render();
+  const transfer={clearData:()=>data.clear(),setData:(key,value)=>data.set(key,value),getData:key=>data.get(key)};
+  assert.equal(editor.startSourceDrag(event(source,{dataTransfer:transfer})),true);
+  const drop=event(layout.emptyCarousel,{dataTransfer:transfer});
+  editor.host.ondragover(drop);
+  assert.equal(drop.prevented,true);assert.equal(transfer.dropEffect,'copy');
+  await editor.host.ondrop(drop);
+  assert.deepEqual(calls,[source.dataset.item]);assert.equal(editor.dragSource,null);
 }));
 
 test('Browse keeps the same footer and target while saved timing cannot dirty the draft',()=>withRecordDom(document=>{
@@ -58,7 +100,7 @@ test('Browse keeps the same footer and target while saved timing cannot dirty th
 }));
 
 test('The shared footer publishes and schedules the verified selected rotation, never the hidden draft',()=>{
-  const row={id:'saved',available:true},calls=[],editor=Object.assign(Object.create(RotationEditor.prototype),{rotationsNav:{open:true},savedSelect:{value:'saved'},browser:{records:new Map([['saved',row]]),current:value=>value===row},publish:value=>calls.push(['publish',value]),scheduleInline:value=>calls.push(['schedule',value]),schedule:()=>calls.push(['draft-schedule'])});
+  const row={id:'saved',available:true},calls=[],editor=Object.assign(Object.create(RotationEditor.prototype),{rotationsNav:{open:true},savedSelect:{value:'saved'},browser:{records:new Map([['saved',row]]),current:value=>value===row},publish:value=>calls.push(['publish',value]),schedule:value=>calls.push(['schedule',value])});
   editor.publishFromFooter();editor.scheduleMode=true;editor.publishFromFooter();assert.deepEqual(calls,[['publish',row],['schedule',row]]);editor.savedSelect.value='missing';editor.publishFromFooter();assert.equal(calls.length,2);
 });
 
@@ -73,8 +115,8 @@ test('Browse inline scheduling captures the saved definition and rejects changed
     const editor=Object.assign(Object.create(RotationEditor.prototype),{host,active:true,entries:[],rotationsNav:{open:true},savedSelect:{value:row.id},target:{value:'board'},scheduleMode:true,
       owner:{workspace:{schedulePanel:panel}},layout:{scheduleTiming:{local:{value:'2026-11-21T12:00',reportValidity:()=>true},repeat:{value:'once'}}},browser:{records:new Map([[row.id,row]]),current:value=>value===row,authorized:()=>true},
       run:action=>action(()=>{}),async activateTarget(){if(mode==='selection')this.savedSelect.value='other';if(mode==='definition')row.definition.frequency_minutes=20;return 'board';},definition(){assert.fail('Browse cannot schedule the hidden draft.');}});
-    if(mode==='valid'){await editor.scheduleInline(row);assert.equal(sent.length,1);assert.deepEqual(sent[0].message.definition,row.definition);assert.notEqual(sent[0].message.definition,row.definition);}
-    else{await assert.rejects(editor.scheduleInline(row),{code:'library_session_changed'});assert.equal(sent.length,0);}
+    if(mode==='valid'){await editor.schedule(row);assert.equal(sent.length,1);assert.deepEqual(sent[0].message.definition,row.definition);assert.notEqual(sent[0].message.definition,row.definition);}
+    else{await assert.rejects(editor.schedule(row),{code:'library_session_changed'});assert.equal(sent.length,0);}
   }
 }));
 
@@ -94,7 +136,7 @@ test('Busy, unresolved, retired menu callbacks and IME/repeated shortcuts cannot
 }));
 
 test('Zero/one-occurrence actions and the Color Field source are refused before any operation/read',async()=>{
-  for(const count of [0,1]){const editor=Object.assign(Object.create(RotationEditor.prototype),{entries:Array.from({length:count},()=>({})),owner:{working:false,client:{unresolved:false}},run(){assert.fail('Minimum must be checked before admission');}});await editor.save();await editor.publish();await editor.schedule();}
+  for(const count of [0,1]){const editor=Object.assign(Object.create(RotationEditor.prototype),{entries:Array.from({length:count},()=>({})),owner:{working:false,client:{unresolved:false},workspace:{}},run(){assert.fail('Minimum must be checked before admission');}});await editor.save();await editor.publish();await editor.schedule();}
   const editor={active:true,entries:[],run(){assert.fail('Color Field must not be read');}};await RotationEditor.prototype.add.call(editor,'b34fa6e0-4d76-4fcb-9f82-51dad74b0001');
 });
 
@@ -122,9 +164,13 @@ test('Unchanged target control updates retain the live preview and still synchro
   const {editor,preview,workspace,painted}=targetFixture(document);let pickerSyncs=0;editor.target.syncSelectionPicker=()=>pickerSyncs++;
   preview.update();const count=painted.length;
   for(let index=0;index<30;index++)preview.update();assert.equal(painted.length,count);assert.equal(pickerSyncs,31);
+  assert.match(preview.dot.title,/Last checked: not yet checked$/);
+  const observed='2026-11-21T12:30:00Z';workspace.session.state.last_observed_at=observed;preview.update();
+  assert.equal(preview.dot.title,`${preview.preview.title}\nLast checked: ${friendlyDateTime(observed)}`);
+  assert.equal(preview.dot.getAttribute('aria-label'),preview.dot.title);assert.equal(painted.length,count);
   workspace.session.state.current.board='changed in place';preview.update();assert.equal(painted.length,count+1);
   workspace.session={...workspace.session};preview.update();assert.equal(painted.length,count+2);
-  workspace._hass={connection:{connected:false}};preview.update();assert.equal(preview.dot.dataset.state,'unavailable');
+  workspace._hass={connection:{connected:false}};preview.update();assert.equal(preview.dot.dataset.state,'unavailable');assert.doesNotMatch(preview.dot.title,/Last checked/);
   workspace._hass.connection.connected=true;preview.update();assert.equal(painted.length,count+3);
   workspace.session.ready=false;preview.update();assert.equal(preview.preview.children.length,0);assert.equal(preview.dot.dataset.state,'unavailable');
   workspace.session.ready=true;preview.update();assert.equal(painted.length,count+4);

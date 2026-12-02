@@ -24,17 +24,20 @@ public static partial class AppText
     public const string RotationName = "Rotation name";
     public const string RotationNameExists = "A saved rotation with this name already exists";
     public const string RotationRemove = "remove";
-    public const string RotationEmpty = "no boards included\n\ndrag or add at least 2 boards to create a rotation";
+    public const string RotationRecordEmpty = "no boards included";
+    public const string RotationEmptyCreationHelp = "drag or add at least 2 boards to create a rotation";
 
     #endregion
 
     #region WPF only
 
+    public const string RotationEmpty = RotationRecordEmpty + "\n\n" + RotationEmptyCreationHelp;
     public const string RotationCopyToEditor = "copy rotation to editor";
     public const string RotationClearEditor = "clear rotation editor";
 
     public const string RotationDeliveryGap = "Some rotation publication notifications could not be recovered.";
     public const string DeletedUnavailable = "Deleted could not be refreshed.";
+    public const string DeletedRotationPurgeReviewExpired = "The reviewed rotations or access changed. Select the rotations again to confirm deletion.";
     public const string DeletedDateUnavailable = "date unavailable";
     public const string RotationPurgeReview = "Permanently delete the selected rotation? Its saved content cannot be restored. Publication History is retained.";
     public const string DeleteRotationConfirmation = "Delete the selected rotation?";

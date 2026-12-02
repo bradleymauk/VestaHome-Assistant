@@ -67,7 +67,7 @@ class NativeRead:
         ):
             raise NativeScopeChanged("Native metadata ownership changed.")
 
-    async def schedules(self, projection=None):
+    async def schedules(self, projection=None, *, calendar=False):
         self.check()
 
         def project():
@@ -91,14 +91,26 @@ class NativeRead:
                     != self.service._startup_collection
                 ):
                     raise LibraryError("native_metadata_unavailable")
-                rows = [
-                    {
+                author = self._schedule_author(access, state) if calendar else None
+                rows = []
+                for row in state["entries"]:
+                    owner = row.get("ownership", {})
+                    private = owner.get("private", False)
+                    if private and not calendar:
+                        continue
+                    result = {
                         key: row[key]
                         for key in ("id", "target_id", "local", "zone", "repeat", "state")
                     }
-                    for row in state["entries"]
-                    if not row.get("ownership", {}).get("private", False)
-                ]
+                    if author is not None:
+                        result.update(private=private, author=author(row, owner))
+                        if not private and (message := row.get("message")) is not None:
+                            result["publication_type"] = (
+                                "rotation"
+                                if type(message) is dict and message.get("kind") == "rotation"
+                                else "board"
+                            )
+                    rows.append(result)
             targets = (
                 self.targets
                 if self.connected is not None
@@ -120,6 +132,45 @@ class NativeRead:
         result = await self.service._read(project)
         self.check()
         return result
+
+    def _schedule_author(self, access, state):
+        from .connected_role_store import canonical
+        from .publication_author import ASSISTANT_ACTOR, PREFIX
+        from .user_profiles import ASSISTANT_NAME
+
+        if access is not None:
+            roles = self.library.authority.store.read()
+            profiles = roles.get("customizations", {})
+
+            def connected_author(_row, owner):
+                if "creator" not in owner:
+                    return None
+                creator = owner["creator"]
+                if creator is None or creator == ASSISTANT_ACTOR:
+                    return ASSISTANT_NAME
+                if computer := roles["computers"].get(creator):
+                    return profiles.get(canonical(roles, computer["group"]), {}).get("name")
+                return None
+
+            return connected_author
+
+        audit = self.service.attribution_store
+        scope = state.get("store_id")
+        actors = (
+            {
+                subject: actor
+                for row_scope, action, subject, actor in audit.snapshot() or ()
+                if row_scope == scope and action == "schedule_creator"
+            }
+            if audit is not None and scope is not None
+            else {}
+        )
+
+        def local_author(row, _owner):
+            actor = actors.get(row["id"])
+            return ASSISTANT_NAME if actor is not None and not actor.startswith(PREFIX) else None
+
+        return local_author
 
     async def rotation_status(self, entry_id):
         self.check()
@@ -208,5 +259,6 @@ async def calendar_events(hass, entry_id, start, end):
     return await NativeRead(hass).schedules(
         lambda rows, targets: schedule_occurrences(
             rows, {key: value for key, value in targets.items() if value == entry_id}, start, end
-        )
+        ),
+        calendar=True,
     )

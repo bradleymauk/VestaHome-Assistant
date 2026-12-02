@@ -61,10 +61,27 @@ class BoardScheduleCalendar(CoordinatorEntity, CalendarEntity):
                 CalendarEvent(
                     start=row["start"],
                     end=row["end"],
-                    summary="Scheduled board publication",
+                    summary=(
+                        "Private scheduled publication"
+                        if row["private"]
+                        else "Scheduled board publication"
+                    ),
+                    description=self._description(row),
                     uid=row["uid"],
                 )
                 for row in events
             ]
         except Exception:
             raise HomeAssistantError("VestaHome schedule calendar is unavailable.") from None
+
+    def _description(self, row):
+        details = []
+        if title := getattr(self.entry, "title", None):
+            details.append(f"Target board: {title}")
+        if row["author"]:
+            details.append(f"Scheduled by: {row['author']}")
+        if row["repeat"] in ("daily", "weekly"):
+            details.append(f"Repeats: {row['repeat'].capitalize()}")
+        if not row["private"] and row["publication_type"]:
+            details.append(f"Publication type: {row['publication_type'].capitalize()}")
+        return "\n".join(details)

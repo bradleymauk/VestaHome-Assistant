@@ -20,6 +20,7 @@ from custom_components.vestahome.attribution_store import AttributionStore, attr
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.history import HistoryError
 from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.domain.publication import PublishStatus
 from custom_components.vestahome.domain.scheduling import ScheduleError
 from custom_components.vestahome.history_publication import publish_playground
 from custom_components.vestahome.history_repository import HistoryRepository
@@ -34,6 +35,8 @@ _CRASH = """
 import json,os,sys
 from pathlib import Path
 from custom_components.vestahome.attribution_store import AttributionStore,attributed
+from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.library_repository import SqliteLibrary
 from custom_components.vestahome.library_catalog_repository import CatalogRepository
 from custom_components.vestahome.library_receipts import OperationToken
@@ -44,8 +47,8 @@ library=CatalogRepository(path,Path('custom_components/vestahome/graphic-catalog
 library.validate_startup()
 token=OperationToken(*json.loads(raw))
 setattr(library,'_'+mode+'_commit',lambda *args:os._exit(73))
-with attributed(AttributionStore(audit),'creator','add_category',token.nonce):
-    library.execute(token,'add_category','Crash category')
+with attributed(AttributionStore(audit),'creator','create',token.nonce):
+    library.execute(token,'create',name='Crash board',category_id=SAVED_CATEGORY_ID,message=LogicalMessage.blank())
 """
 
 
@@ -57,7 +60,12 @@ class AttributionCases(CatalogStorageFixture):
         scope = library.validate_startup().collection_id
         for mode in ("before", "after"):
             with self.subTest(mode=mode):
-                token = library.prepare("add_category", "Crash category")
+                token = library.prepare(
+                    "create",
+                    name="Crash board",
+                    category_id=SAVED_CATEGORY_ID,
+                    message=LogicalMessage.blank(),
+                )
                 child = subprocess.run(
                     [
                         sys.executable,
@@ -80,7 +88,7 @@ class AttributionCases(CatalogStorageFixture):
                 library.validate_startup()
                 self.assertEqual(library.reconcile(token) is not None, mode == "after")
                 self.assertEqual(
-                    AttributionStore(audit.path).resolve(scope, "add_category", token.nonce),
+                    AttributionStore(audit.path).resolve(scope, "create", token.nonce),
                     "creator" if mode == "after" else None,
                 )
 
@@ -135,34 +143,40 @@ class AttributionCases(CatalogStorageFixture):
     def test_budget_corrupt_version_and_missing_sidecar_refuse_content_commit(self):
         library = self.library()
         audit = AttributionStore(self.root / "attribution.sqlite3")
-        token = library.prepare("add_category", "Synthetic category")
-        with attributed(audit, "user", "add_category", token.nonce):
+        arguments = dict(
+            name="Synthetic board", category_id=SAVED_CATEGORY_ID, message=LogicalMessage.blank()
+        )
+        token = library.prepare("create", **arguments)
+        with attributed(audit, "user", "create", token.nonce):
             with patch("custom_components.vestahome.attribution_store.LIMIT", 1):
                 with self.assertRaises(LibraryStorageError):
-                    library.execute(token, "add_category", "Synthetic category")
+                    library.execute(token, "create", **arguments)
             self.assertIsNone(library.reconcile(token))
             self.assertIsNone(
-                audit.resolve(library.validate_startup().collection_id, "add_category", token.nonce)
+                audit.resolve(library.validate_startup().collection_id, "create", token.nonce)
             )
             with closing(sqlite3.connect(audit.path)) as connection:
                 connection.execute("PRAGMA user_version=99")
             with self.assertRaises(LibraryStorageError):
-                library.execute(token, "add_category", "Synthetic category")
+                library.execute(token, "create", **arguments)
             self.assertIsNone(library.reconcile(token))
             audit.path.unlink()
             with self.assertRaises(LibraryStorageError):
-                library.execute(token, "add_category", "Synthetic category")
+                library.execute(token, "create", **arguments)
             self.assertFalse(audit.path.exists())
 
     def test_legacy_receipt_replay_does_not_invent_a_new_author(self):
         library = self.library()
-        token = library.prepare("add_category", "Legacy")
-        result = library.execute(token, "add_category", "Legacy")
+        arguments = dict(
+            name="Legacy board", category_id=SAVED_CATEGORY_ID, message=LogicalMessage.blank()
+        )
+        token = library.prepare("create", **arguments)
+        result = library.execute(token, "create", **arguments)
         audit = AttributionStore(self.root / "attribution.sqlite3")
-        with attributed(audit, "current-user", "add_category", token.nonce):
-            self.assertEqual(library.execute(token, "add_category", "Legacy"), result)
+        with attributed(audit, "current-user", "create", token.nonce):
+            self.assertEqual(library.execute(token, "create", **arguments), result)
         self.assertIsNone(
-            audit.resolve(library.validate_startup().collection_id, "add_category", token.nonce)
+            audit.resolve(library.validate_startup().collection_id, "create", token.nonce)
         )
 
     def test_wal_is_rejected_without_changing_mode_or_committing_content(self):
@@ -200,6 +214,92 @@ class AttributionCases(CatalogStorageFixture):
             audit.resolve(state.store_id, "publish", record.summary.identity), "creator"
         )
         self.assertEqual(library.get_playground().revision, 1)
+
+    def test_permanent_board_purge_retires_display_stamps_with_content_and_receipts(self):
+        library = self.library()
+        audit = AttributionStore(self.root / "attribution.sqlite3")
+        scope = library.validate_startup().collection_id
+
+        def execute(action, actor, **arguments):
+            token = library.prepare(action, **arguments)
+            with attributed(audit, actor, action, token.nonce):
+                return token, library.execute(token, action, **arguments)
+
+        create, created = execute(
+            "create",
+            "creator",
+            name="Purge fixture",
+            category_id=SAVED_CATEGORY_ID,
+            message=LogicalMessage.blank(),
+        )
+        identity, revision = created.references[0]
+        stamp = f"record:{identity}:{revision}"
+        _, deleted = execute("delete", "deleter", identity=identity, revision=revision)
+        _, trashed_revision = deleted.references[0]
+        _, restored = execute("restore", "restorer", identity=identity, revision=trashed_revision)
+        self.assertEqual(audit.resolve(scope, "create", stamp), "creator")
+        _, deleted = execute(
+            "delete", "deleter", identity=identity, revision=restored.references[0][1]
+        )
+        arguments = dict(identity=identity, revision=deleted.references[0][1])
+        token = library.prepare("purge", **arguments)
+        with attributed(audit, "deleter", "purge", token.nonce):
+            with (
+                patch.object(library, "_before_commit", side_effect=OSError("synthetic")),
+                self.assertRaises(LibraryStorageError),
+            ):
+                library.execute(token, "purge", **arguments)
+            self.assertEqual(audit.resolve(scope, "create", stamp), "creator")
+            self.assertIsNone(library.reconcile(token))
+            purged = library.execute(token, "purge", **arguments)
+        self.assertIsNone(audit.resolve(scope, "create", stamp))
+        self.assertIsNone(audit.resolve(scope, "purge", token.nonce))
+        self.assertEqual(audit.resolve(scope, "create", create.nonce), "creator")
+        self.assertEqual(library.reconcile(create), created)
+        self.assertEqual(library.reconcile(token), purged)
+
+    def test_history_delete_rollover_and_fresh_id_reuse_retire_only_display_stamps(self):
+        audit = AttributionStore(self.root / "attribution.sqlite3")
+        history = HistoryRepository(self.root / "history.sqlite3", attribution=audit)
+        scope = history.create().store_id
+        first = capture()
+        key = first.summary.identity
+        saved_utc = "2026-10-18T10:00:00Z"
+        saver = key + ":" + saved_utc
+        with attributed(audit, "original", "publish", key, saver=("saver", saved_utc)):
+            history.append(first, PublishStatus.ACKNOWLEDGED, 0)
+        operation = str(uuid4())
+        with (
+            patch.object(history, "_before_commit", side_effect=OSError("synthetic")),
+            self.assertRaises(HistoryError),
+        ):
+            history.delete(scope, 1, operation, (key,))
+        self.assertEqual(audit.resolve(scope, "publish", key), "original")
+        self.assertEqual(audit.resolve(scope, "history_saver", saver), "saver")
+        deleted = history.delete(scope, 1, operation, (key,))
+        self.assertEqual(history.delete(scope, 1, operation, (key,)), deleted)
+        self.assertIsNone(audit.resolve(scope, "history_saver", saver))
+        self.assertIsNone(audit.resolve(scope, "publish", key))
+        with self.assertRaises(HistoryError):
+            history.append(first, PublishStatus.ACKNOWLEDGED, 0)
+        # A pre-upgrade orphan must not be inherited on a fresh capture.
+        audit.record(scope, (("publish", key, "legacy"), ("history_saver", saver, "legacy")))
+        with attributed(audit, "fresh", "publish", key):
+            history.append(first, PublishStatus.ACKNOWLEDGED, 2)
+        current, *original = history.delete(scope, 1, operation, (key,))
+        self.assertEqual(original, list(deleted[1:]))
+        self.assertEqual(current.revision, 3)
+        self.assertEqual(audit.resolve(scope, "publish", key), "fresh")
+        self.assertIsNone(audit.resolve(scope, "history_saver", saver))
+        # Keep the first capture strictly older under both supported sort orders.
+        for revision in range(3, 33):
+            record = capture(revision)
+            record = replace(
+                record, summary=replace(record.summary, published_utc="2026-10-18T11:00:00Z")
+            )
+            history.append(record, PublishStatus.ACKNOWLEDGED, revision)
+        self.assertIsNone(audit.resolve(scope, "publish", key))
+        self.assertEqual(len(history.list_metadata()[1]), 30)
 
     def test_schedule_definition_and_creator_rollback_together_and_survive_restart(self):
         store = ScheduleStore(self.root / "schedules.sqlite3")

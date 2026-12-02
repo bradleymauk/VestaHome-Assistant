@@ -38,7 +38,8 @@ export function boardTypeChoices(actions,content,submit,available,footer=null){
     let visual;
     if(kind==='array'){visual=document.createElement('div');visual.className='board-type-array';for(let index=0;index<4;index++)visual.append(noteTypeThumbnail(actions));}
     else visual=kind==='note'?noteTypeThumbnail(actions):actions.panel.thumbnail('Black');
-    button.append(visual,heading,help);if(kind!=='board'||!available.includes('board')){button.disabled=true;button.dataset.setupUnavailable='true';button.title=help.textContent=T.unsupported;}else button.onclick=()=>submit({next_step_id:'board'});cards.append(button);
+    const preview=document.createElement('div');preview.className='board-type-preview';preview.append(visual);
+    button.append(preview,heading,help);if(kind!=='board'||!available.includes('board')){button.disabled=true;button.dataset.setupUnavailable='true';button.title=help.textContent=T.unsupported;}else button.onclick=()=>submit({next_step_id:'board'});cards.append(button);
   }
   content.append(cards);if(available.includes('playground')){const playground=document.createElement('button');playground.type='button';playground.className='board-type-playground';playground.textContent=T.usePlayground;playground.onclick=()=>submit({next_step_id:'playground'});content.append(playground);}
   if(available.includes('import_configuration'))chooseConfigurationFile(actions,content,submit,{initial:true,buttonHost:footer||content,before:footer?.children[0]||null});

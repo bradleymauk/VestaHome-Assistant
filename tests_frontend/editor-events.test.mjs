@@ -6,6 +6,7 @@ import {boardDisplayName} from '../custom_components/vestahome/frontend/board-id
 import {flagshipPreviewGeometry,previewBitFace} from '../custom_components/vestahome/frontend/preview-geometry.js';
 import {prepareDashboardCard,retireDashboardCard} from '../custom_components/vestahome/frontend/dashboard-handoff.js';
 import {recordNode,withRecordDom} from './record-test-dom.mjs';
+import {SchedulePanel} from '../custom_components/vestahome/frontend/schedule-panel.js';
 
 // Exercise production event routing without a DOM package, browser, clipboard or
 // HA server. This supplements, not replaces, the authored actual-browser cases.
@@ -17,6 +18,54 @@ globalThis.window={};
 let Workspace,renderBoard,boardCard;
 try {({renderBoard}=await import('../custom_components/vestahome/frontend/index.js'));Workspace=registry.get('vestahome-workspace');boardCard=window.customCards.find(card=>card.type==='vestahome-board-card');}
 finally {for(const [name,descriptor] of saved){if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}}
+
+test('Replacing the workspace connection retires an open Schedule and its pending preview',async()=>{
+  const workspace=Object.create(Workspace.prototype),connection={},replacement={};
+  const preview=Object.create(SchedulePanel.prototype),dialog={open:true,close(){this.open=false;}};
+  const row={isConnected:true,append(){assert.fail('A retired preview painted');}};
+  let resolve,calls=0;
+  Object.assign(workspace,{_hass:{connection},isConnected:true,schedulePanel:preview,session:{disconnect(){}},
+    stopCurrentMotion(){},load(){assert.equal(preview.connection,null);assert.equal(dialog.open,false);}});
+  Object.assign(preview,{workspace,connection,dialog,epoch:0,selectedId:'schedule',cancelSelection:new Set(),
+    page:{store_id:'test',generation:1},edit:{close(){}},confirm:{close(){}},q:()=>({}),
+    clearEntryPreviews(){},clearScheduleRows(){},client:{generation:0,
+      disconnect(){this.generation++;},request(){calls++;return new Promise(done=>{resolve=done;});}}});
+  const pending=preview.readEntryPreview({id:'schedule'},row,{});
+  assert.equal(calls,1);
+  workspace.hass={connection:replacement};
+  resolve({message:{kind:'board'}});
+  await pending;
+  assert.equal(workspace.hass.connection,replacement);
+  assert.equal(preview.working,false);
+});
+
+test('Pending inline scheduling keeps focus in the date and time controls',()=>{
+  const workspace=Object.create(Workspace.prototype),send={},picker={},other={};
+  const root=workspace.shadowRoot={activeElement:send,querySelector(selector){
+    if(selector==='[data-refresh]')return refresh;
+    if(selector==='.publish-group .inline-schedule-date .schedule-calendar-field > button')return calendar;
+    return null;
+  }};
+  const calendar={focus(){root.activeElement=this;}},refresh={focus(){root.activeElement=this;}};
+  Object.assign(workspace,{send,picker,session:{canSend:true},schedulePanel:{scheduledMode:true,working:true,client:{}},
+    syncWorkspaceError(){},renderPreview(){}});
+
+  workspace.update();
+  assert.equal(send.disabled,true);
+  assert.equal(root.activeElement,calendar);
+
+  root.activeElement=other;
+  workspace.schedulePanel.working=false;
+  workspace.update();
+  assert.equal(send.disabled,false);
+  assert.equal(root.activeElement,other);
+
+  workspace.schedulePanel.scheduledMode=false;
+  workspace.session.canSend=false;
+  root.activeElement=send;
+  workspace.update();
+  assert.equal(root.activeElement,refresh);
+});
 
 test('dashboard suggests the exact physical board using its HA device identity',()=>{
   const entityId='binary_sensor.renamed_connection';

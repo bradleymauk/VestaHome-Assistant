@@ -66,3 +66,22 @@ class AttributionReplayTests(unittest.TestCase):
         ):
             with self.subTest(scope=scope), self.assertRaises(LibraryStorageError):
                 self.store.record(scope, (record,))
+
+    def test_production_capacity_accepts_twenty_thousand_and_refuses_next_stamp(self):
+        with closing(sqlite3.connect(self.store.path)) as connection:
+            connection.executemany(
+                "INSERT INTO actions VALUES(?,?,?,?)",
+                (
+                    ("synthetic-library", "create", f"subject-{index}", "synthetic-actor")
+                    for index in range(19_998)
+                ),
+            )
+            connection.commit()
+
+        final = ("create", "last-stamp", "synthetic-actor")
+        self.store.record("synthetic-library", (final,))
+        self.assertEqual(len(self.store.snapshot()), 20_000)
+        with self.assertRaisesRegex(LibraryStorageError, "attribution_unavailable"):
+            self.store.record("synthetic-library", (("create", "over-limit", "synthetic-actor"),))
+        self.assertEqual(self.store.resolve("synthetic-library", *final[:2]), final[2])
+        self.assertIsNone(self.store.resolve("synthetic-library", "create", "over-limit"))

@@ -1,5 +1,42 @@
 # Python foundation and boundaries
 
+HA implements presentation behavior independently. Share specifications,
+geometry vectors, state fixtures and reviewed AppText with the desktop
+clients. HA owns its DOM and CSS, browser lifecycle and local guidance.
+The existing text import consumes only its reviewed WPF subset. VestaMac
+consumes portable .NET contracts and does not add a dependency to HA.
+See FRONTEND.md for the frontend ownership boundaries.
+
+BACK-078 retires known attribution keys with their owning SQLite transaction.
+Board and Rotation purge use the exact purged identity and final revision.
+Board History deletion and rollover use exact removed identities. The attached
+attribution participant rolls back with the content and leaves original
+receipts, deletion markers and scheduling references intact. Existing orphan
+review continues through the separate exact-key offline tool.
+
+Diagnostics Data (BACK-162) uses the existing administrator Library WebSocket
+and checks the current HA user, connection and Library owner before returning
+the snapshot. The Library worker reads fixed aggregate counts from the owned
+SQLite stores with bounded lock and query times. Disk usage totals cover the
+listed database files. Missing or unreadable counts remain unavailable, and
+the response contains no file paths, content, or actor identities.
+
+Gateway failure diagnostics use fixed labels for Library read operations,
+purge commands and exception families. These labels can be compared with
+desktop timing entries without logging request bodies, record names or
+exception text. The two logs do not share a request identifier.
+
+An idle rotation delivery feed read verifies the current store epoch, head
+sequence and cursor token inside the existing authorized read. An exact head
+cursor returns an empty page without separate anchor and range queries.
+Older cursors still check retained anchors and page the available deliveries.
+
+The native action selector refresh reads current Library policy every five
+minutes. An unchanged policy and the same active Library owner and connection
+can reuse the previously verified public labels. A changed policy requires a
+bounded rescan and a second policy check before publication. The labels carry
+no execution authority. Native actions still take their own current decision.
+
 Native status uses PresentationSource's bounded passive metadata registry. It
 does not acquire the active content-view registry, websocket capacity, History
 observation baseline or physical polling listener. Both registries receive
@@ -15,8 +52,11 @@ earlier import wait. This is accounting, not executor/scheduler control; cache,
 shared futures, setup locks, cancellation and awaited forwarding stay HA-owned.
 
 Setup diagnostics retain one bounded numeric/string summary of the slowest
-completed owned worker (queue, executor, callable, loop return and eight fixed
-inclusive validation sections). Final setup logging repeats it so HA's grouped
+completed owned worker. Its individual work record also includes worker-thread
+CPU time, so it remains available when the worker is slow enough to emit a
+warning and the overall setup summary is debug-only. The summary covers the
+queue, executor, callable, loop return and eight fixed inclusive validation
+sections. Final setup logging repeats it so HA's grouped
 five-message display cannot hide worker attribution behind later imports. No
 content/results/authority or job list is retained. Reporting is once after
 settlement; retired observers ignore it, and diagnostic failure cannot replace
@@ -226,13 +266,16 @@ store is new/starting. Ready is followed by the existing fresh protected read.
 Failed/closed/unauthorized states stop; closing aborts the wait and retires late
 results. No failed write, original or permission decision is replayed or cached.
 
-Startup base admission streams at most 64 joined item/category/tag rows per
+Startup base admission streams at most 64 joined item/category rows per
 batch in the existing coherent read transaction. It shares full item payload and
-metadata decoding with normal point reads, validates the joined category/tag
-values and constructs the same LibraryItem. Missing references are not filtered
-out (LEFT JOIN), and each row retains its deadline check. Schema, quick_check,
-foreign_key_check, rank, tag-index, ownership and receipt validation remain.
+metadata decoding with normal point reads and validates the joined category.
+The tag pass decodes every tag payload and checks the index in that same
+transaction. Rotation validation has a separate clock from item tags.
+Missing category references remain visible through LEFT JOIN and each item
+retains its deadline check. Schema, quick_check, foreign_key_check, rank,
+tag-index, ownership and receipt validation remain.
 No collection-sized cache or cross-operation authorization result is retained.
+Startup worker diagnostics compare elapsed work with worker-thread CPU time.
 
 Canonical Library UUID validation parses each supplied string once, then checks
 its exact canonical spelling and nonzero value using that same parsed object.
@@ -2350,8 +2393,20 @@ the combined editor captures its WebSocket principal into a version-two journal.
 Recovery retains original actors. Native removal receipts survive entry lifetime
 and retry metadata/target cleanup without publication. Version-two coherent bundles
 include actor data, names and removal receipts; version-one bundles remain readable.
-Offline retention requires a fresh exact plan and matching verified backup, protects
-current scopes/native receipts/creators and only prunes retired-scope metadata.
+Offline retention requires a fresh exact plan and matching verified backup.
+It can retire eligible metadata from retired scopes and redundant Board and
+Rotation placement, category creation and Board ordering stamps in the current
+Library. Retained receipt nonces, their referenced revisions, unknown record
+revisions, native receipts and creators are protected. The maintenance owner
+applies the exact reviewed keys with the same content and receipt fences as the
+verified archive.
+Category-only Board and Rotation moves, bundled-board placement, Board and
+Rotation category creation, category metadata updates, and Board category and
+item ordering consume no additional attribution slots. These commands use the
+existing attribution participant validation, authorization, revision checks and
+receipted commit. Record authorship and Restore evidence are unaffected.
+Combined Board and Rotation record edits and actions with attribution consumers
+keep their existing stamps.
 The parent `spec/user-attribution.md` owns version/budget/recovery behavior and
 native persistence boundaries. Physical
 ACK and local persistence remain separate; attribution never authorizes a resend.

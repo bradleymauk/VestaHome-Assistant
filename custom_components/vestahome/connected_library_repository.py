@@ -64,10 +64,11 @@ def fingerprint(actor, command, arguments):
 
 class ConnectedLibraryRepository(CatalogRepository):
     schema_version = SCHEMA_VERSION
+    peer_delta_generation_window = 128
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.peer_changes = deque(maxlen=32)
+        self.peer_changes = deque(maxlen=self.peer_delta_generation_window)
         self.peer_changes_lock = Lock()
 
     def _records(self, connection, generation):
@@ -142,13 +143,24 @@ class ConnectedLibraryRepository(CatalogRepository):
         return result
 
     def prepare(
-        self, authority, actor, command, arguments, generation, collection, *, before_commit
+        self,
+        authority,
+        actor,
+        command,
+        arguments,
+        generation,
+        collection,
+        *,
+        before_commit,
+        policy_revision=None,
     ):
         if type(authority) is not ConnectedAuthority or not callable(before_commit):
             raise LibraryError("connected_unauthorized")
         # A new capture is the entry check. Re-reading it before opening the
         # reservation transaction would repeat the same disk work.
         access = authority.capture(actor)
+        if policy_revision is not None and access.revision != policy_revision:
+            raise LibraryError("connected_policy_changed")
         digest = fingerprint(actor, command, arguments)
 
         def operation(catalog):
@@ -580,6 +592,23 @@ class ConnectedLibraryRepository(CatalogRepository):
             self._collection(catalog, request["collection"])
             self._generation(catalog, request["generation"])
             return download_metadata(catalog, access, request["collection"])
+        if op == "board_category_counts":
+            from .connected_library_projection import item_visibility
+
+            if request["policy_revision"] != access.revision:
+                raise LibraryError("connected_unauthorized")
+            collection = catalog.connection.execute(
+                "SELECT collection_id FROM collection"
+            ).fetchone()[0]
+            if request["collection"] != collection:
+                raise LibraryError("connected_unauthorized")
+            counts = library_catalog_pages.active_category_counts(catalog, item_visibility(access))
+            return dict(
+                collection=collection,
+                policy_revision=str(access.revision),
+                generation=generation,
+                **counts,
+            )
         if op == "binding":
             return dict(
                 collection=catalog.connection.execute(
@@ -688,6 +717,16 @@ class ConnectedLibraryRepository(CatalogRepository):
                     **options,
                 )
             )
+        observation = request.get("observation")
+        if observation:
+            collection = catalog.connection.execute(
+                "SELECT collection_id FROM collection"
+            ).fetchone()[0]
+            if (
+                observation["collection"] != collection
+                or observation["policy_revision"] != access.revision
+            ):
+                raise LibraryError("connected_unauthorized")
         page = library_catalog_pages.items(
             catalog,
             category_id=request["category_id"],
@@ -701,6 +740,14 @@ class ConnectedLibraryRepository(CatalogRepository):
             **self._presentation(access, request),
         )
         result = library_catalog_wire.page(page)
+        if observation:
+            result["observation"] = dict(
+                collection=collection, policy_revision=str(access.revision)
+            )
+            if request["trashed"]:
+                result["deleted_originals"] = self._query(
+                    catalog, access, {"op": "deleted_originals"}
+                )
         for entry in result["entries"]:
             entry["ownership"] = (
                 None if entry["is_original"] else self._metadata(catalog, entry["id"])
@@ -728,18 +775,41 @@ class ConnectedLibraryRepository(CatalogRepository):
                         action, resource
                     ) == "Allowed" and not (action == "Purge" and entry["is_original"])
         if request.get("include_categories", False):
-            categories = library_wire.page(
-                library_catalog_pages.categories(
-                    catalog,
-                    limit=64,
-                    include_counts=True,
-                    users_only=request.get("users_only", False),
-                    **self._presentation(access, request),
-                )
-            )
+            categories = self._query_item_categories(catalog, access, request)
             if categories["generation"] != result["generation"]:
                 raise LibraryError("stale_generation")
             result["category_page"] = categories
+        if count := request.get("preview_count"):
+            identities = [entry["id"] for entry in result["entries"][:count]]
+            result["previews"] = (
+                self._board_details(catalog, access, {"identities": identities}, generation)[
+                    "entries"
+                ]
+                if identities
+                else []
+            )
+        return result
+
+    def _query_item_categories(self, catalog, access, request):
+        options = self._presentation(access, request)
+        users_only = request.get("users_only", False)
+        first = library_catalog_pages.categories(
+            catalog, limit=64, include_counts=True, users_only=users_only, **options
+        )
+        result = library_wire.page(first)
+        if request.get("observation") and first.next_cursor:
+            # Keep the common two-page rail in the same snapshot as its rows.
+            second = library_catalog_pages.categories(
+                catalog,
+                limit=64,
+                cursor=first.next_cursor,
+                include_counts=True,
+                users_only=users_only,
+                **options,
+            )
+            if not second.next_cursor:
+                result["entries"].extend(library_wire.page(second)["entries"])
+                result["next_cursor"] = None
         return result
 
     @staticmethod

@@ -1,7 +1,5 @@
 """Bounded full item admission in the caller's coherent startup read transaction."""
 
-from .domain.hashtags import HashtagSet
-from .domain.library import LibraryItem
 from .library_database import LibraryStorageError
 from .library_records import ITEM_COLUMNS, category_metadata_fields
 
@@ -9,9 +7,8 @@ from .library_records import ITEM_COLUMNS, category_metadata_fields
 def validate_items(records, check_deadline, rank):
     columns = ",".join("i." + column for column in ITEM_COLUMNS.split(","))
     cursor = records.connection.execute(
-        f"SELECT {columns},c.id,c.name,c.revision,c.position,c.active,c.name_key,t.payload "
-        "FROM items i LEFT JOIN categories c ON c.id=i.category_id "
-        "LEFT JOIN item_tags t ON t.id=i.id"
+        f"SELECT {columns},c.id,c.name,c.revision,c.position,c.active,c.name_key "
+        "FROM items i LEFT JOIN categories c ON c.id=i.category_id"
     )
     try:
         while batch := cursor.fetchmany(64):
@@ -25,9 +22,9 @@ def validate_items(records, check_deadline, rank):
                 if category not in categories:
                     category_metadata_fields(category)
                     categories.add(category)
-                tags = HashtagSet() if row[18] is None else HashtagSet.from_json(row[18])
-                item = LibraryItem(**fields, tags=tags)
-                if item.order > rank:
+                # Tag payloads and their complete index are checked by the tag
+                # pass in this same read snapshot.
+                if fields["order"] > rank:
                     raise LibraryStorageError("invalid_library_store")
     finally:
         cursor.close()

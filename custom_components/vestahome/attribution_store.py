@@ -11,7 +11,27 @@ from .library_database import LOCK_TIMEOUT_SECONDS, LibraryStorageError, _off_lo
 
 APPLICATION_ID = 0x56484154
 SCHEMA = "CREATE TABLE actions(scope TEXT NOT NULL,action TEXT NOT NULL,subject TEXT NOT NULL,actor TEXT NOT NULL,PRIMARY KEY(scope,action,subject)) STRICT"
-LIMIT = 10000
+LIMIT = 20_000
+_CATEGORY_ONLY_MOVES = frozenset({"move", "move_original", "rotation_move"})
+_PURGE_ACTIONS = frozenset({"purge", "purge_selected", "rotation_purge", "rotation_purge_selected"})
+_BOARD_RECORD_ACTIONS = ("create", "delete", "move", "overwrite", "rename", "restore", "set_tags")
+_ROTATION_RECORD_ACTIONS = (
+    "rotation_delete",
+    "rotation_move",
+    "rotation_restore",
+    "rotation_save",
+    "rotation_set_tags",
+)
+_CATEGORY_METADATA_ACTIONS = frozenset(
+    {
+        "add_category",
+        "rename_category",
+        "reorder_categories",
+        "reorder_items",
+        "rotation_add_category",
+        "rotation_update_category",
+    }
+)
 _CURRENT = ContextVar("vestahome_attribution", default=None)
 PUBLICATION_ACTOR = ContextVar("vestahome_publication_actor", default=None)
 NATIVE_ACTOR = ContextVar("vestahome_native_actor", default=None)
@@ -47,11 +67,59 @@ def attributed(store, actor, action, subject, *, creator=None, saver=None):
         _CURRENT.reset(token)
 
 
-def prepare(connection):
+def prepare(connection, existing_store=None):
     """Attach before BEGIN; every database must participate in super-journal commit."""
     current = _CURRENT.get()
     if current is not None:
         current[0].attach(connection)
+    elif existing_store is not None and (
+        existing_store.path.exists() or existing_store.marker.exists()
+    ):
+        existing_store.attach(connection)
+
+
+def _attached(connection):
+    return any(row[1] == "actor_metadata" for row in connection.execute("PRAGMA database_list"))
+
+
+def retire_purged_record(connection, identity, revision, *, rotation=False):
+    """Remove display stamps for a permanently removed record, preserving operation keys."""
+    if not _attached(connection):
+        return
+    scope = connection.execute("SELECT collection_id FROM main.collection").fetchone()[0]
+    prefix = "record:" + identity + ":"
+    end = prefix[:-1] + ";"
+    actions = _ROTATION_RECORD_ACTIONS if rotation else _BOARD_RECORD_ACTIONS
+    for action in actions:
+        rows = connection.execute(
+            "SELECT subject FROM actor_metadata.actions"
+            " WHERE scope=? AND action=? AND subject>=? AND subject<?",
+            (scope, action, prefix, end),
+        ).fetchall()
+        connection.executemany(
+            "DELETE FROM actor_metadata.actions WHERE scope=? AND action=? AND subject=?",
+            (
+                (scope, action, subject)
+                for (subject,) in rows
+                if re.fullmatch(r"[1-9][0-9]{0,18}", subject[len(prefix) :])
+                and int(subject[len(prefix) :]) <= revision
+            ),
+        )
+
+
+def retire_history_records(connection, scope, identities):
+    """Retire only stamps for the exact History identities owned by this transaction."""
+    if not identities or not _attached(connection):
+        return
+    connection.executemany(
+        "DELETE FROM actor_metadata.actions WHERE scope=? AND action='publish' AND subject=?",
+        ((scope, identity) for identity in identities),
+    )
+    connection.executemany(
+        "DELETE FROM actor_metadata.actions"
+        " WHERE scope=? AND action='history_saver' AND subject>=? AND subject<?",
+        ((scope, identity + ":", identity + ";") for identity in identities),
+    )
 
 
 def commit(connection, scope, result=None):
@@ -59,6 +127,16 @@ def commit(connection, scope, result=None):
     current = _CURRENT.get()
     if current is not None:
         store, actor, action, subject, creator, saver = current
+        if action in _CATEGORY_ONLY_MOVES | _CATEGORY_METADATA_ACTIONS | _PURGE_ACTIONS:
+            # These operations keep their authorized receipts independently.
+            return
+        if (
+            action == "publish"
+            and connection.execute("SELECT 1 FROM main.entries WHERE id=?", (subject,)).fetchone()
+            is None
+        ):
+            # An out-of-order capture may be inserted and evicted in one commit.
+            return
         if (
             creator is not None
             and connection.execute(

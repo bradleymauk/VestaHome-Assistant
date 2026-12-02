@@ -10,6 +10,7 @@ public static partial class AppText
     #endregion
 
     #region WPF only
+    public const string RefreshLibrary = "Refresh Library";
 
     public const string RetryReadHelp = "Reload current information.";
     public const string RetryReadReconnect = "Reconnect to VestaHome Assistant to retry.";

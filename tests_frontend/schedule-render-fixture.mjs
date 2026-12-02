@@ -26,6 +26,13 @@ export function scheduleRenderFixture(document,size=32){
   panel.q=key=>{if(key==='[data-rows]')return host;if(!nodes.has(key)){const node=document.createElement('div');nodes.set(key,node);dialog.append(node);}return nodes.get(key);};
   panel.bulkCancel=panel.q('[data-bulk-cancel]');panel.capturedPreview=document.createElement('div');
   edit.querySelector=()=>panel.q('[data-error]');
+  const reviewControls=new Map();
+  confirm.querySelector=selector=>{
+    if(!reviewControls.has(selector))reviewControls.set(selector,document.createElement('button'));
+    return reviewControls.get(selector);
+  };
+  confirm.showModal=()=>{confirm.open=true;};
+  confirm.close=()=>{confirm.open=false;panel.action=null;};
   const entries=Array.from({length:size},(_,i)=>connectedScheduleRow({id:scheduleRenderId(i+1),series_id:scheduleRenderId(i+1),revision:1,target_id:i%2?'target-b':'target-a',
     local:'2027-01-01T12:00',zone:'UTC',repeat:'daily',state:'active',reason:'',private:false,redacted:false,own_group:true,can_edit:true,can_cancel:true,
     creator_computer:'synthetic',author:'Codex',author_accent:'#3B82F6',quiet_conflict:false,quiet_approved:false}));

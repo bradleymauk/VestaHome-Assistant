@@ -8,6 +8,7 @@ export function recordNode(tag='div'){
     querySelectorAll(selector){return this.children.flatMap(child=>[...(matches(child,selector)?[child]:[]),...(child.querySelectorAll?.(selector)||[])]);},querySelector(selector){return this.querySelectorAll(selector)[0]||null;},
     addEventListener(type,handler){this.listeners??=new Map();this.listeners.set(type,handler);},removeEventListener(type){this.listeners?.delete(type);},showModal(){this.open=true;},close(){this.open=false;this.onclose?.();},getBoundingClientRect(){return {left:0,top:0,right:100,bottom:40,width:100,height:40};}};
   Object.defineProperty(node,'nextSibling',{get(){return this.parentElement?.children[this.parentElement.children.indexOf(this)+1]||null;}});
+  node.hasAttribute=name=>matches(node,`[${name}]`);
   node.prepend=(...children)=>{for(const child of children.toReversed())node.insertBefore(child,node.children[0]||null);};
   if(tag==='select'){Object.defineProperty(node,'options',{get(){return this.children;}});Object.defineProperty(node,'selectedOptions',{get(){return this.children.filter(option=>option.value===this.value);}});}
   node.classList={add(...names){node.className=[...new Set([...node.className.split(' ').filter(Boolean),...names])].join(' ');},remove(...names){node.className=node.className.split(' ').filter(name=>!names.includes(name)).join(' ');}};

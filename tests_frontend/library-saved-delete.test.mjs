@@ -68,6 +68,30 @@ test('Committed batch refresh failure and recovered receipt never resubmit delet
   value.client.pending={descriptor:{command:'delete_selected'}};value.recordResult=()=>{};await value.confirmRecovered(value.purge,{affected:'2'},()=>{});assert.equal(events.some(event=>event.command),false);assert.equal(value.bulkCapture,null);assert.equal(events.at(-1),'close');
 });
 
+test('A failed refresh after a verified prefix reports how many boards moved and stops the remaining batches',async()=>{
+  const {value,nodes}=fixture();
+  value.bulkSequence={progress:()=>({completed:64,total:129,uncertain:false})};
+  value.items=async(_cursor,_valid,_offset,options)=>{
+    assert.match(options.committedDelete,/64 of 129 selected boards were moved to Deleted/);
+    throw {code:'library_unavailable'};
+  };
+  assert.equal(await value.finishBulkDeletion({affected:'64'},()=>{}),false);
+  assert.match(nodes.get('[data-error]').textContent,/remaining batches were stopped/);
+});
+
+test('Only an in-progress verified delete refresh carries the next batch scope',async()=>{
+  for(const recovered of [false,true]){
+    const {value,entries}=fixture();
+    const scope={collection:'collection',policyRevision:'3',generation:'8'};
+    const filters={category_id:null,trashed:false,users_only:true,recent:true};
+    value.bulkSequence={progress:()=>({completed:64,total:129,uncertain:false})};
+    value.items=async(_cursor,_valid,_offset,{deleteContinuation})=>{
+      assert.deepEqual(deleteContinuation,recovered?null:{scope:{...scope,generation:'9'},filters});
+    };
+    await value.finishBulkDeletion({generation:'9'},()=>{},{scope,filters,entries},recovered);
+  }
+});
+
 for(const rotations of [null,[{id:'pruned',revision:'3',available:false}]]){
 test(`Verified Saved board delete retains the surviving row, category and scroll without rereading the page (${rotations?'with':'without'} pruned rotations)`,()=>documentRows(async()=>{
   const {value,entries}=fixture(),policy={collection:'x',policy_revision:'7',generation:'9'};

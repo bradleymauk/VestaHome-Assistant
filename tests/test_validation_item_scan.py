@@ -43,6 +43,10 @@ class ValidationItemScanTests(unittest.TestCase):
                 "INSERT INTO item_tags(id,payload) SELECT id,? FROM items LIMIT 1 ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
                 (HashtagSet(["Synthetic"]).to_json(),),
             ),
+            (
+                "UPDATE item_tags SET payload='{' WHERE id=(SELECT id FROM item_tags LIMIT 1)",
+                (),
+            ),
         )
         for sql, parameters in mutations:
             fixture = Fixture(64)

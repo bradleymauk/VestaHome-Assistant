@@ -67,6 +67,13 @@ session, and the API route requires a key explicitly supplied for that task.
 If those live routes cannot establish administrator readiness, preserve the
 installed component while the owner restores an authorized route.
 
+Every owner-instance HA deployment includes a VestaHome Assistant debug logging
+check after installation and any required restart. In the Codex in-app browser,
+open the VestaHome Assistant integration and enable debug logging if needed.
+Verify the integration shows **Debug logging enabled**, record that result with
+the deployment evidence, and leave logging enabled. If the live route is
+unavailable, record the logging check as pending.
+
 ## Reproducible setup and execution
 
 BACK-148's tests_ha/test_board_room_lifecycle.py uses the real device/entity/Area

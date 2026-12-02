@@ -19,10 +19,15 @@ from tools.validate import PUBLIC_BINARY_ASSETS  # noqa: E402 - Shared reviewed 
 
 MODULES = (
     "index.js",
+    "board-view.js",
+    "dashboard-card.js",
     "action-icons.js",
     "workspace-link.js",
+    "external-link.js",
+    "library-saved-drag.js",
     "dashboard-handoff.js",
     "workspace-error.js",
+    "reconnect-draft.js",
     "workspace-startup-recovery.js",
     "editor.js",
     "transition-catalog.js",
@@ -41,6 +46,7 @@ MODULES = (
     "live-board-favorite.js",
     "library-move-benchmark.js",
     "library-names.js",
+    "category-name-feedback.js",
     "library-panel.js",
     "library-board-rows.js",
     "refresh-menu.js",
@@ -168,9 +174,17 @@ MODULES = (
     "schedule-calendar.js",
     "schedule-panel.js",
     "record-navigation.js",
+    "record-read-scope.js",
     "color-pattern.js",
     "library-review.js",
 )
+
+
+def review_module_path(name):
+    """Resolve a review module to its source checkout path."""
+    if name == "library-review.js":
+        return "tests_frontend/library-review.js"
+    return "custom_components/vestahome/frontend/" + name
 
 
 def version_review_imports(text, revision):
@@ -191,6 +205,7 @@ def snapshot_identity(sources):
     for name, data in sorted(sources.items()):
         if not name.startswith("custom_components/vestahome/") and name not in (
             "tests_frontend/review.html",
+            "tests_frontend/library-review.js",
             "docs/PRIVATE_PREVIEW.md",
         ):
             continue
@@ -208,7 +223,11 @@ def working_tree_sources(root):
     paths = [
         path for path in directory.rglob("*") if "__pycache__" not in path.parts and path.is_file()
     ]
-    paths += [root / "tests_frontend/review.html", root / "docs/PRIVATE_PREVIEW.md"]
+    paths += [
+        root / "tests_frontend/review.html",
+        root / "tests_frontend/library-review.js",
+        root / "docs/PRIVATE_PREVIEW.md",
+    ]
     sources = {}
     for path in sorted(paths):
         if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
@@ -250,7 +269,8 @@ def package_bytes(
     manifest_path = "custom_components/vestahome/manifest.json"
     integration_version = json.loads(files[manifest_path])["version"]
     for name in MODULES:
-        source = sources["custom_components/vestahome/frontend/" + name].decode("utf-8")
+        path = review_module_path(name)
+        source = sources[path].decode("utf-8")
         files["www/vestahome-preview/" + name] = version_review_imports(source, revision).encode(
             "utf-8"
         )
@@ -361,6 +381,7 @@ def main(argv=None):
         revision,
         "custom_components/vestahome",
         "tests_frontend/review.html",
+        "tests_frontend/library-review.js",
         "docs/PRIVATE_PREVIEW.md",
     )
     with zipfile.ZipFile(io.BytesIO(source_archive)) as archive:

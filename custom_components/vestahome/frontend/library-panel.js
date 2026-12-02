@@ -1,10 +1,11 @@
 import {LibraryListKeyboard,libraryDeletedSelection} from './library-list-keyboard.js';
 export {libraryDeletedSelection,libraryKeyboardTarget,libraryViewportStep,libraryTypeAhead} from './library-list-keyboard.js';
 import {reconcileBoardRecord} from './library-board-rows.js';
+import {sortLibraryRecordDates} from './library-record-rotation-reader.js';
 import {LibraryRecovery} from './library-recovery.js';
 import {LibraryBulkDiagnostic,bulkDiagnosticEnabled} from './library-bulk-diagnostic.js';
-import {readBulkBoardSelection,bulkFailureText} from './library-bulk-actions.js';
-import {installRefreshMenu} from './refresh-menu.js';
+import {readBulkBoardSelection,bulkFailureText,LIBRARY_SELECTION_LIMIT} from './library-bulk-actions.js';
+import {installRecoveryRefresh} from './refresh-menu.js';
 import {AdvancedPanel} from './advanced-panel.js';
 import {installTabNavigation} from './tab-theme.js';
 import {beginLibraryTiming,beginLibraryReadyTiming,libraryPaintTiming,measureLibraryWork} from './library-timing.js';
@@ -14,7 +15,7 @@ import {boardCategoryProjection} from './category-delta.js';
 import {RotationEditor} from './rotation-editor.js';
 import {LibraryRecordRotations} from './library-record-rotations.js';
 import {LibraryDrag} from './library-drag.js';
-import {LibraryNavigation,LIBRARY_THUMBNAILS,libraryCarouselScrollState} from './library-navigation.js';
+import {LibraryNavigation,LIBRARY_THUMBNAILS,libraryCarouselScrollState,canRetryStaleLibraryPage,waitForLibraryRetryDelay} from './library-navigation.js';
 import {installCarouselHold} from './carousel-hold.js';
 export {LIBRARY_THUMBNAILS,libraryCarouselScrollState,libraryCarouselScrollTarget} from './library-navigation.js';
 import {LibraryCategoryRail,readLibraryCategories} from './library-category-rail.js';
@@ -26,13 +27,15 @@ import {watchRefresh} from './refresh-subscription.js';
 // Neither this panel nor its client persists content in the browser or sends a
 // board command. The layout owner may retain its scalar width preference.
 import {LibraryClient,libraryError,retainedCapturedTime} from './library-client.js';
-import {LibraryNames} from './library-names.js';
+import {LibraryNames,categoryNameConflict} from './library-names.js';
+import {addCategoryOnEnter,showCategoryNameConflict} from './category-name-feedback.js';
 import {catalogBoardName,catalogCategoryName} from './catalog-display-text.js';
 import {installOwnedLibraryWrites} from './owned-library-ui.js';
 import {UI_LABELS as SHARED_UI_LABELS} from './board-labels.js';
 import {BOARD_LABELS,ROTATION_LABELS,LIBRARY_RECOVERY_LABEL,permanentBoardDeletePrompt,savedBoardDeletePrompt} from './board-labels.js';
 import {LIBRARY_TRASH_ICON,LIBRARY_BUNDLED_ICON,libraryChevron,bundledMark,trashButton,libraryTrashButtons,boardStatusBadge} from './library-icons.js';
-import {blankLibraryMessage,installLibraryLayout,installLibraryRecoverySurface,installSaveCategoryAction,installCategoryAddOption,SAVE_CATEGORY_ADD,libraryDragPreview,reconcileCategoryRows} from './library-layout.js';
+import {blankLibraryMessage,installLibraryLayout,installLibraryRecoverySurface,installSaveCategoryAction,installCategoryAddOption,SAVE_CATEGORY_ADD,libraryDragPreview,matchesProjectionValue,reconcileCategoryRows} from './library-layout.js';
+import {isPresentationAttached,recordReadCurrent} from './record-read-scope.js';
 import {ROTATION_BLANK_ID,rotationSourceEntries,rotationSourceCategories} from './rotation-blank-source.js';
 import {ColorPatternState,createColorPattern,PATTERN_COLORS} from './color-pattern.js';
 import {dialogChrome,syncDialogChrome,savedFeedback,dismissRowEditOnOutsidePointer,confirmDialogOnEnter} from './dialog-chrome.js';
@@ -46,15 +49,18 @@ import {LibraryContextMenu} from './library-context-menu.js';
 export {libraryMenuPosition} from './library-context-menu.js';
 import {LibraryHoverPreview} from './library-hover-preview.js';
 import {authorBadge,appendAuthorPreview} from './author-badge.js';
-import {appendPrivacyBadge,appendLibraryRecordPreviewBadges,appendRecordListFrame} from './record-row.js';
+import {appendLibraryRecordPreviewBadges,appendRecordListFrame,paintBoardRowCategory} from './record-row.js';
+import {buttonFamily} from './button-families.js';
 import {savedDeleteDelta,savedDeleteRevises} from './saved-delete-delta.js';
 import {recordIdentity} from './record-identity.js';
+import {categoryDeleteReview} from './category-delete-review.js';
 
 const UI_LABELS=Object.freeze({...SHARED_UI_LABELS,...BOARD_LABELS});
 const libraryDisplayName=catalogBoardName;
 const ADD_CATEGORY_TITLE=UI_LABELS.AddLibraryCategoryHeading;
+const QUEUED_DELETED_ACTION='The action will be ready after the current move finishes.';
 // Shared spec/library.md presentation literals; independent of imported labels.
-export const LIBRARY_EMPTY_TEXT=Object.freeze({saved:BOARD_LABELS.NoSavedMessages,deleted:BOARD_LABELS.NoDeletedItems});
+export const LIBRARY_EMPTY_TEXT=Object.freeze({saved:UI_LABELS.NoSavedBoards,deleted:BOARD_LABELS.NoDeletedItems});
 
 const ERRORS={rotation_limit:ROTATION_LABELS.RotationLimit,invalid_library_name:'Enter a name containing 1–80 UTF-16 units after trimming.',duplicate_name:UI_LABELS.SaveMessageNameExists,duplicate_category:UI_LABELS.LibraryCategoryNameExists,stale_revision:'This board changed. Refresh and select it again.',stale_generation:'The Library changed. Refresh before continuing.',stale_page:'The Library changed. Return to the first page.',category_missing:'That category is no longer available.',item_missing:'That board is no longer available.',item_gone:'That board was permanently deleted.',library_busy:'Another Library operation is finishing. Try again when it completes.',library_action_pending:'An earlier operation is unresolved. Check its outcome first.',operation_expired:'The original receipt expired. Inspect Saved and Deleted before any new action. This action will not be replayed.',invalid_operation_token:'The original receipt is unavailable in this collection. No action was replayed.',library_session_changed:'The connection changed. Check the original outcome before retrying.',unauthorized:'Administrator access is required.'};
 const q=(root,selector)=>root.querySelector(selector);
@@ -171,6 +177,7 @@ export class LibraryPanel {
     this.purge=this.dialog(UI_LABELS.DeleteManageItemsConfirmationTitle,`<p>The selected item cannot be recovered after this deletion.</p><footer><button data-close>Cancel</button><button data-submit>${UI_LABELS.OwnedLibraryPurge}</button></footer>`);
     this.purge.dataset.confirmation='';
     confirmDialogOnEnter(this.purge,'[data-submit]');
+    confirmDialogOnEnter(this.overwrite,'[data-submit]');
     this.edit=this.dialog(UI_LABELS.EditLibraryBoard,`<label data-rename-field><span data-name-label>${UI_LABELS.SaveMessageNamePlaceholder}</span><input data-library-name maxlength="80" aria-label="Rename saved board"></label><div data-move-field>${category}</div><footer><button data-close>${UI_LABELS.Cancel}</button><button data-submit>Apply</button></footer>`);
     this.edit.dataset.compactCategory='';
     this.categoryEdit=this.dialog('Rename category',`<label>${UI_LABELS.SaveMessageNamePlaceholder}<input data-library-name maxlength="80" aria-label="Rename category"></label><footer><button data-close>Cancel</button><button data-submit>Rename category</button></footer>`);
@@ -181,7 +188,7 @@ export class LibraryPanel {
     this.categoryCreate.dataset.categoryCreate='';
     this.categoryCreate.dataset.addLibraryCategory='';
     this.categoryDelete=this.dialog('Remove category',`<p data-category-summary></p><p>Keep items moves active boards to Saved. Delete items archives them in Deleted, where restoring a board can recreate this category. Already-deleted boards are unchanged. This group is not part of the five single-board undos.</p><footer><button data-close>Cancel</button><button data-keep-category>Keep items</button><button data-submit>Delete items</button></footer>`);
-    style.textContent+='.durable-library .saved-inline-editor{display:grid;grid-template-columns:minmax(0,3fr) minmax(100px,1fr) auto;gap:8px;padding:10px;border:1px solid var(--divider-color);border-radius:6px}.saved-inline-editor label{min-width:0;margin:0}.saved-inline-editor .saved-edit-actions{display:flex;gap:6px;align-items:end}.saved-inline-editor .paging{grid-column:2}.saved-inline-editor select{max-width:100%}@media(max-width:700px){.durable-library .saved-inline-editor{grid-template-columns:1fr}.saved-inline-editor .paging{grid-column:1}}';
+
     style.textContent+='.durable-library .saved-board-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,150px) auto;gap:8px;align-items:center;padding:6px;border:1px solid var(--divider-color);border-radius:6px}.saved-board-row>[data-item]{min-width:0;width:100%;border-color:transparent;background:transparent} .saved-board-name,.saved-board-row time{display:block}.saved-board-row time{font-size:12px;color:var(--vh-text-secondary);margin-top:3px}.saved-board-category{min-width:0;overflow-wrap:anywhere;color:var(--vh-text-secondary)}.saved-board-row:has([data-saved-editor])>.saved-board-category{display:none}.saved-board-actions{display:flex;gap:6px;align-items:center}.saved-board-actions[hidden]{display:none}.saved-board-actions .saved-icon{display:grid;place-items:center;min-width:36px;min-height:36px;padding:8px}.saved-board-actions svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7}.saved-board-actions [data-saved-action="delete"]{color:var(--vh-text-error)}.saved-board-row:has([data-item][aria-pressed="true"]){border-color:var(--vh-text-accent)}.saved-board-row:has([data-saved-editor]){display:block}.saved-board-row:has([data-saved-editor])>.saved-board-actions{display:none}@media(max-width:700px){.durable-library .saved-board-row{grid-template-columns:minmax(0,1fr)}.saved-board-actions{justify-content:end}}';
     style.textContent+='.durable-library .library-record-board-row{grid-template-columns:minmax(0,1fr) auto}.deleted-board-type{display:block;margin-top:3px;font-size:12px;color:var(--vh-text-secondary)}.library-record-board-row [data-deleted-action="purge"]{color:var(--vh-text-error)}';
     style.textContent+='dialog.library-context{position:fixed;margin:0;padding:4px;width:max-content;min-width:140px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);overflow:auto;border-radius:6px}dialog.library-context::backdrop{background:transparent}.library-context [role="menu"]{display:grid;gap:2px}.library-context button{min-height:36px;text-align:left;border-color:transparent;background:transparent}.library-context button:hover{background:var(--secondary-background-color)}.durable-library .category-inline-editor{display:grid;gap:8px;padding:8px 0}.durable-library .category-inline-editor input{margin:0}.durable-library .category-inline-editor button{justify-self:start;min-height:36px}';
@@ -196,8 +203,7 @@ export class LibraryPanel {
     q(this.library,'[data-items]').addEventListener('wheel',event=>{if(this.view!=='graphics'||this.working||this.drag||this.client.unresolved||!this.galleryReady)return;const delta=Math.abs(event.deltaX)>Math.abs(event.deltaY)?event.deltaX:event.shiftKey?event.deltaY:0,direction=Math.sign(delta),offset=this.galleryOffset+direction*LIBRARY_THUMBNAILS,scroll=libraryCarouselScrollState(q(this.library,'[data-items]'));if(!direction||!(direction<0?scroll.previous:scroll.next)&&(offset<0||offset>=this.pageEntries.length))return;event.preventDefault();this.navigateLibraryCarousel(direction);},{passive:false});
     q(this.library,'[data-items]').addEventListener('scroll',()=>{this.syncCarouselButtons();this.getContinuousBoards().observe();});
     q(this.library,'[data-items]').addEventListener('wheel',event=>this.getLibraryNavigation().scrollLibraryList(event),{passive:false});
-    this.library.addEventListener('close',()=>{if(!this.library.open){this.pageEntries=[];this.pageScope=null;this.galleryOffset=0;this.galleryReady=false;this.categoryPage=null;this.railReady=false;q(this.library,'[data-category-rail]').replaceChildren();}});
-    this.library.addEventListener('close',()=>this.clearInlineLibraryPreview());
+    this.library.addEventListener('close',()=>{if(!this.library.open){this.stopBoardCountWatch();this.pageEntries=[];this.pageScope=null;this.galleryOffset=0;this.galleryReady=false;this.categoryPage=null;this.railReady=false;q(this.library,'[data-category-rail]').replaceChildren();}});
     q(this.library,'[data-category]').closest('label').insertAdjacentHTML('afterend','<div class="paging" aria-label="Category actions"><button data-category-rename>Rename category</button><button data-category-remove>Remove category</button><button data-category-up>Category up</button><button data-category-down>Category down</button></div>');
     q(this.library,'[data-items]').insertAdjacentHTML('beforebegin','<div class="paging" aria-label="Item ordering"><button data-item-up>Item up</button><button data-item-down>Item down</button><span>Select a category to reorder its saved boards.</span></div>');
     this.installGraphicColors();
@@ -213,16 +219,27 @@ export class LibraryPanel {
     this.save.onkeydown=event=>this.handleSaveKey(event);
     q(this.overwrite,'[data-submit]').onclick=()=>this.run(this.overwrite,async valid=>{this.checkCapture();await this.mutation(this.target.review?'replace_original':'overwrite',this.target.review?{review:this.target.review,message:this.capture.message}:{identity:this.target.id,revision:this.target.revision,message:this.capture.message},valid);this.saved();});
     for(const button of this.library.querySelectorAll('[data-view]'))button.onclick=()=>this.switchLibraryView(button.dataset.view);
-    q(this.library,'[data-category]').onchange=()=>this.run(this.library,valid=>this.items(null,valid,0,{reason:'navigation'}),{readOnly:true});
+    q(this.library,'[data-category]').onchange=()=>this.run(this.library,valid=>this.navigateLibraryItems(valid),{readOnly:true});
     q(this.library,'[data-refresh-library]').onclick=()=>this.run(this.library,valid=>this.items(null,valid,0,{reason:'manual'}),{readOnly:true});
     q(this.library,'[data-add-category]').onclick=()=>this.openAddCategory();
-    q(this.categoryCreate,'[data-category-name]').oninput=()=>this.buttons();q(this.categoryCreate,'[data-submit]').onclick=()=>this.createCategory();
-    this.categoryCreate.addEventListener('keydown',event=>{if(event.key==='Enter'&&event.target===q(this.categoryCreate,'[data-category-name]')){event.preventDefault();if(!q(this.categoryCreate,'[data-submit]').disabled)this.createCategory();}});
+    // The dialog lifecycle clears the old error before this listener revalidates.
+    this.categoryCreate.addEventListener('input',event=>{
+      if(event.target===q(this.categoryCreate,'[data-category-name]'))this.buttons();
+    });
+    const addCategory=q(this.categoryCreate,'[data-submit]');
+    addCategory.onclick=()=>this.createCategory();
+    q(this.categoryCreate,'[data-category-name]').onkeydown=event=>addCategoryOnEnter(event,addCategory);
     q(this.library,'[data-delete]').onclick=()=>this.client.owned&&this.view==='graphics'&&this.selected?this.enqueueBoardMutation(this.selected.id,'delete'):this.changeItem('delete');q(this.library,'[data-restore]').onclick=()=>this.changeItem('restore');
     q(this.library,'[data-purge]').onclick=()=>this.openItemConfirmation('purge');
     q(this.purge,'[data-submit]').onclick=()=>this.purgeMode==='delete-selected'?this.deleteBulkSelection():this.purgeMode==='restore-selected'?this.restoreBulkSelection():this.purgeMode==='purge-selected'?this.purgeBulkSelection():this.confirmItemAction();
     for(const mode of ['rename','move'])q(this.library,`[data-${mode}]`).onclick=()=>{this.edit.setAttribute('aria-label',UI_LABELS.EditLibraryBoard);q(this.edit,'h2').textContent=UI_LABELS.EditLibraryBoard;q(this.edit,'[data-library-name]').setAttribute('aria-label','Rename saved board');this.openEdit(mode);};
-    q(this.edit,'[data-library-name]').oninput=()=>this.buttons();q(this.edit,'[data-submit]').onclick=()=>this.submitEdit();this.edit.addEventListener('keydown',event=>{if(event.key==='Enter'&&event.target===q(this.edit,'[data-library-name]')){event.preventDefault();if(!q(this.edit,'[data-submit]').disabled)this.submitEdit();}});
+    this.edit.addEventListener('input',event=>{if(event.target===q(this.edit,'[data-library-name]'))this.buttons();});
+    q(this.edit,'[data-submit]').onclick=()=>this.submitEdit();this.edit.addEventListener('keydown',event=>{
+      if(event.target!==q(this.edit,'[data-library-name]'))return;
+      const submit=q(this.edit,'[data-submit]');
+      if(this.editMode==='new-category')addCategoryOnEnter(event,submit);
+      else if(event.key==='Enter'){event.preventDefault();if(!submit.disabled)this.submitEdit();}
+    });
     q(this.library,'[data-load]').onclick=()=>this.loadSelected();
     q(this.library,'[data-detail]').ondblclick=()=>this.doubleClickBoardPreview(this.selected);
     q(this.library,'[data-detail]').onclick=event=>{if(event.detail<2&&this.selected&&!this.rotation?.active)return this.focusCarouselIdentity(this.selected.id,{revealOnly:true});};
@@ -230,7 +247,7 @@ export class LibraryPanel {
     // Starter Templates are owner-deferred. Preserve their stores/compilers,
     // but do not instantiate navigation, recovery UI or background reads.
     for(const dialog of [this.save,this.overwrite,this.library,this.purge,this.edit,this.categoryCreate,this.categoryEdit,this.categoryDelete])dialogChrome(dialog);
-    this.refreshRecovery=installRefreshMenu(q(this.library,'[data-refresh-library]'),this.recoverySurface.host,{label:UI_LABELS.RefreshLibrary,isNeeded:()=>!this.working&&!this.client.unresolved&&!this.library.dataset.validationError&&Boolean(q(this.library,'[data-error]').textContent)});
+    this.refreshRecovery=installRecoveryRefresh(q(this.library,'[data-refresh-library]'),this.recoverySurface.host,{label:UI_LABELS.RefreshLibrary,isNeeded:()=>!this.working&&!this.client.unresolved&&!this.library.dataset.validationError&&Boolean(q(this.library,'[data-error]').textContent)});
     const retry=q(this.library,'[data-retry-library]');retry.textContent=UI_LABELS.RetryRead;
     this.ownedUi=installOwnedLibraryWrites(this);
     this.rotation=new RotationEditor(this);
@@ -244,7 +261,9 @@ export class LibraryPanel {
       const row=event.target.closest('[data-item]');
       if(row){if(this.enqueueBoardMutation(row.dataset.item,'delete'))event.preventDefault();return;}
     }
-    if(event.defaultPrevented||event.isComposing||event.keyCode===229||this.working||this.client.unresolved||!this.workspace.isConnected||!this.library.open)return;
+    const busy=this.working||this.client.unresolved;
+    if(event.defaultPrevented||event.isComposing||event.keyCode===229||!this.workspace.isConnected||!this.library.open)return;
+    if(busy&&!(this.canNavigateRecordsDuringSavedMove&&this.pageScope?.authority&&['ArrowUp','ArrowDown'].includes(event.key)))return;
     if(event.target.matches('input,textarea,select')||event.target.closest('[contenteditable]:not([contenteditable="false"])'))return;
     if([this.save,this.overwrite,this.edit,this.purge,this.categoryEdit,this.categoryDelete,this.contextMenu].some(dialog=>dialog?.open))return;
     if(this.rotation?.active&&!this.rotation.rotationsNav.open&&event.key==='Delete'&&!event.repeat&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.shiftKey&&event.target.closest('[data-rotation-editor],.rotation-draft-footer,[data-items]')&&!event.target.closest('.transition-options,.area-options')){event.preventDefault();event.stopPropagation?.();if(this.rotation.selected)this.rotation.remove();return;}
@@ -252,7 +271,7 @@ export class LibraryPanel {
     if(event.key==='Escape'&&this.hoverHost&&!this.hoverHost.hidden){event.preventDefault();event.stopPropagation?.();this.cancelLibraryHover();return;}
     if(this.drag)return;
     if(this.recordRotations?.active()&&this.recordRotations.section==='rotations')return;
-    if(['saved','deleted'].includes(this.view))return this.handleListKey(event);
+    if(['saved','deleted'].includes(this.view))return this.handleListKey(event,{loadedOnly:busy});
     if(this.view!=='graphics')return;
     if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.shiftKey){const row=event.target.closest('[data-item]');if(row&&q(this.library,'[data-items]').contains(row)){const index=this.pageEntries.findIndex(entry=>entry.id===row.dataset.item);if(index<0)return;event.preventDefault();event.stopPropagation?.();if(event.key==='Home'||event.key==='End')return this.jumpLibraryCarousel(event.key);if(event.key==='ArrowLeft'&&index===0||event.key==='ArrowRight'&&index===this.pageEntries.length-1)return this.navigateLibraryCarousel(event.key==='ArrowLeft'?-1:1,{selectEdge:true});const target=Math.max(0,Math.min(this.pageEntries.length-1,index+(event.key==='ArrowLeft'?-1:1)));if(target!==index)return this.focusCarouselIdentity(this.pageEntries[target].id);return;}}
     if(event.key==='Delete'&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey&&this.selected&&q(this.library,'[data-items]').contains(event.target)){event.preventDefault();return this.changeItem('delete');}
@@ -272,6 +291,10 @@ export class LibraryPanel {
       get modalOpen(){return [panel.save,panel.overwrite,panel.edit,panel.purge,panel.categoryCreate,panel.categoryEdit,panel.categoryDelete,panel.contextMenu].some(dialog=>dialog?.open);},
       get continuous(){return panel.getContinuousBoards().api.enabled;},appendBoards:options=>panel.getContinuousBoards().load(options),observeBoards:()=>panel.getContinuousBoards().observe(),endBoards:()=>panel.getContinuousBoards().end(),
       run:operation=>panel.run(panel.library,operation,{readOnly:true}),items:(...args)=>panel.items(...args),drawItems:(...args)=>panel.drawItems(...args),
+      get canPrepareRetryBoardPage(){return panel.recordRotations?.section!=='rotations';},
+      prepareRetryBoardPage:(authority,check)=>panel.prepareBoardObservationPage({authority,generation:'0'},check,null,{navigation:true}),
+      invalidateRead:code=>panel.invalidateOwnedLibrary(ERRORS[code]),
+      waitForPageRetry:attempt=>panel.waitForLibraryPageRetry(attempt),
       cancelHover:()=>panel.cancelLibraryHover(),syncCarouselButtons:()=>panel.syncCarouselButtons(),
       focusCarouselIdentity:identity=>panel.focusCarouselIdentity(identity),
       selectLibraryItem:(...args)=>panel.selectLibraryItem(...args),selectDeletedItem:(...args)=>panel.selectDeletedItem(...args)
@@ -295,7 +318,7 @@ export class LibraryPanel {
   getCategoryRail() {
     if(this.categoryRail)return this.categoryRail;const panel=this;
     return this.categoryRail=new LibraryCategoryRail({
-      get page(){const preview=panel.categoryReorderPreview,page=preview&&preview.baseline===panel.categoryPage?preview.page:panel.categoryPage;return panel.rotation?.active?rotationSourceCategories(page,panel.rotationBlank):page;},get view(){return panel.view;},get savedId(){return panel.savedId;},get working(){return panel.working;},
+      get page(){const preview=panel.categoryReorderPreview,page=preview&&preview.baseline===panel.categoryPage?preview.page:panel.categoryPage;return panel.rotation?.active?rotationSourceCategories(page,panel.rotationBlank):page;},get view(){return panel.view;},get savedId(){return panel.savedId;},get working(){return panel.boardCategoryNavigationBusy;},
       get host(){return q(panel.library,'[data-category-rail]');},get selector(){return q(panel.library,'[data-category]');},
       get selectingRow(){return panel.categorySelection?.row;},set ready(value){panel.railReady=value;},
       closeEditor:()=>panel.closeInlineCategory(false),syncInsets:()=>panel.libraryLayout?.syncInsets(),
@@ -313,7 +336,7 @@ export class LibraryPanel {
       get inlineCategory(){return panel.inlineCategory;},
       get library(){return panel.library;},
       get view(){return panel.view;},
-      get pageEntries(){return panel.pageEntries;},
+      get pageEntries(){return panel.canNavigateRecordsDuringSavedMove?panel.visibleBoardMoveEntries():panel.pageEntries;},
       get itemPrevious(){return panel.itemPrevious;},
       get itemNext(){return panel.itemNext;},
       get savedSelection(){return panel.savedSelection;},
@@ -331,7 +354,7 @@ export class LibraryPanel {
       selectDeletedItem:(...args)=>panel.selectDeletedItem(...args)
     });
   }
-  handleListKey(event) {return this.getListKeyboard().handle(event);}
+  handleListKey(event,options) {return this.getListKeyboard().handle(event,options);}
   handleSaveKey(event) {
     // Native buttons/select pickers keep their own Enter behavior. Never turn an
     // IME commit or the Cancel-focused overwrite review into a save/overwrite.
@@ -390,7 +413,7 @@ export class LibraryPanel {
     });
   }
   saveInlineSaved() {
-    if(this.working||this.client.unresolved||!this.inlineSaved)return;
+    if(this.working||this.client.unresolved||!this.inlineSaved||this.inlineSaved.duplicate)return;
     if(this.inlineSaved.kind==='rotation')return this.recordRotations.saveMetadata();
     const editing=this.inlineSaved;
     return this.run(this.library,async valid=>{
@@ -439,7 +462,6 @@ export class LibraryPanel {
       blocked:()=>this.working||this.client.busy||this.client.unresolved||this.categoryCreate.open,
       cancel:()=>{this.closeInlineSaved(false);this.closeInlineCategory(false);q(this.library,'[data-error]').textContent='';this.buttons();}
     });
-    this.library.addEventListener('close',()=>{this.categorySelection=this.itemSelection=null;this.closeLibraryContext(false);this.closeInlineCategory(false);this.closeInlineSaved(false);});
   }
   get contextTarget() {return this.contextController?.target;}
   getLibraryContextMenu() {
@@ -521,15 +543,53 @@ export class LibraryPanel {
   get categorySelection() {return this.selectionContinuation?.category;}
   set categorySelection(value) {this.getSelectionContinuation().category=value;}
   async selectCategoryRow(row,button,event) {
-    if(this.working||event?.detail>1)return;
+    if(event?.detail>1)return;
+    if(this.working){
+      if(this.boardCategoryNavigationBusy||!this.railReady)return;
+      const view=this.view;
+      const accepted=this.queueSavedMoveTab(button,async valid=>{
+        if(this.view!==view||this.recordRotations?.section==='rotations')return;
+        const select=q(this.library,'[data-category]');
+        if(select.value===row.id||![...select.options].some(option=>option.value===row.id))return;
+        if(!valid)return this.selectCategoryRow(row,button);
+        select.value=row.id;
+        this.railFocus=row.id;
+        await this.navigateLibraryItems(valid);
+      });
+      if(accepted)this.previewSavedMoveBoardCategory(row.id);
+      return;
+    }
     const selection=this.getSelectionContinuation().begin('category',button,{id:row.id});let ready=false;
-    await this.run(this.library,async valid=>{q(this.library,'[data-category]').value=row.id;this.railFocus=row.id;await this.items(null,valid,0,{reason:'navigation'});await this.selectInitialLibraryItem(valid);valid();ready=true;});
+    await this.run(this.library,async valid=>{q(this.library,'[data-category]').value=row.id;this.railFocus=row.id;await this.navigateLibraryItems(valid);await this.selectInitialLibraryItem(valid);valid();ready=true;});
     if(this.getSelectionContinuation().complete('category',selection,ready)&&selection.pendingEdit)return this.openLibraryContext(button,undefined,'edit');
   }
   doubleClickCategory(row) {
     if(!libraryMenuActions('category',row.dataset.categoryId,this.savedId,this.view).length)return;
     if(this.working){if(this.categorySelection?.row===row)this.categorySelection.pendingEdit=true;return;}
     return this.openLibraryContext(row,undefined,'edit');
+  }
+  previewSavedMoveBoardCategory(category){
+    const list=q(this.library,'[data-items]');
+    if(!list)return;
+    this.clearSelection();
+    const scope=this.pageScope;
+    const complete=scope.category_id===null&&!this.itemPageAnchor&&!this.itemPrevious&&!this.itemNext;
+    const byId=new Map(this.pageEntries.map(entry=>[entry.id,entry]));
+    let shown=0;
+    for(const choice of list.querySelectorAll('[data-item]')){
+      const entry=byId.get(choice.dataset.item);
+      const record=choice.closest('[data-saved-row],[data-deleted-row]')??choice;
+      const visible=Boolean(entry&&(complete||scope.category_id===(category||null))
+        &&(!category||entry.category_id===category)&&!record.hidden);
+      if(visible)record.removeAttribute('data-move-filtered');
+      else record.setAttribute('data-move-filtered','');
+      if(visible)shown++;
+    }
+    for(const button of this.library.querySelectorAll('[data-category-id]'))
+      button.setAttribute('aria-pressed',String(button.dataset.categoryId===category));
+    q(this.library,'[data-empty]').textContent=shown?'':'Loading Library…';
+    list.inert=true;
+    this.savedMoveBrowsing.provisionalBoards=list;
   }
   buildCategoryRail() {
     const root=this.library,layout=document.createElement('div'),rail=document.createElement('aside'),content=document.createElement('div');layout.className='library-browser';rail.className='category-sidebar';rail.setAttribute('aria-label','Library categories');content.className='library-content';
@@ -547,8 +607,26 @@ export class LibraryPanel {
     this.categoryParent=parent;
     q(this.categoryCreate,'[data-category-name]').value='';this.show(this.categoryCreate);q(this.categoryCreate,'[data-category-name]').focus();
   }
+  boardCategoryNames(select=null){
+    return [ROTATION_LABELS.DefaultCategory,...(this.categoryPage?.entries??[]).map(row=>row.name),...Array.from(select?.options??[]).filter(option=>option.value&&option.value!=='__add_category__').map(option=>option.textContent)];
+  }
+  refreshCategoryNameFeedback(dialog,input,select){
+    const conflict=categoryNameConflict(this.names,input.value,this.boardCategoryNames(select));
+    if(conflict){
+      showCategoryNameConflict(input,q(dialog,'[data-error]'),true);
+      dialog.dataset.validationError='duplicate_category';
+      dialog.dataset.liveCategoryConflict='';
+    }else if(Object.hasOwn(dialog.dataset,'liveCategoryConflict')){
+      delete dialog.dataset.liveCategoryConflict;
+      if(dialog.dataset.validationError==='duplicate_category'){
+        delete dialog.dataset.validationError;
+        showCategoryNameConflict(input,q(dialog,'[data-error]'),false);
+      }
+    }
+    return conflict;
+  }
   createCategory() {
-    if(this.working||this.client.unresolved||!this.categoryCreate.open)return;
+    if(this.working||this.client.unresolved||!this.categoryCreate.open||this.refreshCategoryNameFeedback(this.categoryCreate,q(this.categoryCreate,'[data-category-name]'),this.categoryEditing?.select??this.categoryParent?.querySelector('[data-category]')))return;
     return this.run(this.categoryCreate,async valid=>{this.focusAfterElement=q(this.categoryCreate,'[data-category-name]');const name=this.names.normalize(this.focusAfterElement.value);const result=await this.mutation('add_category',{name},valid);await this.finishCategoryCreation(result,valid);});
   }
   async finishCategoryCreation(result,valid) {
@@ -763,28 +841,92 @@ export class LibraryPanel {
     const item=source.kind?await this.readLibraryContext(source,valid):await libraryDetail(this.client,source);valid();if(item.id!==source.id||libraryTrashed(item)||item.revision!==source.revision)throw libraryError('stale_revision');
     this.editGeneration=source.generation??this.pageScope.generation;this.editMode='new-category';this.editTarget=item;this.edit.setAttribute('aria-label',ADD_CATEGORY_TITLE);q(this.edit,'h2').textContent=ADD_CATEGORY_TITLE;q(this.edit,'[data-rename-field]').hidden=false;q(this.edit,'[data-name-label]').hidden=true;q(this.edit,'[data-submit]').textContent=UI_LABELS.AddLibraryCategory;q(this.edit,'[data-submit]').classList.add('primary');q(this.edit,'[data-move-field]').hidden=true;const input=q(this.edit,'[data-library-name]');input.value='';input.setAttribute('aria-label',UI_LABELS.CategoryName);this.show(this.edit);input.focus();
   });}
-  submitEdit() {return this.run(this.edit,async valid=>{
+  submitEdit() {
+    if(this.editMode==='new-category'&&this.refreshCategoryNameFeedback(this.edit,q(this.edit,'[data-library-name]'),q(this.library,'[data-category]')))return;
+    return this.run(this.edit,async valid=>{
     const action=libraryItemCommand(this.editMode,this.editTarget,this.editGeneration),args=action.args,create=this.editMode==='new-category';
     if(this.editMode==='rename'||create)args.name=this.names.normalize(q(this.edit,'[data-library-name]').value);else args.category_id=q(this.edit,'[data-category]').value;
     const result=await this.mutation(action.command,args,valid);
     if(create){await this.categories(this.library,null,valid);const category=await this.client.get(result.references[0].id,'get_category');valid();const select=q(this.library,'[data-category]');if(![...select.options].some(option=>option.value===category.id))select.insertBefore(new Option(category.name,category.id),[...select.options].find(option=>option.value===this.savedId));select.value=category.id;}
     await this.items(null,valid);this.edit.close();
   });}
-  drawCategoryRail(ready=false) {return this.getCategoryRail().draw(ready);}
+  drawCategoryRail(ready=false,pending=false) {
+    this.getCategoryRail().draw(ready,this.savedBoardMoveCounts()??this.currentPeerBoardCounts(),pending);
+  }
   connect(hass) {if(this.client.hass?.connection!==hass.connection){this.reset();}this.client.connect(hass);this.openButton.disabled=false;this.syncSaveAvailability();this.openButton.title=UI_LABELS.OpenLibraryTooltip;this.saveButton.title='Save the complete Playground to the permanent Library';}
   disconnect() {this.reset();this.client.disconnect();this.openButton.disabled=this.saveButton.disabled=true;}
-  reset() {this.deferredBoardMove=this.deferredBoardDelete=null;this.clearInlineLibraryPreview();this.boardListRows=this.boardListContext=null;this.thumbnailVisuals=this.thumbnailPayloads=null;this.carouselMutations?.clear();this.client.cancelReads?.();this.advanced?.retire();this.policyWatch?.cancel();this.recordRotations?.clear();this.workOwner=null;this.working=false;for(const control of this.library.querySelectorAll('[data-library-busy]'))control.removeAttribute('data-library-busy');this.ownedUi?.cancel();this.ownedCopySource=null;this.listTypeAhead=null;this.cancelLibraryHover();this.patternState=this.patternPreview=null;this.categorySelection=this.itemSelection=null;this.closeLibraryContext(false);this.closeInlineCategory(false);this.closeInlineSaved(false);this.focusAfterElement=null;this.clearDrag();this.libraryRecovery?.retire();this.epoch++;this.resetting=true;for(const dialog of [this.categoryCreate,this.categoryEdit,this.categoryDelete,this.purge,this.overwrite,this.edit,this.save,this.library].filter(Boolean)){if(dialog.open){dialog.suppressClose=true;dialog.close();}}this.resetting=false;this.capture=this.target=this.selected=this.categoryTarget=null;this.categoryPage=this.pageScope=null;this.pageEntries=[];this.galleryReady=this.railReady=false;this.railFocus=undefined;q(this.library,'[data-category-rail]').replaceChildren();this.undo=[];}
+  reset(){
+    this.libraryLayout?.retire();
+    this.deferredBoardMove=this.deferredBoardDelete=null;
+    this.clearInlineLibraryPreview();
+    this.boardListRows=this.boardListContext=null;
+    this.thumbnailVisuals=this.thumbnailPayloads=null;
+    this.carouselMutations?.clear();
+    this.client.cancelReads?.();
+    this.advanced?.retire();
+    this.policyWatch?.cancel();
+    this.recordRotations?.clear();
+    this.workOwner=null;
+    this.working=false;
+    for(const control of this.library.querySelectorAll('[data-library-busy]'))
+      control.removeAttribute('data-library-busy');
+    this.ownedUi?.cancel();
+    this.ownedCopySource=null;
+    this.listTypeAhead=null;
+    this.cancelLibraryHover();
+    this.patternState=this.patternPreview=null;
+    this.categorySelection=this.itemSelection=null;
+    this.closeLibraryContext(false);
+    this.closeInlineCategory(false);
+    this.closeInlineSaved(false);
+    this.focusAfterElement=null;
+    this.clearDrag();
+    this.libraryRecovery?.retire();
+    this.epoch++;
+    this.resetting=true;
+    const dialogs=[this.categoryCreate,this.categoryEdit,this.categoryDelete,this.purge,
+      this.overwrite,this.edit,this.save,this.library];
+    for(const dialog of dialogs){
+      if(!dialog?.open)continue;
+      dialog.suppressClose=true;
+      dialog.close();
+    }
+    this.resetting=false;
+    this.capture=this.target=this.selected=this.categoryTarget=null;
+    this.categoryPage=this.pageScope=null;
+    this.pageEntries=[];
+    this.galleryReady=this.railReady=false;
+    this.railFocus=undefined;
+    q(this.library,'[data-category-rail]').replaceChildren();
+    this.undo=[];
+  }
   markNameError(dialog,code) {
     if(!['duplicate_name','duplicate_category','protected_name','invalid_library_name'].includes(code))return;
     const input=dialog===this.library?(this.inlineSaved?.input||this.inlineCategory?.input):dialog.querySelector('[data-library-name],[data-category-name]');
     if(!input)return;setFieldError(input,ERRORS[code]||ERRORS.invalid_library_name);dialog.dataset.validationError=code;this.focusAfterElement=input;
+  }
+  reportInlineDuplicate(dialog,code) {
+    const editing=this.inlineSaved;
+    if(code!=='duplicate_name'||dialog!==this.library||!editing||this.client.unresolved)return false;
+    editing.duplicate=true;
+    editing.input.setAttribute('aria-invalid','true');
+    editing.element.dataset.invalid='true';
+    this.focusAfterElement=editing.input;
+    return true;
   }
   getDialogLifecycle() {
     return this.dialogLifecycle??=new LibraryDialogLifecycle({state:()=>({working:this.working,resetting:this.resetting,connected:this.workspace.isConnected,hasConnection:Boolean(this.client.hass)}),
       retire:dialog=>this.retireLibraryDialog(dialog),changed:()=>{if(this.library?.open)this.buttons();}});
   }
   retireLibraryDialog(dialog) {
-    if(dialog===this.library)this.deferredBoardMove=this.deferredBoardDelete=null;
+    if(dialog===this.library){
+      this.retireSavedMoveBrowsing();
+      this.deletedBoardFlight=null;
+      this.deferredBoardMove=this.deferredBoardDelete=null;
+      this.libraryLayout?.retire();
+      this.categorySelection=this.itemSelection=this.listTypeAhead=null;
+      this.closeLibraryContext(false);this.closeInlineCategory(false);this.closeInlineSaved(false);this.cancelLibraryHover();
+    }
     const editing=dialog===this.categoryCreate?this.categoryEditing:null;if(dialog===this.categoryCreate)this.categoryEditing=null;
     this.epoch++;
     this.client.cancelReads?.();
@@ -794,7 +936,7 @@ export class LibraryPanel {
     if(dialog===this.edit)this.editTarget=null;if(dialog===this.purge)this.libraryRecovery?.retire();
     if([this.categoryEdit,this.categoryDelete].includes(dialog)){this.categoryTarget=null;if(dialog===this.categoryDelete)q(dialog,'[data-category-summary]').textContent='';}
     if(dialog===this.categoryCreate){
-      if(editing&&this.inlineSaved===editing){editing.epoch=this.epoch;return this.library.open?editing.select:null;}
+      if(editing&&this.inlineSaved===editing){editing.epoch=this.epoch;return this.library.open?(editing.select.selectionPickerTrigger??editing.select):null;}
       const parent=this.categoryParent||this.library;return parent.open?q(parent,parent===this.save?'[data-category]':'[data-add-category]'):null;
     }
     const parent=dialog===this.overwrite?this.save:[this.edit,this.purge,this.categoryEdit,this.categoryDelete].includes(dialog)?this.library:null;
@@ -807,7 +949,7 @@ export class LibraryPanel {
     q(dialog,'[data-retry-original]').onclick=()=>this.run(dialog,async valid=>{const result=await this.client.retryOriginal();valid();await this.confirmRecovered(dialog,result,valid);});
     this.workspace.shadowRoot.append(dialog);return dialog;
   }
-  show(dialog) {this.client.cancelReads?.();this.listTypeAhead=null;this.cancelLibraryHover();this.closeLibraryContext(false);this.closeInlineCategory(false);this.closeInlineSaved(false);this.epoch++;q(dialog,'[data-error]').textContent=q(dialog,'[data-status]').textContent='';delete dialog.dataset.validationError;for(const input of dialog.querySelectorAll('input[aria-invalid]'))setFieldError(input);if(dialog===this.overwrite&&this.save?.open){q(this.save,'[data-error]').textContent=BOARD_LABELS.SaveMessageNameExists;this.save.dataset.validationError='duplicate-name';this.markNameError(this.save,'duplicate_name');}this.getDialogLifecycle().present(dialog);this.focusAfter=dialog;if(this.workOwner)this.workOwner.focusEpoch=this.epoch;this.buttons();}
+  show(dialog) {if(dialog===this.library&&!dialog.open)this.libraryLayout?.retire();this.client.cancelReads?.();this.listTypeAhead=null;this.cancelLibraryHover();this.closeLibraryContext(false);this.closeInlineCategory(false);this.closeInlineSaved(false);this.epoch++;q(dialog,'[data-error]').textContent=q(dialog,'[data-status]').textContent='';delete dialog.dataset.validationError;for(const input of dialog.querySelectorAll('input[aria-invalid]'))setFieldError(input);if(dialog===this.overwrite&&this.save?.open){q(this.save,'[data-error]').textContent=BOARD_LABELS.SaveMessageNameExists;this.save.dataset.validationError='duplicate-name';this.markNameError(this.save,'duplicate_name');}this.getDialogLifecycle().present(dialog);this.focusAfter=dialog;if(this.workOwner)this.workOwner.focusEpoch=this.epoch;this.buttons();}
   async run(dialog,operation,{readOnly=false}={}) {
     if(this.working)return;
     // Capture before controls notify their observers. Foreground intent retires
@@ -821,25 +963,62 @@ export class LibraryPanel {
     // already unavailable retain their normal dimming; this is not an enablement.
     const steady=dialog===this.library?[...dialog.querySelectorAll('button,select')].filter(control=>!control.disabled):[];
     for(const control of steady)control.setAttribute('data-library-busy','');
-    const owner={};this.workOwner=owner;
-    this.cancelLibraryHover();this.closeLibraryContext(false);if(!this.carouselMutations?.active||this.drag?.id===this.carouselMutations.active.id)this.clearDrag();this.working=true;delete dialog.dataset?.validationError;const epoch=this.epoch;const valid=()=>{if(!this.workspace.isConnected||!dialog.open||epoch!==this.epoch||this.workOwner!==owner)throw libraryError('library_session_changed');};this.buttons();q(dialog,'[data-error]').textContent='';
+    const owner={};
+    this.workOwner=owner;
+    this.cancelLibraryHover();
+    this.closeLibraryContext(false);
+    if(!this.carouselMutations?.active||this.drag?.id===this.carouselMutations.active.id)
+      this.clearDrag();
+    this.working=true;
+    delete dialog.dataset?.validationError;
+    const epoch=this.epoch;
+    const valid=()=>{
+      if(!this.workspace.isConnected||!dialog.open||epoch!==this.epoch||this.workOwner!==owner)
+        throw libraryError('library_session_changed');
+    };
+    this.buttons();
+    q(dialog,'[data-error]').textContent='';
     const finishQueue=readOnly?beginLibraryTiming('read-queue'):()=>{};
-    try{await precedingObservation;await this.policyWatch?.drain();valid();if(this.hoverTask){await this.hoverTask;valid();}finishQueue();await operation(valid);return true;}catch(error){if(dialog.open&&epoch===this.epoch&&error.code!=='owned_cancelled'){this.markNameError(dialog,error.code);q(dialog,'[data-error]').textContent=(error.code==='duplicate_name'&&(this.inlineSaved||dialog===this.edit&&this.editMode==='rename')?UI_LABELS.SaveMessageRenameCollision:ERRORS[error.code]||(readOnly?'Library could not be refreshed. Try Refresh.':'Library operation not confirmed. Refresh, then check the original outcome before repeating a change.'))+(error.bulkProgress?' '+bulkFailureText(error.bulkProgress):'');}}
-    finally{finishQueue();this.finishWork(owner,epoch,steady);}
+    try{
+      await precedingObservation;
+      await this.policyWatch?.drain();
+      valid();
+      if(this.hoverTask){
+        await this.hoverTask;
+        valid();
+      }
+      finishQueue();
+      await operation(valid);
+      return true;
+    }catch(error){
+      if(dialog.open&&epoch===this.epoch&&error.code!=='owned_cancelled'
+        &&!this.reportInlineDuplicate(dialog,error.code)){
+        this.markNameError(dialog,error.code);
+        const fallback=readOnly?'Library could not be refreshed. Try Refresh.':
+          'Library operation not confirmed. Refresh, then check the original outcome before repeating a change.';
+        const renameCollision=error.code==='duplicate_name'&&dialog===this.edit&&this.editMode==='rename';
+        const message=renameCollision?UI_LABELS.SaveMessageRenameCollision:ERRORS[error.code]||fallback;
+        q(dialog,'[data-error]').textContent=message+(error.bulkProgress?' '+bulkFailureText(error.bulkProgress):'');
+      }
+    }finally{
+      finishQueue();
+      this.finishWork(owner,epoch,steady);
+    }
   }
   finishWork(owner,epoch,steady){
     // A reset can admit work on another connection while this read settles.
     // Its late completion must not unlock controls or consume the new focus.
     if(this.workOwner!==owner)return;
     this.workOwner=null;this.working=false;this.buttons();for(const control of steady)control.removeAttribute('data-library-busy');
-    const focus=this.focusAfter,element=this.focusAfterElement,railFocus=this.railFocus;this.focusAfter=this.focusAfterElement=null;this.railFocus=undefined;
+    const focus=this.focusAfter,element=this.focusAfterElement?.selectionPickerTrigger??this.focusAfterElement,railFocus=this.railFocus;this.focusAfter=this.focusAfterElement=null;this.railFocus=undefined;
     if(epoch!==this.epoch&&owner.focusEpoch!==this.epoch)return;
     if(element?.isConnected&&!element.disabled&&this.workspace.isConnected&&(!focus?.open||focus.contains(element))){element.focus({preventScroll:focus===this.library});if(element===this.inlineCategory?.input||element===this.inlineSaved?.input)element.select();}
     else if(focus?.open&&this.workspace.isConnected){const railButton=focus===this.library&&railFocus!==undefined?[...focus.querySelectorAll('[data-category-id]')].find(button=>button.dataset.categoryId===railFocus&&!button.disabled):null;if(railButton)railButton.focus({preventScroll:true});else((focus===this.library&&this.rotation?.active?this.rotation.tab:null)||q(focus,[this.save,this.categoryEdit].includes(focus)||(focus===this.edit&&this.editMode==='new-category')?'[data-library-name]':focus===this.library?`[data-view="${this.view}"]`:'[data-close]')).focus();}
   }
   validName(value) {try{this.names.normalize(value);return true;}catch{return false;}}
   syncRecoveryControls(dialog) {
-    const unresolved=this.client.unresolved&&!this.client.externalPending?.();
+    const unresolved=this.client.unresolved&&!this.client.externalPending?.()
+      &&!(dialog===this.library&&this.savedMoveExecuting);
     q(dialog,'[data-retry-library]').hidden=!unresolved&&(dialog===this.library&&Boolean(this.refreshRecovery)||!!dialog.dataset?.validationError||!q(dialog,'[data-error]').textContent);
     q(dialog,'.outcome').hidden=dialog===this.library?!unresolved:!unresolved&&q(dialog,'[data-retry-library]').hidden;
   }
@@ -867,29 +1046,52 @@ export class LibraryPanel {
     for(const direction of ['up','down'])q(this.library,`[data-item-${direction}]`).disabled=this.working||unresolved||!categoryId||!this.selected||this.view==='deleted';
     q(this.categoryEdit,'[data-submit]').disabled=this.working||unresolved||!this.categoryTarget||!this.validName(q(this.categoryEdit,'[data-library-name]').value);
     this.syncSaveAvailability();
-    q(this.library,'[data-add-category]').disabled=this.working||unresolved;if(this.categoryCreate)q(this.categoryCreate,'[data-submit]').disabled=this.working||unresolved||!this.validName(q(this.categoryCreate,'[data-category-name]').value);
-    q(this.edit,'[data-submit]').disabled=this.working||unresolved||(['rename','new-category'].includes(this.editMode)&&!this.validName(q(this.edit,'[data-library-name]').value));
+    q(this.library,'[data-add-category]').disabled=this.working||unresolved;if(this.categoryCreate){const input=q(this.categoryCreate,'[data-category-name]'),conflict=this.categoryCreate.open&&this.refreshCategoryNameFeedback(this.categoryCreate,input,this.categoryEditing?.select??this.categoryParent?.querySelector('[data-category]'));q(this.categoryCreate,'[data-submit]').disabled=this.working||unresolved||!this.validName(input.value)||conflict;}
+    const editName=q(this.edit,'[data-library-name]'),editConflict=this.edit.open&&this.editMode==='new-category'&&this.refreshCategoryNameFeedback(this.edit,editName,q(this.library,'[data-category]'));
+    q(this.edit,'[data-submit]').disabled=this.working||unresolved||(['rename','new-category'].includes(this.editMode)&&!this.validName(editName.value))||editConflict;
     q(this.edit,'[data-name-label]').hidden=this.editMode==='new-category';q(this.edit,'[data-submit]').textContent=this.editMode==='new-category'?SAVE_CATEGORY_ADD:this.editMode==='rename'?UI_LABELS.Save:'Apply';q(this.edit,'[data-submit]').classList.toggle('primary',['new-category','rename'].includes(this.editMode));
-    for(const button of this.library.querySelectorAll('[data-category-id]')){button.disabled=(this.working||!this.railReady)&&this.categorySelection?.row!==button;button.draggable=!this.working&&!button.disabled&&!unresolved&&this.view!=='deleted'&&Boolean(button.dataset.categoryId)&&button.dataset.categoryId!==this.savedId&&this.inlineCategory?.identity!==button.dataset.categoryId&&this.categoryPage.entries.some(entry=>entry.id===button.dataset.categoryId);}
+    for(const button of this.library.querySelectorAll('[data-category-id]')){button.disabled=(this.boardCategoryNavigationBusy||!this.railReady)&&this.categorySelection?.row!==button;button.draggable=!this.working&&!button.disabled&&!unresolved&&this.view!=='deleted'&&Boolean(button.dataset.categoryId)&&button.dataset.categoryId!==this.savedId&&this.inlineCategory?.identity!==button.dataset.categoryId&&this.categoryPage.entries.some(entry=>entry.id===button.dataset.categoryId);}
     if(this.inlineCategory)this.inlineCategory.save.disabled=this.working||unresolved||!this.validName(this.inlineCategory.input.value);
-    if(this.inlineSaved){const editing=this.inlineSaved;editing.input.readOnly=this.working||unresolved;editing.select.disabled=this.working||unresolved||editing.stale;editing.save.disabled=this.working||unresolved||editing.stale||!this.validName(editing.input.value)||!editing.select.value;q(editing.element,'[data-inline-cancel]').disabled=this.working;}
+    if(this.inlineSaved){const editing=this.inlineSaved;editing.input.readOnly=this.working||unresolved;const categoryDisabled=Boolean(this.working||unresolved||editing.stale);if(editing.select.disabled!==categoryDisabled){editing.select.disabled=categoryDisabled;editing.select.syncSelectionPicker?.();}editing.save.disabled=this.working||unresolved||editing.stale||editing.duplicate||!this.validName(editing.input.value)||!editing.select.value||editing.originalName===this.names.normalize(editing.input.value)&&editing.originalCategory===editing.select.value;q(editing.element,'[data-inline-cancel]').disabled=this.working;}
     for(const dialog of [this.save,this.overwrite,this.library,this.purge,this.edit,this.categoryCreate,this.categoryEdit,this.categoryDelete].filter(Boolean))this.syncRecoveryControls(dialog);
     this.syncSavedRowActions();
     this.syncDeletedRowActions();
     this.recordSelectionReads?.sync();
     const graphics=this.view==='graphics';this.syncCarouselButtons();
-    q(this.library,'[data-carousel-prev]').title=BOARD_LABELS.PreviousGraphics;q(this.library,'[data-carousel-next]').title=BOARD_LABELS.NextGraphics;
-    q(this.library,'[data-carousel-prev]').setAttribute('aria-label',BOARD_LABELS.PreviousGraphics);q(this.library,'[data-carousel-next]').setAttribute('aria-label',BOARD_LABELS.NextGraphics);
+    q(this.library,'[data-carousel-prev]').title=BOARD_LABELS.PreviousBoard;q(this.library,'[data-carousel-next]').title=BOARD_LABELS.NextBoard;
+    q(this.library,'[data-carousel-prev]').setAttribute('aria-label',BOARD_LABELS.PreviousBoard);q(this.library,'[data-carousel-next]').setAttribute('aria-label',BOARD_LABELS.NextBoard);
     q(this.library,'[data-delete]').title=BOARD_LABELS.DeleteGraphicTooltip;q(this.library,'[data-load]').title=BOARD_LABELS.ApplyGraphicTooltip;
-    for(const row of this.library.querySelectorAll('[data-item]')){const queued=graphics&&this.isCarouselMutationPending(row.dataset.item),canMove=graphics&&this.canQueueBoard(row.dataset.item,'move'),canDelete=graphics&&this.canQueueBoard(row.dataset.item,'delete');if(graphics)this.paintPendingBoard(row,queued);if(queued){row.disabled=true;row.draggable=false;continue;}if(canMove||canDelete){row.disabled=!this.galleryReady;row.draggable=canMove&&!row.disabled;continue;}row.disabled=(this.working&&this.itemSelection?.row!==row)||(graphics&&!this.galleryReady);row.draggable=(!graphics||!this.client.owned)&&!this.working&&!row.disabled&&!unresolved&&this.railReady&&this.view!=='deleted';}
+    for(const row of this.library.querySelectorAll('[data-item]')){
+      const queued=graphics&&this.isCarouselMutationPending(row.dataset.item);
+      if(graphics)this.paintPendingBoard(row,queued);
+      if(queued){row.disabled=true;row.draggable=false;continue;}
+      if(graphics&&this.rotation?.active){
+        row.disabled=(this.working&&this.itemSelection?.row!==row)||!this.galleryReady;
+        continue;
+      }
+      const canMove=graphics&&this.canQueueBoard(row.dataset.item,'move'),canDelete=graphics&&this.canQueueBoard(row.dataset.item,'delete');
+      if(canMove||canDelete){row.disabled=!this.galleryReady;row.draggable=canMove&&!row.disabled;continue;}
+      row.disabled=(this.working&&this.itemSelection?.row!==row&&!(this.canNavigateRecordsDuringSavedMove&&this.pageScope?.authority))||(graphics&&!this.galleryReady);
+      row.draggable=(!graphics||!this.client.owned)&&!this.working&&!row.disabled&&!unresolved&&this.railReady&&this.view!=='deleted';
+    }
     for(const action of ['load','delete','restore','purge','rename','move']){const button=q(this.library,`[data-${action}]`);button.hidden=this.view!=='graphics'||['restore','purge','rename','move'].includes(action)||action==='delete'&&this.selected?.is_original&&['b34fa6e0-4d76-4fcb-9f82-51dad74b0001',ROTATION_BLANK_ID].includes(this.selected.id);button.disabled=this.working||!this.selected||(action!=='load'&&unresolved);}
     if(this.inlineSaved)for(const action of ['load','delete','rename','move'])q(this.library,`[data-${action}]`).disabled=true;
     if(this.recoveryInstalled){const deleted=this.view==='deleted',count=this.deletedSelection?.size||0,multiple=deleted&&count>1;
       const saved=this.view==='saved',savedCount=this.savedSelection?.size||0,savedMultiple=saved&&savedCount>1,deleteSaved=q(this.library,'[data-delete-selected]');
       deleteSaved.hidden=!savedMultiple;deleteSaved.disabled=this.working||unresolved||Boolean(this.inlineSaved);
-      if(savedMultiple){for(const action of ['load','delete','rename','move'])q(this.library,`[data-${action}]`).hidden=true;for(const row of this.library.querySelectorAll('[data-item]'))row.draggable=false;}
+      if(savedMultiple){for(const action of ['load','delete','rename','move'])q(this.library,`[data-${action}]`).hidden=true;}
+      if(saved&&this.recordRotations?.savedDrag)for(const row of this.library.querySelectorAll('[data-saved-row]'))row.draggable=this.recordRotations.savedDrag.ready();
       for(const action of ['restore','purge','load'])if(multiple)q(this.library,`[data-${action}]`).hidden=true;
-      const selected=q(this.library,'[data-restore-selected]'),purge=q(this.library,'[data-purge-selected]'),status=q(this.library,'[data-recovery-selection]');selected.hidden=purge.hidden=!(multiple);selected.disabled=this.working||unresolved;const restoreOnly=this.client.owned&&!this.pageEntries.some(entry=>entry.is_original!==true&&this.deletedSelection?.has(entry.id));purge.disabled=this.working||unresolved||restoreOnly;purge.title=restoreOnly?BOARD_LABELS.BundledRestoreOnly:BOARD_LABELS.PermanentlyDeleteItem;this.syncBundledRecoveryAction();
+      const selected=q(this.library,'[data-restore-selected]');
+      const purge=q(this.library,'[data-purge-selected]');
+      const status=q(this.library,'[data-recovery-selection]');
+      selected.hidden=purge.hidden=!multiple;
+      selected.disabled=this.working?!this.queuedBulkDeletedTargets(false)?.length:unresolved;
+      const restoreOnly=this.client.owned
+        &&!this.pageEntries.some(entry=>entry.is_original!==true&&this.deletedSelection?.has(entry.id));
+      purge.disabled=(this.working?!this.queuedBulkDeletedTargets(true)?.length:unresolved)||restoreOnly;
+      purge.title=restoreOnly?BOARD_LABELS.BundledRestoreOnly:UI_LABELS.PermanentlyDeleteSelectedBoards;
+      this.syncBundledRecoveryAction();
       status.hidden=true;status.textContent='';
       if(['restore-selected','purge-selected','delete-selected'].includes(this.purgeMode))q(this.purge,'[data-submit]').disabled=this.working||unresolved||!this.bulkCapture;
     }
@@ -904,7 +1106,12 @@ export class LibraryPanel {
     this.policyWatch?.poke();
     this.rotation?.sync();
     this.recordRotations?.sync();
+    if(!this.working&&!this.client.unresolved)for(const row of this.library.querySelectorAll('[data-saved-move-pending]')){
+      row.inert=false;
+      delete row.dataset.savedMovePending;
+    }
     this.advanced?.sync();
+    this.syncSavedMoveBrowsing();
     this.recoverySurface?.sync();
     for(const dialog of [this.save,this.overwrite,this.library,this.purge,this.edit,this.categoryCreate,this.categoryEdit,this.categoryDelete])syncDialogChrome(dialog);
     if(moveBenchmarkEnabled(this)){this.moveBenchmark??=new LibraryMoveBenchmark(this);this.moveBenchmark.sync();}
@@ -913,7 +1120,9 @@ export class LibraryPanel {
     else if(this.bulkDiagnostic){this.bulkDiagnostic.root.hidden=true;if(this.client.discardBulkReply===this.bulkDiagnostic.receiver)this.client.discardBulkReply=null;}
   }
   watchOwnedLibrary(){
-    if(!this.client.owned||!this.library.open||!this.pageScope){this.policyWatch?.cancel();return;}
+    if(!this.client.owned||!this.library.open||!this.pageScope){
+      this.policyWatch?.cancel();this.watchBoardCategoryCounts();return;
+    }
     this.policyWatch??=new LibraryPolicyWatch({
       read:()=>this.client.ownedPolicy(),blocked:()=>this.working||this.client.busy||!!this.hoverTask||!!this.carouselMutations?.active,
       contentBlocked:()=>this.working||this.client.busy||!!this.drag||!!this.inlineSaved||!!this.inlineCategory
@@ -922,9 +1131,69 @@ export class LibraryPanel {
       subscribe:options=>this.workspace?.capabilities?.observation_version===1?watchRefresh(this.workspace,{scope:'library',invalidated:()=>this.retireLibraryReviews(),...options}):null,
       validateDeferred:(context,policy)=>this.validateDeferredVisibility(context,policy),
       current:({epoch,session,scope})=>this.library.open&&epoch===this.epoch&&session===this.librarySession&&scope===this.pageScope,
-      revoked:diagnostic=>this.invalidateOwnedLibrary(undefined,diagnostic),changed:context=>this.refreshOwnedLibrary(context)
+      revoked:diagnostic=>this.invalidateOwnedLibrary(
+        ['library_not_ready','library_unavailable','library_store_missing'].includes(diagnostic?.reason)
+          ? 'Library is unavailable. Retry when Home Assistant is ready.' : undefined,
+        diagnostic),changed:context=>this.refreshOwnedLibrary(context)
     });
     this.policyWatch.start({epoch:this.epoch,session:this.librarySession,scope:this.pageScope});
+    this.watchBoardCategoryCounts();
+  }
+  stopBoardCountWatch(){
+    const owner=this.boardCountWatch;
+    this.boardCountWatch=null;
+    owner?.watcher?.stop();
+  }
+  watchBoardCategoryCounts(){
+    if(!this.client.owned||!this.library.open||this.view!=='graphics'||this.rotation?.active
+      ||this.workspace?.capabilities?.observation_version!==1){this.stopBoardCountWatch();return;}
+    const previous=this.boardCountWatch;
+    const authority=this.pageScope?.authority;
+    if(previous?.current()&&(!authority||authority.collection===previous.authority.collection
+      &&authority.policy_revision===previous.authority.policy_revision)){previous.watcher.poke();return;}
+    this.stopBoardCountWatch();
+    if(!authority)return;
+    const epoch=this.epoch,session=this.librarySession;
+    const owner={authority,snapshot:null,current:()=>this.boardCountWatch===owner&&this.epoch===epoch
+      &&this.librarySession===session&&this.library.open&&this.workspace.isConnected
+      &&this.view==='graphics'&&!this.rotation?.active};
+    const blocked=()=>!owner.current()||this.working||!!this.hoverTask||!!this.carouselMutations?.active;
+    const check=()=>{if(blocked())throw libraryError('owned_cancelled');};
+    const revoked=reason=>{if(owner.current())this.invalidateOwnedLibrary(undefined,{phase:'subscription',reason});};
+    this.boardCountWatch=owner;
+    owner.watcher=watchRefresh(this.workspace,{scope:'library',blocked,closed:revoked,
+      read:async()=>{
+        const finished=beginLibraryTiming('peer-board-counts');
+        try{
+          const snapshot=await this.client.boardCategoryCounts(authority,check);check();
+          const known=[owner.snapshot?.generation,this.pageScope?.authority?this.pageScope.generation:undefined]
+            .filter(value=>value!==undefined);
+          if(known.some(generation=>BigInt(generation)>=BigInt(snapshot.generation)))return;
+          owner.snapshot=snapshot;
+          this.paintPeerBoardCounts();finished();
+        }catch(error){
+          if(['connected_unauthorized','unauthorized','library_session_changed'].includes(error?.code))revoked(error.code);
+          else if(error?.code==='library_busy'||error?.code==='owned_cancelled')return false;
+        }finally{if(owner.current())this.policyWatch?.poke();}
+      }});
+  }
+  currentPeerBoardCounts(){
+    const owner=this.boardCountWatch,snapshot=owner?.snapshot;
+    if(snapshot&&owner.current()&&(!this.categoryPage||BigInt(snapshot.generation)>=BigInt(this.categoryPage.generation)))
+      return snapshot;
+    return null;
+  }
+  paintPeerBoardCounts(){
+    const snapshot=this.savedBoardMoveCounts()??this.currentPeerBoardCounts();
+    if(snapshot)this.getCategoryRail().paintActiveCounts(snapshot);
+  }
+  savedBoardMoveCounts(){
+    const page=this.categoryPage;
+    if(this.view!=='saved'||!page||!this.categoryUsersOnly||this.savedMoveBrowsing?.kind!=='boards')return null;
+    const baseline=this.currentPeerBoardCounts()??{generation:page.generation,...page.counts,
+      entries:Object.fromEntries(page.entries.map(row=>[row.id,row.active_count]))};
+    const counts=this.savedMoveCategoryCounts('boards',baseline.generation,new Map(Object.entries({...baseline.entries,[this.savedId]:baseline.saved_active})));
+    return counts?{...baseline,entries:Object.fromEntries(counts),saved_active:counts.get(this.savedId)??baseline.saved_active}:null;
   }
   retireLibraryReviews(){
     this.ownedUi?.cancel();
@@ -937,8 +1206,8 @@ export class LibraryPanel {
   async validateDeferredVisibility({epoch,session,scope},policy){
     const current=()=>{if(epoch!==this.epoch||session!==this.librarySession||scope!==this.pageScope||!this.library.open||!this.workspace.isConnected)throw libraryError('owned_cancelled');};
     const before=await this.client.ownedPolicy();current();
-    const same=value=>value.collection===policy.collection&&value.policy_revision===policy.policy_revision&&value.generation===policy.generation;
-    if(!same(before))throw libraryError('connected_unauthorized');
+    const sameAuthority=value=>value.collection===policy.collection&&value.policy_revision===policy.policy_revision;
+    if(!sameAuthority(before))throw libraryError('connected_unauthorized');
     const records=new Map((this.pageEntries||[]).map(entry=>[entry.id,entry]));
     for(const entry of [this.selected,this.editTarget,this.target])if(entry?.id)records.set(entry.id,entry);
     if(this.inlineSaved?.identity&&!records.has(this.inlineSaved.identity))records.set(this.inlineSaved.identity,{id:this.inlineSaved.identity});
@@ -974,7 +1243,8 @@ export class LibraryPanel {
     // Deleted's potentially large metadata catalog is not re-read behind an
     // editor. Hide its cached surface until its normal bounded refresh commits.
     this.recordRotations?.deferVisibility();
-    const after=await this.client.ownedPolicy();current();if(!same(after))throw libraryError('connected_unauthorized');
+    const after=await this.client.ownedPolicy();current();if(!sameAuthority(after))throw libraryError('connected_unauthorized');
+    if(after.generation!==before.generation)throw libraryError('stale_page');
     if(capture)refresh.commit(capture,current);
     if(bulkVisibility){
       this.cancelLibraryHover();this.clearInlineLibraryPreview();this.selected=null;
@@ -988,13 +1258,16 @@ export class LibraryPanel {
     if(!this.library.open||epoch!==this.epoch||session!==this.librarySession||scope!==this.pageScope||this.working)return;
     if(this.libraryObservation)return this.libraryObservation;
     const view=this.view,selected=this.selected,saved=new Set(this.savedSelection),deleted=new Set(this.deletedSelection),savedAnchor=this.savedAnchor,deletedAnchor=this.deletedAnchor,category=q(this.library,'[data-category]').value;
+    const quietBoards=(view==='graphics'&&!this.rotation?.active)||(['saved','deleted'].includes(view)&&this.recordRotations?.section!=='rotations'
+      &&typeof this.client.boardObservationPage==='function');
     const anchor=this.itemPageAnchor,backwards=this.itemBackwards,offset=this.galleryOffset;
     let applying=false,readTicket=null;
     const revision=this.libraryObservationRevision??0;
     const valid=()=>{if(revision!==(this.libraryObservationRevision??0)||!this.workspace.isConnected||!this.library.open||epoch!==this.epoch||session!==this.librarySession||view!==this.view||!applying&&(category!==q(this.library,'[data-category]').value||scope!==this.pageScope||selected!==this.selected||anchor!==this.itemPageAnchor||backwards!==this.itemBackwards||offset!==this.galleryOffset)||applying&&readTicket!==null&&readTicket!==this.itemReadTicket)throw libraryError('owned_cancelled');};
     const task=(async()=>{
       try{
-        const prepared=await this.prepareLibraryRefresh(scope,valid,selected);valid();
+        const prepared=await (quietBoards?this.prepareQuietBoardsRefresh(scope,valid,selected)
+          :this.prepareLibraryRefresh(scope,valid,selected));valid();
         const focused=this.workspace.shadowRoot.activeElement,focusItem=focused?.closest?.('[data-item]')?.dataset.item,focusCategory=focused?.closest?.('[data-category-id]')?.dataset.categoryId;
         const list=q(this.library,'[data-items]'),scrollLeft=list.scrollLeft,scrollTop=list.scrollTop;
         applying=true;q(this.library,'[data-category]').value=prepared.category??'';
@@ -1004,6 +1277,7 @@ export class LibraryPanel {
         this.savedAnchor=identities.has(savedAnchor)?savedAnchor:null;this.deletedAnchor=identities.has(deletedAnchor)?deletedAnchor:null;
         const point=prepared.selection??selected,next=selected&&point?.id===selected.id&&this.pageEntries.find(entry=>entry.id===point.id&&entry.revision===point.revision);
         if(next){this.selected={...point,...next};if(view==='graphics'&&this.selected.message)this.board(q(this.library,'[data-detail]'),this.selected.message);}
+        else if(view==='graphics'&&quietBoards&&selected)this.clearSelection();
         for(const row of this.library.querySelectorAll('[data-item]'))row.setAttribute('aria-pressed',String(row.dataset.item===this.selected?.id||this.savedSelection.has(row.dataset.item)||this.deletedSelection.has(row.dataset.item)));
         this.focusAfter=this.focusAfterElement=null;this.buttons();
         const focusTarget=focusItem?[...this.library.querySelectorAll('[data-item]')].find(row=>row.dataset.item===focusItem)
@@ -1013,10 +1287,62 @@ export class LibraryPanel {
       }catch(error){
         // A failed staging read can also arrive after a newer projection won.
         if(!applying){try{valid();}catch(obsolete){if(obsolete.code==='owned_cancelled')return false;throw obsolete;}}
-        if(error.code==='owned_cancelled')return false;if(this.library.open&&epoch===this.epoch&&session===this.librarySession&&this.pageScope)this.invalidateOwnedLibrary();throw error;
+        if(error.code==='owned_cancelled')return false;
+        if(!quietBoards&&!applying&&canRetryStaleLibraryPage(view,'background',this.rotation?.active,error.code,0)){
+          applying=true;
+          await this.items(null,valid,0,{authority:scope.authority,reason:'background'});
+          valid();this.buttons();return true;
+        }
+        if(this.library.open&&epoch===this.epoch&&session===this.librarySession&&this.pageScope)
+          this.invalidateOwnedLibrary(undefined,{phase:'refresh',reason:error.code});
+        throw error;
       }
     })().finally(()=>{if(this.libraryObservation===task)this.libraryObservation=null;});
     this.libraryObservation=task;return task;
+  }
+  async prepareQuietBoardsRefresh(scope,valid,selected){
+    for(let attempt=0;;attempt++){
+      try{
+        const snapshot=await this.prepareBoardObservationPage(scope,valid,selected);
+        if(snapshot)return snapshot;
+        const prepared=await this.prepareLibraryRefresh(scope,valid,selected);valid();
+        const refresh=this.rotation?.draftRefresh,draft=refresh?.begin({retainPixels:true});
+        if(draft){
+          await refresh.validate(draft,prepared.policy,valid);valid();
+          const after=await this.client.ownedPolicy();valid();
+          if(after.collection!==prepared.policy.collection||after.policy_revision!==prepared.policy.policy_revision)
+            throw libraryError('connected_unauthorized');
+          if(after.generation!==prepared.policy.generation)throw libraryError('stale_page');
+        }
+        return {...prepared,quietBoards:true,draft};
+      }catch(error){
+        valid();
+        if(attempt===14||!['stale_page','stale_generation'].includes(error.code))throw error;
+        // Keep the verified rail, thumbnails and selection in place while
+        // peer writes advance. The separate count read can still repaint.
+        if(attempt)await this.waitForLibraryPageRetry(attempt);
+        valid();
+      }
+    }
+  }
+  async prepareBoardObservationPage(scope,valid,selected,{navigation=false}={}){
+    const graphics=this.view==='graphics',trashed=this.view==='deleted',usersOnly=this.view==='saved'&&this.client.catalog===true;
+    const category=navigation?(q(this.library,'[data-category]').value||null):scope.category_id;
+    const editor=this.rotation;
+    if(typeof this.client.boardObservationPage!=='function'||!scope?.authority||editor?.active
+      ||!navigation&&(this.itemPageAnchor||this.itemBackwards||this.galleryOffset||!graphics&&this.pageEntries.length>32)
+      ||editor?.entries?.length||editor?.saved||editor?.cleanDraft&&JSON.parse(editor.cleanDraft).entries.length)return null;
+    const page=await this.client.boardObservationPage(category,scope.authority,{previewCount:graphics?LIBRARY_THUMBNAILS:0,usersOnly,
+      trashed,includePermissions:trashed&&Boolean(this.savedMoveBrowsing)},valid);valid();
+    const categories=page.category_page;
+    if(!categories||categories.next_cursor||category&&category!==this.savedId&&!categories.entries.some(row=>row.id===category))return null;
+    if(BigInt(page.generation)<BigInt(scope.generation))throw libraryError('stale_page');
+    // The server checks the bound policy before and after reading membership,
+    // counts, and thumbnails. Writes still obtain their own current proof.
+    const thumbnails=graphics?page.previews:null;
+    const selection=thumbnails?.find(row=>row.id===selected?.id)??selected;
+    return {policy:{...page.observation,generation:page.generation},page,categories,category,thumbnails,selection,
+      originals:page.deleted_originals??null,quietBoards:true};
   }
   async prepareLibraryRefresh(scope,valid,selected=null){
     const previous=this.pageEntries,anchor=this.itemPageAnchor,wasBackwards=this.itemBackwards===true,oldOffset=this.galleryOffset;
@@ -1079,13 +1405,16 @@ export class LibraryPanel {
     return {policy,page,categories,originals,thumbnails,category,blank,selection,cursor,backwards,offset,resetPosition};
   }
   invalidateOwnedLibrary(message='Library access changed. Refresh to review current content.',diagnostic=null){
+    this.stopBoardCountWatch();
     if(bulkDiagnosticEnabled(this)){
       const phase=['subscription','policy','deferred-refresh','refresh'].includes(diagnostic?.phase)?diagnostic.phase:'other';
-      const reason=['authority_changed','missing_authority','unavailable','library_busy','library_session_changed','connected_unauthorized','stale_generation','owned_cancelled','invalid_library_response'].includes(diagnostic?.reason)?diagnostic.reason:'other';
+      const reason=['authority_changed','missing_authority','unavailable','library_busy','library_session_changed','connected_unauthorized','stale_generation','stale_page','owned_cancelled','invalid_library_response'].includes(diagnostic?.reason)?diagnostic.reason:'other';
       try{console.debug('VestaHome Library invalidation','phase',phase,'reason',reason);}catch{/* Diagnostics cannot prevent fail-closed retirement. */}
     }
     this.boardListRows=this.boardListContext=null;
     this.thumbnailVisuals=this.thumbnailPayloads=this.deferredBoardDelete=this.deferredBoardMove=null;
+    this.retireSavedMoveBrowsing();
+    this.deletedBoardFlight=null;
     this.carouselMutations?.clear();
     this.epoch++;this.client.retire?.();this.client.cancelReads?.();this.ownedUi?.cancel();this.libraryRecovery?.retire();
     for(const dialog of [this.save,this.overwrite,this.edit,this.purge,this.categoryCreate,this.categoryEdit,this.categoryDelete])if(dialog?.open){dialog.suppressClose=true;dialog.close();for(const preview of dialog.querySelectorAll('.board,[data-existing-name]'))preview.replaceChildren();for(const input of dialog.querySelectorAll('input'))input.value='';}
@@ -1108,15 +1437,213 @@ export class LibraryPanel {
   completeListPageSelection(...args) {return this.getLibraryNavigation().completeListPageSelection(...args);}
   selectListPageIndex(...args) {return this.getLibraryNavigation().selectListPageIndex(...args);}
   async admitted(valid) {const status=await this.client.statusWhenIdle(valid);valid();if(status.state!=='ready')throw libraryError(status.error);}
-  switchLibraryView(view) {
-    const restoreBoards=view==='graphics'&&this.view==='graphics'&&this.galleryRotationActive&&!this.rotation?.active;
-    if(!['graphics','saved','deleted'].includes(view)||this.working||this.client.unresolved||view===this.view&&!restoreBoards)return;
-    return this.run(this.library,async valid=>{
-      this.library.dataset.librarySwitching='true';
+  beginSavedMoveBrowsing(kind,entries,destination){
+    this.retireSavedMoveBrowsing();
+    const admission={epoch:this.epoch,session:this.librarySession,navigation:null,recovery:null,kind,countChanges:[],
+      movingIds:new Set(entries.filter(entry=>entry.category_id!==destination).map(entry=>entry.id))};
+    this.savedMoveBrowsing=admission;this.syncSavedMoveBrowsing();
+    if(this.railReady&&!this.boardCategoryNavigationBusy)
+      for(const button of this.library.querySelectorAll('[data-category-id]'))button.disabled=false;
+    this.recordRotations?.sync();
+    return admission;
+  }
+  get savedMoveExecuting(){
+    const move=this.savedMoveBrowsing,pending=this.client.pending;
+    return Boolean(this.working&&this.library?.open&&move?.activeIdentity&&!move.finished
+      &&move.epoch===this.epoch&&move.session===this.librarySession&&pending?.owned&&pending.phase==='executing'
+      &&pending.descriptor?.arguments?.identity===move.activeIdentity
+      &&['move','rotation_move'].includes(pending.descriptor.command));
+  }
+  get canBrowseSavedMove(){
+    const move=this.savedMoveBrowsing;
+    // A verified receipt starts the queued read. An uncertain original blocks it.
+    return Boolean(move&&!move.finished&&this.working&&(!this.client.unresolved||this.savedMoveExecuting)&&!this.client.externalPending?.()
+      &&this.library.open&&move.epoch===this.epoch&&move.session===this.librarySession);
+  }
+  syncSavedMoveBrowsing(){
+    if(!this.canBrowseSavedMove)return;
+    for(const tab of this.library.querySelectorAll('.library-tabs [data-view],.library-tabs [data-rotation-tab]'))tab.disabled=false;
+    this.tabNavigation?.sync();
+  }
+  queueSavedMoveTab(tab,open){
+    if(!tab||!this.canBrowseSavedMove)return false;
+    const move=this.savedMoveBrowsing;
+    move.navigation={open};
+    return true;
+  }
+  savedMoveCategoryCounts(kind,generation,counts){
+    const move=this.savedMoveBrowsing;
+    if(this.view!=='saved'||move?.kind!==kind||generation==null)return null;
+    for(const change of move.countChanges){
+      if(BigInt(change.generation)<=BigInt(generation))continue;
+      for(const [id,by] of [[change.source,-1],[change.destination,1]]){
+        const value=counts.get(id);
+        if(value!=null){const next=BigInt(value)+BigInt(by);if(next>=0n)counts.set(id,String(next));}
+      }
+    }
+    return counts;
+  }
+  publishSavedMoveCounts(move,entry,destination,generation){
+    if(this.savedMoveBrowsing!==move)return;
+    move.countChanges.push({source:entry.category_id,destination,generation});
+    if(this.view!=='saved'||this.recordRotations?.section!==move.kind)return;
+    if(move.kind==='boards')this.paintPeerBoardCounts();
+    else this.recordRotations.renderCategories();
+  }
+  get canNavigateRecordsDuringSavedMove(){return ['saved','deleted'].includes(this.view)&&Boolean(this.client.owned)&&this.canBrowseSavedMove;}
+  get boardCategoryNavigationBusy(){return this.working&&!(this.canNavigateRecordsDuringSavedMove&&this.pageScope?.authority);}
+  get canQueueSavedMoveRecovery(){return this.view==='deleted'&&this.canNavigateRecordsDuringSavedMove
+    &&!this.savedMoveBrowsing.provisionalBoards&&!this.savedMoveBrowsing.recovery;}
+  isSavedMoveRow(kind,id){return this.view==='saved'&&this.savedMoveBrowsing?.kind===kind&&this.savedMoveBrowsing.movingIds.has(id);}
+  visibleBoardMoveEntries(){return this.pageEntries.filter(entry=>!this.isSavedMoveRow('boards',entry.id));}
+  settleSavedMoveSourceBoard(entry,authority,move){
+    if(this.savedMoveBrowsing!==move)return;
+    move.movingIds.delete(entry.id);
+    const scope=this.pageScope;
+    if(this.view!=='saved'||this.recordRotations?.section!=='boards'
+      ||scope?.authority?.collection!==authority.collection||scope.authority.policy_revision!==authority.policyRevision
+      ||scope.category_id&&scope.category_id!==entry.category_id)return;
+    const previous=this.pageEntries.find(row=>row.id===entry.id);
+    // The receipt proves this exact prior row moved. If a destination delta
+    // already supplied its new revision, retain that verified projection.
+    if(previous?.revision!==entry.revision||previous.category_id!==entry.category_id)return;
+    this.pageEntries=this.pageEntries.filter(row=>row!==previous);
+    this.boardListRows?.get(entry.id)?.row.remove();
+    this.boardListRows?.delete(entry.id);
+    const status=q(this.library,'[data-empty]');
+    if(!this.pageEntries.length&&status)status.textContent='Updating Library…';
+  }
+  async projectSettledSavedBoard(entry,authority,move,check){
+    const scope=this.pageScope;
+    if(this.view!=='saved'||this.savedMoveBrowsing!==move||this.recordRotations?.section!=='boards'
+      ||scope?.authority?.collection!==authority.collection||scope.authority.policy_revision!==authority.policyRevision
+      ||scope.category_id&&scope.category_id!==entry.category_id)return;
+    const original=this.pageEntries.find(row=>row.id===entry.id);
+    if(original&&BigInt(original.revision)>=BigInt(entry.revision))return;
+    this.pageEntries=sortLibraryRecordDates([...this.pageEntries.filter(row=>row.id!==entry.id),entry],'captured_utc');
+    move.movingIds.delete(entry.id);
+    await this.renderItems(check);
+    q(this.library,'[data-empty]').textContent='';
+    this.syncSavedRowActions();
+  }
+  queueSavedMoveRecovery(dispatch,{names,help}={}){
+    if(!this.canQueueSavedMoveRecovery)return false;
+    const move=this.savedMoveBrowsing;
+    const review=names?{workspace:this.workspace}:null;
+    const decision=review?categoryDeleteReview(review,BOARD_LABELS.DeleteManageItemsConfirmationTitle,help,
+      [['confirm',true,'Destructive']],{purgeNames:names}):Promise.resolve(true);
+    const intent=move.recovery={review,decision,dispatch};
+    const status=q(this.library,'[data-status]');status.textContent=QUEUED_DELETED_ACTION;
+    if(review)void decision.then(confirmed=>{
+      if(confirmed||this.savedMoveBrowsing!==move||move.recovery!==intent)return;
+      move.recovery=null;if(status.textContent===QUEUED_DELETED_ACTION)status.textContent='';this.buttons();
+    });
+    this.buttons();return true;
+  }
+  loadSavedMoveTab(move,check){
+    if(move?.navigationTask)return move.navigationTask;
+    if(!move?.navigation)return;
+    const navigation=move.navigation;
+    move.navigation=null;
+    check();
+    if(this.view!=='advanced')move.catalogView=this.view;
+    move.navigationRead=navigation;
+    move.navigated=true;
+    const readCheck=()=>{check();if(move.navigation||move.navigationRead!==navigation)throw libraryError('owned_cancelled');};
+    const load=async()=>{
+      try{readCheck();await navigation.open(readCheck);readCheck();move.navigationDeferred=false;}
+      catch(error){
+        if(this.savedMoveBrowsing!==move)return;
+        move.navigationDeferred=true;
+        if(!move.navigation&&['connected_unauthorized','unauthorized','library_session_changed'].includes(error.code))
+          this.invalidateOwnedLibrary(ERRORS[error.code]);
+      }finally{
+        move.navigationTask=move.navigationRead=null;
+        if(this.savedMoveBrowsing===move&&!move.navigation){this.clearSavedMoveBoardCategory(move);this.buttons();}
+      }
+    };
+    return move.navigationTask=Promise.resolve().then(load);
+  }
+  async settleSavedMoveNavigation(move,check){
+    while(move&&(move.navigationTask||move.navigation)&&this.savedMoveBrowsing===move){
+      await this.loadSavedMoveTab(move,check);
+      check();
+    }
+  }
+  retireSavedMoveBrowsing(){
+    this.savedMoveBrowsing?.recovery?.review?.review?.close();
+    this.clearSavedMoveBoardCategory(this.savedMoveBrowsing);
+    this.savedMoveBrowsing=null;
+  }
+  clearSavedMoveBoardCategory(move){
+    const list=move?.provisionalBoards;
+    if(!list)return;
+    move.provisionalBoards=null;
+    list.inert=false;
+    for(const row of list.querySelectorAll('[data-move-filtered]'))row.removeAttribute('data-move-filtered');
+    if(q(this.library,'[data-empty]').textContent==='Loading Library…')
+      q(this.library,'[data-empty]').textContent=this.pageEntries.length?'':LIBRARY_EMPTY_TEXT[this.view];
+    const category=q(this.library,'[data-category]').value;
+    for(const button of this.library.querySelectorAll('[data-category-id]'))
+      button.setAttribute('aria-pressed',String(button.dataset.categoryId===category));
+  }
+  async finishSavedMoveBrowsing(move,completed){
+    if(this.savedMoveBrowsing!==move)return;
+    move.finished=true;
+    const status=q(this.library,'[data-status]');
+    if(move.recovery&&status?.textContent===QUEUED_DELETED_ACTION)status.textContent='';
+    const current=()=>completed&&this.savedMoveBrowsing===move&&!this.client.unresolved&&this.library.open&&move.epoch===this.epoch&&move.session===this.librarySession;
+    try{
+      if(current()&&move.navigation){
+        this.clearSavedMoveBoardCategory(move);
+        await move.navigation.open();
+      }
+      if(current()&&move.recovery&&await move.recovery.decision&&current()){
+        await move.recovery.dispatch();
+        if(this.savedMoveBrowsing===move&&this.client.unresolved&&this.view==='advanced'){
+          this.advanced?.leave();this.view='deleted';this.libraryLayout?.view(this.view);this.buttons();
+        }
+      }
+    }finally{if(this.savedMoveBrowsing===move)this.retireSavedMoveBrowsing();}
+  }
+  switchLibraryView(view,{keepRotation=false}={}) {
+    if(['graphics','saved','deleted'].includes(view)&&this.queueSavedMoveTab(q(this.library,`[data-view="${view}"]`),valid=>valid
+      ?this.loadLibraryView(view,valid):this.run(this.library,check=>this.loadLibraryView(view,check),{readOnly:true})))return;
+    const restoreBoards=view==='graphics'&&this.view==='graphics'&&this.galleryRotationActive&&!keepRotation;
+    if(!['graphics','saved','deleted'].includes(view)||this.working||this.client.unresolved||view===this.view&&!restoreBoards&&(view!=='graphics'||!this.rotation?.active))return;
+    return this.run(this.library,valid=>this.loadLibraryView(view,valid,{retainCategory:restoreBoards,keepRotation}),{readOnly:true});
+  }
+  async loadLibraryView(view,valid,{retainCategory=false,keepRotation=false}={}){
+    const scope=this.pageScope;
+    this.library.dataset.librarySwitching='true';
+    try{
+      q(this.library,'[data-status]').textContent='';
+      this.advanced?.leave();
+      if(view!==this.view)this.recordRotations?.resetNavigation();
+      this.view=view;this.libraryLayout?.view(view);
+      if(!keepRotation&&(view!=='graphics'||this.rotation?.active))this.rotation?.close();
+      if(!retainCategory)q(this.library,'[data-category]').value='';
+      await this.navigateLibraryItems(valid,scope);
+      if(view==='graphics'&&!this.rotation?.active)await this.selectInitialLibraryItem(valid);
+    }finally{delete this.library.dataset.librarySwitching;}
+  }
+  async navigateLibraryItems(valid,scope=this.pageScope){
+    let prepared=null;
+    if(this.client.owned&&typeof this.client.boardObservationPage==='function'&&this.recordRotations?.section!=='rotations'){
       try{
-        q(this.library,'[data-status]').textContent='';if(view!==this.view)this.recordRotations?.resetNavigation();this.view=view;this.libraryLayout?.view(view);if(view!=='graphics')this.rotation?.close();if(!restoreBoards)q(this.library,'[data-category]').value='';await this.items(null,valid,0,{reason:'navigation'});if(view==='graphics'&&!this.rotation?.active)await this.selectInitialLibraryItem(valid);
-      }finally{delete this.library.dataset.librarySwitching;}
-    },{readOnly:true});
+        // A navigation can replace a background render between projections.
+        // Reacquire authority before reading the destination in that case.
+        let source=scope;
+        if(!source?.authority&&!this.rotation?.active){
+          const policy=await this.client.ownedPolicy(false,valid);valid();
+          source={authority:{collection:policy.collection,policy_revision:policy.policy_revision},generation:policy.generation};
+        }
+        prepared=await this.prepareBoardObservationPage(source,valid,null,{navigation:true});
+      }
+      catch(error){if(!['stale_page','stale_generation','library_busy'].includes(error.code))throw error;}
+      valid();
+    }
+    await this.items(null,valid,0,{reason:'navigation',...(prepared?{prepared}:{})});
   }
   async categories(dialog,_cursor,valid,prepared=null) {
     const usersOnly=dialog===this.library&&this.client.catalog&&this.view==='saved';
@@ -1151,47 +1678,63 @@ export class LibraryPanel {
     for(const button of this.library.querySelectorAll('[data-item]'))button.setAttribute('aria-pressed',String(button.dataset.item===item.id));
     this.board(q(this.library,'[data-detail]'),item.message);this.drawGraphicColors();
   }
-  async items(cursor,valid,preferredOffset=0,{backwards=false,expectedGeneration=null,authority=null,prepared=null,reason='unspecified'}={}) {
+  waitForLibraryPageRetry(attempt){
+    return waitForLibraryRetryDelay(attempt);
+  }
+  async items(cursor,valid,preferredOffset=0,{backwards=false,expectedGeneration=null,authority=null,prepared=null,reason='unspecified',committedDelete=null,deleteContinuation=null,retrySettlement=true,pageRetry=0,readTicket=null}={}) {
     this.bulkDiagnostic?.refresh(reason);
     const finishLoad=beginLibraryTiming(this.view==='saved'?'saved-load':this.view==='deleted'?'deleted-load':'boards-load');
     const finishReady=beginLibraryReadyTiming();
     this.deferredBoardDelete=this.deferredBoardMove=null;
     authority??=this.pageScope?.authority??null;
-    const ticket={};this.itemReadTicket=ticket;
-    const epoch=this.epoch,session=this.librarySession,view=this.view,current=()=>this.itemReadTicket===ticket&&view===this.view&&epoch===this.epoch&&session===this.librarySession&&this.library.open!==false;
+    const ticket=readTicket??{};this.itemReadTicket=ticket;
+    const view=this.view,current=recordReadCurrent(this,this.library,()=>this.itemReadTicket===ticket&&view===this.view);
     const admitted=valid;valid=()=>{admitted();if(!current())throw libraryError('owned_cancelled');};
     // Keep the last verified projection inert during same-session navigation.
     // Initial reads and known authority loss have no retained projection;
     // every current failed or changed-authority read still clears content below.
     const list=q(this.library,'[data-items]'),previous=this.view==='graphics'&&list?.classList?.contains?.('thumbnail-list')?[...list.querySelectorAll('[data-item]')]
       :['saved','deleted'].includes(this.view)?[...(this.boardListRows?.values()||[])].map(record=>record.button).filter(button=>list.contains(button)):[];
-    const retain=this.client.owned&&Boolean(this.pageScope?.authority);
+    const retain=this.client.owned&&Boolean(this.pageScope?.authority)&&isPresentationAttached(this,this.library);
     const sameCategory=this.pageScope?.category_id===(q(this.library,'[data-category]').value||null);
-    const retainedGraphics={rows:new Map(previous.map(row=>[row.dataset.item,row])),positions:new Map(previous.map(row=>[row,row.getBoundingClientRect().left])),scrollLeft:retain&&sameCategory?list.scrollLeft:0};
+    const retainedGraphics={rows:new Map(previous.map(row=>[row.dataset.item,row])),positions:new Map(previous.map(row=>[row,row.getBoundingClientRect().left])),scrollLeft:retain&&sameCategory?list.scrollLeft:0,resetListScroll:reason==='navigation'&&!sameCategory};
     const rotation=this.client.owned?this.rotation:null;
-    const refresh=rotation?.draftRefresh;let capture,deletedStage;
+    const refresh=rotation?.draftRefresh;let capture,deletedStage,retryAuthority=authority;
     this.library.dataset.libraryLoading='true';this.library.setAttribute('aria-busy','true');
     try {
-      capture=refresh?.begin({retainPixels:retain});
+      capture=prepared?.quietBoards?prepared.draft:refresh?.begin({retainPixels:retain});
       this.recordRotations?.begin({retainPixels:retain&&this.recordRotations.active()});
       if(this.client.owned){
-        const keepList=retain&&sameCategory&&prepared&&['saved','deleted'].includes(this.view)&&!this.inlineSaved;
-        this.cancelLibraryHover();this.hoverTitle?.replaceChildren();if(!keepList)this.clearInlineLibraryPreview();this.closeInlineCategory(false);if(!keepList)this.clearSelection();this.pageEntries=[];
+        const keepList=retain&&sameCategory&&(prepared||deleteContinuation)&&['saved','deleted'].includes(this.view)&&!this.inlineSaved;
+        const keepGraphics=retain&&sameCategory&&prepared?.quietBoards;
+        this.cancelLibraryHover();this.hoverTitle?.replaceChildren();if(!keepList)this.clearInlineLibraryPreview();this.closeInlineCategory(false);if(!keepList&&!keepGraphics)this.clearSelection();this.pageEntries=[];
         // The initiating row owns a deferred native double-click until this
         // navigation finishes. Completion still verifies session and generation.
         if(reason!=='navigation')this.categorySelection=null;
-        this.galleryReady=this.railReady=false;if(!retain){q(this.library,'[data-items]').replaceChildren();this.drawCategoryRail(false);}
+        this.galleryReady=this.railReady=false;if(!retain){q(this.library,'[data-items]').replaceChildren();this.drawCategoryRail(false,true);}
       }
       const policy=prepared?.policy??(this.client.owned?await this.client.ownedPolicy():null);valid();
       retainedGraphics.renderAuthority=policy;
       if(authority&&(policy?.collection!==authority.collection||policy.policy_revision!==authority.policy_revision))throw libraryError('connected_unauthorized');
+      if(policy)retryAuthority={collection:policy.collection,policy_revision:policy.policy_revision};
+      const continuation=deleteContinuation?.scope,filters=deleteContinuation?.filters;
+      if(!prepared&&!cursor&&!backwards&&view==='saved'&&this.client.catalog&&policy&&continuation
+        &&policy.collection===continuation.collection&&policy.policy_revision===continuation.policyRevision&&policy.generation===continuation.generation
+        &&filters?.category_id===(q(this.library,'[data-category]').value||null)&&filters.trashed===false&&filters.users_only===true&&filters.recent===true){
+        // Rebuild the current Saved view with the same permission-bearing rows
+        // the next batch would otherwise have to fetch again.
+        let entries;
+        try{entries=await readBulkBoardSelection(this.client,continuation,filters,valid);valid();}
+        catch(error){if(error.code==='stale_generation')throw libraryError('stale_page');throw error;}
+        prepared={policy,page:{generation:policy.generation,entries,next_cursor:null}};
+      }
       await this.readItems(cursor,valid,preferredOffset,{backwards,expectedGeneration,retainedGraphics,prepared});valid();
       if(policy){
         if(policy.generation!==this.pageScope.generation)throw libraryError('stale_page');
-        if(capture)await refresh.validate(capture,policy,valid);
+        if(capture&&!prepared?.quietBoards)await refresh.validate(capture,policy,valid);
         if(rotation?.active){const generation=await rotation.refreshRotations(valid,policy);valid();if(generation!==policy.generation)throw libraryError('stale_page');}
         if(this.recordRotations?.active())deletedStage=await this.recordRotations.prepare(policy,valid,{visibleOnly:true});
-        const after=await this.client.ownedPolicy();valid();
+        const after=prepared?.quietBoards?policy:await this.client.ownedPolicy();valid();
         if(after.collection!==policy.collection||after.policy_revision!==policy.policy_revision)throw libraryError('connected_unauthorized');
         if(after.generation!==policy.generation)throw libraryError('stale_page');
         const renderedScope=this.pageScope;
@@ -1208,26 +1751,48 @@ export class LibraryPanel {
       // Superseded reads must neither blank nor unlock a newer projection.
       if(this.itemReadTicket!==ticket)throw libraryError('owned_cancelled');
       if(error.code==='owned_cancelled')throw error;
+      if(reason==='navigation'&&this.savedMoveBrowsing?.navigationRead){
+        admitted();
+        throw error;
+      }
       if(current()){
-        if(this.client.owned)this.invalidateOwnedLibrary(ERRORS[error.code]||'Library could not be refreshed. Try Refresh.');
+        if(committedDelete&&retrySettlement&&this.client.owned&&authority&&['stale_page','library_busy'].includes(error.code)){
+          valid();
+          return this.items(cursor,admitted,preferredOffset,{backwards,expectedGeneration,authority,reason,committedDelete,deleteContinuation,retrySettlement:false});
+        }
+        // Even an atomic Board page can be superseded before the view finishes
+        // staging its other reads. Rebuild under the same authority, never
+        // retry with the prepared page that just failed validation.
+        if(!committedDelete&&retryAuthority&&(expectedGeneration===null||reason==='page')
+          &&canRetryStaleLibraryPage(view,reason,this.rotation?.active,error.code,pageRetry)){
+          return await this.getLibraryNavigation().recoverStalePage({
+            view,reason,authority:retryAuthority,attempt:pageRetry,
+            check:valid,admitted,current,readTicket:ticket,
+          });
+        }
+        const failure=committedDelete??ERRORS[error.code]??'Library could not be refreshed. Try Refresh.';
+        if(this.client.owned)this.invalidateOwnedLibrary(failure);
         else{this.pageEntries=[];this.pageScope=null;this.galleryReady=false;this.categorySelection=null;this.railReady=false;this.clearSelection();this.drawCategoryRail(false);q(this.library,'[data-items]').replaceChildren();}
-        q(this.library,'[data-empty]').textContent='Library could not be refreshed. Try Refresh.';
+        q(this.library,'[data-empty]').textContent=committedDelete&&this.client.owned?'':'Library could not be refreshed. Try Refresh.';
       }
       throw error;
-    } finally {finishLoad();if(current()){this.library.dataset.libraryLoading='false';this.library.removeAttribute('aria-busy');}}
+    } finally {finishLoad();if(current()){delete this.library.dataset.stalePageRecovery;this.library.dataset.libraryLoading='false';this.library.removeAttribute('aria-busy');}}
   }
   async readItems(cursor,valid,preferredOffset=0,{backwards=false,expectedGeneration=null,retainedGraphics=null,prepared=null}={}) {
     this.deletedOriginalSnapshot=null;
     this.syncBundledRecoveryAction();
-    this.listTypeAhead=null;this.cancelLibraryHover();q(this.library,'[data-empty]').textContent='';
+    this.listTypeAhead=null;this.cancelLibraryHover();
+    if(!Object.hasOwn(this.library.dataset,'stalePageRecovery'))q(this.library,'[data-empty]').textContent='';
     this.focusAfter=this.library;
     // Invalidate old targets before awaiting a new page, including failed reads.
     this.pageEntries=[];this.pageScope=null;this.itemCursor=this.itemPrevious=this.itemNext=null;this.galleryOffset=0;this.galleryReady=false;this.selected=null;this.savedSelection=new Set();this.deletedSelection=new Set();this.savedAnchor=this.deletedAnchor=null;
     const select=q(this.library,'[data-category]'),usersOnly=this.client.catalog===true&&this.view==='saved',scope={trashed:this.view==='deleted',category_id:select.value||null,...(usersOnly?{users_only:true}:{}),...(['saved','deleted'].includes(this.view)?{recent:true}:{})};
     const includeCategories=this.client.owned&&(this.categoryPage?.generation!==retainedGraphics?.renderAuthority?.generation||Boolean(this.categoryUsersOnly)!==usersOnly||!this.categoryPage);
-    const page=prepared?.page??await this.client.page('page_items',{limit:32,cursor,...scope,...(backwards?{backwards:true}:{}),...(['saved','deleted'].includes(this.view)?{include_details:true}:{}),...(includeCategories?{include_categories:true}:{})});valid();if(expectedGeneration!==null&&page.generation!==expectedGeneration)throw libraryError('stale_page');if(this.categoryPage?.generation!==page.generation||Boolean(this.categoryUsersOnly)!==usersOnly)await this.categories(this.library,null,valid,prepared?.categories??page.category_page);if(this.categoryPage.generation!==page.generation||Boolean(this.categoryUsersOnly)!==usersOnly)throw libraryError('stale_page');
-    if(scope.trashed&&scope.category_id&&!cursor&&!page.entries.length&&scope.category_id!==this.savedId
-      &&!this.categoryPage.entries?.some(category=>category.id===scope.category_id)){
+    const includePermissions=this.client.owned&&scope.trashed&&Boolean(this.savedMoveBrowsing);
+    const page=prepared?.page??await this.client.page('page_items',{limit:32,cursor,...scope,...(backwards?{backwards:true}:{}),...(['saved','deleted'].includes(this.view)?{include_details:true}:{}),...(includeCategories?{include_categories:true}:{}),...(includePermissions?{include_permissions:true}:{})});valid();if(expectedGeneration!==null&&page.generation!==expectedGeneration)throw libraryError('stale_page');if(this.categoryPage?.generation!==page.generation||Boolean(this.categoryUsersOnly)!==usersOnly)await this.categories(this.library,null,valid,prepared?.categories??page.category_page);if(this.categoryPage.generation!==page.generation||Boolean(this.categoryUsersOnly)!==usersOnly)throw libraryError('stale_page');
+    if(scope.trashed&&scope.category_id&&!cursor&&!page.entries.length
+      &&(scope.category_id===this.savedId?Number(this.categoryPage.counts.saved_deleted)===0
+        :!this.categoryPage.entries?.some(category=>category.id===scope.category_id))){
       select.value='';
       return this.readItems(null,valid,0,{expectedGeneration:page.generation,retainedGraphics});
     }
@@ -1256,7 +1821,7 @@ export class LibraryPanel {
   installLibraryHover() {
     const host=document.createElement('div');host.dataset.libraryHover='';host.className='library-hover';host.hidden=true;host.setAttribute('role','tooltip');const title=document.createElement('div'),board=document.createElement('div');board.className='board';host.append(title,board);this.library.append(host);this.hoverHost=host;this.hoverTitle=title;this.hoverBoard=board;
     const style=document.createElement('style');style.textContent='.library-hover{position:fixed;z-index:10;pointer-events:none;width:330px;max-width:calc(100vw - 32px);padding:8px;background:var(--card-background-color);border:1px solid var(--vh-text-accent);border-radius:6px;box-shadow:0 4px 12px #0006}.library-hover[hidden]{display:none}.library-hover .board{width:100%;margin-top:6px}.library-hover .cell{font-size:8px}';this.workspace.shadowRoot.append(style);
-    this.library.addEventListener('scroll',()=>this.cancelLibraryHover(),true);this.library.addEventListener('close',()=>{this.listTypeAhead=null;this.cancelLibraryHover();});this.library.addEventListener('pointerdown',()=>{this.listTypeAhead=null;this.cancelLibraryHover();},true);
+    this.library.addEventListener('scroll',()=>this.cancelLibraryHover(),true);this.library.addEventListener('pointerdown',()=>{this.listTypeAhead=null;this.cancelLibraryHover();},true);
   }
   get hoverTask() {return this.libraryHover?.task??null;}
   getLibraryHover() {
@@ -1304,11 +1869,11 @@ export class LibraryPanel {
   }
   savedBoardRow(item,button) {
     const row=document.createElement('div');row.className='saved-board-row library-record-board-row';row.dataset.savedRow=item.id;
-    const {label,date:time}=recordIdentity(item.name,libraryCapturedLabel(item.captured_utc),{nameClass:'saved-board-name',dateClass:'saved-board-time',dateTime:item.captured_utc,tooltip:item.captured_utc}),category=document.createElement('span');time.dataset.savedCaptured='';time.id='library-saved-time-'+item.id;category.className='saved-board-category';category.dataset.savedCategory='';category.id='library-saved-category-'+item.id;category.textContent=item.category_name;
-    button.className=(button.className||'')+' saved-author-metadata';button.replaceChildren(authorBadge(item.author,{accent:item.author_accent}),label);appendPrivacyBadge(category,item);button.setAttribute('aria-describedby',time.id+' '+category.id);
+    const {label,date:time}=recordIdentity(item.name,libraryCapturedLabel(item.captured_utc),{nameClass:'saved-board-name',dateClass:'saved-board-time',dateTime:item.captured_utc,tooltip:item.captured_utc}),category=document.createElement('span');time.dataset.savedCaptured='';time.id='library-saved-time-'+item.id;category.className='saved-board-category';category.dataset.savedCategory='';category.id='library-saved-category-'+item.id;
+    button.className=(button.className||'')+' saved-author-metadata';button.replaceChildren(authorBadge(item.author,{accent:item.author_accent}),label);paintBoardRowCategory(category,item,this.client?.owned===true);button.setAttribute('aria-describedby',time.id+' '+category.id);
     const actions=document.createElement('div');actions.className='saved-board-actions';actions.dataset.savedActions='';actions.setAttribute('role','group');actions.setAttribute('aria-label',item.name+' actions');
     for(const [action,label,path] of [['delete',BOARD_LABELS.DeleteTitleCase,'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7'],['edit',UI_LABELS.LibraryCategoryEdit,'M4 16l-1 5 5-1L21 7l-5-5zM14 4l6 6'],['load',UI_LABELS.UseInPlayground,null]]){
-      const control=document.createElement('button');control.type='button';control.dataset.savedAction=action;control.title=action==='load'?UI_LABELS.LoadSavedMessageTooltip:action==='delete'?BOARD_LABELS.DeleteSavedMessages:label;control.setAttribute('aria-description',control.title);control.setAttribute('aria-label',label+' — '+item.name);
+      const control=buttonFamily(document.createElement('button'),action==='edit'?'Icon':action==='delete'?'Destructive':'Primary');control.type='button';control.dataset.savedAction=action;control.title=action==='load'?UI_LABELS.LoadSavedMessageTooltip:action==='delete'?BOARD_LABELS.DeleteSavedMessages:label;control.setAttribute('aria-description',control.title);control.setAttribute('aria-label',label+' — '+item.name);
       if(path){control.className='saved-icon';control.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg>';}else{control.className='primary';control.textContent=label;}
       control.onclick=event=>{event.stopPropagation();return this.activateSavedRow(button,action);};control.ondblclick=event=>event.stopPropagation();actions.append(control);
     }
@@ -1318,40 +1883,81 @@ export class LibraryPanel {
   syncSavedRowActions() {
     this.syncInlineLibraryPreview();
     const multiple=(this.savedSelection?.size||0)>1;
-    for(const group of this.library.querySelectorAll('[data-saved-actions]')){group.hidden=this.view!=='saved'||multiple||Boolean(this.inlineSaved);for(const control of group.querySelectorAll('button'))control.disabled=this.working||this.client.unresolved||multiple||Boolean(this.inlineSaved);}
+    for(const group of this.library.querySelectorAll('[data-saved-actions]')){
+      const row=group.parentElement,selected=String(this.view==='saved'&&this.savedSelection?.has(row.dataset.savedRow)===true);
+      if(row.dataset.selected!==selected)row.dataset.selected=selected;
+      group.hidden=this.view!=='saved'||multiple||Boolean(this.inlineSaved);
+      for(const control of group.querySelectorAll('button'))control.disabled=this.working||this.client.unresolved||multiple||Boolean(this.inlineSaved);
+    }
   }
-  deletedRowTarget(row) {
-    if(this.working||this.client.unresolved||this.view!=='deleted'||(this.deletedSelection?.size||0)>1||!row.isConnected||!this.library.contains(row))return null;
+  canQueueDeletedBoard(entry,command){
+    const active=this.deletedBoardFlight;
+    return this.working&&entry?.is_original===false&&entry['can_'+command]===true
+      &&(this.canQueueSavedMoveRecovery||active&&!active.next&&Boolean(this.client.owned)&&!this.client.unresolved&&entry.id!==active.target.id);
+  }
+  deletedRowTarget(row,command) {
+    if(this.view!=='deleted'||(this.deletedSelection?.size||0)>1||!row.isConnected||!this.library.contains(row))return null;
     const entry=this.pageEntries.find(value=>value.id===row.dataset.item);if(!entry)return null;
-    return Object.freeze({...entry,kind:'item',row,trashed:true,generation:this.pageScope.generation,scope:this.pageScope.category_id,users_only:false,epoch:this.epoch,session:this.librarySession,view:this.view});
+    if(this.working?!this.canQueueDeletedBoard(entry,command):this.client.unresolved)return null;
+    const authority=this.pageScope.authority;
+    return Object.freeze({...entry,kind:'item',row,trashed:true,generation:this.pageScope.generation,scope:this.pageScope.category_id,users_only:false,epoch:this.epoch,session:this.librarySession,view:this.view,
+      authority:authority&&{collection:authority.collection,policyRevision:authority.policy_revision}});
   }
-  activateDeletedRow(row,command) {
-    const target=this.deletedRowTarget(row);if(!target||!['restore','purge'].includes(command))return;
+  async activateDeletedRow(row,command) {
+    if(!['restore','purge'].includes(command))return;
+    const target=this.deletedRowTarget(row,command);if(!target)return;
     if(command==='purge'&&this.client.owned&&target.is_original===true)return;
-    return this.run(this.library,async valid=>{
-      const item=await this.readLibraryContext(target,valid);
-      if(command==='purge'||await this.hasRestoreConflict([item],target.generation,valid)){this.showItemConfirmation(command,item,target.generation);return;}
-      const action=libraryItemCommand('restore',item,target.generation);this.deletedActionCapture=Object.freeze({id:item.id,name:item.name,is_original:item.is_original===true,command:action.command,prior:item});
-      const options=this.client.owned&&!item.is_original?{requestDelta:true,expectedGeneration:target.generation}:undefined;
+    if(this.working){
+      const confirmation=command==='purge'?{names:[target.name],help:permanentBoardDeletePrompt(1)}:undefined;
+      if(this.queueSavedMoveRecovery(()=>this.dispatchDeletedRow(target,command,{queued:true}),confirmation))return;
+      this.deletedBoardFlight.next={target,command};
+      this.buttons();
+      return;
+    }
+    return this.dispatchDeletedRow(target,command);
+  }
+  async dispatchDeletedRow(target,command,{queued=false}={}){
+    const flight=command==='restore'&&target.authority&&this.client.owned&&target.is_original===false?{target,next:null}:null;
+    if(flight)this.deletedBoardFlight=flight;
+    let completed=false;
+    try{completed=await this.run(this.library,async valid=>{
+      const ordinary=this.client.owned&&target.authority&&!target.is_original;
+      const check=()=>{valid();if(target.session!==this.librarySession||target.epoch!==this.epoch||!queued&&target.view!==this.view||this.client.unresolved)throw libraryError('library_session_changed');};
+      const recovery=this.getLibraryRecovery();
+      check();
+      const scope=ordinary?await recovery.currentBoardRecoveryScope(target.authority,check):null;
+      const item=scope?await recovery.readOrdinaryDeletedBoard(target,check):await this.readLibraryContext(target,valid);
+      const generation=scope?.generation??target.generation;
+      if(command==='purge'&&!queued||command==='restore'&&await this.hasRestoreConflict([item],generation,valid)){this.showItemConfirmation(command,item,generation);return;}
+      const action=libraryItemCommand(command,item,generation);this.deletedActionCapture=Object.freeze({id:item.id,name:item.name,is_original:item.is_original===true,command:action.command,prior:item});
+      const options=this.client.owned&&!item.is_original?{...(command==='restore'?{requestDelta:true}:{}),expectedGeneration:generation,
+        ...(scope?{expectedCollection:scope.collection,expectedPolicyRevision:scope.policyRevision}:{})}:undefined;
       const result=await this.mutation(action.command,action.args,valid,options);
-      await this.finishDeletedAction(this.deletedActionCapture,result,valid);this.deletedActionCapture=null;
-    });
+      await this.finishDeletedAction(this.deletedActionCapture,result,valid,false,queued);this.deletedActionCapture=null;
+    });}finally{if(flight&&this.deletedBoardFlight===flight)this.deletedBoardFlight=null;}
+    if(completed&&flight?.next&&!this.client.unresolved&&this.library.open){
+      const next=flight.next;
+      if(next.target.session===this.librarySession&&next.target.epoch===this.epoch&&next.target.view===this.view)
+        await this.dispatchDeletedRow(next.target,next.command);
+    }
+    return completed;
   }
   deletedBoardRow(item,button) {
     const row=document.createElement('div');row.className='saved-board-row library-record-board-row';row.dataset.deletedRow=item.id;
-    const {label,date:type}=recordIdentity(libraryDisplayName(item),UI_LABELS.DeletedDatePrefix+(item.deleted_utc?libraryCapturedLabel(item.deleted_utc):UI_LABELS.DeletedDateUnavailable),{nameClass:'saved-board-name',dateClass:'saved-board-time deleted-board-type',dateTime:item.deleted_utc}),category=document.createElement('span');type.dataset.deletedType='';type.id='library-deleted-type-'+item.id;category.className='saved-board-category';category.textContent=item.category_name;button.className=(button.className||'')+' saved-author-metadata';button.replaceChildren(authorBadge(item.author,{accent:item.author_accent}),label);button.setAttribute('aria-describedby',type.id);
-    appendPrivacyBadge(category,item);
+    const {label,date:type}=recordIdentity(libraryDisplayName(item),UI_LABELS.DeletedDatePrefix+(item.deleted_utc?libraryCapturedLabel(item.deleted_utc):UI_LABELS.DeletedDateUnavailable),{nameClass:'saved-board-name',dateClass:'saved-board-time deleted-board-type',dateTime:item.deleted_utc}),category=document.createElement('span');type.dataset.deletedType='';type.id='library-deleted-type-'+item.id;category.className='saved-board-category';button.className=(button.className||'')+' saved-author-metadata';button.replaceChildren(authorBadge(item.author,{accent:item.author_accent}),label);button.setAttribute('aria-describedby',type.id);
+    paintBoardRowCategory(category,item,this.client?.owned===true);
     const actions=document.createElement('div');actions.className='saved-board-actions';actions.dataset.deletedActions='';actions.setAttribute('role','group');actions.setAttribute('aria-label',item.name+' recovery actions');
-    for(const [command,label] of [['purge',BOARD_LABELS.PermanentlyDeleteItem],['restore',UI_LABELS.RestoreMessage]]){const control=document.createElement('button');control.type='button';control.dataset.deletedAction=command;control.title=label;control.setAttribute('aria-label',label+' — '+item.name);if(command==='purge'){control.className='saved-icon';control.innerHTML=LIBRARY_TRASH_ICON;}else control.textContent=label;control.onclick=event=>{event.stopPropagation();return this.activateDeletedRow(button,command);};control.ondblclick=event=>event.stopPropagation();actions.append(control);}
+    for(const [command,label] of [['purge',BOARD_LABELS.PermanentlyDeleteItem],['restore',UI_LABELS.RestoreMessage]]){const control=buttonFamily(document.createElement('button'),command==='purge'?'Destructive':'Primary');control.type='button';control.dataset.deletedAction=command;control.title=label;control.setAttribute('aria-label',label+' — '+item.name);if(command==='purge'){control.className='saved-icon';control.innerHTML=LIBRARY_TRASH_ICON;}else{control.className='primary';control.textContent=label;}control.onclick=event=>{event.stopPropagation();return this.activateDeletedRow(button,command);};control.ondblclick=event=>event.stopPropagation();actions.append(control);}
     const origin=document.createElement('span');origin.className='deleted-board-origin';if(item.is_original===true){origin.append(bundledMark({label:true}));button.append(origin);}appendRecordListFrame(row,button,category,actions,{selectionClass:'saved-row-selection deleted-row-selection'});row.onclick=event=>{if(event.target.closest('button,input,select,a'))return;button.onclick?.(event);};return row;
   }
   syncDeletedRowActions() {
     this.syncInlineLibraryPreview();
     const multiple=(this.deletedSelection?.size||0)>1;
-    for(const group of this.library.querySelectorAll('[data-deleted-actions]')){group.hidden=this.view!=='deleted'||multiple;const original=this.client.owned&&this.pageEntries.find(entry=>entry.id===group.parentElement.dataset.deletedRow)?.is_original===true;for(const control of group.querySelectorAll('button')){const restoreOnly=original&&control.dataset.deletedAction==='purge';control.disabled=this.working||this.client.unresolved||multiple||restoreOnly;control.title=restoreOnly?BOARD_LABELS.BundledRestoreOnly:control.getAttribute?.('aria-label')||'';}}
+    for(const group of this.library.querySelectorAll('[data-deleted-actions]')){group.hidden=this.view!=='deleted'||multiple;const entry=this.pageEntries.find(entry=>entry.id===group.parentElement.dataset.deletedRow),original=this.client.owned&&entry?.is_original===true;for(const control of group.querySelectorAll('button')){const restoreOnly=original&&control.dataset.deletedAction==='purge';const blocked=this.working?!this.canQueueDeletedBoard(entry,control.dataset.deletedAction):this.client.unresolved;control.disabled=blocked||multiple||restoreOnly;control.title=restoreOnly?BOARD_LABELS.BundledRestoreOnly:control.getAttribute?.('aria-label')||'';}}
   }
   async selectLibraryItem(item,row,event) {
-    if(this.working||event?.detail>1)return;
+    if(event?.detail>1)return;
+    if(this.working){if(this.view==='saved')this.selectBoardDuringSavedMove(item,event);return;}
     if(this.view==='saved'&&this.client.owned)return this.selectRecordItem(item,event);
     const saved=this.view==='saved',batch=saved?libraryDeletedSelection(this.pageEntries,this.savedSelection||[],item.id,{toggle:event?.ctrlKey||event?.metaKey,range:event?.shiftKey,anchor:event?.selectionAnchor??this.savedAnchor}):null;
     const selection=this.getSelectionContinuation().begin('item',row);let ready=false;
@@ -1389,7 +1995,7 @@ export class LibraryPanel {
     if(!reuse)this.clearInlineLibraryPreview();
     const element=reuse?previous.element:document.createElement('div');element.className='board library-inline-board-preview';element.dataset.inlineBoardPreview='';
     const paint=!reuse||previous.revision!==item.revision||previous.display!==display||previous.variant!==this.workspace.specialBit||previous.renderer!==this.renderer
-      ||cells.length!==previous.cells.length||cells.some((value,index)=>value!==previous.cells[index]);
+      ||!matchesProjectionValue(previous.cells,cells);
     const attribution=JSON.stringify([item.is_original,item.author,item.author_accent,item.captured_utc,item.private,item.ownership?.private,this.view==='saved'&&this.client.owned]);
     let badges=previous?.badges||[];
     if(paint)this.board(element,item.message);
@@ -1418,11 +2024,11 @@ export class LibraryPanel {
   }
   installBulkRecovery() {
     this.recoveryInstalled=true;
-    q(this.library,'footer').insertAdjacentHTML('afterbegin','<button data-delete-selected hidden></button><button data-restore-bundled hidden></button><button data-purge-selected hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg></button><button data-restore-selected hidden></button>');
+    q(this.library,'footer').insertAdjacentHTML('afterbegin','<button data-delete-selected hidden></button><button data-restore-bundled hidden></button><button data-purge-selected hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg></button><button class="primary" data-button-family="Primary" data-restore-selected hidden></button>');
     q(this.library,'[data-delete-selected]').textContent=BOARD_LABELS.DeleteTitleCase;q(this.library,'[data-delete-selected]').onclick=()=>this.openSavedDeletion();
     q(this.library,'[data-restore-bundled]').textContent=UI_LABELS.RestoreMessage;q(this.library,'[data-restore-bundled]').title=UI_LABELS.RestoreAllBundled;q(this.library,'[data-restore-selected]').textContent=UI_LABELS.RestoreMessage;
     q(this.library,'[data-restore-bundled]').onclick=()=>this.openBulkRecovery(true);q(this.library,'[data-restore-selected]').onclick=()=>this.openBulkRecovery(false);
-    const purge=q(this.library,'[data-purge-selected]');purge.title=BOARD_LABELS.DeleteManageItems;purge.setAttribute('aria-label',purge.title);purge.onclick=()=>this.openBulkPurge();
+    const purge=q(this.library,'[data-purge-selected]');purge.title=UI_LABELS.PermanentlyDeleteSelectedBoards;purge.setAttribute('aria-label',purge.title);purge.onclick=()=>this.openBulkPurge();
     q(this.library,'[data-items]').insertAdjacentHTML('beforebegin','<p data-recovery-selection hidden role="status"></p><p id="library-selection-help" class="sr-only">Ctrl-click toggles; Shift-click selects a range. Arrows/Home/End/Page Up/Down navigate; type a name to jump among loaded rows; Shift extends; Ctrl moves focus only; Ctrl+Space toggles. Changing category or tab clears the selection.</p>');
     q(this.library,'[data-items]').setAttribute('aria-describedby','library-selection-help');
     q(this.library,'#library-selection-help').textContent+=' Ctrl+A selects eligible records across the current category; changing category or tab clears that selection.';
@@ -1434,7 +2040,18 @@ export class LibraryPanel {
     this.recordSelectionReads??=new LibraryRecordSelectionReads(this,{range:libraryDeletedSelection,detail:libraryDetail,trashed:libraryTrashed});
     return this.recordSelectionReads.select(entry,event);
   }
+  selectBoardDuringSavedMove(entry,event={}){
+    if(!this.canNavigateRecordsDuringSavedMove||!this.pageScope?.authority)return false;
+    const saved=this.view==='saved',selectionKey=saved?'savedSelection':'deletedSelection',anchorKey=saved?'savedAnchor':'deletedAnchor';
+    const entries=this.visibleBoardMoveEntries().filter(row=>saved||row.can_restore||row.can_purge);
+    if(!entries.includes(entry))return false;
+    const selection=libraryDeletedSelection(entries,this[selectionKey]||[],entry.id,{toggle:event.ctrlKey||event.metaKey,range:event.shiftKey,anchor:event.selectionAnchor??this[anchorKey]});
+    this[selectionKey]=new Set(selection.identities);this[anchorKey]=selection.anchor;this.selected=null;
+    for(const row of this.library.querySelectorAll('[data-item]'))row.setAttribute('aria-pressed',String(this[selectionKey].has(row.dataset.item)));
+    this.buttons();return true;
+  }
   selectDeletedItem(entry,event={}) {
+    if(this.selectBoardDuringSavedMove(entry,event))return;
     if(this.working||this.client.unresolved||this.view!=='deleted')return;
     if(this.client.owned)return this.selectRecordItem(entry,event);
     const entries=this.pageEntries;
@@ -1527,7 +2144,22 @@ export class LibraryPanel {
   deleteBulkSelection(...args) {return this.getLibraryRecovery().deleteBulkSelection(...args);}
   finishBulkDeletion(...args) {return this.getLibraryRecovery().finishBulkDeletion(...args);}
   openBulkPurge() {return this.openBulkDeleted(false,true);}
-  openBulkDeleted(...args) {return this.getLibraryRecovery().openBulkDeleted(...args);}
+  queuedBulkDeletedTargets(permanent){
+    if(!this.canQueueSavedMoveRecovery||!this.pageScope?.authority||!this.deletedSelection?.size||this.deletedSelection.size>LIBRARY_SELECTION_LIMIT)return null;
+    const selected=this.pageEntries.filter(entry=>this.deletedSelection.has(entry.id));
+    if(selected.length!==this.deletedSelection.size||selected.some(entry=>entry.is_original!==false))return null;
+    return selected.filter(entry=>entry[permanent?'can_purge':'can_restore']===true);
+  }
+  openBulkDeleted(bundled,permanent) {
+    if(bundled||!this.working)return this.getLibraryRecovery().openBulkDeleted(bundled,permanent);
+    const entries=this.queuedBulkDeletedTargets(permanent);if(!entries?.length)return;
+    const page=this.pageScope,command=permanent?'purge_selected':'restore_selected';
+    const scope={collection:page.authority.collection,policyRevision:page.authority.policy_revision,generation:page.generation};
+    const capture={entries:entries.map(entry=>({...entry})),command,scope,generation:scope.generation,
+      filters:{category_id:page.category_id??null,trashed:true,recent:true},queued:true};
+    const review=permanent?{names:entries.map(entry=>entry.name),help:permanentBoardDeletePrompt(entries.length)}:undefined;
+    this.queueSavedMoveRecovery(()=>this.run(this.library,valid=>this.getLibraryRecovery().executeOwnedBulk(capture,valid,true)),review);
+  }
   restoreBulkSelection(...args) {return this.getLibraryRecovery().restoreBulkSelection(...args);}
   finishBulkRecovery(...args) {return this.getLibraryRecovery().finishBulkRecovery(...args);}
   purgeBulkSelection(...args) {return this.getLibraryRecovery().purgeBulkSelection(...args);}
@@ -1587,7 +2219,7 @@ export class LibraryPanel {
     // scalar inputs so an in-place message/display update cannot reuse stale bits.
     if(!retained||record.context!==context||record.revision!==item.revision||record.original!==item.is_original
       ||record.display!==display||record.variant!==this.workspace.specialBit||record.renderer!==this.renderer
-      ||record.cells.length!==cells.length||cells.some((value,index)=>value!==record.cells[index])){
+      ||!matchesProjectionValue(record.cells,cells)){
       this.board(thumbnail,item.message);thumbnail.setAttribute('aria-hidden','true');
     }
     const origin=JSON.stringify([item.is_original,item.author,item.author_accent,item.captured_utc]);
@@ -1644,12 +2276,17 @@ export class LibraryPanel {
     if(graphics)reconcileCategoryRows(list,buttons,{horizontal:true,positions:retainedGraphics?.positions});
     else if(listView){
       const records=new Map(entries.map((item,index)=>[item.id,this.boardListRow(item,buttons[index],listContext)]));
-      for(const record of records.values())record.row.hidden=false;
+      for(const [id,record] of records){
+        record.row.inert=this.isSavedMoveRow('boards',id);
+        if(record.row.inert)record.row.dataset.savedMovePending='';
+        else delete record.row.dataset.savedMovePending;
+      }
       reconcileCategoryRows(list,[...records.values()].map(record=>record.row),{animate:false});this.boardListRows=records;this.boardListContext=listContext;
       for(const button of buttons)button.setAttribute('aria-pressed',String(this[view+'Selection'].has(button.dataset.item)));
     }else list.replaceChildren(...buttons);
     if(!listView){this.boardListRows=null;this.boardListContext=null;}
     list.scrollLeft=retainedGraphics?.scrollLeft??(listView?listScrollLeft:0);
+    if(listView&&retainedGraphics?.resetListScroll)list.scrollTop=0;
     if((keepInteraction||keepList)&&focusedInList){const next=list.contains(focused)?focused:list;next.focus?.({preventScroll:true});this.focusAfterElement=next;}
     q(this.library,'[data-carousel-position]').textContent=entries.length?`${this.galleryOffset+1}–${this.galleryOffset+entries.length} of ${this.pageEntries.length}`:'No thumbnails';this.galleryRotationActive=graphics&&Boolean(this.rotation?.active);this.galleryReady=true;
     }finally{finish();}
@@ -1681,10 +2318,10 @@ export class LibraryPanel {
     if(paginated?total<BigInt(this.pageEntries.length):total!==BigInt(this.pageEntries.length))return false;
     if(all&&(!Number.isSafeInteger(projected.position)||projected.position<0||BigInt(projected.position)>=total))return false;
     const anchor=this.itemPageAnchor, backwards=this.itemBackwards, offset=this.galleryOffset;
-    const current=()=>this.view==='graphics'&&!this.rotation?.active&&this.pageScope===scope
+    const current=recordReadCurrent(this,this.library,()=>this.view==='graphics'&&!this.rotation?.active&&this.pageScope===scope
       &&this.categoryPage===categories&&this.pageEntries===originalPage&&this.itemPageAnchor===anchor
       &&this.itemBackwards===backwards&&this.galleryOffset===offset
-      &&q(this.library,'[data-category]').value===(scope.category_id??'');
+      &&q(this.library,'[data-category]').value===(scope.category_id??''));
     if(paginated&&this.itemPrevious&&!anchor&&!this.itemBackwards)return false;
     if(anchor&&(anchor.collection_id!==delta.collection||anchor.generation!==scope.generation
       ||anchor.identity===board.id||anchor.scope?.[0]!== (this.client.catalog?'catalog-items':'items')
@@ -1821,6 +2458,7 @@ export class LibraryPanel {
       saved_deleted:count(categories.counts.saved_deleted,byCategory.get(this.savedId)||0)};
     const entries=categories.entries.map(row=>({...row,deleted_count:count(row.deleted_count,byCategory.get(row.id)||0)}));
     if(counts.deleted===null||counts.saved_deleted===null||entries.some(row=>row.deleted_count===null))return false;
+    if(scope.category_id===this.savedId&&counts.saved_deleted==='0')return false;
     const list=q(this.library,'[data-items]'),scrollTop=list.scrollTop;
     this.pageEntries=this.pageEntries.filter(row=>!removed.has(row.id));
     this.pageScope={...scope,generation:result.generation};
@@ -1855,8 +2493,8 @@ export class LibraryPanel {
       removed.add(row.id);countsByCategory.set(row.category_id,(countsByCategory.get(row.category_id)||0)+1);
     }
     const anchor=this.itemPageAnchor,backwards=this.itemBackwards,leading=this.itemPrevious,next=this.itemNext;
-    const current=()=>this.view===view&&this.pageScope===scope&&this.categoryPage===categories&&this.pageEntries===page
-      &&anchor===this.itemPageAnchor&&backwards===this.itemBackwards&&leading===this.itemPrevious&&next===this.itemNext;
+    const current=recordReadCurrent(this,this.library,()=>this.view===view&&this.pageScope===scope&&this.categoryPage===categories&&this.pageEntries===page
+      &&anchor===this.itemPageAnchor&&backwards===this.itemBackwards&&leading===this.itemPrevious&&next===this.itemNext);
     const count=(value,amount)=>typeof value==='string'&&/^[0-9]+$/.test(value)&&BigInt(value)+BigInt(amount)>=0n?String(BigInt(value)+BigInt(amount)):null;
     const signs=deleting?-1:1,counts={...categories.counts};
     for(const [name,amount] of [['active',signs*selected.length],['deleted',-signs*selected.length],
@@ -1865,6 +2503,7 @@ export class LibraryPanel {
     }
     const entries=categories.entries.map(row=>{const amount=signs*(countsByCategory.get(row.id)||0);return {...row,active_count:count(row.active_count,amount),deleted_count:count(row.deleted_count,-amount)};});
     if(entries.some(row=>row.active_count===null||row.deleted_count===null))return false;
+    if(scope.trashed&&scope.category_id===this.savedId&&counts.saved_deleted==='0')return false;
     const cursor=anchor?{...anchor,generation:delta.generation}:null,paginated=Boolean(this.itemCursor||leading||next);
     const kind=(this.client.catalog?'catalog-':'')+'items'+(scope.recent?'-recent':'');
     const prior=this.deferredBoardDelete;
@@ -1955,8 +2594,8 @@ export class LibraryPanel {
     if(!result.delta||this.view!=='saved'||!scope?.authority||!scope.users_only
       ||scope.generation!==capture.generation
       ||categories?.generation!==capture.generation)return false;
-    const current=()=>this.view==='saved'&&scope===this.pageScope&&categories===this.categoryPage&&page===this.pageEntries
-      &&anchor===this.itemPageAnchor&&backwards===this.itemBackwards;
+    const current=recordReadCurrent(this,this.library,()=>this.view==='saved'&&scope===this.pageScope&&categories===this.categoryPage&&page===this.pageEntries
+      &&anchor===this.itemPageAnchor&&backwards===this.itemBackwards);
     const proofScope={collection:scope.authority.collection,policyRevision:scope.authority.policy_revision,generation:scope.generation};
     const policy=await this.client.ownedPolicy(false,null,'settlement-policy');valid();
     if(!current())return false;

@@ -270,9 +270,14 @@ class RotationCommands:
         if command == "rotation_move":
             return records.move_category(self.records, previous, args["category_id"])
         if command == "rotation_purge":
+            from .attribution_store import retire_purged_record
+
             self.records.connection.execute("DELETE FROM rotations WHERE id=?", (previous.id,))
             self.records.connection.execute(
                 "INSERT INTO markers VALUES(?,?)", (previous.id, previous.revision)
+            )
+            retire_purged_record(
+                self.records.connection, previous.id, previous.revision, rotation=True
             )
             self.records.changed = True
             return previous.revision

@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import {recordTabLoadFixture} from './record-tab-load-fixture.mjs';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
 
+import {rotationCategoryCreation} from '../custom_components/vestahome/frontend/rotation-category-creation.js';
+
 async function fixture(document){
   const f=await recordTabLoadFixture(document,{saved:true,count:3});await f.admit();await f.view.selectSection('rotations');
+  for(const row of f.view.rows.values())row.row.hidden=false;
   f.owner.names={normalize:name=>{if(!name.trim())throw {code:'invalid_library_name'};return name.trim();}};
   const editors=f.owner.getInlineEditors();
   // Form controls are a DOM boundary. Production attachment, retirement,
@@ -44,14 +47,17 @@ test('Saved rotation name search routes from actions without changing content an
 
 test('Enter submits one Saved rotation metadata edit and retired key handlers cannot replay it',()=>withRecordDom(async document=>{
   const f=await fixture(document);await f.view.beginMetadataEdit(f.entry);const editing=f.owner.inlineSaved;editing.input.value='Saved with Enter';editing.select.value=f.folder;
-  const event={key:'Enter',preventDefault(){},stopPropagation(){}};await editing.element.onkeydown(event);assert.equal(f.state.executions,1);assert.equal(f.owner.inlineSaved,null);
+  const event={key:'Enter',target:editing.input,preventDefault(){},stopPropagation(){}};await editing.element.onkeydown(event);assert.equal(f.state.executions,1);assert.equal(f.owner.inlineSaved,null);
   await editing.element.onkeydown(event);assert.equal(f.state.executions,1);
 }));
 
 test('Saved rotation pencil captures name/category only, cancel writes nothing and save preserves its definition',()=>withRecordDom(async document=>{
   const f=await fixture(document),before=structuredClone(f.state.entries[0]);
   await f.view.beginMetadataEdit(f.entry);assert.equal(f.state.executions,0);
-  let editing=f.owner.inlineSaved;assert.equal(editing.kind,'rotation');assert.equal(editing.row.hidden,true);
+  let editing=f.owner.inlineSaved;assert.equal(editing.kind,'rotation');assert.equal(editing.element.parentElement,editing.row);
+  assert.ok(editing.select.options.some(option=>option.dataset.categoryAddSeparator===''));
+  assert.ok(editing.select.options.some(option=>option.dataset.categoryAdd===''));
+  editing.element.onkeydown({key:'Enter',target:editing.select,preventDefault(){assert.fail('Picker must own Enter');},stopPropagation(){}});
   editing.element.querySelector('[data-inline-cancel]').onclick();assert.equal(f.owner.inlineSaved,null);assert.equal(editing.row.hidden,false);
   await f.view.beginMetadataEdit(f.entry);editing=f.owner.inlineSaved;editing.input.value=' Renamed rotation ';editing.select.value=f.folder;
   await f.owner.saveInlineSaved();assert.equal(f.state.executions,1);assert.equal(f.owner.inlineSaved,null);
@@ -60,12 +66,45 @@ test('Saved rotation pencil captures name/category only, cancel writes nothing a
   assert.equal(f.owner.refreshes,1);
 }));
 
+test('Saved rotation Add verifies the new category and retains the unsaved edit',()=>withRecordDom(async document=>{
+  const f=await fixture(document);
+  f.owner.rotation.owner=f.owner;
+  f.owner.names.key=name=>name.trim().toUpperCase();
+  rotationCategoryCreation(f.owner.rotation).name=async()=> 'New inline folder';
+  await f.view.beginMetadataEdit(f.entry);
+  const edit=f.owner.inlineSaved;
+  edit.input.value='Still a draft';
+  const add=edit.select.options.find(option=>option.dataset.categoryAdd==='');
+  edit.select.value=add.value;
+  await edit.select.onchange();
+  const folder=f.state.categories.find(row=>row.name==='New inline folder');
+  assert.ok(folder);assert.equal(f.owner.inlineSaved,edit);assert.equal(edit.input.value,'Still a draft');
+  assert.equal(edit.select.value,folder.id);assert.equal(f.state.executions,1);
+  assert.equal(f.state.entries.find(row=>row.id===f.entry.id).name,f.entry.name);
+  await f.owner.saveInlineSaved();
+  assert.equal(f.state.executions,2);
+  assert.equal(f.state.entries.find(row=>row.id===f.entry.id).category_id,folder.id);
+}));
+
 for(const change of ['generation','authority','revision','session','denied'])test('Saved rotation metadata save refuses '+change+' before mutation',()=>withRecordDom(async document=>{
   const f=await fixture(document);await f.view.beginMetadataEdit(f.entry);const editing=f.owner.inlineSaved;editing.input.value='Must not write';
   if(change==='generation')f.state.generation++;if(change==='authority')f.state.revision='5';
   if(change==='revision')f.state.entries[0].revision='3';if(change==='session')f.owner.librarySession++;
   if(change==='denied')f.state.entries[0].can_edit=false;
   await f.owner.saveInlineSaved();assert.equal(f.state.executions,0);
+}));
+
+test('A duplicate Saved rotation marks the row and name while retaining the draft',()=>withRecordDom(async document=>{
+  const f=await fixture(document);await f.view.beginMetadataEdit(f.entry);
+  const edit=f.owner.inlineSaved;edit.input.value='Taken';edit.select.value=f.folder;
+  f.client.mutate=async()=>{throw {code:'duplicate_name'};};
+  await f.owner.saveInlineSaved();
+  assert.equal(f.owner.inlineSaved,edit);assert.equal(edit.select.value,f.folder);
+  assert.equal(edit.input.getAttribute('aria-invalid'),'true');assert.equal(edit.element.dataset.invalid,'true');assert.equal(edit.duplicate,true);
+  f.client.mutate=()=>assert.fail('An unchanged duplicate cannot submit again');
+  await f.owner.saveInlineSaved();
+  edit.input.value='Corrected';edit.input.oninput();
+  assert.equal(edit.input.getAttribute('aria-invalid'),null);assert.equal(edit.element.dataset.invalid,undefined);
 }));
 
 test('An uncertain rotation metadata reply retires the draft and cannot resend it',()=>withRecordDom(async document=>{
@@ -77,9 +116,14 @@ test('An uncertain rotation metadata reply retires the draft and cannot resend i
 test('Escape and deselecting a Saved rotation discard its entire unsaved draft',()=>withRecordDom(async document=>{
   const f=await fixture(document);
   await f.view.beginMetadataEdit(f.entry);let editing=f.owner.inlineSaved;
+  const {row,choice,preview}=f.view.rows.get(f.entry.id);choice.focused=false;
+  const original=row.children.filter(child=>child!==editing.element);
+  assert.equal(editing.element.parentElement,row);assert.equal(row.dataset.savedEditing,'');assert.ok(original.includes(preview));
+  assert.ok([...editing.select.children].every(option=>!option.textContent.includes(' / ')));
   editing.input.value='Discard on Escape';
   editing.element.onkeydown({key:'Escape',preventDefault(){},stopPropagation(){}});
   assert.equal(f.owner.inlineSaved,null);assert.equal(editing.input.value,'');assert.equal(editing.row.hidden,false);
+  assert.equal(choice.focused,true);assert.equal(row.dataset.savedEditing,undefined);assert.deepEqual(row.children,original);
   await f.view.beginMetadataEdit(f.entry);editing=f.owner.inlineSaved;editing.input.value='Discard on deselect';
   f.view.select(f.entry,{ctrlKey:true});assert.equal(f.owner.inlineSaved,null);assert.equal(f.view.selection.size,0);
   await f.view.beginMetadataEdit(f.entry);editing=f.owner.inlineSaved;

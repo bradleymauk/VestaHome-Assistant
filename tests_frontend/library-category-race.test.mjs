@@ -15,6 +15,7 @@ function fixture(){
     append(...nodes){for(const node of nodes){node.parentElement=this;this.children.push(node);}}
     replaceChildren(...nodes){this.children=[];this.append(...nodes);}
     setAttribute(name,value){this.attributes[name]=value;}
+    getAttribute(name){return this.attributes[name]??null;}
     getRootNode(){return root;}
     contains(node){return this===node||this.children.some(child=>child.contains(node));}
     querySelectorAll(){return this.children.flatMap(child=>child.dataset.categoryId!==undefined?[child]:child.querySelectorAll());}
@@ -85,6 +86,14 @@ test('Same-view category membership changes settle immediately while count-only 
   value.rail.draw(true);assert.equal(value.row('restore'),selected);assert.equal(value.root.activeElement,selected);assert.equal(value.host.scrollTop,123);
   value.api.page={...value.api.page,entries:value.api.page.entries.filter(row=>row.id!=='1108a')};
   value.rail.draw(true);assert.equal(value.animations.length,0);assert.equal(value.row('restore'),selected);assert.equal(value.host.scrollTop,123);
+}));
+
+test('Saved retains verified counts while a same-view read is pending and clears them when its page retires',()=>withDOM(value=>{
+  value.api.view='saved';value.rail.draw(true);const row=value.row('restore');
+  assert.equal(row.children[1].textContent,'59');
+  value.rail.draw(false,null,true);
+  assert.equal(row.children[1].textContent,'59');assert.equal(row.getAttribute('aria-label'),'Restore Test Boards (59)');
+  value.api.page=null;value.rail.draw(false);assert.equal(value.row('restore'),undefined);
 }));
 
 test('Confirmed reordering still animates and preserves selected category focus and scroll',()=>withDOM(value=>{

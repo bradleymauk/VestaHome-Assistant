@@ -35,9 +35,10 @@ export class BoardSession {
     this.notice = '';
     this.noticeIsError = false;
     this.resumeAttempt = 0;
+    this.reconnecting = false;
   }
   setNotice(text,error=false){this.notice=text;this.noticeIsError=error;}
-  async connect(hass, entryId, values) {
+  async connect(hass, entryId, values, {retry=false}={}) {
     const previous = entryId === this.entryId ? this.state : null;
     this.disconnect();
     this.state = previous;
@@ -46,13 +47,13 @@ export class BoardSession {
     this.values = values;
     this.connection = hass.connection;
     const generation = this.generation;
-    this.onLost = () => { if (this.generation === generation) { clearTimeout(this.resumeTimer);this.resumeTimer=null;this.stream++; dispose(this.unsubscribe); this.unsubscribe=null; this.ready = false; this.setNotice('Connection lost. Draft retained.',true); this.changed(); } };
+    this.onLost = () => { if (this.generation === generation) { clearTimeout(this.resumeTimer);this.resumeTimer=null;this.stream++; dispose(this.unsubscribe); this.unsubscribe=null; this.ready=false;this.reconnecting=true; this.setNotice('Connection lost. Draft retained.',true); this.changed(); } };
     this.onReady = () => { if (this.generation === generation&&!this.ready&&!(this.subscribing?.generation===generation&&this.subscribing.stream===this.stream)) {this.resumeAttempt=0;this.subscribe(generation);} };
     this.connection.addEventListener('disconnected', this.onLost);
     this.connection.addEventListener('ready', this.onReady);
-    await this.subscribe(generation);
+    await this.subscribe(generation,retry);
   }
-  async subscribe(generation) {
+  async subscribe(generation,retry=false) {
     if (generation !== this.generation) return;
     clearTimeout(this.resumeTimer);this.resumeTimer=null;
     dispose(this.unsubscribe);
@@ -76,19 +77,22 @@ export class BoardSession {
         }
         if (!Number.isInteger(event.sequence) || event.sequence <= sequence) return;
         try { validateState(event.state, this.values); } catch { this.ready = false; this.setNotice('Invalid board update.',true); this.changed(); return; }
-        if (sequence === 0 && /Connection lost|Unable to subscribe|Board unavailable|Invalid board update|No selected board is loaded|Unable to load boards/.test(this.notice)) this.setNotice('');
+        if (sequence === 0 && /Connection lost|Unable to subscribe|Board unavailable|Invalid board update|No selected board is loaded|Unable to load boards|Waiting for Home Assistant/.test(this.notice)) this.setNotice('');
         sequence = event.sequence;
         this.state = event.state;
         this.resumeAttempt=0;
         this.ready = true;
+        this.reconnecting = false;
         this.changed();
       }, { type: 'vestahome/subscribe', entry_id: this.entryId }, { resubscribe: false });
       if (generation !== this.generation || stream !== this.stream) dispose(unsubscribe);
       else this.unsubscribe = unsubscribe;
-    } catch {
+    } catch(error) {
       if (generation === this.generation && stream === this.stream) {
-        this.ready = false; this.setNotice('Unable to subscribe. Use Reconnect.',true); this.changed();
-        if(this.resumeAttempt)this.resume(generation,stream);
+        const denied=['unauthorized','not_admin','auth_invalid'].includes(error?.code);
+        this.reconnecting=!denied&&(retry||this.reconnecting);
+        this.ready=false;this.setNotice('Unable to subscribe. Use Reconnect.',true);this.changed();
+        if(!denied&&(this.resumeAttempt||this.reconnecting))this.resume(generation,stream);
       }
     }finally{if(this.subscribing===owner)this.subscribing=null;}
   }
@@ -101,6 +105,7 @@ export class BoardSession {
   }
   disconnect({preserveState = false} = {}) {
     clearTimeout(this.resumeTimer);this.resumeTimer=null;this.resumeAttempt=0;
+    this.reconnecting=false;
     this.quietBlocked=false;
     this.generation++;
     dispose(this.unsubscribe);

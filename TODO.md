@@ -1,5 +1,329 @@
 # VestaHome Assistant work status
 
+The parent VestaHome TODO owns the presentation backlog. See
+[FRONTEND.md](docs/FRONTEND.md) for implementation ownership.
+
+## HA-003 reconnect continuity — 2026-12-01
+
+The standalone startup loader and mounted workspace now use the same
+reconnect card treatment and recovery actions. The Codex browser observed
+both installed views and the original panel returned automatically after
+Core restarted. A disposable Playground edit reappeared after the panel
+finished loading and the Library opened in the same tab. All 506 runtime
+hashes matched and VestaHome Assistant debug logging was enabled afterward.
+The draft handoff remains in memory in the current browser document.
+
+## Boards refresh during concurrent moves — 2026-12-01
+
+BACK-150/158. A live HA diagnostic queued three disposable Boards while a
+second Codex tab had Boards open. The first deployment reproduced the
+access-change banner and recorded `phase refresh reason stale_generation`.
+The corrected read retries either stale response from page one under the
+same verified authority. The active Rotation editor retains its existing
+revalidation behavior. All 1,867 isolated frontend tests passed.
+
+Installed asset revision `2039d12bf4c7441eea6bda58`. All 504 HA runtime
+files matched after deploying the Boards and latest native calendar
+updates. Core restarted and debug logging was confirmed enabled.
+In the corrected browser run, Boards updated from 73/0 to 70/3 without
+the access banner. The return move briefly showed Updating Library and
+recovered automatically to 73/0. The disposable boards were returned to
+their original category. The automated 73-board Saved drag left counts
+unchanged, so it provides no large-batch result.
+
+The December 1 2:28 p.m. Eastern cross-app repeat verified the large peer
+update. While the owner moved 73 Boards in WPF, the open HA Boards tab
+showed Updating Library and then changed the source from 73 to 0 and
+category `a` from 0 to 73 without manual refresh. The access-changed
+banner was absent across 62 browser samples.
+
+BACK-150/158 progressive counts. The next installed HA build reads active
+category counts in one authorized snapshot while the existing Boards page
+refresh verifies rows and thumbnails. The browser keeps its last verified
+row authority. It uses only newer count snapshots from that same collection
+and policy revision. All 2,558 offline foundation and 1,869 frontend tests
+passed. Core restarted, debug logging was confirmed enabled, and the
+browser used asset revision `b79115d49f03dd1d7b2903c7`.
+
+An installed two-tab HA test showed all intermediate counts, from 103/0
+through 102/1 and 101/2 to 100/3, and the reverse move restored the fixture.
+The first observed count change was 0.47–0.48 seconds after queue admission
+and final counts appeared at 0.92–1.13 seconds. Six verified count reads
+took 31–192 ms. No access-change banner appeared.
+
+The owner-operated December 1 2:45 p.m. Eastern WPF repeat verified 73/73
+in 16.00 seconds to WPF count paint, with one successful local journal
+replacement retry. HA's first browser sample showing 72/1 arrived 0.37
+seconds after the drop. It sampled intermediate count pairs while the
+full Boards read retried, kept the paired total at 73, and showed 0/73
+at 16.39 seconds without an access-change banner or manual refresh.
+The 73 HA count reads took 78 ms at the median and 179 ms at the 95th
+percentile. The prior run first showed updated HA counts at 15.47
+seconds and reached WPF count paint at 14.13 seconds. These are two
+individual runs and do not isolate a cause for the WPF elapsed difference.
+
+The follow-up to the reported blink keeps the verified Boards surface
+while coherence checks retry, and leaves the independent counts live.
+Asset revision `f85eb0d72cd7d63076686cbd` was deployed with the friendly
+Diagnostics Data timestamp. All 504 runtime files matched, Core restarted
+with debug logging enabled, and all 1,868 offline frontend checks passed.
+Two Codex tabs verified the three-board move and its reversal. Intermediate
+counts appeared, all five visible gallery buttons stayed present, and
+neither Updating Library nor the access-changed banner appeared in the
+samples. Diagnostics displayed the friendly timestamp and exact tooltip.
+
+## Current Library move attribution retention — 2026-12-01
+
+The December 1 full runtime deployment included BACK-078 automatic
+attribution retirement, BACK-162 Workflow Diagnostics and BACK-150/158
+bulk-move performance. All 504 runtime files matched the checkout.
+Verified code backups are `bulk-move-parity-20261201-125304318` and
+`full-runtime-parity-20261201-125545751`. Core restarted in the Codex
+browser, VestaHome debug logging was enabled, Saved loaded 239 Boards
+and 179 Rotations, and admin Diagnostics Data refresh advanced the
+snapshot timestamp. Live disposable purge/History verification, non-admin
+Diagnostics visibility and matched 73-item timings remain open. No
+offline historical attribution removal was part of this deployment.
+
+The next HA deployment includes the BACK-078 offline tooling follow-up
+(`attribution_retention.py`, `content_admin.py` and their current runtime
+dependencies). It reports separate `expired_history` and `purged_library`
+counts. The handoff recorded 2,555 offline checks and the storage scale
+gate passing. Verify installed `review-attribution --help` and debug
+logging. Live maintenance requires the separate stopped-host workflow
+and matching backup in [CONTENT_BACKUP.md](docs/CONTENT_BACKUP.md#attribution-retention-back-078).
+
+The December 1 follow-up installed all 12 runtime differences and verified
+the 504-file runtime against checkout. It includes the calendar views and
+deep links, Diagnostics styling and expanded offline attribution tooling.
+The Codex browser confirmed Core returned after restart and integration
+debug logging stayed enabled. Backup: `ha-followups-20261201-131350688`.
+
+BACK-078 extends the existing offline maintenance command to exact eligible
+Board and Rotation move stamps within the current Library. The approved
+plan binds the exact keys and verified backup. Current revisions, outstanding
+reservations, retained receipt references and unfamiliar subjects stay
+protected. Existing retired-scope rules are unchanged. The disposable
+regressions verify removal, retained and pending original lookups and
+complete archive recovery. The pinned foundation gate passed 2,537 tests.
+The three focused cases also passed, including the additional connected
+Rotation case. No installed data maintenance was performed.
+
+Category-only `move`, `move_original` and `rotation_move` no longer add
+operation or revision actor stamps. Caller authorization, participant
+validation, mutation receipts and original lookup still use their existing
+owners. The disposable connected test commits both Board and Rotation moves
+at the configured attribution limit, verifies their original receipts, and
+confirms a different actor cannot recover them. Existing stamps still follow
+the offline maintenance path. The pinned foundation gate passed 2,539 cases,
+and the synthetic Library scale gate passed through 2,500 items.
+Both BACK-078 runtime files were deployed on December 1 under code backup
+`flagship-attribution-capacity-20261201-155443`. All 503 runtime hashes match.
+After Core restarted, the Saved Library loaded 238 boards and VestaHome
+Assistant debug logging was confirmed enabled. Installed mutation and offline
+cleanup evidence remain open.
+
+The HA attribution limit was raised to 20,000 on December 1. All 40 focused
+attribution and recovery tests passed, including admission of entry 20,000
+and rejection of entry 20,001. The one-file deployment verified all 503
+runtime hashes and retained code backup
+`flagship-attribution-20000-20261201-160036`. After Core restarted, Saved
+loaded 238 boards and debug logging was enabled. Offline removal still
+requires a stopped host, a fresh exact plan and a verified matching backup.
+
+The local BACK-078 candidate also omits actor stamps for Board category renames
+and Rotation category metadata updates. The disposable connected fixture
+reproduced the capacity rejection before the change. It now verifies both
+commands at capacity, checks that the existing stamps are unchanged and
+recovers each original receipt for the authorized actor only. The 23 focused
+checks include connected Board and Rotation Restore. All 2,541 offline
+foundation tests passed, and the synthetic Library storage gate passed through
+2,500 items. The category-metadata writer was deployed on December 1 after
+hash-verifying the previous runtime file and its code backup
+`flagship-attribution-category-20261201-112317`. Core restarted and Library
+readiness returned after a transient startup wait. One disposable Board and
+one disposable Rotation each moved from Deleted to Saved through Restore in
+the Codex browser. Integration debug logging was re-enabled and verified.
+Offline removal remains open in the parent backlog. See the stopped-host
+procedure in [CONTENT_BACKUP.md](docs/CONTENT_BACKUP.md#attribution-retention-back-078).
+
+The local BACK-078 follow-up also omits stamps for Board and Rotation category
+creation, Board category ordering and Board item ordering. A disposable
+connected fixture reproduced the prior failure at capacity, then verified the
+four commits, unchanged pre-existing attribution, ordering authorization and
+actor-bound original lookup. All 2,542 tests in the pinned offline foundation
+gate passed, including transaction integrity, Restore, History and schedule
+creator recovery. Installed deployment and cleanup of older stamps remain
+separate in the parent backlog.
+
+BACK-078 expands the local exact-key cleanup to archived category creation,
+Board ordering and unreferenced placement stamps. The sealed December 1
+snapshot reproduces 1,130 additional candidates after the first cleanup.
+The 84 focused checks and all 2,544 offline foundation tests passed. The
+expanded rule is awaiting installation and a fresh stopped-host review.
+
+## Flagship Board setup and Library diagnostics — 2026-11-30
+
+Installed the Board setup tile alignment and Library availability diagnostic
+updates. All 503 installed runtime hashes matched the local candidate. The local
+checks passed 1,856 frontend tests and 16 Library service tests. Core restarted,
+VestaHome Assistant debug logging was confirmed enabled, and the Saved Library
+opened with 238 boards listed under All categories. The setup tile layout was
+covered offline. The 73-board move interruption still needs a classified cause
+from a future occurrence.
+
+## Flagship progressive Saved rows and Core timing — 2026-11-30
+
+Deployed seven runtime files with a verified code backup. All 503 installed
+hashes matched. Core restarted, the Saved Library loaded in the Codex browser,
+and VestaHome Assistant debug logging was confirmed enabled. Local gates
+passed 1,856 frontend and 2,535 foundation tests. The offline regressions
+cover Board and Rotation rows appearing between receipts, category counts
+after navigation, and an automatic 70-receipt timing summary. Installed
+acceptance of the summary and row behavior awaits a live 70-item move.
+
+## Flagship peer-read recovery and bulk timing — 2026-11-30
+
+Deployed both frontend updates with verified Samba backups and matched all
+503 installed runtime hashes. The pinned suite passed 1,851 tests. Core
+restarted on the final candidate, Saved loaded in the Codex browser, and
+VestaHome Assistant debug logging was re-enabled and confirmed. Offline
+checks cover queued category navigation, repeated stale pages with the same
+authority, and the timing summary. The next user-driven bulk drop remains
+the installed acceptance for count-paint timing and the peer-overlap case.
+
+## Flagship dashboard handoff and Library navigation — 2026-11-30
+
+Deployed seven frontend modules over Samba with a verified code-only backup.
+All 503 runtime files matched the source hashes. The pinned frontend suite
+passed 1,845 tests with zero skips or failures. Core restarted and the Codex
+browser verified populated Library categories, removal of the draft reminder,
+and Choose dashboard opening Dashboards in a separate tab while VestaHome
+remained open. VestaHome Assistant debug logging was re-enabled and confirmed.
+The deployment also includes the pending Saved-move keyboard navigation and
+stale read recovery changes. Installed overlap acceptance remains open.
+
+
+## Flagship rotation drag and Saved move feedback — 2026-11-30
+
+Deployed three frontend modules over Samba after a verified code-only backup
+and matched all 503 runtime hashes. The pinned frontend suite passed 1,841
+checks. The candidate makes eligible Rotation Browse name buttons draggable,
+shows a name preview for empty rotations, hides Add category from the Boards
+expander on Rotations, and keeps normal in-flight Saved moves from showing
+original-outcome controls over Deleted. Uncertain receipts still halt the
+remaining moves and expose recovery. Core restarted and the Codex browser
+confirmed debug logging enabled and Library categories loaded. Native drag
+acceptance remains open.
+
+## Flagship Library row editing and move concurrency — 2026-11-30
+
+Local changes give the rotation editor one track height and use the same
+full-row metadata form for Saved Boards and Rotations. Deleted can accept a
+recovery action while a Saved move finishes, including a purge confirmation
+that closes before the queued write starts. The pinned gates passed 1,840
+frontend and 2,534 foundation tests. Six frontend modules were backed up and
+deployed over Samba, and all 503 runtime hashes matched. Core restarted and
+the raw log showed fresh VestaHome DEBUG and Library read timing records after
+debug logging was enabled. The Codex browser measured a 154 px rotation track
+both empty and with its first board. Saved Board Cancel and Rotation Escape
+restored their display rows. A disposable Board restored and saved an inline
+rename. A second disposable Board showed the exact purge target and survived
+Cancel. Browser drags left the destination count at zero, so installed action
+overlap remains open. The `Codex QA 1130 95485` fixtures remain staged in Saved
+and Deleted for the next overlap check.
+
+The subsequent offline overlap probe used the exact 503-file candidate,
+production gesture and receipt owners, and disposable SQLite. It passed
+22 overlap, changed-target and lost-reply scenarios with no HA connection.
+The Flagship BACK-130/150/158 entry records timings and the remaining
+installed acceptance boundary.
+
+## Rotation editor Clear deployment — 2026-11-30
+
+The Flagship update was deployed over Samba and all 503 runtime files matched
+the candidate manifest. Core restarted with VestaHome debug logging enabled.
+After the startup recovery check, the installed Library opened in the Codex
+browser. Clear shared Preview's caption row, appeared to its left after adding
+a board or changing the frequency in an unsaved draft, and disappeared after
+reset. Preview remained centered and the caption row retained its height.
+The pinned frontend gate passed all 1,824 tests.
+
+## Rotation delivery idle feed — 2026-11-30
+
+The Flagship idle-feed update was deployed with all 503 runtime files
+verified against the candidate manifest. The Library loaded its catalog after
+Core restarted, and integration debug logging was re-enabled and confirmed.
+The pinned isolated gate passed 22 cases, including cursor recovery. WPF's
+installed timing log confirmed the idle-feed marker and cadence. Bulk move
+timing remains tracked in the owning VestaHome backlog.
+
+## Library and Home Assistant Settings parity — 2026-11-29
+
+Saved Board and Rotation editors replace the display row and use the WPF
+260-pixel category scrolling cap with a fixed Add footer. Activities aligns
+the checkbox, name and description. Home Assistant Settings has a Calendars
+tab with read-only schedule guidance and a link to the native Calendar page.
+The first Samba deployment verified all 503 package files and restarted Core.
+Installed Codex browser checks measured both editor layouts and category lists,
+confirmed the Activities alignment, and opened the native Calendar route.
+VestaHome debug logging was enabled after the restart. The checks made no
+Library edits or Activity preference changes.
+
+The dashboard resource follow-up uses the documented stable
+`/vestahome-static/index.js` URL and imports the active versioned module.
+The two-file follow-up was installed over Samba, all 503 runtime files matched,
+and Core was restarted. The public loader returned HTTP 200 with `no-store`
+and imported frontend revision `87f964cf31e36b9a097edb97`. The installed
+workspace and guide loaded, and debug logging was verified enabled. The
+guide reported that the existing dashboard resource needed a one-time update.
+The owner authorized updating the existing JavaScript module entry in place.
+HA listed the stable resource and the existing Vestaboard card rendered on Home.
+The final frontend gate passed 1,824 tests with zero failures or skips.
+Two disposable crash cases timed out in the initial foundation run and both
+passed on focused rerun. Native HTTP test cases still require the Linux gate.
+
+## Presentation reuse deployment — 2026-11-28
+
+The complete offline frontend and foundation gates passed 1,820 and 2,530
+tests respectively. The installed 503-file bundle matched the qualified
+source manifest. After a Core restart, frontend revision
+`d0f067283aa504fdfcc80ac5` loaded and the Library recovered without manual
+intervention. Saved Boards and Rotations loaded, the rotations content pane
+rendered at 702 CSS pixels in the observed desktop viewport, Advanced
+showed the pinned actions, and the Library reopened after close.
+
+Core logged the existing setup warning and a 14.15-second platform import.
+The Library loaded in the same restart. This smoke check used read-only UI
+interactions. The parent review records performance evidence and the remaining
+native acceptance boundaries.
+
+## Local Saved drag parity — 2026-11-27
+
+Saved Boards/Rotations now have single/multi-drag, shared category ordering and
+fixed add-category targets beneath the scrolling rails. Complete frontend gate:
+1,791 passed, zero failures/skips; complete pinned offline foundation: 2,529 passed.
+Parent WPF presentation packet: 290 passed with zero-warning Release build.
+Parent TODO BACK-130/150 and SAVED_CATEGORY_DRAG_2026-11-27 own
+the current evidence and installed acceptance boundaries. Existing calendar and
+concurrent release-document changes are preserved. No commits, pushes, remote CI,
+package release; no WPF/Firefox control or AI changes. Owner subsequently
+authorized HA deployment/restart. All 502 runtime hashes match; frontend identity
+0f765ebfe7aefb9751cf38e1 is loaded, Saved Boards/Rotations and History reads work.
+Parent HA_DEPLOYMENT_LOG_REVIEW_2026-11-27.md records exact evidence and limits;
+live drag mutations and native WPF input are not claimed qualified.
+
+## Local calendar navigation — 2026-11-27
+
+The owner prohibits commits, pushes and remote CI until told otherwise. This
+supersedes the earlier delivery authorization below. The current local increment
+adds `view calendars` to the Schedule/History header and shares plain native-link
+construction with Advanced references and About. It preserves managed panel and
+receipt-recovery ownership; no backend, package, deployment or restart change.
+The parent VestaHome TODO BACK-121/130 and BACK-111/146 remain the status owners;
+its CALENDAR_NAVIGATION_CLEANUP_2026-11-27 report owns local evidence and installed
+acceptance limits. This file does not create another cleanup queue.
+
 ## Current delivery reconciliation — 2026-11-26
 
 The owner has explicitly resumed commit/push, main-branch integration, remote CI,

@@ -6,7 +6,7 @@ import {thumbnailFixture} from './thumbnail-render-fixture.mjs';
 export async function boardListFixture(document,{size=32,view='saved'}={}){
   const f=thumbnailFixture(document,{size}),{value,rows}=f,deleted=view==='deleted';
   Object.assign(value,{view,pageScope:{...value.pageScope,recent:true,trashed:deleted,...(!deleted?{users_only:true}:{})},
-    clearInlineLibraryPreview:LibraryPanel.prototype.clearInlineLibraryPreview,items:LibraryPanel.prototype.items,libraryLayout:{view(){}}});
+    clearInlineLibraryPreview:LibraryPanel.prototype.clearInlineLibraryPreview,items:LibraryPanel.prototype.items,libraryLayout:{view(){},retire(){}}});
   for(const row of rows)Object.assign(row,{category_name:'Category '+row.category_id,deleted_utc:deleted?'2026-11-19T13:00:00Z':null,trashed:deleted});
   if(deleted){value.categoryPage.counts={active:'0',deleted:String(size),saved_active:'0',saved_deleted:'0'};for(const category of value.categoryPage.entries){category.deleted_count=category.active_count;category.active_count='0';}}
   let generation='1',serverRows=structuredClone(rows);const requests=[];

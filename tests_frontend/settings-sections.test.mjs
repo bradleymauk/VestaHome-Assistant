@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {CategorySettingsPanel,reconcileCategoryRows} from '../custom_components/vestahome/frontend/category-settings-panel.js';
-import {SettingsInformation,diagnosticRows,detailRows,aboutHeaderBits} from '../custom_components/vestahome/frontend/settings-information.js';
+import {SettingsInformation,diagnosticRows,detailRows,aboutHeaderBits,storageSize} from '../custom_components/vestahome/frontend/settings-information.js';
 import {UI_LABELS} from '../custom_components/vestahome/frontend/board-labels.js';
 import {SHARED_LINKS,PACKAGE_INFO} from '../custom_components/vestahome/frontend/settings-resources.js';
+import {withRecordDom,recordNode} from './record-test-dom.mjs';
 
 const deferred=()=>{let resolve;const promise=new Promise(done=>resolve=done);return {promise,resolve};};
 
@@ -174,6 +175,39 @@ test('Diagnostic refresh uses only Library status, rejects late replies and reda
   assert.doesNotMatch(nodes.get('[data-diagnostics-status]').textContent,/private detail/);assert.equal(drawn.at(-1),'Unavailable');
   value.workspace.libraryPanel.client.status=async()=>({state:'ready'});await value.open();assert.equal(nodes.get('[data-diagnostics-status]').textContent,'');assert.equal(drawn.at(-1),'ready');
 });
+test('Data diagnostics use decimal units and discard a reply after authority changes',async()=>{
+  assert.equal(storageSize(5_452_595),'5.45 mb');
+  assert.equal(storageSize(115_343),'115.3 kb');
+  assert.equal(storageSize(0),'0.0 kb');
+  assert.equal(storageSize(null),'Unavailable');
+  const wait=deferred(),button={},drawn=[],requests=[];
+  const value=Object.create(SettingsInformation.prototype);
+  const user={id:'admin',is_admin:true};
+  value.activeTab='data';
+  value.workspace={isConnected:true,hass:{connection:{},user,callWS:message=>{requests.push(message);return wait.promise;}}};
+  value.settings={dialog:{open:true},pageName:'diagnostics',q:()=>button};
+  value.drawData=(data,status)=>drawn.push({data,status});
+  const first=value.refreshData();
+  await value.refreshData();
+  assert.deepEqual(requests,[{type:'vestahome/library',action:'storage_diagnostics'}]);
+  value.workspace.hass.user={id:'other',is_admin:false};
+  wait.resolve({total_bytes:123});await first;
+  await value.refreshData();
+  assert.equal(requests.length,1);
+  assert.equal(drawn.length,1);
+  assert.equal(button.disabled,false);
+});
+test('Data diagnostics use a friendly snapshot date and retain the precise time',()=>withRecordDom(()=>{
+  const nodes=new Map(),q=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};
+  const value=Object.create(SettingsInformation.prototype);value.settings={q};
+  const captured=new Date(),timestamp=q('[data-diagnostics-captured]');
+  value.drawData({captured_at:captured.toISOString()});
+  assert.match(timestamp.textContent,/^Snapshot at Today, /);
+  assert.equal(timestamp.title,captured.toLocaleString());
+  value.drawData(null,'Unavailable');
+  assert.equal(timestamp.textContent,'Unavailable');
+  assert.equal(timestamp.title,'');
+}));
 test('Read-only detail rows use text nodes and About has pinned safe links plus the actual package version',()=>{
   const previous=Object.getOwnPropertyDescriptor(globalThis,'document'),nodes=[];
   globalThis.document={createElement:tag=>({tag,textContent:''})};
@@ -182,6 +216,16 @@ test('Read-only detail rows use text nodes and About has pinned safe links plus 
   const manifest=JSON.parse(readFileSync(new URL('../custom_components/vestahome/manifest.json',import.meta.url),'utf8'));assert.equal(PACKAGE_INFO.version,manifest.version);assert.equal(PACKAGE_INFO.documentation,manifest.documentation);
   assert.equal(SHARED_LINKS.VestaboardWebsiteUri,'https://www.vestaboard.com/');assert.equal(UI_LABELS.About,'About');assert.equal(UI_LABELS.Diagnostics,'Diagnostics');assert.equal(UI_LABELS.LibraryCategoriesHeading,'Categories');
 });
+test('Rendered About links retain separate-tab isolation after sharing their DOM owner',()=>withRecordDom(()=>{
+  const nodes=new Map(),q=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};
+  const settings={q,dialog:recordNode('dialog'),workspace:{libraryPanel:{renderer(){},client:{unresolved:false}},capabilities:{glyphs:{},display:{}}}};
+  new SettingsInformation(settings);
+  const links=q('[data-about-links]').children;
+  assert.equal(links.length,4);
+  assert.deepEqual(links.map(link=>link.href),[PACKAGE_INFO.documentation,PACKAGE_INFO.issue_tracker,'mailto:'+SHARED_LINKS.SupportEmail,SHARED_LINKS.VestaboardWebsiteUri]);
+  for(const link of links){assert.equal(link.tag,'a');assert.equal(link.target,'_blank');assert.equal(link.rel,'noopener noreferrer');assert.equal(link.children.length,0);}
+}));
+
 test('Every new Settings label is generated, tabs follow WPF applicable order, and no fake release/log actions are added',()=>{
   for(const file of ['category-settings-panel.js','settings-information.js']){const source=readFileSync(new URL('../custom_components/vestahome/frontend/'+file,import.meta.url),'utf8');for(const [,name]of source.matchAll(/UI_LABELS\.([A-Za-z0-9_]+)/g))assert.equal(typeof UI_LABELS[name],'string',name);}
   const source=readFileSync(new URL('../custom_components/vestahome/frontend/settings-panel.js',import.meta.url),'utf8');
@@ -190,5 +234,5 @@ test('Every new Settings label is generated, tabs follow WPF applicable order, a
   assert.match(source,/data-gateway-management/);
   const gateway=readFileSync(new URL('../custom_components/vestahome/frontend/gateway-management-panel.js',import.meta.url),'utf8');assert.match(gateway,/Computer connections are unavailable/);
   for(const page of ['categories','diagnostics','about'])assert.ok(source.includes(`id="settings-${page}" role="tabpanel" aria-labelledby="settings-tab-${page}"`));
-  const info=readFileSync(new URL('../custom_components/vestahome/frontend/settings-information.js',import.meta.url),'utf8');assert.match(info,/noopener noreferrer/);assert.doesNotMatch(info,/privacy\.html|clear.*log|download|fetch\(/i);
+  const info=readFileSync(new URL('../custom_components/vestahome/frontend/settings-information.js',import.meta.url),'utf8');assert.match(info,/externalLink/);assert.doesNotMatch(info,/privacy\.html|clear.*log|download|fetch\(/i);
 });

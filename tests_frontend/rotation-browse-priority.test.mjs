@@ -23,6 +23,18 @@ async function fixture(action){return withRecordDom(async document=>{
   await action({owner,state,client,editor,browser,host,folder,root});
 });}
 
+test('Clicking a Browse rotation retains focus and the open Rotations expander',()=>fixture(async({editor,owner,host})=>{
+  const row=host.querySelector('[data-record]'),choice=row.querySelector('.record-row-select');
+  editor.sync=()=>assert.fail('Browse selection must not resync editor navigation');
+  choice.focus=()=>{owner.workspace.shadowRoot.activeElement=choice;};
+  row.onclick({target:choice});
+  assert.equal(editor.savedSelect.value,row.dataset.record);
+  assert.equal(row.dataset.selected,'true');
+  assert.equal(owner.workspace.shadowRoot.activeElement,choice);
+  assert.equal(editor.rotationsNav.open,true);
+  assert.equal(editor.boardsNav.open,false);
+}));
+
 test('A bottom-edge scroll deferred by foreground work resumes once without rereading retained definitions',()=>fixture(async({browser,owner,state,host})=>{
   const list=host.querySelector('.rotation-browser-rows');list.clientHeight=400;list.scrollHeight=800;list.scrollTop=400;
   const first=host.querySelector('[data-record]');owner.working=true;browser.more();browser.more();assert.equal(browser.extent,20);assert.equal(state.requests.length,0);
@@ -161,7 +173,17 @@ test('Current Browse generation, authority and malformed-definition failures kee
     browser.offset=20;const preview=editor.browse({reset:false});await entered.promise;
     if(mode==='generation')state.generation++;
     if(mode==='malformed')state.entries[20].definition={invalid:true};
-    release.resolve();await preview;assert.equal(browser.records.size,0);assert.equal(host.querySelector('[data-record]'),null);assert.equal(host.getAttribute('aria-busy'),null);
+    release.resolve();
+    await preview;
+    if(mode==='generation'){
+      assert.equal(browser.records.size,20);
+      assert.ok(host.querySelector('[data-record]'));
+      assert.ok([...browser.records.values()].every(row=>!row.definition&&!browser.current(row)));
+    }else{
+      assert.equal(browser.records.size,0);
+      assert.equal(host.querySelector('[data-record]'),null);
+    }
+    assert.equal(host.getAttribute('aria-busy'),null);
     assert.equal(owner.refreshes,mode==='generation'?1:0);assert.equal(state.executions,0);
     if(mode!=='generation')assert.ok(owner.library.querySelector('[data-error]').textContent);
   });

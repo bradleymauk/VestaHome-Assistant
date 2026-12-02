@@ -1,4 +1,4 @@
-import {dialogChrome} from './dialog-chrome.js';
+import {dialogChrome,confirmDialogOnEnter} from './dialog-chrome.js';
 import {BOARD_LABELS,UI_LABELS,permanentBoardDeletePrompt} from './board-labels.js';
 
 // Explicit user intent can cover an ordinary prepared warning, never a
@@ -18,6 +18,7 @@ export function installOwnedLibraryWrites(panel){
   dialog.innerHTML='<h2>Review Shared Library change</h2><div data-save-fields hidden></div><div class="save-review-action"><p data-summary></p><button data-save-confirm class="primary" hidden>confirm change</button></div><p data-before-label hidden>Current saved board</p><div class="board" data-before hidden></div><p data-after-label hidden>New board content</p><div class="board" data-after hidden></div><div data-current-review hidden></div><footer><button data-close>cancel</button><button data-submit class="primary">confirm change</button></footer>';
   const style=document.createElement('style');style.textContent='dialog.owned-library-review{width:min(680px,calc(100% - 40px));max-width:680px}.owned-library-review [data-current-review] details{padding:8px 0}.owned-library-review summary{cursor:pointer}.owned-library-review [data-current-review] .board{margin-top:8px}';panel.workspace.shadowRoot.append(style);
   panel.workspace.shadowRoot.append(dialog);dialogChrome(dialog);
+  confirmDialogOnEnter(dialog,'[data-save-confirm]:not([hidden]),[data-submit]:not([hidden]):not([data-explicit-review])');
   const names=document.createElement('ul'),submit=q(dialog,'[data-submit]');
   q(dialog,'[data-summary]').after(names);
   names.dataset.purgeNames='';
@@ -42,6 +43,7 @@ export function installOwnedLibraryWrites(panel){
     }
     q(dialog,'[data-save-confirm]').hidden=!saving;q(dialog,'[data-save-confirm]').disabled=false;submit.hidden=saving;
     names.hidden=!purge;names.replaceChildren(...purgeNames.map(name=>{const item=document.createElement('li');item.textContent=name;return item;}));
+    submit.toggleAttribute('data-explicit-review',acknowledge);
     submit.textContent=purge?'confirm':acknowledge?'acknowledge unknown outcome':'confirm change';submit.disabled=false;
     for(const [selector,message] of [['[data-before]',before],['[data-after]',after]]){const host=q(dialog,selector);host.hidden=!message;host.replaceChildren();if(message)panel.board(host,message);}
     q(dialog,'[data-before-label]').hidden=!saving||!before;q(dialog,'[data-after-label]').hidden=!saving||!after;

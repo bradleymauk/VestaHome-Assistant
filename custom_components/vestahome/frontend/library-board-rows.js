@@ -1,4 +1,4 @@
-import {appendPrivacyBadge} from './record-row.js';
+import {paintBoardRowCategory} from './record-row.js';
 
 // Presentation-only reconciliation; the Library retains admission and actions.
 export function reconcileBoardRecord(owner,item,button,context){
@@ -9,7 +9,7 @@ export function reconcileBoardRecord(owner,item,button,context){
         // localized metadata and accessibility markup for the one changed row.
         const freshButton=document.createElement('button'),fresh=owner.view==='saved'?owner.savedBoardRow(item,freshButton):owner.deletedBoardRow(item,freshButton);
         button.replaceChildren(...freshButton.children);button.setAttribute('aria-describedby',freshButton.getAttribute('aria-describedby'));
-        const category=prior.row.children[0].children[1];category.replaceChildren();category.textContent=item.category_name;appendPrivacyBadge(category,item);
+        const category=prior.row.children[0].children[1];paintBoardRowCategory(category,item,owner.client?.owned===true);
         const actions=prior.row.children[1],updated=fresh.children[1];actions.setAttribute('aria-label',updated.getAttribute('aria-label'));
         const controls=[...actions.querySelectorAll('button')];
         [...updated.querySelectorAll('button')].forEach((source,index)=>{const target=controls[index];target.title=source.title;

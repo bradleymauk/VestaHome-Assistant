@@ -21,12 +21,14 @@ class SetupWorkTests(unittest.IsolatedAsyncioTestCase):
                 "library_start",
                 (100.0, 200.0, 3000.0, 400.0),
                 {"base": 2500.0, "item_rows": 2000.0, "private-label": 99.0},
+                1850.0,
             )
             expected = timing.work_summary
-            timing.record_work("library_history", (1.0, 2.0, 3.0, 4.0), {})
+            timing.record_work("library_history", (1.0, 2.0, 3.0, 4.0), {}, 2.0)
             self.assertEqual(timing.work_summary, expected)
             self.assertEqual(timing.work_total_ms, 3700.0)
             self.assertIn("work_ms=3000.0", expected)
+            self.assertIn("thread_cpu_ms=1850.0", expected)
             self.assertIn("base_ms=2500.0,item_rows_ms=2000.0", expected)
             self.assertIn("rotations_ms=-1.0", expected)
             self.assertNotIn("private-label", expected)
@@ -35,15 +37,20 @@ class SetupWorkTests(unittest.IsolatedAsyncioTestCase):
                 timing.finish("returned")
             self.assertEqual(log.call_args.args[-1], expected)
             self.assertLess(len(expected), 400)
-            timing.record_work("library_history", (10000.0, 0.0, 0.0, 0.0), {})
+            timing.record_work("library_history", (10000.0, 0.0, 0.0, 0.0), {}, 0.0)
             self.assertEqual(timing.work_summary, expected)
         finally:
             timing.timer.cancel()
 
     async def test_owned_worker_reports_once_after_settlement_and_not_before(self):
         report = []
+        cpu = iter((10.0, 10.25))
         job = setup_work.SetupWork(
-            lambda: None, "integration", "library_start", report=lambda *args: report.append(args)
+            lambda: None,
+            "integration",
+            "library_start",
+            cpu_clock=lambda: next(cpu),
+            report=lambda *args: report.append(args),
         )
         job.dispatch()
         job.returned()
@@ -55,6 +62,7 @@ class SetupWorkTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(job.report)
         self.assertEqual(report[0][0], "library_start")
         self.assertEqual(len(report[0][1]), 4)
+        self.assertEqual(report[0][3], 250.0)
 
     async def test_summary_failure_cannot_replace_actual_worker_value_or_failure(self):
         async def executor(call):
@@ -95,7 +103,10 @@ class SetupWorkTests(unittest.IsolatedAsyncioTestCase):
             now = 5.0
             return result
 
-        job = setup_work.SetupWork(call, "integration", "library_start", clock=lambda: now)
+        cpu = iter((10.0, 10.25))
+        job = setup_work.SetupWork(
+            call, "integration", "library_start", clock=lambda: now, cpu_clock=lambda: next(cpu)
+        )
         now = 1.0
         job.dispatch()
         now = 3.0
@@ -104,9 +115,10 @@ class SetupWorkTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(setup_work, "_write") as log:
             job.returned()
         self.assertEqual(log.call_args.args[0], logging.WARNING)
+        self.assertIn("thread_cpu_ms=%.1f", log.call_args.args[1])
         self.assertEqual(
             log.call_args.args[2:],
-            ("integration", "library_start", 1000.0, 2000.0, 2000.0, 4000.0, 9000.0),
+            ("integration", "library_start", 1000.0, 2000.0, 2000.0, 4000.0, 9000.0, 250.0),
         )
 
     async def test_original_failure_is_preserved_and_unfinished_work_is_not_completed(self):

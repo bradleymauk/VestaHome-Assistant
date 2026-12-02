@@ -8,6 +8,7 @@ test('Deleted uses the common frame and keeps bundled metadata outside its actio
   const {value,row,item}=fixture(true),wrapper=value.deletedBoardRow(item,row);
   assert.equal(wrapper.dataset.recordListRow,'');assert.equal(wrapper.children[0].dataset.recordListSelection,'');
   assert.equal(wrapper.children[1].dataset.recordListActions,'');assert.equal(row.children.at(-1).className,'deleted-board-origin');
+  const restore=wrapper.children[1].children[1];assert.equal(restore.dataset.buttonFamily,'Primary');assert.equal(restore.className,'primary');
 }));
 
 // Metadata/command ownership doubles, not native layout or browser focus proof.
@@ -41,7 +42,8 @@ test('Deleted rows use shared WPF type/restore labels and sibling permanent-dele
   for(const original of [false,true]){
     const {value,row,item}=fixture(original);item.category_name=original?'Holidays':'Custom category';const wrapper=value.deletedBoardRow(item,row),type=row.children[1].children[1],actions=wrapper.children[1];
     const buttons=actions.children.filter(control=>control.tag==='button');
-    assert.equal(wrapper.dataset.deletedRow,item.id);assert.equal(type.textContent,'deleted: date unavailable');assert.equal(wrapper.children[0].children[1].textContent,item.category_name);assert.equal(row.attributes['aria-describedby'],type.id);assert.equal(row.children[1].children[0].textContent,item.name);assert.equal(row.children[1].innerHTML,undefined);
+    const category=wrapper.children[0].children[1].children.find(child=>'boardCategoryName' in child.dataset);
+    assert.equal(wrapper.dataset.deletedRow,item.id);assert.equal(type.textContent,'deleted: date unavailable');assert.equal(category.textContent,item.category_name);assert.equal(category.title,item.category_name);assert.equal(row.attributes['aria-describedby'],type.id);assert.equal(row.children[1].children[0].textContent,item.name);assert.equal(row.children[1].innerHTML,undefined);
     assert.deepEqual(buttons.map(control=>control.dataset.deletedAction),['purge','restore']);assert.equal(buttons[1].textContent,'restore');assert.equal(buttons[0].attributes['aria-label'],'Permanently delete board — '+item.name);assert.ok(row.children.every(child=>child.tag!=='button'));
     const calls=[];value.activateDeletedRow=(source,command)=>calls.push([source,command]);let stopped=0;for(const control of buttons){control.onclick({stopPropagation(){stopped++;}});control.ondblclick({stopPropagation(){stopped++;}});}assert.deepEqual(calls,[[row,'purge'],[row,'restore']]);assert.equal(stopped,4);
   }
@@ -87,6 +89,43 @@ test('Busy uncertain multiple wrong-view and detached Deleted rows cannot start 
   for(const mode of ['busy','uncertain','multiple','view','detached','unknown']){
     const {value,row,events}=fixture();if(mode==='busy')value.working=true;if(mode==='uncertain')value.client.unresolved=true;if(mode==='multiple')value.deletedSelection.add('target');if(mode==='view')value.view='saved';if(mode==='detached')row.isConnected=false;if(mode==='unknown')value.pageEntries=[];
     for(const command of ['restore','purge'])await value.activateDeletedRow(row,command);assert.deepEqual(events,[]);
+  }
+});
+
+test('A disjoint Deleted Board purge queues behind Restore and still requires its own confirmation',()=>withDocument(async()=>{
+  const {value,row,item,library,events}=fixture();
+  const other={...item,id:'other',name:'Other board',can_purge:true},otherRow=node('button');otherRow.dataset.item=other.id;library.append(otherRow);
+  value.pageEntries.push(other);value.pageScope.authority={collection:'collection',policy_revision:'1'};
+  let generation='9',release,started;
+  const held=new Promise(resolve=>{release=resolve;}),restoring=new Promise(resolve=>{started=resolve;});
+  value.client.owned=true;value.client.ownedPolicy=async()=>({collection:'collection',policy_revision:'1',generation});
+  value.client.get=async id=>id===item.id?item:other;
+  value.run=async(_dialog,operation)=>{value.working=true;try{await operation(()=>{});return true;}finally{value.working=false;}};
+  value.buttons=()=>{};
+  value.mutation=async(command,args,_valid,options)=>{events.push({command,args,options});if(command==='restore'){started();await held;generation='10';}return {};};
+  const restore=value.activateDeletedRow(row,'restore');await restoring;
+  await value.activateDeletedRow(otherRow,'purge');
+  assert.equal(events.length,1);
+  release();await restore;
+  assert.equal(events.at(-1),'review');assert.equal(value.purgeTarget.id,other.id);
+  await value.confirmItemAction();
+  const purges=events.filter(event=>event.command==='purge');
+  assert.equal(purges.length,1);assert.equal(purges[0].options.expectedGeneration,'10');
+}));
+
+test('A confirmed queued ordinary purge uses fresh authority and the captured revision after leaving Deleted',async()=>{
+  for(const changed of [false,true]){
+    const {value,row,item,events}=fixture();
+    value.client.owned=true;value.pageScope.authority={collection:'collection',policy_revision:'1'};
+    value.client.ownedPolicy=async()=>({collection:'collection',policy_revision:'1',generation:'10'});
+    value.client.get=async()=>({...item,revision:changed?'4':item.revision});
+    const target=value.deletedRowTarget(row,'purge'),selected=value.selected;
+    value.view='saved';
+    const execute=value.dispatchDeletedRow(target,'purge',{queued:true});
+    if(changed)await assert.rejects(execute,{code:'stale_revision'});
+    else await execute;
+    assert.deepEqual(events,changed?[]:[{command:'purge',args:{identity:item.id,revision:item.revision}}]);
+    assert.equal(value.selected,selected);
   }
 });
 

@@ -2,7 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
@@ -12,6 +12,7 @@ from custom_components.vestahome.domain.message import LogicalMessage
 from custom_components.vestahome.errors import CannotConnect
 from custom_components.vestahome.frontend_setup import (
     STATIC_URL,
+    WORKSPACE_LOADER_URL,
     async_register_frontend,
     async_schedule_frontend,
 )
@@ -49,7 +50,7 @@ async def test_registration_serves_code_only_and_admin_panel():
     static = AsyncMock()
     hass = SimpleNamespace(
         data={"vestahome_frontend": {"registered": False}},
-        http=SimpleNamespace(async_register_static_paths=static),
+        http=SimpleNamespace(async_register_static_paths=static, register_view=Mock()),
         async_add_executor_job=AsyncMock(return_value="synthetic-revision"),
     )
     with patch(
@@ -58,6 +59,7 @@ async def test_registration_serves_code_only_and_admin_panel():
         await async_register_frontend(hass, "frontend")
         await async_register_frontend(hass, "frontend")
     static.assert_awaited_once()
+    assert hass.http.register_view.call_count == 2
     resource = static.call_args.args[0][0]
     assert resource.url_path == f"{STATIC_URL}/synthetic-revision"
     assert resource.path.endswith("frontend")
@@ -65,10 +67,10 @@ async def test_registration_serves_code_only_and_admin_panel():
     panel.assert_awaited_once_with(
         hass,
         frontend_url_path="vestahome",
-        webcomponent_name="vestahome-workspace",
+        webcomponent_name="vestahome-workspace-loader",
         sidebar_title="VestaHome",
         sidebar_icon="mdi:alpha-v-box-outline",
-        module_url=f"{STATIC_URL}/synthetic-revision/index.js",
+        module_url=WORKSPACE_LOADER_URL,
         require_admin=True,
     )
 

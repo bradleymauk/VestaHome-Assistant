@@ -1,16 +1,12 @@
 import {dialogChrome} from './dialog-chrome.js';
 import {boardIdentity} from './board-identity.js';
 
-// Version the directory, not only the entrypoint query: relative ES module
-// imports otherwise retain their old cache URLs when a stylesheet changes.
-export function dashboardResourceForModule(moduleUrl){
-  const url=new URL(moduleUrl);
-  return /^\/vestahome-static\/[a-f0-9]{24}\/[^/]+\.js$/.test(url.pathname)?new URL('./index.js',url).pathname:'/vestahome-static/index.js';
-}
-export const DASHBOARD_RESOURCE=dashboardResourceForModule(import.meta.url);
+export const DASHBOARD_RESOURCE='/vestahome-static/index.js';
 export const DASHBOARD_ACTION_LABEL='Add to HA dashboard';
 export const DASHBOARD_ROUTE='/config/lovelace/dashboards';
 export const DASHBOARD_RESOURCES_ROUTE='/config/lovelace/resources';
+const HANDOFF_KEY='vestahome.dashboard-handoff.v1';
+const HANDOFF_TTL=15*60*1000;
 
 // Read HA's registered resources, not the currently loaded custom-card list:
 // visiting the workspace can load the card without registering it for dashboards.
@@ -35,15 +31,27 @@ let intent;
 function clearIntent(){const old=intent;intent=null;old?.retire();}
 function sameContext(value,hass){return Boolean(value&&hass?.connection?.connected!==false&&hass?.connection===value.connection&&hass?.user?.is_admin===true&&hass.user.id===value.user);}
 export function observeDashboardContext(hass){if(intent&&!sameContext(intent,hass))clearIntent();}
-export function prepareDashboardCard(hass,entryId,finish='Black'){
+export function prepareDashboardCard(hass,entryId){
   clearIntent();
-  if(!hass?.connection||hass.connection.connected===false||hass.user?.is_admin!==true||typeof hass.user.id!=='string'||!hass.user.id||typeof entryId!=='string'||!entryId||!['Black','White'].includes(finish))return false;
+  if(!hass?.connection||hass.connection.connected===false||hass.user?.is_admin!==true||typeof hass.user.id!=='string'||!hass.user.id||typeof entryId!=='string'||!entryId)return false;
   let retire;const retired=new Promise(resolve=>retire=resolve);
-  intent={connection:hass.connection,user:hass.user.id,entryId,finish,retired,retire};return true;
+  intent={connection:hass.connection,user:hass.user.id,entryId,retired,retire};return true;
 }
 export function retireDashboardCard(){clearIntent();}
+function adoptDashboardHint(hass){
+  if(!hass?.connection||hass.connection.connected===false||hass.user?.is_admin!==true)return;
+  try{
+    const storage=globalThis.sessionStorage,raw=storage?.getItem(HANDOFF_KEY);
+    if(!raw)return;
+    storage.removeItem(HANDOFF_KEY);
+    const hint=JSON.parse(raw);
+    if(hint?.user===hass.user.id&&Number.isFinite(hint.expires)&&hint.expires>Date.now())
+      prepareDashboardCard(hass,hint.entryId);
+  }catch{/* The native picker still lets the user select a board. */}
+}
 export async function dashboardCardStub(hass){
   observeDashboardContext(hass);
+  if(!intent)adoptDashboardHint(hass);
   const current=intent;if(!current)return {};
   try{
     const capabilities=await Promise.race([hass.callWS({type:'vestahome/capabilities'}),current.retired]);
@@ -53,12 +61,20 @@ export async function dashboardCardStub(hass){
   }catch{if(intent===current)clearIntent();return {};}
 }
 
-// Ordinary same-origin panel navigation, without importing HA's private editor
-// modules or reading/modifying Lovelace config/resource storage.
-export function openDashboardRoute(history=globalThis.history,host=globalThis.window){
-  if(!history?.pushState||!host?.dispatchEvent)return false;
-  history.pushState(history.state,'',DASHBOARD_ROUTE);
-  host.dispatchEvent(new CustomEvent('location-changed',{detail:{replace:false}}));return true;
+// Use the click's activation and seed only the new tab before loading HA.
+export function openDashboardRoute(context,host=globalThis.window){
+  if(!host?.open)return false;
+  const url=new URL(DASHBOARD_ROUTE,host.location.href);
+  const tab=host.open('about:blank','_blank');
+  if(!tab)return false;
+  try{
+    tab.opener=null;
+    const {user,entryId}=context;
+    try{tab.sessionStorage.setItem(HANDOFF_KEY,JSON.stringify({user,entryId,expires:Date.now()+HANDOFF_TTL}));}
+    catch{/* Restricted storage must not prevent opening the dashboard picker. */}
+    tab.location.replace(url.href);
+    return true;
+  }catch(error){tab.close();throw error;}
 }
 
 export class DashboardHandoff{
@@ -83,14 +99,16 @@ export class DashboardHandoff{
   }
   open(){
     if(!this.available||this.dialog)return;
-    const w=this.workspace,finish=w.getAttribute('finish')==='White'?'White':'Black';
+    const w=this.workspace;
     this.invalidated=false;this.navigationError='';
-    this.context={connection:w.hass.connection,user:w.hass.user.id,entryId:w.entryId,finish};
+    this.context={connection:w.hass.connection,user:w.hass.user.id,entryId:w.entryId};
     const dialog=document.createElement('dialog');dialog.className='dashboard-handoff';dialog.setAttribute('aria-labelledby','dashboard-handoff-title');
-    dialog.innerHTML='<h2 id="dashboard-handoff-title">Add to HA dashboard</h2><div data-board></div><p>Use an editable custom dashboard, such as Home. The built-in Overview does not support this card.</p><p class="error" data-setup role="alert" hidden></p><div data-resource-details hidden><p>In <a data-resources target="_blank" rel="noopener noreferrer">Dashboard resources</a>, confirm this URL is registered as a <strong>JavaScript module</strong>. Add it if missing, then close and reopen this guide.</p><label>Card resource URL<input data-resource readonly></label></div><ol data-instructions hidden><li>Open your custom dashboard and edit the desired view.</li><li>Choose <strong>Add card → VestaHome board</strong>, review the selected board, and <strong>Save</strong>.</li></ol><p class="error" role="alert" data-error></p><footer><span class="muted">Save any Playground draft before leaving.</span><button type="button" data-close>cancel</button><button type="button" class="primary" data-continue>choose dashboard</button></footer>';
+    dialog.innerHTML='<h2 id="dashboard-handoff-title">Add to HA dashboard</h2><div data-board></div><p>Use an editable custom dashboard, such as Home. The built-in Overview does not support this card.</p><p class="error" data-setup role="alert" hidden></p><div data-resource-details hidden><p>In <a data-resources target="_blank" rel="noopener noreferrer">Dashboard resources</a>, use this URL as a <strong>JavaScript module</strong>. Replace an older VestaHome URL or add the resource if missing, then reopen this guide.</p><label>Card resource URL<input data-resource readonly></label></div><ol data-instructions hidden><li>Open your custom dashboard and edit the desired view.</li><li>Choose <strong>Add card → VestaHome board</strong>, review the selected board, and <strong>Save</strong>.</li></ol><p class="error" role="alert" data-error></p><footer><button type="button" data-close>cancel</button><button type="button" class="primary" data-continue>Open dashboards</button></footer>';
     const identity=boardIdentity(this.board,w.hass);identity.querySelector('.board-identity-details')?.remove();dialog.querySelector('[data-board]').append(identity);
     dialog.querySelector('[data-resources]').href=DASHBOARD_RESOURCES_ROUTE;
     const resource=dialog.querySelector('[data-resource]');resource.value=DASHBOARD_RESOURCE;resource.onclick=()=>resource.select();
+    const retry=document.createElement('button');retry.type='button';retry.textContent='Retry resource check';retry.hidden=true;
+    retry.onclick=()=>this.checkResources();dialog.querySelector('[data-setup]').after(retry);this.resourceRetry=retry;
     const close=dialog.querySelector('[data-close]');this.continueButton=dialog.querySelector('[data-continue]');this.error=dialog.querySelector('[data-error]');this.dialog=dialog;
     close.onclick=()=>dialog.close();this.continueButton.onclick=()=>this.continue();
     dialog.onclose=()=>{dialog.remove();if(this.dialog===dialog){this.dialog=null;this.context=null;}if(w.isConnected&&!this.button?.disabled)this.button?.focus();};
@@ -100,21 +118,21 @@ export class DashboardHandoff{
     this.sync();if(!this.dialog||this.invalidated||!this.available)return;
     const dialog=this.dialog,context=this.context,read={};this.resourceRead=read;
     const status=dialog.querySelector('[data-setup]'),details=dialog.querySelector('[data-resource-details]'),instructions=dialog.querySelector('[data-instructions]');
-    status.textContent='';status.hidden=true;details.hidden=true;instructions.hidden=true;
+    status.textContent='';status.hidden=true;details.hidden=true;instructions.hidden=true;this.resourceRetry.hidden=true;
     const result=await dashboardResourceStatus(this.workspace.hass);
     this.sync();
     if(this.dialog!==dialog||this.context!==context||this.resourceRead!==read||this.invalidated)return;
-    const ready=result==='registered';status.textContent=ready?'':'Home Assistant Configuration Error';status.hidden=ready;
-    details.hidden=ready;instructions.hidden=!ready;
+    const ready=result==='registered',missing=result==='missing';
+    status.textContent=ready?'':missing?'The VestaHome dashboard resource is missing.':'Could not check Home Assistant dashboard resources.';
+    status.hidden=ready;details.hidden=!missing;instructions.hidden=!ready;this.resourceRetry.hidden=result!=='unavailable';
   }
   continue(){
     this.sync();if(!this.context||this.continueButton.disabled)return false;
-    const {entryId,finish}=this.context,hass=this.workspace.hass,dialog=this.dialog;
-    if(!prepareDashboardCard(hass,entryId,finish))return false;
+    const dialog=this.dialog;
     try{
-      if(!openDashboardRoute()){retireDashboardCard();this.navigationError='Open Settings → Dashboards in Home Assistant, then add VestaHome board.';this.sync();return false;}
+      if(!openDashboardRoute(this.context)){this.navigationError='Allow pop-ups for Home Assistant, then select Open dashboards again.';this.sync();return false;}
       dialog.close();return true;
-    }catch{retireDashboardCard();this.navigationError='Could not open Home Assistant dashboards. Close this dialog and try again.';this.sync();return false;}
+    }catch{this.navigationError='Could not open Home Assistant dashboards. Try again.';this.sync();return false;}
   }
   disconnect(){this.dialog?.close();this.context=null;}
 }

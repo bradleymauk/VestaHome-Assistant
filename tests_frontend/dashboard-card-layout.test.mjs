@@ -5,7 +5,7 @@ import {boardIdentity,boardRoom} from '../custom_components/vestahome/frontend/b
 import {withRecordDom} from './record-test-dom.mjs';
 
 test('Dashboard card keeps compact compose before the refresh divider and omits redundant current label',()=>{
-  const index=readFileSync(new URL('../custom_components/vestahome/frontend/index.js',import.meta.url),'utf8');
+  const index=readFileSync(new URL('../custom_components/vestahome/frontend/dashboard-card.js',import.meta.url),'utf8');
   const card=index.slice(index.indexOf('class VestaHomeCard extends'));
   assert.match(card,/class="card-board-actions"><a data-compose class="primary">compose<\/a><nav class="board-action-rail"/);
   assert.doesNotMatch(card,/>Current board</);

@@ -11,10 +11,13 @@ for(const view of ['saved','deleted'])test(view+' row projection retains control
   const context={},item={id:'one',name:'Before',author:'Synthetic',category_name:'Saved',captured_utc:'2026-11-25T12:00:00Z',deleted_utc:'2026-11-25T13:00:00Z'};
   const button=recordNode('button'),first=reconcileBoardRecord(owner,item,button,context);owner.boardListRows.set(item.id,first);
   const controls=first.row.querySelectorAll('button'),handlers=controls.map(row=>row.onclick);
+  const action=controls.find(control=>view==='saved'?control.dataset.savedAction==='edit':control.dataset.deletedAction==='restore');
+  assert.equal(action.dataset.buttonFamily,view==='saved'?'Icon':'Primary');
   const next=reconcileBoardRecord(owner,{...item,name:'After',category_name:'Changed'},button,context);
   assert.equal(next.row,first.row);assert.equal(next.button,button);
   const updated=next.row.querySelectorAll('button');assert.deepEqual(updated,controls);assert.deepEqual(updated.map(row=>row.onclick),handlers);
-  assert.equal(next.row.querySelector('.saved-board-category').textContent,'Changed');
+  const category=next.row.querySelector('[data-board-category-name]');
+  assert.equal(category.textContent,'Changed');assert.equal(category.title,'Changed');
   assert.notEqual(reconcileBoardRecord(owner,item,button,{}).row,first.row);
 }));
 

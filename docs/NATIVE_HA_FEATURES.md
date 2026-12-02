@@ -99,12 +99,20 @@ reads the admitted active-status scalar without loading its member definitions.
 ## Calendar
 
 Each board/Playground creates its own read-only Publication schedule calendar.
+VestaHome Settings → Home Assistant → Calendars explains the projection and
+links directly to Home Assistant's Calendar view.
 Enable it in HA's Calendar view alongside your other calendars. Existing Google,
 Outlook and other calendars receive no writes. Create/edit schedules in VestaHome.
 
-Public queued schedules appear as generic one-minute publication markers. This
-minute is not estimated hardware animation duration. Private, claimed, missed and
-uncertain work is omitted. Recurrence follows the scheduler's timezone rules,
+Public and private queued schedules appear as one-minute publication markers.
+The minute marks the scheduled time. The description shows the target board and
+adds **Scheduled by** when the recorded creator has a known display name.
+Daily and weekly events show **Repeats**. Public events show **Publication type**
+as Board or Rotation. Private entries keep a generic title and omit the
+publication type and scheduled content. Anyone with access
+to the native calendar entry can see the displayed scheduler. Open Schedule in
+VestaHome to manage a scheduled item. Claimed, missed and uncertain work is
+omitted. Recurrence follows the scheduler's timezone rules,
 including spring gaps and the first fall fold. Queries are limited to 366 days
 and 40,000 occurrences and fail explicitly instead of truncating.
 

@@ -1,6 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {openSettingsLink} from '../custom_components/vestahome/frontend/workspace-link.js';
+import {openScheduleLink,openSettingsLink} from '../custom_components/vestahome/frontend/workspace-link.js';
+
+test('Calendar links select an exact schedule only in a connected VestaHome workspace',()=>{
+  const id='12345678-1234-1234-1234-123456789abc',calls=[];
+  const workspace={isConnected:true,managePanel:{openCapturedSchedule:(...args)=>calls.push(args)}};
+  const location={pathname:'/vestahome',hash:'#schedule='+id};
+  assert.equal(openScheduleLink(workspace,{...location,hash:'#schedule=invalid'}),false);
+  assert.equal(openScheduleLink(workspace,location),true);
+  assert.equal(openScheduleLink(workspace,location),false);
+  assert.equal(calls[0][0],id);
+  assert.equal(calls[0][1](),true);
+  assert.equal(openScheduleLink(workspace,{...location,hash:''}),false);
+  assert.equal(calls[0][1](),false);
+});
 
 test('The exact Assistant settings link opens VestaHome once, after the actual settings owner exists',()=>{
   const calls=[],workspace={isConnected:true};const location={pathname:'/vestahome',hash:'#settings/vestahome'};

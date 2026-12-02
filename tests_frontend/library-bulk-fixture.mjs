@@ -5,7 +5,7 @@ import {recordNode} from './record-test-dom.mjs';
 export const bulkId=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
 // Only the authenticated transport and DOM boundary are fake. The metadata
 // reader, continuation, LibraryClient and receipt-owning writer are production.
-export async function bulkBoardFixture(count,{dropAt=0,action='delete',projection=false}={}){
+export async function bulkBoardFixture(count,{dropAt=0,action='delete',projection=false,deleteDeltaAfter=null}={}){
   const collection=bulkId(10000),category=bulkId(10001),state={generation:1,revision:'1',frames:[],executes:0,afterCommit:null,dropAt,receipts:new Map()},client=new LibraryClient(new Set(['Blank']));
   const entries=Array.from({length:count+1},(_,i)=>({id:bulkId(i+1),name:'Synthetic board '+i,revision:'1',category_id:category,category_name:'Synthetic category',captured_utc:'2026-11-20T12:00:00.000001Z',deleted_utc:action==='delete'?null:'2026-11-20T12:00:00.000001Z',is_original:false,ownership:{owner_group:null,creator_computer:null,private:false,lineage:bulkId(i+1)},can_delete:action==='delete',can_restore:action!=='delete',can_purge:action!=='delete'}));
   for(const entry of entries)Object.assign(entry,{category_name:'Saved',captured_utc:'2026-11-20T12:00:00.000001Z'});
@@ -18,6 +18,8 @@ export async function bulkBoardFixture(count,{dropAt=0,action='delete',projectio
     else if(request.op==='items'){
       const all=state.entries.filter(row=>(row.deleted_utc!=null)===request.trashed),start=request.cursor?all.findIndex(row=>row.id===request.cursor.identity)+1:0,rows=all.slice(start,start+request.limit);
       result={generation:String(state.generation),entries:rows,next_cursor:start+rows.length<all.length?{collection_id:collection,generation:String(state.generation),position:String(start+rows.length),identity:rows.at(-1).id,scope:[(request.users_only?'catalog-user-items':'catalog-items')+(request.recent?'-recent':''),category,request.trashed]}:null};
+      if(request.include_categories)result.category_page=null;
+      if(deleteDeltaAfter!==null&&!request.include_permissions)result.entries=rows.map(({can_delete,can_restore,can_purge,...row})=>row);
     }else if(request.op==='prepare'){
       if(request.generation!==String(state.generation))throw libraryError('stale_generation');
       const rows=request.arguments.identities.map(id=>state.entries.find(row=>row.id===id));
@@ -29,6 +31,10 @@ export async function bulkBoardFixture(count,{dropAt=0,action='delete',projectio
       for(const row of rows){row.revision=String(Number(row.revision)+1);row.deleted_utc=action==='delete'?'2026-11-20T13:00:00.000001Z':null;row.can_delete=action==='restore';row.can_restore=row.can_purge=action==='delete';}
       if(action==='purge')state.entries=state.entries.filter(row=>!ids.has(row.id));
       state.generation++;result={generation:String(state.generation),references:[],affected:rows.length};state.receipts.set(request.token.nonce,result);
+      if(request.delta&&deleteDeltaAfter!==null&&state.executes>deleteDeltaAfter){
+        result={...result,delta:{format:1,collection,base_generation:request.generation,generation:result.generation,policy_revision:state.revision,category_order:null,
+          entries:rows.map((row,position)=>({id:row.id,revision:row.revision,position,deleted_utc:row.deleted_utc}))}};
+      }
       await state.afterCommit?.(request);
       if(state.executes===state.dropAt)throw libraryError('library_unavailable');
     }else if(request.op==='reconcile')result=state.receipts.get(request.token.nonce)??null;

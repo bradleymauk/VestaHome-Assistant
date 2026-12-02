@@ -13,11 +13,11 @@ export class WorkspaceErrorOverlay {
       dialog.querySelector('[data-open-integration]').onclick=()=>this.host.ownerDocument.defaultView.open('/config/integrations/integration/vestahome','_blank','noopener');
       this.host.shadowRoot.append(dialog);this.dialog=dialog;
     }
-    const setup=reason==='setup_retry',empty=reason==='not_configured';
-    this.dialog.querySelector('h2').textContent=empty?'No boards are configured':setup?'VestaHome Assistant is waiting to start':'VestaHome Assistant could not start';
-    this.dialog.querySelector('#workspace-error-help').textContent=empty?'Add a Vestaboard or Playground in Integration settings, then check again.':setup?'Home Assistant is retrying setup. Your draft is retained.':'The workspace is unavailable. Your draft is retained.';
-    this.dialog.querySelector('[data-log-help]').hidden=empty;
-    const retry=this.dialog.querySelector('[data-workspace-retry]');retry.disabled=checking;retry.textContent=checking?'Checking…':'Check again';
+    const setup=reason==='setup_retry',empty=reason==='not_configured',reconnecting=reason==='reconnecting';
+    this.dialog.querySelector('h2').textContent=reconnecting?'Reconnecting to VestaHome':empty?'No boards are configured':setup?'VestaHome Assistant is waiting to start':'VestaHome Assistant could not start';
+    this.dialog.querySelector('#workspace-error-help').textContent=reconnecting?'Waiting for Home Assistant. Your draft is retained.':empty?'Add a Vestaboard or Playground in Integration settings, then check again.':setup?'Home Assistant is retrying setup. Your draft is retained.':'The workspace is unavailable. Your draft is retained.';
+    this.dialog.querySelector('[data-log-help]').hidden=empty||reconnecting;
+    const retry=this.dialog.querySelector('[data-workspace-retry]');retry.disabled=checking;retry.textContent=checking?'Checking…':reconnecting?'Reconnect':'Check again';
     this.host.toggleAttribute('workspace-error',true);
     if(!this.dialog.open&&this.host.isConnected){this.dialog.showModal();this.dialog.querySelector('h2').focus();}
   }

@@ -26,7 +26,10 @@ export async function libraryRecordRotationPolicy(client,scope,check){
   if(scope&&policy.generation!==scope.generation)throw libraryError('stale_page');return policy;
 }
 export function sortLibraryRotationRecords(entries,trashed){
-  const field=trashed?'deleted_utc':'created_utc',dates=new Map(entries.map(row=>{
+  return sortLibraryRecordDates(entries,trashed?'deleted_utc':'created_utc');
+}
+export function sortLibraryRecordDates(entries,field){
+  const dates=new Map(entries.map(row=>{
     const value=row[field],millis=value==null?NaN:Date.parse(value),fraction=typeof value==='string'?/\.(\d{1,7})/.exec(value)?.[1]||'':'';
     // Date.parse stops at milliseconds. Preserve the remaining canonical date
     // precision so WPF/HA agree before the stable identity tie-break.

@@ -26,7 +26,7 @@ export function areaPicker(select,{hass,areas,label=T.area}){
 }
 
 // Shared popover behavior keeps keyboard, theme and owner admission identical.
-export function selectionPicker(select,{groups,label,empty=false,renderItem=null,action=null,popupWidthScale=1}){
+export function selectionPicker(select,{groups,label,empty=false,renderItem=null,action=null,popupWidthScale=1,scrollOptionsHeight=null}){
   select.disposeAreaPicker?.();select.hidden=true;
   const view=document.defaultView||globalThis.window,host=document.createElement('div'),trigger=document.createElement('button'),popup=document.createElement('div');
   host.className='area-picker';trigger.type='button';trigger.className='area-trigger';trigger.dataset.boardRowAction='';
@@ -34,6 +34,8 @@ export function selectionPicker(select,{groups,label,empty=false,renderItem=null
   popup.id=`vestahome-area-options-${++sequence}`;popup.className='area-options';popup.hidden=true;popup.setAttribute('popover','auto');popup.setAttribute('role','listbox');popup.setAttribute('aria-label',label);
   trigger.setAttribute('role','combobox');trigger.setAttribute('aria-haspopup','listbox');trigger.setAttribute('aria-controls',popup.id);trigger.setAttribute('aria-expanded','false');trigger.setAttribute('aria-label',label);
   const choices=[],items=new Map();let listeners=null,disposed=false;
+  const options=scrollOptionsHeight===null?popup:document.createElement('div');
+  if(options!==popup){options.className='area-scroll-options';popup.append(options);}
   const icon=value=>{const node=document.createElement('ha-icon');node.setAttribute('icon',value);node.setAttribute('aria-hidden','true');return node;};
   const close=(focus=false)=>{if(typeof popup.hidePopover==='function'&&popup.matches?.(':popover-open'))popup.hidePopover();popup.hidden=true;trigger.setAttribute('aria-expanded','false');listeners?.abort();listeners=null;if(focus)trigger.focus();};
   const sync=()=>{
@@ -50,9 +52,9 @@ export function selectionPicker(select,{groups,label,empty=false,renderItem=null
     button.onclick=()=>{if(disposed||select.disabled||trigger.disabled||button.disabled)return;select.value=item.id;sync();close(true);select.dispatchEvent(new Event('input',{bubbles:true}));select.dispatchEvent(new Event('change',{bubbles:true}));};
     choices.push(button);parent.append(button);
   };
-  if(empty)add(popup,{id:'',name:T.noArea,icon:'mdi:map-marker-off-outline'},true);
+  if(empty)add(options,{id:'',name:T.noArea,icon:'mdi:map-marker-off-outline'},true);
   for(const group of groups){
-    const section=document.createElement('div');if(group.name){const heading=document.createElement('div'),text=document.createElement('span');section.setAttribute('role','group');section.setAttribute('aria-label',group.name);heading.className='area-floor';heading.dataset.floorHeading=group.id||'';text.textContent=group.name;if(group.icon)heading.append(icon(group.icon));heading.append(text);section.append(heading);}for(const item of group.areas)add(section,item);popup.append(section);
+    const section=document.createElement('div');if(group.name){const heading=document.createElement('div'),text=document.createElement('span');section.setAttribute('role','group');section.setAttribute('aria-label',group.name);heading.className='area-floor';heading.dataset.floorHeading=group.id||'';text.textContent=group.name;if(group.icon)heading.append(icon(group.icon));heading.append(text);section.append(heading);}for(const item of group.areas)add(section,item);options.append(section);
   }
   if(action){
     const divider=document.createElement('div'),footer=document.createElement('div'),button=document.createElement('button');
@@ -64,8 +66,11 @@ export function selectionPicker(select,{groups,label,empty=false,renderItem=null
     choices.push(button);footer.append(button);popup.append(divider,footer);
   }
   const place=()=>{
-    const rect=trigger.getBoundingClientRect(),width=Math.min(rect.width*popupWidthScale,(view?.innerWidth||1200)-16),below=(view?.innerHeight||800)-rect.bottom-12,above=rect.top-12,up=below<160&&above>below,height=Math.max(80,Math.min(360,up?above:below));
+    // The bounded category list reserves the divider, action and popup borders.
+    const footerHeight=55,preferredHeight=scrollOptionsHeight===null?360:scrollOptionsHeight+footerHeight;
+    const rect=trigger.getBoundingClientRect(),width=Math.min(rect.width*popupWidthScale,(view?.innerWidth||1200)-16),below=(view?.innerHeight||800)-rect.bottom-12,above=rect.top-12,up=below<(scrollOptionsHeight===null?160:preferredHeight)&&above>below,height=Math.max(80,Math.min(preferredHeight,up?above:below));
     popup.style.width=`${width}px`;popup.style.left=`${Math.max(8,Math.min(rect.left,(view?.innerWidth||1200)-width-8))}px`;popup.style.top=up?'auto':`${rect.bottom+4}px`;popup.style.bottom=up?`${(view?.innerHeight||800)-rect.top+4}px`:'auto';popup.style.maxHeight=`${height}px`;
+    if(options!==popup)options.style.maxHeight=`${Math.min(scrollOptionsHeight,Math.max(0,height-footerHeight))}px`;
   };
   const open=()=>{
     if(disposed||select.disabled||trigger.disabled||!choices.length)return;sync();place();popup.hidden=false;
@@ -87,8 +92,9 @@ export function selectionPicker(select,{groups,label,empty=false,renderItem=null
   const dialog=select.closest?.('dialog'),dialogClosed=()=>close();dialog?.addEventListener('close',dialogClosed);
   select.addEventListener('change',sync);
   select.syncSelectionPicker=sync;
+  if(options!==popup)select.selectionPickerTrigger=trigger;
   select.syncAreaPicker=()=>{const disabled=trigger.disabled;sync();trigger.disabled||=disabled;if(trigger.disabled)close();};
-  const dispose=()=>{if(disposed)return;disposed=true;close();select.removeEventListener('change',sync);dialog?.removeEventListener('close',dialogClosed);if(select.disposeAreaPicker===dispose){delete select.syncSelectionPicker;delete select.syncAreaPicker;delete select.disposeAreaPicker;}};
+  const dispose=()=>{if(disposed)return;disposed=true;close();select.removeEventListener('change',sync);dialog?.removeEventListener('close',dialogClosed);if(select.disposeAreaPicker===dispose){delete select.syncSelectionPicker;delete select.syncAreaPicker;delete select.disposeAreaPicker;delete select.selectionPickerTrigger;}};
   select.disposeAreaPicker=dispose;
   host.append(trigger,popup);sync();return host;
 }

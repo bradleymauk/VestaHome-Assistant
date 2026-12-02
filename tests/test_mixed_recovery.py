@@ -15,6 +15,7 @@ from uuid import uuid4
 from test_catalog_mutations import CatalogMutationFixture, board
 from test_catalog_storage import CANDLE, ROOT
 
+from custom_components.vestahome.attribution_store import AttributionStore
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.library_catalog_repository import CatalogRepository
@@ -159,14 +160,21 @@ class MixedRecoveryTests(CatalogMutationFixture, unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
 
     def test_purge_requires_confirmation_then_purges_both_only(self):
-        owner = MixedRecovery(self.store, self.templates)
+        audit = AttributionStore(self.root / "attribution.sqlite3")
+        scope = self.store.validate_startup().collection_id
+        stamp = f"record:{self.item}:1"
+        audit.record(scope, (("create", stamp, "creator"),))
+        owner = MixedRecovery(self.store, self.templates, attribution=audit)
         request = self.request("purge")
         before = self.snapshot()
         with self.assertRaises(LibraryError):
             owner.prepare(**{**request, "confirm": False})
         self.assertEqual(self.snapshot(), before)
         token = owner.prepare(**request)
-        self.assertEqual(owner.execute(token, **request).affected, 2)
+        result = owner.execute(token, **request)
+        self.assertEqual(result.affected, 2)
+        self.assertEqual(owner.reconcile(token, **request), result)
+        self.assertIsNone(audit.resolve(scope, "create", stamp))
         self.store = self.reopen()
         with self.assertRaises(LibraryError):
             self.store.get(self.item)

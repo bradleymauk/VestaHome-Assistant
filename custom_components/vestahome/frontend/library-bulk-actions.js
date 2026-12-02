@@ -28,7 +28,7 @@ export class VerifiedLibraryBatches{
       for(let start=0;start<this.entries.length;start+=LIBRARY_BATCH_SIZE){
         this.check();if(this.client.unresolved)throw libraryError('library_action_pending');
         const remaining=this.entries.slice(start),finishValidation=beginLibraryTiming('bulk-validation');
-        try{await this.validate(this.scope,remaining,this.check);}finally{finishValidation();}this.check();
+        try{this.scope=await this.validate(this.scope,remaining,this.check,start===0)??this.scope;}finally{finishValidation();}this.check();
         const batch=remaining.slice(0,LIBRARY_BATCH_SIZE),base={...this.scope};
         this.inFlight={batch,base};
         let result;
@@ -60,8 +60,8 @@ export class VerifiedLibraryBatches{
   }
 }
 
-export async function readBulkBoardSelection(client,scope,filters,check){
-  const before=bulkScope(await client.ownedPolicy(false,check,'validation-policy'));check();
+export async function readBulkBoardSelection(client,scope,filters,check,policy){
+  const before=policy??bulkScope(await client.ownedPolicy(false,check,'validation-policy'));check();
   if(!sameAuthority(before,scope))throw libraryError('connected_unauthorized');
   if(before.generation!==scope.generation)throw libraryError('stale_generation');
   const entries=[],seen=new Set(),cursors=new Set(),deadline=performance.now()+30000;let cursor=null,bytes=0;
@@ -96,14 +96,14 @@ export function verifyBulkBoardTargets(rows,expected,command){
 // Only the current admitted UI projection qualifies. A fresh global generation
 // proves unchanged remaining revisions after our verified target-only delta.
 // Ordinary page refreshes lack permission flags and deliberately use full reads.
-export async function verifiedBulkBoardProjection(api,scope,filters,expected,command,check){
+export async function verifiedBulkBoardProjection(api,scope,filters,expected,command,check,livePolicy){
   const page=api.pageEntries,context=api.pageScope;
   if(!context?.authority||!Array.isArray(page)||expected.some(row=>row.is_original===true)
     ||context.authority.collection!==scope.collection||context.authority.policy_revision!==scope.policyRevision||context.generation!==scope.generation
     ||context.category_id!==filters.category_id||context.trashed!==filters.trashed||Boolean(context.users_only)!==Boolean(filters.users_only))return null;
   const rows=new Map(page.map(row=>[row.id,row]));
   if(rows.size!==page.length||expected.some(row=>!rows.has(row.id)||rows.get(row.id).is_original!==false||['delete','restore','purge'].some(action=>typeof rows.get(row.id)['can_'+action]!=='boolean')))return null;
-  const policy=bulkScope(await api.client.ownedPolicy(false,check,'validation-policy'));check();
+  const policy=livePolicy??bulkScope(await api.client.ownedPolicy(false,check,'validation-policy'));check();
   if(!sameAuthority(policy,scope))throw libraryError('connected_unauthorized');
   if(policy.generation!==scope.generation)throw libraryError('stale_generation');
   if(api.pageEntries!==page||api.pageScope!==context)throw libraryError('owned_cancelled');

@@ -10,7 +10,7 @@ function fixture(catalog=true) {
   const library={open:true,querySelector:key=>{if(key==='[data-category]')return select;if(!nodes.has(key))nodes.set(key,{style:{},replaceChildren(){}});return nodes.get(key);},querySelectorAll:()=>tabs};
   const category=()=>({id:'category',name:'Birthday',revision:'1',category_id:null});
   const item={id:'user',name:'Saved board',revision:'1',category_id:'category',...(catalog?{is_original:false}:{})};
-  const value=Object.assign(Object.create(LibraryPanel.prototype),{library,view:'saved',savedId:'saved',categoryUsersOnly:false,categoryPage:{generation:'9'},client:{catalog,
+  const value=Object.assign(Object.create(LibraryPanel.prototype),{workspace:{isConnected:true},library,view:'saved',savedId:'saved',categoryUsersOnly:false,categoryPage:{generation:'9'},client:{catalog,
     async deletedOriginals(){calls.push({op:'deleted_originals',options:{}});return {generation:'9',entries:[]};},
     async page(op,options){calls.push({op,options});const users=options.users_only===true,active=users?'1':'31';return op==='page_items'?{generation:'9',entries:options.trashed?[]:[...(catalog&&!users?[{...item,id:'original',is_original:true}]:[]),item],next_cursor:null}:{generation:'9',entries:[{...category(),active_count:active,deleted_count:'0'}],next_cursor:null,counts:{active,deleted:'0',saved_active:'0',saved_deleted:'0'}};}}});
   value.drawCategoryRail=()=>{};value.clearSelection=()=>{value.selected=null;};value.drawItems=async()=>{};value.mutation=()=>assert.fail('Read-only projection');

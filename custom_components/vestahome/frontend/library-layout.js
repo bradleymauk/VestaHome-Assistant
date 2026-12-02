@@ -1,10 +1,31 @@
 // Product presentation and a browser-local width preference only. No content,
 // credentials, HA calls or board commands are persisted here.
 import {flagshipPreviewGeometry} from './preview-geometry.js';
+import {selectionPicker} from './area-picker.js';
 export const LIBRARY_RAIL = Object.freeze({minimum:130,maximum:360,initial:170});
 const RAIL_PREFERENCE='vestahome.library.category-width.v1';
 export const SAVE_CATEGORY_ADD='add';
 const rowAnimations=new WeakMap();
+
+// These functions receive admitted presentation data only. Owning readers
+// must still verify session, scope, revision and any redaction before reuse.
+export function matchesProjectionValue(previous,current){
+  if(Array.isArray(previous)&&Array.isArray(current))return previous===current
+    ||previous.length===current.length&&previous.every((value,index)=>value===current[index]);
+  return previous===current||previous!=null&&current!=null&&JSON.stringify(previous)===JSON.stringify(current);
+}
+
+export function retainedProjectionRow(records,id,host,sameContext){
+  const prior=sameContext?records?.get(id):null;
+  return prior?.row.parentElement===host?prior:null;
+}
+
+export function paintProjectionCount(button,count,caption,value){
+  const text=String(value??'—');
+  const label=caption+(text==='—'?' (count unavailable)':' ('+text+')');
+  if(String(count.textContent)!==text)count.textContent=value??'—';
+  if(button.getAttribute?.('aria-label')!==label)button.setAttribute('aria-label',label);
+}
 
 // Rehost existing nodes only: admission, receipts and command handlers stay owned
 // by the panel. The layout overlay never dispatches or retries an operation.
@@ -36,9 +57,10 @@ export function reconcileCategoryRows(host,rows,{horizontal=false,positions=null
   const axis=horizontal?'left':'top',motion=animate&&!host.ownerDocument?.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   // Only retained rows have an animation origin. New/detached rows and explicit
   // nonanimated reconciliation must not force layout to measure unused bounds.
-  if(motion){const retained=new Set(rows);positions??=new Map(previous.filter(row=>retained.has(row)).map(row=>[row,row.getBoundingClientRect?.()[axis]]));}
+  const desired=new Set(rows);
+  if(motion)positions??=new Map(previous.filter(row=>desired.has(row)).map(row=>[row,row.getBoundingClientRect?.()[axis]]));
   const focused=host.getRootNode?.().activeElement;
-  for(const child of [...host.children])if(!rows.includes(child))child.remove();
+  for(const child of previous)if(!desired.has(child))child.remove();
   rows.forEach((row,index)=>{if(host.children[index]!==row)host.insertBefore(row,host.children[index]||null);});
   if(focused?.isConnected&&host.contains(focused)&&host.getRootNode().activeElement!==focused)focused.focus({preventScroll:true});
   // DOM scroll anchoring may move the rail when filtered rows return. Let the
@@ -58,16 +80,23 @@ export function reconcileCategoryRows(host,rows,{horizontal=false,positions=null
 
 // Native drag images are translucent even when their source is opaque. Use a
 // retained in-page visual, with no live identity or input ownership, instead.
-export function libraryDragPreview(row,event){
+export function libraryDragPreview(row,event,{label,loadBoard,board:explicitBoard}={}){
   if(!event.dataTransfer?.setDragImage||!row.cloneNode||!row.ownerDocument)return;
-  const document=row.ownerDocument,board=row.querySelector?.('[data-thumbnail]'),visual=board||row,preview=visual.cloneNode(true),bounds=visual.getBoundingClientRect(),image=document.createElement('canvas');
-  for(const name of ['data-category-id','data-item','id','tabindex'])preview.removeAttribute(name);
-  for(const node of preview.querySelectorAll('[id]'))node.removeAttribute('id');
-  for(const node of preview.querySelectorAll('.settings-category-actions'))node.remove();
-  for(const node of preview.querySelectorAll('.bundled-badge,.author-preview'))node.remove();
-  preview.classList.add('library-drag-preview');preview.classList.remove('category-dragging');preview.draggable=false;
-  if(board){preview.classList.add('library-board-drag-preview');preview.removeAttribute('data-thumbnail');}
-  preview.style.width=`${bounds.width}px`;preview.setAttribute('aria-hidden','true');preview.inert=true;
+  const document=row.ownerDocument,image=document.createElement('canvas');
+  const readyBoard=explicitBoard!==undefined?null:row.matches?.('.board')?row:row.querySelector?.('[data-thumbnail]')||row.querySelector?.('[data-inline-board-preview]');
+  const board=explicitBoard!==undefined?explicitBoard:label!==undefined&&!readyBoard?.hasAttribute('data-flagship-preview')?null:readyBoard;
+  const visual=(node,isBoard)=>{
+    for(const name of ['data-category-id','data-item','id','tabindex'])node.removeAttribute(name);
+    for(const child of node.querySelectorAll('[id]'))child.removeAttribute('id');
+    for(const child of node.querySelectorAll('.settings-category-actions,.bundled-badge,.author-preview'))child.remove();
+    node.classList.add('library-drag-preview');node.classList.remove('category-dragging');node.draggable=false;
+    if(isBoard){node.classList.add('library-board-drag-preview');node.removeAttribute('data-thumbnail');node.style.width='210px';}
+    node.setAttribute('aria-hidden','true');node.inert=true;return node;
+  };
+  let preview;
+  if(board)preview=visual(board.cloneNode(true),true);
+  else if(label!==undefined){preview=visual(document.createElement('div'),false);preview.textContent=label;preview.hidden=label==='';}
+  else{preview=visual(row.cloneNode(true),false);preview.style.width=`${row.getBoundingClientRect().width}px`;}
   // Keep the transparent native image in the rendered document so the browser
   // can capture it instead of falling back to its default ghost of the tile.
   image.width=image.height=1;
@@ -76,18 +105,33 @@ export function libraryDragPreview(row,event){
   document.body.append(image);
   event.dataTransfer.setDragImage(image,0,0);
   row.parentElement.append(preview);
-  let ended=false;
-  const move=point=>{if(ended)return;const view=document.defaultView,size=preview.getBoundingClientRect();preview.style.left=`${Math.max(8,Math.min(point.clientX+16,view.innerWidth-size.width-8))}px`;preview.style.top=`${Math.max(8,Math.min(point.clientY+16,view.innerHeight-size.height-8))}px`;};
+  let ended=false,lastPoint=event;
+  const move=point=>{if(ended)return;lastPoint=point;const view=document.defaultView,size=preview.getBoundingClientRect();preview.style.left=`${Math.max(8,Math.min(point.clientX+16,view.innerWidth-size.width-8))}px`;preview.style.top=`${Math.max(8,Math.min(point.clientY+16,view.innerHeight-size.height-8))}px`;};
   const cleanup=()=>{if(ended)return;ended=true;preview.remove();image.remove();document.removeEventListener('dragover',move,true);document.removeEventListener('dragend',cleanup,true);document.removeEventListener('drop',cleanup,true);document.removeEventListener('keydown',cancel,true);};
   const cancel=key=>{if(key.key==='Escape')cleanup();};
   document.addEventListener('dragover',move,true);document.addEventListener('dragend',cleanup,true);document.addEventListener('drop',cleanup,true);document.addEventListener('keydown',cancel,true);move(event);
+  if(!board&&loadBoard)Promise.resolve().then(()=>ended?null:loadBoard()).then(node=>{if(!node||ended)return;const next=visual(node,true);preview.replaceWith(next);preview=next;move(lastPoint);}).catch(()=>{});
   return cleanup;
 }
 
 export function installCategoryAddOption(select,onAdd) {
   const separator=document.createElement('hr'),add=new Option(SAVE_CATEGORY_ADD,'__add_category__');
   separator.dataset.categoryAddSeparator='';add.dataset.categoryAdd='';select.dataset.categoryPicker='';select.append(separator,add);let previous=select.value;
-  select.onchange=()=>{if(select.value==='__add_category__'){select.value=previous;onAdd();}else previous=select.value;};
+  select.onchange=()=>{if(select.value==='__add_category__'){select.value=previous;return onAdd();}else previous=select.value;};
+  select.libraryCategoryAdd=onAdd;
+  if(select.selectionPickerTrigger)refreshInlineCategoryPicker(select);
+}
+
+export function refreshInlineCategoryPicker(select) {
+  if(!select.ownerDocument)return;
+  const prior=select.selectionPickerTrigger?.parentElement;
+  const items=[...select.options].filter(option=>!Object.hasOwn(option.dataset,'categoryAdd'))
+    .map(option=>({id:option.value,name:option.textContent}));
+  const action=select.libraryCategoryAdd?{label:SAVE_CATEGORY_ADD,accessibleLabel:'Add category',run:select.libraryCategoryAdd}:null;
+  const picker=selectionPicker(select,{groups:[{areas:items}],label:select.getAttribute('aria-label'),action,scrollOptionsHeight:260,
+    renderItem:item=>{const text=select.ownerDocument.createElement('span');text.textContent=item.name;return text;}});
+  picker.classList.add('library-category-picker');
+  if(prior)prior.replaceWith(picker);else select.after(picker);
 }
 
 export function installSaveCategoryAction(dialog,onAdd,help) {
@@ -116,7 +160,13 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
   const splitter=document.createElement('div');splitter.dataset.librarySplitter='';splitter.tabIndex=0;splitter.title='Drag to resize categories. Arrow keys also adjust width.';splitter.setAttribute('role','separator');splitter.setAttribute('aria-label','Resize category sidebar');splitter.setAttribute('aria-orientation','vertical');splitter.setAttribute('aria-valuemin',String(LIBRARY_RAIL.minimum));
   layout.insertBefore(splitter,content);
   let preferred=preference.read(),width=preferred,drag=null;
-  const syncInsets=()=>{const row=sidebar.querySelector('[data-category-id]'),inset=row?sidebar.getBoundingClientRect().right-row.getBoundingClientRect().right:8;layout.style.setProperty('--library-content-inset',`${Number.isFinite(inset)?Math.max(8,inset):8}px`);};
+  const syncInsets=()=>{
+    const selector=root.dataset.deletedKind==='rotations'?'[data-deleted-rotation-category]':'[data-category-id]';
+    const rail=sidebar.getBoundingClientRect(),row=sidebar.querySelector(selector)?.getBoundingClientRect();
+    // A hidden or unlaid-out row has no usable viewport coordinates.
+    const inset=row?.width>0&&row.right>rail.left&&row.right<=rail.right?Math.max(8,rail.right-row.right):8;
+    layout.style.setProperty('--library-content-inset',`${inset}px`);
+  };
   const apply=(value,persist=false)=>{const measured=layout.getBoundingClientRect().width,available=measured>0?measured:1000;width=libraryRailWidth(value,available);layout.style.setProperty('--library-rail',`${width}px`);splitter.setAttribute('aria-valuenow',String(width));splitter.setAttribute('aria-valuemax',String(libraryRailWidth(LIBRARY_RAIL.maximum,available)));syncInsets();onResize();if(persist&&preferred!==width){preferred=width;preference.write(width);}};
   splitter.onkeydown=event=>{const next=event.key==='Home'?LIBRARY_RAIL.minimum:event.key==='End'?LIBRARY_RAIL.maximum:event.key==='ArrowLeft'?width-(event.shiftKey?20:10):event.key==='ArrowRight'?width+(event.shiftKey?20:10):null;if(next!==null&&!drag){event.preventDefault();event.stopPropagation();apply(next,true);}};
   splitter.onpointerdown=event=>{if(drag||event.button!==0)return;event.preventDefault();splitter.focus();drag={id:event.pointerId,x:event.clientX,width,preferred};splitter.setPointerCapture(event.pointerId);};
@@ -124,10 +174,16 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
   const release=(commit=false)=>{const active=drag;drag=null;if(!active)return;if(commit&&width!==active.width)apply(width,true);else apply(active.preferred);if(splitter.hasPointerCapture(active.id))splitter.releasePointerCapture(active.id);};
   splitter.onpointerup=event=>{if(event.pointerId===drag?.id)release(true);};
   splitter.onpointercancel=splitter.onlostpointercapture=()=>release();
-  const observer=typeof ResizeObserver==='function'?new ResizeObserver(()=>{if(!drag)apply(preferred);}):null;
+  let observer=null;
   let utilitiesOpen=null;
   const stopDrag=()=>{root.classList.remove('library-dragging');const utilities=sidebar.querySelector('details.library-utilities');if(utilities&&utilitiesOpen!==null)utilities.open=utilitiesOpen;utilitiesOpen=null;};
-  root.addEventListener('close',()=>{release();observer?.disconnect();stopDrag();});
+  const stopObserving=()=>{const previous=observer;observer=null;previous?.disconnect();};
+  const retire=()=>{stopObserving();release();stopDrag();};
+  const observe=()=>{
+    if(observer||!root.open||typeof ResizeObserver!=='function')return;
+    const current=new ResizeObserver(()=>{if(observer===current&&root.open&&!drag)apply(preferred);});
+    observer=current;current.observe(layout);
+  };
   root.addEventListener('dragstart',event=>{if(event.target.closest('[data-item]')){root.classList.add('library-dragging');const utilities=sidebar.querySelector('details.library-utilities');if(utilities){utilitiesOpen=utilities.open;utilities.open=true;}}});
   for(const type of ['dragend','drop'])root.addEventListener(type,stopDrag);
   const style=document.createElement('style');style.textContent=`
@@ -138,7 +194,7 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .desktop-library [data-library-recovery] p{margin:0;white-space:pre-line;}
     .desktop-library [data-library-recovery] .outcome{margin:0;padding:0;border:0;display:flex;flex-wrap:wrap;gap:8px;}
     .desktop-library [data-library-recovery]>.rotation-notice{position:static;inset:auto;z-index:auto;width:auto;max-width:none;margin:0;padding:0;border:0;background:transparent;}
-    .desktop-library{--library-record-category-width:150px;--library-record-action-width:138px;width:min(1175px,calc(100% - 40px));height:min(900px,calc(100dvh - 48px));min-width:min(600px,calc(100% - 40px));max-width:calc(100% - 40px);min-height:min(600px,calc(100dvh - 48px));max-height:calc(100dvh - 48px);resize:both;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+    .desktop-library{--library-record-category-width:150px;width:min(1175px,calc(100% - 40px));height:min(900px,calc(100dvh - 48px));min-width:min(600px,calc(100% - 40px));max-width:calc(100% - 40px);min-height:min(600px,calc(100dvh - 48px));max-height:calc(100dvh - 48px);resize:both;display:flex;flex-direction:column;gap:10px;overflow:hidden}
     .desktop-library:not([open]){display:none}.desktop-library>h2,.desktop-library>p,.desktop-library>footer,.desktop-library>.library-tabs,.desktop-library>.tabs{flex:none;margin:0}
     .desktop-library>.dialog-titlebar{flex:none}
     .desktop-library [data-library-layout]{border:1px solid var(--divider-color);border-radius:12px;padding:4px 8px;background:var(--vh-surface-card)}
@@ -179,6 +235,7 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .desktop-library .category-inline-editor input{box-sizing:border-box;min-width:0;width:100%;height:44px;margin:0}
     .desktop-library .category-inline-editor button{min-width:44px;padding-inline:8px}
     .desktop-library [data-add-category]{display:block;flex:none;align-self:center;border:1px solid var(--divider-color);margin: auto auto 10px}
+    .desktop-library[data-rotation-active="true"] .category-sidebar>details>[data-add-category]{display:none}
     .desktop-library [data-library-content]{position:relative;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:auto;padding-inline-start:var(--library-content-inset,8px)}
     .desktop-library [data-library-layout].flat [data-library-content]{padding-inline-start:0}
     .desktop-library[data-library-view] button[data-library-busy]:disabled{opacity:1;cursor:progress}
@@ -195,7 +252,6 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .desktop-library .saved-board-row>[data-item]:is([aria-pressed="true"],:focus-visible){outline:none}
     .desktop-library .saved-board-row:has(>[data-item]:focus-visible){outline:2px solid var(--vh-text-accent);outline-offset:-2px}
     .desktop-library .saved-board-row:has(>[data-item][aria-pressed="true"]){background:var(--vh-surface-selected)}
-    .desktop-library .saved-board-row:not(.library-record-board-row){grid-template-columns:minmax(0,1fr) auto}
     .saved-row-selection{display:grid;grid-template-columns:minmax(0,1fr) var(--library-record-category-width);align-items:center;gap:8px;min-width:0;padding-inline-end:8px;border-radius:8px}
     .desktop-library .saved-row-selection>[data-item]{display:block;min-width:0;width:100%;text-align:left;border-color:transparent;background:transparent;color:var(--vh-text-primary);box-shadow:none}
     .desktop-library .saved-row-selection>[data-item]:is(:focus,[aria-pressed="true"]){outline:none}
@@ -204,8 +260,24 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .desktop-library .saved-row-selection:has([data-saved-editor]){display:block;padding:0;box-shadow:none;outline:none}
     .desktop-library .saved-row-selection>[data-item][hidden]{display:none}
     .saved-row-selection:has([data-saved-editor])>.saved-board-category{display:none}
-    .desktop-library .saved-inline-editor :is(input,select){background:var(--vh-surface-window);border:1px solid var(--vh-text-secondary);color:var(--vh-text-primary)}
-    .desktop-library :is(.saved-inline-editor,.carousel-inline-editor) [data-inline-cancel]{background:var(--vh-surface-window);border:1px solid var(--vh-text-secondary);color:var(--vh-text-primary)}
+    .desktop-library .saved-inline-editor{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr) max-content;gap:8px;align-items:center;min-width:0}
+    .desktop-library .saved-inline-editor label{min-width:0;margin:0}
+    .desktop-library .saved-inline-editor :is(input,select){box-sizing:border-box;width:100%;min-width:0;height:40px;margin:0;background-color:var(--vh-surface-inset);border:1px solid transparent;color:var(--vh-text-primary)}
+    .desktop-library .saved-inline-editor .saved-edit-actions{display:flex;gap:8px;justify-self:end}
+    .desktop-library .saved-inline-editor .saved-edit-actions>button{height:36px;min-height:36px;max-height:36px;min-width:62px}
+    .desktop-library .saved-inline-editor select[hidden]{display:none}
+    .desktop-library .saved-inline-editor .library-category-picker{width:100%;margin:0}
+    .desktop-library .saved-inline-editor .library-category-picker .area-trigger{box-sizing:border-box;height:40px;min-height:40px;margin:0;background:var(--vh-surface-inset);border:1px solid transparent}
+    .desktop-library .saved-inline-editor .library-category-picker .area-trigger:is(:focus-visible,[aria-expanded="true"]){outline:2px solid var(--vh-text-accent);outline-offset:-2px}
+    .desktop-library .library-category-picker .area-options{overflow:hidden;padding:0;background:var(--vh-surface-inset)}
+    .desktop-library .library-category-picker .area-scroll-options{overflow-y:auto;overscroll-behavior:contain}
+    .desktop-library .library-category-picker .area-options button.area-option{min-height:30px;padding:4px 12px}
+    .desktop-library .library-category-picker .area-action-divider{margin:7px 8px;border-color:var(--vh-text-accent)}
+    .desktop-library .library-category-picker .area-action-footer{padding:0 8px 4px}
+    .desktop-library .library-category-picker .area-footer-action{width:100%;height:34px;min-height:34px;padding:4px 12px;background:transparent;border-color:transparent;color:var(--vh-text-accent)}
+    .desktop-library .saved-inline-editor input[aria-invalid="true"]{border-color:transparent;outline:3px solid var(--vh-text-error);outline-offset:-3px;box-shadow:none}
+    .desktop-library .saved-inline-editor [data-inline-cancel]{background:var(--vh-surface-inset);border:1px solid var(--vh-text-accent);color:var(--vh-text-primary)}
+    .desktop-library .carousel-inline-editor [data-inline-cancel]{background:var(--vh-surface-window);border:1px solid var(--vh-text-secondary);color:var(--vh-text-primary)}
     .desktop-library .saved-board-row:focus-within{outline:2px solid var(--vh-text-accent);outline-offset:-2px}
     .desktop-library .saved-board-row:has(.saved-row-selection>[data-item][aria-pressed="true"]){background:var(--vh-surface-selected);border-color:var(--vh-text-accent)}
     .desktop-library .saved-row-selection:has(>[data-item]:focus),.desktop-library .deleted-row-selection:has(>[data-item]:focus){outline:none}
@@ -230,10 +302,8 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .deleted-row-selection>.deleted-board-origin{margin-inline-end:0}
     .desktop-library .saved-board-row:not(.library-record-board-row){grid-template-columns:minmax(0,1fr) 260px}
     .desktop-library .saved-board-row.library-record-board-row{grid-template-columns:minmax(0,1fr) auto}
-    .desktop-library .saved-board-row.library-record-board-row:where([data-saved-row]:not(:has([data-saved-editor]))){grid-template-columns:minmax(0,1fr) calc(46px + var(--vh-action-gap) + var(--library-record-action-width))}
     .desktop-library .saved-board-actions{justify-content:flex-end;align-items:center}
     .desktop-library .library-record-board-row .saved-row-selection>[data-item]{display:grid;grid-template-columns:28px minmax(0,1fr);align-items:center;gap:0 15px;min-height:44px;padding:0;line-height:18px;}
-    .desktop-library .library-record-board-row>.saved-board-actions>:is([data-saved-action="load"],[data-deleted-action="restore"]),.desktop-library .library-record-rotation-row .record-row-actions>[data-record-use]{box-sizing:border-box;width:var(--library-record-action-width);min-width:var(--library-record-action-width);max-width:var(--library-record-action-width);white-space:nowrap;}
     @media(max-width:700px){.desktop-library .saved-board-row:not(.library-record-board-row),.desktop-library .saved-board-row.library-record-board-row{grid-template-columns:minmax(0,1fr)}.desktop-library .saved-board-actions{grid-column:1}.desktop-library .saved-row-selection{grid-template-columns:minmax(0,1fr)}.desktop-library .saved-row-selection>.saved-board-category{padding-inline-start:55px}}
     .library-inline-board-preview{position:relative}
     .durable-library[data-restore-original="true"]{border-color:var(--vh-text-accent)}
@@ -286,5 +356,5 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
   // Hidden dialogs may not be measurable; Graphics admission/resize reapplies
   // the preferred width without replacing it with a temporary viewport clamp.
   apply(preferred);
-  return {splitter,apply,syncInsets,view(value){root.dataset.libraryView=value;const categories=value==='graphics'||['saved','deleted'].includes(value)&&root.dataset.deletedCategories==='true';layout.classList.toggle('flat',!categories);observer?.disconnect();if(categories){apply(preferred);observer?.observe(layout);}const utilities=sidebar.querySelector('details.library-utilities')||content.querySelector('details.library-utilities');if(categoryTabs&&utilities){if(categories)sidebar.insertBefore(utilities,sidebar.querySelector('[data-add-category]'));else content.insertBefore(utilities,content.children[0]);}},width:()=>width};
+  return {splitter,apply,syncInsets,retire,view(value){root.dataset.libraryView=value;const categories=value==='graphics'||['saved','deleted'].includes(value)&&root.dataset.deletedCategories==='true';layout.classList.toggle('flat',!categories);if(categories){apply(preferred);observe();}else stopObserving();const utilities=sidebar.querySelector('details.library-utilities')||content.querySelector('details.library-utilities');if(categoryTabs&&utilities){if(categories){const add=sidebar.querySelector('[data-add-category]');sidebar.insertBefore(utilities,add?.parentElement===sidebar?add:null);}else content.insertBefore(utilities,content.children[0]);}},width:()=>width};
 }

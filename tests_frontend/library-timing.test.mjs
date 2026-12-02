@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {beginLibraryTiming,beginLibraryReadTiming,beginLibraryReadyTiming,libraryPaintTiming,libraryTurnTiming,measureLibraryWork} from '../custom_components/vestahome/frontend/library-timing.js';
+import {beginLibraryTiming,beginLibraryReadTiming,beginLibraryReadyTiming,beginLibraryPageRetry,beginSavedMoveTiming,libraryPaintTiming,libraryTurnTiming,measureLibraryWork} from '../custom_components/vestahome/frontend/library-timing.js';
 
 function fixture(t,search){
   const saved=new Map(['location','performance','requestAnimationFrame'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)])),debug=console.debug,logs=[],frames=[];let ticks=0;
@@ -34,6 +34,21 @@ test('Paint timing observes two frames without blocking the operation',t=>{
   assert.equal(value.logs[0][1],'paint-ready');
 });
 
+test('Stale page retry diagnostics are opt-in and omit free-form failure codes',t=>{
+  const f=fixture(t,'');beginLibraryPageRetry('saved','page')('stale_page');
+  assert.deepEqual(f.logs,[]);assert.equal(f.ticks(),0);
+  Object.defineProperty(globalThis,'location',{configurable:true,value:{search:'?vestahome_timing=1'}});
+  beginLibraryPageRetry('saved','page')(null);
+  beginLibraryPageRetry('deleted','navigation')('connected_unauthorized');
+  beginLibraryPageRetry('saved','manual')('private details');
+  beginLibraryPageRetry('private view','page')(null);
+  assert.deepEqual(f.logs.map(row=>row.slice(1)),[
+    ['saved','page','verified','10.0'],
+    ['deleted','navigation','authority-changed','10.0'],
+    ['saved','manual','failed','10.0']
+  ]);
+});
+
 test('Execute wire, decode and verification timings remain opt-in, closed and one-shot',t=>{
   const f=fixture(t,'');
   for(const stage of ['execute-wire','response-decode','receipt-verify'])beginLibraryTiming(stage)();
@@ -42,6 +57,36 @@ test('Execute wire, decode and verification timings remain opt-in, closed and on
   for(const stage of ['execute-wire','response-decode','receipt-verify']){const finish=beginLibraryTiming(stage);finish();finish();}
   assert.deepEqual(f.logs.map(row=>row[1]),['execute-wire','response-decode','receipt-verify']);
   assert.ok(f.logs.every(row=>row.length===3&&row[2]==='10.0'));
+});
+
+test('Bulk move timing distinguishes verified receipts, settlement and visible paint',t=>{
+  const f=fixture(t,'?vestahome_timing=1'),original=console.info;
+  console.info=(...args)=>f.logs.push(args);
+  t.after(()=>{console.info=original;});
+  const move=beginSavedMoveTiming('boards',2);
+  move.receipt();move.receipt();move.finish(true,()=>true);
+  assert.equal(f.logs.length,0);
+  f.frames.shift()();f.frames.shift()();
+  assert.deepEqual(JSON.parse(f.logs[0][1]),{kind:'boards',requested:2,verified:2,outcome:'settled',
+    firstReceiptMs:10,lastReceiptMs:20,settledMs:30,countPaintMs:40});
+  const incomplete=beginSavedMoveTiming('rotations',70);
+  incomplete.receipt();incomplete.finish(false,()=>false);
+  assert.deepEqual(JSON.parse(f.logs[1][1]),{kind:'rotations',requested:70,verified:1,outcome:'incomplete',
+    firstReceiptMs:10,lastReceiptMs:10,settledMs:20,countPaintMs:null});
+});
+
+test('Bulk summaries reach the integration without browser console timing opt-in',async t=>{
+  const f=fixture(t,''),reports=[];
+  const move=beginSavedMoveTiming('boards',70,summary=>reports.push(summary));
+  for(let index=0;index<70;index++)move.receipt();
+  move.finish(true,()=>true);
+  f.frames.shift()();f.frames.shift()();
+  await Promise.resolve();
+  assert.equal(reports.length,1);
+  assert.equal(reports[0].verified,70);
+  assert.equal(reports[0].outcome,'settled');
+  assert.ok(reports[0].countPaintMs>reports[0].settledMs);
+  assert.deepEqual(f.logs,[]);
 });
 
 test('Event-loop timing is opt-in and never waits for its measurement callback',t=>{

@@ -17,7 +17,8 @@ for(const code of ['protected_name','catalog_confirmation_required','catalog_rec
 export function libraryError(code) {const error=new Error(CODES.has(code)?code:'library_unavailable');error.code=error.message;return error;}
 CODES.add('library_review_limit');
 CODES.add('bulk_selection_limit');
-const READ_OPERATIONS=new Set(['policy','page_categories','page_items','get','get_boards','get_original','get_category','deleted_originals','get_original_variant','find_name','rotation_categories','rotation_items','rotation_metadata','rotation_get','rotation_get_batch','rotation_blank_source']);
+const READ_OPERATIONS=new Set(['policy','page_categories','page_items','get','get_boards','get_original','get_category','deleted_originals','get_original_variant','find_name','rotation_categories','rotation_items','rotation_metadata','rotation_metadata_batch','rotation_get','rotation_get_batch','rotation_blank_source']);
+READ_OPERATIONS.add('board_category_counts');
 function require(value) {if(!value)throw libraryError('invalid_library_response');}
 function object(value) {return value!==null&&typeof value==='object'&&!Array.isArray(value);}
 function id(value) {return typeof value==='string'&&UUID.test(value)&&value!=='00000000-0000-0000-0000-000000000000';}
@@ -52,7 +53,7 @@ export function ownedLibraryRead(request){
   if(op==='page_categories'){const {include_counts,...page}=options;return {version:2,op:'categories',...page,presentation:true};}
   if(op==='page_items')return {version:2,op:'items',...options,presentation:true};
   if(op==='get'||op==='get_original')return {version:2,op:'get',...options,presentation:true};
-  if(['get_category','get_original_variant','deleted_originals','policy','get_boards'].includes(op))return {version:2,op,...options};
+  if(['get_category','get_original_variant','deleted_originals','policy','get_boards','board_category_counts'].includes(op))return {version:2,op,...options};
   throw libraryError('owned_read_only');
 }
 
@@ -73,12 +74,19 @@ export class LibraryClient {
     throw libraryError('library_busy');
   }
   get unresolved() {return this.pending!==null&&this.pending.phase!=='committed'||this.externalPending?.()===true;}
-  async transport(action,payload,readAdmitted=false) {
+  savedMoveTransport(payload){
+    if(!this.owned||!['policy','prepare','execute'].includes(payload.op))throw libraryError('invalid_library_request');
+    // The owned writer serializes this lane. Native socket admission and the
+    // server's exact-generation transaction checks still apply.
+    return this.transport('request',payload,true,true);
+  }
+  async transport(action,payload,readAdmitted=false,savedMove=false) {
     if(!readAdmitted&&action==='request'&&READ_OPERATIONS.has(payload?.op))return this.readRequest(payload);
-    if(this.busy){const error=libraryError('library_busy');error.localAdmissionBusy=true;throw error;}
+    if(!savedMove&&this.busy){const error=libraryError('library_busy');error.localAdmissionBusy=true;throw error;}
     if(!this.hass?.callWS||this.hass.connection?.connected===false){const error=libraryError('library_unavailable');error.localUndispatched=true;throw error;}
-    const generation=this.generation,hass=this.hass;this.busy=true;
-    let release,finishResponse=()=>{};const idleTask=new Promise(resolve=>{release=resolve;});this.idleTask=idleTask;
+    const generation=this.generation,hass=this.hass;
+    let release,finishResponse=()=>{};const idleTask=new Promise(resolve=>{release=resolve;});
+    if(!savedMove){this.busy=true;this.idleTask=idleTask;}
     try {
       const request={type:'vestahome/library',action};
       if(payload!==undefined){request.payload=JSON.stringify(this.owned&&payload.version!==2?ownedLibraryRead(payload):payload);if(bytes(request.payload)>MAX_BYTES)throw libraryError('operation_too_large');}
@@ -92,7 +100,7 @@ export class LibraryClient {
       require(object(reply)&&typeof reply.payload==='string'&&bytes(reply.payload)<=MAX_BYTES);
       const finishDecode=beginLibraryTiming('response-decode');
       try{const decoded=JSON.parse(reply.payload);if(this.owned){require(object(decoded)&&Object.keys(decoded).length===2&&decoded.version===2&&Object.hasOwn(decoded,'result'));return decoded.result;}return decoded;}catch{throw libraryError('invalid_library_response');}finally{finishDecode();}
-    } catch(error) {throw libraryError(error?.code);} finally {finishResponse();this.busy=false;if(this.idleTask===idleTask)this.idleTask=null;release();}
+    } catch(error) {throw libraryError(error?.code);} finally {finishResponse();if(!savedMove){this.busy=false;if(this.idleTask===idleTask)this.idleTask=null;}release();}
   }
   status(retry=false) {return this.transport(retry?'retry':'status');}
   async readRequest(payload,check=null){
@@ -113,16 +121,16 @@ export class LibraryClient {
     try{return structuredClone(await reading);}
     finally{if(this.reads.get(key)===reading)this.reads.delete(key);}
   }
-  async readOperation(request,epoch,retired,check=null){
+  async readOperation(request,epoch,retired,check=null,savedMove=false){
     const generation=this.generation,connection=this.hass?.connection;
     const delays=[50,100,200,400,600,800,800];
     for(let attempt=0;;attempt++){
-      if(this.busy){const finish=beginLibraryTiming('read-admission');try{await Promise.race([this.waitForIdle(),retired]);}finally{finish();}}
+      if(!savedMove&&this.busy){const finish=beginLibraryTiming('read-admission');try{await Promise.race([this.waitForIdle(),retired]);}finally{finish();}}
       if(generation!==this.generation||connection!==this.hass?.connection)throw libraryError('library_session_changed');
       if(epoch!==this.readEpoch)throw libraryError('owned_cancelled');
       check?.();
       try{
-        const result=await Promise.race([this.transport('request',request,true),retired]);
+        const result=await Promise.race([savedMove?this.savedMoveTransport(request):this.transport('request',request,true),retired]);
         if(generation!==this.generation)throw libraryError('library_session_changed');
         if(epoch!==this.readEpoch)throw libraryError('owned_cancelled');
         check?.();
@@ -138,18 +146,42 @@ export class LibraryClient {
       }
     }
   }
-  async ownedPolicy(categoryPermissions=false,check=null,phase='policy-total'){
+  async ownedPolicy(categoryPermissions=false,check=null,phase='policy-total',savedMove=false){
     if(!this.owned)throw libraryError('library_unavailable');
     const finish=beginLibraryTiming(phase);
     try{
-    const value=await this.readRequest({op:'policy',...(categoryPermissions?{category_permissions:1}:{})},check);
+    const request={op:'policy',...(categoryPermissions?{category_permissions:1}:{})};
+    const value=await (savedMove?this.readOperation(request,this.readEpoch,this.readRetirement,check,true):this.readRequest(request,check));
     require(object(value)&&id(value.collection)&&count(value.generation)&&count(value.policy_revision)&&value.group===null&&value.role===null&&object(value.aliases));
     if(categoryPermissions)require(typeof value.manage_categories==='boolean');
     this.ownedWriter.restoreOriginal(value);
     return value;
     }finally{finish();}
   }
+  async boardCategoryCounts(authority,check){
+    if(!this.owned||!id(authority?.collection)||!count(authority.policy_revision))throw libraryError('connected_unauthorized');
+    const {collection,policy_revision}=authority;
+    const value=await this.readRequest({op:'board_category_counts',collection,policy_revision},check);
+    require(object(value)&&Object.keys(value).length===6&&count(value.generation)
+      &&count(value.active)&&count(value.saved_active)&&object(value.entries));
+    if(value.collection!==collection||value.policy_revision!==policy_revision)throw libraryError('connected_unauthorized');
+    const entries=Object.entries(value.entries);
+    require(entries.length<=2048&&entries.every(([key,total])=>id(key)&&count(total)&&BigInt(total)<=BigInt(value.active))
+      &&BigInt(value.saved_active)<=BigInt(value.active));
+    return value;
+  }
+  async boardObservationPage(category,observation,{previewCount=0,usersOnly=false,trashed=false,includePermissions=false}={},check){
+    const page=await this.page('page_items',{limit:32,category_id:category,trashed,include_categories:true,observation,
+      ...(previewCount?{preview_count:previewCount}:{recent:true,include_details:true}),...(usersOnly?{users_only:true}:{}),
+      ...(includePermissions?{include_permissions:true}:{})},check);
+    if(page.observation?.collection!==observation.collection||page.observation?.policy_revision!==observation.policy_revision)
+      throw libraryError('connected_unauthorized');
+    if(trashed)require(this.validateDeletedOriginals(page.deleted_originals).generation===page.generation);
+    return page;
+  }
   async page(op,options={},check=null) {
+    if(options.preview_count!==undefined&&(!this.owned||op!=='page_items'||!options.include_categories||options.trashed
+      ||!Number.isInteger(options.preview_count)||options.preview_count<1||options.preview_count>4))throw libraryError('invalid_library_request');
     if(options.include_permissions!==undefined&&(!this.owned||op!=='page_items'||typeof options.include_permissions!=='boolean'))throw libraryError('invalid_library_request');
     if(options.include_categories!==undefined&&(!this.owned||op!=='page_items'||typeof options.include_categories!=='boolean'))throw libraryError('invalid_library_request');
     if(options.recent!==undefined&&(typeof options.recent!=='boolean'||op!=='page_items'))throw libraryError('invalid_library_request');
@@ -162,13 +194,22 @@ export class LibraryClient {
     this.validatePage(op,page,options);
     if(options.include_categories){
       require(Object.hasOwn(page,'category_page'));
-      if(page.category_page!==null){this.validatePage('page_categories',page.category_page,{include_counts:true,users_only:usersOnly});require(page.category_page.generation===page.generation);}
+      if(page.category_page!==null){this.validatePage('page_categories',page.category_page,{include_counts:true,users_only:usersOnly},options.observation?128:64);require(page.category_page.generation===page.generation);}
+    }
+    if(options.preview_count){
+      const expected=page.entries.slice(0,options.preview_count);
+      require(Array.isArray(page.previews)&&page.previews.length===expected.length);
+      page.previews.forEach((row,index)=>{
+        if(row?.is_original===true)this.validateOriginal(row);else this.validateItem(row);
+        const entry=expected[index];
+        require(row.id===entry.id&&row.revision===entry.revision&&Boolean(row.is_original)===entry.is_original&&row.category_id===entry.category_id);
+      });
     }
     return page;
   }
-  validatePage(op,page,options={}) {
+  validatePage(op,page,options={},limit=64) {
     const usersOnly=options.users_only===true;
-    require(object(page)&&count(page.generation)&&Array.isArray(page.entries)&&page.entries.length<=64);
+    require(object(page)&&count(page.generation)&&Array.isArray(page.entries)&&page.entries.length<=limit);
     page.entries.forEach(entry=>{identity(entry);require(name(entry.name)&&(entry.category_id===null||id(entry.category_id)));});
     if(op==='page_items')page.entries.forEach(entry=>require(this.catalog?typeof entry.is_original==='boolean':entry.is_original===undefined));
     if(this.owned&&op==='page_items')page.entries.forEach(entry=>{if(entry.is_original)require(entry.ownership===null);else controllerOwnership(entry.ownership);});
@@ -185,11 +226,11 @@ export class LibraryClient {
     if(op==='get_original')this.validateOriginal(value);else this.validateItem(value,op==='get_category');require(value.id===identity);return value;
   }
   detail(entry) {return this.get(entry.id,entry.is_original===true?'get_original':'get');}
-  async boardDetails(entries,generation){
+  async boardDetails(entries,generation,check=null){
     if(!this.owned||!count(generation)||!Array.isArray(entries)||entries.length<1||entries.length>16
       ||entries.some(row=>!id(row?.id))||new Set(entries.map(row=>row.id)).size!==entries.length)throw libraryError('invalid_library_request');
     const expected=entries.map(row=>({id:row.id,is_original:Boolean(row.is_original)}));
-    const reply=await this.readRequest({op:'get_boards',identities:expected.map(row=>row.id),generation});
+    const reply=await this.readRequest({op:'get_boards',identities:expected.map(row=>row.id),generation},check);
     require(object(reply)&&count(reply.generation)&&Array.isArray(reply.entries)&&reply.entries.length===expected.length);
     if(reply.generation!==generation)throw libraryError('stale_page');
     reply.entries.forEach((row,index)=>{
@@ -216,7 +257,9 @@ export class LibraryClient {
   }
   async deletedOriginals() {
     if(!this.catalog)throw libraryError('invalid_library_request');
-    const value=await this.readRequest({op:'deleted_originals'});
+    return this.validateDeletedOriginals(await this.readRequest({op:'deleted_originals'}));
+  }
+  validateDeletedOriginals(value) {
     require(object(value)&&count(value.generation)&&Array.isArray(value.entries)&&value.entries.length<=30);
     const seen=new Set();for(const entry of value.entries){identity(entry);require(name(entry.name)&&id(entry.category_id)&&entry.is_original===true&&!Object.hasOwn(entry,'message')&&!seen.has(entry.id));seen.add(entry.id);}return value;
   }

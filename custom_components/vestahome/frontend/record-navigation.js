@@ -1,4 +1,27 @@
 // Shared list navigation is presentation only; callers retain reads and mutations.
+export function recordSelectAllKey(event){
+  return Boolean(event.ctrlKey)!==Boolean(event.metaKey)&&!event.altKey&&!event.shiftKey
+    &&!event.isComposing&&!event.repeat&&event.key.toLowerCase()==='a';
+}
+
+export function recordSelection(entries,current,identity,{toggle=false,range=false,anchor=null,eligible=()=>true}={}){
+  const ids=entries.map(entry=>entry.id),index=ids.indexOf(identity);
+  if(index<0)return null;
+  const available=new Set(entries.filter(eligible).map(entry=>entry.id));
+  const selected=new Set([...current].filter(id=>available.has(id)));
+  const start=ids.indexOf(anchor);
+  if(range&&start>=0){
+    if(!toggle)selected.clear();
+    for(const id of ids.slice(Math.min(start,index),Math.max(start,index)+1))if(available.has(id))selected.add(id);
+  }else{
+    if(!toggle)selected.clear();
+    if(selected.has(identity))selected.delete(identity);
+    else if(available.has(identity))selected.add(identity);
+    anchor=identity;
+  }
+  return {identities:ids.filter(id=>selected.has(id)),anchor};
+}
+
 export function recordNavigationIndex(key,index,count,pageSize=5){
   if(!count)return null;
   const next=key==='ArrowDown'?index+1:key==='ArrowUp'?index-1:key==='Home'?0:key==='End'?count-1:key==='PageDown'?index+pageSize:key==='PageUp'?index-pageSize:null;

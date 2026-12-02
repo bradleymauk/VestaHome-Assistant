@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {withRecordDom,recordNode} from './record-test-dom.mjs';
 import {LibraryClient} from '../custom_components/vestahome/frontend/library-client.js';
 import {LibraryNames} from '../custom_components/vestahome/frontend/library-names.js';
+import {addCategoryOnEnter} from '../custom_components/vestahome/frontend/category-name-feedback.js';
 import {RotationEditor} from '../custom_components/vestahome/frontend/rotation-editor.js';
 import {RotationDraftReview} from '../custom_components/vestahome/frontend/rotation-draft-review.js';
 import {RotationCategories} from '../custom_components/vestahome/frontend/rotation-categories.js';
@@ -110,7 +111,7 @@ for(const mode of ['verified','paginated','stale-cursor','invalid-delta','replac
 }));
 
 test('Save-picker Add retains form input and draft, creates at the root, selects the confirmed new category and saves once',()=>fixture(async({editor,state,frames,openSave,fields,chooseAdd})=>{
-  const {pending,dialog}=await openSave(),controls=fields(dialog),before=editor.draftSnapshot(),requestCount=frames.length;controls.name.value='New rotation';const child=await chooseAdd(dialog);assert.equal(frames.length,requestCount);assert.notEqual(child,dialog);assert.equal(child.querySelector('input').value,'');assert.equal(controls.save.disabled,true);child.querySelector('input').value='  Weather  ';child.querySelector('footer').children[1].click();await flush();
+  const {pending,dialog}=await openSave(),controls=fields(dialog),before=editor.draftSnapshot(),requestCount=frames.length;controls.name.value='New rotation';const child=await chooseAdd(dialog);assert.equal(frames.length,requestCount);assert.notEqual(child,dialog);const {name,save}=fields(child);assert.equal(name.value,'');assert.equal(save.disabled,true);assert.equal(controls.save.disabled,true);name.value='  Weather  ';name.oninput();save.click();await flush();
   const created=state.categories.find(row=>row.name==='Weather');assert.equal(created.parent,root);assert.equal(controls.category.value,created.id);assert.equal(controls.name.value,'New rotation');assert.equal(editor.draftSnapshot(),before);assert.equal(editor.reviewDialog,dialog);assert.equal(controls.save.disabled,false);
   const execute=frames.findIndex(row=>row.op==='execute'&&row.command==='rotation_add_category');
   assert.equal(frames[execute].delta,1);assert.deepEqual(frames.slice(execute+1).map(row=>row.op),['policy']);
@@ -119,7 +120,7 @@ test('Save-picker Add retains form input and draft, creates at the root, selects
 
 test('An unverifiable category delta rereads verified categories and items without resending',()=>fixture(async({state,frames,openSave,fields,chooseAdd})=>{
   state.mode='invalid-delta';const {pending,dialog}=await openSave(),child=await chooseAdd(dialog);
-  child.querySelector('input').value='Fallback category';child.querySelector('footer').children[1].click();await flush();
+  const name=child.querySelector('input');name.value='Fallback category';name.oninput();child.querySelector('footer').children[1].click();await flush();
   const created=state.categories.find(row=>row.name==='Fallback category'),execute=frames.findIndex(row=>row.op==='execute');
   assert.equal(fields(dialog).category.value,created.id);assert.equal(fields(dialog).save.disabled,false);
   assert.deepEqual(frames.slice(execute+1).map(row=>row.op),['policy','rotation_categories','policy','policy','rotation_items']);
@@ -128,15 +129,15 @@ test('An unverifiable category delta rereads verified categories and items witho
 
 test('Cancelling nested Add retains Save form name/category; cancelling Save does not delete a committed empty category',()=>fixture(async({state,frames,openSave,fields,chooseAdd})=>{
   const {pending,dialog}=await openSave(),controls=fields(dialog);controls.name.value='Uncommitted';controls.category.value=folder;const child=await chooseAdd(dialog);child.querySelector('footer').children[0].click();await flush();assert.equal(controls.name.value,'Uncommitted');assert.equal(controls.category.value,folder);assert.equal(frames.some(row=>row.op==='execute'),false);
-  const second=await chooseAdd(dialog);second.querySelector('input').value='Kept empty';second.querySelector('footer').children[1].click();await flush();controls.cancel.click();assert.equal(await pending,false);assert.ok(state.categories.some(row=>row.name==='Kept empty'));assert.equal(state.source.name,'Existing');
+  const second=await chooseAdd(dialog),name=second.querySelector('input');name.value='Kept empty';name.oninput();second.querySelector('footer').children[1].click();await flush();controls.cancel.click();assert.equal(await pending,false);assert.ok(state.categories.some(row=>row.name==='Kept empty'));assert.equal(state.source.name,'Existing');
 }));
 
 test('Closing the editor retires both nested dialogs and cannot create or save after a delayed naming callback',()=>fixture(async({editor,frames,openSave,fields,chooseAdd})=>{
-  const {pending,dialog}=await openSave();const child=await chooseAdd(dialog);editor.close();await flush();assert.equal(await pending,false);assert.equal(dialog.open,false);assert.equal(child.open,false);assert.equal(editor.reviewDialogs.size,0);child.querySelector('input').value='Late';child.querySelector('footer').children[1].click();await flush();assert.equal(frames.some(row=>row.op==='prepare'),false);assert.equal(fields(dialog).name.value,'');
+  const {pending,dialog}=await openSave();const child=await chooseAdd(dialog);editor.close();await flush();assert.equal(await pending,false);assert.equal(dialog.open,false);assert.equal(child.open,false);assert.equal(editor.reviewDialogs.size,0);const name=child.querySelector('input');name.value='Late';name.oninput();child.querySelector('footer').children[1].click();await flush();assert.equal(frames.some(row=>row.op==='prepare'),false);assert.equal(fields(dialog).name.value,'');
 }));
 
 for(const mode of ['unknown','role-cancel'])test(mode+' category creation cannot dispatch the dependent rotation save',()=>fixture(async({state,client,frames,openSave,chooseAdd})=>{
-  state.mode=mode;const {pending,dialog}=await openSave(),child=await chooseAdd(dialog);child.querySelector('input').value='Name '+mode;const rejected=pending.catch(()=>false);child.querySelector('footer').children[1].click();await flush();assert.equal(await rejected,false);assert.equal(frames.some(row=>row.op==='execute'&&row.command==='rotation_save'),false);if(mode==='unknown')assert.equal(client.pending.phase,'unknown');else assert.equal(client.pending,null);
+  state.mode=mode;const {pending,dialog}=await openSave(),child=await chooseAdd(dialog),name=child.querySelector('input');name.value='Name '+mode;name.oninput();const rejected=pending.catch(()=>false);child.querySelector('footer').children[1].click();await flush();assert.equal(await rejected,false);assert.equal(frames.some(row=>row.op==='execute'&&row.command==='rotation_save'),false);if(mode==='unknown')assert.equal(client.pending.phase,'unknown');else assert.equal(client.pending,null);
 }));
 
 async function gesture(editor){await editor.browser.read(()=>{});const row=editor.browser.host.querySelector('[data-record]'),data={types:[],clearData(){this.types=[];},setData(type,value){this.types.push(type);this.payload=value;},getData(){return this.payload;}};const value=editor.browser.records.get(source);editor.browser.startDrag(value,row,{target:row,dataTransfer:data,preventDefault(){assert.fail('Drag rejected');},stopPropagation(){}});return data;}
@@ -150,6 +151,34 @@ test('Cancelled drop naming and foreign payloads create nothing',()=>fixture(asy
   let data=await gesture(editor);editor.categories.name=async()=>null;await editor.categories.add.ondrop({target:editor.categories.add,dataTransfer:data,preventDefault(){},stopPropagation(){}});assert.equal(frames.some(row=>row.op==='execute'),false);
   data=await gesture(editor);data.payload='foreign';await editor.categories.add.ondrop({target:editor.categories.add,dataTransfer:data,preventDefault(){assert.fail('Foreign drop accepted');},stopPropagation(){}});assert.equal(frames.some(row=>row.op==='execute'),false);
 }));
+
+test('Drop naming keeps the dialog open and sends no write for a case or whitespace duplicate',()=>fixture(async({editor,frames,fields})=>{
+  const data=await gesture(editor),pending=editor.categories.add.ondrop({target:editor.categories.add,dataTransfer:data,preventDefault(){},stopPropagation(){}});
+  await flush();const dialog=editor.reviewDialog,{name,save,cancel}=fields(dialog);
+  name.value='  fAmIlY  ';name.oninput();assert.equal(save.disabled,true);assert.equal(name.getAttribute('aria-invalid'),'true');
+  name.onkeydown({key:'Enter',preventDefault(){},stopPropagation(){}});assert.equal(editor.reviewDialog,dialog);assert.equal(frames.some(row=>row.op==='prepare'||row.op==='execute'),false);
+  cancel.click();await pending;assert.equal(frames.some(row=>row.op==='prepare'||row.op==='execute'),false);
+}));
+
+test('Category Enter activates only the enabled Add action once',()=>{
+  let clicks=0;
+  const add={disabled:true,click(){clicks++;}};
+  const press=options=>{
+    const event={key:'Enter',defaultPrevented:false,stopped:false,
+      preventDefault(){this.defaultPrevented=true;},stopPropagation(){this.stopped=true;},...options};
+    addCategoryOnEnter(event,add);
+    return event;
+  };
+  assert.equal(press().defaultPrevented,true);
+  assert.equal(clicks,0);
+  add.disabled=false;
+  assert.equal(press().stopped,true);
+  assert.equal(clicks,1);
+  assert.equal(press({repeat:true}).defaultPrevented,true);
+  for(const options of [{isComposing:true},{keyCode:229},{ctrlKey:true},{shiftKey:true},{key:'Escape'}])
+    assert.equal(press(options).defaultPrevented,false);
+  assert.equal(clicks,1);
+});
 
 test('Source changes after category creation leave the new empty category and never issue a move/retry',()=>fixture(async({editor,state,frames})=>{
   const data=await gesture(editor);editor.categories.name=async()=> 'Empty after conflict';let creates=0;state.hook=request=>{if(request.op==='rotation_items'&&creates)state.source={...state.source,revision:'6'};if(request.op==='execute'&&request.command==='rotation_add_category')creates++;};

@@ -108,24 +108,38 @@ async def test_calendar_service_enforces_real_ha_entity_permissions(hass, native
     assert len(result) == 1 and len(state.workers) == 1
 
 
-async def test_registered_calendar_filters_private_terminal_other_target_and_retains_rename(
+async def test_registered_calendar_shows_scheduler_and_filters_terminal_and_other_target(
     hass, playground, native_calendar
 ):
     state = native_calendar
-    public = row(state.target)
-    private = row(state.target, ownership=dict(private=True), local="2030-01-01T13:00")
+    public = row(
+        state.target,
+        ownership=dict(private=False, creator=None),
+        repeat="weekly",
+        message={"kind": "rotation"},
+    )
+    private = row(
+        state.target,
+        ownership=dict(private=True, creator="vestahome_assistant"),
+        local="2030-01-01T13:00",
+        repeat="daily",
+        message={"kind": "rotation"},
+    )
     other = row(str(uuid4()))
     terminal = row(state.target, state="missed")
     state.rows[:] = [public, private, other, terminal]
     start = datetime(2030, 1, 1, tzinfo=UTC)
     before = await events(hass, state.entity_id, start, start + timedelta(days=1))
-    assert len(before) == 1
+    assert len(before) == 2
     assert before[0]["summary"] == "Scheduled board publication"
     assert dt_util.parse_datetime(before[0]["start"]) == start + timedelta(hours=12)
     assert dt_util.parse_datetime(before[0]["end"]) == start + timedelta(hours=12, minutes=1)
-    assert not before[0].get("description") and not before[0].get("location")
+    description = f"Target board: {playground.title}\nScheduled by: VestaHome Assistant"
+    assert before[0]["description"] == description + "\nRepeats: Weekly\nPublication type: Rotation"
+    assert before[1]["summary"] == "Private scheduled publication"
+    assert before[1]["description"] == description + "\nRepeats: Daily"
     wire = json.dumps(before)
-    assert all(value["id"] not in wire for value in (private, other, terminal))
+    assert all(value["id"] not in wire for value in (other, terminal))
     assert "ownership" not in wire and "target_id" not in wire
     registry = entity_registry.async_get(hass)
     prior = registry.async_get(state.entity_id)
@@ -265,9 +279,11 @@ async def test_registered_calendar_composes_real_sql_privacy_and_retains_ledger(
     fixture = sql_calendar
     start = datetime(2030, 1, 1, tzinfo=UTC)
     result = await events(hass, fixture.state.entity_id, start, start + timedelta(days=1))
-    assert len(result) == 1
+    assert len(result) == 2
     assert dt_util.parse_datetime(result[0]["start"]) == start + timedelta(hours=12)
-    assert fixture.before["entries"][1]["id"] not in json.dumps(result)
+    assert result[1]["summary"] == "Private scheduled publication"
+    assert "Scheduled by:" not in result[1]["description"]
+    assert "message" not in json.dumps(result)
     assert await fixture.library.service._read(fixture.store.snapshot) == fixture.before
     assert not fixture.library.service._gateway_fences
 

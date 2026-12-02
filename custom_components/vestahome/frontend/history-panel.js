@@ -1,8 +1,7 @@
 import {validateMessage} from './editor.js';
 import {RotationHistory} from './rotation-history.js';
 import {historyCapturedTime as capturedTime} from './library-client.js';
-import {UI_LABELS} from './board-labels.js';
-import {BOARD_LABELS,ROTATION_LABELS} from './board-labels.js';
+import {UI_LABELS,ROTATION_LABELS} from './board-labels.js';
 import {BoardHover} from './board-hover.js';
 import {trashButton} from './library-icons.js';
 import {dialogChrome,confirmDialogOnEnter} from './dialog-chrome.js';
@@ -10,16 +9,15 @@ import {friendlyDateTime,fullDateTime} from './date-display.js';
 import {authorBadge,appendAuthorPreview} from './author-badge.js';
 import {recordIdentity,recordTargetBit} from './record-identity.js';
 import {appendRecordListFrame} from './record-row.js';
-import {recordNavigationIndex,recordPageSize} from './record-navigation.js';
+import {recordNavigationIndex,recordPageSize,recordSelectAllKey,recordSelection} from './record-navigation.js';
 import {buttonFamily} from './button-families.js';
 import {boardFeedback} from './board-feedback.js';
 import {observeQuietly} from './quiet-observation.js';
 import {themedTooltip} from './themed-tooltip.js';
-import {reconcileCategoryRows} from './library-layout.js';
+import {matchesProjectionValue,reconcileCategoryRows,retainedProjectionRow} from './library-layout.js';
+import {recordReadCurrent,retainRecordPreview,retainRecordSelection} from './record-read-scope.js';
 
-export function historyCaptureWarning(status){
-  return status==='failed'?' History save was not confirmed. Open History to review storage; do not republish solely to repair History.':'';
-}
+export {historyCaptureWarning} from './board-feedback.js';
 
 const failure=code=>Object.assign(new Error('History is unavailable. Refresh before continuing.'),{code});
 const require=value=>{if(!value)throw failure('invalid_history_response');};
@@ -34,13 +32,9 @@ function summary(value) {
   require(['physical','playground','observed','unknown'].includes(value.source)&&capturedTime(value.published_utc));
 }
 
-export function historySelection(entries,current,identity,{ctrlKey=false,shiftKey=false,anchor=null}={}) {
-  const ids=entries.map(entry=>entry.id),index=ids.indexOf(identity);require(index>=0);
-  const selected=new Set([...current].filter(value=>ids.includes(value)));
-  if(shiftKey&&ids.includes(anchor)) {if(!ctrlKey)selected.clear();const start=ids.indexOf(anchor);for(const value of ids.slice(Math.min(start,index),Math.max(start,index)+1))selected.add(value);}
-  else if(ctrlKey) {if(selected.has(identity))selected.delete(identity);else selected.add(identity);anchor=identity;}
-  else {selected.clear();selected.add(identity);anchor=identity;}
-  return {identities:ids.filter(value=>selected.has(value)),anchor};
+export function historySelection(entries,current,identity,{ctrlKey=false,metaKey=false,shiftKey=false,anchor=null}={}) {
+  const selection=recordSelection(entries,current,identity,{toggle:ctrlKey||metaKey,range:shiftKey,anchor});
+  require(selection);return selection;
 }
 
 export function historyDeletion(scope,identities,operationId) {
@@ -115,14 +109,14 @@ export class HistoryClient {
 export class HistoryPanel {
   constructor(workspace,metadata,renderer) {
     this.workspace=workspace;this.metadata=metadata;this.renderer=renderer;this.client=new HistoryClient(workspace.values);this.epoch=0;this.working=false;
-    this.button=workspace.shadowRoot.querySelector('[data-history]');this.button.disabled=false;this.button.title=UI_LABELS.History;this.button.setAttribute('aria-label',UI_LABELS.History);this.button.onclick=()=>this.open();
+    this.button=workspace.shadowRoot.querySelector('[data-open-manage]');
     this.dialog=document.createElement('dialog');this.dialog.className='history-panel';this.dialog.setAttribute('aria-labelledby','history-title');this.dialog.dataset.publishHistory='';
     this.dialog.innerHTML=`<h2 id="history-title">${UI_LABELS.History}</h2><p>Boards and rotations · newest first · last 30 across all boards. Select to preview; Ctrl toggles and Shift extends the selection.</p><p data-notice role="status" aria-live="polite"></p><div data-entries role="listbox" aria-label="Board History" aria-multiselectable="true"></div><section data-detail hidden><div class="board" data-preview role="img"></div></section><footer><span data-count aria-live="polite"></span><button data-refresh>refresh</button><button data-initialize hidden>Initialize History</button><button data-upgrade hidden>Upgrade History</button><button data-check hidden>Check original deletion</button><button data-delete-selected hidden disabled>${UI_LABELS.DeleteTitleCase}</button><button data-close>Close</button><button data-load class="primary" disabled>${UI_LABELS.UseInPlayground}</button></footer>`;
     workspace.shadowRoot.append(this.dialog);
     this.rotationHistory=new RotationHistory(this);
     this.q('[data-entries]').tabIndex=-1;
     this.detail=this.q('[data-detail]');this.previewElement=this.q('[data-preview]');this.q('[data-load]').hidden=true;
-    trashButton(this.q('[data-delete-selected]'),BOARD_LABELS.DeleteManageItems);
+    trashButton(this.q('[data-delete-selected]'),UI_LABELS.DeleteSelectedHistoryEntries);
     this.hover=new BoardHover(this.dialog,(board,message)=>renderer(board,message.bits.flat(),metadata.display,-1,[],'History preview'),{escapeThrough:()=>Boolean(this.manager?.dialog.open),settled:()=>this.manager?.historyWatch?.poke()});
     this.confirm=document.createElement('dialog');this.confirm.setAttribute('aria-labelledby','history-initialize-title');
     this.confirm.innerHTML=`<h2 id="history-initialize-title"></h2><p data-confirm-description></p><footer><button data-cancel autofocus>${UI_LABELS.Cancel}</button><button data-confirm></button></footer>`;
@@ -195,8 +189,8 @@ export class HistoryPanel {
   }
   observe(){
     if(this.working||this.previewRead||this.observation||this.client.busy||!this.dialog.open||this.confirm.open||this.client.pending||!this.scope||!this.workspace.isConnected)return;
-    const epoch=this.epoch,scope=this.scope,selection=this.selection,preview=this.preview,generation=this.client.generation,connection=this.workspace._hass?.connection;
-    const current=()=>epoch===this.epoch&&scope===this.scope&&selection===this.selection&&preview===this.preview&&generation===this.client.generation&&connection===this.workspace._hass?.connection&&this.dialog.open&&this.workspace.isConnected&&!this.working&&!this.confirm.open&&!this.client.pending;
+    const scope=this.scope,selection=this.selection,preview=this.preview;
+    const current=recordReadCurrent(this,this.dialog,()=>scope===this.scope&&selection===this.selection&&preview===this.preview&&!this.working&&!this.confirm.open&&!this.client.pending);
     return observeQuietly(this,{current,read:async()=>await this.rotationHistory?.page()??await this.client.list(),
       apply:page=>{if(JSON.stringify(page)!==JSON.stringify(scope)){this.adopt(page,{retain:true});this.controls();}},
       failed:error=>{this.readFailed(error);this.controls();}});
@@ -224,8 +218,8 @@ export class HistoryPanel {
       tooltipDate.textContent = fullDateTime(entry.published_utc);
       tooltip.append(authorBadge(entry.author, {accent: entry.author_accent, showTooltip: false}), tooltipDate);
       themedTooltip(date, tooltip);
-      choice.setAttribute('aria-description',entry.kind==='rotation'?ROTATION_LABELS.RotationHistoryPublished:entry.source==='playground'?'Playground':entry.source==='observed'?'Observed physical board':'Published physical board');buttonFamily(choice,'Secondary');choice.append(authorBadge(entry.author,{accent:entry.author_accent}),label);
-      const actions=document.createElement('div'),metadata=document.createElement('span');metadata.className='history-record-target';metadata.append(badge);actions.className='history-actions';actions.setAttribute('role','group');actions.setAttribute('aria-label',`${entry.target_name} actions`);appendRecordListFrame(row,choice,metadata,actions,{selectionClass:'record-row-selection'});
+      choice.setAttribute('aria-description',entry.kind==='rotation'?ROTATION_LABELS.RotationHistoryPublished:entry.source==='playground'?'Playground':entry.source==='observed'?'Observed physical board':'Published physical board');buttonFamily(choice,'Secondary');choice.append(badge,authorBadge(entry.author,{accent:entry.author_accent}),label);
+      const actions=document.createElement('div');actions.className='history-actions';actions.setAttribute('role','group');actions.setAttribute('aria-label',`${entry.target_name} actions`);appendRecordListFrame(row,choice,null,actions,{selectionClass:'record-row-selection'});
       for(const [action,text] of [['delete',UI_LABELS.DeleteTitleCase],['load',entry.kind==='rotation'?ROTATION_LABELS.UseInLibrary:UI_LABELS.UseInPlayground]]) {
         const button=document.createElement('button');button.type='button';button.dataset.rowAction=action;button.textContent=text;button.setAttribute('aria-label',`${text}: ${entry.target_name}`);
         if(action==='delete')trashButton(button,`${text}: ${entry.target_name}`);else{button.className='primary';buttonFamily(button,'Primary');}
@@ -241,8 +235,9 @@ export class HistoryPanel {
     const context=JSON.stringify([page.store_id,page.schema_version,page.collection,page.policy_revision,this.epoch,this.client.generation,this.metadata.display,[...this.workspace.values],this.workspace.specialBit,new Date().toDateString()]);
     const sameContext=retain&&this.historyContext===context&&this.historyConnection===this.workspace._hass?.connection&&this.historyRenderer===this.renderer;
     const focusedRow=retain?focused?.closest?.('.history-row'):null,focusId=focusedRow?.dataset.identity,focusAction=focused?.dataset?.rowAction;
-    const selection=sameContext?new Set(page.entries.filter(entry=>this.selection?.has(entry.id)).map(entry=>entry.id)):new Set();
-    const selected=sameContext&&this.selected&&page.entries.find(entry=>entry.id===this.selected.id&&JSON.stringify(entry)===this.historyRows?.get(entry.id)?.signature);
+    const selection=retainRecordSelection(page.entries,this.selection,sameContext);
+    const nextSelected=page.entries.find(entry=>entry.id===this.selected?.id);
+    const selected=retainRecordPreview(nextSelected,sameContext,entry=>matchesProjectionValue(this.historyRows?.get(entry.id)?.signature,JSON.stringify(entry)));
     const anchor=sameContext&&page.entries.some(entry=>entry.id===this.anchor)?this.anchor:null;
     // Retire an in-flight hover's paint before its retained row receives a new scope.
     this.hover?.cancel();this.scope=page;this.selection=selection;this.anchor=anchor;
@@ -251,8 +246,8 @@ export class HistoryPanel {
     this.q('[data-initialize]').hidden=page.initialized!==false;this.q('[data-upgrade]').hidden=page.schema_version>=3;
     const records=new Map();
     for(const [index,entry]of page.entries.entries()){
-      const signature=JSON.stringify(entry),prior=sameContext?this.historyRows?.get(entry.id):null;
-      const binding=prior?.signature===signature&&prior.row.parentElement===host?prior:{signature,entry,index,scope:page,epoch:this.epoch};
+      const signature=JSON.stringify(entry),prior=retainedProjectionRow(this.historyRows,entry.id,host,sameContext);
+      const binding=prior?.signature===signature?prior:{signature,entry,index,scope:page,epoch:this.epoch};
       Object.assign(binding,{entry,index,scope:page,epoch:this.epoch,generation:this.client.generation,connection:this.workspace._hass?.connection});
       binding.row??=HistoryPanel.prototype.createHistoryRow.call(this,binding);records.set(entry.id,binding);
     }
@@ -274,7 +269,7 @@ export class HistoryPanel {
     if(event.key==='Delete'){if(event.repeat||event.ctrlKey||event.metaKey||event.shiftKey)return;event.preventDefault();event.stopPropagation?.();if(!this.selection?.has(entry.id))this.selection=new Set([entry.id]);this.ask('delete',null,event.currentTarget.querySelector?.('[data-history-select]')||event.currentTarget);return;}
     if(event.key===' '&&event.repeat)return;
     const modifier=Boolean(event.ctrlKey||event.metaKey);
-    if(modifier&&event.key.toLowerCase()==='a'){event.preventDefault();this.selection=new Set(entries.map(value=>value.id));this.anchor=entry.id;this.clear();this.controls();return;}
+    if(recordSelectAllKey(event)){event.preventDefault();event.stopPropagation?.();this.selection=new Set(entries.map(value=>value.id));this.anchor=entry.id;this.clear();this.controls();return;}
     const host=this.q('[data-entries]');let next=recordNavigationIndex(event.key,index,entries.length,recordPageSize(host,host.children[index]));
     if(next===null){if(event.key!==' ')return;next=index;}
     event.preventDefault();const row=host.children[next];
@@ -297,12 +292,12 @@ export class HistoryPanel {
     // latest intent keep obsolete previews from blocking keys or queuing work.
     // Foreground run() retires this owner before its normal admission fences.
     if(this.client.pending||this.confirm?.open||!this.dialog.open||!this.workspace.isConnected||this.workspace._hass?.connection?.connected===false)return Promise.resolve();
-    this.previewRequest={selected,scope:this.scope,selection:this.selection,version:this.previewVersion,epoch:this.epoch,generation:this.client.generation,connection:this.workspace._hass?.connection};
+    this.previewRequest={selected,scope:this.scope,selection:this.selection,version:this.previewVersion,current:recordReadCurrent(this,this.dialog)};
     if(this.previewRead)return this.previewRead;
     const drain=Promise.resolve().then(async()=>{
       while(this.previewRequest){
         const next=this.previewRequest;this.previewRequest=null;
-        const current=()=>next.version===this.previewVersion&&next.epoch===this.epoch&&next.scope===this.scope&&next.selection===this.selection&&this.selection?.size===1&&this.selection.has(next.selected.id)&&next.generation===this.client.generation&&next.connection===this.workspace._hass?.connection&&next.connection?.connected!==false&&this.dialog.open&&this.workspace.isConnected&&!this.working&&!this.confirm?.open&&!this.client.pending;
+        const current=()=>next.current()&&next.version===this.previewVersion&&next.scope===this.scope&&next.selection===this.selection&&this.selection?.size===1&&this.selection.has(next.selected.id)&&!this.working&&!this.confirm?.open&&!this.client.pending;
         const valid=()=>{if(!current())throw failure('history_session_changed');};
         try{
           this.hover?.cancel();if(this.observation)await this.observation;if(this.client.readDrain)await this.client.readDrain;if(!current())continue;

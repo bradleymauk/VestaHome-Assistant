@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withRecordDom} from './record-test-dom.mjs';
 import {scheduleRenderFixture} from './schedule-render-fixture.mjs';
+import {ownScheduleCancel} from '../custom_components/vestahome/frontend/schedule-panel.js';
 
 const fixture=action=>withRecordDom(async document=>{const f=scheduleRenderFixture(document);try{await action(f);}finally{f.cleanup();}});
 const choice=row=>row.querySelector('.schedule-select');
@@ -52,6 +53,85 @@ test('Remaining multi-selection hides row actions and the retained preview witho
   f.panel.cancelSelection=new Set([ids[1]]);f.panel.syncCancelSelection();assert.equal(preview.hidden,false);assert.equal(f.host.querySelector('.schedule-inline-preview'),preview);
 }));
 
+test('Ctrl-click adds to the ordinary selection and shrinking reads only the surviving preview',()=>fixture(async f=>{
+  await f.select(0);
+  const [a,b]=f.host.children,old=a.querySelector('.schedule-inline-preview');
+  await choice(b).onclick({ctrlKey:true});
+  assert.deepEqual([...f.panel.cancelSelection],[a.dataset.identity,b.dataset.identity]);
+  assert.equal(old.hidden,true);assert.equal(choice(a).getAttribute('aria-expanded'),'false');
+  await choice(a).onclick({ctrlKey:true});
+  assert.equal(a.querySelector('.schedule-inline-preview'),null);
+  assert.equal(choice(a).getAttribute('aria-selected'),'false');
+  assert.equal(choice(b).getAttribute('aria-selected'),'true');
+  assert.equal(choice(b).getAttribute('aria-expanded'),'true');
+  assert.equal(f.reads.at(-1).id,b.dataset.identity);
+  await choice(b).onclick({ctrlKey:true});
+  assert.equal(choice(b).getAttribute('aria-selected'),'false');
+  assert.equal(choice(b).getAttribute('aria-expanded'),'false');
+  assert.deepEqual(f.writes,[]);
+}));
+
+test('Scheduled edit opens inside the schedule surface and clears the read-only preview',()=>fixture(async f=>{
+  await f.select(0);
+  const {panel,host}=f;
+  host.after(panel.edit);
+  panel.edit.show=()=>{panel.edit.open=true;};
+  panel.edit.showModal=()=>assert.fail('Schedule editing must stay in the Schedule surface');
+  panel.presentEditor();
+  assert.equal(panel.edit.parentElement,panel.dialog);
+  assert.equal(panel.edit.open,true);
+  assert.equal(host.inert,true);
+  assert.equal(host.querySelector('.schedule-inline-preview'),null);
+  assert.equal(choice(host.children[0]).getAttribute('aria-expanded'),'false');
+  ownScheduleCancel({preventDefault(){},stopPropagation(){}},panel.dialog,panel.edit,panel.confirm);
+  assert.equal(panel.edit.open,false);
+  assert.equal(panel.dialog.open,true);
+  assert.deepEqual(f.writes,[]);
+}));
+
+test('Rapid Ctrl-click while a preview read is pending keeps selection and paints only the survivor',()=>fixture(async f=>{
+  const [a,b]=f.host.children,original=f.panel.client.request,held=deferred(),started=deferred();
+  f.panel.client.request=async request=>{if(request.id===a.dataset.identity){started.resolve();await held.promise;}return original(request);};
+  const open=f.select(0);
+  await started.promise;
+  await choice(b).onclick({ctrlKey:true});
+  assert.equal(f.panel.cancelSelection.size,2);
+  const shrink=choice(a).onclick({ctrlKey:true});
+  assert.equal(choice(a).getAttribute('aria-selected'),'false');
+  assert.equal(choice(b).getAttribute('aria-selected'),'true');
+  assert.equal(f.host.querySelector('.schedule-inline-preview'),null);
+  held.resolve();
+  await Promise.all([open,shrink]);
+  assert.equal(a.querySelector('.schedule-inline-preview'),null);
+  assert.equal(choice(b).getAttribute('aria-expanded'),'true');
+  assert.deepEqual(f.reads.map(read=>read.id),[a.dataset.identity,b.dataset.identity]);
+  assert.deepEqual(f.writes,[]);
+}));
+
+test('Schedule edit marks the current row action only after a verified response',()=>fixture(async f=>{
+  const {panel,host}=f,id=panel.page.entries[0].id;
+  const definition={target_id:'target-a',local:'2027-01-01T12:00',repeat:'daily'};
+  panel.page.connected=false;
+  let adopted;
+  panel.adopt=page=>{adopted=page;};
+  panel.capture={id,definition,connection:panel.workspace._hass.connection,epoch:panel.epoch,scope:panel.page};
+  panel.edit.open=true;
+  panel.edit.querySelector=selector=>({value:definition[{'[data-target]':'target_id','[data-local]':'local','[data-repeat]':'repeat'}[selector]]});
+  const response=deferred();
+  panel.client.change=async request=>{f.writes.push(request);return response.promise;};
+  const save=panel.save();
+  assert.equal(panel.edit.open,true);
+  assert.equal(action(host.children[0],'edit').dataset.savedFeedback,undefined);
+  assert.equal(f.writes[0].op,'edit');
+  const verified=structuredClone(panel.page);
+  response.resolve(verified);
+  await save;
+  assert.equal(adopted,verified);
+  assert.equal(panel.edit.open,false);
+  assert.equal(action(host.children[0],'edit').dataset.savedFeedback,'');
+  action(host.children[0],'edit').closest('dialog').listeners.get('close')();
+}));
+
 test('Four cancellation settlement preserves survivor preview, action focus and scroll through foreground cleanup',()=>fixture(async f=>{
   await f.select();const rows=[...f.host.children],button=action(rows.at(-1),'edit'),preview=f.host.querySelector('.schedule-inline-preview'),before=f.stats();
   f.root.activeElement=button;f.host.scrollTop=235;f.host.scrollLeft=19;
@@ -62,9 +142,16 @@ test('Four cancellation settlement preserves survivor preview, action focus and 
   assert.equal(f.writes.length,1);assert.equal(f.writes[0].op,'delete_selected');assert.equal(f.writes[0].entries.length,4);assert.equal(f.panel.scheduleRows.size,28);
 }));
 
-test('Retained action callbacks dispatch the current generation and reject now-forbidden or claimed actions',()=>fixture(async f=>{
-  const row=f.host.children[0],button=action(row,'delete');f.adopt();await button.onclick();
-  assert.equal(f.writes.length,1);assert.equal(f.writes[0].generation,'2');assert.equal(f.writes[0].id,f.page.entries[0].id);
+test('Single cancellation reviews the exact row, dismisses without writing and discards a stale review',()=>fixture(async f=>{
+  const row=f.host.children[0],button=action(row,'delete'),id=f.panel.page.entries[0].id;
+  f.adopt();button.onclick();assert.equal(f.panel.confirm.open,true);assert.equal(f.writes.length,0);
+  f.panel.confirm.close();await f.panel.confirmChoice();assert.equal(f.writes.length,0);
+  button.onclick();f.adopt(page=>{page.entries[0].revision++;});
+  await f.panel.confirmChoice();assert.equal(f.writes.length,0);
+  button.onclick();f.panel.page.entries[0].revision++;
+  await f.panel.confirmChoice();assert.equal(f.writes.length,0);
+  button.onclick();await f.panel.confirmChoice();await f.panel.confirmChoice();
+  assert.equal(f.writes.length,1);assert.equal(f.writes[0].generation,'3');assert.equal(f.writes[0].id,id);
   const remaining=f.host.children[0],cancel=action(remaining,'delete');
   f.adopt(page=>{page.entries[0].can_cancel=false;page.entries[0].can_edit=false;});
   assert.equal(cancel.disabled,true);assert.equal(action(remaining,'edit').disabled,true);await cancel.onclick();assert.equal(f.writes.length,1);
@@ -83,6 +170,22 @@ test('A newly redacted selected row removes private preview and attribution, den
   assert.equal(f.host.children[0],row);assert.equal(row.querySelector('.schedule-inline-preview'),null);assert.equal(choice(row).querySelector('.author-badge'),null);
   assert.ok(choice(row).querySelector('[data-board-status="private"]'));assert.equal(action(row,'edit').disabled,true);assert.equal(action(row,'delete').disabled,true);
   await choice(row).onclick({});assert.equal(f.reads.length,reads);await action(row,'delete').onclick();assert.equal(f.writes.length,0);
+}));
+
+test('Opening a captured private schedule uses the same preview permission as selecting it',()=>fixture(async f=>{
+  f.adopt(page=>{
+    page.entries[0].private=true;
+    Object.assign(page.entries[1],{private:true,redacted:true,creator_computer:null,author:null,author_accent:null});
+  });
+  const [allowed,redacted]=f.panel.page.entries;
+  await f.panel.selectCapturedSchedule(allowed.id);
+  assert.equal(f.reads.at(-1).id,allowed.id);
+  assert.ok(f.host.children[0].querySelector('.schedule-inline-preview'));
+  const reads=f.reads.length;
+  await f.panel.selectCapturedSchedule(redacted.id);
+  assert.equal(f.panel.selectedId,redacted.id);
+  assert.equal(f.reads.length,reads);
+  assert.equal(f.host.querySelector('.schedule-inline-preview'),null);
 }));
 
 test('Target and display/special-bit changes cannot leave stale glyphs or preview pixels',()=>fixture(async f=>{

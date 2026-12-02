@@ -12,11 +12,11 @@ const deferred=()=>{let resolve;return {promise:new Promise(yes=>resolve=yes),re
 test('Scheduled Delete uses one existing cancellation review for single and selected rows, including action-button focus',()=>{
   for(const mode of ['single','bulk','action-focus','repeat','claimed','denied','pending','editor']){
     const calls=[],entry={id:identity,state:mode==='claimed'?'claimed':'missed',can_cancel:mode!=='denied'},row={},target=mode==='action-focus'?{closest:selector=>selector==='.schedule-row'?row:null}:row;
-    const panel=Object.assign(Object.create(SchedulePanel.prototype),{page:{connected:true},client:{pending:mode==='pending'?{}:null},cancelSelection:new Set(mode==='bulk'?[identity,requestId]:[]),cancelEntries:rows=>calls.push(['single',rows]),ask:kind=>calls.push([kind])});
+    const panel=Object.assign(Object.create(SchedulePanel.prototype),{page:{connected:true},client:{pending:mode==='pending'?{}:null},cancelSelection:new Set(mode==='bulk'?[identity,requestId]:[]),cancelEntries:()=>assert.fail('Delete wrote without review'),ask:(kind,row)=>calls.push([kind,row])});
     if(mode==='editor')target.matches=()=>true;
     panel.key({key:'Delete',target,currentTarget:row,repeat:mode==='repeat',preventDefault(){},stopPropagation(){}},entry,0);
     assert.equal(calls.length,['single','bulk','action-focus'].includes(mode)?1:0,mode);
-    if(calls.length)assert.equal(calls[0][0],mode==='bulk'?'delete_selected':'single');
+    if(calls.length)assert.deepEqual(calls[0],mode==='bulk'?['delete_selected',undefined]:['delete',entry]);
   }
 });
 
@@ -45,6 +45,25 @@ test('Inline Schedule submits the selected live board and refuses a target switc
   wait.resolve(page);
   await submission;
   assert.equal(calls.length,1);
+});
+
+test('Connected Playground schedule uses the admitted portable ID and rejects missing or changed mapping',async()=>{
+  for(const mode of ['mapped','missing','changed','wrong-target']){
+    const native='native-playground',calls=[],local={value:'2027-01-01T12:00',reportValidity:()=>true},repeat={value:'once'};
+    const board={entry_id:native,shared_board:mode==='missing'?undefined:identity};
+    const quiet={enabled:false,time_zone:'UTC',days:Array.from({length:7},(_,day)=>({day,enabled:false,start_minute:0,end_minute:0}))};
+    const workspace={entryId:native,capabilities:{boards:[board]},_hass:{connection:{connected:true},async callWS(command){
+      const {op}=JSON.parse(command.payload);
+      return {payload:JSON.stringify({version:2,result:op==='policy'?{collection:identity,policy_revision:'1',role:null,group:null}:{collection:identity,revision:'1',quiet_hours:quiet}})};
+    }},session:{canSend:true},isConnected:true,draft:{cells:Array(132).fill('Blank')},readTransition:()=>({}),update(){},error:{}};
+    const panel=Object.assign(Object.create(SchedulePanel.prototype),{workspace,scheduledMode:true,epoch:0,dialog:{open:false},
+      inlineTiming:{querySelector:selector=>selector==='[data-local]'?local:repeat},client:{generation:0,pending:null,
+        async list(){if(mode==='changed')board.shared_board=requestId;return {state:'ready',connected:true,store_id:identity,generation:'1',targets:[{id:mode==='wrong-target'?requestId:identity}]};},
+        async change(payload){calls.push(payload);return null;}}});
+    await panel.createInline();
+    assert.equal(calls.length,mode==='mapped'?1:0,mode);
+    if(calls.length)assert.equal(calls[0].definition.target_id,identity);
+  }
 });
 
 test('Rotation inline scheduling shares the verified writer and retires stale authority before creating anything',async()=>{

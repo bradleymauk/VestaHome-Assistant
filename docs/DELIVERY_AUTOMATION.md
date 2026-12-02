@@ -32,5 +32,6 @@ public HACS certification or installed interoperability proof.
 
 The workflow has contents:read/actions:read only. It does not publish GitHub
 releases, access live HA data, connect to Samba or restart HA. Deployment remains
-an authorized local operation with backup/hash verification and separate live
-acceptance. No integration runtime changed in this delivery-automation pass.
+an authorized local operation with backup/hash verification and
+[installed checks](HA_TEST_ENVIRONMENT.md#installed-owner-ha-access).
+No integration runtime changed in this delivery-automation pass.

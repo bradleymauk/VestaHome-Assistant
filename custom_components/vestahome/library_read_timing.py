@@ -10,6 +10,53 @@ from .domain.library import LibraryError
 from .library_database import LibraryStorageError
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def log_browser_bulk_timing(value):
+    """Accept only bounded scalar diagnostics from the authenticated Library UI."""
+    if type(value) is not dict or value.keys() != {
+        "kind",
+        "requested",
+        "verified",
+        "outcome",
+        "firstReceiptMs",
+        "lastReceiptMs",
+        "settledMs",
+        "countPaintMs",
+    }:
+        return False
+    kind, outcome = value["kind"], value["outcome"]
+    if kind not in ("boards", "rotations") or outcome not in ("settled", "incomplete"):
+        return False
+    requested, verified = value["requested"], value["verified"]
+    if (
+        type(requested) is not int
+        or type(verified) is not int
+        or not 0 <= verified <= requested <= 1000
+        or requested < 2
+        or (outcome == "settled" and verified != requested)
+    ):
+        return False
+    first, last, settled, paint = (
+        value[key] for key in ("firstReceiptMs", "lastReceiptMs", "settledMs", "countPaintMs")
+    )
+    if any(
+        type(ms) not in (int, float) or not 0 <= ms <= 3600000
+        for ms in (first, last, settled, paint)
+        if ms is not None
+    ):
+        return False
+    if (
+        settled is None
+        or (verified == 0 and (first is not None or last is not None))
+        or (verified != 0 and (first is None or last is None or not first <= last <= settled))
+        or (paint is not None and (outcome != "settled" or paint < settled))
+    ):
+        return False
+    _LOGGER.debug("Saved bulk move browser timing: %s", json.dumps(value, sort_keys=True))
+    return True
+
+
 _POLICY_TRACE = ContextVar("vestahome_policy_timing", default=None)
 _EXECUTE_TRACE = ContextVar("vestahome_execute_timing", default=None)
 _POLICY_STAGES = frozenset(
@@ -127,12 +174,14 @@ _OPERATIONS = frozenset(
     {
         "policy",
         "categories",
+        "board_category_counts",
         "items",
         "get",
         "get_boards",
         "library_metadata",
         "library_peer_delta",
         "rotation_metadata",
+        "rotation_metadata_batch",
         "metadata_capabilities",
         "metadata_get",
         "metadata_items",

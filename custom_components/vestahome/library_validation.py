@@ -96,8 +96,7 @@ def validate(records, *, catalog_text=None, catalog_version=None):
             result = _validate(records, check_deadline, expected, version)
         from .library_tag_records import validate as validate_tags
 
-        with validation_section("tags"):
-            validate_tags(records, check_deadline)
+        validate_tags(records, check_deadline)
         if catalog_text is not None:
             from .library_catalog_schema import validate_catalog_records
 

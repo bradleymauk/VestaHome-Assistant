@@ -10,6 +10,7 @@ function schedule(){
   const panel=Object.create(SchedulePanel.prototype),nodes=new Map();panel.q=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};
   panel.client={connected:true,pending:null};panel.workspace={capabilities:{display:{}},values:new Set(['B','Blank'])};panel.renderer=()=>{};panel.syncConnected=()=>{};panel.connectedWatch={resume(){}};
   panel.dialog={querySelectorAll:()=>panel.q('[data-rows]').querySelectorAll('.schedule-select')};
+  panel.edit={open:false};
   panel.page={state:'ready',connected:true,store_id:'store',generation:'1',policy_revision:'1',targets:[{id:'target',name:'Board'}],entries:[]};
   panel.page.entries=Array.from({length:8},(_,index)=>({id:String(index),target_id:'target',local:'2030-01-02T03:04',zone:'UTC',repeat:'weekly',state:index===1?'missed':'active',reason:index===1?'late':'',redacted:index===7,can_retime:index===1,can_edit:index!==1&&index!==7,can_cancel:index!==7}));
   const page=panel.page;panel.page=null;panel.adopt(page);return panel;
@@ -47,11 +48,14 @@ test('Schedule page keys select through the point-read owner; modified arrows mo
   panel.key(key(choice,'End',{ctrlKey:true}),panel.page.entries[0],0);assert.equal(reads.length,1);assert.equal(rows[7].querySelector('.schedule-select').focused,true);
   assert.equal(rows.filter(row=>row.querySelector('.schedule-select').tabIndex===0).length,1);
 }));
-test('Schedule Delete dispatches a single eligible cancellation directly and ignores repeated keys',()=>withRecordDom(()=>{
-  const panel=schedule(),calls=[];panel.cancelEntries=entries=>calls.push(entries.map(row=>row.id));const choice=panel.q('[data-rows]').children[0].querySelector('.schedule-select');
+test('Schedule Delete and row button open the same single cancellation review',()=>withRecordDom(()=>{
+  const panel=schedule(),calls=[],row=panel.q('[data-rows]').children[0],choice=row.querySelector('.schedule-select');
+  panel.ask=(op,entry)=>calls.push([op,entry.id]);panel.cancelEntries=()=>assert.fail('Wrote without review');
   for(const extra of [{isComposing:true},{altKey:true},{repeat:true},{defaultPrevented:true}])panel.key(key(choice,'Delete',extra),panel.page.entries[0],0);
   panel.key(key(choice,'Delete'),panel.page.entries[7],7);assert.equal(calls.length,0);
-  panel.key(key(choice,'Delete'),panel.page.entries[0],0);assert.deepEqual(calls,[['0']]);panel.client.pending={};panel.key(key(choice,'Delete'),panel.page.entries[0],0);assert.equal(calls.length,1);
+  panel.key(key(choice,'Delete'),panel.page.entries[0],0);
+  row.querySelector('[data-schedule-action="delete"]').onclick();
+  assert.deepEqual(calls,[['delete','0'],['delete','0']]);panel.client.pending={};panel.key(key(choice,'Delete'),panel.page.entries[0],0);assert.equal(calls.length,2);
 }));
 
 test('Schedule action-button arrows use the same bounded selection and never activate the button',()=>withRecordDom(async()=>{

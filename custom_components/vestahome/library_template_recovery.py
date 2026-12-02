@@ -11,7 +11,7 @@ import sqlite3
 import stat
 from contextlib import closing
 
-from . import library_catalog_receipts, library_receipts
+from . import attribution_store, library_catalog_receipts, library_receipts
 from .domain.catalog_mutations import CatalogMutations
 from .domain.library import LibraryError
 from .domain.library_mutations import LibraryMutations
@@ -27,13 +27,14 @@ from .template_store import TemplateStore, mutation_fingerprint
 class MixedRecovery:
     """Bounded board/template batches using existing owners and receipt format."""
 
-    def __init__(self, library, templates):
+    def __init__(self, library, templates, *, attribution=None):
         if (
             type(library) not in (SqliteLibrary, CatalogRepository)
             or type(templates) is not TemplateStore
         ):
             raise LibraryError("invalid_mixed_recovery")
         self.library, self.templates = library, templates
+        self.attribution = attribution
 
     def _admit(self):
         _off_loop()
@@ -143,6 +144,8 @@ class MixedRecovery:
                     connection.execute(f"PRAGMA {schema}.synchronous=EXTRA")
                     if connection.execute(f"PRAGMA {schema}.synchronous").fetchone() != (3,):
                         raise LibraryError("unsafe_mixed_recovery_journal")
+                if command == "purge":
+                    attribution_store.prepare(connection, self.attribution)
                 connection.execute("BEGIN IMMEDIATE")
                 try:
                     result = self._execute(

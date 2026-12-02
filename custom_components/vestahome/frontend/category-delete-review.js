@@ -1,4 +1,4 @@
-import {dialogChrome} from './dialog-chrome.js';
+import {dialogChrome,confirmDialogOnEnter} from './dialog-chrome.js';
 import {buttonFamily} from './button-families.js';
 import {UI_LABELS} from './board-labels.js';
 
@@ -23,5 +23,6 @@ export function categoryDeleteReview(owner,title,help,choices,{purgeNames}={}){
     footer.insertBefore(cancel,buttons[0].button);
   }else footer.append(cancel);
   dialog.append(footer);owner.workspace.shadowRoot.append(dialog);dialogChrome(dialog,'[data-close]');owner.review=dialog;
+  if(buttons.length===1)confirmDialogOnEnter(dialog,buttons[0].button);
   return new Promise(resolve=>{let settled=false;const finish=value=>{if(settled)return;settled=true;if(owner.review===dialog)owner.review=null;dialog.close();dialog.remove();resolve(value);};cancel.onclick=()=>finish(null);for(const row of buttons)row.button.onclick=()=>finish(row.value);dialog.oncancel=event=>{event.preventDefault();finish(null);};dialog.onclose=()=>finish(null);dialog.showModal();cancel.focus();});
 }

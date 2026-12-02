@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ManagePanel,installManageCollection} from '../custom_components/vestahome/frontend/manage-panel.js';
+import {UI_LABELS} from '../custom_components/vestahome/frontend/board-labels.js';
 import {observationConnection} from './rotation-refresh-fixture.mjs';
 
 test('Both managed panels keep their original footer outside the rounded collection without replacing nodes or handlers',()=>{
@@ -20,6 +21,7 @@ test('Both managed panels keep their original footer outside the rounded collect
 
 function fixture(){
   const manager=Object.create(ManagePanel.prototype),events=[],tabs=['scheduled','history'].map(name=>({dataset:{manageTab:name},setAttribute(key,value){this[key]=value;}}));
+  manager.heading={textContent:''};
   manager.dialog={open:false,querySelectorAll:()=>tabs,showModal(){this.open=true;events.push('window');},close(){this.open=false;}};
   for(const name of ['scheduled','history'])manager[name]={working:false,dialog:{open:false,close(){this.open=false;events.push('close '+name);}},q:()=>({click:()=>events.push('dismiss '+name)}),async open(...args){this.dialog.open=true;events.push({name,args});}};
   return {manager,events,tabs};
@@ -37,7 +39,9 @@ test('History reads on observation while visible and drops its subscription on c
 });
 test('Combined manager opens exactly one existing owner and switches tabs without a new window',async()=>{
   const {manager,events,tabs}=fixture();await manager.open('history');assert.deepEqual(events,['window',{name:'history',args:[true]}]);assert.equal(tabs[1]['aria-selected'],'true');assert.equal(tabs[0].tabIndex,-1);assert(tabs.every(tab=>!tab.disabled));
+  assert.equal(manager.heading.textContent,`${UI_LABELS.HomeAssistantApplicationName} History`);
   events.length=0;await manager.open('history');assert.deepEqual(events,[]);await manager.open('scheduled');assert.deepEqual(events,['close history',{name:'scheduled',args:[false,true]}]);assert.equal(tabs[0]['aria-selected'],'true');assert.equal(manager.history.dialog.open,false);assert.equal(manager.scheduled.dialog.open,true);
+  assert.equal(manager.heading.textContent,`${UI_LABELS.HomeAssistantApplicationName} Schedule`);
 });
 test('An admitted owner operation blocks tab changes; X delegates existing close ownership',async()=>{
   const {manager,events}=fixture();manager.history.working=true;await manager.open('scheduled');assert.deepEqual(events,[]);assert.equal(manager.dialog.open,false);

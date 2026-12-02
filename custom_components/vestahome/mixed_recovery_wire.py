@@ -8,7 +8,7 @@ from .library_template_recovery import MixedRecovery
 from .library_wire import committed, counter, fields, token
 
 
-def dispatch(library, templates, request):
+def dispatch(library, templates, request, *, attribution=None):
     """Prepare/execute/reconcile one exact bounded mixed request on the SQL worker."""
     fields(request, {"op", "arguments"}, {"token"})
     op = request["op"]
@@ -34,7 +34,7 @@ def dispatch(library, templates, request):
     }
     if type(library) is InstallationRepository:
         library = library.repository
-    owner = MixedRecovery(library, templates)
+    owner = MixedRecovery(library, templates, attribution=attribution)
     if op == "mixed_prepare":
         reserved = owner.prepare(**arguments)
         result = {

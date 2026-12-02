@@ -5,7 +5,7 @@ import {boardListFixture} from './board-list-render-fixture.mjs';
 
 const fixture=(view,action)=>withRecordDom(async document=>{const f=await boardListFixture(document,{view});try{await action(f);}finally{f.cleanup();}});
 const choice=row=>row.querySelector('[data-item]');
-const metadata=row=>row.children[0].children[1];
+const metadata=row=>row.querySelector('[data-board-category-name]');
 
 for(const view of ['saved','deleted']){
   test(`${view}: cloned refresh preserves every row, action, preview pixels, badges, selection and scroll`,()=>fixture(view,async f=>{
@@ -58,7 +58,10 @@ for(const view of ['saved','deleted']){
     const action=f.list.children[0].children[1].querySelectorAll('button')[0],id=f.rows[0].id;
     await f.refresh(rows=>{rows[0].revision='2';rows[0].name='Current';});
     let verified,mutations=0;f.value.run=async(_dialog,operation)=>operation(()=>{});
-    f.value.readLibraryContext=async target=>{verified=target;throw Object.assign(new Error('Denied'),{code:'connected_unauthorized'});};f.value.mutation=()=>mutations++;
+    const deny=async target=>{verified=target;throw Object.assign(new Error('Denied'),{code:'connected_unauthorized'});};
+    if(view==='deleted')f.value.getLibraryRecovery().readOrdinaryDeletedBoard=deny;
+    else f.value.readLibraryContext=deny;
+    f.value.mutation=()=>mutations++;
     await assert.rejects(action.onclick({stopPropagation(){}}),{code:'connected_unauthorized'});
     assert.equal(verified.id,id);assert.equal(verified.revision,'2');assert.equal(verified.generation,'1');assert.equal(mutations,0);
     f.value.client.unresolved=true;f.value.buttons();assert.equal(action.disabled,true);

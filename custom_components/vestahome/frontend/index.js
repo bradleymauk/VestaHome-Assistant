@@ -1,226 +1,36 @@
-import { Draft, EDIT_TEXT, ROWS, COLUMNS, CELL_COUNT, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionLimit, transitionOptions, applicationPreviewTimeline, PreviewPlayer, CurrentVisual } from './editor.js';
-import {dialogChrome,dismissDialogOnEscape,savedFeedback,restoreActionFocus} from './dialog-chrome.js';
-import { BoardSession } from './session.js';
-import {WorkspaceStartupRecovery} from './workspace-startup-recovery.js';
+import { EDIT_TEXT, ROWS, COLUMNS, CELL_COUNT, COLOR_VALUES, TRANSITIONS, transitionIntensity, transitionLimit, transitionOptions, applicationPreviewTimeline, PreviewPlayer } from './editor.js';
+import {dialogChrome,dismissDialogOnEscape,savedFeedback} from './dialog-chrome.js';
+import {VestaHomeView,setText} from './board-view.js';
+import './dashboard-card.js';
 import {actionIcon} from './action-icons.js';
 import { styles } from './styles.js';
 import { UI_LABELS } from './board-labels.js';
 import { LibraryPanel } from './library-panel.js';
-import { HistoryPanel,historyCaptureWarning } from './history-panel.js';
+import { HistoryPanel } from './history-panel.js';
 import { PlaygroundGuide,help } from './playground-guide.js';
 import { SchedulePanel } from './schedule-panel.js';
 import {ManagePanel} from './manage-panel.js';
 import {SettingsPanel} from './settings-panel.js';
 import {LiveBoardFavorite} from './live-board-favorite.js';
-import {friendlyDateTime} from './date-display.js';
 import {authorBadge,ASSISTANT_AUTHOR} from './author-badge.js';
 import {specialBitValue} from './special-bit.js';
 import {WorkspaceErrorOverlay} from './workspace-error.js';
+import {retainReconnectDraft,restoreReconnectDraft} from './reconnect-draft.js';
 import {boardFeedback} from './board-feedback.js';
-import {selectionPicker} from './area-picker.js';
-import {boardDisplayName,boardIdentity,boardRoom} from './board-identity.js';
+import {boardDisplayName,boardIdentity,installBoardTargetPicker} from './board-identity.js';
 import {brandMark} from './brand-mark.js';
 import {ThemedTitles} from './themed-tooltip.js';
-import {scheduleAccentRefresh,cancelAccentRefresh} from './text-theme.js';
-import {NativeRoomRefresh} from './native-room-refresh.js';
-import {PlaygroundRoomSetup} from './playground-room-setup.js';
-import {DashboardHandoff,DASHBOARD_ACTION_LABEL,dashboardCardStub,observeDashboardContext,retireDashboardCard} from './dashboard-handoff.js';
-import {watchRefresh} from './refresh-subscription.js';
-import {renderBoard} from './board-renderer.js';
+import {DashboardHandoff,DASHBOARD_ACTION_LABEL} from './dashboard-handoff.js';
 import {previewBitAt} from './preview-geometry.js';
 export {renderBoard} from './board-renderer.js';
 
 import {transitionPicker,wireTransitionTuning,syncTransitionTuning} from './transition-controls.js';
 import {publicationControls} from './publication-controls.js';
-const STATUS = { idle:'', sending:'Sending…', acknowledged:'Acknowledged · not proof of delivery', delivery_uncertain:'Delivery uncertain · refresh before deciding to send again', failed:'Send failed', cancelled_before_dispatch:'Cancelled before dispatch' };
-const READBACK = { pending:'Checking observed board…', matched:'Observed board matches', different:'Observed board differs from sent snapshot', failed:'Readback failed · last observed content retained', superseded:'Previous readback superseded', idle:'' };
-const COPY_LIVE_HELP=`${UI_LABELS.CopyLiveHelp}. Nothing is published. Available after a board is read or published locally; stop any running preview first.`;
-
-function setText(element,text) {
-  if (element.textContent !== text) element.textContent=text;
-}
-
-import {openSettingsLink} from './workspace-link.js';
-class VestaHomeView extends HTMLElement {
-  paintBoard(element,cells,display,caret=-1,selection=[],source,variant=element.dataset?.specialBit||this.specialBit){return renderBoard(element,cells,display,caret,selection,source,variant);}
-  constructor() {
-    super();
-    this.attachShadow({mode:'open'});
-    this.shadowRoot.innerHTML = `<style>${styles}</style><main><h1>VestaHome Assistant</h1><p data-loading>${UI_LABELS.LoadingBoards}</p><button data-retry>Reconnect</button></main>`;
-    this.shadowRoot.querySelector('[data-retry]').onclick = () => this.load();
-    this.session = new BoardSession(() => this.update());
-    this.loadGeneration = 0;
-    this.settingsLinkHandler=()=>openSettingsLink(this,globalThis.location,globalThis.history);
-  }
-  set hass(value) {
-    observeDashboardContext(value);
-    const previous=this._hass;
-    const changed = this._hass?.connection !== value.connection;
-    if (changed) { this.startupRecovery?.stop();this.settingsPanel?.disconnect();this.liveFavorite?.disconnect();this.boardSettings=null;this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.stopPreview?.();this.loadGeneration++; this.loading=false; this.session.disconnect(); this.capabilities=null; }
-    this._hass = value;
-    if(changed){this.metadataWatch?.stop();this.metadataWatch=null;this.nativeRoomRefresh?.disconnect();this.initialRoomSetup?.disconnect();}
-    else this.nativeRoomRefresh?.changed(previous,value);
-    if(!changed&&(previous?.devices!==value.devices||previous?.areas!==value.areas))this.syncBoardHeading();
-    if(this.isConnected)scheduleAccentRefresh(this);
-    if (this.isConnected && (changed || !this.capabilities)) this.load();
-  }
-  get hass() { return this._hass; }
-  connectedCallback() { scheduleAccentRefresh(this);globalThis.addEventListener?.('hashchange',this.settingsLinkHandler);globalThis.addEventListener?.('location-changed',this.settingsLinkHandler);this.startCurrentMotion();if (this._hass) this.load();this.settingsLinkHandler(); }
-  disconnectedCallback() { this.startupRecovery?.stop();this.liveFavorite?.disconnect();this.metadataWatch?.stop();this.metadataWatch=null;this.nativeRoomRefresh?.disconnect();this.initialRoomSetup?.disconnect();cancelAccentRefresh(this);globalThis.removeEventListener?.('hashchange',this.settingsLinkHandler);globalThis.removeEventListener?.('location-changed',this.settingsLinkHandler);this.settingsPanel?.disconnect();this.stopCurrentMotion();this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.loadGeneration++; this.copyGeneration=(this.copyGeneration||0)+1; this.copyDialog?.close(); if(this.copyText) this.copyText.value=''; this.loading = false; this.session.disconnect(); }
-  async load() {
-    if (!this._hass || !this.isConnected || this.loading) return;
-    this.startupRecovery?.stop();
-    this.loading = true;
-    this.updateLiveBoardAction();
-    this.syncWorkspaceError?.();
-    const generation = ++this.loadGeneration;
-    try {
-      const capabilities = await this._hass.callWS({type:'vestahome/capabilities'});
-      if (!this.isConnected || generation !== this.loadGeneration) return;
-      this.capabilities = capabilities;
-      this.workspaceFailure=capabilities.boards.length?null:(['setup_error','setup_retry','not_configured'].includes(capabilities.setup_status)?capabilities.setup_status:'setup_error');
-      this.boardSettings=null;
-      this.values = new Set(capabilities.logical_values);
-      this.draft ||= new Draft(capabilities.glyphs);
-      this.build();
-      this.startCurrentMotion();
-      const requested = this.config?.entry_id || this.entryId || new URLSearchParams(location.search).get('entry_id') || capabilities.preferred_entry_id;
-      const entry = capabilities.boards.find(b=>b.entry_id === requested) || (!requested ? capabilities.boards[0] : null);
-      if (entry) {
-        this.entryId = entry.entry_id;
-        this.applyBoardAppearance();
-        if (this.picker) this.picker.value = this.entryId;
-        this.syncBoardHeading();
-        await this.session.connect(this._hass,this.entryId,this.values);
-      } else { this.session.disconnect({preserveState:true}); this.session.setNotice('No selected board is loaded. Check integration settings, then Reconnect.',true); }
-      this.update();
-      this.settingsLinkHandler();
-      if(this.hasAttribute('workspace')){
-        this.nativeRoomRefresh??=new NativeRoomRefresh(this);this.initialRoomSetup??=new PlaygroundRoomSetup(this);
-        this.nativeRoomRefresh.refresh().then(()=>this.initialRoomSetup.check());
-        this.metadataWatch??=watchRefresh(this,{scope:'boards',read:()=>this.nativeRoomRefresh.refresh(),closed:()=>{this.nativeRoomRefresh.disconnect();this.boardSettings=null;this.settingsPanel?.boards?.close();}});
-        this.metadataWatch.resume();
-      }
-    } catch {
-      if (generation === this.loadGeneration) {
-        this.workspaceFailure='setup_error';
-        this.session.disconnect({preserveState:true}); this.session.setNotice('Unable to load boards. Administrator access is required.',true);
-        const loading = this.shadowRoot.querySelector('[data-loading]');
-        if (loading) loading.textContent=this.session.notice;
-        this.update();
-      }
-    } finally { if (generation === this.loadGeneration) { this.loading=false; this.update();this.syncWorkspaceError?.();this.startupRecovery??=new WorkspaceStartupRecovery(this);this.startupRecovery.start(); } }
-  }
-  async adoptStartupBoard(capabilities,entry,valid){
-    if(!valid())return;
-    Object.assign(this.capabilities,capabilities);this.values=new Set(capabilities.logical_values);this.workspaceFailure=null;this.entryId=entry.entry_id;
-    this.applyBoardAppearance();this.updatePicker?.();if(this.picker)this.picker.value=entry.entry_id;this.syncBoardHeading();
-    await this.session.connect(this._hass,entry.entry_id,this.values);
-    if(!valid())return;
-    this.update();this.syncWorkspaceError?.();this.nativeRoomRefresh?.refresh();
-  }
-  syncBoardHeading() {
-    const board=this.capabilities?.boards.find(row=>row.entry_id===this.entryId);
-    if(this.name&&board)setText(this.name,boardDisplayName(board,this._hass));
-    if(this.cardRoom)this.cardRoom.replaceChildren(...(board?[boardRoom(board,this._hass)]:[]));
-  }
-  wireCommon() {
-    this.current = this.shadowRoot.querySelector('[data-current]');
-    this.current.dataset.retainBoardCells='true';
-    this.currentVisual=new CurrentVisual((cells,active)=>{if(!this.isConnected)return;const virtual=this.session.state?.virtual===true;this.paintBoard(this.current,cells,this.capabilities.display,-1,[],virtual?'Virtual Playground board':'Last observed board');this.current.dataset.animating=String(active);this.current.setAttribute('aria-busy',String(active));});
-    this.startCurrentMotion();
-    this.name = this.shadowRoot.querySelector('[data-name]');
-    this.cardRoom = this.shadowRoot.querySelector('[data-card-room]');
-    this.health = this.shadowRoot.querySelector('[data-health]');
-    this.notice = this.shadowRoot.querySelector('[data-notice]');
-    this.refresh = this.shadowRoot.querySelector('[data-refresh]');
-    this.refresh.title=UI_LABELS.RefreshCurrentBoard;this.refresh.setAttribute('aria-label',UI_LABELS.RefreshCurrentBoard);
-    this.refresh.onclick = async () => {
-      if (this.refresh.disabled) return;
-      if (!this.session.ready) {
-        const generation=this.loadGeneration+1,wasFocused=this.shadowRoot.activeElement===this.refresh;
-        await this.load();
-        if(this.isConnected&&generation===this.loadGeneration)restoreActionFocus(this.shadowRoot,this.refresh,wasFocused);
-        return;
-      }
-      const generation=this.session.generation,wasFocused=this.shadowRoot.activeElement===this.refresh;
-      try{
-        if(await this.session.refresh()&&this.isConnected&&generation===this.session.generation)await savedFeedback(this.refresh,{label:'Board refreshed'});
-      }finally{
-        if(this.isConnected&&generation===this.session.generation)restoreActionFocus(this.shadowRoot,this.refresh,wasFocused);
-      }
-    };
-    this.copyLiveButton = this.shadowRoot.querySelector('[data-copy-live]');
-    if(this.copyLiveButton){help(this.copyLiveButton,COPY_LIVE_HELP);this.copyLiveButton.onclick=()=>this.copyLive();}
-    this.copyDialog = document.createElement('dialog');
-    this.copyDialog.setAttribute('aria-labelledby','copy-title');
-    this.copyDialog.innerHTML = `<h2 id="copy-title">Copy board text</h2><p id="copy-help">Automatic clipboard access is unavailable. Press Ctrl+C / Command+C to copy the selected text. Non-text tiles become spaces.</p><label>Board text<textarea readonly data-copy-text aria-describedby="copy-help" rows="6" wrap="off"></textarea></label><button data-copy-close>${UI_LABELS.Close}</button>`;
-    this.shadowRoot.append(this.copyDialog);
-    this.copyText = this.copyDialog.querySelector('[data-copy-text]');
-    this.copyDialog.querySelector('[data-copy-close]').onclick = () => this.copyDialog.close();
-    this.copyDialog.onclose = () => { this.copyText.value=''; if(this.isConnected && this.copyOrigin?.isConnected && !this.copyOrigin.disabled) this.copyOrigin.focus(); };
-    dialogChrome(this.copyDialog,'[data-copy-close]');
-    this.copyNotice = document.createElement('p');
-    this.copyNotice.className='muted';this.copyNotice.dataset.copyNotice=''; this.copyNotice.setAttribute('role','status'); this.copyNotice.setAttribute('aria-atomic','true');
-    (this.shadowRoot.querySelector('main')||this.shadowRoot).append(this.copyNotice);
-    this.legacyFinish=this.config?.finish || 'Black';this.applyBoardAppearance();
-  }
-  get specialBit(){return this.boardSettings?.boards?.find(board=>board.entry_id===this.entryId)?.special_bit??this.capabilities?.boards?.find(board=>board.entry_id===this.entryId)?.special_bit??'Heart';}
-  applyBoardAppearance(){
-    const profile=this.boardSettings?.boards.find(board=>board.entry_id===this.entryId)?.appearance??this.capabilities?.boards.find(board=>board.entry_id===this.entryId)?.appearance;
-    const appearance=['Black','White'].includes(profile)?profile:this.legacyFinish||this.config?.finish||'Black';
-    if(this.getAttribute('finish')===appearance&&this.getAttribute('special-bit')===this.specialBit)return;
-    this.setAttribute('special-bit',this.specialBit);
-    this.stopPreview?.();this.stopCurrentMotion();this.setAttribute('finish',appearance);this.startCurrentMotion();
-  }
-  update() {
-    if (!this.current || !this.capabilities) return;
-    const state = this.session.state;
-    this.liveFavorite?.sync();
-    this.libraryPanel?.rotation?.targetPreview?.update();
-    const virtual=state?.virtual===true;
-    if(this.isConnected)this.currentVisual.accept(state?state.current.bits.flat():Array(CELL_COUNT).fill('Blank'),{context:`${this.session.generation}:${this.session.stream}:${this.entryId}:${this.getAttribute('finish')}:${virtual}:${this.specialBit}:${JSON.stringify(this.capabilities.display)}`,animate:virtual&&this.session.ready&&state.read_success&&!state.stale&&!this.motionQuery?.matches,order:this.capabilities.preview_order,finish:this.getAttribute('finish'),options:state?.playground_transition,speed:this.animationSpeed??4,useFlaps:this.animationEnabled!==false});
-    setText(this.health,!this.session.ready ? 'Unavailable · last known content may be stale' : state.stale ? 'Last read failed · stale' : virtual ? '' : `Last read: ${state.last_observed_at ? friendlyDateTime(state.last_observed_at) : 'unknown'}`);
-    const outcome = state && (virtual ? ({sending:'Publishing to Playground…',acknowledged:'Published locally to Playground · no hardware contacted',failed:'Playground publication failed · refresh before retrying'}[state.publish_status]||'') : (READBACK[state.readback_status] || STATUS[state.publish_status]));
-    const historyWarning=historyCaptureWarning(state?.history_status);
-    const stateFailed=['failed','delivery_uncertain'].includes(state?.publish_status)||state?.readback_status==='failed';
-    const notice=[this.session.noticeIsError?this.session.notice:stateFailed?outcome:'',historyWarning.trim()].filter(Boolean).join(' ');
-    const failure=Boolean(notice);
-    boardFeedback(this.notice,notice,failure?'error':'idle');this.notice.classList.add('notice');
-    this.updateLiveBoardAction();
-    if(this.copyLiveButton)this.setDisabled(this.copyLiveButton,!this.canCopyLive);
-    if (this.compose) this.compose.href = `/vestahome?entry_id=${encodeURIComponent(this.entryId || '')}`;
-  }
-  updateLiveBoardAction() {
-    if (!this.refresh) return;
-    const reconnect = !this.session.ready;
-    const mode = reconnect ? 'reconnect' : 'refresh';
-    if (this.refresh.dataset.action !== mode) {
-      const label = reconnect ? 'Reconnect' : UI_LABELS.RefreshCurrentBoard;
-      this.refresh.dataset.action = mode;
-      this.refresh.title = label;
-      this.refresh.setAttribute('aria-label', label);
-      this.refresh.querySelector('path').setAttribute('d', reconnect
-        ? 'M8 3v5M16 3v5M5 8h14v3a7 7 0 0 1-14 0V8M12 18v4'
-        : 'M20 4v6h-6M20 10a8 8 0 1 0 0 5');
-    }
-    this.refresh.disabled = this.loading || this.session.busy || !this._hass || this._hass.connection?.connected === false;
-  }
-  setDisabled(control,disabled,recovery='[data-refresh]') {
-    // Only recover an action that just disabled its own focused control. Never
-    // steal focus back from another control after a late reply or subscription.
-    const wasFocused = this.shadowRoot.activeElement === control;
-    control.disabled = disabled;
-    if (disabled && wasFocused) this.shadowRoot.querySelector(recovery)?.focus();
-  }
-  get canCopyLive() {const state=this.session.state;return Boolean(state&&(state.read_success||state.last_observed_at)&&!this.player?.active);}
-  startCurrentMotion() {if(!this.current||this.motionQuery)return;this.motionQuery=window.matchMedia('(prefers-reduced-motion: reduce)');this.motionChanged=()=>this.update();this.motionQuery.addEventListener('change',this.motionChanged);}
-  stopCurrentMotion() {this.currentVisual?.settle();this.currentVisual?.reset();if(this.motionQuery)this.motionQuery.removeEventListener('change',this.motionChanged);this.motionQuery=null;this.motionChanged=null;if(this.current){this.current.dataset.animating='false';this.current.setAttribute('aria-busy','false');}}
-}
-
 class VestaHomeWorkspace extends VestaHomeView {
-  syncWorkspaceError(){this.errorOverlay ||= new WorkspaceErrorOverlay(this,()=>this.load());this.errorOverlay.sync(this.workspaceFailure,this.loading);}
+  restoreReconnectDraft(){restoreReconnectDraft(this);}
+  syncWorkspaceError(){this.errorOverlay ||= new WorkspaceErrorOverlay(this,()=>this.load());this.errorOverlay.sync(this.workspaceFailure||(this.session.reconnecting?'reconnecting':null),this.loading);}
   disconnectedCallback() {
+    retainReconnectDraft(this);
     this.dashboardHandoff?.disconnect();
     this.errorOverlay?.dispose();
     // A detached native capture may never receive compositionend. Keep the
@@ -234,7 +44,6 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.guide?.close();
     this.tooltips?.disconnect();
     this.settingsPanel?.close();
-    this.schedulePanel?.disconnect();
     super.disconnectedCallback();
     this.previewPaint=null;
   }
@@ -253,7 +62,7 @@ class VestaHomeWorkspace extends VestaHomeView {
         <section class="command-group" data-alignment-group aria-labelledby="alignment-heading"><h3 id="alignment-heading">${UI_LABELS.AlignmentLabel}</h3><div data-alignment-host></div><div></div></section>
         <section class="command-group transition-group" aria-labelledby="transition-heading"><h3 id="transition-heading">${UI_LABELS.TransitionsHeading}</h3><div class="transition-body"><div data-transition-host></div><div data-tuning-host></div></div><div data-transition-footer></div></section>
         <section class="command-group publish-group" aria-labelledby="publish-heading"><h3 id="publish-heading">${UI_LABELS.PublishHeading}</h3>${publicationControls()}</section>
-        <nav class="action-rail" aria-label="Workspace actions"><button data-history disabled aria-label="${UI_LABELS.OpenManage}" title="${UI_LABELS.OpenManage}">${actionIcon('manage')}</button><button data-save-board disabled aria-label="${UI_LABELS.Save}" title="${UI_LABELS.SaveBoardHeading}">${actionIcon('save')}</button><button data-settings type="button" aria-label="${UI_LABELS.Settings}" title="${UI_LABELS.Settings}">${actionIcon('settings')}</button></nav>
+        <nav class="action-rail" aria-label="Workspace actions"><button data-open-manage disabled aria-label="${UI_LABELS.OpenManage}" title="${UI_LABELS.OpenManage}">${actionIcon('manage')}</button><button data-save-board disabled aria-label="${UI_LABELS.Save}" title="${UI_LABELS.SaveBoardHeading}">${actionIcon('save')}</button><button data-settings type="button" aria-label="${UI_LABELS.Settings}" title="${UI_LABELS.Settings}">${actionIcon('settings')}</button></nav>
       </div></section>
       <div data-error class="error" role="alert"></div><div class="notice muted" data-notice role="status" aria-atomic="true"></div></main>`;
     this.wireCommon();
@@ -347,9 +156,7 @@ class VestaHomeWorkspace extends VestaHomeView {
       const action=this.hass?.user?.is_admin===true?{
         label:'add board',accessibleLabel:'Add board',run:()=>this.settingsPanel.openAddBoard(),
       }:null;
-      this.boardPicker=selectionPicker(this.picker,{groups:[{areas:boards}],label:UI_LABELS.WorkspaceBoardLabel,
-        renderItem:board=>boardIdentity(board,this.hass),action});
-      this.boardPicker.classList.add('board-target-picker');this.boardPicker.querySelector('.area-options').classList.add('board-target-options');this.picker.after(this.boardPicker);
+      this.boardPicker=installBoardTargetPicker(this.picker,this.hass,{rows:boards,label:UI_LABELS.WorkspaceBoardLabel,action});
       this.boardPickerKey=key;this.boardPickerConnection=this.hass?.connection;
     }
   }
@@ -535,7 +342,8 @@ class VestaHomeWorkspace extends VestaHomeView {
     const scheduled=this.schedulePanel?.scheduledMode;
     this.send.title=(scheduled?UI_LABELS.ScheduleActionTooltip:UI_LABELS.PublishActionTooltip).replace('{0}',target);
     const schedule=this.shadowRoot.querySelector('[data-schedule]');if(schedule)schedule.title=UI_LABELS.ScheduleActionTooltip.replace('{0}',target);
-    this.setDisabled(this.send,!this.session.canSend||Boolean(scheduled&&(this.schedulePanel.working||this.schedulePanel.client.pending)));
+    this.setDisabled(this.send,!this.session.canSend||Boolean(scheduled&&(this.schedulePanel.working||this.schedulePanel.client.pending)),
+      scheduled?'.publish-group .inline-schedule-date .schedule-calendar-field > button':undefined);
     this.setDisabled(this.picker,this.loading||this.session.busy);
     this.picker.syncSelectionPicker?.();
   }
@@ -562,104 +370,4 @@ class VestaHomeWorkspace extends VestaHomeView {
   }
 }
 
-const BOARD_CARD_TYPE='custom:vestahome-board-card';
-
-function boardCardSuggestion(hass,entityId) {
-  if(hass.user?.is_admin!==true)return null;
-  const entity=hass.entities?.[entityId];
-  if(entity?.platform!=='vestahome'||entity.translation_key!=='connection'||!entityId.startsWith('binary_sensor.'))return null;
-  const identifiers=hass.devices?.[entity.device_id]?.identifiers;
-  const entries=identifiers?.filter(([domain])=>domain==='vestahome')??[];
-  return entries.length===1&&entries[0][1]?{config:{type:BOARD_CARD_TYPE,entry_id:entries[0][1]}}:null;
-}
-
-class VestaHomeCardEditor extends HTMLElement {
-  constructor() {
-    super();
-    const root=this.attachShadow({mode:'open'});
-    root.innerHTML=`<style>${styles}</style><div class="board-card-editor"><label>Vestaboard<select data-board></select></label><p role="status"></p></div>`;
-    this.board=root.querySelector('[data-board]');
-    this.status=root.querySelector('p');
-    this.board.onchange=()=>this.change('entry_id',this.board.value);
-    this.boards=[];
-  }
-  setConfig(config) { this.config={...config}; delete this.config.finish; this.render(); }
-  connectedCallback() { if(this._hass)this.loadBoards(this._hass); }
-  disconnectedCallback() { this.boardRead=null; this.board?.disposeAreaPicker?.(); this.boardPicker?.remove(); this.boardPicker=null; }
-  set hass(value) {
-    observeDashboardContext(value);
-    const previous=this._hass;
-    const changed=previous?.connection!==value.connection||previous?.user?.id!==value.user?.id;
-    this._hass=value;
-    if(this.config?.entry_id)retireDashboardCard();
-    if(changed&&this.isConnected)this.loadBoards(value);
-    else if(this.isConnected&&(previous?.devices!==value.devices||previous?.areas!==value.areas))this.render();
-  }
-  async loadBoards(hass) {
-    const read=this.boardRead={};
-    this.boards=[];
-    this.status.textContent=UI_LABELS.LoadingBoards;
-    this.render();
-    try {
-      const result=await hass.callWS({type:'vestahome/capabilities'});
-      if(this.boardRead!==read)return;
-      this.boards=result.boards;
-      this.status.textContent=this.boards.length?'':'No configured boards are available.';
-    } catch {
-      if(this.boardRead!==read)return;
-      this.status.textContent='Could not load Vestaboards.';
-    }
-    this.render();
-  }
-  render() {
-    const current=this.config?.entry_id||'';
-    const missing=current&&!this.boards.some(board=>board.entry_id===current);
-    const placeholder=new Option(missing?'Selected Vestaboard is unavailable':'Select a Vestaboard',missing?current:'');
-    placeholder.disabled=true;
-    const key=JSON.stringify([placeholder.text,...this.boards.map(board=>[board.entry_id,boardIdentity(board,this._hass).outerHTML])]);
-    if(this.boardPicker?.isConnected&&this.boardPickerKey===key&&this.boardPickerConnection===this._hass?.connection&&this.boardPickerUser===this._hass?.user?.id){
-      this.board.value=current;this.board.syncSelectionPicker();return;
-    }
-    this.board.replaceChildren(placeholder,...this.boards.map(board=>new Option(boardDisplayName(board,this._hass),board.entry_id)));
-    this.board.value=current;
-    this.board.disabled=!this.boards.length;
-    this.boardPicker?.remove();
-    this.boardPicker=selectionPicker(this.board,{groups:[{areas:this.boards.map(board=>({...board,id:board.entry_id}))}],label:UI_LABELS.WorkspaceBoardLabel,
-      renderItem:board=>board.entry_id?boardIdentity(board,this._hass):Object.assign(document.createElement('span'),{textContent:board.name})});
-    this.boardPicker.classList.add('board-target-picker');this.boardPicker.querySelector('.area-options').classList.add('board-target-options');this.board.after(this.boardPicker);
-    this.boardPickerKey=key;this.boardPickerConnection=this._hass?.connection;this.boardPickerUser=this._hass?.user?.id;
-  }
-  change(key,value) {
-    const config={...this.config,type:BOARD_CARD_TYPE};
-    if(value)config[key]=value;else delete config[key];
-    this.setConfig(config);
-    this.dispatchEvent(new CustomEvent('config-changed',{detail:{config},bubbles:true,composed:true}));
-  }
-}
-
-class VestaHomeCard extends VestaHomeView {
-  static getConfigElement() { return document.createElement('vestahome-board-card-editor'); }
-  static getStubConfig(hass) { return dashboardCardStub(hass); }
-  setConfig(config) {
-    if (!config || typeof config.entry_id!=='string' || !config.entry_id) throw new Error('Select a Vestaboard in the card editor.');
-    this.config={entry_id:config.entry_id};
-    this.legacyFinish='Black';
-    this.applyBoardAppearance();
-    this.stopCurrentMotion();this.startCurrentMotion();
-    this.loadGeneration++; this.loading=false;
-    this.session.disconnect();
-    if(this.isConnected&&this._hass) this.load();
-  }
-  getCardSize() { return 4; }
-  build() {
-    if(this.current) return;
-    this.shadowRoot.innerHTML=`<style>${styles}</style><ha-card><div class="card-shell"><div class="heading"><h2 data-name>Vestaboard</h2><span class="card-room muted" data-card-room></span></div><div class="board" data-current role="img" aria-describedby="read-health"></div><div class="foot"><span id="read-health" class="muted" data-health role="status" aria-atomic="true"></span><div class="card-board-actions"><a data-compose class="primary">compose</a><nav class="board-action-rail" aria-label="Live board actions"><button data-refresh title="refresh" aria-label="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M20 10a8 8 0 1 0 0 5"/></svg></button></nav></div></div><div data-notice class="muted notice" role="status" aria-atomic="true"></div></div></ha-card>`;
-    this.wireCommon(); this.compose=this.shadowRoot.querySelector('[data-compose]');
-  }
-}
-
 if(!customElements.get('vestahome-workspace')) customElements.define('vestahome-workspace',VestaHomeWorkspace);
-if(!customElements.get('vestahome-board-card')) customElements.define('vestahome-board-card',VestaHomeCard);
-if(!customElements.get('vestahome-board-card-editor')) customElements.define('vestahome-board-card-editor',VestaHomeCardEditor);
-window.customCards ||= [];
-if(!window.customCards.some(card=>card.type==='vestahome-board-card')) window.customCards.push({type:'vestahome-board-card',name:'VestaHome board',description:'Observed board and access to the direct-board workspace.',getEntitySuggestion:boardCardSuggestion});

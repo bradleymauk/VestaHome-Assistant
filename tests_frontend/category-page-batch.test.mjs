@@ -8,13 +8,14 @@ test('Initial owned Library opening gets categories with the board page rather t
   await panel.openLibrary();assert.equal(state.requests.filter(row=>row.op==='items'&&row.include_categories).length,1);assert.equal(state.requests.some(row=>row.op==='categories'),false);assert.equal(panel.categoryPage.generation,panel.pageScope.generation);panel.policyWatch?.cancel();
 })));
 
-for(const view of ['graphics','saved','deleted'])test(view+' batches category counts and preserves the selected category and list position',()=>withRecordDom(()=>withRefreshClock(async()=>{
+for(const view of ['graphics','saved','deleted'])test(view+' batches category counts and reconciles the selected category and list position',()=>withRecordDom(()=>withRefreshClock(async()=>{
   const {panel,state,root}=await refreshFixture({active:false});panel.view=view;
   const selector=panel.library.querySelector('[data-category]'),list=panel.library.querySelector('[data-items]');selector.value=root;list.scrollTop=143;
   await panel.items(null,()=>{});
   assert.equal(state.requests.filter(row=>row.op==='items'&&row.include_categories).length,1);
   assert.equal(state.requests.some(row=>row.op==='categories'),false);
-  assert.equal(selector.value,root);assert.equal(list.scrollTop,143);
+  assert.equal(selector.value,view==='deleted'?'':root);assert.equal(list.scrollTop,143);
+  if(view==='deleted')assert.deepEqual(state.requests.filter(row=>row.op==='items').map(row=>row.category_id),[root,null]);
   assert.equal(panel.categoryPage.generation,panel.pageScope.generation);
   assert.equal(panel.pageScope.authority.policy_revision,'7');panel.policyWatch?.cancel();
 })));

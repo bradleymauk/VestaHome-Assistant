@@ -100,3 +100,20 @@ def read(catalog, access, identity):
     if row is None:
         raise LibraryError("unknown_rotation")
     return project(access, row)
+
+
+def move_checks(catalog, access, identities):
+    """Read only the fields needed to compare captured targets before a write."""
+    placeholders = ",".join("?" for _ in identities)
+    rows = catalog.connection.execute(
+        "SELECT " + COLUMNS + f" FROM rotations r WHERE r.id IN ({placeholders})",
+        identities,
+    )
+    by_id = {row[0]: row for row in rows}
+    if len(by_id) != len(identities):
+        raise LibraryError("unknown_rotation")
+    fields = ("id", "category_id", "revision", "trashed", "can_edit")
+    return [
+        {field: summary[field] for field in fields}
+        for summary in (project(access, by_id[identity]) for identity in identities)
+    ]

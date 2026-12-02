@@ -1,6 +1,6 @@
 import {ROTATION_LABELS,UI_LABELS} from './board-labels.js';
 import {buttonFamily} from './button-families.js';
-import {dialogChrome,savedFeedback,syncDialogChrome} from './dialog-chrome.js';
+import {dialogChrome,savedFeedback,syncDialogChrome,confirmDialogOnEnter} from './dialog-chrome.js';
 import {rotationCategoryOptions,rotationMetadataPages} from './rotation-metadata.js';
 import {RotationCarousel,validateRotation} from './rotation-components.js';
 import {scheduleId} from './schedule-panel.js';
@@ -30,7 +30,8 @@ export class RotationDraftReview {
     if(preview){const cards=document.createElement('div');dialog.dataset.rotationCollision='';footer.before(cards);new RotationCarousel(cards,(host,message)=>editor.owner.board(host,message)).render(preview.entries);}
     return new Promise(resolve=>{
       let done=false;const finish=value=>{if(done)return;done=true;editor.reviewDialogs?.delete(dialog);if(editor.reviewDialog===dialog)editor.reviewDialog=null;dialog.close();dialog.remove();resolve(value);};
-      for(const [label,value,family,disabled=false] of choices){const button=this.button(label,family);button.disabled=disabled;if(value==='cancel')button.dataset.close='';button.onclick=()=>{if(!button.disabled)finish(value);};footer.append(button);}
+      const hasDefault=choices.filter(choice=>choice[1]!=='cancel').length===1;
+      for(const [label,value,family,disabled=false] of choices){const button=this.button(label,family);button.disabled=disabled;if(value==='cancel')button.dataset.close='';button.onclick=()=>{if(!button.disabled)finish(value);};footer.append(button);if(value!=='cancel'&&hasDefault)confirmDialogOnEnter(dialog,button);}
       dialog.oncancel=event=>{event.preventDefault();finish('cancel');};dialog.onclose=()=>finish('cancel');editor.reviewDialog=dialog;
       this.show(dialog,footer.querySelector('.primary')||footer.firstElementChild);
     });

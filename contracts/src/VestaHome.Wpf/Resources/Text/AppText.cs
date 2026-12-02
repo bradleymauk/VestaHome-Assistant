@@ -78,7 +78,10 @@ public static partial class AppText
     public const string UsePlayground = "use playground";
     public const string ClipboardUnavailable = "The Windows clipboard is currently unavailable.";
     public const string PopOutVisualization = "Pop out visualization";
-    public const string VisualizationAlwaysOnTop = "Always on top";
+    public const string VisualizationAlwaysOnTop = "always on top";
+    public const string VisualizationBoardUnchecked = "Last checked: not yet checked";
+    public static string FormatVisualizationLastChecked(DateTimeOffset timestamp) =>
+        $"Last checked: {FormatDisplayDateTime(timestamp.LocalDateTime)}";
 
     public static string FormatBitCopied(string value) => $"Copied {value} from the selected bit.";
 

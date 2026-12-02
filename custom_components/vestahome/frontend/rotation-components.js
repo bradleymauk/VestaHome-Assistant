@@ -37,12 +37,12 @@ export class RotationCarousel{
     host.setAttribute('role','group');host.setAttribute('aria-label','Rotation boards');
     this.items=document.createElement('div');this.items.className='rotation-carousel-items';this.items.setAttribute('role','listbox');this.items.setAttribute('aria-label','Rotation boards');
     const arrow=(direction,label)=>{const button=buttonFamily(document.createElement('button'),'Icon');button.type='button';button.dataset.rotationCarouselNav=String(direction);button.innerHTML=libraryChevron(direction);button.setAttribute('aria-label',label);button.title=label;button.onclick=()=>this.move(direction);button.ondblclick=event=>event.stopPropagation();return button;};
-    this.previous=arrow(-1,UI_LABELS.PreviousGraphics);this.next=arrow(1,UI_LABELS.NextGraphics);
+    this.previous=arrow(-1,UI_LABELS.PreviousCarouselItem);this.next=arrow(1,UI_LABELS.NextCarouselItem);
     this.holds=[installCarouselHold(this.previous,()=>this.move(-1)),installCarouselHold(this.next,()=>this.move(1))];
     this.items.onscroll=()=>this.sync();host.onpointerenter=()=>this.sync();host.onfocusin=event=>this.sync(event.target);
   }
   sync(focused=null){if(this.disposed)return;const maximum=Math.max(0,(this.items.scrollWidth||0)-(this.items.clientWidth||0)),left=this.items.scrollLeft||0,previous=Boolean(this.disabled)||left<=1,next=Boolean(this.disabled)||left>=maximum-1;if(this.previous.disabled!==previous)this.previous.disabled=previous;if(this.next.disabled!==next)this.next.disabled=next;if(this.windowed)this.paintWindow(focused);}
-  setDisabled(value){this.disabled=value;if(value)for(const hold of this.holds)hold.stop();for(const option of this.items.querySelectorAll?.('[data-occurrence]')||[])if(option.disabled!==value)option.disabled=value;this.sync();}
+  setDisabled(value){if(this.disabled===value)return;this.disabled=value;if(value)for(const hold of this.holds)hold.stop();for(const option of this.items.querySelectorAll?.('[data-occurrence]')||[])if(option.disabled!==value)option.disabled=value;this.sync();}
   move(direction){if(this.disabled)return;const reduced=this.host.ownerDocument?.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches;this.items.scrollBy?.({left:direction*238,behavior:reduced?'instant':'smooth'});this.sync();}
   cancelFrame(){this.host.ownerDocument?.defaultView?.cancelAnimationFrame?.(this.frame);this.frameOwner=null;this.frame=null;}
   dispose(){this.disposed=true;for(const hold of this.holds)hold.dispose();this.cancelFrame();this.resizeOwner=null;this.resizeObserver?.disconnect();this.resizeObserver=null;this.records.clear();this.entries=[];this.items.replaceChildren();this.host.replaceChildren();}
@@ -77,9 +77,18 @@ export class RotationCarousel{
       else if(record.paintedEpoch!==null)this.clearRecord(record);
     }
   }
-  render(entries,selected=null,{offset=0,occurrences=null,synced=false}={}){
+  render(entries,selected=null,{offset=0,occurrences=null,synced=false,showEmpty=false}={}){
     this.disposed=false;this.entries=entries;this.selected=selected;this.paintEpoch++;this.windowed=this.deferOffscreen&&entries.length>2;
-    if(!entries.length){this.cancelFrame();this.resizeOwner=null;this.resizeObserver?.disconnect();this.resizeObserver=null;this.records.clear();this.items.replaceChildren();this.host.replaceChildren();this.sync();return;}
+    if(!entries.length){
+      this.cancelFrame();this.resizeOwner=null;this.resizeObserver?.disconnect();this.resizeObserver=null;this.records.clear();this.items.replaceChildren();
+      if(showEmpty){
+        const empty=document.createElement('p');
+        empty.className='rotation-empty text-secondary';
+        empty.textContent=ROTATION_LABELS.RotationRecordEmpty;
+        this.host.replaceChildren(empty);
+      }else this.host.replaceChildren();
+      this.sync();return;
+    }
     const retained=new Map([...this.items.children].map(button=>[button.dataset.occurrence,button]));
     const previous=this.records;this.records=new Map();
     const rows=entries.map((entry,index)=>{

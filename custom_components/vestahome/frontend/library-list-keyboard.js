@@ -1,13 +1,11 @@
 import {libraryError} from './library-client.js';
+import {recordSelectAllKey,recordSelection} from './record-navigation.js';
 const q=(root,selector)=>root.querySelector(selector);
 
 export function libraryDeletedSelection(entries,current,identity,{toggle=false,range=false,anchor=null}={}) {
-  const ids=entries.map(entry=>entry.id),index=ids.indexOf(identity);if(index<0)throw libraryError('stale_revision');
-  const available=new Set(ids),selected=new Set([...current].filter(id=>available.has(id)));
-  if(range&&ids.includes(anchor)){if(!toggle)selected.clear();const start=ids.indexOf(anchor);for(const id of ids.slice(Math.min(start,index),Math.max(start,index)+1))selected.add(id);}
-  else if(toggle){if(selected.has(identity))selected.delete(identity);else selected.add(identity);anchor=identity;}
-  else{selected.clear();selected.add(identity);anchor=identity;}
-  return {identities:ids.filter(id=>selected.has(id)),anchor};
+  const selection=recordSelection(entries,current,identity,{toggle,range,anchor});
+  if(!selection)throw libraryError('stale_revision');
+  return selection;
 }
 export function libraryKeyboardTarget(entries,identity,key,step=1) {
   if(!entries.length)return null;
@@ -31,7 +29,7 @@ export function libraryTypeAhead(entries,current,key,previous,now,fold) {
 // selection, verified loading, writes and recovery remain with their current owners.
 export class LibraryListKeyboard {
   constructor(api){this.api=api;}
-  handle(event) {
+  handle(event,{loadedOnly=false}={}) {
     if(event.defaultPrevented||event.isComposing||event.keyCode===229||this.api.inlineSaved||this.api.inlineCategory||event.altKey||(event.ctrlKey&&event.metaKey))return;
     if(event.target.matches?.('input,textarea,select')||event.target.closest('[contenteditable]:not([contenteditable="false"])'))return;
     const frame=event.target.closest('[data-saved-row],[data-deleted-row]');
@@ -44,13 +42,13 @@ export class LibraryListKeyboard {
       const action=selection?.size>1&&selection.has(source.dataset.item)?q(this.api.library,saved?'[data-delete-selected]':'[data-purge-selected]'):row?.querySelector(saved?'[data-saved-action="delete"]':'[data-deleted-action="purge"]');
       if(action&&!action.disabled&&!action.hidden&&!action.closest('[hidden]')){event.preventDefault();event.stopPropagation?.();action.click();}return;
     }
-    if((event.ctrlKey||event.metaKey)&&!event.shiftKey&&event.key.toLowerCase()==='a'&&this.api.client.owned){event.preventDefault();event.stopPropagation?.();return this.api.selectAllRecordBoards();}
+    if(recordSelectAllKey(event)&&this.api.client.owned){event.preventDefault();event.stopPropagation?.();return this.api.selectAllRecordBoards();}
     const current=source?.dataset.item??null,container=source?.closest('[data-saved-row],[data-deleted-row]')||source,step=libraryViewportStep(list.clientHeight,container?.getBoundingClientRect?.().height);
     if(!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&['Home','End'].includes(event.key)){
       if(source&&!this.api.pageEntries.some(entry=>entry.id===current))return;
       event.preventDefault();event.stopPropagation?.();this.api.listTypeAhead=null;return this.api.jumpLibraryList(event.key);
     }
-    if(source&&!event.ctrlKey&&!event.metaKey){
+    if(!loadedOnly&&source&&!event.ctrlKey&&!event.metaKey){
       const index=this.api.pageEntries.findIndex(entry=>entry.id===current),direction=['ArrowUp','PageUp'].includes(event.key)?-1:['ArrowDown','PageDown'].includes(event.key)?1:0,distance=event.key.startsWith('Page')?step:1,target=index+direction*distance;
       if(index>=0&&direction&&(target<0||target>=this.api.pageEntries.length)&&(direction<0?this.api.itemPrevious:this.api.itemNext)){
         event.preventDefault();event.stopPropagation?.();this.api.listTypeAhead=null;
@@ -65,7 +63,8 @@ export class LibraryListKeyboard {
     const control=event.ctrlKey||event.metaKey,space=[' ','Spacebar'].includes(event.key);
     // Control+navigation moves the keyboard caret only; it neither selects nor
     // requests a board. Space explicitly toggles that caret's item instead.
-    if(control&&!event.shiftKey&&!space){row.focus();row.scrollIntoView?.({block:'nearest'});return;}
+    if(loadedOnly||control&&!event.shiftKey&&!space){row.focus();row.scrollIntoView?.({block:'nearest'});}
+    if(control&&!event.shiftKey&&!space)return;
     const anchor=this.api.view==='saved'?this.api.savedAnchor:this.api.deletedAnchor,modifiers={ctrlKey:control,shiftKey:typed?false:event.shiftKey,selectionAnchor:anchor||source?.dataset.item||identity};
     const entry=this.api.pageEntries.find(value=>value.id===identity);
     return this.api.view==='saved'?this.api.selectLibraryItem(entry,row,modifiers):this.api.selectDeletedItem(entry,modifiers);

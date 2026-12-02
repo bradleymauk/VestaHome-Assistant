@@ -27,11 +27,11 @@ export function confirmDialogOnEnter(dialog,selector='[data-confirm]'){
   if(confirmDialogs.has(dialog))return;
   confirmDialogs.add(dialog);
   dialog.addEventListener('keydown',event=>{
-    if(event.key!=='Enter'||event.defaultPrevented||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||!dialog.open||event.composedPath().find(node=>node instanceof HTMLDialogElement)!==dialog||event.target.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])'))return;
-    const button=dialog.querySelector(selector);
-    if(!button||button.hidden||button.disabled)return;
+    if(event.key!=='Enter'||event.defaultPrevented||event.isComposing||event.keyCode===229||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||!dialog.open||event.composedPath().find(node=>node instanceof HTMLDialogElement)!==dialog||event.target.closest?.('button,a[href],input,textarea,select,summary,[role="button"],[contenteditable]:not([contenteditable="false"])'))return;
+    const button=typeof selector==='string'?dialog.querySelector(selector):selector;
+    if(!button||button.hidden)return;
     event.preventDefault();event.stopPropagation();
-    if(!event.repeat)button.click();
+    if(!event.repeat&&!button.disabled)button.click();
   });
 }
 

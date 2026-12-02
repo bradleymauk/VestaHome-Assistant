@@ -40,7 +40,7 @@ class SetupTiming:
         self.work_count += 1
         return SetupWork(call, self.phase, stage, report=self.record_work)
 
-    def record_work(self, stage, spans, sections):
+    def record_work(self, stage, spans, sections, thread_cpu_ms):
         """Keep only numeric attribution for the slowest completed owned job.
 
         HA groups log records and retains only recent messages. Repeat this bounded
@@ -58,6 +58,7 @@ class SetupTiming:
             f"{name}_ms={value:.1f}"
             for name, value in zip(("queue", "executor", "work", "return"), spans, strict=True)
         )
+        fields.append(f"thread_cpu_ms={thread_cpu_ms:.1f}")
         fields.extend(
             f"{name}_ms={sections.get(name, -1.0):.1f}"
             for name in (

@@ -55,6 +55,46 @@ class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual(transaction.call_count, 1)
         self.assertEqual(self.repository.database._path.read_bytes(), before)
 
+    def test_controller_previews_match_the_bounded_page_in_one_transaction(self):
+        self.create(name="One")
+        self.create(name="Two")
+        policy = self.request("controller", "policy")
+        observation = {key: policy[key] for key in ("collection", "policy_revision")}
+        original = self.repository._transaction
+        with patch.object(self.repository, "_transaction", wraps=original) as transaction:
+            page = self.page(
+                "controller", users_only=True, preview_count=1, observation=observation
+            )
+        self.assertEqual(transaction.call_count, 1)
+        self.assertEqual(page["observation"], observation)
+        self.assertEqual(page["generation"], page["category_page"]["generation"])
+        self.assertEqual(len(page["previews"]), 1)
+        preview, entry = page["previews"][0], page["entries"][0]
+        self.assertEqual(
+            [preview[key] for key in ("id", "revision", "category_id")],
+            [entry[key] for key in ("id", "revision", "category_id")],
+        )
+        with self.assertRaises(LibraryError) as failure:
+            self.page("alice", preview_count=1)
+        self.assertEqual(failure.exception.code, "connected_unauthorized")
+
+    def test_deleted_observation_includes_recovery_metadata_in_the_same_read(self):
+        record = self.create(name="Deleted snapshot")
+        self.execute("alice", "delete", self.item_arguments(record))
+        policy = self.request("controller", "policy")
+        observation = {key: policy[key] for key in ("collection", "policy_revision")}
+        original = self.repository._transaction
+        with patch.object(self.repository, "_transaction", wraps=original) as transaction:
+            page = self.page(
+                "controller", trashed=True, observation=observation, include_permissions=True
+            )
+        self.assertEqual(transaction.call_count, 1)
+        self.assertEqual(page["generation"], page["deleted_originals"]["generation"])
+        self.assertTrue(page["entries"][0]["can_restore"])
+        with self.assertRaises(LibraryError) as failure:
+            self.page("controller", observation=observation | {"policy_revision": "999"})
+        self.assertEqual(failure.exception.code, "connected_unauthorized")
+
     def test_category_supplement_is_bounded_and_continues_with_existing_cursor(self):
         for index in range(65):
             self.execute("alice", "add_category", {"name": f"Folder {index:02d}"})
@@ -74,6 +114,14 @@ class ConnectedCategoryPageTests(ConnectedLibraryFixture, unittest.TestCase):
             {row["id"] for row in first["entries"]} & {row["id"] for row in second["entries"]}
         )
         self.assertIsNone(second["next_cursor"])
+
+        policy = self.request("controller", "policy")
+        observation = {key: policy[key] for key in ("collection", "policy_revision")}
+        combined = self.page("controller", users_only=True, observation=observation)[
+            "category_page"
+        ]
+        self.assertEqual(combined["entries"], first["entries"] + second["entries"])
+        self.assertIsNone(combined["next_cursor"])
 
     def test_carrier_budget_returns_explicit_null_without_changing_board_page(self):
         expected = self.request("alice", "items", presentation=True)

@@ -18,8 +18,8 @@ class HistoryInstallation:
     registration requires explicit recovery, not a new empty History collection.
     """
 
-    def __init__(self, path):
-        self._store = HistoryRepository(path)
+    def __init__(self, path, *, attribution=None):
+        self._store = HistoryRepository(path, attribution=attribution)
         self._marker = self._store._path.with_name(self._store._path.name + ".registered")
         self._ready = False
 

@@ -7,7 +7,7 @@ import {navigationRoot} from './library-test-dom.mjs';
 function fixture() {
   const panel=Object.create(LibraryPanel.prototype),nodes=new Map(),events=[];
   const control=selector=>{if(!nodes.has(selector))nodes.set(selector,{style:{},value:'user-category',textContent:'',replaceChildren(){}});return nodes.get(selector);};
-  Object.assign(panel,{view:'deleted',categoryPage:{generation:'7'},categoryUsersOnly:false,library:{querySelector:control,querySelectorAll:()=>[]},
+  Object.assign(panel,{workspace:{isConnected:true},view:'deleted',categoryPage:{generation:'7'},categoryUsersOnly:false,library:{querySelector:control,querySelectorAll:()=>[]},
     client:{catalog:true,unresolved:false,page:async(op,args)=>{events.push([op,args]);return {generation:'7',entries:[],next_cursor:null};},deletedOriginals:async()=>{events.push('originals');return {generation:'7',entries:[{id:'hidden-original'}]};}}});
   panel.cancelLibraryHover=panel.drawCategoryRail=panel.clearSelection=()=>{};panel.drawItems=async()=>{};
   navigationRoot(panel.library);return {panel,button:control('[data-restore-bundled]'),events};

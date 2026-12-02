@@ -314,11 +314,13 @@ class LibraryRecords:
 
     def purge(self, identity, revision):
         mutable_board_identity(identity)
+        from .attribution_store import retire_purged_record
         from .rotation_records import remove_source
 
         remove_source(self, identity)
         self.connection.execute("DELETE FROM items WHERE id=?", (identity,))
         self.connection.execute("INSERT INTO markers VALUES (?,?)", (identity, revision))
+        retire_purged_record(self.connection, identity, revision)
         self.changed = True
 
     def reorder_categories(self, order):

@@ -5,13 +5,13 @@ import {dialogChrome,syncDialogChrome,savedFeedback,dismissRowEditOnOutsidePoint
 test('Enter confirms only the active enabled review once, preserving editors and nested dialogs',()=>{
   const previous=globalThis.HTMLDialogElement;globalThis.HTMLDialogElement=class {};
   try{
-    for(const mode of ['confirm','repeat','disabled','hidden','closed','nested','editing','composing','modified','handled']){
+    for(const mode of ['confirm','repeat','disabled','hidden','closed','nested','editing','cancel-focused','composing','modified','handled']){
       let handler,calls=0,prevented=0,installed=0;
       const button={disabled:mode==='disabled',hidden:mode==='hidden',click(){calls++;}},dialog=new HTMLDialogElement();
       Object.assign(dialog,{open:mode!=='closed',querySelector:()=>button,addEventListener(type,callback){installed++;handler=callback;}});
       confirmDialogOnEnter(dialog);confirmDialogOnEnter(dialog);assert.equal(installed,1);
-      handler({key:'Enter',repeat:mode==='repeat',isComposing:mode==='composing',ctrlKey:mode==='modified',defaultPrevented:mode==='handled',target:{closest:()=>mode==='editing'?{}:null},composedPath:()=>mode==='nested'?[new HTMLDialogElement(),dialog]:[dialog],preventDefault(){prevented++;},stopPropagation(){}});
-      assert.equal(calls,mode==='confirm'?1:0,mode);assert.equal(prevented,['confirm','repeat'].includes(mode)?1:0,mode);
+      handler({key:'Enter',repeat:mode==='repeat',isComposing:mode==='composing',ctrlKey:mode==='modified',defaultPrevented:mode==='handled',target:{closest:selector=>mode==='editing'||(mode==='cancel-focused'&&selector.split(',').includes('button'))?{}:null},composedPath:()=>mode==='nested'?[new HTMLDialogElement(),dialog]:[dialog],preventDefault(){prevented++;},stopPropagation(){}});
+      assert.equal(calls,mode==='confirm'?1:0,mode);assert.equal(prevented,['confirm','repeat','disabled'].includes(mode)?1:0,mode);
     }
   }finally{if(previous===undefined)delete globalThis.HTMLDialogElement;else globalThis.HTMLDialogElement=previous;}
 });

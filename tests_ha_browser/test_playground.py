@@ -77,7 +77,7 @@ async def test_copy_live_layout_and_tabbed_guide(virtual_workspace):
     bounds = await workspace.evaluate("""element=>{
       const root=element.shadowRoot,current=root.querySelector('[data-current]').getBoundingClientRect(),
         draft=root.querySelector('[data-draft]').getBoundingClientRect(),
-        rails=[root.querySelector('[data-refresh]'),root.querySelector('[data-guide]'),root.querySelector('[data-history]')],
+        rails=[root.querySelector('[data-refresh]'),root.querySelector('[data-guide]'),root.querySelector('[data-open-manage]')],
         gaps=['[data-current]','[data-draft]'].map(selector=>{
           const node=root.querySelector(selector),board=node.getBoundingClientRect(),
             panel=node.closest('section').getBoundingClientRect();
@@ -124,7 +124,7 @@ async def test_history_preview_transfer_and_undo_never_republish(virtual_workspa
     await expect(workspace.locator("[data-send]")).to_be_enabled()
     await expect(workspace.locator("main [data-notice]")).not_to_be_visible()
     await workspace.locator("[data-clear]").click()
-    await workspace.locator("[data-history]").click()
+    await workspace.locator("[data-open-manage]").click()
     history = workspace.locator("[data-publish-history]")
     await expect(history).to_be_visible()
     rows = history.get_by_role("option")
@@ -139,17 +139,22 @@ async def test_history_preview_transfer_and_undo_never_republish(virtual_workspa
     await expect(capture).to_be_focused()
     await capture.press("Control+z")
     assert await workspace.evaluate("element=>element.draft.cells[0]") == "Blank"
-    await workspace.locator("[data-history]").click()
+    await workspace.locator("[data-open-manage]").click()
     await expect(history.get_by_role("option")).to_have_count(1)
     manager = workspace.locator(".manage-panel")
     await expect(manager.get_by_role("tab")).to_have_text(["Schedule", "History"])
+    await expect(manager).to_have_accessible_name("VestaHome Assistant History")
+    await manager.get_by_role("tab", name="Schedule").click()
+    await expect(manager).to_have_accessible_name("VestaHome Assistant Schedule")
+    await manager.get_by_role("tab", name="History").click()
+    await expect(manager).to_have_accessible_name("VestaHome Assistant History")
     await history.get_by_role("option").first.click()
     preview = await history.locator("[data-preview]").bounding_box()
     assert preview is not None and preview["width"] <= 641
     await dismiss_tooltip(workspace, workspace.page)
     await history.get_by_role("option").first.press("Escape")
     await expect(manager).not_to_be_visible()
-    await expect(workspace.locator("[data-history]")).to_be_focused()
+    await expect(workspace.locator("[data-open-manage]")).to_be_focused()
 
 
 async def test_history_extended_selection_cancel_delete_and_adjacent_focus(virtual_workspace):
@@ -165,7 +170,7 @@ async def test_history_extended_selection_cancel_delete_and_adjacent_focus(virtu
     original = await workspace.evaluate(
         "element=>({current:element.session.state.current,draft:[...element.draft.cells],revision:element.draft.revision})"
     )
-    await workspace.locator("[data-history]").click()
+    await workspace.locator("[data-open-manage]").click()
     history = workspace.locator("[data-publish-history]")
     rows = history.get_by_role("option")
     await expect(rows).to_have_count(3)
@@ -198,7 +203,7 @@ async def test_history_extended_selection_cancel_delete_and_adjacent_focus(virtu
         == original
     )
     await workspace.locator(".manage-panel > .dialog-titlebar [data-dialog-dismiss]").click()
-    await workspace.locator("[data-history]").click()
+    await workspace.locator("[data-open-manage]").click()
     await expect(history.get_by_role("option")).to_have_count(1)
 
 
@@ -214,7 +219,7 @@ async def test_history_lost_committed_reply_checks_exact_original_without_redele
     await expect(workspace.locator("[data-send]")).to_be_enabled()
     await expect(workspace.locator("[data-send]")).to_be_enabled()
     await expect(workspace.locator("main [data-notice]")).not_to_be_visible()
-    await workspace.locator("[data-history]").click()
+    await workspace.locator("[data-open-manage]").click()
     history = workspace.locator("[data-publish-history]")
     await history.get_by_role("option").first.click()
     delete = history.locator('[data-row-action="delete"]').first
@@ -241,7 +246,7 @@ async def test_history_lost_committed_reply_checks_exact_original_without_redele
         await workspace.evaluate(
             "element=>{element.historyPanel.disconnect();element.historyPanel.connect(element.reviewHistoryHass);}"
         )
-        await workspace.locator("[data-history]").click()
+        await workspace.locator("[data-open-manage]").click()
     await expect(history.locator("[data-check]")).to_be_visible()
     await history.locator("[data-check]").click()
     await expect(history.locator("[data-check]")).not_to_be_visible()
@@ -286,7 +291,7 @@ async def test_legacy_history_upgrade_is_explicit_cancel_first_and_preserves_ide
     # a path discovered on the owner's machine or a running production store.
     path = Path(hass.config.path("vestahome", "history.sqlite3"))
     before = await hass.async_add_executor_job(legacy_history_fixture, path)
-    await workspace.locator("[data-history]").click()
+    await workspace.locator("[data-open-manage]").click()
     history = workspace.locator("[data-publish-history]")
     await expect(history.locator("[data-upgrade]")).to_be_visible()
     identity = await workspace.evaluate("element=>element.historyPanel.scope.store_id")
@@ -303,7 +308,7 @@ async def test_legacy_history_upgrade_is_explicit_cancel_first_and_preserves_ide
         "element=>({id:element.historyPanel.scope.store_id,revision:element.historyPanel.scope.revision,schema:element.historyPanel.scope.schema_version})"
     ) == {"id": identity, "revision": "1", "schema": 3}
     await workspace.locator(".manage-panel > .dialog-titlebar [data-dialog-dismiss]").click()
-    await workspace.locator("[data-history]").click()
+    await workspace.locator("[data-open-manage]").click()
     await expect(history.locator("[data-upgrade]")).not_to_be_visible()
 
 
@@ -470,7 +475,7 @@ async def test_command_layout_matches_wpf_action_placement(installation, browser
     geometry = await workspace.evaluate("""element=>{
       const root=element.shadowRoot,bar=root.querySelector('.command-bar');
       const rect=selector=>{const box=root.querySelector(selector).getBoundingClientRect();return {x:box.x,y:box.y,width:box.width,height:box.height,bottom:box.bottom,right:box.right};};
-      return {bar:{client:bar.clientWidth,scroll:bar.scrollWidth},library:rect('[data-library]'),align:rect('[data-alignment-group]'),transition:rect('.transition-group'),publish:rect('.publish-group'),summary:rect('.transition-picker summary'),size:rect('.transition-field:first-child .integer-stepper'),delay:rect('.transition-field:last-child .integer-stepper'),stepper:rect('.integer-stepper-buttons button'),preview:rect('[data-play]'),send:rect('[data-send]'),rail:['[data-history]','[data-save-board]','[data-settings]'].map(rect),headingActions:root.querySelector('[data-draft]').closest('section').querySelector('.heading').querySelectorAll('button,a').length};
+      return {bar:{client:bar.clientWidth,scroll:bar.scrollWidth},library:rect('[data-library]'),align:rect('[data-alignment-group]'),transition:rect('.transition-group'),publish:rect('.publish-group'),summary:rect('.transition-picker summary'),size:rect('.transition-field:first-child .integer-stepper'),delay:rect('.transition-field:last-child .integer-stepper'),stepper:rect('.integer-stepper-buttons button'),preview:rect('[data-play]'),send:rect('[data-send]'),rail:['[data-open-manage]','[data-save-board]','[data-settings]'].map(rect),headingActions:root.querySelector('[data-draft]').closest('section').querySelector('.heading').querySelectorAll('button,a').length};
     }""")
     assert geometry["bar"]["scroll"] <= geometry["bar"]["client"] + 1
     assert geometry["headingActions"] == 0
@@ -513,7 +518,7 @@ async def test_command_layout_matches_wpf_action_placement(installation, browser
         )
     await expect(workspace.locator("[data-library]")).to_be_enabled()
     await expect(workspace.locator("button[data-save-board]")).to_be_enabled()
-    await expect(workspace.locator("[data-history]")).to_be_enabled()
+    await expect(workspace.locator("[data-open-manage]")).to_be_enabled()
     await expect(workspace.locator(".action-rail svg")).to_have_count(3)
     increase = workspace.get_by_role("button", name="Increase Step size", exact=True)
     await expect(increase).to_be_disabled()

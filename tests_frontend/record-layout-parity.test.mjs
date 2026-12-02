@@ -8,14 +8,18 @@ import {rotationTimingCaption} from '../custom_components/vestahome/frontend/rot
 import {recordRow,recordListStyles} from '../custom_components/vestahome/frontend/record-row.js';
 import {styles} from '../custom_components/vestahome/frontend/styles.js';
 import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
+import {LibraryInlineEditors} from '../custom_components/vestahome/frontend/library-inline-editors.js';
 
-test('Saved Deleted rotations and History use the same selection metadata and action frame',()=>withRecordDom(()=>{
+test('Library and History share the row frame, with a category column only in Library',()=>withRecordDom(()=>{
   const item={id:'row',name:'Example',author:'Codex',category_name:'Music',captured_utc:'2026-11-04T12:00:00Z',created_utc:'2026-11-04T12:00:00Z'},owner=Object.create(LibraryPanel.prototype);
   const nodes=new Map(),q=selector=>{if(!nodes.has(selector))nodes.set(selector,recordNode());return nodes.get(selector);};
   const history={q,epoch:1,client:{pending:null},metadata:{display:{}},workspace:{values:new Set(['Blank'])},renderer(){},clear(){}};
   HistoryPanel.prototype.adopt.call(history,{schema_version:5,initialized:true,entries:[{id:'history',target_name:'Target',published_utc:item.created_utc,source:'playground',kind:'board'}]});
   const rows=[owner.savedBoardRow(item,recordNode('button')),owner.deletedBoardRow(item,recordNode('button')),recordRow(item).row,q('[data-entries]').children[0]];
-  for(const row of rows){assert.equal(row.dataset.recordListRow,'');const [body,actions]=row.children;assert.equal(body.dataset.recordListSelection,'');assert.equal(body.children[0].dataset.recordListChoice,'');assert.equal(body.children[1].dataset.recordListMetadata,'');assert.equal(actions.dataset.recordListActions,'');assert.equal(actions.getAttribute('role'),'group');}
+  for(const [index,row] of rows.entries()){assert.equal(row.dataset.recordListRow,'');const [body,actions]=row.children;assert.equal(body.dataset.recordListSelection,'');assert.equal(body.children[0].dataset.recordListChoice,'');assert.equal(actions.dataset.recordListActions,'');assert.equal(actions.getAttribute('role'),'group');
+    if(index<3)assert.equal(body.children[1].dataset.recordListMetadata,'');
+    else assert.equal(body.children.length,1);
+  }
 }));
 
 test('Common row styles reserve metadata and actions independently of hidden controls and keep primary info color',()=>{
@@ -23,9 +27,29 @@ test('Common row styles reserve metadata and actions independently of hidden con
   assert.match(recordListStyles,/white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
   assert.match(recordListStyles,/grid-template-columns:minmax\(0,1fr\) var\(--record-list-category-width\)/);
   assert.match(recordListStyles,/--record-list-action-width:138px;--record-list-icon-width:46px/);
+  assert.match(recordListStyles,/\.history-select\[data-record-list-choice\]\{grid-template-columns:46px 28px minmax\(0,1fr\);\}/);
   assert.match(recordListStyles,/not\(:has\(\[data-saved-editor\]\)\)/);
+  assert.match(recordListStyles,/\.library-record-board-row:not\(:has\(\[data-saved-editor\]\)\)\{grid-template-rows:minmax\(44px,auto\);align-content:start;/);
+  assert.match(recordListStyles,/\.library-record-board-row[^{}\n]*>:is\(\[data-record-list-selection\],\[data-record-list-actions\]\)\{grid-row:1;/);
   assert.match(styles,/:host \.connected-role-controls>\.connected-role-info\{color:var\(--vh-text-accent\);\}/);
   assert.ok(styles.includes(recordListStyles));
+});
+
+test('Saved Board Cancel restores its retained identity, category and action frame',()=>withRecordDom(()=>{
+  const item={id:'board',name:'Original',category_name:'Saved',captured_utc:'2026-11-04T12:00:00Z'},panel=Object.create(LibraryPanel.prototype);
+  const choice=recordNode('button'),row=panel.savedBoardRow(item,choice),original=[...row.children];
+  const element=recordNode(),input=recordNode('input'),select=recordNode('select'),save=recordNode('button'),cancel=recordNode('button');
+  cancel.dataset.inlineCancel='';element.dataset.savedEditor='';input.value='Unsaved';element.append(input,select,cancel,save);
+  const editors=new LibraryInlineEditors({state:()=>({connected:true,open:true,epoch:1,session:1,view:'saved'}),changed(){},focus(){}});
+  const editing={element,input,select,save,row:choice,kind:'board',epoch:1,session:1};editors.saved=editing;
+  editors.attachSaved(editing);assert.equal(element.parentElement,row);assert.equal(row.dataset.savedEditing,'');
+  assert.match(recordListStyles,/\[data-record-list-row\]\[data-saved-editing\]>:not\(\[data-saved-editor\]\)\{display:none!important/);
+  cancel.onclick();assert.equal(editors.saved,null);assert.equal(row.dataset.savedEditing,undefined);assert.deepEqual(row.children,original);
+  assert.equal(choice.querySelector('.saved-board-name').textContent,'Original');assert.equal(choice.focused,true);
+}));
+
+test('The rotation editor uses one carousel height for empty, populated and scrolling tracks',()=>{
+  assert.match(styles,/\[data-rotation-items\]>\.rotation-carousel-items\{block-size:154px;overflow-y:hidden/);
 });
 
 test('History row whitespace preserves selection modifiers while preview clicks only restore focus',()=>withRecordDom(()=>{
@@ -33,8 +57,8 @@ test('History row whitespace preserves selection modifiers while preview clicks 
   const history={q,epoch:1,dialog:{open:true},client:{pending:null},metadata:{display:{}},workspace:{isConnected:true,values:new Set(['Blank'])},renderer(){},clear(){},select:(entry,event)=>calls.push({entry,event})};
   const entry={id:'history',target_name:'Target',published_utc:'2026-11-04T12:00:00Z',source:'playground',kind:'board'};
   HistoryPanel.prototype.adopt.call(history,{schema_version:5,initialized:true,entries:[entry]});
-  const row=q('[data-entries]').children[0],choice=row.querySelector('[data-history-select]'),metadata=row.children[0].children[1];
-  const event={target:metadata,ctrlKey:true,shiftKey:true};row.onclick(event);assert.deepEqual(calls,[{entry,event}]);assert.equal(choice.focused,true);
+  const row=q('[data-entries]').children[0],choice=row.querySelector('[data-history-select]');
+  const event={target:row.children[0],ctrlKey:true,shiftKey:true};row.onclick(event);assert.deepEqual(calls,[{entry,event}]);assert.equal(choice.focused,true);
   const preview=recordNode();preview.dataset.detail='';row.append(preview);row.onclick({target:preview});assert.equal(choice.focused,true);assert.equal(calls.length,1);
   row.onclick({target:choice});assert.equal(calls.length,1);
 }));
@@ -49,10 +73,15 @@ test('Saved and Deleted board headers share the same author and name/date identi
 
 test('Private Saved boards and rotations use an accessible shield before the category without a visible Private label',()=>withRecordDom(()=>{
   const item={id:'private-row',name:'Private example',author:'Codex',author_accent:'#3B82F6',category_name:'Music',created_utc:'2026-11-04T12:00:00Z',captured_utc:'2026-11-04T12:00:00Z',ownership:{private:true}};
-  const panel=Object.create(LibraryPanel.prototype),board=panel.savedBoardRow(item,recordNode('button')),rotation=recordRow(item).row;
+  const panel=Object.assign(Object.create(LibraryPanel.prototype),{client:{owned:true}}),board=panel.savedBoardRow(item,recordNode('button')),deleted=panel.deletedBoardRow(item,recordNode('button')),rotation=recordRow(item).row;
+  for(const row of [board,deleted]){
+    const category=row.querySelector('[data-board-category]'),[privacy,sync,name]=category.children;
+    assert.equal(privacy.dataset.boardStatus,'private');assert.equal(sync.dataset.boardStatus,'synced');
+    assert.equal(name.textContent,'Music');assert.equal(name.title,'Music');
+  }
   for(const row of [board,rotation]){
     const category=row.querySelector('.saved-board-category')||row.querySelector('.record-row-category'),badge=category.children[0];
-    assert.equal(category.textContent,'Music');assert.equal(badge.dataset.boardStatus,'private');assert.equal(badge.getAttribute('aria-label'),'private');assert.equal(badge.title,'private');assert.equal(badge.textContent,'');
+    assert.equal(badge.dataset.boardStatus,'private');assert.equal(badge.getAttribute('aria-label'),'private');assert.equal(badge.title,'private');assert.equal(badge.textContent,'');
     assert.equal((row.querySelector('.saved-author-metadata')||row.querySelector('.record-row-select')).querySelector('[data-board-status="private"]'),null);
   }
   assert.equal(recordRow({...item,ownership:{private:false}}).row.querySelector('[data-board-status="private"]'),null);

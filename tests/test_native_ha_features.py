@@ -72,11 +72,11 @@ class NativeProjectionTests(unittest.TestCase):
             self.assertEqual(len(events), 3)
             self.assertEqual(events[1]["start"], datetime(2026, 10, 25, 0, 30, tzinfo=UTC))
 
-    def test_calendar_filters_board_private_and_terminal_work_without_content(self):
+    def test_calendar_keeps_private_slots_and_filters_other_boards_and_terminal_work(self):
         rows = [
             job(),
             {**job(), "id": "foreign", "target_id": "other"},
-            {**job(), "id": "private", "ownership": {"private": True}},
+            {**job(), "id": "private", "ownership": {"private": True}, "author": "Scheduler"},
             {**job(), "id": "missed", "state": "missed"},
         ]
         result = schedule_occurrences(
@@ -85,10 +85,12 @@ class NativeProjectionTests(unittest.TestCase):
             datetime(2026, 11, 25, tzinfo=UTC),
             datetime(2026, 11, 26, tzinfo=UTC),
         )
-        self.assertEqual(len(result), 1)
+        self.assertEqual(len(result), 2)
         self.assertEqual(result[0]["target"], "native")
         self.assertEqual(result[0]["end"] - result[0]["start"], timedelta(minutes=1))
-        self.assertEqual(set(result[0]), {"uid", "start", "end", "target"})
+        private = next(row for row in result if row["private"])
+        self.assertTrue(private["uid"].startswith("private:"))
+        self.assertEqual(private["author"], "Scheduler")
 
     def test_daily_weekly_recurrence_jumps_to_window_without_replaying_history(self):
         row = {**job(), "local": "2020-01-01T12:00", "repeat": "daily"}
@@ -489,7 +491,21 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
             owner=lambda *_: NS(last_update_success=True),
             calendar_events=AsyncMock(
                 return_value=schedule_occurrences(
-                    [job()],
+                    [
+                        {**job(), "author": "Scheduler", "publication_type": "board"},
+                        {
+                            **job(local="2026-11-25T13:00", repeat="daily"),
+                            "id": "private",
+                            "private": True,
+                            "author": "Private scheduler",
+                            "publication_type": "rotation",
+                        },
+                        {
+                            **job(local="2026-11-25T14:00", repeat="weekly"),
+                            "id": "public-rotation",
+                            "publication_type": "rotation",
+                        },
+                    ],
                     {"target": "native"},
                     datetime(2026, 11, 25, tzinfo=UTC),
                     datetime(2026, 11, 26, tzinfo=UTC),
@@ -497,11 +513,24 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
         calendar = production_body(ROOT / "calendar.py", "BoardScheduleCalendar", namespace)
-        entry = NS(entry_id="native", runtime_data=NS(closed=False))
+        entry = NS(entry_id="native", title="Test board", runtime_data=NS(closed=False))
         entity = calendar(None, entry)
         start = datetime(2026, 11, 25, tzinfo=UTC)
         events = await entity.async_get_events(None, start, start + timedelta(days=1))
         self.assertEqual(events[0].summary, "Scheduled board publication")
+        self.assertEqual(
+            events[0].description,
+            "Target board: Test board\nScheduled by: Scheduler\nPublication type: Board",
+        )
+        self.assertEqual(events[1].summary, "Private scheduled publication")
+        self.assertEqual(
+            events[1].description,
+            "Target board: Test board\nScheduled by: Private scheduler\nRepeats: Daily",
+        )
+        self.assertEqual(
+            events[2].description,
+            "Target board: Test board\nRepeats: Weekly\nPublication type: Rotation",
+        )
         self.assertEqual(entity._attr_supported_features, 0)
         self.assertFalse(hasattr(entity, "async_create_event"))
         entry.runtime_data = object()

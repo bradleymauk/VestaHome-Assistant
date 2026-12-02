@@ -16,8 +16,8 @@ function fixture({dirty=false,decision='overwrite',save=true}={}){
 }
 
 test('Browsing synchronizes selection controls without reading a definition or replacing a draft',()=>{
-  const {editor,events}=fixture({dirty:true});editor.management={sync(){events.push('management');}};editor.sync=()=>events.push('sync');
-  const before=editor.draftSnapshot();editor.selectSaved();assert.deepEqual(events,['sync']);assert.equal(editor.draftSnapshot(),before);assert.equal(editor.saved,undefined);
+  const {editor,events}=fixture({dirty:true});editor.active=true;editor.browser={sync(){events.push('browse');}};editor.sync=()=>assert.fail('Browse must not resync the editor');
+  const before=editor.draftSnapshot();editor.selectSaved();assert.deepEqual(events,['browse']);assert.equal(editor.draftSnapshot(),before);assert.equal(editor.saved,undefined);
 });
 
 test('Explicit Edit loads an unchanged draft and opens Boards with a clean baseline',async()=>{

@@ -1,4 +1,4 @@
-import {HA_SETTINGS_TEXT as T,TRIGGER_COPY_TEXT as C,ACTIVITY_TOOLTIP_TEXT as A,ACTIVITY_ROWS,AUTOMATION_EVENTS} from './home-assistant-settings-text.js';
+import {HA_SETTINGS_TEXT as T,TRIGGER_COPY_TEXT as C,ACTIVITY_TOOLTIP_TEXT as A,CALENDAR_SETTINGS_TEXT,ACTIVITY_ROWS,AUTOMATION_EVENTS} from './home-assistant-settings-text.js';
 import {discoverAutomations,settingsReply} from './automation-discovery.js';
 import {boardDisplayName} from './board-identity.js';
 import {themedTooltip} from './themed-tooltip.js';
@@ -6,6 +6,7 @@ import {savedFeedback} from './dialog-chrome.js';
 import {LIBRARY_EXPANDER_ICON,LIBRARY_COPY_ICON} from './library-icons.js';
 import {writeCopy} from './editor.js';
 import {installTabNavigation} from './tab-theme.js';
+import {externalLink} from './external-link.js';
 
 const node=(tag,text)=>{const value=document.createElement(tag);if(text!==undefined)value.textContent=text;return value;};
 const expanderSummary=label=>{const summary=node('summary');summary.className='settings-expander-summary';summary.innerHTML=LIBRARY_EXPANDER_ICON;summary.append(node('span',label));return summary;};
@@ -42,11 +43,11 @@ export class HomeAssistantSettings{
     const scripts=node('div');scripts.className='ha-settings-page';scripts.dataset.haPage='scripts';
     for(const selector of ['.settings-subtitle','.settings-section-divider','[data-publish-actions]']){const child=this.section.querySelector(selector);if(child)scripts.append(child);}
     this.panels.set('scripts',scripts);
-    for(const [name,title] of [['scripts',T.scripts],['automation',T.automation],['activities',T.activities]]){
+    for(const [name,title] of [['scripts',T.scripts],['automation',T.automation],['activities',T.activities],['calendars',CALENDAR_SETTINGS_TEXT.tab]]){
       const button=node('button',title);button.type='button';button.id='ha-settings-tab-'+name;button.dataset.haTab=name;button.setAttribute('role','tab');button.setAttribute('aria-controls','ha-settings-page-'+name);button.onclick=()=>this.select(name);tabs.append(button);
       const panel=this.panels.get(name)||node('div');panel.id='ha-settings-page-'+name;panel.className='ha-settings-page';panel.setAttribute('role','tabpanel');panel.setAttribute('aria-labelledby',button.id);panel.hidden=name!=='scripts';this.panels.set(name,panel);
     }
-    this.section.append(tabs,...this.panels.values());this.buildAutomation();this.buildActivities();this.actions=actions;
+    this.section.append(tabs,...this.panels.values());this.buildAutomation();this.buildActivities();this.buildCalendars();this.actions=actions;
     this.tabNavigation=installTabNavigation(tabs,'[data-ha-tab]',tab=>tab.dataset.haTab===this.name,'Home Assistant settings',tab=>this.panels.get(tab.dataset.haTab));
   }
   attachFooter(){
@@ -61,9 +62,16 @@ export class HomeAssistantSettings{
     for(const [name,description] of AUTOMATION_EVENTS){const group=node('div');group.className='ha-automation-event';group.append(node('code',name),node('p',description));events.append(group);}
     const help=section(T.how);help.append(node('p','Create an automation with an event trigger, then add the desired actions. Filter event data by entry_id to limit it to one board.'));
     this.copyTrigger=triggerCodeBlock(undefined,()=>this.workspace.isConnected&&this.settings.dialog.open&&this.settings.pageName==='home-assistant'&&this.name==='automation'?this.epoch:false);help.append(this.copyTrigger);
-    const helpFooter=node('div');helpFooter.className='automation-help-footer';const open=node('a',T.openAutomations);open.href='/config/automation/dashboard';open.target='_blank';open.rel='noopener noreferrer';helpFooter.append(node('p','Activity preferences do not disable automation events.'),open);help.append(helpFooter);
+    const helpFooter=node('div');helpFooter.className='ha-settings-help-footer';helpFooter.append(node('p','Activity preferences do not disable automation events.'),externalLink(T.openAutomations,'/config/automation/dashboard'));help.append(helpFooter);
     const discovery=section(T.automations,true);discovery.append(node('p',T.discoveryHelp));this.automationRows=node('div');this.discoveryStatus=node('p');this.discoveryStatus.setAttribute('role','status');discovery.append(this.automationRows,this.discoveryStatus);
     this.automationFooter=node('footer');const refresh=node('button',T.refresh);refresh.type='button';refresh.onclick=()=>this.readAutomations();this.automationFooter.append(refresh);
+  }
+  buildCalendars(){
+    const text=CALENDAR_SETTINGS_TEXT,panel=this.panels.get('calendars');
+    const intro=node('p',text.intro),divider=node('hr'),footer=node('div');
+    intro.className='ha-settings-subtext';divider.className='settings-section-divider';footer.className='ha-settings-help-footer';
+    footer.append(node('p',text.manage),externalLink(text.open,'/calendar'));
+    panel.append(intro,divider,node('p',text.visibility),footer);
   }
   buildActivities(){
     const panel=this.panels.get('activities'),intro=node('p',T.activityHelp);intro.className='ha-settings-subtext';const divider=node('hr');divider.className='settings-section-divider';panel.append(intro,divider);
@@ -83,7 +91,7 @@ export class HomeAssistantSettings{
     for(const [key,panel] of this.panels)panel.hidden=key!==name;
     this.tabNavigation?.sync();
     for(const child of this.scriptFooter||[])child.hidden=name!=='scripts';this.actions.feedback.hidden=name!=='scripts';this.automationFooter.hidden=name!=='automation';this.activityFooter.hidden=name!=='activities';this.error.hidden=name!=='activities';
-    if(load&&this.settings.dialog.open){if(name==='scripts')this.actions.open();else if(name==='activities')void this.readActivities();else void this.readAutomations();}
+    if(load&&this.settings.dialog.open){if(name==='scripts')this.actions.open();else if(name==='activities')void this.readActivities();else if(name==='automation')void this.readAutomations();}
   }
   open(){this.select(this.name);}
   close(){this.epoch++;this.busy=false;this.value=null;this.dirty.clear();this.automationRows.replaceChildren();this.discoveryStatus.textContent='';this.error.textContent='';this.syncSave();}

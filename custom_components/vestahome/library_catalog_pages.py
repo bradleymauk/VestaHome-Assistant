@@ -205,6 +205,35 @@ def items(
     return CatalogPage(records.generation, tuple(entries), continuation, previous)
 
 
+def active_category_counts(catalog, visibility):
+    """Capture active Board counts in the caller's verified Library transaction."""
+    catalog.guard()
+    connection = catalog.connection
+    identities = connection.execute(
+        "SELECT id FROM categories WHERE active=1 LIMIT 2049"
+    ).fetchall()
+    if len(identities) > 2048:
+        raise LibraryError("operation_too_large")
+    condition, parameters = visibility
+    counts = dict(
+        connection.execute(
+            f"SELECT category_id,count(*) FROM items WHERE trashed=0 AND ({condition}) "
+            "GROUP BY category_id",
+            parameters,
+        )
+    )
+    for category, count in connection.execute(
+        "SELECT category_id,count(*) FROM catalog_overlays WHERE purged=0 AND hidden=0 "
+        "GROUP BY category_id"
+    ):
+        counts[category] = counts.get(category, 0) + count
+    return dict(
+        active=str(sum(counts.values())),
+        saved_active=str(counts.get(SAVED_CATEGORY_ID, 0)),
+        entries={identity: str(counts.get(identity, 0)) for (identity,) in identities},
+    )
+
+
 def categories(
     catalog,
     *,

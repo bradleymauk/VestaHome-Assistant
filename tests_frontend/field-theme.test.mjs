@@ -5,9 +5,17 @@ import {boardDetailsEditor,validateBoardDetails,applyBoardDetailsErrors} from '.
 import {TEXT_ROLES,textThemeStyles} from '../custom_components/vestahome/frontend/text-theme.js';
 import {styles} from '../custom_components/vestahome/frontend/styles.js';
 import {BUTTON_FAMILIES,buttonFamily,buttonFamilyStyles} from '../custom_components/vestahome/frontend/button-families.js';
+import {recordListStyles} from '../custom_components/vestahome/frontend/record-row.js';
 import {boardFeedback} from '../custom_components/vestahome/frontend/board-feedback.js';
 import {BOARD_TEXT as T} from '../custom_components/vestahome/frontend/board-management-text.js';
 import {readFileSync,readdirSync} from 'node:fs';
+
+test('Selected record contrast applies only to row actions, leaving the row summary transparent',()=>{
+  const contrast=recordListStyles.split('\n').find(rule=>rule.includes('background:var(--vh-surface-window)'));
+  assert.match(contrast,/>\[data-record-list-actions\]>button:is\(\[data-button-family="Icon"\],\[data-button-family="Secondary"\]\)/);
+  assert.match(contrast,/\[data-selected="true"\]/);
+  assert.match(recordListStyles,/button\[data-record-list-choice\]\{[^}]*background:transparent/);
+});
 
 class Element{
   constructor(tag='div'){this.tagName=tag;this.dataset={};this.children=[];this.attributes={};this.handlers={};this.value='';this.textContent='';}

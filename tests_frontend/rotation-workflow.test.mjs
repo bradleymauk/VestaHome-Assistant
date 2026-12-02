@@ -15,38 +15,17 @@ test('A failed full refresh after a verified rotation save asks for a refresh wi
   assert.match(error.textContent,/^Rotation saved, but the Library could not refresh/);
 });
 
-test('Rotation scheduling captures the explicitly selected target rather than the first shared board',async()=>{
-  let captured;
-  const definition={version:1,entries:[{id:id(3)},{id:id(4)}]},panel={epoch:0,dialog:{open:true},page:{state:'ready',connected:true,targets:[{id:id(1)},{id:id(2)}]},async open(){},beginEdit(value){captured=value;}};
-  const editor={owner:{workspace:{schedulePanel:panel}},entries:definition.entries,target:{value:id(2)},activateTarget(){return this.target.value;},definition:()=>definition,run:action=>action(()=>{})};
+test('Inline rotation scheduling uses the explicitly selected target and reports writer errors',async()=>{
+  const definition={version:1,entries:[{id:id(3)},{id:id(4)}]},failure=Error('synthetic writer failure');let captured,observed;
+  const panel={async createRotationInline(value,valid){valid();captured=value;throw failure;}};
+  const editor={owner:{workspace:{schedulePanel:panel}},entries:definition.entries,target:{value:id(2)},scheduleMode:true,
+    layout:{scheduleTiming:{local:{value:'2027-01-01T12:00',reportValidity:()=>true},repeat:{value:'daily'}}},
+    host:{querySelector:()=>({})},activateTarget(){return this.target.value;},definition:()=>definition,
+    async run(operation){try{await operation(()=>{});}catch(error){observed=error;}}};
   await RotationEditor.prototype.schedule.call(editor);
-  assert.equal(captured.definition.target_id,id(2));assert.equal(captured.definition.message.kind,'rotation');assert.deepEqual(captured.definition.message.definition,definition);
+  assert.equal(captured.target_id,id(2));assert.equal(captured.message.kind,'rotation');assert.deepEqual(captured.message.definition,definition);
+  assert.equal(captured.repeat,'daily');assert.equal(observed,failure);
   editor.target.value='';captured=null;await RotationEditor.prototype.schedule.call(editor);assert.equal(captured,null);
-});
-
-test('A closed rotation must not open a late schedule draft',async()=>{
-  let release,captured=0;
-  const panel={epoch:0,dialog:{open:true},page:{state:'ready',connected:true,targets:[{id:id(1)}]},open:()=>new Promise(resolve=>{release=resolve;}),beginEdit(){captured++;}};
-  const editor={epoch:0,active:true,owner:{workspace:{schedulePanel:panel}},entries:[{},{}],target:{value:id(1)},activateTarget(){return this.target.value;},definition:()=>({entries:[{},{}]})};
-  editor.run=action=>action(()=>{if(!editor.active)throw new Error('retired');});
-  const work=RotationEditor.prototype.schedule.call(editor);await Promise.resolve();editor.active=false;editor.epoch++;release();
-  await work.catch(()=>{});assert.equal(captured,0);
-});
-
-test('Schedule handoff refuses a closed or replaced panel, target change and retired page epoch',async()=>{
-  for(const change of [panel=>{panel.dialog.open=false;},panel=>{panel.epoch++;},(panel,editor)=>{editor.target.value=id(2);},(panel,editor)=>{editor.owner.workspace.schedulePanel={};}]){
-    let release,captured=0;
-    const panel={epoch:0,dialog:{open:true},page:{state:'ready',connected:true,targets:[{id:id(1)},{id:id(2)}]},open:()=>new Promise(resolve=>{release=resolve;}),beginEdit(){captured++;}};
-    const editor={owner:{workspace:{schedulePanel:panel}},entries:[{},{}],target:{value:id(1)},activateTarget(){return this.target.value;},definition:()=>({entries:[{},{}]}),run:action=>action(()=>{})};
-    const work=RotationEditor.prototype.schedule.call(editor);await Promise.resolve();change(panel,editor);release();await work;assert.equal(captured,0);
-  }
-});
-
-test('Schedule handoff uses the existing operation owner to observe loading errors',async()=>{
-  let observed=false;
-  const panel={open:async()=>{throw new Error('synthetic load failure');}};
-  const editor={owner:{workspace:{schedulePanel:panel}},entries:[{},{}],target:{value:id(1)},activateTarget(){return this.target.value;},definition:()=>({entries:[{},{}]}),run:async action=>{try{await action(()=>{});}catch{observed=true;}}};
-  await RotationEditor.prototype.schedule.call(editor);assert.equal(observed,true);
 });
 
 test('Category navigation filters saved metadata and never loads another draft on folder changes',()=>{

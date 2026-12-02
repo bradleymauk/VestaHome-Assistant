@@ -13,6 +13,12 @@ test('Rotation Publish occupies the same stable date/recurrence area as inline S
   assert.match(source('rotation-composer-layout.js'),/inlineScheduleControls\(footer.querySelector/);
   assert.match(styles,/\.rotation-draft-footer \.rotation-publication>div\{grid-column:1;align-self:stretch;/);
   assert.match(styles,/\.rotation-draft-footer \.rotation-publication>\.publish-actions>\[data-now\]\{height:100%;min-height:44px;max-height:none;width:100%;/);
+  assert.match(styles,/\.desktop-library \.rotation-draft-footer\{--rotation-target-width:265px;[^}]*align-items:start/);
+  assert.match(styles,/\.rotation-live-container\{[^}]*max-width:var\(--rotation-target-width\)/);
+});
+
+test('Deleted Boards bulk Restore uses the primary family and footer class',()=>{
+  assert.match(source('library-panel.js'),/<button class="primary" data-button-family="Primary" data-restore-selected hidden>/);
 });
 
 test('Settings cards keep location at the header edge and counts right aligned without success chatter',()=>{
@@ -27,7 +33,7 @@ test('Settings cards keep location at the header edge and counts right aligned w
 test('Saved row focus includes its category, edit mode suppresses group outlines and Add looks like a button',()=>{
   const layout=source('library-layout.js');
   assert.match(layout,/saved-row-selection:has\(>\[data-item\]:focus\)\{outline:none\}/);
-  assert.match(styles,/\.durable-library \.saved-board-row:is\(:focus-within/);
+  assert.match(styles,/\[data-record-list-row\]:focus-within,[^{]+{\s*outline:2px solid/);
   assert.match(layout,/saved-row-selection:has\(\[data-saved-editor\]\)\{display:block;padding:0;box-shadow:none;outline:none\}/);
   assert.match(styles,/option\[data-category-add\]\{display:block;text-align:center;[^}]*border-radius:6px/);
   assert.match(styles,/settings-board-editor>:is\(p,\.settings-board-editor-fields\)\{margin-inline:25px/);
@@ -50,7 +56,19 @@ test('Adjacent filled action families retain their own fill through the unfocuse
   assert.ok(rule);
   for(const family of ['dialog footer','.saved-board-actions','.history-actions','.settings-category-actions','.settings-footer-actions','.settings-board-actions','.settings-board-editor','.settings-section-heading','.board-action-rail','.action-rail','.library-actions','.alignment-controls','.transition-controls'])assert.ok(rule.includes(family),family);
   assert.match(styles,/button\.primary\{border:1px solid var\(--vh-text-accent\);\}/);
-  assert.match(source('library-layout.js'),/saved-inline-editor,\.carousel-inline-editor\) \[data-inline-cancel\]\{background:var\(--vh-surface-window\);border:1px solid var\(--vh-text-secondary\)/);
+  const library=source('library-layout.js');
+  assert.match(library,/\.saved-inline-editor \[data-inline-cancel\]\{background:var\(--vh-surface-inset\);border:1px solid var\(--vh-text-accent\)/);
+  assert.match(library,/\.carousel-inline-editor \[data-inline-cancel\]\{background:var\(--vh-surface-window\);border:1px solid var\(--vh-text-secondary\)/);
+});
+
+test('Selected Library record icon and secondary actions have contrast without hover or focus',()=>{
+  const rule=styles.match(/[^{}]+\{[^{}]*\}/g).find(value=>value.includes('[data-record-list-row]:is([data-selected="true"]')&&value.includes('>[data-record-list-actions]>button'));
+  assert.ok(rule);
+  const selector=rule.split('{')[0];
+  assert.match(selector,/\[data-record-list-choice\]:is\(\[aria-pressed="true"\],\[aria-selected="true"\]\)/);
+  assert.match(selector,/button:is\(\[data-button-family="Icon"\],\[data-button-family="Secondary"\]\)/);
+  assert.doesNotMatch(selector,/:hover|:focus/);
+  assert.match(rule,/border-color:var\(--vh-text-accent\);background:var\(--vh-surface-window\)/);
 });
 
 test('Destructive controls have a full-height default and compact action rows explicitly override it',()=>{
@@ -76,7 +94,8 @@ test('Alignment glyphs fit WPF geometry bounds rather than a padded icon canvas'
 });
 
 test('Schedule tabs use the Library pill, inset selection and underline treatment',()=>{
-  assert.match(styles,/\.manage-panel \.manage-tabs\{[^}]*min-height:44px;[^}]*background:var\(--vh-surface-card\);border:1px solid var\(--divider-color\);border-radius:24px;gap:0;padding:0 12px/);
+  assert.match(styles,/\.manage-panel \.manage-header\{[^}]*min-height:44px;[^}]*background:var\(--vh-surface-card\);border:1px solid var\(--divider-color\);border-radius:24px;padding:0 12px/);
+  assert.match(styles,/\.manage-calendar-link\{margin-inline-start:auto;flex:none;/);
   assert.match(styles,/\.manage-panel \.manage-tabs>button\{border:0;border-radius:0;color:var\(--vh-text-primary\);border-bottom:3px solid transparent/);
   assert.match(styles,/\.manage-panel \.manage-tabs>button\[aria-selected="true"\]\{background:var\(--vh-surface-inset\);border-bottom-color:var\(--vh-text-accent\)/);
 });

@@ -7,8 +7,20 @@ for(const saved of [false,true])test((saved?'Saved':'Deleted')+' Boards admit wi
   const f=await recordTabLoadFixture(document,{saved});await f.admit();
   assert.deepEqual(f.state.requests.map(row=>row.op),['policy','policy']);assert.equal(f.view.scope,null);assert.equal(f.view.catalog,null);assert.equal(f.view.rows.size,0);assert.equal(f.view.rotationHeader.disabled,false);assert.equal(f.view.blocked(),true);
   const before=f.state.requests.length;await f.view.selectSection('rotations');const calls=f.state.requests.slice(before).map(row=>row.op);
-  assert.equal(calls.filter(op=>op==='policy').length,2);assert.equal(calls.filter(op=>op==='rotation_items').length,2);assert.equal(calls.filter(op=>op==='rotation_categories').length,1);
+  assert.equal(calls.filter(op=>op==='policy').length,3);assert.equal(calls.filter(op=>op==='rotation_items').length,2);assert.equal(calls.filter(op=>op==='rotation_categories').length,1);
   assert.equal(calls.filter(op=>op==='rotation_get_batch').length,1);assert.equal(f.view.rows.size,129);assert.equal(f.view.scope.generation,String(f.state.generation));assert.equal(f.owner.refreshes,0);assert.equal(f.state.executions,0);assert.equal(f.owner.library.dataset.libraryLoading,'false');
+}));
+
+for(const saved of [false,true])test((saved?'Saved':'Deleted')+' Rotation rows paint while their first preview batch is held',()=>withRecordDom(async document=>{
+  const f=await recordTabLoadFixture(document,{saved,count:4});await f.admit();
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  f.state.hook=async request=>{if(request.op==='rotation_get_batch'){entered.resolve();await release.promise;}};
+  const loading=f.view.selectSection('rotations');
+  try{
+    await entered.promise;
+    assert.equal(f.view.rows.size,4);assert.equal(f.view.payloads.size,0);assert.equal(f.owner.working,false);
+  }finally{release.resolve();}
+  await loading;assert.equal(f.view.payloads.size,4);
 }));
 
 test('A changed generation falls back to the current page rather than adopting a mismatched rotation catalog',()=>withRecordDom(async document=>{

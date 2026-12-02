@@ -1,8 +1,8 @@
 import {ROTATION_LABELS} from './board-labels.js';
 import {measureLibraryWork} from './library-timing.js';
 import {libraryError} from './library-client.js';
-import {selectionPicker} from './area-picker.js';
-import {boardIdentity} from './board-identity.js';
+import {installBoardTargetPicker} from './board-identity.js';
+import {friendlyDateTime} from './date-display.js';
 
 // Borrow the main page's exact native target and current session. No polling,
 // extra subscription or name-based correspondence is introduced.
@@ -20,7 +20,9 @@ export class RotationTargetPreview{
     this.optionsKey=this.choicesKey(rows);
     this.editor.target.replaceChildren(new Option('choose a board',''),...rows.map(row=>{const option=new Option(row.name,this.key(row));option.dataset.nativeEntry=row.entry_id;return option;}));
     this.editor.target.value=rows.some(row=>this.key(row)===selected)?selected:'';
-    this.editor.target.disposeAreaPicker?.();this.picker?.remove();this.picker=selectionPicker(this.editor.target,{groups:[{areas:rows.map(row=>({...row,id:this.key(row)}))}],label:'Publish to board',renderItem:row=>boardIdentity(row,this.editor.owner.workspace.hass)});this.picker.classList.add('rotation-target-picker');this.editor.target.after(this.picker);
+    this.editor.target.disposeAreaPicker?.();this.picker?.remove();
+    this.picker=installBoardTargetPicker(this.editor.target,this.editor.owner.workspace.hass,{rows:rows.map(row=>({...row,id:this.key(row)})),
+      label:'Publish to board',pickerClass:'rotation-target-picker',optionsClass:null});
   }
   synchronizeChoices(){
     const editor=this.editor,rows=editor.owner.workspace.capabilities?.boards||[];
@@ -66,6 +68,11 @@ export class RotationTargetPreview{
     this.update();
   }
   update(){return measureLibraryWork('rotation-target-preview',()=>this.updateVisual());}
+  updateStatusTooltip(status,checkedAt){
+    const valid=typeof checkedAt==='string'&&Number.isFinite(Date.parse(checkedAt));
+    this.dot.title=`${status}\nLast checked: ${valid?friendlyDateTime(checkedAt):'not yet checked'}`;
+    this.dot.setAttribute('aria-label',this.dot.title);
+  }
   updateVisual(){
     if(!this.editor.active||!this.editor.owner.library.open){this.clear();return;}
     this.synchronizeChoices();
@@ -76,18 +83,30 @@ export class RotationTargetPreview{
     const currentKey=current&&this.key(current);
     if(editor.active&&!this.selecting&&currentKey&&Array.from(editor.target.options).some(option=>option.value===currentKey)&&editor.target.value!==currentKey){editor.target.value=currentKey;return this.update();}
     this.editor.target.syncSelectionPicker?.();
+    const liveState=board&&workspace.isConnected!==false&&workspace._hass?.connection?.connected!==false
+      &&workspace.entryId===board.entry_id&&session?.entryId===board.entry_id&&session?.ready?session.state:null;
+    const checkedAt=liveState?.last_observed_at;
     // Presentation reuse only: resolve the exact native target and current
     // session on every pass. Include content rather than object identity so an
     // in-place state/display update cannot leave a stale private preview.
-    const capture={session,connection:workspace._hass?.connection,signature:JSON.stringify([
+    const capture={session,connection:workspace._hass?.connection,checkedAt,signature:JSON.stringify([
       workspace.entryId,editor.target.value,board?.entry_id,board?.shared_board,board?.name,
       session?.entryId,session?.ready,session?.state?.current,session?.state?.stale,
       workspace.isConnected,workspace._hass?.connection?.connected,
       editor.owner.metadata?.display,workspace.specialBit,workspace.values?.has([...board?.name||''][0]?.toUpperCase())])};
-    if(this.capture&&this.capture.session===capture.session&&this.capture.connection===capture.connection&&this.capture.signature===capture.signature)return;
+    if(this.capture&&this.capture.session===capture.session&&this.capture.connection===capture.connection&&this.capture.signature===capture.signature){
+      if(liveState&&this.capture.checkedAt!==checkedAt){
+        this.updateStatusTooltip(this.preview.title,checkedAt);
+        this.capture.checkedAt=checkedAt;
+      }
+      return;
+    }
     this.capture=null;this.preview.replaceChildren();this.bit.replaceChildren();this.name.textContent=board?.name||'';this.status.textContent='';this.preview.removeAttribute('title');this.dot.dataset.state='unavailable';this.dot.title=ROTATION_LABELS.LiveTargetUnavailable;this.dot.setAttribute('aria-label',this.dot.title);
-    if(!board||workspace.isConnected===false||workspace._hass?.connection?.connected===false||workspace.entryId!==board.entry_id||session?.entryId!==board.entry_id||!session?.ready||!session.state){this.status.textContent=ROTATION_LABELS.LiveTargetUnavailable;this.capture=capture;return;}
-    editor.owner.board(this.preview,session.state.current);const initial=[...board.name][0]?.toUpperCase();if(editor.owner.renderer&&workspace.values)editor.owner.renderer(this.bit,[workspace.values.has(initial)?initial:'Blank'],editor.owner.metadata.display);this.dot.dataset.state=session.state.stale?'stale':'connected';this.dot.title=this.preview.title=session.state.stale?ROTATION_LABELS.LiveTargetStale:ROTATION_LABELS.LiveTargetConnected;this.dot.setAttribute('aria-label',this.dot.title);this.status.textContent=session.state.stale?ROTATION_LABELS.LiveTargetStale:'';this.capture=capture;
+    if(!liveState){this.status.textContent=ROTATION_LABELS.LiveTargetUnavailable;this.capture=capture;return;}
+    editor.owner.board(this.preview,liveState.current);const initial=[...board.name][0]?.toUpperCase();if(editor.owner.renderer&&workspace.values)editor.owner.renderer(this.bit,[workspace.values.has(initial)?initial:'Blank'],editor.owner.metadata.display);this.dot.dataset.state=liveState.stale?'stale':'connected';
+    this.preview.title=liveState.stale?ROTATION_LABELS.LiveTargetStale:ROTATION_LABELS.LiveTargetConnected;
+    this.updateStatusTooltip(this.preview.title,checkedAt);
+    this.status.textContent=liveState.stale?ROTATION_LABELS.LiveTargetStale:'';this.capture=capture;
   }
   clear(){this.repair=null;this.repairScope=null;this.nativeEntry=null;this.capture=null;this.preview.replaceChildren();this.preview.removeAttribute('title');this.bit.replaceChildren();this.name.textContent=this.status.textContent='';this.dot.dataset.state='unavailable';this.dot.title='';this.dot.setAttribute('aria-label',ROTATION_LABELS.LiveTargetUnavailable);}
 }

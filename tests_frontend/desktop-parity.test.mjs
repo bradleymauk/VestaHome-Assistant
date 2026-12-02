@@ -97,7 +97,7 @@ test('Reviewed WPF board labels preserve current owner wording, casing and punct
     EditLibraryBoard:'edit board',
     SaveMessageRenameCollision:'This name is already used by another saved board',
     ProtectedLibraryBoardName:'This built-in board name is protected, including while deleted',
-    LibraryCategoryNameExists:'That category already exists',
+    LibraryCategoryNameExists:'Category already exists',
     DeleteHistoryConfirmationTitle:'Delete history?',
     DeleteHistoryConfirmationHelp:'This permanently removes the selected publishes from history',
     SettingsVestaboards:'Vestaboards',
@@ -107,7 +107,7 @@ test('Reviewed WPF board labels preserve current owner wording, casing and punct
     LibraryCategoryEdit:'edit',
     GraphicColorField:'Color Field',
     DeleteTitleCase:'delete',
-    LibraryGraphicsTab:'Boards',PreviousGraphics:'Previous boards',NextGraphics:'Next boards',
+    LibraryGraphicsTab:'Boards',PreviousBoard:'Previous boards',NextBoard:'Next boards',
     ApplyGraphicTooltip:'Select a board to load it into the playground.',DeleteGraphicTooltip:'Move this board to Deleted.',
     RestoreOriginalHeading:'Restore bundled original?',RestoreOriginalAction:'restore original',
     RestoreSelectedBoardsHeading:'Restore deleted boards?',
@@ -115,7 +115,6 @@ test('Reviewed WPF board labels preserve current owner wording, casing and punct
     RestoreOriginalHelp:'Restore the bundled original with its bundled name. Any active saved replacement stays in Saved as name - revised, with a sequence number if needed. Its contents, category and position are unchanged. Already-deleted replacements stay in Deleted.',
     DeleteSavedMessages:'Delete saved boards',
     DeleteSavedMessagesConfirmationTitle:'Delete saved boards?',
-    DeleteManageItems:'Delete selected boards',
     DeleteManageItemsConfirmationTitle:'Delete permanently?',
     OverwriteExistingBoardHeading:'Overwrite existing board',
     Overwrite:'overwrite',
@@ -124,7 +123,6 @@ test('Reviewed WPF board labels preserve current owner wording, casing and punct
     BundledRestoreOnly:'Bundled boards can be restored; permanent deletion is unavailable.',
     NoTemplatesAvailable:'no templates are available',
     NoGraphicsAvailable:'no boards are available in this category',
-    NoSavedMessages:'no saved boards',
     NoDeletedItems:'no deleted boards',
   });
   assert.ok(Object.isFrozen(BOARD_LABELS));
@@ -144,13 +142,16 @@ test('Workspace header uses the rendered V bit instead of a sidebar menu button'
 });
 
 test('Board-only bulk delete actions and confirmations use shared board labels while mixed recovery remains generic',()=>{
+  assert.equal(UI_LABELS.DeleteSelectedHistoryEntries,'Delete selected History entries');
+  assert.equal(UI_LABELS.PermanentlyDeleteSelectedBoards,'Permanently delete selected boards');
+  assert.equal(UI_LABELS.NoSavedBoards,'no saved boards');
   const root='../custom_components/vestahome/frontend/';
   const library=['library-panel.js','library-recovery.js'].map(name=>readFileSync(new URL(root+name,import.meta.url),'utf8')).join('\n');
   const history=readFileSync(new URL(root+'history-panel.js',import.meta.url),'utf8');
   const mixed=readFileSync(new URL(root+'template-panel.js',import.meta.url),'utf8');
-  assert.match(library,/purge\.title=BOARD_LABELS.DeleteManageItems/);
+  assert.match(library,/purge\.title=UI_LABELS.PermanentlyDeleteSelectedBoards/);
   assert.match(library,/setAttribute\('aria-label',BOARD_LABELS.DeleteManageItemsConfirmationTitle\)/);
-  assert.match(history,/trashButton\(this\.q\('\[data-delete-selected\]'\),BOARD_LABELS.DeleteManageItems\)/);
+  assert.match(history,/trashButton\(this\.q\('\[data-delete-selected\]'\),UI_LABELS.DeleteSelectedHistoryEntries\)/);
   assert.match(history,/kind==='delete'\?\[UI_LABELS.DeleteHistoryConfirmationTitle,UI_LABELS.DeleteHistoryConfirmationHelp/);
   assert.doesNotMatch(library,/Delete selected items|Permanently delete selected items/);
   assert.match(mixed,/Permanently delete selected items\?/);
@@ -187,7 +188,7 @@ test('Shared WPF strings and Guide/inline-preview geometry have one production o
   assert.doesNotMatch(styles,/\.guide-tabs \[aria-selected="true"\]\{border-bottom/);
 });
 
-test('Settings headings share one reserved row and Diagnostics/About retain WPF content insets',()=>{
+test('Settings headings share one reserved row and Diagnostics/About use their approved content insets',()=>{
   const source=readFileSync(new URL('../custom_components/vestahome/frontend/settings-panel.js',import.meta.url),'utf8');
   for(const page of ['boards','categories','general','diagnostics','vestahome','scheduling']){
     const section=source.match(new RegExp('<section id="settings-'+page+'"[^>]*>([\\s\\S]*?)</section>'));
@@ -196,7 +197,7 @@ test('Settings headings share one reserved row and Diagnostics/About retain WPF 
   assert.match(styles,/--settings-title-subtitle-gap:6px/);
   assert.match(styles,/\.settings-section-heading\{[^}]*align-items:center;[^}]*min-height:44px;flex:none;margin:0 0 var\(--settings-title-subtitle-gap\)/);
   assert.match(styles,/\.settings-section-heading h3\{margin:0\}/);
-  assert.match(styles,/--settings-diagnostics-inset:50px;--settings-about-inset:24px/);
+  assert.match(styles,/--settings-diagnostics-inset:calc\(18px \+ 30px\);--settings-about-inset:24px/);
   assert.match(source,/class="settings-diagnostics-content"/);assert.match(source,/class="settings-about-content"/);
   assert.match(styles,/\.settings-diagnostics-content\{margin-inline:var\(--settings-diagnostics-inset\)/);
   assert.match(styles,/\.settings-about-content\{margin-inline:var\(--settings-about-inset\)/);
@@ -231,6 +232,7 @@ test('Managed Schedule and History use the same centered card treatment and rese
   const source=readFileSync(new URL('../custom_components/vestahome/frontend/manage-panel.js',import.meta.url),'utf8');
   assert.match(source,/footer\.prepend\(feedback\)/);
   assert.match(source,/installManageCollection\(panel\.dialog,footer\)/);
+  assert.match(source,/footer=panel\.dialog\.querySelector\(':scope > footer'\)/);
   assert.match(styles,/\.manage-panel \.manage-collection\{[^}]*border:1px solid var\(--divider-color\);border-radius:12px;padding:20px/);
   assert.match(styles,/\.manage-panel \[data-managed-panel\]>footer\{margin:0/);
   assert.doesNotMatch(styles,/\.manage-panel \[data-managed-panel\]\{border:1px solid/);
@@ -344,4 +346,12 @@ test('Schedule preview has one effective width/margin owner shared with History'
   assert.match(rules[0][2],/width:min\(100%,var\(--inline-board-preview-width\)\)/);
   assert.match(rules[0][2],/margin:8px auto/);
   assert.match(rules[0][1],/\.history-panel \[data-detail\]>\.board/);
+});
+test('Scheduled multi-selection keeps the hidden action group in the row layout',()=>{
+  assert.match(styles,/>\[data-record-list-actions\]\[hidden\]\{display:flex!important;visibility:hidden;\}/);
+});
+
+test('Rotation source carousel reserves a fixed tile track and space for its focus edges',()=>{
+  assert.match(styles,/\[data-library-content\]:has\(>\[data-rotation-editor\]:not\(\[hidden\]\)\)\{grid-template-rows:168px minmax\(0,1fr\);/);
+  assert.match(styles,/\[data-rotation-browsing="false"\] \[data-items\]\{[^}]*padding-block:4px;overflow-x:auto;overflow-y:hidden;/);
 });

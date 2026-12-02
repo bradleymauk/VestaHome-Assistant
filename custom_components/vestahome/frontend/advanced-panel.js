@@ -7,13 +7,14 @@ import {OFFICIAL_VBML_SOURCES} from './official-vbml-sources.js';
 import {sourceEditorIcon} from './library-icons.js';
 import {SourceEditor} from './source-editor.js';
 import {installTabNavigation} from './tab-theme.js';
+import {externalLink} from './external-link.js';
 
 const errors={text_overflow:TEXT.Overflow,unsupported_character:TEXT.UnsupportedInput,duplicate_json_member:TEXT.Duplicate,source_too_large:TEXT.TooLarge,invalid_source_request:TEXT.Invalid,invalid_json:TEXT.InvalidJson,invalid_logical_message:TEXT.InvalidLogical};
 export class AdvancedPanel {
   constructor(owner){
     this.owner=owner;this.workspace=owner.workspace;
     this.tab=document.createElement('button');this.tab.type='button';this.tab.dataset.advancedTab='';this.tab.dataset.view='advanced';this.tab.textContent=TEXT.Tab;this.tab.setAttribute('role','tab');owner.library.querySelector('[data-view="deleted"]').before(this.tab);
-    this.tab.setAttribute('aria-selected','false');this.tab.setAttribute('aria-pressed','false');this.tab.onclick=()=>this.open();
+    this.tab.setAttribute('aria-selected','false');this.tab.setAttribute('aria-pressed','false');this.tab.onclick=()=>{if(!this.owner.queueSavedMoveTab?.(this.tab,valid=>this.open(valid)))return this.open();};
   }
   build(){
     if(this.host)return;
@@ -24,7 +25,7 @@ export class AdvancedPanel {
     const [title,help]=this.host.querySelector('.advanced-heading').children;title.textContent=TEXT.Heading;help.textContent=TEXT.Help;
     help.hidden=true;
     for(const [label,href]of [[TEXT.VbmlGuide,SHARED_LINKS.VestaboardVbmlUri],[TEXT.Characters,SHARED_LINKS.VestaboardCharacterCodesUri],[TEXT.ApiReference,SHARED_LINKS.VestaboardMessageEndpointsUri]]){
-      const link=document.createElement('a');link.textContent=label;link.href=href;link.target='_blank';link.rel='noopener noreferrer';this.host.querySelector('.advanced-heading').append(link);
+      this.host.querySelector('.advanced-heading').append(externalLink(label,href));
     }
     this.input=this.host.querySelector('textarea');this.input.setAttribute('aria-label',TEXT.Source);
     this.caret=document.createElement('span');this.caret.className='advanced-caret';this.caret.setAttribute('aria-hidden','true');this.host.querySelector('.advanced-tools').append(this.caret);
@@ -36,7 +37,7 @@ export class AdvancedPanel {
     this.template=document.createElement('select');this.template.setAttribute('aria-label',TEXT.OfficialTemplate);this.template.append(new Option(TEXT.ChooseTemplate,''));
     for(const sample of OFFICIAL_VBML_SOURCES){const option=new Option(sample.name,sample.name);option.disabled=!sample.supported;if(!sample.supported)option.title=TEXT.NoteUnsupported;this.template.append(option);}
     this.templateLabel.append(this.template);this.host.querySelector('.advanced-source-card>h3').after(this.templateLabel);
-    this.validate=this.host.querySelector('[data-source-validate]');this.validate.textContent=TEXT.Validate;
+    this.validate=this.host.querySelector('[data-source-validate]');this.validate.textContent=TEXT.Validate;this.validate.title=TEXT.ValidateHelp;
     this.use=buttonFamily(document.createElement('button'),'Primary');this.use.classList.add('primary');this.use.dataset.advancedUse='';this.use.textContent=UI_LABELS.UseInPlayground;this.use.hidden=true;owner.library.querySelector('[data-library-footer-actions]').append(this.use);
     this.session=new AdvancedSource(async command=>{
       const hass=this.workspace._hass,connection=hass?.connection;
@@ -68,7 +69,6 @@ export class AdvancedPanel {
     this.input.addEventListener('beforeinput',event=>{if(event.inputType?.startsWith('insert'))guardInsertion(event,event.data??event.dataTransfer?.getData('text/plain'));});
     this.input.onkeydown=event=>{if(!event.isComposing&&!event.altKey&&Boolean(event.ctrlKey)!==Boolean(event.metaKey)&&['z','y'].includes(event.key.toLowerCase())){event.preventDefault();event.stopPropagation();this.history(event.key.toLowerCase()==='y'||event.shiftKey);}};
     this.validate.onclick=()=>this.validateNow(true);this.use.onclick=()=>this.apply();
-    owner.library.addEventListener('click',event=>{const target=event.target.closest('[data-view],[data-rotation-tab]');if(this.active&&target&&target!==this.tab)this.leave();},true);
     owner.library.addEventListener('close',()=>{if(owner.library.open)return;this.retire();});
     const style=document.createElement('style');style.textContent=`
       .advanced-workbench{flex:1;min-height:0;display:flex;flex-direction:column;gap:16px;overflow:hidden}.advanced-workbench[hidden]{display:none}
@@ -87,8 +87,9 @@ export class AdvancedPanel {
       .desktop-library[data-advanced-active="true"] [data-library-footer-info],.desktop-library[data-advanced-active="true"] [data-library-footer-actions]>:not([data-advanced-use]),.desktop-library[data-advanced-active="true"]>[data-outcome]{display:none!important}
     `;owner.library.append(style);
   }
-  open(){
-    if(this.active||this.owner.working||this.owner.client.unresolved)return;
+  open(valid=null){
+    if(this.active||(!valid&&this.owner.working)||this.owner.client.unresolved)return;
+    valid?.();
     this.build();
     this.owner.rotation.close();this.owner.cancelLibraryHover();this.owner.closeLibraryContext(false);this.owner.closeInlineCategory(false);this.owner.closeInlineSaved(false);
     this.active=true;this.owner.view='advanced';this.capture={revision:this.workspace.draft.revision,load:this.workspace.loadGeneration};

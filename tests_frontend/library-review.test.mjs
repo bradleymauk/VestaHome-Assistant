@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import * as bridge from '../custom_components/vestahome/frontend/library-review.js';
+import * as bridge from './library-review.js';
 import {LibraryClient} from '../custom_components/vestahome/frontend/library-client.js';
 
 const origin='http://127.0.0.1:8765',token='a'.repeat(43);

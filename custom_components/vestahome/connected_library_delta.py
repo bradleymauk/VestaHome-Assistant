@@ -342,7 +342,7 @@ def retain_peer_change(catalog, token, command, arguments, receipt, *, isolated)
 def peer_delta(repository, catalog, access, request):
     repository._collection(catalog, request["collection"])
     generation, base = request["generation"], request["base_generation"]
-    if not 1 <= generation - base <= 32:
+    if not 1 <= generation - base <= repository.peer_delta_generation_window:
         return _decline_peer("generation_window")
     if catalog.records.generation != generation:
         return _decline_peer("generation_changed")

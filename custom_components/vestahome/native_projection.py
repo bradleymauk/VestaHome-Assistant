@@ -8,7 +8,7 @@ MAX_OCCURRENCES = 40000
 
 
 def schedule_occurrences(entries, targets, start, end):
-    """Project only public queued work, preserving local recurrence/DST policy.
+    """Project queued time slots, preserving local recurrence/DST policy.
 
     Native calendars describe instants as one-minute events, not estimated
     physical animation duration. They never create, claim or execute a job.
@@ -19,13 +19,10 @@ def schedule_occurrences(entries, targets, start, end):
         raise ValueError("Calendar intervals are limited to 366 days.")
     rows = []
     for entry in entries:
-        if (
-            entry["target_id"] not in targets
-            or entry["state"] != "active"
-            or entry.get("ownership", {}).get("private", False)
-        ):
+        if entry["target_id"] not in targets or entry["state"] != "active":
             continue
         local = local_time(entry["local"])
+        private = entry.get("private", entry.get("ownership", {}).get("private", False))
         days = {"daily": 1, "weekly": 7}.get(entry["repeat"])
         if days:
             # Jump near the requested interval before iterating; never walk
@@ -45,6 +42,10 @@ def schedule_occurrences(entries, targets, start, end):
                         start=due,
                         end=due + timedelta(minutes=1),
                         target=targets[entry["target_id"]],
+                        private=private,
+                        author=entry.get("author"),
+                        repeat=entry["repeat"],
+                        publication_type=None if private else entry.get("publication_type"),
                     )
                 )
                 if len(rows) > MAX_OCCURRENCES:

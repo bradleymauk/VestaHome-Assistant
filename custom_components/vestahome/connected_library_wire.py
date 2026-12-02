@@ -260,7 +260,8 @@ def parse(payload):
         required = {"version", "op", "command", "arguments", "generation", "collection"}
         if op == "execute":
             required |= {"token", "confirmed"}
-        wire.fields(value, required, {"rejections", "delta"} if op == "execute" else {"rejections"})
+        optional = {"rejections", "delta"} if op == "execute" else {"rejections", "policy_revision"}
+        wire.fields(value, required, optional)
         if "rejections" in value:
             if type(value["rejections"]) is not int or value["rejections"] not in (1, 2):
                 raise LibraryError("invalid_operation")
@@ -271,6 +272,10 @@ def parse(payload):
             generation=wire.counter(value["generation"]),
             collection=_identity(value["collection"]),
         )
+        if "policy_revision" in value:
+            if result["command"] not in {"move", "rotation_move"}:
+                raise LibraryError("invalid_operation")
+            result["policy_revision"] = wire.counter(value["policy_revision"])
         if op == "execute":
             if type(value["confirmed"]) is not bool:
                 raise LibraryError("invalid_operation")
@@ -594,6 +599,12 @@ def parse(payload):
             if type(value["category_permissions"]) is not int or value["category_permissions"] != 1:
                 raise LibraryError("invalid_operation")
             result["category_permissions"] = 1
+    elif op == "board_category_counts":
+        wire.fields(value, {"version", "op", "collection", "policy_revision"})
+        result.update(
+            collection=_identity(value["collection"]),
+            policy_revision=wire.counter(value["policy_revision"]),
+        )
     elif op in {"quiet_hours", "binding", "deleted_originals"}:
         wire.fields(value, {"version", "op"})
     elif op in {"items", "categories"}:
@@ -606,6 +617,8 @@ def parse(payload):
                 "backwards",
                 "include_categories",
                 "include_permissions",
+                "preview_count",
+                "observation",
             }
             if op == "items"
             else set()
@@ -642,6 +655,26 @@ def parse(payload):
                 raise LibraryError("invalid_page")
             result[key] = value.get(key, default)
         if op == "items":
+            if "observation" in value:
+                observation = value["observation"]
+                wire.fields(observation, {"collection", "policy_revision"})
+                if not presentation or not result["include_categories"]:
+                    raise LibraryError("invalid_page")
+                result["observation"] = dict(
+                    collection=_identity(observation["collection"]),
+                    policy_revision=wire.counter(observation["policy_revision"]),
+                )
+            if "preview_count" in value:
+                preview_count = value["preview_count"]
+                if (
+                    type(preview_count) is not int
+                    or not 1 <= preview_count <= 4
+                    or not presentation
+                    or not result["include_categories"]
+                    or value.get("trashed", False)
+                ):
+                    raise LibraryError("invalid_page")
+                result["preview_count"] = preview_count
             if result["include_permissions"] and not presentation:
                 raise LibraryError("invalid_page")
             if result["include_categories"] and not presentation:
@@ -672,13 +705,16 @@ def outcome(result):
     )
 
 
-def verified_rejection(error, requested, token=None, *, command=None):
+def verified_rejection(error, requested, token=None, *, command=None, bound_prepare=False):
     code = error.code
     if code == "protected_name" and command in {"rename", "edit"}:
         code = "duplicate_name"
     if (
         not requested
-        or code not in VERIFIED_REJECTIONS
+        or (
+            code not in VERIFIED_REJECTIONS
+            and not (requested == 2 and bound_prepare and code == "connected_policy_changed")
+        )
         or (requested == 1 and code in {"stale_generation", "stale_revision"})
     ):
         raise error
@@ -705,13 +741,24 @@ def dispatch(repository, authority, actor, payload, fence, attribution=None):
             )
         except LibraryError as error:
             return encode(
-                op, verified_rejection(error, wants_rejections, command=request["command"])
+                op,
+                verified_rejection(
+                    error,
+                    wants_rejections,
+                    command=request["command"],
+                    bound_prepare="policy_revision" in request,
+                ),
             )
         return encode(op, dict(token=token_data(token), confirmation_required=warning))
     access = authority.capture(
         actor, restore_review=op in {"computer_restore_review", "computer_status"}
     )
-    if op == "library_metadata" and access.actor.controller:
+    if (op == "library_metadata" and access.actor.controller) or (
+        (op == "board_category_counts" or op == "items" and request.get("preview_count"))
+        and not access.actor.controller
+    ):
+        raise LibraryError("connected_unauthorized")
+    if op == "items" and request.get("observation") and not access.actor.controller:
         raise LibraryError("connected_unauthorized")
     if op.startswith("physical_board_import_"):
         if access.actor.controller:

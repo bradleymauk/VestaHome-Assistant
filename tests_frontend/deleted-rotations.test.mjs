@@ -85,10 +85,10 @@ test('Saved uses active previews, preserves peer View, and confirms only the cap
 
 test('Same-authority Deleted refresh retains inert rows, selection and unchanged carousel DOM through a held read',()=>fixture(async({view,owner,state})=>{
   await view.selectSection('rotations');const entry=view.filtered()[0],value=view.rows.get(entry.id),carousel=value.preview.querySelector('[data-occurrence]');view.select(entry);view.list.scrollTop=420;
-  let release,held=false,entered;const ready=new Promise(resolve=>entered=resolve);state.hook=async request=>{if(request.op==='rotation_get_batch'&&!held){held=true;entered();await new Promise(resolve=>release=resolve);}};
+  let release,held=false,entered;const ready=new Promise(resolve=>entered=resolve);state.hook=async request=>{if(request.op==='rotation_items'&&!held){held=true;entered();await new Promise(resolve=>release=resolve);}};
   const pending=owner.run(owner.library,async check=>{view.begin({retainPixels:true});const policy=await owner.client.ownedPolicy();view.commit(await view.prepare(policy,check),check);});
   await ready;assert.equal(view.rows.get(entry.id).row,value.row);assert.equal(value.choice.disabled,true);assert.equal(carousel.disabled,true);assert.equal(view.selection.has(entry.id),true);
-  release();await pending;assert.equal(view.rows.get(entry.id).row,value.row);assert.equal(value.preview.querySelector('[data-occurrence]'),carousel);assert.equal(view.list.scrollTop,420);assert.equal(view.selection.has(entry.id),true);assert.equal(carousel.disabled,false);assert.equal(view.payloads.size,LIBRARY_RECORD_ROTATION_WINDOW);
+  release();await pending;await view.windowTask;assert.equal(view.rows.get(entry.id).row,value.row);assert.equal(value.preview.querySelector('[data-occurrence]'),carousel);assert.equal(view.list.scrollTop,420);assert.equal(view.selection.has(entry.id),true);assert.equal(carousel.disabled,false);assert.equal(view.payloads.size,LIBRARY_RECORD_ROTATION_WINDOW);
 }));
 test('Retained Deleted projection cannot be admitted under changed authority',()=>fixture(async({view,owner,state})=>{
   view.begin({retainPixels:true});state.revision='5';const policy=await owner.client.ownedPolicy();await assert.rejects(view.prepare(policy,()=>{}),{code:'connected_unauthorized'});view.clear();assert.equal(view.rows.size,0);assert.equal(view.payloads.size,0);
@@ -102,6 +102,19 @@ test('Deferred editor visibility hides the old Deleted payload window until its 
 test('Deleted category End/Home navigation waits for admitted data and focuses the resulting category',()=>fixture(async({view})=>{
   await view.selectSection('rotations');const first=view.categories.querySelector('[data-deleted-rotation-category]'),lastId=[...view.categories.querySelectorAll('[data-deleted-rotation-category]')].at(-1).dataset.deletedRotationCategory;await view.categoryKey(event(first,{key:'End'}));assert.equal(view.category,lastId);const last=[...view.categories.querySelectorAll('[data-deleted-rotation-category]')].at(-1);assert.equal(last.focused,true);assert.equal(view.rows.size,view.filtered().length);await view.categoryKey(event(last,{key:'Home'}));assert.equal(view.category,'');assert.ok(view.rows.size>0);assert.equal(view.categories.querySelector('[data-deleted-rotation-category]').focused,true);
 }));
+
+test('Deleted Rotations returns to All when Saved loses its last item',()=>fixture(async({view,state,root,folder,initialize})=>{
+  const categories=()=>[...view.categories.querySelectorAll('[data-deleted-rotation-category]')].map(row=>row.dataset.deletedRotationCategory);
+  await view.selectSection('rotations');
+  assert.deepEqual(categories(),['',folder,root]);
+  await view.selectCategory(root);
+  assert.equal(view.category,root);
+  state.entries.find(row=>row.category_id===root).trashed=false;
+  await initialize();
+  assert.deepEqual(categories(),['',folder]);
+  assert.equal(view.category,'');
+  assert.equal(view.filtered().length,1);
+},2));
 
 test('Deleted defers previews until expansion and requests one batch and shares the existing category rail with exactly one open section',()=>fixture(async({view,state,boardRail,home,anchor,owner})=>{
   assert.equal(view.scope.generation,'100');assert.equal(view.payloads.size,0);assert.equal(state.requests.filter(row=>row.op.startsWith('rotation_get')).length,0);assert.equal(view.rows.size,40);assert.equal(view.host.hidden,true);assert.equal(boardRail.parentElement,view.boardPanel);
@@ -128,6 +141,7 @@ test('Bulk Restore and permanent deletion use different eligible subsets',()=>fi
   const [first,second,third]=view.filtered();view.select(first);view.select(second,{ctrlKey:true});view.select(third,{ctrlKey:true});
   assert.deepEqual(view.selectedFor('restore'),[first.id]);assert.deepEqual(view.selectedFor('purge'),[second.id]);
   assert.equal(view.restore.disabled,false);assert.equal(view.purge.disabled,false);
+  assert.equal(view.restore.dataset.buttonFamily,'Primary');assert.equal(view.restore.className,'primary');
   await view.lifecycle('restore');assert.equal(view.rows.has(first.id),false);assert.equal(view.rows.has(second.id),true);
 }));
 
@@ -169,8 +183,8 @@ test('Keyboard range selection, Ctrl+A and End address metadata outside the firs
   await view.selectSection('rotations');const entries=view.filtered(),first=view.rows.get(entries[0].id);view.select(entries[0]);view.key(event(first.choice,{key:'ArrowDown',shiftKey:true}));assert.equal(view.selection.size,2);view.key(event(first.choice,{key:'a',ctrlKey:true}));assert.equal(view.selection.size,40);view.key(event(first.choice,{key:'End'}));assert.deepEqual([...view.selection],[entries.at(-1).id]);await view.windowTask;assert.ok(view.payloads.has(entries.at(-1).id));
 }));
 
-test('Category switches retain current rows until the replacement payloads are ready, including empty categories',()=>fixture(async({view,state,folder,empty})=>{
-  await view.selectSection('rotations');const old=view.list.children[0];let release;state.hook=request=>request.op==='rotation_get_batch'?new Promise(resolve=>release=resolve):null;const pending=view.selectCategory(folder);await deletedFlush();assert.equal(view.list.children[0],old);assert.equal(view.category,'');state.hook=null;release();await pending;assert.equal(view.category,folder);assert.equal(view.rows.size,20);assert.equal(view.payloads.size,LIBRARY_RECORD_ROTATION_BATCH);await view.selectCategory(empty);assert.equal(view.rows.size,0);assert.equal(view.payloads.size,0);assert.equal(view.list.children[0].textContent,'no deleted rotations');
+test('Category switches paint replacement metadata before previews and still show the empty category',()=>fixture(async({view,state,folder,empty})=>{
+  await view.selectSection('rotations');let release;state.hook=request=>request.op==='rotation_get_batch'?new Promise(resolve=>release=resolve):null;const pending=view.selectCategory(folder);await deletedFlush();assert.equal(view.category,folder);assert.equal(view.rows.size,20);assert.ok(view.payloads.size<20);state.hook=null;release();await pending;assert.equal(view.payloads.size,LIBRARY_RECORD_ROTATION_BATCH);await view.selectCategory(empty);assert.equal(view.rows.size,0);assert.equal(view.payloads.size,0);assert.equal(view.list.children[0].textContent,'no deleted rotations');
 }));
 
 test('Metadata pagination includes all records without loading their definitions eagerly',()=>fixture(async({view,state})=>{
@@ -190,6 +204,22 @@ test('Purge is cancel-first and verifies one removal delta for the captured sele
   assert.deepEqual(state.requests.filter(row=>row.op==='execute').map(row=>row.arguments.targets.map(target=>target.identity)),[[entries[0].id,entries[1].id]]);
   assert.equal(owner.refreshes,0);assert.equal(view.filtered().length,entries.length-2);assert.equal(owner.library.querySelector('[data-error]').textContent,'');
 }));
+
+for(const changedTarget of [false,true])test(`Deleted rotation purge revalidates ${changedTarget?'changed targets':'an unrelated Saved move'} after confirmation`,()=>fixture(async({view,state,owner,folder})=>{
+  await view.selectSection('rotations');
+  const reviewed=view.filtered()[0],moved=state.entries.find(row=>row.id!==reviewed.id);
+  Object.assign(moved,{trashed:false,deleted_utc:null});
+  const pending=view.lifecycle('purge',[reviewed.id]);await deletedFlush();assert.ok(view.review.open);
+  const changed=changedTarget?state.entries.find(row=>row.id===reviewed.id):moved;
+  changed.revision=String(BigInt(changed.revision)+1n);
+  if(!changedTarget)changed.category_id=folder;
+  state.generation++;
+  view.review.querySelector('footer').children.at(-1).click();await pending;
+  assert.equal(state.executions,changedTarget?0:1);
+  assert.equal(state.entries.some(row=>row.id===reviewed.id),changedTarget);
+  assert.ok(state.entries.some(row=>row.id===moved.id));
+  if(!changedTarget)assert.equal(owner.library.querySelector('[data-error]').textContent,'');
+},3));
 
 for(const mode of ['omit-delta','bad-delta']){
   test(`A committed purge refreshes once when the removal delta is unusable (${mode})`,()=>fixture(async({view,state,owner})=>{

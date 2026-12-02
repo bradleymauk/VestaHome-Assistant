@@ -62,11 +62,12 @@ def validate(records, check_deadline):
     from .rotation_records import validate as validate_rotations
     from .setup_work import validation_section
 
-    if records.connection.execute(
-        "SELECT version FROM library_metadata_schema WHERE singleton=1"
-    ).fetchone() != (1,):
-        raise LibraryStorageError("invalid_library_store")
-    validate_item_tags(records, check_deadline)
+    with validation_section("tags"):
+        if records.connection.execute(
+            "SELECT version FROM library_metadata_schema WHERE singleton=1"
+        ).fetchone() != (1,):
+            raise LibraryStorageError("invalid_library_store")
+        validate_item_tags(records, check_deadline)
     with validation_section("rotations"):
         validate_rotations(records, check_deadline)
 

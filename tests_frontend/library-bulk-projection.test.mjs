@@ -2,6 +2,46 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {bulkBoardFixture} from './library-bulk-fixture.mjs';
 import {verifiedBulkBoardProjection} from '../custom_components/vestahome/frontend/library-bulk-actions.js';
+import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
+import {LibraryRecovery} from '../custom_components/vestahome/frontend/library-recovery.js';
+import {recordNode} from './record-test-dom.mjs';
+
+test('One missing delete delta rebuilds the verified Saved projection for the rest of a 200-board operation',async()=>{
+  const measurements={};
+  for(const useContinuation of [false,true]){
+    const f=await bulkBoardFixture(200,{projection:true,deleteDeltaAfter:1});
+    const panel=Object.create(LibraryPanel.prototype),library=f.api.library;
+    for(const attribute of ['category','items','empty']){
+      const node=recordNode();node.dataset[attribute]='';library.append(node);
+    }
+    library.querySelector('[data-category]').value=f.capture.filters.category_id;
+    const noop=()=>{},refreshes=[];
+    Object.assign(panel,{client:f.client,library,purge:f.api.purge,savedId:f.capture.filters.category_id,view:'saved',
+      workspace:{},pageScope:f.api.pageScope,pageEntries:f.api.pageEntries,categoryUsersOnly:true,
+      drawItems:noop,drawCategoryRail:noop,clearSelection:noop,cancelLibraryHover:noop,clearInlineLibraryPreview:noop,
+      closeInlineCategory:noop,syncBundledRecoveryAction:noop,retainBoardListSelection:noop,
+      invalidateOwnedLibrary:message=>assert.fail(message),
+      async categories(){const active=String(f.state.entries.filter(row=>row.deleted_utc==null).length);
+        this.categoryPage={generation:String(f.state.generation),counts:{active,saved_active:active},entries:[]};},
+    });
+    await panel.categories();
+    Object.defineProperties(f.api,{pageEntries:{get:()=>panel.pageEntries},pageScope:{get:()=>panel.pageScope}});
+    Object.assign(f.api,{clearSelection:noop,applySavedBoardDeleteDelta:panel.applySavedBoardDeleteDelta.bind(panel),
+      finishBulkDeletion:(...args)=>LibraryRecovery.prototype.finishBulkDeletion.call(f.recovery,...args),
+      items:(cursor,valid,offset,options)=>{
+        refreshes.push(f.state.executes);
+        return panel.items(cursor,valid,offset,{...options,deleteContinuation:useContinuation?options.deleteContinuation:null});
+      },
+    });
+    await f.recovery.executeOwnedBulk(f.capture,()=>{});
+    assert.equal(f.state.executes,4);
+    assert.deepEqual(panel.pageEntries.map(row=>row.id),[f.state.entries.at(-1).id]);
+    assert.deepEqual(refreshes,useContinuation?[1]:[1,2,3]);
+    measurements[useContinuation]={pages:f.state.frames.filter(row=>row.op==='items').length,
+      policy:f.state.frames.filter(row=>row.op==='policy').length};
+  }
+  assert.deepEqual(measurements,{false:{pages:9,policy:20},true:{pages:3,policy:15}});
+});
 
 for(const count of [64,128,200])for(const action of ['delete','restore','purge'])test(`${count} ${action}: admitted projection replaces repeated metadata scans`,async()=>{
   const f=await bulkBoardFixture(count,{action,projection:true});

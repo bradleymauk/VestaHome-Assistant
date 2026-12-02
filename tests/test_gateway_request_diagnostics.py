@@ -8,6 +8,21 @@ from custom_components.vestahome.gateway_request_diagnostics import failure
 
 
 class GatewayRequestDiagnosticsTests(unittest.TestCase):
+    def test_library_read_failure_exposes_only_reviewed_operation_and_family(self):
+        payload = json.dumps(dict(op="categories", cursor="private-cursor"))
+        with self.assertLogs(
+            "custom_components.vestahome.gateway_request_diagnostics", "WARNING"
+        ) as logs:
+            failure(payload, RuntimeError("private-error"), "dispatch")
+            failure(payload, LibraryError("stale_page"), "dispatch")
+        self.assertIn(
+            "operation=categories command=other reason=other family=runtime", logs.output[0]
+        )
+        self.assertIn(
+            "operation=categories command=other reason=stale_page family=library", logs.output[1]
+        )
+        self.assertNotIn("private", "\n".join(logs.output))
+
     def test_known_move_failure_has_no_request_or_exception_values(self):
         payload = json.dumps(
             dict(op="prepare", command="rotation_move", arguments=dict(name="private-payload"))

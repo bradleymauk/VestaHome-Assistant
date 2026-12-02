@@ -4,15 +4,16 @@ import {LibraryPanel} from '../custom_components/vestahome/frontend/library-pane
 
 // Small ownership doubles, not native DOM, focus, select-picker or IME proof.
 function node() {
-  return {children:[],dataset:{},isConnected:true,disabled:false,open:true,focused:0,
+  return {children:[],dataset:{},isConnected:true,disabled:false,hidden:false,open:true,focused:0,
     append(child){this.children.push(child);child.parentElement=this;},
     insertBefore(child){this.append(child);},replaceChildren(...children){this.children=children;},
-    remove(){this.removed=true;},focus(){this.focused++;},setAttribute(){},removeAttribute(){},
-    contains(child){return this===child||this.children.includes(child);}};
+    remove(){if(this.parentElement)this.parentElement.children=this.parentElement.children.filter(child=>child!==this);this.parentElement=null;},focus(){this.focused++;},setAttribute(){},removeAttribute(){},
+    contains(child){return this===child||this.children.some(node=>node.contains?.(child));}};
 }
 function fixture() {
   const value=Object.create(LibraryPanel.prototype),library=node(),row=node(),status={textContent:''},error={textContent:''},controls=new Map();
-  row.dataset.item='user';library.append(row);library.querySelector=key=>key==='[data-status]'?status:key==='[data-error]'?error:row;library.querySelectorAll=()=>[row];
+  const host=node();host.append(row);library.append(host);row.closest=selector=>selector==='[data-saved-row]'?host:null;
+  row.dataset.item='user';library.querySelector=key=>key==='[data-status]'?status:key==='[data-error]'?error:row;library.querySelectorAll=()=>[row];
   const item={id:'user',revision:'3',name:'Before',category_id:'category',is_original:false,trashed:false,message:{synthetic:true}},events=[];
   Object.assign(value,{library,workspace:{isConnected:true},view:'saved',epoch:1,librarySession:2,savedId:'saved',working:false,railReady:true,pageScope:{generation:'9',category_id:null},categoryPage:{generation:'9'},pageEntries:[item],selected:item,
     client:{unresolved:false,get:async(_id,op)=>op==='get_category'?{id:'category',name:'Birthday',revision:'1'}:item,page:async()=>({generation:'9'})}});
@@ -35,7 +36,7 @@ async function options(operation) {
 
 test('Saved row edit captures its exact identity/revision, reads bounded categories and never mutates on opening',()=>options(async()=>{
   const {value,row,events}=fixture();await value.beginSavedEdit(row);const edit=value.inlineSaved;
-  assert.equal(row.hidden,true);assert.equal(edit.input.value,'Before');assert.equal(edit.select.value,'category');assert.equal(edit.revision,'3');assert.equal(value.focusAfterElement,edit.input);assert.deepEqual(events,[]);
+  assert.equal(edit.element.parentElement,row.parentElement);assert.equal(edit.input.value,'Before');assert.equal(edit.select.value,'category');assert.equal(edit.revision,'3');assert.equal(value.focusAfterElement,edit.input);assert.deepEqual(events,[]);
   edit.input.value=' After ';edit.select.value='destination';await value.saveInlineSaved();
   assert.deepEqual(events,[{command:'edit',args:{identity:'user',revision:'3',name:'After',category_id:'destination'}}]);assert.equal(value.inlineSaved,null);assert.equal(row.hidden,false);
 }));
@@ -48,7 +49,7 @@ test('Escape cancels the complete inline draft, restores its row focus and does 
 
 test('Enter saves one current Saved board edit, but repeat, IME, busy and disabled handlers cannot submit',()=>options(async()=>{
   const {value,row,events}=fixture();await value.beginSavedEdit(row);const edit=value.inlineSaved;edit.input.value='Enter saved';
-  const key=extra=>({key:'Enter',preventDefault(){},stopPropagation(){},...extra});
+  const key=extra=>({key:'Enter',target:edit.input,preventDefault(){},stopPropagation(){},...extra});
   for(const extra of [{repeat:true},{isComposing:true},{keyCode:229},{ctrlKey:true}])await edit.element.onkeydown(key(extra));
   value.working=true;await edit.element.onkeydown(key());value.working=false;edit.save.disabled=true;await edit.element.onkeydown(key());assert.equal(events.length,0);
   edit.save.disabled=false;await edit.element.onkeydown(key());assert.equal(events.length,1);assert.equal(value.inlineSaved,null);
@@ -58,7 +59,7 @@ test('Enter saves one current Saved board edit, but repeat, IME, busy and disabl
 test('Duplicate/invalid names retain both draft fields; busy or uncertain edits cannot start another mutation',()=>options(async()=>{
   const {value,row,events}=fixture();await value.beginSavedEdit(row);const edit=value.inlineSaved;edit.input.value=' ';edit.select.value='destination';
   await assert.rejects(value.saveInlineSaved(),{code:'invalid_library_name'});assert.equal(value.inlineSaved,edit);assert.deepEqual(events,[]);
-  edit.input.value='Taken';value.mutation=async()=>{throw {code:'duplicate_name'};};await assert.rejects(value.saveInlineSaved(),{code:'duplicate_name'});assert.equal(edit.input.value,'Taken');assert.equal(edit.select.value,'destination');assert.equal(row.hidden,true);
+  edit.input.value='Taken';value.mutation=async()=>{throw {code:'duplicate_name'};};await assert.rejects(value.saveInlineSaved(),{code:'duplicate_name'});assert.equal(edit.input.value,'Taken');assert.equal(edit.select.value,'destination');assert.equal(edit.element.parentElement,row.parentElement);
   value.mutation=()=>assert.fail('No second action');value.client.unresolved=true;await value.saveInlineSaved();value.client.unresolved=false;value.working=true;await value.saveInlineSaved();
   edit.element.onkeydown({key:'Escape',preventDefault(){},stopPropagation(){}});assert.equal(value.inlineSaved,edit);
 }));
@@ -70,11 +71,13 @@ test('An uncertain board edit retires its draft without resending when the origi
   value.client.unresolved=false;await value.saveInlineSaved();assert.equal(writes,1);
 }));
 
-test('An inline duplicate error asks for a new name, never an overwrite, and retains the complete draft',()=>options(async()=>{
+test('An inline duplicate marks the row and name without a message, and clears on correction',()=>options(async()=>{
   const {value,row,error}=fixture();await value.beginSavedEdit(row);const edit=value.inlineSaved;
   edit.input.value='Taken';edit.select.value='destination';value.run=LibraryPanel.prototype.run;
   value.mutation=async()=>{throw {code:'duplicate_name'};};await value.saveInlineSaved();
-  assert.equal(error.textContent,'This name is already used by another saved board');assert.doesNotMatch(error.textContent,/Overwrite/);assert.equal(value.inlineSaved,edit);assert.equal(edit.select.value,'destination');
+  assert.equal(error.textContent,'');assert.equal(edit.element.dataset.invalid,'true');assert.equal(edit.duplicate,true);
+  assert.equal(value.inlineSaved,edit);assert.equal(edit.select.value,'destination');
+  edit.input.value='Corrected';edit.input.oninput();assert.equal(edit.element.dataset.invalid,undefined);assert.equal(edit.duplicate,false);
 }));
 
 test('Originals and obsolete generation/session/row contexts never acquire a mutable saved editor',()=>options(async()=>{
@@ -102,7 +105,7 @@ test('Retired saved editor callbacks cannot save or cancel a replacement draft',
   const cancel=controls.get('[data-inline-cancel]').onclick;
   await value.beginSavedEdit(row);const current=value.inlineSaved;current.input.value='Retained replacement';
   old.save.onclick();cancel();old.element.onkeydown({key:'Escape',preventDefault(){},stopPropagation(){}});
-  assert.equal(value.inlineSaved,current);assert.equal(current.input.value,'Retained replacement');assert.equal(row.hidden,true);
+  assert.equal(value.inlineSaved,current);assert.equal(current.input.value,'Retained replacement');assert.equal(current.element.parentElement,row.parentElement);
   assert.equal(old.input.value,'');assert.equal(old.select.value,'');assert.deepEqual(events,[]);
 }));
 

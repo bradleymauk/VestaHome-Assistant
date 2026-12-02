@@ -192,7 +192,9 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
             state="active",
         )
         service = NS(
-            backup_paused=False, _schedules=NS(snapshot=lambda: dict(state="ready", entries=[row]))
+            backup_paused=False,
+            attribution_store=None,
+            _schedules=NS(snapshot=lambda: dict(state="ready", entries=[row])),
         )
         service._read = self.worker
         owner = NS(
@@ -368,11 +370,23 @@ class NativeReadTests(unittest.IsolatedAsyncioTestCase):
         secret = dict(
             row, id="private", ownership={"private": True}, message="synthetic private payload"
         )
-        owner.service._schedules.snapshot = lambda: dict(state="ready", entries=[row, secret])
+        owner.service._schedules.snapshot = lambda: dict(
+            state="ready", store_id="local", entries=[row, secret]
+        )
+        owner.service.attribution_store = NS(
+            snapshot=lambda: (
+                ("local", "schedule_creator", "private", "synthetic_native_actor"),
+                ("another-store", "schedule_creator", "one", "synthetic_native_actor"),
+            )
+        )
         start = datetime(2026, 11, 25, tzinfo=UTC)
         events = await calendar_events(hass, "virtual", start, start + timedelta(days=1))
-        self.assertEqual(len(events), 1)
-        self.assertNotIn("message", events[0])
+        self.assertEqual(len(events), 2)
+        self.assertNotIn("synthetic private payload", str(events))
+        self.assertEqual(
+            next(event for event in events if event["private"])["author"], "VestaHome Assistant"
+        )
+        self.assertIsNone(next(event for event in events if not event["private"])["author"])
         self.assertEqual(
             await calendar_events(hass, "another", start, start + timedelta(days=1)), []
         )

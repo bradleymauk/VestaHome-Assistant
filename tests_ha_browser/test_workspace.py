@@ -352,7 +352,7 @@ async def test_synthetic_library_save_overwrite_recovery_and_undoable_load(
 
 async def verify_schedule_review(page, workspace, current):
     """Use actual SchedulePanel/SQL; no publish command, timer or alternative rows."""
-    await workspace.locator("[data-history]").click()
+    await workspace.locator("[data-open-manage]").click()
     manage = workspace.locator(".manage-panel")
     await manage.get_by_role("tab", name="Schedule", exact=True).click()
     scheduling = workspace.locator(".schedule-panel")
@@ -382,7 +382,7 @@ async def verify_schedule_review(page, workspace, current):
     await timing.locator("[data-repeat]").select_option("weekly")
     await workspace.locator("[data-send]").click()
     await expect(workspace.locator("[data-send]")).to_be_enabled()
-    await workspace.locator("[data-history]").click()
+    await workspace.locator("[data-open-manage]").click()
     await manage.get_by_role("tab", name="Schedule", exact=True).click()
     await expect(scheduling.locator(".schedule-row")).to_have_count(1)
     await dismiss_tooltip(workspace, page)
@@ -630,6 +630,14 @@ async def test_settings_categories_diagnostics_about_share_library_and_preserve_
         saved = settings.get_by_role("group", name="Saved", exact=True)
         await expect(saved).to_have_count(0)
         await settings.get_by_role("tab", name="Diagnostics", exact=True).click()
+        data_tab = settings.get_by_role("tab", name="Data", exact=True)
+        await expect(data_tab).to_have_attribute("aria-selected", "true")
+        data = settings.get_by_role("tabpanel", name="Data", exact=True)
+        await expect(data.get_by_role("heading", name="Attribution capacity")).to_be_visible()
+        await expect(data.get_by_role("rowheader", name="Total")).to_be_visible()
+        await expect(data.get_by_role("button", name="refresh", exact=True)).to_be_enabled()
+        await expect(data.locator("[data-diagnostics-captured]")).to_contain_text("Snapshot at")
+        await settings.get_by_role("tab", name="Library", exact=True).click()
         await expect(settings.locator("[data-diagnostics-rows]")).to_contain_text("Library")
         await expect(settings.locator("[data-diagnostics-refresh]")).to_be_enabled()
         await expect(settings.locator("[data-diagnostics-status]")).to_be_empty()

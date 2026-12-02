@@ -9,6 +9,7 @@ from .const import DOMAIN
 from .domain.library import LibraryError
 from .library_database import LibraryStorageError
 from .library_host import DATA_KEY
+from .library_read_timing import log_browser_bulk_timing
 
 COMMAND = f"{DOMAIN}/library"
 _LEASE = "vestahome_library_request"
@@ -125,7 +126,15 @@ async def websocket_library(hass, connection, msg):
         _error(connection, msg["id"], "invalid_library_request")
         return
     action = msg.get("action")
-    if action not in ("status", "retry", "request") or (action != "request" and "payload" in msg):
+    if action == "bulk_timing":
+        if log_browser_bulk_timing(msg.get("payload")):
+            connection.send_result(msg["id"], {})
+        else:
+            _error(connection, msg["id"], "invalid_library_request")
+        return
+    if action not in ("status", "retry", "request", "storage_diagnostics") or (
+        action != "request" and "payload" in msg
+    ):
         _error(connection, msg["id"], "invalid_library_request")
         return
     owner = hass.data.get(DATA_KEY)
@@ -173,6 +182,8 @@ async def websocket_library(hass, connection, msg):
                         else {}
                     ),
                 }
+            elif action == "storage_diagnostics":
+                result = await owner.service.async_storage_diagnostics()
             else:
                 if getattr(owner, "connected_library", None) is not None:
                     from .connected_library_browser import request as connected_request

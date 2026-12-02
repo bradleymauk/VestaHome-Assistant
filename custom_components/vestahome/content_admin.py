@@ -113,6 +113,9 @@ def _dispatch(args):
                 "plan_token": plan.token,
                 "removable": plan.removable,
                 "retained": plan.retained,
+                "expired_history": plan.expired_history,
+                "purged_library": plan.purged_library,
+                "expired_operations": plan.expired_operations,
             }
         if args.plan_token != plan.token:
             raise content_backup.BackupError("attribution_retention_changed")

@@ -12,6 +12,18 @@ const entry=id=>({id,board:first,message:message(),transition:null});
 const definition=()=>({version:1,frequency_minutes:5,duration_minutes:20,entries:[entry(first),entry(second)]});
 const values=new Set(['Blank']);
 
+test('Unchanged carousel availability does not perform a layout pass',()=>{
+  let layouts=0,stops=0;
+  const carousel=Object.create(RotationCarousel.prototype),option={disabled:false};
+  Object.assign(carousel,{disabled:false,holds:[{stop(){stops++;}}],items:{querySelectorAll:()=>[option]},sync(){layouts++;}});
+  for(let index=0;index<500;index++)carousel.setDisabled(false);
+  assert.equal(layouts,0);
+  carousel.setDisabled(true);carousel.setDisabled(true);
+  assert.equal(option.disabled,true);assert.equal(stops,1);assert.equal(layouts,1);
+  carousel.setDisabled(false);
+  assert.equal(option.disabled,false);assert.equal(layouts,2);
+});
+
 test('Rotation refresh retains occurrence previews, cells and unchanged badges while painting current values',()=>{
   const previous=globalThis.document;globalThis.document={createElement:tag=>recordNode(tag)};
   try{

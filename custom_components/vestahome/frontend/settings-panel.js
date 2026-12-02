@@ -1,4 +1,4 @@
-import {SETTINGS_TEXT as S} from './settings-text.js';
+import {SETTINGS_TEXT as S,DIAGNOSTIC_TEXT as D} from './settings-text.js';
 // Local presentation preferences only. HA owns board connections and credentials.
 import {UI_LABELS} from './board-labels.js';
 import {installTabNavigation} from './tab-theme.js';
@@ -23,7 +23,7 @@ const VESTAHOME_NAME=S.vestahome;
 // actual controls and their listeners rather than reconstructing page markup.
 export function installSettingsHeaders(dialog){
   for(const section of dialog.querySelectorAll('.settings-body>section')){
-    const heading=section.querySelector('.settings-section-heading,.settings-about-header'),subtitle=section.id==='settings-home-assistant'?null:section.querySelector('.settings-subtitle'),tabs=section.querySelector('.sharing-tabs,.ha-settings-tabs');
+    const heading=section.querySelector('.settings-section-heading,.settings-about-header'),subtitle=section.id==='settings-home-assistant'?null:section.querySelector('.settings-subtitle'),tabs=section.querySelector('.sharing-tabs,.ha-settings-tabs,.diagnostics-tabs');
     const header=document.createElement('div'),body=document.createElement('div');header.className='settings-page-header';body.className='settings-page-content';
     if(heading)header.append(heading);if(subtitle)header.append(subtitle);if(tabs)header.append(tabs);
     body.append(...section.childNodes);section.append(header,body);
@@ -38,13 +38,12 @@ export function installSettingsFooter(dialog){
     page.dataset.settingsFooterPage=name;page.className='settings-footer-page';page.hidden=true;
     feedback.className='settings-footer-feedback';actions.className='settings-footer-actions';page.append(feedback,actions);footer.append(page);pages.push(page);
     const move=(selector,target,root=section)=>{const node=root?.querySelector(selector);if(node)target.append(node);};
-    const fields={boards:['[data-board-error]','[data-board-status]'],general:['[data-error]'],customization:['[data-customization-error]'],scheduling:['[data-quiet-feedback]'],'home-assistant':['[data-action-feedback]'],diagnostics:['[data-diagnostics-status]'],vestahome:['[data-gateway-error]']}[name]||[];
+    const fields={boards:['[data-board-error]','[data-board-status]'],general:['[data-error]'],customization:['[data-customization-error]'],scheduling:['[data-quiet-feedback]'],'home-assistant':['[data-action-feedback]'],vestahome:['[data-gateway-error]']}[name]||[];
     for(const selector of fields)move(selector,feedback);
     if(name==='general')move(':scope > [data-status]',feedback,dialog);
     const form=section?.querySelector('form'),buttons=section?.querySelector('footer');
     if(form&&buttons){form.id='settings-'+name+'-form';for(const button of buttons.querySelectorAll('button'))if(button.type==='submit')button.setAttribute('form',form.id);actions.append(buttons);}
     if(name==='categories')for(const group of section.querySelectorAll('[data-category-footer]'))actions.append(group);
-    if(name==='diagnostics')move('[data-diagnostics-refresh]',actions);
     if(name==='vestahome')move('[data-gateway-actions]',actions);
   }
   dialog.append(footer);
@@ -85,9 +84,39 @@ export class SettingsPanel {
         <section id="settings-customization" role="tabpanel" aria-labelledby="settings-tab-customization" hidden><div class="settings-section-heading"><h3>${PROFILE_TEXT.title}</h3></div><div data-customization></div></section>
         <section id="settings-categories" role="tabpanel" aria-labelledby="settings-tab-categories" hidden><div class="settings-section-heading"><h3>${UI_LABELS.LibraryCategoriesHeading}</h3><div data-category-toolbar></div></div><div data-category-settings></div></section>
         <section id="settings-diagnostics" role="tabpanel" aria-labelledby="settings-tab-diagnostics" hidden><div class="settings-section-heading"><h3>${UI_LABELS.DiagnosticsHeading}</h3></div>
-          <div class="settings-diagnostics-content"><p class="settings-subtitle">${S.readOnlyStatusFromThisFrontendSession}</p>
-          <dl data-diagnostics-rows class="settings-details"></dl><button data-diagnostics-refresh>${UI_LABELS.DiagnosticsRefresh}</button><p data-diagnostics-status role="status"></p>
-          <a href="/config/integrations/integration/vestahome">${S.manageIntegrationInHomeAssistant}</a></div>
+          <p class="settings-subtitle">${S.readOnlyStatusFromThisFrontendSession}</p>
+          <div class="library-tabs diagnostics-tabs">
+            <button type="button" data-diagnostics-tab="connection">${D.connectionTab}</button>
+            <button type="button" data-diagnostics-tab="activity">${D.activityTab}</button>
+            <button type="button" data-diagnostics-tab="library">${D.library}</button>
+            <button type="button" data-diagnostics-tab="data" hidden>${D.dataTab}</button>
+          </div>
+          <div class="settings-diagnostics-content">
+            <div data-diagnostics-panel="connection" hidden>
+              <div class="diagnostics-toolbar"><button type="button" data-diagnostics-session-refresh>${UI_LABELS.DiagnosticsRefresh}</button></div>
+              <dl data-diagnostics-connection class="settings-details"></dl>
+              <a href="/config/integrations/integration/vestahome">${S.manageIntegrationInHomeAssistant}</a>
+            </div>
+            <div data-diagnostics-panel="activity" hidden>
+              <div class="diagnostics-toolbar"><button type="button" data-diagnostics-session-refresh>${UI_LABELS.DiagnosticsRefresh}</button></div>
+              <dl data-diagnostics-activity class="settings-details"></dl>
+            </div>
+            <div data-diagnostics-panel="library" hidden>
+              <div class="diagnostics-toolbar"><button type="button" data-diagnostics-refresh>${UI_LABELS.DiagnosticsRefresh}</button></div>
+              <dl data-diagnostics-rows class="settings-details"></dl><p data-diagnostics-status role="status"></p>
+            </div>
+            <div data-diagnostics-panel="data" hidden>
+              <div class="diagnostics-toolbar"><p data-diagnostics-captured role="status"></p><button type="button" data-diagnostics-data-refresh>${UI_LABELS.DiagnosticsRefresh}</button></div>
+              <div class="diagnostics-capacity"><h4>${D.attributionCapacity}</h4><p>${D.attributionHelp}</p>
+                <div class="diagnostics-capacity-counts"><p data-diagnostics-capacity></p><p data-diagnostics-remaining></p></div>
+                <meter data-diagnostics-meter aria-label="${D.attributionCapacity}" hidden></meter>
+              </div>
+              <div class="diagnostics-tables">
+                <section><h4>${D.diskUsage}</h4><table class="diagnostics-table"><tbody data-diagnostics-stores></tbody><tfoot data-diagnostics-total></tfoot></table></section>
+                <section><h4>${D.libraryRecords}</h4><table class="diagnostics-table"><thead><tr><th scope="col">${D.recordType}</th><th scope="col">${D.activeRecords}</th><th scope="col">${D.recoverableRecords}</th></tr></thead><tbody data-diagnostics-records></tbody></table></section>
+              </div>
+            </div>
+          </div>
         </section>
         <section id="settings-about" role="tabpanel" aria-labelledby="settings-tab-about" hidden><div class="settings-about-content"><div class="settings-about-header"><div class="board settings-about-board" data-about-board role="img" aria-label="ABOUT"></div><p>${S.composeAndPreviewVestaboardMessagesInHome}</p></div><hr class="settings-about-divider">
           <dl data-about-info class="settings-details"></dl><div data-about-links class="settings-links"></div><p data-about-disclaimer></p></div>
@@ -118,7 +147,6 @@ export class SettingsPanel {
     for(const row of this.categories.sections.values()){const panel=row.panel;setup('categories',panel,panel.q('[data-category-refresh]'),()=>panel.client.unresolved||!panel.page&&Boolean(panel.q('[data-category-error]').textContent),row.footer);}
     const quiet=this.quiet;setup('scheduling',quiet,quiet.refreshButton,()=>Boolean(quiet.client.pending)||quiet.feedback.classList.contains('error'));
     const actions=this.actions;setup('home-assistant',actions,actions.refresh,()=>!actions.current&&actions.feedback.classList.contains('error'));
-    const diagnostics=this.information;setup('diagnostics',diagnostics,this.q('[data-diagnostics-refresh]'),()=>diagnostics.readFailed===true);
     const gateway=this.gateway;setup('vestahome',gateway,gateway.q('[data-gateway-refresh]'),()=>gateway.unresolved||gateway.computers?.loadFailed||gateway.computers?.roles?.needsReadRetry||!gateway.state&&Boolean(gateway.q('[data-gateway-error]').textContent));
   }
   q(selector){return this.dialog.querySelector(selector);}
@@ -132,7 +160,7 @@ export class SettingsPanel {
     for(const button of this.dialog.querySelectorAll('[data-page]')){const active=button.dataset.page===name;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;this.q('#settings-'+button.dataset.page).hidden=!active;}
     this.tabNavigation?.sync();
     if(changed){const body=this.q('.settings-body');if(body)body.scrollTop=0;const content=this.q('#settings-'+name)?.querySelector?.('.settings-page-content');if(content)content.scrollTop=0;}
-    if(changed&&this.dialog.open){if(name==='boards')this.boards?.open();if(name==='customization')this.profile?.open();if(name==='scheduling')this.quiet?.open();if(name==='home-assistant'){if(this.homeAssistant)this.homeAssistant.open();else this.actions?.open();}if(name==='categories')this.categories?.open();if(name==='diagnostics')this.information?.open();if(name==='vestahome')this.gateway?.open();}
+    if(changed&&this.dialog.open){if(name==='boards')this.boards?.open();if(name==='customization')this.profile?.open();if(name==='scheduling')this.quiet?.open();if(name==='home-assistant'){if(this.homeAssistant)this.homeAssistant.open();else this.actions?.open();}if(name==='categories')this.categories?.open();if(name==='diagnostics')this.information?.show();if(name==='vestahome')this.gateway?.open();}
   }
   async openAddBoard(){
     this.open('boards');

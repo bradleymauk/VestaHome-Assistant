@@ -356,6 +356,30 @@ class RotationPublicationTests(ConnectedLibraryFixture, unittest.IsolatedAsyncio
 
 
 class RotationDeliveryRetentionTests(unittest.TestCase):
+    def test_current_delivery_cursor_skips_anchor_and_page_reads(self):
+        from contextlib import closing
+        from sqlite3 import connect
+        from types import SimpleNamespace
+
+        from custom_components.vestahome import rotation_delivery_feed as feed
+
+        with closing(connect(":memory:")) as database:
+            feed.append(database, SimpleNamespace(id=uuid4(), name="Synthetic rotation", slots=()))
+            baseline = feed.read(database, {"after": None})
+            query = dict(
+                after=baseline["position"], epoch=baseline["epoch"], token=baseline["token"]
+            )
+            statements = []
+            database.set_trace_callback(statements.append)
+            self.assertEqual(feed.read(database, query), baseline)
+            self.assertEqual(len([sql for sql in statements if sql.startswith("SELECT")]), 3)
+            for override in (
+                {"token": str(uuid4())},
+                {"epoch": str(uuid4())},
+                {"after": baseline["position"] + 1},
+            ):
+                self.assertEqual(feed.read(database, query | override), baseline | {"gap": True})
+
     def test_retention_gap_keeps_all_available_pages_and_store_forks_reset(self):
         from contextlib import closing
         from sqlite3 import connect

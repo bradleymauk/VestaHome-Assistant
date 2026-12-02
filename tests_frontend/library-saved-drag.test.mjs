@@ -1,0 +1,673 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {recordTabLoadFixture} from './record-tab-load-fixture.mjs';
+import {withRecordDom,recordNode} from './record-test-dom.mjs';
+import {rotationCategoryOrder} from '../custom_components/vestahome/frontend/rotation-category-order.js';
+import {rotationCategoryCreation} from '../custom_components/vestahome/frontend/rotation-category-creation.js';
+import {LibraryNames} from '../custom_components/vestahome/frontend/library-names.js';
+import {libraryError} from '../custom_components/vestahome/frontend/library-client.js';
+import {readRotationPreviewPage} from '../custom_components/vestahome/frontend/rotation-preview-reader.js';
+
+// Mirror of VestaHome spec/test-vectors/saved-move-73-v1.json.
+const sharedMoveText=readFileSync(new URL('./fixtures/saved-move-73-v1.json',import.meta.url),'utf8');
+assert.equal(createHash('sha256').update(sharedMoveText.replaceAll('\r\n','\n')).digest('hex'),'35b783bddba7a54b0f965238cd32d9d3d20a347e765e510dd2eb6466fa6b7bf9');
+const sharedMoveCorpus=JSON.parse(sharedMoveText);
+
+function applySharedMoveCorpus(f,kind){
+  const boards=kind==='boards';
+  assert.equal(f.state.entries.length,sharedMoveCorpus.rows.length);
+  for(const [index,row] of f.state.entries.entries()){
+    const shared=sharedMoveCorpus.rows[index];
+    row.id=boards?shared.boardId:shared.rotationId;
+    row.name=boards?shared.boardName:shared.rotationName;
+    row.revision=String(sharedMoveCorpus.revision);
+    row.created_utc=sharedMoveCorpus.createdUtc;
+    const template=row.definition;
+    row.definition={...template,frequency_minutes:sharedMoveCorpus.frequencyMinutes,
+      duration_minutes:sharedMoveCorpus.durationMinutes,
+      entries:sharedMoveCorpus.occurrenceIds.map((id,index)=>({...template.entries[index],id,
+        board:sharedMoveCorpus.rows[index].boardId}))};
+  }
+}
+
+async function fixture(document,kind='rotations',count=3,sourceCategory=null){
+  const f=await recordTabLoadFixture(document,{saved:true,count});
+  if(count===sharedMoveCorpus.rows.length)applySharedMoveCorpus(f,kind);
+  if(sourceCategory)for(const entry of f.state.entries)entry.category_id=f[sourceCategory];
+  await f.admit();
+  await f.view.selectSection(kind);
+  // Refresh projections are separate read boundaries. The actual guarded client,
+  // writer, receipts, metadata reads and operation/session owner remain in use.
+  f.owner.categories=async()=>{};
+  f.drag=f.view.savedDrag;
+  f.owner.pageScope.category_id=null;
+  if(kind==='boards'){
+    adoptBoardCounts(f,f.owner.pageScope.generation);
+    f.owner.pageEntries=f.state.entries.map(({definition,...row})=>({...row,is_original:false}));
+    f.owner.savedSelection=new Set();
+    f.client.get=async identity=>{const category=f.state.categories.find(value=>value.id===identity);if(category)return category;const row=f.state.entries.find(value=>value.id===identity);return {...row,is_original:false};};
+    for(const entry of f.owner.pageEntries){const row=recordNode();row.dataset.savedRow=entry.id;f.owner.library.append(row);}
+  }
+  f.entries=kind==='boards'?f.owner.pageEntries:f.view.filtered();
+  f.owner.names={normalize:name=>name.trim()};
+  f.owner.rotation.owner=f.owner;
+  f.select=entries=>{if(kind==='boards')f.owner.savedSelection=new Set(entries.map(row=>row.id));else f.view.selection=new Set(entries.map(row=>row.id));};
+  return f;
+}
+
+function adoptBoardCounts(f,generation){
+  f.owner.categoryUsersOnly=true;
+  f.owner.categoryPage={generation,counts:{active:String(f.state.entries.length),saved_active:'0'},
+    entries:f.state.categories.map(row=>({...row,active_count:String(f.state.entries.filter(entry=>entry.category_id===row.id).length)}))};
+}
+
+for(const kind of ['boards','rotations'])for(const stale of [false,true])test(`Saved ${kind}: 73-row preflight ${stale?'rejects a stale last row':'uses bounded reads'}`,()=>withRecordDom(async document=>{
+  const f=await fixture(document,kind,73);f.select(f.entries);
+  const source=f.drag.capture(kind,f.entries[0]);
+  if(stale)f.state.entries.at(-1).revision='3';
+  const result=await f.drag.drop(source,{id:f.empty});
+  const reads=f.state.requests.filter(row=>row.op===(kind==='boards'?'get_boards':'rotation_metadata_batch'));
+  assert.deepEqual(reads.map(row=>row.identities.length),kind==='boards'?[16,16,16,16,9]:[20,20,20,13]);
+  assert.ok(reads.every(row=>row.generation===source.scope.generation));
+  assert.equal(f.state.executions,stale?0:73);
+  assert.equal(Boolean(result),!stale);
+}));
+
+// Dispatch at the same delegated DOM boundary as the native pointer gesture.
+function dragEvents(f){
+  const data=new Map(),transfer={get types(){return [...data.keys()];},clearData(){data.clear();},setData(type,value){data.set(type,value);}};
+  return {transfer,fire(type,target,options={}){
+    const {dataTransfer=transfer,relatedTarget=null}=options;
+    const event={target,relatedTarget,dataTransfer,clientY:10,defaultPrevented:false,stopped:false,
+      preventDefault(){this.defaultPrevented=true;},stopImmediatePropagation(){this.stopped=true;}};
+    const result=f.owner.library.listeners.get(type)(event);
+    return {event,result};
+  }};
+}
+
+for(const kind of ['boards','rotations'])for(const create of [false,true])test(`Saved ${kind}: delegated drag dispatches ${create?'drop-to-add':'a category move'}`,()=>withRecordDom(async document=>{
+  const f=await fixture(document,kind),entry=f.entries[0];
+  const row=kind==='boards'?f.owner.library.querySelector(`[data-saved-row="${entry.id}"]`):f.view.rows.get(entry.id).row;
+  const target=create?(kind==='boards'?f.view.boardAdd:f.view.rotationAdd):
+    (kind==='boards'?recordNode('button'):f.view.categories.querySelector(`[data-deleted-rotation-category="${f.empty}"]`));
+  const label=recordNode('span');
+  if(create){
+    rotationCategoryCreation(f.owner.rotation).name=async()=> 'New event destination';
+  }else if(kind==='boards'){
+    target.dataset.categoryId=f.empty;target.append(recordNode('span'),recordNode('span'));
+    f.view.boardRail.append(target);
+  }
+  target.append(label);
+  if(!create){target.children[0].textContent='Empty';target.children[1].textContent='0';}
+  const child=recordNode('span');row.append(child);
+  const events=dragEvents(f);
+  const started=events.fire('dragstart',child).event;
+  assert.equal(started.defaultPrevented,false);assert.equal(started.stopped,true);
+  assert.equal(f.drag.source.kind,kind);assert.equal(events.transfer.effectAllowed,'move');
+  assert.equal(events.fire('dragover',label).event.defaultPrevented,true);
+  assert.equal(target.dataset.dropPosition,'move');
+  const drop=events.fire('drop',label);
+  assert.equal(drop.event.defaultPrevented,true);assert.equal(drop.event.stopped,true);
+  assert.equal(await drop.result,true);
+  assert.equal(f.drag.source,null);assert.equal(target.dataset.dropPosition,undefined);
+  assert.equal(f.state.executions,create?2:1);
+  const destination=create?f.state.categories.find(category=>category.name==='New event destination').id:f.empty;
+  assert.equal(f.state.entries.find(item=>item.id===entry.id).category_id,destination);
+  if(!create)assert.equal(target.children[1].textContent,'1');
+}));
+
+test('Saved drag retires a replaced gesture even when its new source is ineligible',()=>withRecordDom(async document=>{
+  const f=await fixture(document,'boards'),events=dragEvents(f);
+  const [first,second]=f.entries;
+  const row=entry=>f.owner.library.querySelector(`[data-saved-row="${entry.id}"]`);
+  events.fire('dragstart',row(first));assert.equal(f.drag.source.entries[0].id,first.id);
+  second.can_move=false;
+  assert.equal(events.fire('dragstart',row(second)).event.defaultPrevented,true);
+  assert.equal(f.drag.source,null);
+  assert.equal(events.fire('drop',f.view.boardAdd).event.defaultPrevented,false);
+  assert.equal(f.state.executions,0);
+}));
+
+test('Saved drag clears its target on exit inside the Library and ignores missing transfer data',()=>withRecordDom(async document=>{
+  const f=await fixture(document),events=dragEvents(f),target=f.view.rotationAdd;
+  events.fire('dragstart',f.view.rows.get(f.entries[0].id).row);
+  events.fire('dragover',target);assert.equal(target.dataset.dropPosition,'move');
+  events.fire('dragleave',target,{relatedTarget:f.view.rotationPanel});
+  assert.equal(target.dataset.dropPosition,undefined);assert.ok(f.drag.source);
+  assert.equal(events.fire('dragover',target,{dataTransfer:null}).event.defaultPrevented,false);
+  assert.equal(target.dataset.dropPosition,undefined);
+  events.fire('dragend',target);assert.equal(f.drag.source,null);
+  assert.equal(f.state.executions,0);
+}));
+
+for(const kind of ['boards','rotations'])for(const count of [1,3])test(`Saved ${kind}: ${count}-item drag uses verified moves and preserves content`,()=>withRecordDom(async document=>{
+  const f=await fixture(document,kind),entries=f.entries.slice(0,count);f.select(entries);
+  const before=f.state.entries.map(row=>structuredClone(row.definition)),source=f.drag.capture(kind,entries[0]);assert.equal(source.entries.length,count);
+  const destination=kind==='boards'?recordNode('button'):f.view.categories.querySelector(`[data-deleted-rotation-category="${f.empty}"]`);
+  if(kind==='boards'){
+    destination.dataset.categoryId=f.empty;destination.append(recordNode('span'),recordNode('span'));
+    destination.children[1].textContent='0';f.view.boardRail.append(destination);
+  }
+  const counter=destination.children[1];
+  const seen=[];
+  f.state.hook=request=>{if(request.op==='prepare')seen.push(Number(counter.textContent));};
+  const policyBefore=f.state.requests.filter(row=>row.op==='policy').length;
+  const result=await f.drag.drop(source,{id:f.empty});assert.equal(result,true);assert.equal(f.state.executions,count);
+  for(const entry of entries)assert.equal(f.state.entries.find(row=>row.id===entry.id).category_id,f.empty);
+  assert.deepEqual(f.state.entries.map(row=>row.definition),before);
+  assert.equal(f.client.unresolved,false);assert.equal(f.q('[data-error]').textContent,'');
+  assert.equal(f.state.requests.filter(row=>row.op==='policy').length-policyBefore,count+2);
+  assert.deepEqual(seen,Array.from({length:count},(_,index)=>index));
+  assert.equal(counter.textContent,String(count));
+  assert.ok(f.state.requests.filter(row=>row.op==='prepare').every(row=>row.policy_revision===source.scope.policyRevision));
+  assert.ok(f.state.requests.filter(row=>row.op==='execute').every(row=>!Object.hasOwn(row,'policy_revision')));
+  assert.equal(f.state.requests.filter(row=>row.op==='execute').every(row=>row.command===(kind==='boards'?'move':'rotation_move')),true);
+}));
+
+function addLibraryTabs(f){
+  const tabs=recordNode(),boards=recordNode('button'),saved=recordNode('button'),deleted=recordNode('button'),category=recordNode('select');
+  tabs.className='library-tabs';boards.dataset.view='graphics';saved.dataset.view='saved';deleted.dataset.view='deleted';category.dataset.category='';
+  tabs.append(boards,saved,deleted);f.owner.library.append(tabs,category);
+  f.owner.rotation.close=()=>{};
+}
+
+function addRecoveryControls(f){
+  const outcome=recordNode('div'),retry=recordNode('button');
+  outcome.className='outcome';retry.dataset.retryLibrary='';outcome.append(retry);f.owner.library.append(outcome);
+  return ()=>{f.owner.syncRecoveryControls(f.owner.library);return !outcome.hidden;};
+}
+
+function arrow(target,key,shiftKey=false){
+  return {target,key,shiftKey,preventDefault(){this.defaultPrevented=true;},stopPropagation(){}};
+}
+
+for(const view of ['saved','deleted'])for(const section of ['boards','rotations'])test(
+  `Saved bulk move allows ${view} ${section} category navigation`,()=>withRecordDom(async document=>{
+    const f=await fixture(document,'boards');addLibraryTabs(f);f.select(f.entries);
+    const picker=f.owner.library.querySelector('[data-category]');
+    picker.append(new Option('All categories',''),new Option('Family',f.folder));
+    const empty=recordNode('p');empty.dataset.empty='';f.owner.library.append(empty);
+    const list=f.owner.library.querySelector('[data-items]');
+    const available={...f.entries[0],id:'000004c4-1111-4111-8111-111111111111',category_id:f.folder};
+    const availableRow=recordNode('button');availableRow.dataset.item=available.id;
+    list.append(availableRow);f.owner.pageEntries=[...f.entries,available];
+    f.owner.railReady=true;
+    const boardCategory=recordNode('button');boardCategory.dataset.categoryId=f.folder;
+    boardCategory.append(recordNode('span'),recordNode('span'));
+    boardCategory.onclick=event=>f.owner.selectCategoryRow({id:f.folder},boardCategory,event);
+    f.view.boardRail.append(boardCategory);
+    if(view==='deleted')f.state.entries.push({...f.state.entries[0],id:'000004c3-1111-4111-8111-111111111111',
+      trashed:true,deleted_utc:'2026-11-04T12:00:00Z',category_id:f.folder});
+    f.owner.items=async(_cursor,valid)=>{
+      const policy=await f.client.ownedPolicy(false,valid);
+      f.owner.pageScope={generation:policy.generation,category_id:picker.value||null,authority:{collection:policy.collection,policy_revision:policy.policy_revision}};
+      if(f.view.section==='rotations')f.view.commit(await f.view.prepare(policy,valid),valid);
+      f.view.sync();
+    };
+    f.state.hook=async request=>{
+      if(request.op!=='execute')return;
+      const step=f.state.executions;
+      if(step)await f.owner.savedMoveBrowsing.navigationTask;
+      if(step===0&&view==='deleted')f.owner.switchLibraryView('deleted');
+      if(step===1&&section==='rotations'){
+        assert.equal(f.view.rotationHeader.disabled,false);
+        f.view.rotationHeader.click();
+      }
+      if(step!==2)return;
+      assert.equal(f.owner.view,view);
+      assert.equal(f.view.section,section);
+      const category=section==='boards'?boardCategory:f.view.categories.querySelector(`[data-deleted-rotation-category="${f.folder}"]`);
+      assert.equal(category.disabled,false);
+      category.click();
+      if(section==='boards'){
+        assert.equal(boardCategory.getAttribute('aria-pressed'),'true');
+        assert.equal(availableRow.hasAttribute('data-move-filtered'),false);
+        assert.equal(list.inert,true);
+      }
+    };
+    assert.equal(await f.drag.drop(f.drag.capture('boards',f.entries[0]),{id:f.empty}),true);
+    assert.equal(f.state.executions,3);
+    assert.equal(section==='boards'?picker.value:f.view.category,f.folder);
+    assert.equal(f.owner.savedMoveBrowsing,null);
+    if(section==='boards')assert.equal(list.inert,false);
+  }));
+
+for(const kind of ['boards','rotations'])test(`Saved ${kind}: counts keep advancing after a category switch`,()=>withRecordDom(async document=>{
+  const f=await fixture(document,kind);addLibraryTabs(f);f.select(f.entries);
+  const picker=f.owner.library.querySelector('[data-category]');
+  picker.append(new Option('All categories',''),new Option('Family',f.folder));
+  const empty=recordNode('p');empty.dataset.empty='';f.owner.library.append(empty);
+  f.owner.railReady=true;
+  const boardButtons=new Map();
+  for(const id of [f.folder,f.empty]){
+    const button=recordNode('button');button.dataset.categoryId=id;
+    button.append(recordNode('span'),recordNode('span'));
+    button.onclick=event=>f.owner.selectCategoryRow({id},button,event);
+    f.view.boardRail.append(button);boardButtons.set(id,button);
+  }
+  const paintBoards=()=>{
+    for(const [id,button] of boardButtons)
+      button.children[1].textContent=String(f.state.entries.filter(row=>row.category_id===id).length);
+  };
+  const category=id=>kind==='boards'?boardButtons.get(id):f.view.categories.querySelector(`[data-deleted-rotation-category="${id}"]`);
+  paintBoards();
+  f.owner.items=async(_cursor,check)=>{
+    const policy=await f.client.ownedPolicy(false,check);
+    f.owner.pageScope={generation:policy.generation,category_id:picker.value||null,
+      authority:{collection:policy.collection,policy_revision:policy.policy_revision}};
+    if(kind==='rotations')f.view.commit(await f.view.prepare(policy,check),check);
+    else {adoptBoardCounts(f,policy.generation);paintBoards();}
+  };
+  const interim=[];
+  f.state.hook=request=>{
+    if(request.op!=='execute')return;
+    interim.push(Number(category(f.empty).children[1].textContent));
+    if(f.state.executions===0)category(f.folder).click();
+  };
+  assert.equal(await f.drag.drop(f.drag.capture(kind,f.entries[0]),{id:f.empty}),true);
+  assert.deepEqual(interim,[0,1,2]);
+  assert.equal(category(f.empty).children[1].textContent,'3');
+}));
+
+for(const kind of ['boards','rotations'])test(`Saved ${kind}: a destination shows the first verified row before the next receipt`,()=>withRecordDom(async document=>{
+  const f=await fixture(document,kind);addLibraryTabs(f);f.select(f.entries);f.state.moveDelta=true;
+  const {owner,view}=f;
+  const picker=owner.library.querySelector('[data-category]');
+  picker.append(new Option('All categories',''),new Option('Destination',f.empty));
+  const empty=recordNode('p');empty.dataset.empty='';owner.library.append(empty);
+  owner.railReady=true;
+  const category=recordNode('button');category.dataset.categoryId=f.empty;
+  category.append(recordNode('span'),recordNode('span'));view.boardRail.append(category);
+  owner.renderItems=async check=>check();owner.syncSavedRowActions=()=>{};
+  owner.items=async(_cursor,check)=>{
+    const policy=await f.client.ownedPolicy(false,check);
+    owner.pageScope={generation:policy.generation,category_id:picker.value||null,
+      authority:{collection:policy.collection,policy_revision:policy.policy_revision}};
+    if(kind==='rotations')view.commit(await view.prepare(policy,check),check);
+    else owner.pageEntries=f.state.entries.filter(row=>row.category_id===f.empty).map(row=>({...row}));
+  };
+  const projected=[];
+  f.state.hook=async request=>{
+    if(request.op!=='execute')return;
+    if(f.state.executions===0){
+      if(kind==='boards')owner.selectCategoryRow({id:f.empty},category);
+      else view.selectCategory(f.empty);
+      return;
+    }
+    await owner.savedMoveBrowsing.navigationTask;
+    projected.push(kind==='boards'?owner.pageEntries.length:view.visibleEntries().length);
+  };
+  assert.equal(await f.drag.drop(f.drag.capture(kind,f.entries[0]),{id:f.empty}),true);
+  assert.deepEqual(projected,[1,2]);
+}));
+
+test('A stale navigation read defers presentation and leaves all captured moves admitted',()=>withRecordDom(async document=>{
+  const f=await fixture(document,'boards');addLibraryTabs(f);f.select(f.entries);
+  const recovered=[];
+  f.owner.items=async(_cursor,valid)=>{valid();recovered.push(f.state.executions);};
+  f.state.hook=request=>{
+    if(request.op!=='execute'||f.state.executions!==0)return;
+    f.owner.queueSavedMoveTab(recordNode('button'),async check=>{check();throw libraryError('stale_page');});
+  };
+  assert.equal(await f.drag.drop(f.drag.capture('boards',f.entries[0]),{id:f.empty}),true);
+  assert.equal(f.state.executions,f.entries.length);
+  assert.deepEqual(recovered,[f.entries.length]);
+  assert.equal(f.client.unresolved,false);
+}));
+
+for(const kind of ['boards','rotations'])for(const [source,destination] of [['folder','empty'],['empty','folder']])
+test(`A held HA preview exchange does not delay 73 Saved ${kind} writes from ${source}`,()=>withRecordDom(async document=>{
+  const f=await fixture(document,kind,73,source);addLibraryTabs(f);f.select(f.entries);
+  const entered=Promise.withResolvers(),release=Promise.withResolvers(),completed=Promise.withResolvers();
+  const timing=[];
+  const counts=[];
+  const generation=String(f.state.generation);
+  const publish=f.owner.publishSavedMoveCounts;
+  let started;
+  let previewRetired=false;
+  f.owner.publishSavedMoveCounts=function(...args){
+    publish.apply(this,args);
+    const initial=new Map([[f[source],'73'],[f[destination],'0']]);
+    const current=this.savedMoveCategoryCounts(kind,generation,initial);
+    counts.push({source:Number(current.get(f[source])),destination:Number(current.get(f[destination])),
+      projectedMs:performance.now()-started});
+    if(counts.length===f.entries.length)completed.resolve();
+  };
+  f.owner.workspace.hass={async callWS(frame){if(frame.action==='bulk_timing')timing.push(frame.payload);}};
+  f.owner.items=async(_cursor,check)=>{check();};
+  f.state.hook=async request=>{
+    if(request.op==='rotation_get_batch'){entered.resolve();await release.promise;return;}
+    if(request.op!=='execute')return;
+    if(f.state.executions===0)f.owner.queueSavedMoveTab(recordNode('button'),async check=>{
+      const capturedGeneration=String(f.state.generation);
+      const request=(op,args)=>f.client.readRequest({version:2,op,collection:f.state.collection,...args},check);
+      try{
+        await readRotationPreviewPage(request,capturedGeneration,f.entries.slice(0,2),check,
+          ()=>assert.fail('An overtaken preview must not validate against old metadata'),()=>libraryError('stale_page'));
+      }catch(error){
+        if(error.code==='stale_page')previewRetired=true;
+        throw error;
+      }
+    });
+  };
+  const captured=f.drag.capture(kind,f.entries[0]);
+  started=performance.now();
+  const drop=f.drag.drop(captured,{id:f[destination]});
+  try{
+    await Promise.race([entered.promise,drop.then(()=>assert.fail('Browse never dispatched'))]);
+    await Promise.race([completed.promise,new Promise((_,reject)=>{
+      const timer=setTimeout(()=>reject(Error('A preview exchange held up the final verified count')),10000);completed.promise.then(()=>clearTimeout(timer));
+    })]);
+    assert.equal(f.client.busy,true);
+  }finally{release.resolve();}
+  assert.equal(await drop,true);
+  assert.equal(f.state.executions,f.entries.length);
+  assert.equal(f.client.unresolved,false);
+  assert.equal(previewRetired,true);
+  assert.ok(f.state.entries.every(entry=>entry.category_id===f[destination]));
+  assert.equal(timing.length,1);
+  const summary=timing[0];
+  assert.equal(summary.verified,73);
+  for(const [index,count] of counts.entries()){
+    assert.equal(count.source,72-index);
+    assert.equal(count.destination,index+1);
+  }
+  assert.equal(counts.length,73);
+  assert.ok(summary.firstReceiptMs<=summary.lastReceiptMs&&summary.lastReceiptMs<=summary.settledMs);
+  const countProjectionMs=Math.round(counts.at(-1).projectedMs*10)/10;
+  console.info('Offline 73-item Saved move',source,JSON.stringify({...summary,countProjectionMs}));
+}));
+
+for(const kind of ['boards','rotations'])test(`Saved ${kind}: the latest destination loads between verified move receipts`,()=>withRecordDom(async document=>{
+  const f=await fixture(document,kind);addLibraryTabs(f);
+  const recoveryVisible=addRecoveryControls(f);
+  f.select(f.entries);
+  const opened=[];
+  f.owner.items=async(_cursor,valid)=>{
+    const policy=await f.client.ownedPolicy(false,valid);
+    opened.push([f.owner.view,f.state.executions]);f.owner.pageScope={generation:policy.generation};
+  };
+  f.state.hook=request=>{
+    if(request.op!=='execute')return;
+    if(f.state.executions!==0){
+      assert.equal(f.owner.view,'deleted');
+      assert.equal(f.client.pending.phase,'executing');
+      assert.equal(recoveryVisible(),false);
+      return;
+    }
+    f.owner.switchLibraryView('graphics');
+    f.owner.switchLibraryView('deleted');
+    assert.equal(f.owner.view,'saved');
+  };
+  assert.equal(await f.drag.drop(f.drag.capture(kind,f.entries[0]),{id:f.empty}),true);
+  assert.ok(opened.length>0&&opened.every(([view])=>view==='deleted'));
+  assert.equal(opened.at(-1)[1],f.entries.length);
+  assert.equal(f.owner.savedMoveBrowsing,null);
+  assert.equal(f.state.executions,f.entries.length);
+  assert.equal(recoveryVisible(),false);
+}));
+
+for(const mode of ['restore','purge','cancel','changed','uncertain'])test(`Deleted Board ${mode} waits for the Saved move and keeps the original review`,()=>withRecordDom(async document=>{
+  const f=await fixture(document,'boards');addLibraryTabs(f);f.select(f.entries);
+  const entry={id:'deleted-board',name:'Deleted board',revision:'1',category_id:f.empty,is_original:false,can_restore:true,can_purge:true};
+  const choice=recordNode('button');choice.dataset.item=entry.id;f.owner.library.append(choice);
+  const admissions=[];f.owner.dispatchDeletedRow=async(target,command,options)=>admissions.push([target.id,target.revision,command,options.queued,f.state.executions]);
+  f.owner.items=async(_cursor,valid)=>{
+    const policy=await f.client.ownedPolicy(false,valid);
+    f.owner.pageScope={generation:policy.generation,authority:{collection:policy.collection,policy_revision:policy.policy_revision}};
+    f.owner.pageEntries=[{...entry,revision:mode==='changed'&&f.state.executions>1?'2':'1'}];
+  };
+  f.state.hook=async request=>{
+    if(request.op!=='execute')return;
+    if(f.state.executions===0)f.owner.switchLibraryView('deleted');
+    if(f.state.executions===1){
+      await f.owner.savedMoveBrowsing.navigationTask;
+      assert.equal(f.owner.view,'deleted');assert.equal(f.owner.canQueueSavedMoveRecovery,true);
+      const review=['purge','cancel'].includes(mode);
+      f.owner.activateDeletedRow(choice,review?'purge':'restore');
+      if(review){
+        const dialog=f.owner.workspace.shadowRoot.querySelector('dialog');assert.equal(dialog.open,true);
+        const [cancel,confirm]=dialog.querySelector('footer').children;
+        (mode==='cancel'?cancel:confirm).click();assert.equal(dialog.open,false);
+      }
+      assert.equal(f.owner.canQueueSavedMoveRecovery,false);assert.deepEqual(admissions,[]);
+    }
+  };
+  if(mode==='uncertain'){f.state.mode='unknown';f.state.failAt=2;}
+  await f.drag.drop(f.drag.capture('boards',f.entries[0]),{id:f.empty});
+  const expected=['restore','purge','changed'].includes(mode)?[[entry.id,'1',mode==='purge'?'purge':'restore',true,3]]:[];
+  assert.deepEqual(admissions,expected);
+}));
+
+test('A reviewed Deleted rotation batch completes after leaving Deleted on the same carrier',()=>withRecordDom(async document=>{
+  const f=await fixture(document,'rotations');addLibraryTabs(f);f.select(f.entries);
+  const target={...f.state.entries[0],id:'000004c1-1111-4111-8111-111111111111',name:'Disposable deleted rotation',trashed:true,deleted_utc:'2026-11-04T12:00:00Z'};
+  f.state.entries.push(target);
+  const other={...target,id:'000004c2-1111-4111-8111-111111111111',name:'Other deleted rotation'};
+  f.state.entries.push(other);
+  f.owner.items=async(_cursor,valid)=>{
+    const policy=await f.client.ownedPolicy(false,valid);
+    f.owner.pageScope={generation:policy.generation,authority:{collection:policy.collection,policy_revision:policy.policy_revision}};
+    if(f.owner.view==='deleted'&&f.view.section==='rotations')f.view.commit(await f.view.prepare(policy,valid),valid);
+  };
+  f.state.hook=async request=>{
+    if(request.op!=='execute')return;
+    if(f.state.executions===0)f.owner.switchLibraryView('deleted');
+    if(f.state.executions===1){await f.owner.savedMoveBrowsing.navigationTask;f.view.selectSection('rotations');}
+    if(f.state.executions===2){
+      await f.owner.savedMoveBrowsing.navigationTask;
+      f.view.rows.get(target.id).purge.click();
+      const dialog=f.owner.workspace.shadowRoot.querySelector('dialog');assert.equal(dialog.open,true);
+      dialog.querySelector('footer').children[1].click();assert.equal(dialog.open,false);
+      const entries=f.view.visibleEntries();
+      assert.equal(entries.length,2);
+      const key=arrow(f.view.rows.get(entries[0].id).choice,'ArrowDown');
+      f.view.key(key);assert.equal(key.defaultPrevented,true);assert.deepEqual([...f.view.selection],[entries[1].id]);
+      assert.equal(f.view.rows.get(entries[1].id).choice.disabled,false);
+      f.owner.switchLibraryView('saved');
+    }
+  };
+  assert.equal(await f.drag.drop(f.drag.capture('rotations',f.entries[0]),{id:f.empty}),true);
+  assert.equal(f.owner.view,'saved');assert.equal(f.state.executions,4);
+  assert.deepEqual(f.state.requests.filter(row=>row.op==='execute').map(row=>row.command),['rotation_move','rotation_move','rotation_move','rotation_purge_selected']);
+  assert.equal(f.state.entries.some(row=>row.id===target.id),false);
+}));
+
+test('Deleted Board multi-select can queue one reviewed batch during a Saved move',()=>withRecordDom(async document=>{
+  const f=await fixture(document,'boards');addLibraryTabs(f);f.select(f.entries);
+  const entries=['one','two'].map(id=>({id,name:id,revision:'1',category_id:f.empty,is_original:false,can_restore:true,can_purge:true}));
+  const choices=entries.map(entry=>{const choice=recordNode('button');choice.dataset.item=entry.id;choice.matches=()=>false;return choice;});
+  f.q('[data-items]').append(...choices);
+  f.owner.items=async(_cursor,valid)=>{
+    const policy=await f.client.ownedPolicy(false,valid);
+    f.owner.pageScope={generation:policy.generation,authority:{collection:policy.collection,policy_revision:policy.policy_revision}};
+    f.owner.pageEntries=entries;
+  };
+  const captured=[];f.owner.getLibraryRecovery=()=>({executeOwnedBulk(capture,_valid,reviewed){captured.push({capture,reviewed,moveCount:f.state.executions});}});
+  f.state.hook=async request=>{
+    if(request.op!=='execute')return;
+    if(f.state.executions===0)f.owner.switchLibraryView('deleted');
+    if(f.state.executions===1){
+      await f.owner.savedMoveBrowsing.navigationTask;
+      f.owner.selectDeletedItem(entries[0]);
+      const key=arrow(choices[0],'ArrowDown',true);f.owner.handleLibraryKey(key);
+      assert.equal(key.defaultPrevented,true);assert.equal(choices[1].focused,true);
+      f.owner.openBulkDeleted(false,true);
+      const dialog=f.owner.workspace.shadowRoot.querySelector('dialog');
+      assert.deepEqual(dialog.querySelector('[data-purge-names]').children.map(row=>row.textContent),['one','two']);
+      dialog.querySelector('footer').children[1].click();assert.deepEqual(captured,[]);
+    }
+  };
+  assert.equal(await f.drag.drop(f.drag.capture('boards',f.entries[0]),{id:f.empty}),true);
+  assert.equal(captured.length,1);assert.equal(captured[0].reviewed,true);assert.equal(captured[0].moveCount,3);
+  assert.equal(captured[0].capture.command,'purge_selected');assert.deepEqual(captured[0].capture.entries,entries);
+}));
+
+test('Returning to Saved during a move selects unaffected Boards and skips the captured moving rows',()=>withRecordDom(async document=>{
+  const f=await fixture(document,'boards');addLibraryTabs(f);f.select(f.entries);
+  const others=['left','right'].map(id=>({id,name:id,revision:'1',category_id:f.empty,is_original:false}));
+  const rows=[others[0],f.entries[2],others[1]].map(entry=>{
+    const choice=recordNode('button');choice.dataset.item=entry.id;choice.matches=()=>false;return choice;
+  });
+  f.q('[data-items]').append(...rows);
+  f.owner.items=async(_cursor,valid)=>{
+    const policy=await f.client.ownedPolicy(false,valid);
+    f.owner.pageScope={generation:policy.generation,authority:{collection:policy.collection,policy_revision:policy.policy_revision}};
+    f.owner.pageEntries=f.owner.view==='saved'?[others[0],f.entries[2],others[1]]:[];
+  };
+  f.state.hook=async request=>{
+    if(request.op!=='execute')return;
+    if(f.state.executions===0)f.owner.switchLibraryView('deleted');
+    if(f.state.executions===1){await f.owner.savedMoveBrowsing.navigationTask;f.owner.switchLibraryView('saved');}
+    if(f.state.executions===2){
+      await f.owner.savedMoveBrowsing.navigationTask;
+      assert.equal(f.owner.view,'saved');
+      await f.owner.selectLibraryItem(others[0],rows[0],{});
+      const key=arrow(rows[0],'ArrowDown');f.owner.handleLibraryKey(key);
+      assert.equal(key.defaultPrevented,true);assert.equal(rows[2].focused,true);
+      assert.deepEqual([...f.owner.savedSelection],[others[1].id]);
+      assert.equal(rows[1].focused,undefined);
+    }
+  };
+  assert.equal(await f.drag.drop(f.drag.capture('boards',f.entries[0]),{id:f.empty}),true);
+  assert.equal(f.state.executions,3);
+}));
+
+test('Saved source Board rows stay visible but inactive until their matching receipts',()=>withRecordDom(async document=>{
+  const f=await fixture(document,'boards');
+  const entries=f.entries.filter(entry=>entry.category_id===f.entries[0].category_id);
+  f.owner.pageEntries=entries;f.select(entries);
+  f.owner.pageScope.category_id=entries[0].category_id;
+  const rows=entries.map(entry=>f.owner.library.querySelector(`[data-saved-row="${entry.id}"]`));
+  f.q('[data-items]').append(...rows);
+  f.owner.boardListRows=new Map(entries.map((entry,index)=>[entry.id,{row:rows[index]}]));
+  f.state.hook=async request=>{
+    if(request.op!=='execute')return;
+    const settled=f.state.executions;
+    assert.equal(f.owner.pageEntries.length,entries.length-settled);
+    assert.equal(f.q('[data-items]').children.length,entries.length-settled);
+    for(const row of rows.slice(settled)){assert.notEqual(row.hidden,true);assert.equal(row.inert,true);}
+    assert.deepEqual(f.owner.visibleBoardMoveEntries(),[]);
+  };
+  assert.equal(await f.drag.drop(f.drag.capture('boards',entries[0]),{id:f.empty}),true);
+  assert.equal(f.state.executions,entries.length);
+}));
+
+test('Saved source Rotation rows stay visible but inactive until their matching receipts',()=>withRecordDom(async document=>{
+  const f=await fixture(document,'rotations',6);
+  const entries=f.entries.filter(entry=>entry.category_id===f.entries[0].category_id);
+  await f.view.selectCategory(entries[0].category_id);
+  f.select(entries);
+  const rows=entries.map(entry=>f.view.rows.get(entry.id).row);
+  f.state.hook=async request=>{
+    if(request.op!=='execute')return;
+    const settled=f.state.executions;
+    assert.equal(f.view.rows.size,entries.length-settled);
+    for(const row of rows.slice(settled)){assert.notEqual(row.hidden,true);assert.equal(row.inert,true);}
+    assert.deepEqual(f.view.visibleEntries(),[]);
+  };
+  assert.equal(await f.drag.drop(f.drag.capture('rotations',entries[0]),{id:f.empty}),true);
+  assert.equal(f.state.executions,entries.length);
+}));
+
+test('Saved Board drop-to-create refuses a duplicate without creating or moving anything',()=>withRecordDom(async document=>{
+  const f=await fixture(document,'boards'),rotation=f.owner.rotation;
+  f.owner.names=new LibraryNames({maximumUtf16Units:80,trimCodePoints:[32],ordinalUpperPairs:[[97,65],[115,83],[100,68],[102,70]]});
+  f.owner.categoryPage={entries:[{name:'asdf'}]};
+  let dialog;rotation.draftReview={dialog:()=>recordNode('dialog'),button:()=>recordNode('button'),show:node=>{dialog=node;node.open=true;}};
+  const pending=f.drag.drop(f.drag.capture('boards',f.entries[0]),{create:true});
+  for(let step=0;step<100&&!dialog;step++)await Promise.resolve();
+  assert.ok(dialog);const input=dialog.querySelector('input'),[cancel,save]=dialog.querySelector('footer').children;
+  input.value='  AsDf  ';input.oninput();assert.equal(save.disabled,true);assert.equal(input.getAttribute('aria-invalid'),'true');
+  cancel.onclick();await pending;assert.equal(f.state.requests.some(row=>row.op==='prepare'||row.op==='execute'),false);
+}));
+
+for(const kind of ['boards','rotations'])test(`Saved ${kind}: stale member refuses the entire drag before prepare`,()=>withRecordDom(async document=>{
+  const f=await fixture(document,kind);f.select(f.entries);const source=f.drag.capture(kind,f.entries[0]);
+  f.state.entries[1].revision='9';await f.drag.drop(source,{id:f.empty});
+  assert.equal(f.state.executions,0);assert.equal(f.state.requests.some(row=>row.op==='prepare'),false);
+}));
+
+for(const phase of ['write-policy','prepare','execute-policy'])test(`Saved rotation retirement during ${phase} prevents execute`,()=>withRecordDom(async document=>{
+  const f=await fixture(document);f.select(f.entries);const source=f.drag.capture('rotations',f.entries[0]);
+  if(phase==='execute-policy'){f.state.mode='role-cancel';f.client.confirmOwnedChange=async()=>true;}
+  let policies=0;
+  f.state.hook=request=>{
+    if(request.op==='policy')policies++;
+    if(phase==='prepare'&&request.op==='prepare'||request.op==='policy'&&policies===(phase==='write-policy'?2:phase==='execute-policy'?3:0))f.owner.librarySession++;
+  };
+  await f.drag.drop(source,{id:f.empty});
+  assert.equal(f.state.executions,0);
+  assert.equal(f.client.unresolved,false);
+  assert.equal(f.state.requests.filter(row=>row.op==='prepare').length,phase==='write-policy'?0:1);
+}));
+
+test('Saved rotation uncertain second move holds its original and never replays the suffix',()=>withRecordDom(async document=>{
+  const f=await fixture(document);f.select(f.entries);const source=f.drag.capture('rotations',f.entries[0]);
+  addLibraryTabs(f);
+  const recoveryVisible=addRecoveryControls(f);
+  f.state.hook=request=>{if(request.op==='prepare'&&f.state.executions===0)f.owner.switchLibraryView('deleted');};
+  f.state.mode='unknown';f.state.failAt=2;await f.drag.drop(source,{id:f.empty});
+  assert.equal(f.owner.view,'deleted');assert.equal(f.state.executions,2);assert.equal(f.client.unresolved,true);assert.notEqual(f.state.entries[2].category_id,f.empty);
+  assert.equal(f.client.pending.phase,'unknown');assert.equal(recoveryVisible(),true);
+  await f.drag.drop(source,{id:f.empty});assert.equal(f.state.executions,2);
+}));
+
+test('Saved rotation rejected confirmation starts no mutation',()=>withRecordDom(async document=>{
+  const f=await fixture(document);f.select(f.entries);const source=f.drag.capture('rotations',f.entries[0]);
+  f.state.mode='role-cancel';await f.drag.drop(source,{id:f.empty});assert.equal(f.state.executions,0);
+}));
+
+test('Saved drag refuses missing permission hints, changed section and retired sessions',()=>withRecordDom(async document=>{
+  const f=await fixture(document);f.entries[0].can_edit=false;assert.equal(f.drag.capture('rotations',f.entries[0]),null);
+  f.entries[0].can_edit=true;const source=f.drag.capture('rotations',f.entries[0]);
+  f.view.section='boards';await f.drag.drop(source,{id:f.empty});assert.equal(f.state.executions,0);
+  f.view.section='rotations';f.owner.librarySession++;await f.drag.drop(source,{id:f.empty});assert.equal(f.state.executions,0);
+}));
+
+test('Saved rotation category sorting shares Browse preference ownership and protects Saved',()=>withRecordDom(async document=>{
+  const f=await fixture(document),category=f.view.catalog.categories.find(row=>row.id===f.folder),source=f.drag.capture('rotations',category,true);
+  await f.drag.drop(source,{id:f.empty,after:true});
+  const order=rotationCategoryOrder(f.owner.workspace),projected=order.project(f.collection,f.view.catalog.categories,f.root);
+  assert.deepEqual(projected.map(row=>row.id),[f.root,f.empty,f.folder]);assert.equal(f.state.executions,0);
+  assert.equal(f.view.categories.querySelectorAll('button').some(row=>row.dataset.deletedRotationCategory===f.empty),true);
+}));
+
+test('Both Saved add-category targets stay outside their scrollable category lists',()=>withRecordDom(async document=>{
+  const f=await fixture(document);
+  assert.equal(f.view.boardAdd.parentElement,f.view.boardPanel);assert.equal(f.view.boardRail.parentElement,f.view.boardPanel);
+  assert.equal(f.view.boardAdd.nextSibling,null);assert.equal(f.view.rotationAdd.parentElement,f.view.rotationPanel);
+  assert.equal(f.view.categories.nextSibling,f.view.rotationAdd);assert.equal(f.view.rotationAdd.hidden,false);
+  assert.equal(f.view.categories.querySelectorAll('button').filter(row=>row.dataset.deletedRotationCategory===f.empty).length,1);
+}));
+
+test('Saved drag rejects cross-expander and external drop payloads',()=>withRecordDom(async document=>{
+  const f=await fixture(document);f.drag.source=f.drag.capture('rotations',f.entries[0]);
+  const target=recordNode('button');target.dataset.categoryId=f.folder;target.hasAttribute=name=>name==='data-category-id';
+  const event={target:{closest:()=>target},dataTransfer:{types:['application/x-vestahome-saved-records']},clientY:10};
+  assert.equal(f.drag.plan(event),null);event.dataTransfer.types=[];assert.equal(f.drag.plan(event),null);
+  f.drag.clear();assert.equal(f.drag.source,null);
+}));
+
+for(const kind of ['boards','rotations'])for(const cancelled of [false,true])test(`Saved ${kind}: drop-to-create ${cancelled?'cancels without writes':'creates once then moves the frozen selection'}`,()=>withRecordDom(async document=>{
+  const f=await fixture(document,kind);f.select(f.entries);const source=f.drag.capture(kind,f.entries[0]);
+  rotationCategoryCreation(f.owner.rotation).name=async()=>cancelled?null:'New drag destination';
+  await f.drag.drop(source,{create:true});
+  assert.equal(f.state.executions,cancelled?0:4);assert.equal(f.client.unresolved,false);
+  if(!cancelled){const created=f.state.categories.find(row=>row.name==='New drag destination');assert.ok(created);assert.equal(f.state.entries.every(row=>row.category_id===created.id),true);}
+}));
+
+for(const kind of ['boards','rotations'])test(`Saved ${kind}: a mixed-category drag leaves already-correct records untouched`,()=>withRecordDom(async document=>{
+  const f=await fixture(document,kind);f.select(f.entries);const source=f.drag.capture(kind,f.entries[0]);
+  const unchanged=f.state.entries.find(row=>row.category_id===f.folder),revision=unchanged.revision;
+  await f.drag.drop(source,{id:f.folder});assert.equal(f.state.executions,2);assert.equal(unchanged.revision,revision);
+  assert.equal(f.state.entries.every(row=>row.category_id===f.folder),true);
+}));
+
+test('Saved rotation add-category click creates only a category without moving the current selection',()=>withRecordDom(async document=>{
+  const f=await fixture(document);f.select(f.entries);const before=f.state.entries.map(row=>row.category_id);
+  rotationCategoryCreation(f.owner.rotation).name=async()=>'Empty new category';
+  await f.drag.createCategory('rotations');assert.equal(f.state.executions,1);assert.deepEqual(f.state.entries.map(row=>row.category_id),before);
+}));
