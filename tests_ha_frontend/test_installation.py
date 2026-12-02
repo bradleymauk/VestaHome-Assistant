@@ -27,8 +27,20 @@ async def test_frontend_navigation_and_all_shipped_modules(installation):
             assert response.status == 200
             assert "<html" in (await response.text()).lower()
     root = Path(__file__).parents[1] / "custom_components/vestahome/frontend"
+    async with client.get(f"{origin}/vestahome-frontend-revision") as response:
+        assert response.status == 200
+        revision = await response.text()
+    versioned = f"/vestahome-static/{revision}"
+    async with client.get(f"{origin}/vestahome-static/index.js") as response:
+        assert response.status == 200
+        assert response.headers["Cache-Control"] == "no-store"
+        assert await response.text() == f'import "{versioned}/dashboard-card.js";\n'
+    async with client.get(f"{origin}/vestahome-static/workspace-loader.js") as response:
+        assert response.status == 200
+        assert await response.read() == (root / "workspace-loader.js").read_bytes()
     for asset in (
         "index.js",
+        "dashboard-card.js",
         "editor.js",
         "session.js",
         "styles.js",
@@ -37,7 +49,7 @@ async def test_frontend_navigation_and_all_shipped_modules(installation):
         "library-names.js",
         "library-panel.js",
     ):
-        async with client.get(f"{origin}/vestahome-static/{asset}") as response:
+        async with client.get(f"{origin}{versioned}/{asset}") as response:
             assert response.status == 200
             assert "javascript" in response.headers["Content-Type"]
             assert await response.read() == (root / asset).read_bytes()
