@@ -853,8 +853,14 @@ async def test_keyboard_navigation_history_focus_and_boundaries(installation, br
         await expect(workspace.locator("[data-copy-live]")).to_be_focused()
         await page.keyboard.press("Tab")
         await expect(workspace.locator("[data-library]")).to_be_focused()
+        for mode in ("board", "row"):
+            await page.keyboard.press("Tab")
+            await expect(workspace.get_by_role("button", name=mode, exact=True)).to_be_focused()
         await page.keyboard.press("Tab")
         await expect(workspace.get_by_role("button", name="Align top", exact=True)).to_be_focused()
+        for mode in ("row", "board"):
+            await page.keyboard.press("Shift+Tab")
+            await expect(workspace.get_by_role("button", name=mode, exact=True)).to_be_focused()
         await page.keyboard.press("Shift+Tab")
         await expect(workspace.locator("[data-library]")).to_be_focused()
         await page.keyboard.press("Shift+Tab")
@@ -1328,6 +1334,8 @@ async def test_host_theme_tokens_and_physical_finish_are_independent(
         "Clear",
         "Copy Live",
         "Library",
+        "board",
+        "row",
         "Align top",
         "Align middle",
         "Align bottom",
