@@ -99,12 +99,19 @@ test('Rapid scroll requests coalesce to the latest window without publishing the
   assert.equal(painted.length,1);assert.equal(owner.invalidations,0);
 }));
 
-test('A category preview load remains background work while the replacement category stages',()=>fixture(async({view,owner,state,folder})=>{
+for(const saved of [false,true])test(`${saved?'Saved':'Deleted'} keyboard category preview never reclaims focus after navigation`,()=>fixture(async({view,owner,state,folder})=>{
   const entered=deferred(),release=deferred();state.hook=async request=>{if(request.op==='rotation_get_batch'){entered.resolve();await release.promise;}};
-  const pending=view.selectCategory(folder);await entered.promise;
+  const category=view.categories.querySelector(`[data-deleted-rotation-category="${folder}"]`);
+  let categoryFocus=0;
+  category.focus=()=>{categoryFocus++;owner.workspace.shadowRoot.activeElement=category;};
+  const pending=view.selectCategory(folder,true);await entered.promise;
   assert.equal(view.category,folder);assert.ok(view.rows.size>0);assert.equal(owner.working,false);assert.equal(view.boardHeader.disabled,false);
+  assert.equal(owner.workspace.shadowRoot.activeElement,category);
+  const record=view.rows.values().next().value.choice;
+  owner.workspace.shadowRoot.activeElement=record;
   release.resolve();await pending;assert.equal(view.category,folder);assert.equal(owner.invalidations,0);
-}));
+  assert.equal(categoryFocus,1);assert.equal(owner.workspace.shadowRoot.activeElement,record);
+},{saved}));
 
 test('A foreground restore overtakes preview batches and retains receipt recovery for an unknown outcome',async()=>{
   for(const unknown of [false,true])await fixture(async({view,owner,state,client})=>{

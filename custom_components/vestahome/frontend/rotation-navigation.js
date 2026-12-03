@@ -2,7 +2,10 @@ import {rotationCategoryOptions,rotationCategoryDisplayName,rotationDisplayCateg
 import {ROTATION_LABELS} from './board-labels.js';
 import {recordNavigationIndex} from './record-navigation.js';
 import {beginLibraryTiming} from './library-timing.js';
-import {paintProjectionCount} from './library-layout.js';
+import {matchesProjectionValue,paintProjectionCount} from './library-layout.js';
+
+const sameRows=(previous,rows)=>previous?.length===rows.length
+  &&rows.every((row,index)=>matchesProjectionValue(previous[index],row));
 
 // Ordinary count/metadata updates must not detach retained category hit targets.
 function publishChoices(host,rows){
@@ -23,8 +26,11 @@ export class RotationNavigation{
   }
   update(categories,items,{collection=null,generation=null,policyRevision=null}={}){
     categories=rotationDisplayCategories(categories);
+    const unchanged=this.loaded&&collection===this.collection&&policyRevision===this.policyRevision
+      &&sameRows(this.categories,categories)&&sameRows(this.items,items);
     this.loaded=true;
     this.collection=collection;this.generation=generation;this.policyRevision=policyRevision;
+    if(unchanged)return;
     this.categories=categories;this.items=items;this.options=rotationCategoryOptions(categories);
     if(this.order&&collection)this.options=this.order.project(collection,this.options,categories.find(row=>row.parent===null)?.id);
     this.byCategory=new Map();for(const item of items){let group=this.byCategory.get(item.category_id);if(!group){group=[];this.byCategory.set(item.category_id,group);}group.push(item);}

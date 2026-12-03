@@ -255,7 +255,8 @@ test('A Saved page superseded by peer writes retries the first page under the sa
       assert.deepEqual(failures,[]);
     }else{
       await assert.rejects(read,{code:mode==='revoked'?'connected_unauthorized':'stale_page'});
-      assert.equal(failures.length,1);
+      assert.equal(failures.length,mode==='revoked'?1:0);
+      if(mode==='persisting')assert.match(nodes.get('[data-error]').textContent,/This Library view could not be refreshed/);
     }
     assert.deepEqual(reads,[cursor,...Array(mode==='revoked'?0:mode==='persisting'?14:3).fill(null)]);
     assert.equal(backoff.length,mode==='revoked'?0:mode==='persisting'?13:2);

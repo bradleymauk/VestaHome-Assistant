@@ -60,7 +60,11 @@ precedence and uses the normal authorized read path. A Board category highlights
 immediately and filters a complete verified All categories window in place.
 An incomplete window shows a loading state while the authoritative read waits.
 The active Saved category rail continues counting each verified receipt after
-a category switch. Saved row actions wait for the move to settle.
+a category switch. An eligible Use in Playground or Use in editor action
+captures the exact row and waits for successful settlement before it loads
+with fresh authorization. Navigation can retire the queued action. Local
+Rotation draft changes and timing remain available during an admitted move.
+Shared writes and publication still require their normal admission.
 The visible destination list applies the verified move projection after each
 receipt. Board rows keep their capture-time order. Rotation previews reuse
 loaded definitions only when the projection proves the definition is unchanged.
@@ -86,6 +90,35 @@ During a peer refresh, Boards stages retries before replacing its last
 verified rail, gallery or selected preview. It only replaces them after
 the page, thumbnails and any retained draft pass closing verification.
 Ordinary content-generation advances leave the verified counts visible.
+Verified receipts and peer observations schedule the same visible Library
+refresh. Local receipts also supply an immediate count overlay while the
+authorized page catches up. The server's bounded journal identifies consecutive
+Board-only and Rotation-only category moves. Board-only moves leave admitted
+Rotation rows in place. Rotation-only moves keep matching Rotation definitions
+and occurrence previews as verified metadata changes category. A journal gap
+or another mutation uses the ordinary authorized refresh. Returning to the
+Board picker reads fresh Board membership before its actions become available.
+Counts and catalog metadata have their own bounded read lane, so a held
+Rotation preview cannot delay either.
+
+Library tab navigation and verified preview gestures use presentation admission.
+Draft-only Rotation gestures share the same check across keyboard, buttons,
+menus and drag. Loading a new source into the draft, changing shared Library
+records, and publishing retain their own admission and authority checks.
+Failures during catalog observation keep the last verified view under the same
+authority and offer a retry for the visible view. Rotation read retries have a
+finite budget. Confirmed authority loss and failed private-draft visibility
+proof still retire affected content and preserve original-outcome recovery.
+
+The HA peer adapter requests an authenticated move delta for a provably
+move-only generation interval. A retained Rotation catalog or a complete Saved
+Board page can apply that delta without requesting the catalog again. Mixed
+changes, incomplete projections and deltas beyond the 32-identity response
+budget use the authorized visible snapshot path. Board-only bursts can reuse an
+admitted Rotation catalog. Rotation-only bursts can advance an admitted,
+unchanged Saved or Deleted Board projection and its verified cursors.
+Local receipts update the count model at verification. Optional row painting
+runs independently of the remaining writes and retires with its move.
 
 For comparable bulk-move profiling, enable VestaHome Assistant debug logging,
 keep both Saved category counts visible, and move items between existing
@@ -105,8 +138,13 @@ navigation as switching Library tabs. A receipt can start the newest pending
 browse without pausing the next write. The owned move writer and the browse
 each use bounded carrier admission and verify their own results. A newer browse
 retires its predecessor. A stale browse can wait for the settling read while
-verified writes continue. Each receipt updates the count model once. Rotation
-views publish admitted row metadata before the authorized preview reads.
+verified writes continue. Each receipt updates the count model once. A Library
+session keeps one verified active Board count observation across the Boards
+tab and both Rotation expanders. The two Board rails use that observation and
+the same receipt projection. Saved and Deleted apply their own filters to the
+relevant metadata. A Rotation draft refresh does not block category navigation
+in a catalog already admitted under the current authority. Rotation views
+publish admitted row metadata before the authorized preview reads.
 Boards, Rotations, Saved, Deleted, Schedule and History use the same
 connection and request lifetime check before painting a response. The owner
 supplies its active view, category or selection and its display proof. Preview
@@ -1552,8 +1590,10 @@ and destination. Neither dependent write is automatically replayed.
 
 rotation-composer-layout.js rehosts existing timing, publication and Save controls
 into a responsive footer. Name/category fields live only in the Save modal; hidden
-state controls remain under the draft owner. A centered chevron adds the selected
-source. The lower carousel has the shared empty prompt/preview caption; three old
+state controls remain under the draft owner. The add button uses a centered
+vector chevron in its own row. Tab switches return the Board category list to
+its destination expander before layout. Only the category lists scroll, keeping
+the disclosure headers in place. The lower carousel has the shared empty prompt/preview caption; three old
 move/remove text buttons are hidden. Upper activation/context Add and lower
 double-click/context Remove act on the clicked identity. Alt+Left/Right and Delete
 retain occurrence identity, pixels and transitions, with busy/unresolved/lifetime
@@ -3217,13 +3257,14 @@ draft. It never changes draft/history, observed Current or sends any command.
 Protocol source rechecked 2026-10-16 (documentation only):
 https://docs.vestaboard.com/docs/local-api/endpoints/
 
-Six desktop alignment buttons move the entire draft's occupied bounding rectangle
-left/center/right or top/middle/bottom, matching Windows' logical alignment helper.
-Only Blank is unoccupied: color tiles (including Black/White), internal gaps and
-relative row positions are preserved. The other axis is unchanged; odd centering
-padding favors top/left. Each changed alignment is one undo step, with no content
-history entry for no-ops. The caret resets to the first bit as in Windows. This is
-not per-line text reformatting, selection alignment or publication.
+The default `board` alignment mode moves the occupied bounding rectangle
+left, center, right, top, middle, or bottom and resets the caret to the first
+bit. The `row` mode moves the full occupied span of each selected row
+independently and preserves selection. Vertical alignment is disabled in
+`row` mode. The selector shares the text colors used by `now` and `schedule`.
+Both modes preserve internal blanks and treat every color tile as occupied.
+Odd centering favors top or left. All changes from one alignment action use
+one undo step, and no-ops add no history entry.
 
 ## Send and lifecycle
 
@@ -3333,6 +3374,12 @@ past a list edge or keyboard navigation reads the adjacent page without adding
 paging buttons or a reserved strip. Recovery
 chrome is absent when healthy, but errors and unresolved receipts reveal the
 existing Retry/original-outcome actions. No recovery admission rule changes.
+
+The Library measures its inset from the visible category scrollport, including
+its reserved scrollbar gutter, before the category rows arrive. Saved and
+Deleted Board lists preserve scroll during same-category refreshes and start
+at the top when the tab or category changes. Keyboard category navigation in
+Rotation lists transfers focus once, before any deferred preview read.
 
 Saved/Deleted show a compact selected count. Their list's accessible description
 retains the full keyboard/range/page-boundary guidance without announcing the
@@ -4330,3 +4377,15 @@ reads of up to 20 identities at the captured Library generation. It verifies
 every target before preparing the first move. The metadata response carries
 no definitions or preview data. The existing writer checks authorization
 and settles each original separately.
+
+## Library control admission
+
+Use the named rules in `record-read-scope.js` for Library controls. Browsing
+uses the retained presentation when the current move permits it. Opening a
+record in a draft needs an eligible selection and uses the same rule in the
+button and action. Local draft actions use their own draft readiness. Shared
+write controls use the write rule, with their existing target checks and
+server admission. Each control's owner sets its disabled state.
+
+Saved and Deleted use a 175-pixel category column and reserve the same status
+slots for Board and Rotation metadata.

@@ -2,10 +2,11 @@ import {ROTATION_LABELS} from './board-labels.js';
 import {measureLibraryWork} from './library-timing.js';
 import {buttonFamily} from './button-families.js';
 import {LibraryContextMenu} from './library-context-menu.js';
-import {LIBRARY_SAVE_ICON} from './library-icons.js';
+import {LIBRARY_SAVE_ICON,libraryChevron} from './library-icons.js';
 import {libraryDragPreview} from './library-layout.js';
 import {inlineScheduleControls,defaultScheduleLocal} from './schedule-panel.js';
 import {ROTATION_COLOR_FIELD_ID} from './rotation-blank-source.js';
+import {libraryWriteBlocked} from './record-read-scope.js';
 // Rehost product controls rather than duplicating timing, publication or state.
 export class RotationComposerLayout{
   constructor(editor){
@@ -24,7 +25,10 @@ export class RotationComposerLayout{
     for(const name of ['name','rotation-category'])q('[data-'+name+']').closest('label').hidden=true;
     const save=q('[data-save]'),old=save.parentElement;save.innerHTML=LIBRARY_SAVE_ICON;save.setAttribute('aria-label',ROTATION_LABELS.SaveRotationHeading);save.title=ROTATION_LABELS.SaveRotationHeading;actions.append(buttonFamily(save,'Icon'));q('[data-rotation-delete]').hidden=true;old.hidden=true;
     for(const name of ['left','right','remove'])q('[data-'+name+']').hidden=true;
-    const add=q('[data-add]');add.textContent='⌄';add.setAttribute('aria-label',ROTATION_LABELS.AddOccurrence);add.title=ROTATION_LABELS.AddOccurrence;buttonFamily(add,'Icon');add.parentElement.classList.add('rotation-add-action');
+    const add=buttonFamily(q('[data-add]'),'Icon');
+    add.innerHTML=libraryChevron('down');add.setAttribute('aria-label',ROTATION_LABELS.AddOccurrence);add.title=ROTATION_LABELS.AddOccurrence;
+    const addRow=add.parentElement;
+    addRow.classList.remove('rotation-actions');addRow.classList.add('rotation-add-action');
     this.clear=buttonFamily(q('[data-new]'),'Secondary');this.clear.textContent='clear';this.clear.setAttribute('aria-label','Clear rotation editor');this.clear.hidden=true;captionRow.append(this.clear,caption);
     const updateClear=()=>this.syncClear();
     for(const input of timing.querySelectorAll('[data-frequency],[data-duration]')){
@@ -33,18 +37,18 @@ export class RotationComposerLayout{
     // Keep the publication controls outside the scrolling draft rather than
     // painting a sticky footer over its carousel and transition editor.
     const body=document.createElement('div'),preview=document.createElement('div');body.className='rotation-draft-body';preview.className='rotation-draft-preview';
-    preview.append(carousel,captionRow,q('[data-transition]'));body.append(add.parentElement,preview,...[...editor.host.children].filter(child=>child!==add.parentElement&&child!==preview));
+    preview.append(carousel,captionRow,q('[data-transition]'));body.append(addRow,preview,...[...editor.host.children].filter(child=>child!==addRow&&child!==preview));
     // The empty draft already explains the minimum. Keep action guidance in
     // disabled-action tooltips, outside the scrolling/overlapping layout.
     this.minimum.hidden=true;this.minimum.className='sr-only';this.minimum.id='rotation-minimum-help';
     editor.host.replaceChildren(body,this.minimum);this.footer=footer;footer.hidden=true;const libraryFooter=editor.owner.library.querySelector('footer');libraryFooter.insertBefore(footer,libraryFooter.firstChild);
     const dialog=document.createElement('dialog'),choices=document.createElement('div');dialog.className='library-context';choices.setAttribute('role','menu');dialog.append(choices);editor.owner.workspace.shadowRoot.append(dialog);
-    this.menu=new LibraryContextMenu({dialog,choices,surface:editor.owner.library,canRestore:()=>editor.active,viewport:()=>editor.owner.workspace.ownerDocument.defaultView,active:()=>editor.owner.workspace.shadowRoot.activeElement,choose:action=>{const target=this.menu.target;this.menu.close(false);if(!target||target.epoch!==editor.epoch||this.blocked())return;if(action==='add')return editor.add(target.id);if(action==='remove')editor.removeOccurrence(target.id);}});
+    this.menu=new LibraryContextMenu({dialog,choices,surface:editor.owner.library,canRestore:()=>editor.active,viewport:()=>editor.owner.workspace.ownerDocument.defaultView,active:()=>editor.owner.workspace.shadowRoot.activeElement,choose:action=>{const target=this.menu.target;this.menu.close(false);if(!target||target.epoch!==editor.epoch||this.occurrenceBlocked(target))return;if(action==='add')return editor.add(target.id);if(action==='remove')editor.removeOccurrence(target.id);}});
     const source=event=>{if(!editor.boardsNav.open)return null;const row=event.target.closest('[data-item]');return row&&editor.owner.pageEntries?.some(item=>item.id===row.dataset.item)&&row.dataset.item!==ROTATION_COLOR_FIELD_ID?{row,id:row.dataset.item,kind:'source'}:null;};
     const destination=event=>{const row=event.target.closest('[data-occurrence]');return row&&carousel.contains(row)&&editor.entries.some(entry=>entry.id===row.dataset.occurrence)?{row,id:row.dataset.occurrence,kind:'occurrence'}:null;};
-    editor.owner.library.addEventListener('contextmenu',event=>{if(this.blocked())return;const target=destination(event)||source(event);if(!target)return;event.preventDefault();event.stopPropagation();this.menu.show({...target,epoch:editor.epoch},[{action:target.kind==='source'?'add':'remove',label:target.kind==='source'?ROTATION_LABELS.AddOccurrence:ROTATION_LABELS.RemoveOccurrence}],event)?.focus();},true);
-    editor.owner.library.addEventListener('dblclick',event=>{if(this.blocked())return;const target=destination(event)||source(event);if(!target)return;event.preventDefault();event.stopPropagation();if(target.kind==='source')return editor.add(target.id);editor.removeOccurrence(target.id);},true);
-    carousel.addEventListener('keydown',event=>{if(this.blocked()||event.isComposing||event.repeat||event.ctrlKey||event.metaKey||event.shiftKey)return;const target=destination(event);if(!target)return;if(event.key==='Delete'){event.preventDefault();event.stopPropagation();editor.removeOccurrence(target.id);}else if(event.altKey&&['ArrowLeft','ArrowRight'].includes(event.key)){event.preventDefault();event.stopPropagation();editor.moveOccurrence(target.id,event.key==='ArrowLeft'?-1:1);}},true);
+    editor.owner.library.addEventListener('contextmenu',event=>{const target=destination(event)||source(event);if(!target||this.occurrenceBlocked(target))return;event.preventDefault();event.stopPropagation();this.menu.show({...target,epoch:editor.epoch},[{action:target.kind==='source'?'add':'remove',label:target.kind==='source'?ROTATION_LABELS.AddOccurrence:ROTATION_LABELS.RemoveOccurrence}],event)?.focus();},true);
+    editor.owner.library.addEventListener('dblclick',event=>{const target=destination(event)||source(event);if(!target||this.occurrenceBlocked(target))return;event.preventDefault();event.stopPropagation();if(target.kind==='source')return editor.add(target.id);editor.removeOccurrence(target.id);},true);
+    carousel.addEventListener('keydown',event=>{if(this.localDraftBlocked()||event.isComposing||event.repeat||event.ctrlKey||event.metaKey||event.shiftKey)return;const target=destination(event);if(!target)return;if(event.key==='Delete'){event.preventDefault();event.stopPropagation();editor.removeOccurrence(target.id);}else if(event.altKey&&['ArrowLeft','ArrowRight'].includes(event.key)){event.preventDefault();event.stopPropagation();editor.moveOccurrence(target.id,event.key==='ArrowLeft'?-1:1);}},true);
     this.installDrag();
   }
   clearDrag(){const editor=this.editor;editor.dragPreview?.();editor.dragPreview=null;editor.dragOccurrence=editor.dragSource=null;this.clearDrop();}
@@ -52,17 +56,17 @@ export class RotationComposerLayout{
   installDrag(){
     const editor=this.editor;
     editor.carousel.host.ondragstart=event=>{
-      const row=event.target.closest('[data-occurrence]');if(this.blocked()||!row||!event.dataTransfer)return;
+      const row=event.target.closest('[data-occurrence]');if(this.localDraftBlocked()||!row||!event.dataTransfer)return;
       event.stopPropagation();this.clearDrag();editor.dragOccurrence=row.dataset.occurrence;event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/vestahome-occurrence',editor.scope+':'+editor.dragOccurrence);editor.dragPreview=libraryDragPreview(row,event,{board:row.querySelector('.board')??undefined});
     };
     editor.host.ondragover=event=>{
-      this.clearDrop();if(this.blocked()||!event.dataTransfer||!editor.dragOccurrence&&!editor.dragSource)return;
+      this.clearDrop();if(this.occurrenceBlocked({kind:editor.dragOccurrence?'occurrence':'source'})||!event.dataTransfer||!editor.dragOccurrence&&!editor.dragSource)return;
       event.preventDefault();event.stopPropagation();event.dataTransfer.dropEffect=editor.dragOccurrence?'move':'copy';editor.host.dataset.rotationDraftDrop='true';
       const row=event.target.closest('[data-occurrence]');if(editor.dragOccurrence&&row&&row.dataset.occurrence!==editor.dragOccurrence){const box=row.getBoundingClientRect();row.dataset.dropPosition=event.clientX>box.x+box.width/2?'after':'before';}
     };
     editor.host.ondragleave=event=>{if(!editor.host.contains(event.relatedTarget))this.clearDrop();};
     editor.host.ondrop=event=>{
-      event.preventDefault();event.stopPropagation();if(this.blocked()){this.clearDrag();return;}
+      event.preventDefault();event.stopPropagation();if(this.occurrenceBlocked({kind:editor.dragOccurrence?'occurrence':'source'})){this.clearDrag();return;}
       const source=editor.dragOccurrence,board=editor.dragSource,row=event.target.closest('[data-occurrence]'),after=row?.dataset.dropPosition==='after',target=row?.dataset.occurrence;
       const occurrence=event.dataTransfer.getData('text/vestahome-occurrence'),id=event.dataTransfer.getData('text/vestahome-board');this.clearDrag();
       if(source&&occurrence===editor.scope+':'+source&&target&&source!==target){const index=editor.entries.findIndex(entry=>entry.id===source);if(index<0)return;const [entry]=editor.entries.splice(index,1),destination=editor.entries.findIndex(entry=>entry.id===target);if(destination<0){editor.entries.splice(index,0,entry);return;}editor.entries.splice(destination+(after?1:0),0,entry);editor.selected=entry.id;editor.render();}
@@ -71,11 +75,13 @@ export class RotationComposerLayout{
     editor.owner.library.addEventListener('dragend',()=>this.clearDrag());
     editor.owner.library.addEventListener('keydown',event=>{if(event.key==='Escape')this.clearDrag();},true);
   }
-  blocked(){return !this.editor.active||!this.editor.owner.library.open||!this.editor.owner.workspace.isConnected||this.editor.owner.working||this.editor.owner.client.unresolved;}
+  occurrenceBlocked(target){return this.localDraftBlocked()||target.kind==='source'&&libraryWriteBlocked(this.editor.owner);}
+  localDraftBlocked(){const editor=this.editor;return !editor.active||!editor.owner.library.open||!editor.owner.workspace.isConnected
+    ||(editor.localDraftBlocked??libraryWriteBlocked(editor.owner));}
   syncClear(){
     const editor=this.editor;
     this.clear.hidden=!editor.entries.length&&!editor.saved&&editor.draftSnapshot()===editor.cleanDraft;
-    this.clear.disabled=this.clear.hidden||this.blocked()||editor.refreshPending||Boolean(editor.pending);
+    this.clear.disabled=this.clear.hidden||this.localDraftBlocked()||Boolean(editor.refreshPending&&editor.refreshRetained);
   }
   sync(){return measureLibraryWork('rotation-footer',()=>this.syncControls());}
   syncControls(){
@@ -96,7 +102,7 @@ export class RotationComposerLayout{
       if(frequency.value!==shownFrequency)frequency.value=shownFrequency;
       if(duration.value!==shownDuration)duration.value=shownDuration;
     }else this.restoreDraftTiming();
-    const timingDisabled=browsing||this.blocked()||Boolean(editor.opening||editor.refreshPending&&!editor.refreshRetained);
+    const timingDisabled=browsing||this.localDraftBlocked();
     for(const control of [frequency,duration]){
       if(control.disabled!==timingDisabled)control.disabled=timingDisabled;
       for(const button of control.closest('.integer-stepper')?.querySelectorAll('button')||[])
@@ -104,8 +110,11 @@ export class RotationComposerLayout{
     }
     this.footer.hidden=!editor.active||!browsing&&editor.host.hidden;this.footer.inert=Boolean(editor.opening);editor.owner.library.dataset.rotationComposing=String(!this.footer.hidden);
     if(browsing){
-      const blocked=this.blocked()||editor.refreshPending||Boolean(editor.pending)||!record?.available||minimum||!editor.browser.authorized();
-      this.footer.querySelector('[data-now]').disabled=blocked||!editor.target.value;this.footer.querySelector('[data-schedule]').disabled=blocked;
+      const blocked=this.localDraftBlocked()||libraryWriteBlocked(editor.owner)||editor.refreshPending||Boolean(editor.pending)||!record?.available||minimum||!editor.browser.authorized();
+      const publish=this.footer.querySelector('[data-now]'),schedule=this.footer.querySelector('[data-schedule]');
+      const publishDisabled=blocked||!editor.target.value;
+      if(publish.disabled!==publishDisabled)publish.disabled=publishDisabled;
+      if(schedule.disabled!==blocked)schedule.disabled=blocked;
     }
     for(const selector of ['save','now','schedule']){const button=this.footer.querySelector('[data-'+selector+']');button.title=minimum?ROTATION_LABELS.RotationMinimum:selector==='save'?ROTATION_LABELS.SaveRotationHeading:'';if(minimum)button.setAttribute('aria-describedby',this.minimum.id);else button.removeAttribute('aria-describedby');}
     for(const row of editor.carousel.host.querySelectorAll('[data-occurrence]'))row.setAttribute('aria-keyshortcuts','Alt+ArrowLeft Alt+ArrowRight Delete');

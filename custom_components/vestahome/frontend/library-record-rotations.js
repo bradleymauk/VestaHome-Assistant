@@ -8,16 +8,17 @@ import {trashButton,LIBRARY_EXPANDER_ICON,LIBRARY_EDIT_ICON} from './library-ico
 import {buttonFamily} from './button-families.js';
 import {categoryDeleteReview} from './category-delete-review.js';
 import {libraryError} from './library-client.js';
+import {onlyLibraryMovesSince,retainedRotationMovePreview} from './library-move-projection.js';
 import {VerifiedLibraryBatches,LIBRARY_SELECTION_LIMIT} from './library-bulk-actions.js';
-import {installCategoryAddOption,matchesProjectionValue,paintProjectionCount,reconcileCategoryRows,retainedProjectionRow,revealLibraryRecord} from './library-layout.js';
+import {captureLibraryListScroll,installCategoryAddOption,matchesProjectionValue,paintProjectionCount,reconcileCategoryRows,retainedProjectionRow,revealLibraryRecord} from './library-layout.js';
 import {rotationCategoryCreation} from './rotation-category-creation.js';
 import {recordNavigationIndex,recordSelectAllKey,recordSelection} from './record-navigation.js';
 import {libraryTypeAhead} from './library-list-keyboard.js';
-import {canRetryStaleLibraryPage,waitForLibraryRetryDelay} from './library-navigation.js';
+import {MAX_LIBRARY_READ_RETRIES,canRetryStaleLibraryPage,waitForLibraryRetryDelay} from './library-navigation.js';
 import {savedDeleteDelta,savedDeleteRevises} from './saved-delete-delta.js';
 import {detachDeletedRotationDraft} from './rotation-draft-refresh.js';
 import {LibrarySavedDrag} from './library-saved-drag.js';
-import {canReadLibraryPresentation,recordReadCurrent,retainRecordPreview,retainRecordSelection} from './record-read-scope.js';
+import {canReadLibraryPresentation,libraryReadFailure,recordReadCurrent,retainRecordPreview,retainRecordSelection} from './record-read-scope.js';
 import {LIBRARY_RECORD_ROTATION_BATCH,LIBRARY_RECORD_ROTATION_WINDOW,rotationRecordScope,libraryRecordRotationPolicy,libraryRecordRotationMetadata,readLibraryRecordRotations,readLibraryRecordRotationPayloads,readObservedRecordPreviews,sortLibraryRotationRecords} from './library-record-rotation-reader.js';
 
 // The permanent Library owns connection, admission, receipts and authority.
@@ -42,7 +43,7 @@ export class LibraryRecordRotations{
   header(text,section){const button=this.button('','Link'),label=document.createElement('span');button.innerHTML=LIBRARY_EXPANDER_ICON;label.textContent=text;button.append(label);button.className='deleted-section-header';button.setAttribute('aria-expanded','false');button.onclick=()=>this.selectSection(this.section===section?(section==='boards'?'rotations':'boards'):section);return button;}
   get saved(){return this.owner.view==='saved';}
   active(){return this.owner.client.owned&&(this.saved||this.owner.view==='deleted')&&this.owner.library.open&&this.workspace.isConnected;}
-  resetNavigation(){this.section='boards';this.category='';this.pendingCategory=null;this.clear();}
+  resetNavigation(){const resetScroll=captureLibraryListScroll(this.list,false);this.section='boards';this.category='';this.pendingCategory=null;this.clear();resetScroll();}
   canAct(entry,command){return Boolean(entry&&(this.saved&&command==='restore'||(entry['can_'+command]??entry.can_edit)));}
   selectedFor(command){return [...this.selection].filter(id=>this.canAct(this.rows.get(id)?.entry,command));}
   readPayloads(scope,entries,check){return readLibraryRecordRotationPayloads(this.owner.client,scope,entries,this.workspace.values,check,!this.saved);}
@@ -73,14 +74,23 @@ export class LibraryRecordRotations{
     const entries=this.filtered(catalog,category),retained=category===this.category&&this.payloads.size?entries.findIndex(row=>this.payloads.has(row.id)):-1,start=Math.max(0,retained),count=retained>=0?LIBRARY_RECORD_ROTATION_WINDOW:LIBRARY_RECORD_ROTATION_BATCH;
     const deferredPreview=this.section==='rotations'&&entries.length?{start,count}:null;
     const payloads=new Map();
-    if(deferredPreview&&this.scope?.collection===scope.collection&&this.scope.policyRevision===scope.policyRevision)
+    if(deferredPreview&&this.scope?.collection===scope.collection&&this.scope.policyRevision===scope.policyRevision){
+      const changes={generation:catalog.scope.generation,move_floors:catalog.moveFloors};
+      const onlyRotationMoves=onlyLibraryMovesSince(changes,'rotations',this.scope.generation);
+      const onlyBoardMoves=onlyLibraryMovesSince(changes,'boards',this.scope.generation);
+      const previous=new Map(this.catalog?.entries.map(row=>[row.id,row]));
       for(const entry of entries.slice(start,start+count)){
-        const prior=this.catalog?.entries.find(row=>row.id===entry.id);
+        const prior=previous.get(entry.id);
+        if(onlyRotationMoves&&prior){
+          const moved=retainedRotationMovePreview(this.payloads.get(entry.id),entry);
+          if(moved){payloads.set(entry.id,moved);continue;}
+        }
         const payload=retainRecordPreview(this.payloads.get(entry.id),prior?.revision===entry.revision&&matchesProjectionValue(prior,entry),
           value=>observed||!value.occurrences||this.scope.generation===catalog.scope.generation);
-        if(payload)payloads.set(entry.id,payload.occurrences&&this.scope.generation!==catalog.scope.generation
+        if(payload)payloads.set(entry.id,!onlyBoardMoves&&payload.occurrences&&this.scope.generation!==catalog.scope.generation
           ?{...payload,occurrences:null}:payload);
       }
+    }
     current();return {epoch,catalog,category,payloads,deferredPreview};
   }
   commit(stage,check){
@@ -141,12 +151,13 @@ export class LibraryRecordRotations{
             this.commit(stage,check);
             break;
           }catch(error){
-            if(error.code!=='library_busy'&&!canRetryStaleLibraryPage(view,'navigation',false,error.code,attempt))throw error;
+            if(error.code==='library_busy'?attempt>=MAX_LIBRARY_READ_RETRIES
+              :!canRetryStaleLibraryPage(view,'navigation',false,error.code,attempt))throw error;
             await waitForLibraryRetryDelay(attempt+1);check();
           }
         }
       }catch(error){
-        if(current()&&!['owned_cancelled','stale_page','stale_generation'].includes(error.code))owner.invalidateOwnedLibrary();
+        if(current())owner.reportLibraryReadFailure?.(error,'rotation-browse');
       }
     })().finally(()=>{if(this.catalogRead===read){this.catalogRead=null;this.sync();}})
       .then(()=>{
@@ -156,11 +167,14 @@ export class LibraryRecordRotations{
       });
     return read.task;
   }
-  async refreshVisibleCatalog(){
+  async refreshVisibleCatalog({moveOnly=false}={}){
     // Let the bounded visible window paint before another receipt replaces
     // its scope. Closing/switching the view still retires it immediately.
     const epoch=this.epoch,view=this.owner.view;
-    if(this.windowRead&&!this.windowRead.retired)await this.windowTask;
+    if(this.windowRead&&!this.windowRead.retired){
+      if(moveOnly)this.retireWindow();
+      else await this.windowTask;
+    }
     if(epoch===this.epoch&&view===this.owner.view&&this.active()&&this.section==='rotations')
       await this.openCatalog({waitForPreview:false});
   }
@@ -283,15 +297,14 @@ export class LibraryRecordRotations{
     if(category===this.category){if(this.windowRead?.category!==undefined&&this.windowRead.category!==category||this.pendingWindow!=null&&this.pendingWindowCategory!==category)this.retireWindow();return;}
     // The verified catalog owns the category and rows. Preview reads only fill
     // the selected window after the new category has painted.
-    const epoch=this.epoch;
+    const resetScroll=captureLibraryListScroll(this.list,false);
     this.retireWindow();
     this.category=category;this.selection.clear();this.anchor=null;
     const visible=new Set(this.filtered().map(entry=>entry.id));
     this.payloads=new Map([...this.payloads].filter(([id])=>visible.has(id)));
-    this.renderCategories();this.render();this.list.scrollTop=0;this.list.scrollLeft=0;this.sync();
+    this.renderCategories();this.render();resetScroll();this.sync();
     focusCategory();
     await this.loadWindow(0,LIBRARY_RECORD_ROTATION_BATCH,category);
-    if(epoch===this.epoch)focusCategory();
   }
   async categoryKey(event){
     if(this.blocked()&&!this.canNavigateDuringSavedMove()||event.defaultPrevented||event.isComposing||event.altKey)return;
@@ -386,7 +399,15 @@ export class LibraryRecordRotations{
         // metadata now and let that drain pick up the replacement window.
         await this.openCatalog({waitForPreview:false});
       }
-      else{if(error.code!=='owned_cancelled')this.owner.invalidateOwnedLibrary();await this.owner.run(this.owner.library,()=>{throw error;},{readOnly:true});}
+      else{
+        const outcome=libraryReadFailure(error.code);
+        if(outcome==='failed'){
+          // A malformed preview response cannot keep the affected window's pixels.
+          this.payloads.clear();
+          this.paint();
+        }
+        if(outcome!=='retired')this.owner.reportLibraryReadFailure?.(error,'rotation-preview');
+      }
     }finally{if(this.windowRead===read)this.windowRead=null;}
   }
   beginMetadataEdit(entry){
@@ -469,11 +490,21 @@ export class LibraryRecordRotations{
   }
   async useSaved(entry){
     const owner=this.owner,editor=owner.rotation;
+    if(this.canQueueDraftLoad(entry)){
+      const category=this.category,scope=this.scope,epoch=owner.epoch,session=owner.librarySession;
+      return owner.queueSavedMoveDraftLoad(async()=>{
+        if(owner.epoch!==epoch||owner.librarySession!==session||!this.active()||this.section!=='rotations'||this.category!==category||this.scope?.collection!==scope.collection
+          ||this.scope?.policyRevision!==scope.policyRevision)return false;
+        const row=this.rows.get(entry.id)?.entry;
+        if(!row||row.revision!==entry.revision||row.category_id!==entry.category_id)return false;
+        return this.useSaved(row);
+      });
+    }
     if(!this.saved||!editor||this.blocked()||this.section!=='rotations'||this.selection.size>1||this.rows.get(entry.id)?.entry!==entry)return;
     const scope=this.scope,session=owner.librarySession;
     const current=()=>{if(session!==owner.librarySession||!owner.library.open||!this.workspace.isConnected||owner.client.unresolved)throw libraryError('owned_cancelled');};
     try{
-      await editor.useSaved(async (check,policy)=>{
+      return await editor.useSaved(async (check,policy)=>{
         const live=rotationRecordScope(policy);
         if(live.collection!==scope.collection||live.policyRevision!==scope.policyRevision)throw libraryError('connected_unauthorized');
         const values=await readLibraryRecordRotationPayloads(owner.client,live,[entry],this.workspace.values,check,false);
@@ -576,29 +607,8 @@ export class LibraryRecordRotations{
     const entries=this.catalog.entries.filter(row=>!seen.has(row.id));
     if(this.emptyDeletedSaved(this.catalog,this.category,entries))return false;
     this.commit({epoch:this.epoch,category:this.category,payloads,catalog:{...this.catalog,scope:live,entries}},()=>{});
-    this.advanceBoardProjection(scope,live);
+    this.owner.advanceUnchangedBoardPage(scope,live);
     return true;
-  }
-  advanceBoardProjection(base,next){
-    const owner=this.owner,scope=owner.pageScope,rail=owner.categoryPage,originals=owner.deletedOriginalSnapshot;
-    if(!scope?.authority||!['saved','deleted'].includes(owner.view)||scope.trashed!==(owner.view==='deleted')
-      ||scope.recent!==true||Boolean(scope.users_only)!==(owner.view==='saved')
-      ||scope.generation!==base.generation||rail?.generation!==base.generation
-      ||scope.authority.collection!==base.collection||scope.authority.policy_revision!==base.policyRevision
-      ||next.collection!==base.collection||next.policyRevision!==base.policyRevision
-      ||BigInt(next.generation)!==BigInt(base.generation)+1n
-      ||originals&&originals.generation!==base.generation)return false;
-    const keys=['itemCursor','itemPrevious','itemNext','itemPageAnchor'],cursors=keys.map(key=>owner[key]);
-    const kind=(owner.client.catalog?'catalog-':'')+(scope.users_only?'user-items':'items')+'-recent';
-    if(cursors.some(cursor=>cursor&&(cursor.collection_id!==base.collection||cursor.generation!==base.generation
-      ||cursor.scope?.length!==3||cursor.scope[0]!==kind||cursor.scope[1]!==scope.category_id||cursor.scope[2]!==scope.trashed)))return false;
-    // Called only after a verified rotation-only delta: board membership,
-    // counts, original overlays and keyset ordering are unchanged.
-    owner.pageScope={...scope,generation:next.generation};owner.categoryPage={...rail,generation:next.generation};
-    for(const [index,cursor] of cursors.entries())if(cursor)owner[keys[index]]={...cursor,generation:next.generation};
-    if(originals)owner.deletedOriginalSnapshot={...originals,generation:next.generation};
-    if(owner.thumbnailScope===scope)owner.thumbnailScope=owner.pageScope;
-    owner.watchOwnedLibrary?.();return true;
   }
   async verifyBatchCatalog(scope,remaining,command,check,{policyVerified=false,trashed=!this.saved}={}){
     const catalog=this.catalog,admitted=this.scope;
@@ -685,7 +695,7 @@ export class LibraryRecordRotations{
     if(this.emptyDeletedSaved(this.catalog,this.category,entries))return false;
     const payloads=new Map([...this.payloads].filter(([id])=>!removed.has(id)));
     this.commit({epoch:this.epoch,category:this.category,payloads,catalog:{...this.catalog,scope:rotationRecordScope(policy),entries}},()=>{});
-    this.advanceBoardProjection(scope,rotationRecordScope(policy));
+    this.owner.advanceUnchangedBoardPage(scope,rotationRecordScope(policy));
     this.list.scrollTop=scrollTop;
     return true;
   }
@@ -717,6 +727,11 @@ export class LibraryRecordRotations{
     this.render();this.sync();
   }
   canNavigateDuringSavedMove(){return this.active()&&this.scope&&!this.refreshing&&!this.visibilityPending&&this.owner.canNavigateRecordsDuringSavedMove;}
+  canQueueDraftLoad(entry){
+    return this.saved&&this.section==='rotations'&&this.canNavigateDuringSavedMove()&&this.selection.size<=1
+      &&!this.owner.inlineSaved&&this.rows.get(entry.id)?.entry===entry
+      &&!this.owner.isSavedMoveRow?.('rotations',entry.id);
+  }
   canQueueRecovery(){return this.canNavigateDuringSavedMove()&&this.owner.canQueueSavedMoveRecovery;}
   sync(){
     // A visibility hold retires payload pixels, not the user's section. Keeping
@@ -753,15 +768,15 @@ export class LibraryRecordRotations{
         value.row.dataset.selected=selected;value.row.setAttribute('aria-selected',selected);value.choice.setAttribute('aria-pressed',selected);
       }
       if(value.choice.disabled!==selectionBlocked)value.choice.disabled=selectionBlocked;
-      value.carousel?.setDisabled(busy);
+      value.carousel?.setDisabled(selectionBlocked);
       paintAction(value.purge,actionBusy||!this.canAct(value.entry,remove));
-      paintAction(value.restore,actionBusy||!this.canAct(value.entry,'restore'));
+      paintAction(value.restore,actionBusy&&!this.canQueueDraftLoad(value.entry)||!this.canAct(value.entry,'restore'));
       if(value.edit)paintAction(value.edit,busy||!value.entry.can_edit);
     }
     this.footer.hidden=!rotations||!multiple;this.restore.hidden=this.saved;this.purge.title=removeLabel;this.purge.setAttribute('aria-label',removeLabel);
     for(const [command,button]of [[remove,this.purge],['restore',this.restore]]){const count=this.selectedFor(command).length;button.disabled=actionBusy||!count||count>LIBRARY_SELECTION_LIMIT;}
     if(rotations){const bundled=this.owner.library.querySelector('[data-restore-bundled]');if(bundled)bundled.hidden=true;}
-    const layout=active?'deleted-categories':this.owner.view;if(this.layoutMode!==layout){this.layoutMode=layout;this.owner.libraryLayout?.view(this.owner.view);}
+    const layout=active?this.owner.view+':'+this.section:this.owner.view;if(this.layoutMode!==layout){this.layoutMode=layout;this.owner.libraryLayout?.view(this.owner.view);}
     if(this.pendingWindow!=null)this.scheduleWindow();
   }
 }

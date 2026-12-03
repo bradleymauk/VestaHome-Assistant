@@ -50,7 +50,8 @@ export class LibraryPolicyWatch {
       this.busyFailures=0;
       const authority=context.scope.authority;
       if(authority&&(policy.collection!==authority.collection||policy.policy_revision!==authority.policy_revision)){this.cancel();this.revoked({phase:'policy',reason:'authority_changed'});return;}
-      if(policy.generation!==context.scope.generation){
+      const observed=context.observedGeneration?.()??context.scope.generation;
+      if(policy.generation!==observed){
         if(authority&&this.changed){
           if(this.contentBlocked()){
             const deferred=this.deferred={ticket,context,policy,validated:false};

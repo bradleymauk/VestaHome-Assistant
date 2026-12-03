@@ -346,6 +346,14 @@ plain access-denied does not identify the interfering process.
 
 ## Retained rotation category moves
 
+The authenticated peer-delta read can opt into compact category moves. A
+contiguous, retained interval of one category-move kind can return identity,
+revision and destination for up to the existing 128-generation window. Each
+included change still requires its retained receipt and current View access.
+The receiver binds the result to the same collection, policy and baseline;
+unchanged Rotation definitions may be reused only with this move proof. The
+ordinary peer projection retains its 32-identity limit.
+
 `rotation_move` changes only the category of an authorized retained record; zero
 or one remaining occurrence is allowed. Exact revision, destination, source
 visibility/privacy, transaction authorization and receipt recovery still apply.

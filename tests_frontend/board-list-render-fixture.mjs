@@ -20,6 +20,7 @@ export async function boardListFixture(document,{size=32,view='saved'}={}){
   value.buttons=()=>{value.syncSavedRowActions();value.syncDeletedRowActions();};
   const draw=()=>value.drawItems(()=>{}, {scrollLeft:f.list.scrollLeft});
   await draw();
+  f.list.scrollTop=23;f.list.scrollLeft=85;
   const select=(ids=[rows.at(-1).id])=>{
     value.savedSelection=new Set(view==='saved'?ids:[]);value.deletedSelection=new Set(deleted?ids:[]);
     value[view==='saved'?'savedAnchor':'deletedAnchor']=ids[0];value.selected=ids.length===1?value.pageEntries.find(row=>row.id===ids[0]):null;

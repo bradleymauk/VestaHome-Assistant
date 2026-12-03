@@ -46,8 +46,23 @@ export async function refreshFixture({browsing=false,active=true}={}){
     let result;
     switch(request.op){
       case 'targets_activate':result={format:1,collection:state.collection,targets:[{id:refreshId(200),name:'Playground',special_bit:'Heart'}]};break;
-      case 'policy':result={collection:state.collection,generation:state.generation,policy_revision:state.revision,group:null,role:null,aliases:{}};break;
-      case 'board_category_counts':result={collection:state.collection,generation:state.generation,policy_revision:state.revision,active:'0',saved_active:'0',entries:{[root]:'0'}};break;
+      case 'policy':result={collection:state.collection,generation:state.generation,policy_revision:state.revision,group:null,role:null,aliases:{},move_floors:state.moveFloors};break;
+      case 'library_peer_delta':{
+        const changes=state.rotationPeerChanges??(state.savedCategory?[{...saved,category_id:state.savedCategory,revision:state.savedRevision}]:[]);
+        const boardChanges=state.boardPeerChanges??[];
+        const delta=!state.declinePeerDelta&&(changes.length||boardChanges.length)
+          &&changes.length+boardChanges.length<=32&&request.generation===state.generation
+          ?{format:1,collection:state.collection,base_generation:request.base_generation,generation:state.generation,
+            policy_revision:state.revision,entries:boardChanges,category_order:null,
+            ...(changes.length?{rotations:changes.map(({definition,...row})=>row)}:{})}:null;
+        result={delta};break;
+      }
+      case 'board_category_counts':{
+        const rows=state.boardMoveRows??[],entries=Object.fromEntries([root,refreshId(4)].map(id=>[
+          id,String(rows.filter(row=>row.category_id===id).length)]));
+        result={collection:state.collection,generation:state.generation,policy_revision:state.revision,
+          active:String(rows.length),saved_active:entries[root],entries};break;
+      }
       case 'deleted_originals':result={generation:state.generation,entries:[]};break;
       case 'items':{
         await state.metadataGate;
@@ -73,17 +88,19 @@ export async function refreshFixture({browsing=false,active=true}={}){
       case 'rotation_metadata':if(state.savedPrivate)throw libraryError('connected_unauthorized');result={...saved,revision:state.savedRevision,trashed:!!state.savedDeleted};delete result.definition;break;
       case 'rotation_categories':result={format:1,generation:state.generation,entries:[{id:root,name:'Rotations',parent:null,revision:'1'},...(state.extraCategory?[{id:refreshId(4),name:'Another',parent:root,revision:'1'}]:[])],next:null};break;
       case 'rotation_items':{
-        const entries=state.savedPrivate?[]:[saved,...(state.moreRotations??[])].map(({definition,...row})=>({...row,revision:row.id===savedId?state.savedRevision:row.revision}));
+        const entries=state.savedPrivate?[]:[saved,...(state.moreRotations??[])].map(({definition,...row})=>row.id===savedId
+          ?{...row,revision:state.savedRevision,category_id:state.savedCategory??row.category_id}:row);
         result={format:1,generation:state.generation,entries,next:null};
         if(request.observation_policy_revision!==undefined){
           if(request.observation_policy_revision!==state.revision)throw libraryError('connected_unauthorized');
           result.observation_policy_revision=state.revision;
+          if(state.moveFloors)result.move_floors=state.moveFloors;
           result.categories={format:1,generation:state.generation,entries:[{id:root,name:'Rotations',parent:null,revision:'1'},...(state.extraCategory?[{id:refreshId(4),name:'Another',parent:root,revision:'1'}]:[])],next:null};
         }
         break;
       }
       case 'rotation_get':{
-        const row=[{...saved,revision:state.savedRevision},...(state.moreRotations??[])].find(row=>row.id===request.identity);
+        const row=[{...saved,revision:state.savedRevision,category_id:state.savedCategory??saved.category_id},...(state.moreRotations??[])].find(row=>row.id===request.identity);
         result=row;
         if(request.preview_revision!==undefined){
           if(request.policy_revision!==state.revision)throw libraryError('connected_unauthorized');

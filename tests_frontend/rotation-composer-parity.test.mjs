@@ -5,9 +5,20 @@ import {RotationComposerLayout} from '../custom_components/vestahome/frontend/ro
 import {RotationTargetPreview} from '../custom_components/vestahome/frontend/rotation-target-preview.js';
 import {RotationEditor} from '../custom_components/vestahome/frontend/rotation-editor.js';
 import {RotationCarousel} from '../custom_components/vestahome/frontend/rotation-components.js';
+import {LibraryPanel} from '../custom_components/vestahome/frontend/library-panel.js';
 import {friendlyDateTime} from '../custom_components/vestahome/frontend/date-display.js';
 
 const id=n=>n.toString(16).padStart(8,'0')+'-1111-4111-8111-111111111111';
+
+test('Opening Rotations from Saved hands the Board rail back before layout or reads',async()=>{
+  const library=recordNode('dialog'),status=recordNode('p');status.setAttribute('data-status','');library.append(status);
+  const panel=Object.assign(Object.create(LibraryPanel.prototype),{library,view:'saved'});
+  let railOwner='saved';
+  panel.recordRotations={resetNavigation(){railOwner=panel.view;}};
+  panel.libraryLayout={view(){assert.equal(railOwner,'graphics');}};
+  panel.navigateLibraryItems=async()=>assert.equal(railOwner,'graphics');
+  await panel.loadLibraryView('graphics',()=>{},{retainCategory:true,keepRotation:true});
+});
 
 test('Rotation navigation always chooses one section and cancels inline category editing',()=>{
   const calls=[],editor=Object.assign(Object.create(RotationEditor.prototype),{active:true,owner:{working:false,client:{unresolved:false},clearSelection:()=>calls.push('unselect')},savedSelect:{value:'selected'},navigation:{items:[{}]},boardsNav:{open:true},rotationsNav:{open:false},categories:{cancel:()=>calls.push('cancel')},browser:{clear:()=>calls.push('clear'),browse:()=>calls.push('read')},run:action=>action(()=>{}),sync:()=>{}});
@@ -50,6 +61,7 @@ function composer(document){
     };
   }
   const library=recordNode('dialog'),host=recordNode(),carouselHost=recordNode();library.open=true;carouselHost.dataset.rotationItems='';library.append(host);host.append(carouselHost);const actions=recordNode(),fields=recordNode(),publication=recordNode();publication.dataset.publication='';host.append(actions,fields,publication);
+  actions.className='rotation-actions';
   for(const name of ['add','left','right','remove']){const button=recordNode('button');button.setAttribute('data-'+name,'');actions.append(button);}
   for(const name of ['frequency','duration','name','rotation-category']){const label=recordNode('label'),input=recordNode(name==='rotation-category'?'select':'input');input.setAttribute('data-'+name,'');label.append(input);fields.append(label);}
   for(const name of ['save','new','rotation-delete']){const button=recordNode('button');button.setAttribute('data-'+name,'');fields.append(button);}
@@ -76,6 +88,14 @@ test('Composer rehosts timing/publication/save controls, hides inline names and 
   editor.entries=[{id:id(1),message:{}}];editor.render();
   assert.equal(layout.clear.hidden,false);assert.equal(layout.empty.hidden,true);assert.match(layout.minimum.textContent,/at least two/);
   editor.owner.working=true;layout.sync();assert.equal(layout.clear.hidden,false);assert.equal(layout.clear.disabled,true);
+}));
+
+test('Add board uses its own centered action row and a downward vector chevron',()=>withRecordDom(document=>{
+  const {editor}=composer(document);
+  const add=editor.host.querySelector('[data-add]');
+  assert.equal(add.parentElement.className,'rotation-add-action');
+  assert.match(add.innerHTML,/<path d="M6 9l6 6 6-6"/);
+  assert.ok(add.getAttribute('aria-label'));
 }));
 
 test('Board carousel copies a read-only source into the empty rotation draft',()=>withRecordDom(async document=>{
@@ -245,7 +265,7 @@ test('An admitted Board move leaves both Rotation expanders immediately navigabl
   const moves={},opened=[];
   const editor=Object.assign(Object.create(RotationEditor.prototype),{
     active:true,owner:{working:true,canBrowseSavedMove:true,savedMoveBrowsing:moves,
-      clearSelection(){},scheduleSavedMoveBoardGallery(move){assert.equal(move,moves);opened.push('board refresh');},
+      clearSelection(){},scheduleSavedMovePresentation(move){assert.equal(move,moves);opened.push('board refresh');},
       queueSavedMoveTab(){assert.fail('An already open Rotation tab must not wait for the next receipt');}},
     savedSelect:{value:''},navigation:{loaded:true},boardsNav:{open:true},rotationsNav:{open:false},
     browser:{browse(){opened.push('rotation read');},clear(){opened.push('rotation retired');}},sync(){},

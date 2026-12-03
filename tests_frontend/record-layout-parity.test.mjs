@@ -26,6 +26,9 @@ test('Common row styles reserve metadata and actions independently of hidden con
   assert.match(recordListStyles,/grid-template-columns:minmax\(0,1fr\) max-content/);
   assert.match(recordListStyles,/white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
   assert.match(recordListStyles,/grid-template-columns:minmax\(0,1fr\) var\(--record-list-category-width\)/);
+  assert.match(recordListStyles,/\[data-library-view="saved"\],\[data-library-view="deleted"\]\)\{--record-list-category-width:175px/);
+  assert.match(recordListStyles,/\.library-record-rotation-row \[data-record-list-metadata\]\{padding-inline-start:40px/);
+  assert.match(recordListStyles,/\[data-record-list-metadata\]\[data-board-category\]\{display:grid;grid-template-columns:16px 16px minmax\(0,1fr\);align-items:center;gap:4px/);
   assert.match(recordListStyles,/--record-list-action-width:138px;--record-list-icon-width:46px/);
   assert.match(recordListStyles,/\.history-select\[data-record-list-choice\]\{grid-template-columns:46px 28px minmax\(0,1fr\);\}/);
   assert.match(recordListStyles,/not\(:has\(\[data-saved-editor\]\)\)/);

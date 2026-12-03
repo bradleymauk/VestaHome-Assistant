@@ -201,7 +201,15 @@ class VestaHomeWorkspace extends VestaHomeView {
     syncTransitionTuning(this.strategy,this.stepSize,this.stepDelay);
   }
   buildAlignmentControls() {
-    const group=document.createElement('div');group.className='alignment-controls';group.setAttribute('role','group');group.setAttribute('aria-label','Whole-board alignment');
+    const group=document.createElement('div');group.className='alignment-controls';group.setAttribute('role','group');group.setAttribute('aria-label',UI_LABELS.AlignmentLabel);
+    const scope=document.createElement('div');scope.className='publish-mode alignment-scope';scope.setAttribute('role','group');scope.setAttribute('aria-label','Alignment scope');
+    let rowMode=false;
+    const vertical=[];
+    for(const [label,alignRows] of [['board',false],['row',true]]){
+      const button=document.createElement('button');button.type='button';button.textContent=label;button.setAttribute('aria-pressed',String(!alignRows));
+      button.onclick=()=>{rowMode=alignRows;for(const choice of scope.children)choice.setAttribute('aria-pressed',String(choice===button));for(const action of vertical)action.disabled=rowMode;};
+      scope.append(button);
+    }
     const buttons=document.createElement('div');
     const choices=[
       ['top','vertical','start','M4 20L4 4 20 4 20 20 M7 7L17 7'],
@@ -218,9 +226,10 @@ class VestaHomeWorkspace extends VestaHomeView {
       const extent=16*22/(22-1.4),centerX=axis==='vertical'?12:11,centerY=axis==='vertical'?12:11.5;
       const graphic=document.createElementNS('http://www.w3.org/2000/svg','svg');graphic.setAttribute('viewBox',`${centerX-extent/2} ${centerY-extent/2} ${extent} ${extent}`);graphic.setAttribute('aria-hidden','true');
       const shape=document.createElementNS('http://www.w3.org/2000/svg','path');shape.setAttribute('d',path);graphic.append(shape);button.append(graphic);
-      button.onclick=()=>this.edit(()=>this.draft.align(axis,alignment));buttons.append(button);
+      if(axis==='vertical')vertical.push(button);
+      button.onclick=()=>this.edit(()=>{if(!rowMode)this.draft.align(axis,alignment);else if(axis==='horizontal')this.draft.alignRows(alignment);});buttons.append(button);
     }
-    group.append(buttons);this.shadowRoot.querySelector('[data-alignment-host]').replaceWith(group);
+    group.append(buttons);this.shadowRoot.querySelector('[data-alignment-host]').replaceWith(scope,group);
   }
   buildColorPicker() {
     this.colorDialog=document.createElement('dialog');

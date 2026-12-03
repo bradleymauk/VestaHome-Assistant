@@ -331,6 +331,23 @@ export class Draft {
     this.caret=0;
     this.anchor=0;
   }
+  alignRows(alignment) {
+    if(!['start','center','end'].includes(alignment)) throw new Error('Invalid alignment.');
+    const firstRow=Math.floor(Math.min(this.anchor,this.caret,CELL_COUNT-1)/COLUMNS);
+    const lastRow=Math.floor(Math.min(Math.max(this.anchor,this.caret),CELL_COUNT-1)/COLUMNS);
+    const next=[...this.cells];
+    for(let row=firstRow;row<=lastRow;row++){
+      const start=row*COLUMNS,source=this.cells.slice(start,start+COLUMNS);
+      const first=source.findIndex(value=>value!=='Blank');
+      if(first<0)continue;
+      const last=source.findLastIndex(value=>value!=='Blank'),space=COLUMNS-(last-first+1);
+      const target=alignment==='start'?0:alignment==='center'?Math.floor(space/2):space;
+      if(first===target)continue;
+      next.fill('Blank',start,start+COLUMNS);
+      next.splice(start+target,last-first+1,...source.slice(first,last+1));
+    }
+    if(next.some((value,index)=>value!==this.cells[index])){this.remember();this.cells=next;this.revision++;}
+  }
   history(redo = false) {
     const from = redo ? this.redoStack : this.undoStack;
     const to = redo ? this.undoStack : this.redoStack;

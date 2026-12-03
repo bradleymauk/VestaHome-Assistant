@@ -166,7 +166,7 @@ test('A foreground action stops the remaining suffix of a byte-limited Browse ba
   assert.equal(state.requests.filter(request=>request.op==='rotation_get_batch').length,2);assert.equal(browser.records.size,20);
 }));
 
-test('Current Browse generation, authority and malformed-definition failures keep the existing safe fallback/error paths',async()=>{
+test('Current Browse preserves verified metadata through stale and malformed previews and clears on authority loss',async()=>{
   for(const mode of ['generation','authority','malformed'])await fixture(async({editor,browser,state,host,owner})=>{
     const entered=deferred(),release=deferred();let held=false;
     state.hook=async request=>{if(request.op==='rotation_get_batch'&&!held){held=true;entered.resolve();await release.promise;}if(request.op==='policy'&&mode==='authority')state.revision='5';};
@@ -175,7 +175,7 @@ test('Current Browse generation, authority and malformed-definition failures kee
     if(mode==='malformed')state.entries[20].definition={invalid:true};
     release.resolve();
     await preview;
-    if(mode==='generation'){
+    if(mode!=='authority'){
       assert.equal(browser.records.size,20);
       assert.ok(host.querySelector('[data-record]'));
       assert.ok([...browser.records.values()].every(row=>!row.definition&&!browser.current(row)));

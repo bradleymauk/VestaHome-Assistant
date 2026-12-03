@@ -17,7 +17,7 @@ from custom_components.vestahome.library_database import LibraryStorageError  # 
 from custom_components.vestahome.library_receipts import REQUEST_BYTES  # noqa: E402
 from custom_components.vestahome.library_wire import parse  # noqa: E402
 from custom_components.vestahome.source_preview import SourcePreviewError  # noqa: E402
-from tools.build_private_preview import MODULES  # noqa: E402
+from tools.build_private_preview import MODULES, review_module_path  # noqa: E402
 from tools.review_library import ReviewLibrary  # noqa: E402
 
 ASSETS = ROOT / "custom_components/vestahome/frontend"
@@ -52,7 +52,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
             data = (ASSETS / "icon.png").read_bytes()
             content_type = "image/png"
         elif self.path in {"/" + name for name in MODULES}:
-            data = (ASSETS / self.path[1:]).read_bytes()
+            data = (ROOT / review_module_path(self.path[1:])).read_bytes()
             content_type = "text/javascript; charset=utf-8"
         else:
             self.send_error(404)

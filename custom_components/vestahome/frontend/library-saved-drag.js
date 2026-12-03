@@ -5,6 +5,7 @@ import {rotationCategoryCreation} from './rotation-category-creation.js';
 import {beginSavedMoveTiming} from './library-timing.js';
 import {readRotationCategoryOrder,reorderedRotationCategories,rotationCategoryOrder} from './rotation-category-order.js';
 import {ROTATION_PREVIEW_BATCH_SIZE} from './rotation-preview-reader.js';
+import {verifiedMoveRows} from './library-move-projection.js';
 
 const TYPE='application/x-vestahome-saved-records';
 const changed=()=>libraryError('stale_revision');
@@ -149,10 +150,7 @@ export class LibrarySavedDrag{
           if(result.status!=='committed'||result.affected!==null||!result.references?.length||result.references.length>2||result.references[0].id!==entry.id||result.references[0].revision!==String(BigInt(entry.revision)+1n)||result.generation!==String(BigInt(scope.generation)+1n))throw libraryError('library_action_pending');
           timing?.receipt();
           if(admission)admission.activeIdentity=null;
-          if(visible&&admission){
-            try{await this.projectSettledRow(source.kind,entry,destination,scope,result,admission,check);}
-            catch(error){check();if(error.code!=='owned_cancelled')throw error;}
-          }
+          if(visible&&admission)this.queueSettledRow(source.kind,entry,destination,scope,result,admission,check);
           scope={...scope,generation:result.generation};
           if(source.kind==='boards'&&admission)this.owner.settleSavedMoveSourceBoard?.(entry,scope,admission);
           if(source.kind==='rotations'&&admission)this.records.settleSavedMoveSourceRotation?.(entry,scope,admission);
@@ -161,7 +159,7 @@ export class LibrarySavedDrag{
         }
         await this.policy(scope,check,true);
         settledGeneration=scope.generation;
-        if(admission&&!admission.recovery&&(admission.galleryRefresh||admission.navigationTask||admission.navigation)){
+        if(admission&&!admission.recovery&&(admission.rowPaint||admission.galleryRefresh||admission.navigationTask||admission.navigation)){
           admission.refreshAfterSettlement=true;
           return;
         }
@@ -174,7 +172,7 @@ export class LibrarySavedDrag{
             void this.owner.rotation.refreshRotationBrowse();
           else if(admission?.navigated&&this.records.active()&&this.records.section==='rotations')
             void this.records.openCatalog({waitForPreview:false});
-          else if(!admission?.navigated||admission.navigationDeferred||this.owner.pageScope?.generation!==scope.generation)
+           else if(!admission?.navigated||admission.navigationDeferred||admission.rowPaintFailed||this.owner.pageScope?.generation!==scope.generation)
             await this.owner.items(null,valid,0,{reason:'mutation-fallback'});
         }
       }catch(error){
@@ -205,13 +203,31 @@ export class LibrarySavedDrag{
       if(admission)await owner.finishSavedMoveBrowsing(admission,completed);
     }
   }
+  queueSettledRow(kind,entry,destination,scope,result,move,check){
+    (move.rowChanges??=[]).push({kind,entry,destination,scope,result});
+    if(move.rowPaint)return;
+    move.rowPaint=Promise.resolve().then(async()=>{
+      const current=()=>{
+        if(this.owner.savedMoveBrowsing!==move||move.finished)throw libraryError('owned_cancelled');
+        check();
+      };
+      while(move.rowChanges.length&&this.owner.savedMoveBrowsing===move){
+        const change=move.rowChanges.shift();
+        try{
+          current();
+          await this.projectSettledRow(change.kind,change.entry,change.destination,change.scope,change.result,move,current);
+        }catch(error){
+          if(error.code!=='owned_cancelled')move.rowPaintFailed=true;
+        }
+      }
+    }).finally(()=>{move.rowPaint=null;});
+  }
   async projectSettledRow(kind,entry,destination,scope,result,admission,check){
     const delta=result.delta;
-    if(!delta||result.references.length!==1||delta.format!==1||delta.collection!==scope.collection
-      ||delta.policy_revision!==scope.policyRevision||delta.base_generation!==scope.generation
-      ||delta.generation!==result.generation||delta.category_order!==null)return;
-    const changes=kind==='boards'?delta.entries:delta.rotations;
-    if(!Array.isArray(changes)||changes.length!==1)return;
+    if(result.references.length!==1)return;
+    const changes=verifiedMoveRows(delta,kind,scope.generation,{collection:scope.collection,
+      policy_revision:scope.policyRevision,generation:result.generation});
+    if(changes?.length!==1)return;
     const [moved]=changes;
     if(moved?.id!==entry.id||moved.revision!==result.references[0].revision||moved.category_id!==destination
       ||moved.name!==entry.name||moved.trashed!==false)return;

@@ -55,7 +55,7 @@ export async function readLibraryRecordRotations(client,scope,check,trashed=true
   rotationCategoryOptions(categories.entries);const ids=new Set(categories.entries.map(row=>row.id));
   if(categories.entries.filter(row=>row.parent===null).length!==1)throw libraryError('stale_page');
   for(const row of items.entries){libraryRecordRotationMetadata(row,trashed);if(!ids.has(row.category_id))throw libraryError('stale_page');}
-  return {scope,categories:rotationDisplayCategories(categories.entries),entries:sortLibraryRotationRecords(items.entries,trashed)};
+  return {scope,moveFloors:items.moveFloors,categories:rotationDisplayCategories(categories.entries),entries:sortLibraryRotationRecords(items.entries,trashed)};
 }
 export async function readObservedRecordPreviews(client,scope,entries,values,check,trashed,paint){
   const request=(op,args)=>client.readRequest({version:2,op,collection:scope.collection,...args},check);

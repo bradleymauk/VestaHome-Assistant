@@ -127,6 +127,25 @@ test('all six alignments move occupied bounds without altering text, color or in
   }
 });
 
+test('row alignment moves each selected row independently and preserves selection and undo',()=>{
+  for(const [alignment,first,second] of [['start',0,0],['center',9,10],['end',19,21]]){
+    const draft=new Draft(glyphs);
+    draft.cells[27]='A';draft.cells[29]='Red';draft.cells[47]='B';draft.cells[72]='C';
+    draft.select(51);draft.select(0,true);
+    const original=draft.snapshot();
+    draft.alignRows(alignment);
+    const expected=Array(132).fill('Blank');
+    expected[22+first]='A';expected[24+first]='Red';expected[44+second]='B';expected[72]='C';
+    assert.deepEqual(draft.cells,expected);
+    assert.equal(draft.caret,original.caret);assert.equal(draft.anchor,original.anchor);
+    draft.alignRows(alignment);assert.equal(draft.undoStack.length,1);
+    draft.history();assert.deepEqual(draft.snapshot(),original);
+  }
+  const draft=new Draft(glyphs);
+  draft.cells[27]='A';draft.cells[47]='B';draft.select(23);draft.alignRows('start');
+  assert.equal(draft.cells[22],'A');assert.equal(draft.cells[47],'B');
+});
+
 test('alignment handles blanks, full geometry, no-ops, invalid values and odd center bias', () => {
   const draft=new Draft(glyphs);draft.align('horizontal','center');assert.equal(draft.undoStack.length,0);
   draft.paint('White');draft.align('horizontal','center');assert.equal(draft.cells[10],'White');

@@ -3,6 +3,21 @@
 The parent VestaHome TODO owns the presentation backlog. See
 [FRONTEND.md](docs/FRONTEND.md) for implementation ownership.
 
+## Library tab navigation — 2026-12-03
+
+The shared Library measures category insets from the scrollport before rows
+arrive, separates Board list scroll by view and category, and keeps deferred
+Rotation previews from reclaiming keyboard focus. All 1,946 offline frontend
+tests passed.
+
+The navigation build `011ca3750bad6a228cecab3e` matched all 161 served frontend
+asset hashes. Desktop smoke navigation selected Saved, Deleted, Rotations, and
+Boards without a Refresh Library prompt. The held-preview case was verified
+offline. The subsequent alignment build `4947e7dcea4d679e7b62d324` passed all
+1,946 frontend tests. After Core restarted, its served alignment module matched
+the tested source, the browser showed `board` and `row`, and VestaHome debug
+logging was confirmed enabled.
+
 ## HA-003 reconnect continuity — 2026-12-01
 
 The standalone startup loader and mounted workspace now use the same

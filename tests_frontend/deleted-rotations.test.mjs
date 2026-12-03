@@ -175,12 +175,12 @@ test('Preview batches continue a byte-limited suffix without rereading the prefi
   assert.equal(view.payloads.size,LIBRARY_RECORD_ROTATION_BATCH);
 }));
 
-test('A reordered preview batch retires the projection without a point-read retry',()=>fixture(async({view,state,owner})=>{
+test('A reordered preview batch leaves only verified metadata without a point-read retry',()=>fixture(async({view,state,owner})=>{
   state.reversePreviews=true;
   await view.selectSection('rotations');
   assert.equal(view.payloads.size,0);
-  assert.equal(view.rows.size,0);
-  assert.equal(owner.invalidations,1);
+  assert.equal(view.rows.size,state.entries.length);
+  assert.equal(owner.invalidations,0);
   assert.equal(state.requests.filter(request=>request.op==='rotation_get').length,0);
 }));
 
@@ -283,7 +283,7 @@ test('Hidden/retired windows and modifier composition cannot drive Board paging 
 }));
 
 test('Malformed newly reached payloads cannot enter a window or leave cached deleted pixels visible',()=>fixture(async({view,state,owner})=>{
-  await view.selectSection('rotations');state.entries[20].definition={...state.entries[20].definition,entries:[{id:deletedId(99),board:deletedId(98),message:{invalid:true},transition:null}]};await view.loadWindow(16);assert.equal(owner.invalidations,1);assert.equal(view.payloads.size,0);
+  await view.selectSection('rotations');state.entries[20].definition={...state.entries[20].definition,entries:[{id:deletedId(99),board:deletedId(98),message:{invalid:true},transition:null}]};await view.loadWindow(16);assert.equal(owner.invalidations,0);assert.equal(view.payloads.size,0);assert.equal(view.rows.size,state.entries.length);
 }));
 
 test('A retired held window cannot clear, invalidate or unlock a newly admitted view',()=>fixture(async({view,state,owner})=>{

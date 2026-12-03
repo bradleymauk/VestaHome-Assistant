@@ -3,7 +3,7 @@ import {beginLibraryPageRetry} from './library-timing.js';
 const q=(root,selector)=>root.querySelector(selector);
 
 export const LIBRARY_THUMBNAILS=4;
-const MAX_STALE_PAGE_RETRIES=14;
+export const MAX_LIBRARY_READ_RETRIES=14;
 const FIRST_PAGE_RETRY_DELAY_MS=250;
 const MAX_PAGE_RETRY_DELAY_MS=4000;
 const STALE_PAGE_CODES=new Set(['stale_page','stale_generation']);
@@ -15,7 +15,7 @@ export function canRetryStaleLibraryPage(view,reason,rotationActive,code,attempt
   const eligibleView=view==='saved'||view==='deleted'
     ||view==='graphics'&&(!rotationActive||reason!=='background');
   return eligibleView&&STALE_PAGE_CODES.has(code)&&STALE_PAGE_RETRY_REASONS.has(reason)
-    &&attempt<MAX_STALE_PAGE_RETRIES;
+    &&attempt<MAX_LIBRARY_READ_RETRIES;
 }
 
 export function waitForLibraryRetryDelay(attempt,signal=null){

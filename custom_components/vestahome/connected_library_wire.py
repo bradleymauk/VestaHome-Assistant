@@ -291,7 +291,12 @@ def parse(payload):
         wire.fields(
             value,
             {"version", "op", "collection", "generation", "base_generation", "policy_revision"},
+            {"compact_moves"},
         )
+        if "compact_moves" in value:
+            if type(value["compact_moves"]) is not bool:
+                raise LibraryError("invalid_operation")
+            result["compact_moves"] = value["compact_moves"]
         result["collection"] = _identity(value["collection"])
         for field in ("generation", "base_generation", "policy_revision"):
             result[field] = wire.counter(value[field])

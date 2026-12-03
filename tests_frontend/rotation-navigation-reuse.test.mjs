@@ -35,3 +35,12 @@ test('Retained navigation choices adopt fresh names, selection and membership; a
   nav.update(categories,rows,{collection:'replacement',generation:'1',policyRevision:'2'});
   assert.notEqual(host.children[1],alpha);assert.ok(!selector.children.includes(option));
 }));
+
+test('Board-only generations advance the Rotation proof without repainting its category rail',()=>withRecordDom(()=>{
+  const host=recordNode(),selector=recordNode('select'),nav=new RotationNavigation(host,selector,()=>{});
+  nav.update(categories,rows,{collection:'one',generation:'1',policyRevision:'1'});
+  nav.beforeRender=()=>assert.fail('Unchanged category and Rotation metadata should not repaint');
+  for(let generation=2;generation<=74;generation++)
+    nav.update(structuredClone(categories),structuredClone(rows),{collection:'one',generation:String(generation),policyRevision:'1'});
+  assert.equal(nav.generation,'74');
+}));

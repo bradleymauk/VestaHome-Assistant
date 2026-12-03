@@ -524,6 +524,8 @@ export const styles = `
   .transition-graphic span { width:3px;height:3px;background:var(--vh-text-primary); }
   .transition-graphic{width:68px;height:42px;place-content:center;}
   .alignment-controls { grid-row:3/span 2;border:0;padding:0;margin:0;min-width:0;flex:none;align-self:center; }
+  .alignment-scope { grid-row:2;align-self:start;height:34px;box-sizing:border-box; }
+  .alignment-scope>button { box-sizing:border-box;height:32px;min-height:32px;padding:4px 8px; }
   .alignment-controls>div { display:grid;grid-template-columns:repeat(3,44px);gap:4px; }
   .alignment-controls button { padding:8px;border:1px solid var(--divider-color);color:var(--vh-text-primary);background:var(--card-background-color); }
   .alignment-controls svg { width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;overflow:visible; }
@@ -1010,7 +1012,9 @@ export const styles = `
   .connected-schedule-row [data-board-status]>svg{width:100%;height:100%;}
   .connected-schedule-row:has(.schedule-select[aria-selected="true"]) [data-schedule-action="edit"]:enabled{border-color:var(--vh-text-accent);}
   :host .schedule-panel button[data-button-family="Primary"]{background:var(--vh-accent-color);border-color:var(--vh-text-accent);color:var(--vh-text-on-accent);}
-  .rotation-add-action{display:grid;justify-items:center;align-items:center;margin-block:6px;}.rotation-add-action>[data-add]{font-size:18px;width:36px;height:36px;min-width:36px;min-height:36px;padding:0;}
+  .rotation-add-action{display:grid;place-items:center;margin-block:6px;}
+  .rotation-add-action>[data-add]{display:grid;place-items:center;width:36px;height:36px;min-width:36px;min-height:36px;padding:0;}
+  .rotation-add-action>[data-add]>svg{display:block;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
   .rotation-empty{white-space:pre-line;text-align:center;min-height:120px;display:grid;place-content:center;}
   .rotation-carousel>.rotation-empty{grid-column:1/-1;min-width:0;margin:0;}
   .room-reconciliation>label{display:grid;gap:8px;margin-block:16px;}.room-reconciliation .area-picker{--board-field-inset:0px;margin-inline-start:0;width:100%;}

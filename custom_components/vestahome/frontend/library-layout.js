@@ -31,6 +31,11 @@ export function revealLibraryRecord(list,row){
   else if(bottom>viewportBottom)list.scrollTop+=bottom-viewportBottom;
 }
 
+export function captureLibraryListScroll(list,sameView){
+  const top=sameView?list.scrollTop:0,left=sameView?list.scrollLeft:0;
+  return ()=>{list.scrollTop=top;list.scrollLeft=left;};
+}
+
 export function paintProjectionCount(button,count,caption,value){
   const text=String(value??'—');
   const label=caption+(text==='—'?' (count unavailable)':' ('+text+')');
@@ -172,11 +177,16 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
   layout.insertBefore(splitter,content);
   let preferred=preference.read(),width=preferred,drag=null;
   const syncInsets=()=>{
-    const selector=root.dataset.deletedKind==='rotations'?'[data-deleted-rotation-category]':'[data-category-id]';
-    const rail=sidebar.getBoundingClientRect(),row=sidebar.querySelector(selector)?.getBoundingClientRect();
-    // A hidden or unlaid-out row has no usable viewport coordinates.
-    const inset=row?.width>0&&row.right>rail.left&&row.right<=rail.right?Math.max(8,rail.right-row.right):8;
-    layout.style.setProperty('--library-content-inset',`${inset}px`);
+    const rail=sidebar.getBoundingClientRect();
+    // The scrollport reserves its gutter even when the destination has no rows.
+    for(const selector of ['[data-category-rail]','.rotation-categories','.library-record-rotation-categories']){
+      const list=sidebar.querySelector(selector);
+      if(!list?.clientWidth)continue;
+      const padding=parseFloat(list.ownerDocument.defaultView.getComputedStyle(list).paddingInlineEnd)||0;
+      const inset=Math.max(8,rail.right-list.getBoundingClientRect().left-list.clientWidth+padding);
+      layout.style.setProperty('--library-content-inset',`${inset}px`);
+      return;
+    }
   };
   const apply=(value,persist=false)=>{const measured=layout.getBoundingClientRect().width,available=measured>0?measured:1000;width=libraryRailWidth(value,available);layout.style.setProperty('--library-rail',`${width}px`);splitter.setAttribute('aria-valuenow',String(width));splitter.setAttribute('aria-valuemax',String(libraryRailWidth(LIBRARY_RAIL.maximum,available)));syncInsets();onResize();if(persist&&preferred!==width){preferred=width;preference.write(width);}};
   splitter.onkeydown=event=>{const next=event.key==='Home'?LIBRARY_RAIL.minimum:event.key==='End'?LIBRARY_RAIL.maximum:event.key==='ArrowLeft'?width-(event.shiftKey?20:10):event.key==='ArrowRight'?width+(event.shiftKey?20:10):null;if(next!==null&&!drag){event.preventDefault();event.stopPropagation();apply(next,true);}};
@@ -205,7 +215,7 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .desktop-library [data-library-recovery] p{margin:0;white-space:pre-line;}
     .desktop-library [data-library-recovery] .outcome{margin:0;padding:0;border:0;display:flex;flex-wrap:wrap;gap:8px;}
     .desktop-library [data-library-recovery]>.rotation-notice{position:static;inset:auto;z-index:auto;width:auto;max-width:none;margin:0;padding:0;border:0;background:transparent;}
-    .desktop-library{--library-record-category-width:150px;width:min(1175px,calc(100% - 40px));height:min(900px,calc(100dvh - 48px));min-width:min(600px,calc(100% - 40px));max-width:calc(100% - 40px);min-height:min(600px,calc(100dvh - 48px));max-height:calc(100dvh - 48px);resize:both;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+    .desktop-library{--library-record-category-width:var(--record-list-category-width,175px);--library-start-width:min(1175px,calc(100% - 40px));width:var(--library-start-width);height:min(900px,calc(100dvh - 48px));min-width:var(--library-start-width);max-width:calc(100% - 40px);min-height:min(600px,calc(100dvh - 48px));max-height:calc(100dvh - 48px);resize:both;display:flex;flex-direction:column;gap:10px;overflow:hidden}
     .desktop-library:not([open]){display:none}.desktop-library>h2,.desktop-library>p,.desktop-library>footer,.desktop-library>.library-tabs,.desktop-library>.tabs{flex:none;margin:0}
     .desktop-library>.dialog-titlebar{flex:none}
     .desktop-library [data-library-layout]{border:1px solid var(--divider-color);border-radius:12px;padding:4px 8px;background:var(--vh-surface-card)}
@@ -225,8 +235,9 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .desktop-library [data-view="deleted"]{margin-left:auto}
     .desktop-library [data-library-layout]{display:grid;grid-template-columns:var(--library-rail,170px) 6px minmax(0,1fr);gap:8px;flex:1;min-height:0;overflow:hidden;margin-top:0}
     .desktop-library [data-library-layout].flat{padding:20px;}
-    .desktop-library [data-library-sidebar]{min-width:0;min-height:0;display:flex;flex-direction:column;gap:8px;overflow:hidden;padding:0;border:0;max-height:none;scrollbar-gutter:auto}
-    .desktop-library [data-library-sidebar]>details[open]{overflow:hidden;scrollbar-gutter:auto}
+    /* Scroll the category lists, leaving their disclosure headings in place. */
+    .desktop-library [data-library-sidebar]{min-width:0;min-height:0;display:flex;flex-direction:column;gap:8px;overflow:clip;padding:0;border:0;max-height:none;scrollbar-gutter:auto}
+    .desktop-library [data-library-sidebar]>details[open]{overflow:clip;scrollbar-gutter:auto}
     .desktop-library [data-library-sidebar]>details[open]::details-content{display:flex;flex-direction:column;flex:1;min-height:0}
     .desktop-library [data-categories],.desktop-library [data-category-rail]{flex:1;min-height:0;overflow:auto;max-height:none;align-content:start}
     .desktop-library [data-category-rail]{box-sizing:border-box;grid-template-columns:minmax(0,1fr);overflow-x:hidden}

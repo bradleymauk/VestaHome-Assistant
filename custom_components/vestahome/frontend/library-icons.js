@@ -41,7 +41,7 @@ export const LIBRARY_EXPANDER_ICON='<svg class="settings-category-expander-icon"
 
 // Symmetric vector geometry avoids font-baseline offsets in carousel buttons.
 export function libraryChevron(direction){
-  const path=direction<0?'M15 6l-6 6 6 6':'M9 6l6 6-6 6';
+  const path=direction==='down'?'M6 9l6 6 6-6':direction<0?'M15 6l-6 6 6 6':'M9 6l6 6-6 6';
   return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
 }
 

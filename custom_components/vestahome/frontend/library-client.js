@@ -4,6 +4,8 @@ import {validateMessage} from './editor.js';
 import {OwnedLibraryWriter} from './owned-library-writer.js';
 import {beginLibraryTiming,beginLibraryReadTiming,libraryTurnTiming} from './library-timing.js';
 import {ROTATION_BLANK_ID,ROTATION_COLOR_FIELD_ID,validateRotationBlank} from './rotation-blank-source.js';
+import {onlyLibraryMovesSince,verifiedMoveRows} from './library-move-projection.js';
+import {libraryReadFailure} from './record-read-scope.js';
 
 const MAX_BYTES=256*1024;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -19,6 +21,7 @@ CODES.add('library_review_limit');
 CODES.add('bulk_selection_limit');
 const READ_OPERATIONS=new Set(['policy','page_categories','page_items','get','get_boards','get_original','get_category','deleted_originals','get_original_variant','find_name','rotation_categories','rotation_items','rotation_metadata','rotation_metadata_batch','rotation_get','rotation_get_batch','rotation_blank_source']);
 READ_OPERATIONS.add('board_category_counts');
+READ_OPERATIONS.add('library_peer_delta');
 function require(value) {if(!value)throw libraryError('invalid_library_response');}
 function object(value) {return value!==null&&typeof value==='object'&&!Array.isArray(value);}
 function id(value) {return typeof value==='string'&&UUID.test(value)&&value!=='00000000-0000-0000-0000-000000000000';}
@@ -118,29 +121,30 @@ export class LibraryClient {
       if(this.reads.size>=32)throw libraryError('library_busy');
       const observedRotation=request.op==='rotation_items'&&Object.hasOwn(request,'observation_policy_revision');
       const exactPreview=request.op==='rotation_get'&&Object.hasOwn(request,'preview_revision');
-      reading=check&&(observedRotation||exactPreview)
-        ?this.readRotationPresentation(request,this.readEpoch,this.readRetirement,check)
+      reading=check&&(observedRotation||exactPreview||['board_category_counts','library_peer_delta'].includes(request.op))
+        ?this.readLibraryPresentation(request,this.readEpoch,this.readRetirement,check,
+          exactPreview?'libraryPreviewExchange':'libraryMetadataExchange')
         :this.readOperation(request,this.readEpoch,this.readRetirement,check);
       this.reads.set(key,reading);
     }
     try{return structuredClone(await reading);}
     finally{if(this.reads.get(key)===reading)this.reads.delete(key);}
   }
-  readRotationPresentation(request,epoch,retired,check){
-    // One optional request borrows native socket capacity without occupying the
-    // primary lane. Keep the slot until the actual exchange has settled.
+  readLibraryPresentation(request,epoch,retired,check,slot){
+    // Allow one metadata read and one preview read on the native socket.
+    // A held preview cannot starve counts, but still owns its slot until drained.
     const connection=this.hass?.connection;
     return this.readOperation(request,epoch,retired,check,async payload=>{
-      while(this.rotationPresentationExchange&&this.rotationPresentationExchange.connection===connection){
-        await Promise.race([this.rotationPresentationExchange.drained,retired]);
+      while(this[slot]&&this[slot].connection===connection){
+        await Promise.race([this[slot].drained,retired]);
         if(epoch!==this.readEpoch)throw libraryError('owned_cancelled');
         check();
       }
       const response=this.transport('request',payload,true,true);
       const exchange={connection,drained:response.then(()=>{},()=>{})};
-      this.rotationPresentationExchange=exchange;
+      this[slot]=exchange;
       try{return await response;}
-      finally{if(this.rotationPresentationExchange===exchange)this.rotationPresentationExchange=null;}
+      finally{if(this[slot]===exchange)this[slot]=null;}
     });
   }
   async readOperation(request,epoch,retired,check=null,exchange=null){
@@ -191,6 +195,20 @@ export class LibraryClient {
     require(entries.length<=2048&&entries.every(([key,total])=>id(key)&&count(total)&&BigInt(total)<=BigInt(value.active))
       &&BigInt(value.saved_active)<=BigInt(value.active));
     return value;
+  }
+  async peerMoveRows(policy,kind,base,check){
+    if(!onlyLibraryMovesSince(policy,kind,base))return null;
+    const {collection,policy_revision,generation}=policy;
+    try{
+      const reply=await this.readRequest({version:2,op:'library_peer_delta',collection,policy_revision,
+        generation,base_generation:base},check);
+      check();
+      return verifiedMoveRows(reply?.delta,kind,base,policy);
+    }catch(error){
+      check();
+      if(['authority','retired'].includes(libraryReadFailure(error.code)))throw error;
+      return null;
+    }
   }
   async boardObservationPage(category,observation,{previewCount=0,usersOnly=false,trashed=false,includePermissions=false,rotationSources=false}={},check){
     const page=await this.page('page_items',{limit:32,category_id:category,trashed,include_categories:true,observation,

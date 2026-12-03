@@ -124,6 +124,51 @@ test('Opening the previously unopened Rotation Board picker during peer writes p
   }finally{panel.policyWatch?.cancel();}
 }));
 
+test('Both Rotation category rails accept clicks during a Saved Board move',()=>run(async()=>{
+  const {panel,editor,client,state,root}=await refreshFixture();
+  editor.entries=[];editor.saved=null;editor.markDraftClean();
+  panel.working=true;panel.railReady=true;
+  const move=panel.beginSavedMoveBrowsing('boards',[],root,()=>{});
+  try{
+    // The hidden Saved expander is irrelevant on the Rotation editor tab.
+    panel.recordRotations={section:'rotations',active:()=>false,begin(){}};
+    panel.library.querySelector('[data-category]').replaceChildren(new Option('All categories',''),new Option('Saved',root));
+    const category=recordNode('button');panel.library.append(category);
+    state.includeBoard=true;
+    await panel.selectCategoryRow({id:root},category);
+    await move.navigationTask;
+    assert.equal(panel.pageScope.category_id,root);
+    assert.ok(state.requests.some(request=>request.op==='items'&&request.rotation_sources&&request.category_id===root));
+    assert.equal(panel.working,true);
+
+    const authority=panel.pageScope.authority,rows=editor.navigation.items;
+    editor.boardsNav.open=false;editor.rotationsNav.open=true;
+    editor.navigation.update(editor.navigation.categories,rows,{
+      collection:authority.collection,policyRevision:authority.policy_revision,generation:panel.pageScope.generation
+    });
+    editor.refreshPending=true;editor.refreshRetained=false;
+    let visited;
+    editor.navigation.onSelect=id=>{visited=id;return editor.categorySelected();};
+    editor.sync();
+    const button=editor.navigation.host.querySelector(`[data-rotation-category-id="${root}"]`);
+    assert.equal(button.disabled,false);
+    assert.equal(editor.browser.host.hidden,false);
+    await button.click();
+    assert.equal(visited,root);
+    assert.equal(panel.working,true);
+    assert.equal(editor.browser.previewEligible(),true);
+    client.pending={phase:'unknown'};
+    editor.sync();
+    assert.equal(button.disabled,true);
+    assert.equal(editor.browser.previewEligible(),false);
+    assert.ok(state.requests.every(({op})=>!['prepare','execute','rotation_publish_execute'].includes(op)));
+  }finally{
+    panel.retireSavedMoveBrowsing();
+    panel.policyWatch?.cancel();
+    panel.stopBoardCountWatch();
+  }
+}));
+
 test('A cold Boards tab retains its count and thumbnail during incoming Rotation generations',()=>run(async()=>{
   const {panel,editor,state,source}=await refreshFixture({active:false});
   editor.entries=[];editor.saved=null;editor.markDraftClean();
@@ -387,6 +432,168 @@ test('Rotation observation retires on real authority loss and keeps rows across 
     }
     panel.policyWatch?.cancel();
   }
+}));
+
+test('A peer Board move burst keeps the verified Rotation row and actions and refreshes the Board picker on return',()=>run(async()=>{
+  const {panel,editor,state}=await refreshFixture({browsing:true});
+  await editor.refreshRotationBrowse();
+  const row=editor.browser.host.querySelector('[data-record]');
+  const action=row.querySelector('[data-rotation-row-edit]');
+  assert.equal(action.disabled,false);
+  const changes=[];
+  let disabled=action.disabled;
+  Object.defineProperty(action,'disabled',{get:()=>disabled,set:value=>{changes.push(value);disabled=value;}});
+  panel.watchOwnedLibrary();
+  state.moveFloors={boards:editor.navigation.generation};
+  state.requests.length=0;
+  try{
+    for(const count of [1,24,24,24]){
+      state.generation=String(Number(state.generation)+count);
+      await observe(panel);
+      assert.equal(editor.browser.verified.generation,state.generation);
+      assert.equal(editor.browser.host.querySelector('[data-record]'),row);
+      assert.equal(action.disabled,false);
+    }
+    assert.deepEqual(changes,[]);
+    assert.ok(state.requests.every(({op})=>['policy','rotation_items','board_category_counts'].includes(op)));
+    assert.equal(editor.boardPickerRefreshPending,true);
+    await editor.chooseNavigation('boards');
+    assert.equal(panel.pageScope.generation,state.generation);
+    assert.equal(editor.boardPickerRefreshPending,false);
+  }finally{panel.policyWatch?.cancel();panel.stopBoardCountWatch();}
+}));
+
+test('Rotation metadata and Board counts can finish while a peer preview is held',()=>run(async()=>{
+  const {panel,client,state,collection,savedId}=await refreshFixture();
+  const held=Promise.withResolvers(),started=Promise.withResolvers(),check=()=>{};
+  state.hook=request=>{if(request.op==='rotation_get'&&request.preview_revision){
+    started.resolve();return held.promise;
+  }};
+  const preview=client.readRequest({version:2,op:'rotation_get',collection,identity:savedId,
+    preview_revision:'1',policy_revision:state.revision,presentation:true},check);
+  await started.promise;
+  try{
+    const counts=await client.boardCategoryCounts(panel.pageScope.authority,check);
+    const metadata=await client.readRequest({version:2,op:'rotation_items',collection,tags:[],match_all:false,
+      trashed:false,limit:256,cursor:null,observation_policy_revision:state.revision},check);
+    assert.equal(counts.generation,state.generation);
+    assert.equal(metadata.entries[0].id,savedId);
+  }finally{held.resolve();await preview;}
+}));
+
+for(const kind of ['boards','rotations'])for(const origin of ['HA','WPF'])
+test(`HA Rotation Browse converges during ${kind} moves from ${origin}`,()=>run(async()=>{
+  const {panel,editor,state,root,savedId}=await refreshFixture();
+  const destination=refreshId(4);
+  state.extraCategory=true;state.includeBoard=true;
+  // Open the Rotation list for the first time while the batch is underway.
+  const before=state.generation;
+  const setFloors=()=>{state.moveFloors={boards:state.generation,rotations:state.generation,[kind]:before};};
+  const sampleRows=Array.from({length:73},(_,index)=>({id:index===0?savedId:refreshId(1000+index),
+    name:'Move record '+index,revision:'1',category_id:root,trashed:false,can_edit:true,available:true,
+    private:false,created_utc:'2026-11-03T12:00:00Z',tags:[]}));
+  if(kind==='boards'){
+    sampleRows[0].id=refreshId(1000);
+    state.boardMoveRows=sampleRows.map(row=>({...row}));
+  }
+  const start=kind==='rotations'?await panel.client.readRequest({version:2,op:'rotation_get',collection:state.collection,identity:savedId}):null;
+  if(start)state.moreRotations=sampleRows.slice(1).map(row=>({...start,...row,ownership:{...start.ownership,lineage:row.id}}));
+  let move;
+  if(origin==='HA'){
+    panel.working=true;move=panel.beginSavedMoveBrowsing(kind,[],destination,()=>{});
+  }
+  const advance=rows=>{
+    const changed=[];
+    for(const prior of rows){
+      state.generation=String(Number(state.generation)+1);
+      if(kind==='rotations'){
+        if(prior.id===savedId){state.savedCategory=destination;state.savedRevision='2';}
+        else{
+          const row=state.moreRotations.find(row=>row.id===prior.id);
+          row.category_id=destination;row.revision='2';
+        }
+        changed.push({...prior,category_id:destination,revision:'2'});
+      }else state.boardMoveRows.find(row=>row.id===prior.id).category_id=destination;
+      if(move)panel.publishSavedMoveCounts(move,prior,destination,state.generation,
+        {collection:state.collection,policyRevision:state.revision});
+    }
+    state.rotationPeerChanges=changed;
+    setFloors();
+  };
+  advance(sampleRows.slice(-1));
+  try{
+    await editor.chooseNavigation('rotations');
+    await editor.rotationBrowseRead?.task;
+    const original=editor.browser.records.get(savedId),oldRow=editor.browser.host.querySelector('[data-record]');
+    assert.ok(original?.definition);
+    assert.equal(editor.rotationBrowseRead,null);
+    if(origin==='WPF')panel.watchOwnedLibrary();
+    state.requests.length=0;
+    let moved=0;
+    for(const count of [1,24,24,23]){
+      advance(sampleRows.slice(moved,moved+count));
+      moved+=count;
+      if(move)await move.galleryRefresh;
+      else await observe(panel);
+      assert.equal(editor.navigation.generation,state.generation);
+      const row=editor.browser.records.get(savedId);
+      assert.deepEqual(row.definition,original.definition);
+      assert.equal(row.category_id,kind==='rotations'?destination:root);
+      const control=editor.browser.host.querySelector(`[data-record="${savedId}"]`)?.querySelector('.record-row-select');
+      assert.ok(control);
+      assert.equal(control.disabled,false);
+      if(kind==='rotations')assert.equal(editor.navigation.items.filter(row=>row.category_id===destination).length,moved+1);
+      else{
+        const counts=await panel.client.boardCategoryCounts(panel.pageScope.authority,()=>{});
+        assert.equal(counts.saved_active,String(72-moved));
+        assert.equal(counts.entries[destination],String(moved+1));
+      }
+      if(kind==='boards')assert.equal(editor.browser.host.querySelector('[data-record]'),oldRow);
+    }
+    assert.equal(Number(state.generation)-Number(before),73);
+    assert.ok(state.requests.every(({op})=>['policy','rotation_items','board_category_counts','library_peer_delta'].includes(op)));
+    if(kind==='rotations')assert.ok(state.requests.some(({op})=>op==='library_peer_delta'));
+    if(move){panel.working=false;panel.retireSavedMoveBrowsing();}
+    await editor.chooseNavigation('boards');
+    assert.equal(panel.pageScope.generation,state.generation);
+    assert.ok(panel.pageEntries.some(row=>row.name==='Source board'));
+  }finally{panel.working=false;panel.retireSavedMoveBrowsing();panel.policyWatch?.cancel();panel.stopBoardCountWatch();}
+}));
+
+test('A complete Saved Board page applies a verified peer delta and falls back when it is missing',()=>run(async()=>{
+  const {panel,state,source,root}=await refreshFixture({active:false});
+  const destination=refreshId(4),base=state.generation;
+  const authority={collection:state.collection,policy_revision:state.revision};
+  const scope={authority,generation:base,category_id:null,users_only:true};
+  panel.view='saved';panel.pageScope=scope;panel.categoryUsersOnly=true;
+  panel.categoryPage={generation:base,next_cursor:null,counts:{active:'1',saved_active:'1'},
+    entries:[{id:root,name:'Saved',active_count:'1'},{id:destination,name:'Another',active_count:'0'}]};
+  panel.savedId=root;
+  panel.pageEntries=[{id:source,name:'Source board',revision:'2',category_id:root,is_original:false}];
+  state.generation='3';
+  const policy={...authority,generation:'3',move_floors:{boards:base,rotations:'3'}};
+  state.boardPeerChanges=[{...panel.pageEntries[0],category_id:destination,revision:'3',trashed:false}];
+  const projection=await panel.prepareSavedPeerMoves(scope,policy,()=>{},null);
+  assert.equal(projection.page.entries[0].category_id,destination);
+  assert.deepEqual(projection.categories.entries.map(row=>row.active_count),['0','1']);
+  assert.equal(projection.categories.counts.saved_active,'0');
+  state.declinePeerDelta=true;
+  assert.equal(await panel.prepareSavedPeerMoves(scope,policy,()=>{},null),null);
+}));
+
+test('A non-authority Rotation catalog failure retains the verified rows and category',()=>run(async()=>{
+  const {panel,editor,state,savedId}=await refreshFixture({browsing:true});
+  await editor.rotationBrowseRead?.task;
+  const row=editor.browser.records.get(savedId),scope=panel.pageScope,navigation=editor.navigation.selected;
+  state.generation=String(Number(state.generation)+1);
+  state.hook=request=>{if(request.op==='rotation_items')throw libraryError('library_unavailable');};
+  await editor.refreshRotationBrowse();
+  assert.equal(panel.pageScope,scope);
+  assert.equal(editor.browser.records.get(savedId),row);
+  assert.equal(editor.navigation.selected,navigation);
+  state.hook=null;
+  await panel.retryVisibleLibrary();
+  assert.equal(editor.navigation.generation,state.generation);
 }));
 
 test('A cold Rotations expander paints current previews, skips changed revisions and keeps tab navigation available',()=>run(async()=>{

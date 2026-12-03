@@ -54,6 +54,7 @@ const selectedChoice='[data-record-list-choice]:is([aria-pressed="true"],[aria-s
 const selectedRow=`[data-record-list-row]:is([data-selected="true"],:not([data-selected]):has(>${selectedChoice},>[data-record-list-selection]>${selectedChoice}))`;
 export const recordListStyles=`
   :host{--record-list-category-width:150px;--record-list-privacy-width:26px;--record-list-action-width:138px;--record-list-icon-width:46px;--record-list-action-height:36px;--vh-collection-divider:color-mix(in srgb,var(--vh-text-primary) 18%,transparent);}
+  :host dialog.durable-library:is([data-library-view="saved"],[data-library-view="deleted"]){--record-list-category-width:175px;}
   :host [data-record-list-row]{position:relative;box-sizing:border-box;margin:4px 0 9px;padding:8px;min-height:56px;border:1px solid transparent;border-radius:6px;}
   :host [data-record-list-row]:not(:has([data-saved-editor])){display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:center;gap:8px;min-width:0;font-size:12px;line-height:18px;}
   @media(min-width:701px){
@@ -77,6 +78,7 @@ export const recordListStyles=`
   :host :is(dialog.durable-library,dialog.history-panel) [data-record-list-choice] .record-identity-date{margin-block-start:0;margin-inline-start:10px;font-size:12px;line-height:18px;}
   :host :is(dialog.durable-library,dialog.history-panel) [data-record-list-metadata]{position:relative;box-sizing:border-box;min-width:0;padding-inline-start:var(--record-list-privacy-width);text-align:start;color:var(--vh-text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   :host dialog.durable-library [data-record-list-metadata][data-board-category]{display:grid;grid-template-columns:16px 16px minmax(0,1fr);align-items:center;gap:4px;padding-inline-start:0;}
+  :host dialog.durable-library .library-record-rotation-row [data-record-list-metadata]{padding-inline-start:40px;}
   [data-board-category]>[data-board-status]{display:inline-flex;width:16px;height:16px;align-items:center;color:var(--vh-text-accent);}
   [data-board-category]>[data-board-status="private"]{grid-column:1;grid-row:1;}
   [data-board-category]>[data-board-status="synced"]{grid-column:2;grid-row:1;color:var(--vh-library-sync-color,#18bcf2);}

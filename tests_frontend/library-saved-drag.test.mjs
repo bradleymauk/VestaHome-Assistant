@@ -255,6 +255,7 @@ for(const kind of ['boards','rotations'])test(`Saved ${kind}: counts keep advanc
   paintBoards();
   f.owner.items=async(_cursor,check)=>{
     const policy=await f.client.ownedPolicy(false,check);
+    if(policy.generation!==String(f.state.generation))throw libraryError('stale_page');
     f.owner.pageScope={generation:policy.generation,category_id:picker.value||null,
       authority:{collection:policy.collection,policy_revision:policy.policy_revision}};
     if(kind==='rotations')f.view.commit(await f.view.prepare(policy,check),check);
@@ -380,6 +381,31 @@ test(`A held HA preview exchange does not delay 73 Saved ${kind} writes from ${s
   assert.ok(summary.firstReceiptMs<=summary.lastReceiptMs&&summary.lastReceiptMs<=summary.settledMs);
   const countProjectionMs=Math.round(counts.at(-1).projectedMs*10)/10;
   console.info('Offline 73-item Saved move',source,JSON.stringify({...summary,countProjectionMs}));
+}));
+
+for(const kind of ['boards','rotations'])test(`Saved ${kind}: a held row paint cannot delay 73 verified moves or settlement`,{timeout:10000},()=>withRecordDom(async document=>{
+  const f=await fixture(document,kind,73,'folder');
+  f.select(f.entries);
+  f.owner.items=async(_cursor,check)=>check();
+  const entered=Promise.withResolvers(),release=Promise.withResolvers(),painted=Promise.withResolvers();
+  let receipts=0;
+  const publish=f.owner.publishSavedMoveCounts;
+  f.owner.publishSavedMoveCounts=function(...args){publish.apply(this,args);receipts++;};
+  f.drag.projectSettledRow=async(_kind,_entry,_destination,_scope,_result,_move,check)=>{
+    entered.resolve();
+    await release.promise;
+    assert.throws(check,{code:'owned_cancelled'});
+    painted.resolve();
+  };
+  const drop=f.drag.drop(f.drag.capture(kind,f.entries[0]),{id:f.empty});
+  try{
+    await Promise.race([entered.promise,drop.then(()=>assert.fail('Row paint did not start'))]);
+    assert.equal(await drop,true);
+    assert.equal(receipts,73);
+    assert.equal(f.state.executions,73);
+    assert.ok(f.state.entries.every(row=>row.category_id===f.empty));
+  }finally{release.resolve();}
+  await painted.promise;
 }));
 
 for(const kind of ['boards','rotations'])test(`Saved ${kind}: the latest destination loads between verified move receipts`,()=>withRecordDom(async document=>{
@@ -592,11 +618,60 @@ test('Switching from Saved to Boards keeps the carousel and reads usable during 
   assert.equal(f.client.unresolved,false);
 }));
 
+for(const kind of ['boards','rotations'])for(const settled of [true,false])test(`Saved ${kind} move ${settled?'dispatches':'discards'} the newest draft-load request`,()=>withRecordDom(async document=>{
+  const {owner}=await fixture(document,kind);
+  owner.working=true;
+  const move=owner.beginSavedMoveBrowsing(kind,[],'destination'),loads=[];
+  assert.equal(owner.queueSavedMoveDraftLoad(()=>loads.push('old')),true);
+  assert.equal(owner.queueSavedMoveDraftLoad(()=>loads.push('latest')),true);
+  assert.deepEqual(loads,[]);
+  owner.working=false;
+  await owner.finishSavedMoveBrowsing(move,settled);
+  assert.deepEqual(loads,settled?['latest']:[]);
+  assert.equal(owner.savedMoveBrowsing,null);
+}));
+
+for(const changed of [false,true])test(`Queued Use in Playground ${changed?'rejects a changed':'loads the same'} Board revision`,()=>withRecordDom(async document=>{
+  const {owner,entries}=await fixture(document,'boards'),entry=entries[0],button=recordNode('button');
+  button.dataset.item=entry.id;owner.library.append(button);
+  let loaded=0;
+  owner.workspace.edit=()=>{loaded++;};
+  owner.library.close=()=>{owner.library.open=false;};
+  owner.readLibraryContext=async target=>({...target,message:{}});
+  owner.working=true;
+  const move=owner.beginSavedMoveBrowsing('rotations',[],'destination');
+  assert.equal(owner.canQueueBoardDraftLoad(entry),true);
+  await owner.activateSavedRow(button,'load');
+  assert.equal(loaded,0);
+  if(changed)owner.pageEntries=[{...entry,revision:String(BigInt(entry.revision)+1n)},...entries.slice(1)];
+  owner.working=false;
+  await owner.finishSavedMoveBrowsing(move,true);
+  assert.equal(loaded,changed?0:1);
+}));
+
+for(const changed of [false,true])test(`Queued Use in editor ${changed?'rejects a changed':'loads the same'} Rotation revision`,()=>withRecordDom(async document=>{
+  const {owner,view}=await fixture(document,'rotations');
+  const row=view.rows.values().next().value,entry=row.entry;
+  let loaded=0;
+  owner.rotation.useSaved=async()=>{loaded++;return true;};
+  owner.working=true;
+  const move=owner.beginSavedMoveBrowsing('boards',[],'destination');
+  assert.equal(view.canQueueDraftLoad(entry),true);
+  assert.equal(await view.useSaved(entry),true);
+  assert.equal(loaded,0);
+  if(changed)row.entry={...entry,revision:String(BigInt(entry.revision)+1n)};
+  owner.working=false;
+  await owner.finishSavedMoveBrowsing(move,true);
+  assert.equal(loaded,changed?0:1);
+}));
+
 test('The Boards rail and Saved consume the same receipt-driven count updates',()=>withRecordDom(async document=>{
   const f=await fixture(document,'boards');
   const {owner,state,folder,empty}=f;
   const initial=String(state.generation);
   owner.view='graphics';owner.categoryUsersOnly=false;
+  owner.rotation.active=true;
+  owner.rotation.boardsNav={open:true};
   owner.categoryPage={generation:initial,counts:{active:'73',saved_active:'0'},
     entries:[{id:folder,active_count:'73'},{id:empty,active_count:'0'}]};
   const painted=[];
@@ -605,6 +680,8 @@ test('The Boards rail and Saved consume the same receipt-driven count updates',(
   for(let index=0;index<73;index++)
     owner.publishSavedMoveCounts(move,{category_id:folder},empty,String(state.generation+index+1));
   assert.deepEqual(painted,Array.from({length:73},(_,index)=>[String(72-index),String(index+1)]));
+  owner.rotation.boardsNav.open=false;
+  assert.equal(owner.savedBoardMoveCounts(),null);
   owner.view='saved';owner.categoryUsersOnly=true;
   assert.equal(owner.savedBoardMoveCounts().entries[empty],'73');
   owner.retireSavedMoveBrowsing();

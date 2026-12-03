@@ -273,6 +273,27 @@ test('Switching from Boards to Deleted reads the destination with the current au
   assert.equal(value.view,'deleted');
 }));
 
+test('Saved and Deleted start at the top of their own All view and retain scroll only on refresh',()=>withRecordDom(async()=>{
+  const {value,list}=laterPageFixture({view:'saved'});
+  value.pageScope={...value.pageScope,category_id:null};
+  await value.drawItems(()=>{});
+  assert.equal(list.scrollTop,0);
+  list.scrollTop=240;list.scrollLeft=16;
+  await value.drawItems(()=>{});
+  assert.equal(list.scrollTop,240);assert.equal(list.scrollLeft,16);
+  value.navigateLibraryItems=valid=>{
+    const trashed=value.view==='deleted';
+    value.pageScope={...value.pageScope,trashed};
+    value.pageEntries=value.pageEntries.map(row=>({...row,trashed,deleted_utc:trashed?'2026-11-18T13:00:00Z':null}));
+    return value.drawItems(valid);
+  };
+  await value.loadLibraryView('deleted',()=>{});
+  assert.equal(list.scrollTop,0);assert.equal(list.scrollLeft,0);
+  list.scrollTop=80;
+  await value.loadLibraryView('saved',()=>{});
+  assert.equal(list.scrollTop,0);
+}));
+
 test('Saved category navigation uses its requested category with freshly acquired authority',()=>withRecordDom(async()=>{
   const {value,selector}=fixture(),incoming=board('incoming','2','Blue');
   value.view='saved';value.pageScope=null;value.recordRotations={section:'boards'};selector.value='category';
@@ -296,6 +317,10 @@ test('Peer Board counts advance during page recovery and ignore old or retired r
   value.client.boardCategoryCounts=async authority=>{assert.deepEqual(authority,scope('1').authority);return reply;};
   value.watchBoardCategoryCounts();
   const watcher=value.boardCountWatch.watcher;
+  // Opening Rotations must use the same observation as the Boards tab.
+  value.rotation={active:true,boardsNav:{open:true}};
+  value.watchBoardCategoryCounts();
+  assert.equal(value.boardCountWatch.watcher,watcher);
   value.pageScope=null;
   await watcher.invalidate();
   reply=response('3','70','3');await watcher.invalidate();
@@ -303,9 +328,15 @@ test('Peer Board counts advance during page recovery and ignore old or retired r
   assert.deepEqual(paints,[{source:'72',destination:'1'},{source:'70',destination:'3'}]);
   const late=deferred();reply=late.promise;
   const running=watcher.invalidate();await Promise.resolve();
-  value.view='saved';late.resolve(response('4','69','4'));
+  value.rotation.boardsNav.open=false;
+  value.watchBoardCategoryCounts();
+  late.resolve(response('4','69','4'));
   await running;
   assert.equal(paints.length,2);
+  value.rotation.boardsNav.open=true;
+  value.watchBoardCategoryCounts();
+  assert.equal(value.boardCountWatch.watcher,watcher);
+  assert.deepEqual(paints.at(-1),{source:'69',destination:'4'});
   value.stopBoardCountWatch();
 }));
 

@@ -339,6 +339,19 @@ def retain_peer_change(catalog, token, command, arguments, receipt, *, isolated)
     return (receipt.generation, token, tuple(receipt.references), order, command)
 
 
+def move_floors(repository, generation):
+    """Report contiguous, committed category-only moves. Gaps break continuity."""
+    with repository.peer_changes_lock:
+        commands = {stamp: command for stamp, _, _, _, command in repository.peer_changes}
+    floors = {}
+    for kind, command in (("boards", "move"), ("rotations", "rotation_move")):
+        floor = generation
+        while commands.get(floor) == command:
+            floor -= 1
+        floors[kind] = str(floor)
+    return floors
+
+
 def peer_delta(repository, catalog, access, request):
     repository._collection(catalog, request["collection"])
     generation, base = request["generation"], request["base_generation"]
@@ -353,11 +366,22 @@ def peer_delta(repository, catalog, access, request):
     if len(retained) != generation - base:
         return _decline_peer("untracked_generation")
     identities, rotations, categories, category_order = {}, {}, {}, None
+    commands = {entry[4] for entry in retained.values()}
+    compact_kind = (
+        next(iter(commands))
+        if request.get("compact_moves")
+        and commands in ({"move"}, {"rotation_move"})
+        and all(len(entry[2]) == 1 for entry in retained.values())
+        else None
+    )
     try:
         for stamp in range(base + 1, generation + 1):
             _, token, references, order, command = retained[stamp]
             _, payload = library_receipts.lookup(catalog.records, token)
-            if payload is None or library_receipts.decode_result(payload).generation != stamp:
+            if payload is None:
+                return _decline_peer("receipt_unavailable")
+            receipt = library_receipts.decode_result(payload)
+            if receipt.generation != stamp or tuple(receipt.references) != references:
                 return _decline_peer("receipt_unavailable")
             target = (
                 rotations
@@ -369,6 +393,29 @@ def peer_delta(repository, catalog, access, request):
             target.update(references)
             if order is not None:
                 category_order = order
+        if compact_kind is not None:
+            rows = (
+                _visible_entries(repository, catalog, access, identities, command="move")
+                if compact_kind == "move"
+                else _rotation_rows(catalog, access, rotations.items())
+            )
+            if any(row.get("is_original") or row["trashed"] for row in rows):
+                return _decline_peer("projection_unverified")
+            return dict(
+                format=1,
+                collection=request["collection"],
+                base_generation=str(base),
+                generation=str(generation),
+                policy_revision=str(access.revision),
+                entries=[],
+                category_order=None,
+                moves=dict(
+                    kind="boards" if compact_kind == "move" else "rotations",
+                    rows=[
+                        {key: row[key] for key in ("id", "revision", "category_id")} for row in rows
+                    ],
+                ),
+            )
         if len(identities) + len(rotations) + len(categories) > 32:
             return _decline_peer("projection_limit")
         entries = _visible_entries(repository, catalog, access, identities)
@@ -406,7 +453,7 @@ def peer_delta(repository, catalog, access, request):
     return result
 
 
-def _visible_entries(repository, catalog, access, identities):
+def _visible_entries(repository, catalog, access, identities, *, command="peer"):
     condition, parameters = item_visibility(access)
     entries = []
     for identity, revision in identities.items():
@@ -418,7 +465,7 @@ def _visible_entries(repository, catalog, access, identities):
                 raise LibraryError("item_missing")
             if not visible[0]:
                 continue
-        entries.append(_entry(repository, catalog, access, "peer", identity, revision))
+        entries.append(_entry(repository, catalog, access, command, identity, revision))
     return entries
 
 

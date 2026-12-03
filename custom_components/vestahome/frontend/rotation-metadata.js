@@ -1,5 +1,6 @@
 import {ROTATION_LABELS} from './board-labels.js';
 import {libraryError} from './library-client.js';
+import {onlyLibraryMovesSince} from './library-move-projection.js';
 export const rotationCategoryDisplayName=row=>row.parent===null?ROTATION_LABELS.DefaultCategory:row.name;
 export const rotationDisplayCategories=rows=>rows.map(row=>row.parent===null?{...row,name:rotationCategoryDisplayName(row)}:row);
 // Metadata only: definitions remain point reads. Every page belongs to one
@@ -31,10 +32,32 @@ export async function readObservedRotationMetadata(request,check,policy,{trashed
     rotationMetadataPages(request,check,'rotation_items',filter,page)
   ]);check();
   if(categories.generation!==items.generation)throw libraryError('stale_page');
+  items.moveFloors=page.move_floors;
   return [categories,items];
 }
 
 const observedCatalogs=new WeakMap();
+
+async function advanceObservedCatalog(previous,client,check,policy,trashed){
+  if(!previous?.result||previous.policy.collection!==policy.collection
+    ||previous.policy.policy_revision!==policy.policy_revision)return null;
+  const [categories,items]=previous.result;
+  const base=items.generation;
+  const advance=entries=>[{...categories,generation:policy.generation},
+    {...items,entries,generation:policy.generation,moveFloors:policy.move_floors}];
+  if(onlyLibraryMovesSince(policy,'boards',base))return advance(items.entries);
+  if(trashed||!onlyLibraryMovesSince(policy,'rotations',base)||!client.peerMoveRows)return null;
+  const changes=await client.peerMoveRows(policy,'rotations',base,check);
+  if(!changes?.length)return null;
+  const entries=new Map(items.entries.map(row=>[row.id,row]));
+  const categoryIds=new Set(categories.entries.map(row=>row.id));
+  for(const changed of changes){
+    const prior=entries.get(changed.id);
+    if(!prior||!categoryIds.has(changed.category_id)||BigInt(changed.revision)<=BigInt(prior.revision))return null;
+    entries.set(changed.id,{...prior,category_id:changed.category_id,revision:changed.revision});
+  }
+  return advance([...entries.values()]);
+}
 
 // Browse surfaces share an authenticated metadata snapshot. Each caller
 // still checks its own navigation and performs its own closing authority proof.
@@ -54,7 +77,16 @@ export async function readPresentedRotations(client,check,policy,{trashed=false}
         throw libraryError('owned_cancelled');
     };
     const request=(op,args)=>client.readRequest({version:2,op,collection:policy.collection,...args},current);
-    entry={key,task:readObservedRotationMetadata(request,current,policy,{trashed})};
+    const previous=entry;
+    entry={key,policy,result:null,task:null};
+    const staged=entry;
+    staged.task=(async()=>{
+      const result=await advanceObservedCatalog(previous,client,current,policy,trashed)
+        ??await readObservedRotationMetadata(request,current,policy,{trashed});
+      current();
+      staged.result=result;
+      return result;
+    })();
     cache[slot]=entry;
   }
   let result;

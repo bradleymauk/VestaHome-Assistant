@@ -24,6 +24,89 @@ from tests.test_connected_library import ConnectedLibraryFixture, Fence
 
 
 class ConnectedRotationTests(ConnectedLibraryFixture, unittest.TestCase):
+    def test_compact_peer_moves_cover_seventy_three_distinct_records(self):
+        board_folder = self.execute("admin", "add_category", {"name": "Board destination"})
+        rotation_folder = str(uuid4())
+        self.execute(
+            "alice",
+            "rotation_add_category",
+            {"identity": rotation_folder, "name": "Rotation destination", "parent": ROOT_ID},
+        )
+        boards = [self.create(name=f"Board {index}") for index in range(73)]
+        rotations = [
+            self.save("alice", boards[index], name=f"Rotation {index}") for index in range(73)
+        ]
+        for kind, command, destination, records in (
+            ("boards", "move", board_folder["references"][0][0], boards),
+            ("rotations", "rotation_move", rotation_folder, rotations),
+        ):
+            with self.subTest(kind=kind):
+                before = self.request("alice", "policy")
+                for row in records:
+                    self.execute(
+                        "alice", command, self.item_arguments(row) | {"category_id": destination}
+                    )
+                after = self.request("alice", "policy")
+                arguments = dict(
+                    collection=after["collection"],
+                    base_generation=before["generation"],
+                    generation=after["generation"],
+                    policy_revision=after["policy_revision"],
+                )
+                self.assertIsNone(self.request("alice", "library_peer_delta", **arguments)["delta"])
+                delta = self.request(
+                    "alice", "library_peer_delta", compact_moves=True, **arguments
+                )["delta"]
+                self.assertEqual(delta["entries"], [])
+                self.assertEqual(delta["moves"]["kind"], kind)
+                expected = [
+                    dict(
+                        id=row["id"],
+                        revision=str(int(row["revision"]) + 1),
+                        category_id=destination,
+                    )
+                    for row in records
+                ]
+                self.assertCountEqual(delta["moves"]["rows"], expected)
+
+    def test_observation_proves_only_consecutive_committed_board_moves(self):
+        source = self.create(name="Movable board")
+        rotation = self.save("alice", source)
+        category = self.execute("admin", "add_category", {"name": "Move destination"})
+        destination = category["references"][0][0]
+        before = self.request("alice", "policy")
+        self.execute("alice", "move", self.item_arguments(source) | {"category_id": destination})
+        args = dict(
+            limit=256,
+            cursor=None,
+            tags=[],
+            match_all=False,
+            trashed=False,
+            observation_policy_revision=before["policy_revision"],
+        )
+        observed = self.query("alice", "rotation_items", **args)
+        self.assertEqual(observed["move_floors"]["boards"], before["generation"])
+        folder = str(uuid4())
+        self.execute(
+            "alice",
+            "rotation_add_category",
+            {"identity": folder, "name": "Rotations destination", "parent": ROOT_ID},
+        )
+        before_rotation = self.request("alice", "policy")
+        self.execute(
+            "alice",
+            "rotation_move",
+            self.item_arguments(rotation) | {"category_id": folder},
+        )
+        observed = self.query("alice", "rotation_items", **args)
+        self.assertEqual(observed["move_floors"]["rotations"], before_rotation["generation"])
+        self.assertEqual(observed["move_floors"]["boards"], observed["generation"])
+        self.create(name="Different write")
+        observed = self.query("alice", "rotation_items", **args)
+        self.assertTrue(
+            all(floor == observed["generation"] for floor in observed["move_floors"].values())
+        )
+
     def test_first_preview_uses_exact_revision_and_policy_across_board_writes(self):
         source = self.create(name="Preview source")
         rotation = self.save("alice", source)

@@ -189,7 +189,7 @@ test('Empty Graphics preview is a complete independent 132-bit logical board',()
 
 test('Main desktop shell alone is resizable and thumbnails stretch independently of label length',()=>shell(async value=>{
   installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
-  assert.match(css,/\.desktop-library\{[^}]*min-width:min\(600px,[^}]*max-width:calc\(100% - 40px\)[^}]*resize:both/);
+  assert.match(css,/\.desktop-library\{[^}]*min-width:var\(--library-start-width\)[^}]*max-width:calc\(100% - 40px\)[^}]*resize:both/);
   assert.match(css,/thumbnail-list button\{grid-template-columns:minmax\(0,1fr\);justify-content:stretch;background:transparent;border-color:transparent\}/);
   assert.match(css,/\[data-thumbnail\]\{width:210px;height:auto;min-width:0;aspect-ratio:888\/329\}/);
 }));
@@ -267,7 +267,7 @@ test('Dragging exposes new-category utilities and restores their state on drop/c
 }));
 test('Shared shell keeps fixed geometry, scopes it to the main Library, and keeps secondary category dialogs compact',()=>shell(async value=>{
   const controller=installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
-  assert.match(css,/width:min\(1175px,calc\(100% - 40px\)\)/);assert.match(css,/height:min\(900px,calc\(100dvh - 48px\)\)/);assert.match(css,/height:fit-content/);assert.match(css,/data-library-detail/);
+  assert.match(css,/--library-start-width:min\(1175px,calc\(100% - 40px\)\);width:var\(--library-start-width\)/);assert.match(css,/height:min\(900px,calc\(100dvh - 48px\)\)/);assert.match(css,/height:fit-content/);assert.match(css,/data-library-detail/);
   assert.match(css,/data-category-id\]\{[^}]*justify-content:space-between[^}]*text-align:left/);assert.match(css,/category-count\{[^}]*flex:none[^}]*margin-left:auto[^}]*text-align:right[^}]*tabular-nums/);assert.match(css,/span:first-child\{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
   controller.view('saved');assert(value.layout.classList.contains('flat'));controller.view('graphics');assert.equal(value.layout.classList.contains('flat'),false);
   assert.equal(value.detail.dataset.libraryDetail,'');
@@ -323,32 +323,26 @@ test('Product carousel flanks the thumbnail track with WPF-sized arrows',()=>she
   assert.match(css,/thumbnail-list>\[data-item\]\+\[data-item\]::before\{[^}]*width:1px;[^}]*pointer-events:none/);
 }));
 
-test('Divider inset mirrors actual category-button space including native scrollbar width',()=>shell(async value=>{
-  value.sidebar.getBoundingClientRect=()=>({left:100,right:300});value.utilities.getBoundingClientRect=()=>({left:100,right:277,width:177});
-  const controller=installLibraryLayout(value.root,value.layout,value.sidebar,value.content);assert.equal(value.layout.style['--library-content-inset'],'23px');
-  value.utilities.getBoundingClientRect=()=>({left:100,right:292,width:192});controller.syncInsets();assert.equal(value.layout.style['--library-content-inset'],'8px');
-  value.sidebar.getBoundingClientRect=value.utilities.getBoundingClientRect=()=>({right:0});controller.syncInsets();assert.equal(value.layout.style['--library-content-inset'],'8px');
-}));
-
-test('A Saved or Deleted rotation refresh measures the open rail even with hidden board categories retained',()=>shell(async value=>{
-  const bounds={left:440,right:690,width:250};
-  const board={getBoundingClientRect:()=>({left:0,right:0,width:0})};
-  const rotation={getBoundingClientRect:()=>({left:450,right:667,width:217})};
-  value.sidebar.getBoundingClientRect=()=>bounds;
-  value.sidebar.querySelector=selector=>selector==='[data-category-id]'?board:selector==='[data-deleted-rotation-category]'?rotation:null;
+test('Cold tab and expander switches use the visible scrollport before any category rows arrive',()=>shell(async value=>{
+  const ownerDocument={defaultView:{getComputedStyle:()=>({paddingInlineEnd:'8px'})}};
+  const rails=new Map(['[data-category-rail]','.rotation-categories','.library-record-rotation-categories'].map(selector=>[
+    selector,{ownerDocument,clientWidth:0,children:[],getBoundingClientRect:()=>({left:100})}
+  ]));
+  value.sidebar.getBoundingClientRect=()=>({left:100,right:300});
+  value.sidebar.querySelector=selector=>rails.get(selector)??null;
+  value.root.dataset.deletedCategories='true';
   const controller=installLibraryLayout(value.root,value.layout,value.sidebar,value.content);
-  for(const view of ['saved','deleted']){
-    Object.assign(value.root.dataset,{libraryView:view,deletedKind:'rotations'});
+  for(const [view,selector] of [['graphics','[data-category-rail]'],['saved','[data-category-rail]'],
+    ['saved','.library-record-rotation-categories'],['deleted','[data-category-rail]'],['graphics','.rotation-categories']]){
+    for(const rail of rails.values()){rail.clientWidth=0;rail.children=[];}
+    const rail=rails.get(selector);
+    rail.clientWidth=185;
+    controller.view(view);
+    assert.equal(value.layout.style['--library-content-inset'],'23px');
+    rail.children.push(node());
     controller.syncInsets();
     assert.equal(value.layout.style['--library-content-inset'],'23px');
   }
-  rotation.getBoundingClientRect=()=>({left:0,right:0,width:0});
-  controller.syncInsets();
-  assert.equal(value.layout.style['--library-content-inset'],'8px');
-  value.root.dataset.deletedKind='boards';
-  board.getBoundingClientRect=()=>({left:450,right:672,width:222});
-  controller.syncInsets();
-  assert.equal(value.layout.style['--library-content-inset'],'18px');
 }));
 
 test('Only the existing add-category button opens new-category move review on a board drop',()=>{

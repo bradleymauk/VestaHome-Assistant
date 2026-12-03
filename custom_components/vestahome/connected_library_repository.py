@@ -580,7 +580,12 @@ class ConnectedLibraryRepository(CatalogRepository):
         if op.startswith("rotation_"):
             from .rotation_queries import query as rotation_query
 
-            return rotation_query(catalog, access, request)
+            result = rotation_query(catalog, access, request)
+            if "observation_policy_revision" in request:
+                from .connected_library_delta import move_floors
+
+                result["move_floors"] = move_floors(self, catalog.records.generation)
+            return result
         if op.startswith("metadata_"):
             from .library_tag_queries import query as metadata_query
 
@@ -627,6 +632,10 @@ class ConnectedLibraryRepository(CatalogRepository):
                 role=None if access.actor.controller else access.principal.role,
                 aliases=dict(access.aliases),
             )
+            if access.actor.controller:
+                from .connected_library_delta import move_floors
+
+                policy["move_floors"] = move_floors(self, catalog.records.generation)
             if request.get("category_permissions") == 1:
                 from .domain.connected_access import Resource
 
