@@ -21,6 +21,7 @@ from .library_names import (
     revised_name,
     saved_board_name,
 )
+from .message import NoteMessage
 
 
 class CatalogMutations(LibraryMutations):
@@ -76,7 +77,9 @@ class CatalogMutations(LibraryMutations):
                 position=position,
             )
 
-    def _recovered_name(self, name, *, category=False, allowed=None):
+    def _recovered_name(self, name, *, category=False, allowed=None, product="Flagship"):
+        if product == "Note":
+            return super()._recovered_name(name, category=category, product=product)
         if category:
             return super()._recovered_name(name, category=True)
         reserved = {
@@ -155,7 +158,7 @@ class CatalogMutations(LibraryMutations):
         return item, backup
 
     def create(self, name, category_id, message):
-        if self._original(name) is not None:
+        if not isinstance(message, NoteMessage) and self._original(name) is not None:
             raise LibraryError("catalog_confirmation_required")
         return super().create(name, category_id, message)
 
@@ -200,6 +203,8 @@ class CatalogMutations(LibraryMutations):
 
     def restore(self, identity, revision):
         item = self._expected(identity, revision, trashed=True)
+        if item.device_type == "Note":
+            return LibraryMutations.restore(self, identity, revision)
         saved_board_name(item.name)
         state = self.catalog.linked(identity)
         self._restore_category(item.category_id)

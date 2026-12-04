@@ -29,6 +29,8 @@ MODULES = (
     "workspace-error.js",
     "reconnect-draft.js",
     "workspace-startup-recovery.js",
+    "note-playground.js",
+    "note-library.js",
     "editor.js",
     "transition-catalog.js",
     "session.js",

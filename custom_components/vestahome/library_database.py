@@ -16,7 +16,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from .domain._library_names import SAVED_CATEGORY_ID
-from .library_schema import SCHEMA_VERSION, create_schema
+from .library_schema import PRODUCT_SCHEMA_VERSION, SCHEMA_VERSION, create_schema
 
 APPLICATION_ID = 0x56484C42
 LOCK_TIMEOUT_SECONDS = 0.25
@@ -168,7 +168,7 @@ class LibraryDatabase:
             raise LibraryStorageError("invalid_library_store")
         return int.from_bytes(header[60:64], "big")
 
-    def create(self, *, new_id=uuid4):
+    def create(self, *, new_id=uuid4, products=False):
         """Create only at an explicitly missing path; never replace existing bytes.
 
         Parent-directory creation is the future integration owner's responsibility.
@@ -176,12 +176,18 @@ class LibraryDatabase:
         no automatic deletion/reset or fallback can conceal a partial first use.
         """
 
-        def initialize(connection, identity):
-            create_schema(connection, identity)
-            connection.execute(f"PRAGMA application_id={APPLICATION_ID}")
-            connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        version = PRODUCT_SCHEMA_VERSION if products else SCHEMA_VERSION
 
-        return self._create(initialize, self._metadata, new_id=new_id)
+        def initialize(connection, identity):
+            create_schema(connection, identity, products=products)
+            connection.execute(f"PRAGMA application_id={APPLICATION_ID}")
+            connection.execute(f"PRAGMA user_version={version}")
+
+        return self._create(
+            initialize,
+            lambda connection: self._metadata(connection, expected_version=version),
+            new_id=new_id,
+        )
 
     def _create(self, initialize, validator, *, new_id=uuid4):
         """Exclusive creation shared by explicit owners; no upgrade or fallback."""

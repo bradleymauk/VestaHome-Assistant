@@ -208,6 +208,7 @@ class BoardSaveIntent:
                 "preferred_entry_id": after.preferred,
             },
             keys,
+            hidden_entry_ids=list(after.hidden),
         )
         if expected != after:
             raise BoardSettingsError("invalid_board_settings")

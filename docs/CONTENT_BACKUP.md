@@ -141,6 +141,59 @@ endpoints, browser preferences and unsaved drafts. They do not replace an approv
 full HA backup for code/configuration rollback. Review package and config-entry
 identity separately; never silently rebind restored schedules to another board.
 
+### Playground Assistant Note
+
+Use the separate Note backup for the frame, preferences, schedules and paired
+publication receipts in the HA-managed `.storage/vestahome.note_playground`
+store. With Core stopped and paired clients closed, run these commands from
+the HA configuration directory. Use new, private destination paths in an
+existing directory. Keep the original pairing for any pending WPF checkpoint.
+Use a local destination filesystem that supports hard links. The tool
+verifies the output before publishing it. If the process stops during the
+write, a sibling `.note-incomplete-*` directory can remain. Treat it as
+incomplete and retry using an unused destination.
+
+```sh
+cd -P /config
+config_root="$(pwd -P)"
+python3 -B -W error -m custom_components.vestahome.content_admin backup-note \
+  --source "$config_root/.storage/vestahome.note_playground" --destination /backup/note.json \
+  --host-stopped --clients-closed
+python3 -B -W error -m custom_components.vestahome.content_admin restore-note \
+  --source /backup/note.json --destination /backup/note-staged.json \
+  --host-stopped --clients-closed
+```
+
+After a successful stage, keep the current Note Store as a private rollback
+copy and put the staged file at `.storage/vestahome.note_playground` while
+Core is still stopped. Retain the Store's ownership and private permissions.
+Resolve any outstanding paired Note publication before replacing the Store.
+Restart, review the frame and schedules, and explicitly Resume each schedule
+that should run. Staging preserves existing paused and missed occurrences and
+pauses active ones. Installed backup and restore remain to be qualified.
+The paired offline rehearsal uses both recovery tools on disposable stores
+and verifies original-outcome recovery through the existing gateway before
+resuming a staged schedule.
+
+The Note branch can reopen an explicitly prepared schema-nine connected
+Library through the standard startup owner. See the [offline upgrade and rollback workflow](CATALOG_UPGRADE.md#connected-note-library-schema-seven-to-nine-back-121). Keep the prepared SQLite file
+with the matching roles file and registration marker. Startup validates the
+existing database and role policy. Fresh setup and existing schema-seven
+stores retain their current format. Use the sealed content bundle to archive
+a prepared installation. Restoring a bundle holds computer authorization
+until controller review and fresh per-computer approval.
+
+For the typed Note candidate, use the sealed content bundle. History SQLite
+owns the Note frame and publication receipts. ScheduleStore owns its
+occurrences. Startup on the Note branch admits the existing registered stores
+as a pair and refuses mismatched bindings. Sealing and activation validate that
+binding. Offline schedule review shows separate Note active, paused, and missed
+counts when the ledger contains a Note partition. The restored schedule hold survives
+restart and blocks Note dispatch. Releasing that hold leaves hidden-target
+pauses in place until the operator explicitly resumes the Note schedule.
+Existing installations with the legacy Note snapshot still use the HA-managed
+Store described above.
+
 Synthetic tests use production owners in private temporary roots, both Library
 formats, optional first-use combinations, original receipts, Current, claims,
 real locks, cancellation/drain and abrupt child-process exits. Installed Linux/HA

@@ -10,19 +10,22 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from . import attribution_store, library_pages, library_playground, library_receipts
-from .domain.library import _identity
+from .domain.library import LibraryError, _identity
 from .domain.library_mutations import LibraryMutations
 from .domain.library_names import comparison_key, normalize_name
 from .library_database import LibraryDatabase, LibraryStorageError, _off_loop
 from .library_records import LibraryRecords
+from .library_schema import PRODUCT_SCHEMA_VERSION, SCHEMA_VERSION
 
 
 class SqliteLibrary:
     """Apply one operation per same-thread connection/transaction, without caching."""
 
-    def __init__(self, path, *, new_id=uuid4, now=lambda: datetime.now(UTC)):
+    def __init__(self, path, *, new_id=uuid4, now=lambda: datetime.now(UTC), products=False):
         self.database = LibraryDatabase(path)
         self.new_id, self.now = new_id, now
+        self.products = products
+        self.schema_version = PRODUCT_SCHEMA_VERSION if products else SCHEMA_VERSION
 
     def _transaction(self, operation, *, write, startup=False, recover=False):
         _off_loop()
@@ -32,12 +35,16 @@ class SqliteLibrary:
                     attribution_store.prepare(connection)
                 connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 try:
-                    metadata = self.database._metadata(connection, integrity=False)
+                    metadata = self.database._metadata(
+                        connection, integrity=False, expected_version=self.schema_version
+                    )
                     if recover:
                         # Native rollback has completed on the writable handle;
                         # semantic admission itself must still be read-only.
                         connection.execute("PRAGMA query_only=ON")
-                    records = LibraryRecords(connection, metadata.generation)
+                    records = LibraryRecords(
+                        connection, metadata.generation, products=self.products
+                    )
                     result = operation(records)
                     if records.changed:
                         connection.execute(
@@ -67,7 +74,7 @@ class SqliteLibrary:
                 # The failed read-only connection is already closed. Let SQLite
                 # acquire its recovery locks and restore the hot journal using
                 # mode=rw (never create). No application DML, reset or migration.
-                self.database.admit_journal_recovery()
+                self.database._admit_journal_recovery(expected_version=self.schema_version)
                 return self._transaction(operation, write=False, startup=True, recover=True)
             raise LibraryStorageError("library_unavailable") from None
         except OSError:
@@ -94,7 +101,7 @@ class SqliteLibrary:
     def prepare(self, command, *args, **kwargs):
         """Reserve a bounded retry token before submitting an explicit new action."""
         _off_loop()
-        _, fingerprint = library_receipts.request(command, args, kwargs)
+        _, fingerprint = library_receipts.request(command, args, kwargs, products=self.products)
         return self._transaction(
             lambda records: library_receipts.reserve(records, fingerprint), write=True
         )
@@ -102,7 +109,9 @@ class SqliteLibrary:
     def execute(self, token, command, *args, **kwargs):
         """Commit once or return original metadata; never replay an expired token."""
         _off_loop()
-        arguments, fingerprint = library_receipts.request(command, args, kwargs)
+        arguments, fingerprint = library_receipts.request(
+            command, args, kwargs, products=self.products
+        )
         return self._transaction(
             lambda records: library_receipts.execute(
                 records, token, command, arguments, fingerprint, new_id=self.new_id, now=self.now
@@ -129,6 +138,7 @@ class SqliteLibrary:
         include_details=False,
         backwards=False,
         recent=False,
+        product="Flagship",
     ):
         """Read a stable bounded metadata page, rejecting changed generations."""
         return self._transaction(
@@ -141,18 +151,29 @@ class SqliteLibrary:
                 include_details=include_details,
                 backwards=backwards,
                 recent=recent,
+                product=self._page_product(product),
             ),
             write=False,
         )
 
-    def page_categories(self, *, limit=32, cursor=None, include_counts=False):
+    def page_categories(self, *, limit=32, cursor=None, include_counts=False, product="Flagship"):
         """Page active categories in persisted order, with protected Saved last."""
         return self._transaction(
             lambda records: library_pages.page(
-                records, categories=True, limit=limit, cursor=cursor, include_counts=include_counts
+                records,
+                categories=True,
+                limit=limit,
+                cursor=cursor,
+                include_counts=include_counts,
+                product=self._page_product(product),
             ),
             write=False,
         )
+
+    def _page_product(self, product):
+        if product not in ("Flagship", "Note") or (product == "Note" and not self.products):
+            raise LibraryError("invalid_product")
+        return product if self.products else None
 
     def get_playground(self):
         """Read the one committed virtual Current board, not saved-item content."""
@@ -177,15 +198,15 @@ class SqliteLibrary:
         identity = _identity(identity)
         return self._transaction(lambda records: records.category(identity), write=False)
 
-    def find_name(self, name):
-        """Read at most one active collision across all Flagship categories."""
+    def find_name(self, name, *, product="Flagship"):
+        """Read at most one active collision in the selected product."""
+        self._page_product(product)
         key = comparison_key(normalize_name(name)).encode("utf-8")
 
         def read(records):
             rows = records.connection.execute(
-                "SELECT id FROM items WHERE trashed=0 AND device_type='Flagship' "
-                "AND name_key=? LIMIT 2",
-                (key,),
+                "SELECT id FROM items WHERE trashed=0 AND device_type=? AND name_key=? LIMIT 2",
+                (product, key),
             ).fetchall()
             if len(rows) > 1:
                 raise LibraryStorageError("invalid_library_store")

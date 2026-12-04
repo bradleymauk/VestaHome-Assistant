@@ -40,6 +40,8 @@ export class VestaHomeView extends HTMLElement {
     observeDashboardContext(value);
     const previous=this._hass;
     const changed = this._hass?.connection !== value.connection;
+    if(!changed&&(previous?.user?.id!==value.user?.id||previous?.user?.is_admin!==value.user?.is_admin))
+      this.notePlayground?.reset();
     if (changed) {
       this.retireConnectionViews();this.boardSettings=null;this.stopCurrentMotion();this.stopPreview?.();
       this.loadGeneration++;this.loading=false;this.session.disconnect();this.capabilities=null;
@@ -55,6 +57,7 @@ export class VestaHomeView extends HTMLElement {
   get hass() { return this._hass; }
   connectedCallback() { scheduleAccentRefresh(this);globalThis.addEventListener?.('hashchange',this.settingsLinkHandler);globalThis.addEventListener?.('location-changed',this.settingsLinkHandler);this.startCurrentMotion();if (this._hass) this.load();this.settingsLinkHandler(); }
   retireConnectionViews(){
+    this.notePlayground?.reset();
     this.startupRecovery?.stop();this.liveFavorite?.disconnect();this.metadataWatch?.stop();this.metadataWatch=null;
     this.nativeRoomRefresh?.disconnect();this.initialRoomSetup?.disconnect();this.settingsPanel?.disconnect();
     this.libraryPanel?.disconnect();this.historyPanel?.disconnect();this.schedulePanel?.disconnect();
@@ -74,7 +77,7 @@ export class VestaHomeView extends HTMLElement {
       if (!this.isConnected || generation !== this.loadGeneration) return;
       reading = false;
       this.capabilities = capabilities;
-      this.workspaceFailure=capabilities.boards.length?null:(['setup_error','setup_retry','not_configured'].includes(capabilities.setup_status)?capabilities.setup_status:'setup_error');
+      this.workspaceFailure=capabilities.boards.length||capabilities.has_hidden_boards?null:(['setup_error','setup_retry','not_configured'].includes(capabilities.setup_status)?capabilities.setup_status:'setup_error');
       this.boardSettings=null;
       this.values = new Set(capabilities.logical_values);
       this.draft ||= new Draft(capabilities.glyphs);
@@ -82,14 +85,14 @@ export class VestaHomeView extends HTMLElement {
       this.build();
       this.startCurrentMotion();
       const requested = this.config?.entry_id || this.entryId || new URLSearchParams(location.search).get('entry_id') || capabilities.preferred_entry_id;
-      const entry = capabilities.boards.find(b=>b.entry_id === requested) || (!requested ? capabilities.boards[0] : null);
+      const entry = capabilities.boards.find(b=>b.entry_id === requested) || (!requested||capabilities.has_hidden_boards&&this.hasAttribute('workspace')&&!this.config?.entry_id ? capabilities.boards[0] : null);
       if (entry) {
         this.entryId = entry.entry_id;
         this.applyBoardAppearance();
         if (this.picker) this.picker.value = this.entryId;
         this.syncBoardHeading();
         await this.session.connect(this._hass,this.entryId,this.values,{retry:Boolean(this.syncWorkspaceError)});
-      } else { this.session.disconnect({preserveState:true}); this.session.setNotice('No selected board is loaded. Check integration settings, then Reconnect.',true); }
+      } else { this.session.disconnect({preserveState:true}); this.session.setNotice(capabilities.has_hidden_boards?'No visible board is selected. Manage board visibility in Settings.':'No selected board is loaded. Check integration settings, then Reconnect.',true); }
       this.update();
       this.settingsLinkHandler();
       if(this.hasAttribute('workspace')){

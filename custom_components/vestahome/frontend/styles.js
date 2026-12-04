@@ -354,6 +354,10 @@ export const styles = `
   .board-action-rail svg,.action-rail svg { width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round; }
   .board { display:grid; grid-template-columns:repeat(22,minmax(0,1fr)); grid-template-rows:repeat(6,minmax(0,1fr)); gap:2px; padding:9px; border-radius:6px; background:#131516; container-type:inline-size; }
   .cell { aspect-ratio:1.03; min-width:0; display:grid; place-items:center; color:#f3f1e9; background:var(--vh-bit-surface,linear-gradient(#303233 49%,#252728 49%)); font:500 clamp(10px,2.2cqw,20px)/1 ui-monospace,monospace; border-radius:1px; }
+  .note-playground .note-grid{display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:3px;padding:8px;background:#000;container-type:inline-size;}
+  .note-playground .note-grid>.cell{padding:0;min-height:0;min-width:0;font-size:clamp(10px,4cqw,24px);}
+  .note-playground .note-grid>[aria-pressed="true"]{outline:2px solid var(--vh-text-accent);outline-offset:-2px;}
+  .note-playground{box-sizing:border-box;width:min(540px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;}
   :host([preview-style="simple"]),[data-preview-style="simple"]{--vh-bit-surface:#2b2e30;--vh-bit-white-surface:#f1f0e9;}
   [data-preview-style="realistic"]{--vh-bit-surface:linear-gradient(#303233 49%,#252728 49%);--vh-bit-white-surface:linear-gradient(#f7f6f0 49%,#ecebe5 49%);}
   :host([finish="White"]) .board { background:#d4d3cb; } :host([finish="White"]) .cell { color:#222526; background:var(--vh-bit-white-surface,linear-gradient(#f7f6f0 49%,#ecebe5 49%)); }
@@ -540,6 +544,7 @@ export const styles = `
   .history-panel[open]{display:flex;flex-direction:column;gap:8px}
   .history-panel [data-entries] { display:grid;gap:6px;flex:1;min-height:0;align-content:start;overflow:auto; }
   .history-panel .board.rotation-history-preview {display:block;aspect-ratio:auto;grid-template-columns:none;max-width:none;width:100%;box-sizing:border-box;background:transparent;padding:0;}
+  .board.history-note-frame {grid-template-columns:repeat(15,minmax(0,1fr));aspect-ratio:5;}
   .rotation-history-preview [data-thumbnail]>.author-preview{right:-3px;bottom:-4px;pointer-events:auto;}
   .history-panel [data-entries] button { text-align:left;overflow-wrap:anywhere; }
   .settings-board-card:focus-within{outline:2px solid var(--vh-text-accent);outline-offset:-2px}

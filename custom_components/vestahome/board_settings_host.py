@@ -20,6 +20,26 @@ ERRORS = frozenset(
 )
 
 
+def board_visible(hass, entry_id):
+    """Retain the visibility fence while an interrupted Hide awaits recovery."""
+    owner = hass.data.get(DATA_KEY)
+    return owner is None or (
+        owner.state.is_visible(entry_id)
+        and (owner.management is None or entry_id not in owner.management.transaction.hiding)
+    )
+
+
+def board_visibility_stamp(hass, entry_id):
+    """A Hide retires all older admission proofs even when followed by Show."""
+    owner = hass.data.get(DATA_KEY)
+    transaction = (
+        owner.management.transaction if owner is not None and owner.management is not None else None
+    )
+    if transaction is None:
+        return None
+    return transaction, transaction.visibility_generation.get(entry_id, 0)
+
+
 def settings_snapshot(state, boards):
     """Private UI metadata only, never a synchronization or credential record."""
     profiles = dict(state.profiles)
@@ -169,7 +189,21 @@ async def async_setup_board_settings(hass):
     from .board_native import NativeBoards
     from .board_save_journal import BoardSaveJournal
     from .board_save_transaction import CombinedBoardSave
+    from .domain.library import LibraryError
+    from .library_host import DATA_KEY as LIBRARY_KEY
     from .native_attribution import record_save
+
+    async def pause_schedules(identities, admission):
+        library = hass.data.get(LIBRARY_KEY)
+        runtime = getattr(library, "scheduler", None)
+        if runtime is None or runtime.closed:
+            raise BoardSettingsError("board_save_recovery_required")
+        admission()
+        try:
+            await runtime.pause_for_visibility(identities)
+        except LibraryError as error:
+            raise BoardSettingsError("board_save_recovery_required") from error
+        admission()
 
     native = NativeBoards(hass)
     owner.management = BoardManagement(
@@ -180,6 +214,7 @@ async def async_setup_board_settings(hass):
             hass.async_add_executor_job,
             native,
             lambda intent: record_save(hass, intent),
+            pause_schedules=pause_schedules,
         ),
         native,
     )

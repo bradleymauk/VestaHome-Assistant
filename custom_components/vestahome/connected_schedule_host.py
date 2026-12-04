@@ -9,7 +9,14 @@ from uuid import uuid4
 from .connected_library_authority import ServerActor
 from .connected_role_store import canonical
 from .domain.connected_access import Resource, evaluate
-from .domain.connected_scheduling import project, quiet_from_shared, require, resource, signature
+from .domain.connected_scheduling import (
+    approved,
+    project,
+    quiet_from_shared,
+    require,
+    resource,
+    signature,
+)
 from .domain.scheduling import ScheduleError, definition, instant, is_quiet
 from .publication_author import ASSISTANT_ACTOR, assistant_group
 from .schedule_store import RESTORE_HOLD
@@ -331,7 +338,8 @@ class ConnectedScheduleHost:
         """Portable selectable identities; native bindings and endpoints stay local."""
         document = settings.document()
         profiles = document.get("boards", document.get("appearances", []))
-        available = self.bindings().available
+        binding = self.bindings()
+        visible = self.library.scheduler.target_visible
         result = [
             dict(
                 id=profile["board"],
@@ -339,9 +347,9 @@ class ConnectedScheduleHost:
                 special_bit=profile.get("special_bit", "Heart"),
             )
             for profile in profiles
-            if profile["board"] in available
+            if profile["board"] in binding.available and visible(binding.native[profile["board"]])
         ]
-        if self._virtual is not None:
+        if self._virtual is not None and visible(self._virtual.native):
             result.append(
                 dict(
                     id=self._virtual.identity,
@@ -514,14 +522,14 @@ class ConnectedScheduleHost:
         store = self.store
         change = request["change"]
         op = change["op"]
-        if op not in {"create", "edit", "delete", "delete_selected"}:
+        if op not in {"create", "edit", "delete", "delete_selected", "resume"}:
             raise ScheduleError("invalid_schedule_request")
         deleting = op in {"delete", "delete_selected"}
         private, confirmed = request["private"], request["confirmed"]
         source_generation = None
         row = None
         native = None
-        if not deleting:
+        if not deleting and op != "resume":
             fields = definition(change["definition"])
             from .domain.publication_content import decode
             from .domain.rotations import BoardRotation
@@ -534,7 +542,9 @@ class ConnectedScheduleHost:
                     raise ScheduleError("connected_unauthorized")
                 await self.library.connected_rotations.validate_sources(access, rotation)
             native = self.native(fields["target_id"])
-            if self.library.scheduler.resolve(native) is None:
+            if self.library.scheduler.resolve(
+                native
+            ) is None or not self.library.scheduler.target_visible(native):
                 raise ScheduleError("target_unavailable")
 
         def authorize(state):
@@ -565,11 +575,22 @@ class ConnectedScheduleHost:
                 if not confirmed:
                     raise ScheduleError("connected_confirmation_required")
                 return
+            if op == "resume":
+                if private or confirmed or request.get("rotation", False):
+                    raise ScheduleError("invalid_schedule_request")
+                return
             if self.native(change["definition"]["target_id"]) != native:
                 raise ScheduleError("target_unavailable")
             state["quiet"] = quiet
 
         def decorate(entry):
+            if op == "resume":
+                due = instant(entry["local"], timezone)
+                if not approved(entry):
+                    if due is not None and is_quiet(quiet, due, timezone):
+                        raise ScheduleError("quiet_hours")
+                    entry["ownership"]["approval"] = None
+                return
             if op == "create":
                 from .connected_board_savers import capture, capture_rotation
 
@@ -640,6 +661,15 @@ class ConnectedScheduleHost:
                 authorize=authorize,
                 decorate=decorate,
                 before_commit=commit,
+                **(
+                    {
+                        "is_visible": lambda target: self.library.scheduler.target_visible(
+                            self.native(target)
+                        )
+                    }
+                    if op == "resume"
+                    else {}
+                ),
             )
         )
 

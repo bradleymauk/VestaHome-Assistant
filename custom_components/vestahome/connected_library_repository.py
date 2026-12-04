@@ -19,7 +19,7 @@ from .domain.catalog_library import CatalogOverlay, CatalogReview
 from .domain.connected_ownership import Ownership
 from .domain.library import LibraryCategory, LibraryError, LibraryItem
 from .domain.library_names import comparison_key, normalize_name
-from .domain.message import LogicalMessage
+from .domain.message import LogicalMessage, NoteMessage
 from .gateway_approvals import ApprovalError
 from .library_catalog_repository import CatalogRepository
 from .library_database import LibraryStorageError
@@ -43,6 +43,8 @@ def fingerprint(actor, command, arguments):
             return {"tags": list(value.display)}
         if isinstance(value, LogicalMessage):
             return json.loads(value.to_json())
+        if isinstance(value, NoteMessage):
+            return {"product": "Note", "frame": value.to_data()}
         if type(value) is CatalogReview:
             return {field.name: encode(getattr(value, field.name)) for field in fields(value)}
         if type(value) is dict:
@@ -60,6 +62,17 @@ def fingerprint(actor, command, arguments):
     if len(data) > library_receipts.REQUEST_BYTES:
         raise LibraryError("operation_too_large")
     return hashlib.sha256(data).digest()
+
+
+def is_connected_repository(repository):
+    """Recognize the two supported role-bound owners without admitting arbitrary subclasses."""
+    if type(repository) is ConnectedLibraryRepository:
+        return True
+    if not isinstance(repository, ConnectedLibraryRepository):
+        return False
+    from .connected_library_product_upgrade import ProductConnectedLibraryCandidate
+
+    return type(repository) is ProductConnectedLibraryCandidate
 
 
 class ConnectedLibraryRepository(CatalogRepository):
@@ -173,6 +186,10 @@ class ConnectedLibraryRepository(CatalogRepository):
                 "INSERT INTO connected_operations VALUES (?,?,?,?,?)",
                 (token.sequence, access.actor.digest, access.revision, generation, int(warning)),
             )
+            if catalog.records.products and catalog.records.product_scope == "Note":
+                catalog.connection.execute(
+                    "INSERT INTO note_library_operations VALUES (?)", (token.sequence,)
+                )
             return token, warning
 
         return self._run_authorized_transaction(
@@ -199,6 +216,12 @@ class ConnectedLibraryRepository(CatalogRepository):
         ).fetchone()
         if row is None or row[0] != access.actor.digest:
             raise LibraryError("connected_unauthorized")
+        if catalog.records.products:
+            note = catalog.connection.execute(
+                "SELECT 1 FROM note_library_operations WHERE sequence=?", (token.sequence,)
+            ).fetchone()
+            if bool(note) != (catalog.records.product_scope == "Note"):
+                raise LibraryError("operation_mismatch")
         return digest, payload, row
 
     def execute(
@@ -458,7 +481,7 @@ class ConnectedLibraryRepository(CatalogRepository):
         outcome = self._transaction(
             operation, write=True, before_commit=before_commit, access=access
         )
-        if pending_change is not None:
+        if pending_change is not None and self._share_peer_change():
             with self.peer_changes_lock:
                 self.peer_changes.append(pending_change)
         if saved_delete_delta and category_delta is None:
@@ -472,6 +495,9 @@ class ConnectedLibraryRepository(CatalogRepository):
                 )
             log_saved_delete_delta_omission(omission_reason)
         return (outcome, category_delta) if include_category_delta else outcome
+
+    def _share_peer_change(self):
+        return True
 
     def reconcile(self, access, token):
         def operation(catalog):

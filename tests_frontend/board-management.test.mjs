@@ -152,7 +152,11 @@ test('Address checks never paint obsolete results into a changed input or replac
 
 test('Playground has native Area editing but no physical Test/Delete controls or notification checkbox',()=>dom(()=>{
   const {panel,nodes}=fixture();panel.adopt(boardManagementSnapshot(snapshot()));const cards=nodes.get('[data-board-rows]').children;
-  assert.equal(cards[0].children[2].children.filter(child=>child.tagName==='button').length,4);assert.equal(cards[1].children[2].children.filter(child=>child.tagName==='button').length,2);assert.equal(panel.fields.get('playground').area.disabled,false);
+  const titles=card=>card.children[2].children.filter(child=>child.tagName==='button').map(button=>button.title);
+  assert.ok(titles(cards[0]).includes('hide'));assert.ok(titles(cards[1]).includes('hide'));
+  assert.ok(titles(cards[0]).includes(T.test));assert.ok(titles(cards[0]).some(title=>title?.startsWith(T.remove+' ')));
+  assert.ok(!titles(cards[1]).includes(T.test));assert.ok(!titles(cards[1]).some(title=>title?.startsWith(T.remove+' ')));
+  assert.equal(panel.fields.get('playground').area.disabled,false);
   panel.editing='playground';panel.draw();const labels=nodes.get('[data-board-rows]').children[1].children[3].children.find(child=>(child.className||'').split(' ').includes('settings-board-editor-fields')).children.filter(child=>child.tagName==='label').map(child=>child.textContent);
   assert.ok(labels.includes(T.area));assert.ok(!labels.includes(T.polling));assert.ok(!labels.some(label=>/subscrib|notif/i.test(label)));
 }));

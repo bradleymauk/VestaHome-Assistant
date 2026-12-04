@@ -4,13 +4,14 @@ import json
 from functools import partial
 
 from .connected_library_authority import ConnectedAuthority, ServerActor
-from .connected_library_repository import ConnectedLibraryRepository
+from .connected_library_repository import is_connected_repository
 from .connected_library_wire import (
     BoardSettingsRequest,
     HistoryRequest,
     ManagementRequest,
     MergeRequest,
     NativeBoardEditRequest,
+    NoteRequest,
     PhysicalImportRequest,
     PublicationRequest,
     QuietRequest,
@@ -22,6 +23,7 @@ from .connected_management_host import ConnectedManagement
 from .connected_settings_policy import RoleFence
 from .domain.library import LibraryError
 from .domain.shared_settings import SharedSettings, SharedSettingsError
+from .gateway_approvals import ApprovalError
 from .gateway_commit_fence import CommitFence
 from .library_installation import InstallationRepository
 from .library_read_timing import scheduled_read
@@ -42,6 +44,10 @@ def read_only_request(payload):
         in {
             "binding",
             "policy",
+            "note_pair_current",
+            "note_pair_original",
+            "note_history_list",
+            "note_history_get",
             "categories",
             "board_category_counts",
             "items",
@@ -72,7 +78,7 @@ def attach(service, store, before_commit):
     repository = service._repository
     if type(repository) is InstallationRepository:
         repository = repository.repository
-    if type(repository) is not ConnectedLibraryRepository:
+    if not is_connected_repository(repository):
         raise LibraryError("unsupported_connected_library")
     if (
         store.path.parent != repository.database._path.parent
@@ -228,6 +234,10 @@ class ConnectedLibraryHost:
             )
             if type(result) is str and json.loads(payload)["op"] == "policy":
                 document = json.loads(result)
+                if json.loads(payload).get("note_library") == 1 and callable(
+                    getattr(self.repository, "query_product", None)
+                ):
+                    document["result"]["note_library_version"] = 1
                 if library.connected_rotations is not None:
                     document["result"]["rotation_execution"] = 1
                 if getattr(getattr(library, "refresh_changes", None), "enabled", False):
@@ -311,6 +321,11 @@ class ConnectedLibraryHost:
                     ),
                     separators=(",", ":"),
                 )
+            elif type(result) is NoteRequest:
+                result = json.dumps(
+                    dict(version=2, result=await self._note(result, current, fence)),
+                    separators=(",", ":"),
+                )
             elif type(result) is TargetRequest:
                 from .connected_target_current import read as read_current
                 from .connected_targets import read as read_targets
@@ -367,6 +382,50 @@ class ConnectedLibraryHost:
         finally:
             fence.retire()
             service._gateway_fences.discard(fence)
+
+    async def _note(self, note, admission, fence):
+        owner = getattr(self.library, "note_playground", None)
+        if owner is None:
+            raise LibraryError("publication_target_unavailable")
+
+        async def check():
+            admission()
+            policy = await self._call(partial(self.repository.query, note.access, {"op": "policy"}))
+            admission()
+            if policy["collection"] != note.request["collection"]:
+                raise LibraryError("connected_library_changed")
+            if note.request["op"] == "note_pair_publish" and self.library.service.backup_paused:
+                raise LibraryError("library_busy")
+
+        def before_commit():
+            note.access.check()
+            try:
+                fence.claim()
+            except ApprovalError:
+                raise LibraryError("connected_unauthorized") from None
+            note.access.check()
+
+        try:
+            if note.request["op"].startswith("note_history_"):
+                from .connected_history import read_note
+
+                await check()
+                result = await self._call(partial(read_note, self, note))
+                await check()
+                return result
+            from .publication_author import computer_actor
+
+            return await owner.paired(
+                note.request,
+                note.access.actor.digest.hex(),
+                check,
+                publisher=computer_actor(note.access.actor.client),
+                before_commit=before_commit,
+            )
+        except LibraryError:
+            raise
+        except OSError, ValueError:
+            raise LibraryError("publication_target_unavailable") from None
 
     async def _quiet(self, quiet, admission, fence):
         service = self.library.service

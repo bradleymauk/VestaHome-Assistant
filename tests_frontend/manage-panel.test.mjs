@@ -22,10 +22,24 @@ test('Both managed panels keep their original footer outside the rounded collect
 function fixture(){
   const manager=Object.create(ManagePanel.prototype),events=[],tabs=['scheduled','history'].map(name=>({dataset:{manageTab:name},setAttribute(key,value){this[key]=value;}}));
   manager.heading={textContent:''};
-  manager.dialog={open:false,querySelectorAll:()=>tabs,showModal(){this.open=true;events.push('window');},close(){this.open=false;}};
+  manager.dialog={open:false,querySelectorAll:()=>tabs,querySelector:()=>tabs[0],showModal(){this.open=true;events.push('window');},close(){this.open=false;}};
   for(const name of ['scheduled','history'])manager[name]={working:false,dialog:{open:false,close(){this.open=false;events.push('close '+name);}},q:()=>({click:()=>events.push('dismiss '+name)}),async open(...args){this.dialog.open=true;events.push({name,args});}};
   return {manager,events,tabs};
 }
+
+test('Note opens only the existing History owner and cannot activate Schedule',async()=>{
+  const {manager,events,tabs}=fixture(),trigger={};
+  manager.workspace={isConnected:true,_hass:{connection:{}}};
+  await manager.openHistoryForNote(trigger);
+  assert.equal(manager.noteHistoryOpener,trigger);
+  assert.equal(manager.history.readOnlyNote,true);
+  assert.equal(tabs[0].hidden,true);
+  await manager.open('scheduled');
+  assert.deepEqual(events,['window',{name:'history',args:[true]}]);
+  manager.endNoteHistory();
+  assert.equal(manager.history.readOnlyNote,false);
+  assert.equal(tabs[0].hidden,false);
+});
 
 test('History reads on observation while visible and drops its subscription on close',async()=>{
   const {manager}=fixture(),connection=observationConnection();let reads=0;

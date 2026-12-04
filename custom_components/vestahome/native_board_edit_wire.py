@@ -10,6 +10,8 @@ from .domain.shared_board_profiles import validate_profiles
 
 def parse(value):
     op = value["op"]
+    if op.startswith("native_board_edit_visibility_"):
+        return visibility(value)
     if op not in {
         "native_board_edit_review",
         "native_board_edit_commit",
@@ -55,3 +57,25 @@ def parse(value):
             raise LibraryError("invalid_library_request")
         result["review"] = value["review"]
     return result
+
+
+def visibility(value):
+    op = value["op"]
+    action = op.removeprefix("native_board_edit_visibility_")
+    fields = {"version", "op", "collection", "operation", "target"}
+    if action == "commit":
+        fields |= {"baseline", "visible"}
+    if action not in {"review", "commit", "original"}:
+        raise LibraryError("invalid_operation")
+    wire.fields(value, fields)
+    result = {key: _identity(value[key]) for key in ("collection", "operation", "target")}
+    if action == "commit":
+        baseline = value["baseline"]
+        if (
+            type(value["visible"]) is not bool
+            or type(baseline) is not str
+            or re.fullmatch(r"[a-f0-9]{64}", baseline) is None
+        ):
+            raise LibraryError("invalid_library_request")
+        result.update(baseline=baseline, visible=value["visible"])
+    return dict(op=op, **result)

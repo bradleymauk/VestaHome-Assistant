@@ -94,3 +94,48 @@ rejects a rolled-back five until explicit upgrade or the earlier compatible
 product is selected. Stopped-host declarations, private file permissions, disk
 durability and real Linux/HA install/restart acceptance remain operator/platform
 responsibilities. Disposable crash probes do not certify physical power loss.
+
+## Connected Note Library schema seven to nine (BACK-121)
+
+On the Note branch, normal startup admits a prepared schema-nine connected
+Library. Prepare and switch it explicitly with the commands below. Stop HA
+Core and close connected clients before staging, and keep them stopped through
+cutover and any immediate rollback. The flags are operator declarations.
+Run the commands from the reviewed HA source root using its pinned Python.
+
+Use the absolute path to the existing VestaHome data directory and a new,
+private workspace elsewhere. Obtain a full sealed content backup separately
+if you also need to recover History, Schedule, or other stores.
+
+```text
+python -B -W error -m custom_components.vestahome.content_admin stage-note-library --directory /offline/vestahome --workspace /offline-backups/note-upgrade --host-stopped --clients-closed
+```
+
+Staging writes original and candidate copies of `library.sqlite3`,
+`roles.json`, and `roles.registered`. It validates both database and role
+bindings, compares the existing logical rows and receipts, and checks that the
+only data changes are the one-step generation advance and the new empty Note
+operation table. Keep the returned `plan_id` and both private copies. A
+workspace without the completed manifest cannot be used for cutover.
+
+```text
+python -B -W error -m custom_components.vestahome.content_admin upgrade-note-library --directory /offline/vestahome --workspace /offline-backups/note-upgrade --plan-id <plan-id> --host-stopped --clients-closed --confirm
+```
+
+Cutover checks that the current database and both role files still match the
+staged original. It validates a temporary copy on the target volume and
+atomically replaces the database file. The two role files stay in place.
+A failed replacement leaves the original readable. If the process stops or the
+result is lost, use the same plan to retry. An exact completed cutover reports
+`note_library_cutover_already_applied`.
+
+```text
+python -B -W error -m custom_components.vestahome.content_admin rollback-note-library --directory /offline/vestahome --workspace /offline-backups/note-upgrade --plan-id <plan-id> --host-stopped --clients-closed --confirm
+```
+
+Rollback restores the exact original SQLite bytes only while the installed
+database and roles still match the staged schema-nine pair. A later write,
+pending reservation, or role change blocks rollback. Keep the newer data for
+a separately reviewed recovery. An interrupted attempt may leave a private
+`.note-cutover-*` scratch directory. Retry with the same sealed plan and keep
+the scratch directory separate from the selected database and roles.

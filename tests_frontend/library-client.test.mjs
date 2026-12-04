@@ -355,6 +355,7 @@ test('Original point reads and reviews reject mixed ownership, invalid links, co
   const original={id,name:'Candle',revision:'2',category_id:id,is_original:true,device_type:'Flagship',message,hidden:false,purged:false,replacement_id:null};
   let reply=original;const {client,calls}=harness(()=>reply);client.catalog=true;
   assert.equal((await client.detail({id,is_original:true})).id,id);assert.equal(JSON.parse(calls[0].payload).op,'get_original');
+  reply={...original,device_type:'Note'};await assert.rejects(client.get(id,'get_original'),{code:'invalid_library_response'});
   reply={...original,is_original:false};await assert.rejects(client.get(id,'get_original'),{code:'invalid_library_response'});
   reply={...original,hidden:false,purged:true};await assert.rejects(client.get(id,'get_original'),{code:'invalid_library_response'});
   reply=review;assert.equal((await client.originalReview('Candle',true)).generation,'9007199254740993');

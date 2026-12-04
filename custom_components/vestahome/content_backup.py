@@ -19,6 +19,8 @@ from uuid import UUID, uuid4
 from . import connected_role_backup, shared_settings_backup
 from .attribution_store import AttributionStore
 from .board_settings_store import _plain
+from .connected_library_repository import is_connected_repository
+from .domain.history import HistoryError
 from .domain.library import LibraryError
 from .domain.scheduling import ScheduleError
 from .history_installation import HistoryInstallation
@@ -30,6 +32,7 @@ from .library_installation import InstallationRepository
 from .native_removals import FILENAME as REMOVALS
 from .native_removals import MAX_BYTES as REMOVAL_BYTES
 from .native_removals import NativeRemovals
+from .note_history_candidate import validate_backup_binding
 from .schedule_store import RESTORE_HOLD, ScheduleStore
 from .template_store import TemplateStore
 from .user_profiles import UserProfiles
@@ -195,7 +198,7 @@ def _admit(directory, files, check=None):
         raise BackupError("content_store_changed")
     library = InstallationRepository(directory / DATABASES[0])
     metadata = library.validate_startup()
-    connected = getattr(library.repository, "schema_version", None) == 7
+    connected = is_connected_repository(library.repository)
     roles = connected_role_backup.FILENAME in files
     if connected != roles:
         raise BackupError("connected_policy_backup_required")
@@ -207,11 +210,16 @@ def _admit(directory, files, check=None):
     else:
         current = library.get_playground()
     history = None
+    owner = None
     if DATABASES[1] in files:
         owner = HistoryInstallation(directory / DATABASES[1])
         history = owner.validate_startup()
     templates = TemplateStore(directory / DATABASES[2]).snapshot()
     schedules = ScheduleStore(directory / DATABASES[3]).snapshot()
+    try:
+        validate_backup_binding(owner.repository if owner is not None else None, history, schedules)
+    except HistoryError, ValueError:
+        raise BackupError("invalid_note_schedule_ledger") from None
     settings = (
         shared_settings_backup.snapshot(directory, metadata.collection_id)
         if shared_settings_backup.DATABASE in files

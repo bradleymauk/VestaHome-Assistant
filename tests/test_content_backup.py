@@ -7,26 +7,39 @@ import sqlite3
 import subprocess
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from uuid import uuid4
 
 from test_history_repository import capture
 from test_scheduling import NOW, definition, request
 
 from custom_components.vestahome import content_backup as backup
 from custom_components.vestahome.board_provisioning_store import BoardProvisioningStore
+from custom_components.vestahome.content_admin import _schedule_review
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+from custom_components.vestahome.domain.history import HistoryError
 from custom_components.vestahome.domain.scheduling import ScheduleError
 from custom_components.vestahome.history_installation import HistoryInstallation
 from custom_components.vestahome.history_publication import publish_playground
+from custom_components.vestahome.library_host import LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
 from custom_components.vestahome.library_repository import SqliteLibrary
+from custom_components.vestahome.note_history_candidate import (
+    NoteHistoryStore,
+    open_installed_note,
+    prepare_offline_candidate,
+)
+from custom_components.vestahome.note_playground import TARGET_ID, NotePlayground
 from custom_components.vestahome.schedule_store import RESTORE_HOLD, ScheduleStore
 from custom_components.vestahome.shared_settings_store import SharedSettingsStore
 from custom_components.vestahome.template_store import TemplateStore
+from tests.test_gateway_guarded_ledger import PollingWorkerLoop
+from tests.test_note_playground import ACTOR, frame_with
 from tests.test_shared_settings import BOARD, BOARDS, ZONES, Permit, next_state, profile_state
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -140,6 +153,168 @@ class ContentCases:
 
     def seal(self):
         return backup.backup(self.data, self.destination)
+
+    def test_mixed_note_and_flagship_backup_restores_receipt_and_paused_schedule(self):
+        self.populate()
+        prepare_offline_candidate(self.history.repository)
+        pool = self.enterContext(ThreadPoolExecutor(max_workers=1))
+
+        async def execute(call):
+            future = pool.submit(call)
+            async with asyncio.timeout(15):
+                while not future.done():
+                    await asyncio.sleep(0.001)
+            return future.result()
+
+        adapter = NoteHistoryStore(self.history.repository, self.schedules, execute=execute)
+        adapter.migrate_shared_schedules()
+        collection = self.library.validate_startup().collection_id
+        operation = str(uuid4())
+        frame = frame_with("Heart")
+        publish = dict(
+            op="note_pair_publish",
+            collection=collection,
+            operation=operation,
+            revision=0,
+            frame=frame,
+        )
+
+        async def admitted():
+            pass
+
+        async def configure():
+            note = NotePlayground(adapter)
+            result = await note.paired(publish, ACTOR, admitted, publisher="synthetic_author")
+            schedule = await note.change_schedule(
+                result["revision"],
+                "create",
+                NOW,
+                local="2026-10-19T12:01",
+                repeat="once",
+                timezone="UTC",
+                proposed=frame_with("Red"),
+            )
+            await note.set_preferences(schedule["revision"], visible=False)
+            return result
+
+        with asyncio.Runner(loop_factory=PollingWorkerLoop) as runner:
+            published = runner.run(configure())
+            repository = self.history.repository
+
+            def break_binding(connection, state):
+                payload = connection.execute(
+                    "SELECT payload FROM note_state WHERE singleton=1"
+                ).fetchone()[0]
+                foreign = json.loads(payload) | {"schedule_ledger": str(uuid4())}
+                adapter._write_state(connection, json.dumps(foreign))
+                repository._advance(connection, state, state.revision)
+                return payload
+
+            original_payload = repository._run(break_binding, write=True)
+            with self.assertRaisesRegex(backup.BackupError, "invalid_note_schedule_ledger"):
+                self.seal()
+            self.assertFalse(self.destination.exists())
+
+            def repair_binding(connection, state):
+                adapter._write_state(connection, original_payload)
+                repository._advance(connection, state, state.revision)
+
+            repository._run(repair_binding, write=True)
+            sealed = self.seal()
+            self.assertEqual(backup.validate_backup(self.destination), sealed)
+            identity = backup.restore_backup(self.destination, self.restored)
+            with (
+                patch.object(backup.os, "replace", side_effect=OSError),
+                self.assertRaises(backup.BackupError),
+            ):
+                backup.activate_restore(self.restored, identity, confirm=True)
+            self.assertTrue((self.restored / backup.PENDING).is_file())
+            backup.activate_restore(self.restored, identity, confirm=True)
+            summary = _schedule_review(self.restored)
+            self.assertTrue(summary["execution_held"])
+            self.assertEqual(summary["note_counts"], {"active": 0, "paused": 1, "missed": 0})
+            library = InstallationRepository(self.restored / "library.sqlite3")
+            library.validate_startup()
+            self.assertEqual(library.get_playground(), self.current)
+            history = HistoryInstallation(self.restored / "history.sqlite3")
+            history.validate_startup()
+            restored_ledger = ScheduleStore(self.restored / "schedules.sqlite3")
+            self.assertEqual(
+                restored_ledger.snapshot()["entries"], self.schedules.snapshot()["entries"]
+            )
+            qualified = NOW + timedelta(minutes=2)
+            due = NOW + timedelta(minutes=4)
+            future = due.strftime("%Y-%m-%dT%H:%M")
+            foreign = ScheduleStore(self.restored / "foreign-schedules.sqlite3")
+            foreign.initialize()
+
+            async def start(ledger):
+                host = LibraryHost(
+                    InstallationRepository(self.restored / "library.sqlite3"),
+                    execute,
+                    history=HistoryInstallation(self.restored / "history.sqlite3"),
+                    schedules=ledger,
+                )
+                await host.async_start()
+                self.assertIsNone(host.error)
+                self.assertIsNone(host.history_error)
+                return host
+
+            async def reject_foreign():
+                host = await start(foreign)
+                try:
+                    with self.assertRaisesRegex(HistoryError, "invalid_note_schedule_ledger"):
+                        await open_installed_note(host.service)
+                finally:
+                    await host.async_stop(None)
+
+            async def verify_hold():
+                host = await start(restored_ledger)
+                try:
+                    restored = await open_installed_note(host.service)
+                    snapshot = await restored.snapshot()
+                    shown = await restored.set_preferences(snapshot["revision"], visible=True)
+                    paused = await restored.schedules()
+                    self.assertEqual(paused["entries"][0]["state"], "paused")
+                    original = await restored.paired(
+                        publish | {"op": "note_pair_original"}, ACTOR, admitted
+                    )
+                    self.assertEqual(original["receipt"], published["receipt"])
+                    self.assertEqual(original["frame"], shown["frame"])
+                    resumed = await restored.change_schedule(
+                        paused["revision"],
+                        "resume",
+                        qualified,
+                        row_id=paused["entries"][0]["id"],
+                        local=future,
+                    )
+                    await restored.dispatch_schedules(due, started=qualified)
+                    self.assertEqual(await restored.schedules(), resumed)
+                finally:
+                    await host.async_stop(None)
+
+            async def verify_reopened(held):
+                host = await start(ScheduleStore(self.restored / "schedules.sqlite3"))
+                try:
+                    owner = await open_installed_note(host.service)
+                    await owner.dispatch_schedules(due, started=qualified)
+                    await owner.dispatch_schedules(due, started=qualified)
+                    self.assertEqual((await owner.read())[0], frame if held else frame_with("Red"))
+                finally:
+                    await host.async_stop(None)
+
+            runner.run(reject_foreign())
+            runner.run(verify_hold())
+            self.assertTrue((self.restored / RESTORE_HOLD).is_file())
+            runner.run(verify_reopened(True))
+            review = restored_ledger.snapshot()
+            backup.resume_restored_schedules(
+                self.restored, review["store_id"], review["generation"], confirm=True
+            )
+            runner.run(verify_reopened(False))
+            _, entries = history.list_metadata()
+            self.assertEqual(len(entries), 3)
+            self.assertEqual(sum(entry.target_id == TARGET_ID for entry in entries), 2)
 
     def test_all_four_stores_roundtrip_preserves_payloads_current_receipts_and_hold(self):
         self.populate()

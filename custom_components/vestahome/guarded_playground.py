@@ -3,7 +3,7 @@
 from functools import partial
 
 from .connected_library_authority import AccessContext
-from .connected_library_repository import ConnectedLibraryRepository
+from .connected_library_repository import is_connected_repository
 from .domain.connected_access import Resource, evaluate
 from .domain.library import LibraryError
 from .gateway_commit_fence import CommitFence
@@ -57,10 +57,9 @@ async def publish(service, message, revision, admission, *, record=None, history
         repository = service._repository
         if type(repository) is InstallationRepository:
             repository = repository.repository
-        if (
-            type(repository) is not ConnectedLibraryRepository
-            or publication.authority.store.path != repository.database._path.with_name("roles.json")
-        ):
+        if not is_connected_repository(
+            repository
+        ) or publication.authority.store.path != repository.database._path.with_name("roles.json"):
             raise LibraryError("connected_unauthorized")
         authorized()
         if record is None:

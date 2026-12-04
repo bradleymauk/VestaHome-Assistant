@@ -78,7 +78,7 @@ export class BoardSettingsPanel {
         }
       }
     }
-    const options=[new Option(B.noPreferredBoard,''),...value.boards.map(board=>new Option(boardDisplayName(board)+(board.available?'':' · Unavailable'),board.entry_id))];
+    const options=[new Option(B.noPreferredBoard,''),...value.boards.filter(board=>board.visible!==false).map(board=>new Option(boardDisplayName(board)+(board.available?'':' · Unavailable'),board.entry_id))];
     if(value.preferred_entry_id&&!value.boards.some(board=>board.entry_id===value.preferred_entry_id))options.push(new Option(B.unavailableBoardNotConfigured,value.preferred_entry_id));
     this.q('[data-preferred]').replaceChildren(...options);this.q('[data-preferred]').value=value.preferred_entry_id??'';
     this.draw();
@@ -117,8 +117,13 @@ export class BoardSettingsPanel {
       const input=this.inputs.get(board.entry_id),visual=this.thumbnail(input.value,board),actions=document.createElement('div');actions.className='settings-board-actions';
       const action=(label,run)=>{const button=document.createElement('button');button.type='button';button.dataset.boardRowAction='';button.title=label;button.setAttribute('aria-label',label+' — '+boardDisplayName(board));button.onclick=run;actions.append(button);return button;};
       editButton(action(UI_LABELS.LibraryCategoryEdit,()=>{if(this.busy||this.client.uncertain)return;if(this.editing)this.cancelEditor();this.editing=board.entry_id;this.draw();}),UI_LABELS.LibraryCategoryEdit+' — '+boardDisplayName(board));
+      if(this.snapshot.version===2){
+        const visible=board.visible!==false,label=visible?'hide':'show';
+        const toggle=action(label,()=>{if(!this.canNativeAction())return;const hidden=this.snapshot.boards.filter(row=>row.entry_id===board.entry_id?visible:row.visible===false).map(row=>row.entry_id);return this.save(hidden);});
+        toggle.textContent=label;toggle.dataset.buttonFamily='Secondary';
+      }
       const favorite=action(UI_LABELS.StartupBoard,()=>{if(this.busy||this.client.uncertain)return;this.q('[data-preferred]').value=preferred===board.entry_id?'':board.entry_id;this.q('[data-board-status]').textContent='';this.draw();});
-      favorite.className='settings-board-default';favorite.setAttribute('aria-pressed',String(preferred===board.entry_id));favorite.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></svg>';
+      favorite.className='settings-board-default';favorite.dataset.boardUnavailable=String(board.visible===false);favorite.setAttribute('aria-pressed',String(preferred===board.entry_id));favorite.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></svg>';
       if(this.snapshot.version===2&&!board.virtual){
         const test=action(T.test,()=>this.testConnection(board,test));test.dataset.boardUnavailable=String(!board.available);test.dataset.buttonFamily='Secondary';test.className='settings-board-test';test.textContent=T.test;
         const remove=trashButton(action(T.remove,()=>this.native.remove(board)),T.remove+' — '+boardDisplayName(board));actions.insertBefore(remove,actions.firstChild);
@@ -153,12 +158,13 @@ export class BoardSettingsPanel {
     editor.append(heading);
     if(!board.virtual){const id=document.createElement('small');id.className='board-hardware-id';id.dataset.dialogHeaderMeta='';id.textContent=`${T.boardId}: ${board.board_id||''}`;id.title=board.board_id||'';editor.append(id);}footer.append(feedback,cancel,save);editor.append(help,body,footer);editor.oncancel=event=>{event.preventDefault();if(!this.busy)this.cancelEditor();};return editor;
   }
-  async save(){
+  async save(hidden){
     if(this.busy||!this.snapshot||this.client.uncertain)return;
     const generation=++this.generation,connection=this.workspace.hass?.connection;
     let draft;
     try{draft={revision:this.snapshot.revision,preferred_entry_id:this.q('[data-preferred]').value||null,appearances:this.snapshot.boards.map(board=>({entry_id:board.entry_id,appearance:this.inputs.get(board.entry_id).value}))};if(this.snapshot.version===2){draft.baseline=this.snapshot.baseline;draft.native_before=this.snapshot.boards.map(board=>this.nativeRow(board));draft.native_after=this.snapshot.boards.map(board=>this.nativeDraft(board));}}
     catch{this.q('[data-board-error]').textContent=B.enterABoardNameBetween1And;this.lock();return;}
+    if(Array.isArray(hidden))draft.hidden_entry_ids=hidden;
     const metadataBoards=changedNativeBoards(this.snapshot,draft);
     this.busy=true;this.lock();this.q('[data-board-error]').textContent='';this.q('[data-board-status]').textContent='';
     try{const result=await this.client.save(draft);if(this.active(generation,connection)){if(metadataBoards.length)await this.metadata.synchronize({...result,boards:result.boards.filter(row=>metadataBoards.includes(row.entry_id))},()=>{if(!this.active(generation,connection))throw new Error('Board settings changed.');});await savedFeedback(this.editorDialog?.querySelector('.primary')||this.q('[data-board-save]'));if(!this.active(generation,connection))return;this.workspace.stopPreview?.();this.workspace.stopCurrentMotion();this.adopt(result);this.workspace.startCurrentMotion();this.q('[data-board-status]').textContent='';if(this.workspace.session?.hass&&result.boards.some(row=>row.entry_id===this.workspace.entryId))this.workspace.session.connect(this.workspace.hass,this.workspace.entryId,this.workspace.values).catch(()=>{});}}
@@ -192,11 +198,23 @@ export class BoardSettingsPanel {
   updateMetadata(value){
     if(value.version!==2||!Array.isArray(this.workspace.capabilities?.boards))return;
     const previous=new Map(this.workspace.capabilities.boards.map(board=>[board.entry_id,board]));
-    const active=this.workspace.entryId,boards=value.boards.filter(board=>board.available).map(board=>({entry_id:board.entry_id,name:boardDisplayName(board),virtual:board.virtual,appearance:board.appearance,area_id:board.area_id,...(previous.get(board.entry_id)?.shared_board?{shared_board:previous.get(board.entry_id).shared_board}:{}),...(previous.get(board.entry_id)?.room_setup_required===true?{room_setup_required:true}:{}),...(board.special_bit==='Degree'?{special_bit:'Degree'}:{})}));
+    const active=this.workspace.entryId,boards=value.boards.filter(board=>board.available&&board.visible!==false).map(board=>({entry_id:board.entry_id,name:boardDisplayName(board),virtual:board.virtual,appearance:board.appearance,area_id:board.area_id,...(previous.get(board.entry_id)?.shared_board?{shared_board:previous.get(board.entry_id).shared_board}:{}),...(previous.get(board.entry_id)?.room_setup_required===true?{room_setup_required:true}:{}),...(board.special_bit==='Degree'?{special_bit:'Degree'}:{})}));
     this.workspace.capabilities={...this.workspace.capabilities,boards,preferred_entry_id:value.preferred_entry_id};
     if(this.workspace.picker){const options=boards.map(board=>new Option(boardDisplayName(board),board.entry_id));if(active&&!boards.some(board=>board.entry_id===active)){const missing=new Option(B.unavailableBoard,active);missing.disabled=true;options.push(missing);}this.workspace.picker.replaceChildren(...options);this.workspace.picker.value=active??'';}
     this.workspace.updatePicker?.();this.workspace.picker?.syncSelectionPicker?.();
     if(this.workspace.name){const selected=boards.find(board=>board.entry_id===active);this.workspace.name.textContent=selected?boardDisplayName(selected,this.workspace.hass):B.unavailableBoard;}
+    if(this.workspace.picker&&(!active&&boards.length||value.boards.some(board=>board.entry_id===active&&board.visible===false))){
+      const next=boards.find(board=>board.entry_id===value.preferred_entry_id)||boards[0];
+      if(next&&this.workspace.picker.onchange){
+        this.workspace.picker.value=next.entry_id;
+        this.workspace.picker.onchange().catch(()=>{});
+      }else{
+        this.workspace.entryId=null;
+        this.workspace.session.disconnect({preserveState:true});
+        this.workspace.session.setNotice('No visible board is selected. Manage board visibility in Settings.',true);
+        this.workspace.update();
+      }
+    }
   }
   dirty(){return Boolean(this.snapshot&&(this.q('[data-preferred]').value!==(this.snapshot.preferred_entry_id??'')||this.snapshot.boards.some(board=>{const fields=this.fields?.get(board.entry_id);return this.inputs.get(board.entry_id)?.value!==(board.appearance??this.settings.current.finish)||(fields&&((fields.bit?.value||'Heart')!==(board.special_bit||'Heart')||fields.name.value!==boardDisplayName(board)||(fields.area.value||null)!==board.area_id||(!board.virtual&&(fields.polling.checked!==board.polling||fields.origin.value!==(board.origin||'')||(fields.pollInterval&&fields.pollInterval.value!==fields.pollInterval.defaultValue)))));})));}
   canNativeAction(){if(!this.settings.dialog.open||!this.workspace.isConnected||this.confirmDialog?.open||this.busy||this.client.uncertain||!this.snapshot||this.snapshot.recovery)return false;if(this.dirty()){this.report(T.saveFirst);return false;}return true;}

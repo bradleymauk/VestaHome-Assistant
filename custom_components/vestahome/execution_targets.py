@@ -6,6 +6,17 @@ from .domain.assistant_playground import assistant_playground_identity
 from .domain.library import LibraryError
 
 
+def publication_visible(library, native):
+    """Keep original/current reads independent from publication admission."""
+    scheduler = getattr(library, "scheduler", None)
+    return scheduler is None or scheduler.target_visible(native)
+
+
+def publication_visibility_stamp(library, native):
+    scheduler = getattr(library, "scheduler", None)
+    return None if scheduler is None else scheduler.target_visibility_stamp(native)
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class ExecutionTarget:
     identity: str

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from .connected_library_schema import PRODUCT_SCHEMA_VERSION
 from .domain.graphic_catalog import MAX_CATALOG_CHARACTERS, CatalogFormatError, parse_catalog
 from .library_catalog_repository import CatalogRepository
 from .library_catalog_schema import CATALOG_SCHEMA_VERSION, initialize_catalog_candidate
@@ -82,6 +83,10 @@ class InstallationRepository:
             from .connected_library_repository import ConnectedLibraryRepository
 
             selected = ConnectedLibraryRepository(self.database._path, packaged_catalog())
+        elif version == PRODUCT_SCHEMA_VERSION:
+            from .connected_library_product_upgrade import ProductConnectedLibraryCandidate
+
+            selected = ProductConnectedLibraryCandidate(self.database._path, packaged_catalog())
         else:
             raise LibraryStorageError("unsupported_library_schema")
         metadata = selected.validate_startup()
@@ -108,18 +113,18 @@ class InstallationRepository:
         return self.repository.page_categories(**options)
 
     def get_playground(self):
-        from .connected_library_repository import ConnectedLibraryRepository
+        from .connected_library_repository import is_connected_repository
 
-        if type(self.repository) is ConnectedLibraryRepository:
+        if is_connected_repository(self.repository):
             from .native_playground_storage import read
 
             return read(self.repository)
         return self.repository.get_playground()
 
     def publish_playground(self, message, revision):
-        from .connected_library_repository import ConnectedLibraryRepository
+        from .connected_library_repository import is_connected_repository
 
-        if type(self.repository) is ConnectedLibraryRepository:
+        if is_connected_repository(self.repository):
             from .native_playground_storage import publish
 
             return publish(self.repository, message, revision)

@@ -10,7 +10,7 @@ from .domain.connected_scheduling import approved, quiet_from_shared
 from .domain.library import LibraryError
 from .domain.publication_content import decode
 from .domain.rotations import BoardRotation
-from .domain.scheduling import ScheduleError, instant, is_quiet
+from .domain.scheduling import DISPATCH_GRACE, ScheduleError, collision_priority, instant, is_quiet
 from .errors import DeliveryUncertain, LocalApiError, OperationBusy
 from .library_database import LibraryStorageError
 from .rotation_run_records import RotationConflict
@@ -44,6 +44,8 @@ class ScheduleRuntime:
         shared_settings=None,
         prepare_shared_settings=None,
         start_rotation=None,
+        target_visible=lambda _identity: True,
+        target_visibility_stamp=lambda _identity: None,
     ):
         self.service, self.resolve, self.timezone, self.clock = service, resolve, timezone, clock
         self.epoch = 0
@@ -60,6 +62,8 @@ class ScheduleRuntime:
         self.idle = asyncio.Event()
         self.idle.set()
         self.start_rotation = start_rotation
+        self.target_visible = target_visible
+        self.target_visibility_stamp = target_visibility_stamp
         self.rotation_tick = None
         self._tick_stage = "admission"
 
@@ -74,6 +78,50 @@ class ScheduleRuntime:
     def connected(self):
         return getattr(self.service, "connected_schedules", None)
 
+    async def pause_for_visibility(self, identities):
+        """Pause native and paired occurrences under the ledger's existing write fence."""
+        connected = self.connected
+        targets = set(identities)
+        proofs = {}
+        if connected is not None:
+            await connected.policy(lambda: None)
+            binding = connected.bindings()
+            virtual = connected._virtual
+            targets.update(key for key, native in binding.native.items() if native in identities)
+            if virtual is not None and virtual.native in identities:
+                targets.add(virtual.identity)
+            state = await self.call(self.store.snapshot)
+            for row in state["entries"]:
+                if row["target_id"] in targets and row["state"] == "active":
+                    context = await connected.execution(row)
+                    if context is None:
+                        raise ScheduleError("target_unavailable")
+                    proofs[row["id"]] = (row["revision"], context)
+
+        def check():
+            if (
+                self.closed
+                or self.connected is not connected
+                or (
+                    connected is not None
+                    and (connected.bindings() is not binding or connected._virtual is not virtual)
+                )
+            ):
+                raise ScheduleError("target_unavailable")
+
+        def authorize(state, row):
+            proof = proofs.get(row["id"])
+            if proof is None or proof[0] != row["revision"]:
+                raise ScheduleError("stale_schedules")
+            proof[1].authorize(state, row)
+
+        await self.call(
+            self.store.pause_targets,
+            frozenset(targets),
+            authorize=authorize if connected is not None else None,
+            before_commit=check,
+        )
+
     def invalidate(self):
         self.epoch += 1
 
@@ -83,6 +131,9 @@ class ScheduleRuntime:
 
     async def publication_guard(self, identity, *, override=False):
         """Manual Publish uses the same policy and one-request override as schedules."""
+        if not self.target_visible(identity):
+            raise ScheduleError("target_unavailable")
+        visibility = self.target_visibility_stamp(identity)
         target, epoch, timezone = self.resolve(identity), self.epoch, self.timezone()
 
         def settings_owner():
@@ -108,6 +159,11 @@ class ScheduleRuntime:
                 virtual_binding = candidate
 
         def admit():
+            if (
+                not self.target_visible(identity)
+                or self.target_visibility_stamp(identity) != visibility
+            ):
+                raise ScheduleError("target_unavailable")
             if virtual_binding is not None:
                 if self.connected is not connected:
                     raise ScheduleError("target_unavailable")
@@ -191,6 +247,7 @@ class ScheduleRuntime:
                 return
             startup = self.startup
             self._tick_stage = "schedule_execution"
+            due_groups = {}
             for entry in value["entries"]:
                 if self.closed:
                     return
@@ -210,14 +267,41 @@ class ScheduleRuntime:
                         continue
                 elif due > self.clock():
                     continue
-                await self.execute(entry, startup=startup)
+                key = (entry["target_id"], due) if due is not None else (entry["id"], None)
+                due_groups.setdefault(key, []).append(entry)
+            for (_, due), group in due_groups.items():
+                if self.closed:
+                    return
+                if (
+                    len(group) > 1
+                    and not startup
+                    and due is not None
+                    and self.clock() - due <= DISPATCH_GRACE
+                ):
+                    winner, *losers = sorted(group, key=collision_priority)
+                    # Persist the losing occurrences before the winner can publish.
+                    for loser in losers:
+                        if not await self.execute(loser, collision=True):
+                            break
+                    else:
+                        await self.execute(winner)
+                else:
+                    for entry in group:
+                        await self.execute(entry, startup=startup)
             self.startup = False
             return True
         finally:
             await self._finish_pass()
 
     async def execute(
-        self, entry, *, startup=False, request=None, authority=None, manual_access=None
+        self,
+        entry,
+        *,
+        startup=False,
+        request=None,
+        authority=None,
+        manual_access=None,
+        collision=False,
     ):
         epoch = self.epoch
         execution = (
@@ -226,6 +310,9 @@ class ScheduleRuntime:
             else None
         )
         if self.connected is not None and execution is None:
+            return
+        native = execution.native if execution is not None else entry.get("target_id")
+        if request is None and native is not None and not self.target_visible(native):
             return
         captured, quiet = await self.call(
             self.store.claim,
@@ -249,6 +336,8 @@ class ScheduleRuntime:
         computer_token, computer_actor = None, None
 
         def admission():
+            if not self.target_visible(native):
+                raise ScheduleError("target_unavailable")
             if execution is not None:
                 execution.check_target()
             if computer_token is not None and not manual:
@@ -262,7 +351,7 @@ class ScheduleRuntime:
             due, now = instant(captured["local"], captured["zone"]), self.clock()
             if due is None and not manual:
                 raise ScheduleError("invalid_local_time")
-            if not manual and (startup or (now - due).total_seconds() > 60):
+            if not manual and (startup or now - due > DISPATCH_GRACE):
                 raise ScheduleError("startup_overdue" if startup else "late")
             if (
                 (execution is not None or not getattr(target, "virtual", False))
@@ -275,6 +364,17 @@ class ScheduleRuntime:
                 and not (execution is not None and approved(captured))
             ):
                 raise ScheduleError("quiet_hours")
+
+        if collision:
+            outcome = "schedule_conflict"
+            try:
+                if target is None or target.closed:
+                    raise ScheduleError("target_unavailable")
+                admission()
+            except ScheduleError as error:
+                outcome = error.code
+            await self.call(self.store.finish, captured, outcome, self.clock())
+            return True
 
         from .publication_events import begin, end
 

@@ -6,6 +6,7 @@ from functools import partial
 from .connected_target_presentation import row as presentation_row
 from .domain.assistant_playground import assistant_playground_identity
 from .domain.library import LibraryError
+from .execution_targets import publication_visible
 
 
 async def read(host, access, request, admission):
@@ -57,6 +58,11 @@ async def read(host, access, request, admission):
                 name=profile["name"],
                 special_bit=profile["special_bit"],
                 **(presentation_row(snapshot, native, "physical") if snapshot is not None else {}),
+                **(
+                    {"visible": False}
+                    if format_number == 2 and not publication_visible(library, native)
+                    else {}
+                ),
             )
         )
         captured.append((native, coordinator))
@@ -77,6 +83,11 @@ async def read(host, access, request, admission):
                 **(
                     presentation_row(snapshot, virtual.native, "playground")
                     if snapshot is not None
+                    else {}
+                ),
+                **(
+                    {"visible": False}
+                    if format_number == 2 and not publication_visible(library, virtual.native)
                     else {}
                 ),
             )

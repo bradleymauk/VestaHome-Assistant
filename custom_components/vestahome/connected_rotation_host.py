@@ -41,6 +41,7 @@ class RotationBinding:
     quiet_approved: bool
     source_generation: int | None = None
     target_binding: object = None
+    visibility_stamp: object = None
 
     def check_target(self, host):
         self.check(host)
@@ -49,6 +50,8 @@ class RotationBinding:
 
     def check(self, host):
         library = host.connected.library
+        from .execution_targets import publication_visibility_stamp, publication_visible
+
         if (
             host.closed
             or library.connected_rotations is not host
@@ -66,6 +69,8 @@ class RotationBinding:
             or library.board_configuration.backup_held
             or host.resolve(self.native) is not self.coordinator
             or self.coordinator.closed
+            or not publication_visible(library, self.native)
+            or publication_visibility_stamp(library, self.native) != self.visibility_stamp
             or not self.quiet_approved
             and is_quiet(self.quiet, host.clock(), self.zone)
         ):
@@ -340,7 +345,7 @@ class ConnectedRotationHost:
         )
         value = await settings.host.read(admission)
         binding = participant.host.current_bindings()
-        from .execution_targets import capture
+        from .execution_targets import capture, publication_visibility_stamp
 
         target_binding = capture(
             library, value.document(), binding, target, self.resolve, require_profile=False
@@ -361,6 +366,7 @@ class ConnectedRotationHost:
             scheduled,
             quiet_approved,
             target_binding=target_binding,
+            visibility_stamp=publication_visibility_stamp(library, native),
         )
         result.check_target(self)
         fresh = await self.call(result.fresh, self)

@@ -5,9 +5,10 @@ from .domain.library_names import comparison_key
 from .domain.message import LogicalMessage
 
 SCHEMA_VERSION = 4
+PRODUCT_SCHEMA_VERSION = 8
 
 
-def schema_statements():
+def schema_statements(*, products=False):
     """Canonical private schema objects, also checked before runtime admission."""
     return (
         "CREATE TABLE collection (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
@@ -33,7 +34,12 @@ def schema_statements():
         "CHECK(length(CAST(payload AS BLOB))<=8192), captured_utc TEXT NOT NULL, "
         "rank INTEGER NOT NULL CHECK(rank>0), revision INTEGER NOT NULL CHECK(revision>0), "
         "trashed INTEGER NOT NULL CHECK(trashed IN (0,1)), deleted_utc TEXT, "
-        "device_type TEXT NOT NULL CHECK(device_type='Flagship'), deleted_category_name TEXT, "
+        + (
+            "device_type TEXT NOT NULL CHECK(device_type IN ('Flagship','Note')), "
+            if products
+            else "device_type TEXT NOT NULL CHECK(device_type='Flagship'), "
+        )
+        + "deleted_category_name TEXT, "
         "CHECK((trashed=0 AND deleted_utc IS NULL AND deleted_category_name IS NULL) OR "
         "(trashed=1 AND deleted_utc IS NOT NULL AND deleted_category_name IS NOT NULL))) STRICT",
         "CREATE UNIQUE INDEX active_item_names ON items(device_type,name_key) WHERE trashed=0",
@@ -43,11 +49,11 @@ def schema_statements():
     )
 
 
-def create_schema(connection, identity):
+def create_schema(connection, identity, *, products=False):
     """Create record-oriented tables inside the caller's explicit transaction."""
     from .library_tag_records import schema_statements as tag_schema
 
-    for statement in schema_statements() + tag_schema():
+    for statement in schema_statements(products=products) + tag_schema():
         connection.execute(statement)
     connection.execute("INSERT INTO collection VALUES (1, ?, 0, 0, 1, 0)", (identity,))
     connection.execute("INSERT INTO library_metadata_schema VALUES(1,1)")

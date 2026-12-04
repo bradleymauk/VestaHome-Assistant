@@ -10,7 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from . import attribution_store
-from .domain.history import identity
+from .domain.history import NOTE_HISTORY_TARGET, identity
 from .domain.scheduling import (
     LIMIT,
     ScheduleError,
@@ -19,13 +19,16 @@ from .domain.scheduling import (
     instant,
     missed_locals,
     next_local,
+    pause_active,
     quiet_policy,
+    resume_local,
     retain_missed,
     zone,
 )
 from .history_repository import _off_loop
 
 APPLICATION_ID = 0x56485343
+NOTE_LEDGER_SCHEMA = "note_ledger"
 RESTORE_HOLD = ".schedules-restore-hold"
 SCHEMA = "CREATE TABLE state (singleton INTEGER PRIMARY KEY CHECK(singleton=1), payload TEXT NOT NULL CHECK(length(CAST(payload AS BLOB))<=2097152), digest TEXT NOT NULL CHECK(length(digest)=64)) STRICT"
 
@@ -63,7 +66,7 @@ class ScheduleStore:
                 len(header) != 100
                 or header[:16] != b"SQLite format 3\0"
                 or int.from_bytes(header[68:72], "big") != APPLICATION_ID
-                or int.from_bytes(header[60:64], "big") != 1
+                or int.from_bytes(header[60:64], "big") not in (1, 2)
             ):
                 raise ScheduleError("invalid_schedule_store")
         connection = sqlite3.connect(
@@ -126,19 +129,22 @@ class ScheduleStore:
         except sqlite3.Error, OSError:
             raise ScheduleError("schedules_unavailable") from None
 
-    def _read(self, connection):
-        if connection.execute("PRAGMA application_id").fetchone() != (
+    def _read(self, connection, *, schema="main"):
+        if schema not in ("main", NOTE_LEDGER_SCHEMA):
+            raise ScheduleError("invalid_schedule_store")
+        version = connection.execute(f"PRAGMA {schema}.user_version").fetchone()[0]
+        if connection.execute(f"PRAGMA {schema}.application_id").fetchone() != (
             APPLICATION_ID,
-        ) or connection.execute("PRAGMA user_version").fetchone() != (1,):
+        ) or version not in (1, 2):
             raise ScheduleError("invalid_schedule_store")
         if connection.execute(
-            "SELECT name,sql FROM sqlite_master WHERE sql IS NOT NULL"
+            f"SELECT name,sql FROM {schema}.sqlite_master WHERE sql IS NOT NULL"  # noqa: S608 -- admitted schema names
         ).fetchall() != [("state", SCHEMA)]:
             raise ScheduleError("invalid_schedule_store")
-        if connection.execute("PRAGMA quick_check(1)").fetchall() != [("ok",)]:
+        if connection.execute(f"PRAGMA {schema}.quick_check(1)").fetchall() != [("ok",)]:
             raise ScheduleError("invalid_schedule_store")
         rows = connection.execute(
-            "SELECT singleton,CASE WHEN length(CAST(payload AS BLOB))<=2097152 THEN payload END,digest FROM state LIMIT 2"
+            f"SELECT singleton,CASE WHEN length(CAST(payload AS BLOB))<=2097152 THEN payload END,digest FROM {schema}.state LIMIT 2"  # noqa: S608 -- admitted schema names
         ).fetchall()
         if (
             len(rows) != 1
@@ -150,6 +156,8 @@ class ScheduleStore:
             raise ScheduleError("invalid_schedule_store")
         value = json.loads(rows[0][1], object_pairs_hook=pairs)
         self._validate(value)
+        if (version == 2) != ("note_entries" in value):
+            raise ScheduleError("invalid_schedule_store")
         if (
             not stat.S_ISREG(self.marker.lstat().st_mode)
             or self.marker.stat().st_size != 37
@@ -167,7 +175,7 @@ class ScheduleStore:
 
     @staticmethod
     def _validate(value):
-        if type(value) is not dict or set(value) - {"connected", "merges"} != {
+        if type(value) is not dict or set(value) - {"connected", "merges", "note_entries"} != {
             "store_id",
             "generation",
             "entries",
@@ -196,6 +204,12 @@ class ScheduleStore:
             or len({entry["id"] for entry in entries}) != len(entries)
         ):
             raise ScheduleError("invalid_schedule_store")
+        if "note_entries" in value:
+            from .domain.note_scheduling import validate_rows
+
+            notes = validate_rows(value["note_entries"], NOTE_HISTORY_TARGET, visible=True)
+            if {entry["id"] for entry in entries}.intersection(row["id"] for row in notes):
+                raise ScheduleError("invalid_schedule_store")
         for entry in entries:
             if type(entry) is not dict or set(entry) - {"source_generation"} - (
                 {"ownership", "board_saver", "rotation_savers"} if "connected" in value else set()
@@ -237,7 +251,7 @@ class ScheduleStore:
             if (
                 type(entry["revision"]) is not int
                 or not 1 <= entry["revision"] < 2**63
-                or entry["state"] not in ("active", "claimed", "missed", "uncertain")
+                or entry["state"] not in ("active", "paused", "claimed", "missed", "uncertain")
                 or entry["reason"]
                 not in (
                     "",
@@ -250,6 +264,7 @@ class ScheduleStore:
                     "interrupted",
                     "delivery_uncertain",
                     "rotation_conflict",
+                    "schedule_conflict",
                     "rotation_empty",
                     "rotation_minimum",
                     "rotation_source",
@@ -260,7 +275,7 @@ class ScheduleStore:
                 identity(entry["claim"])
             elif entry["claim"] is not None:
                 raise ScheduleError("invalid_schedule_store")
-        if sum(entry["state"] in ("active", "claimed") for entry in entries) > LIMIT:
+        if sum(entry["state"] in ("active", "paused", "claimed") for entry in entries) > LIMIT:
             raise ScheduleError("invalid_schedule_store")
         if sum(entry["state"] in ("missed", "uncertain") for entry in entries) > LIMIT:
             raise ScheduleError("invalid_schedule_store")
@@ -295,6 +310,7 @@ class ScheduleStore:
                 "interrupted",
                 "delivery_uncertain",
                 "rotation_conflict",
+                "schedule_conflict",
                 "rotation_empty",
                 "rotation_minimum",
                 "rotation_source",
@@ -343,14 +359,19 @@ class ScheduleStore:
             raise ScheduleError("schedules_unavailable") from None
 
     @staticmethod
-    def _save(connection, value, *, insert=False):
+    def _save(connection, value, *, insert=False, schema="main"):
+        if schema not in ("main", NOTE_LEDGER_SCHEMA):
+            raise ScheduleError("invalid_schedule_store")
         payload = encode(value)
         digest = hashlib.sha256(payload.encode()).hexdigest()
         if insert:
-            cursor = connection.execute("INSERT INTO state VALUES(1,?,?)", (payload, digest))
+            cursor = connection.execute(
+                f"INSERT INTO {schema}.state VALUES(1,?,?)", (payload, digest)
+            )  # noqa: S608 -- admitted schema names
         else:
             cursor = connection.execute(
-                "UPDATE state SET payload=?,digest=? WHERE singleton=1", (payload, digest)
+                f"UPDATE {schema}.state SET payload=?,digest=? WHERE singleton=1",
+                (payload, digest),  # noqa: S608 -- admitted schema names
             )
         # A claim cannot authorize provider I/O unless its one ledger row was
         # actually written. Preserve/roll back malformed stores, never repair.
@@ -385,7 +406,17 @@ class ScheduleStore:
     def _after_commit(self):
         """Synthetic lost-reply seam after the complete ledger commit."""
 
-    def mutate(self, request, now, timezone, *, authorize=None, decorate=None, before_commit=None):
+    def mutate(
+        self,
+        request,
+        now,
+        timezone,
+        *,
+        authorize=None,
+        decorate=None,
+        before_commit=None,
+        is_visible=None,
+    ):
         """Generation fence and original operation ID cover every browser mutation."""
         identity(request["request_id"])
         fingerprint = hashlib.sha256(encode(request).encode()).hexdigest()
@@ -426,7 +457,7 @@ class ScheduleStore:
                 )
                 if entry is not None and entry["state"] == "claimed":
                     raise ScheduleError("schedule_running")
-                if request["op"] in ("edit", "delete") and entry is None:
+                if request["op"] in ("edit", "delete", "resume") and entry is None:
                     raise ScheduleError("schedule_missing")
                 if request["op"] == "retime" and (
                     "connected" not in value
@@ -439,6 +470,12 @@ class ScheduleStore:
                     raise ScheduleError("schedule_identity_reused")
                 if request["op"] == "delete":
                     value["entries"].remove(entry)
+                elif request["op"] == "resume":
+                    self._resume_row(
+                        value, entry, request["revision"], now, is_visible, request.get("local")
+                    )
+                    if decorate is not None:
+                        decorate(entry)
                 else:
                     fields = definition(
                         request["timing"] | {key: entry[key] for key in ("message", "options")}
@@ -453,7 +490,10 @@ class ScheduleStore:
                     when = instant(fields["local"], timezone)
                     if when is None or when <= now:
                         raise ScheduleError("schedule_future_required")
-                    if any(
+                    state = (
+                        "paused" if entry is not None and entry["state"] == "paused" else "active"
+                    )
+                    if state == "active" and any(
                         other["id"] != request["id"]
                         and other["state"] in ("active", "claimed")
                         and other["target_id"] == fields["target_id"]
@@ -461,10 +501,10 @@ class ScheduleStore:
                         for other in value["entries"]
                     ):
                         raise ScheduleError("schedule_conflict")
-                    if entry is None or entry["state"] != "active":
+                    if entry is None or entry["state"] not in ("active", "paused"):
                         if (
                             sum(
-                                other["state"] in ("active", "claimed")
+                                other["state"] in ("active", "paused", "claimed")
                                 for other in value["entries"]
                             )
                             >= LIMIT
@@ -477,7 +517,7 @@ class ScheduleStore:
                     entry.update(
                         fields,
                         zone=timezone,
-                        state="active",
+                        state=state,
                         reason="",
                         claim=None,
                         revision=entry["revision"] + 1,
@@ -497,6 +537,88 @@ class ScheduleStore:
             return {"state": "ready", **value}
 
         return self._run(change, write=True, before_commit=before_commit)
+
+    def pause_target(self, target, *, authorize=None, before_commit=None):
+        """Pause active occurrences under the existing ledger write fence."""
+        return self.pause_targets({target}, authorize=authorize, before_commit=before_commit)
+
+    def pause_targets(self, targets, *, authorize=None, before_commit=None):
+        """Pause all selected targets in a single committed ledger generation."""
+
+        def change(value):
+            if "connected" in value and authorize is None:
+                raise ScheduleError("connected_policy_required")
+            active = [
+                row
+                for row in value["entries"]
+                if row["target_id"] in targets and row["state"] == "active"
+            ]
+            if any(
+                row["target_id"] in targets and row["state"] == "claimed"
+                for row in value["entries"]
+            ):
+                raise ScheduleError("schedule_running")
+            if not active:
+                return 0
+            for row in active:
+                if authorize is not None:
+                    authorize(value, row)
+            selected = {row["id"] for row in active}
+            value["entries"] = pause_active(value["entries"], lambda row: row["id"] in selected)
+            for row in value["entries"]:
+                if row["id"] in selected:
+                    row["revision"] += 1
+            value["generation"] += 1
+            return len(active)
+
+        return self._run(change, write=True, before_commit=before_commit)
+
+    def resume_paused(
+        self,
+        entry_id,
+        expected_revision,
+        now,
+        *,
+        is_visible,
+        replacement=None,
+        authorize=None,
+        before_commit=None,
+    ):
+        """Resume the exact reviewed row using the same local clock rule as Note."""
+
+        def change(value):
+            if "connected" in value and authorize is None:
+                raise ScheduleError("connected_policy_required")
+            row = next((row for row in value["entries"] if row["id"] == entry_id), None)
+            if row is None:
+                raise ScheduleError("stale_schedules")
+            if authorize is not None:
+                authorize(value, row)
+            self._resume_row(value, row, expected_revision, now, is_visible, replacement)
+            value["generation"] += 1
+            return row["revision"]
+
+        return self._run(change, write=True, before_commit=before_commit)
+
+    @staticmethod
+    def _resume_row(value, row, expected_revision, now, is_visible, replacement):
+        if row["revision"] != expected_revision or row["state"] != "paused":
+            raise ScheduleError("stale_schedules")
+        if is_visible is None or not is_visible(row["target_id"]):
+            raise ScheduleError("target_unavailable")
+        local = resume_local(row, replacement, now)
+        if local is None:
+            raise ScheduleError("schedule_future_required")
+        due = instant(local, row["zone"])
+        if due is not None and any(
+            other["id"] != row["id"]
+            and other["state"] in ("active", "claimed")
+            and other["target_id"] == row["target_id"]
+            and instant(other["local"], other["zone"]) == due
+            for other in value["entries"]
+        ):
+            raise ScheduleError("schedule_conflict")
+        row.update(local=local, state="active", revision=row["revision"] + 1)
 
     def claim(
         self,
@@ -536,7 +658,7 @@ class ScheduleStore:
                 raise ScheduleError("stale_schedules")
             if authorize is not None:
                 authorize(value, entry)
-            if not manual and entry["state"] != "active":
+            if entry["state"] == "paused" or not manual and entry["state"] != "active":
                 raise ScheduleError("stale_schedules")
             if entry["reason"] in {"rotation_empty", "rotation_minimum", "rotation_source"}:
                 raise ScheduleError(entry["reason"])

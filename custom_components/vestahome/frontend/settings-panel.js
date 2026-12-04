@@ -51,7 +51,7 @@ export function installSettingsFooter(dialog){
 }
 
 export class SettingsPanel {
-  constructor(workspace){
+  constructor(workspace,openNoteSettings){
     this.workspace=workspace;this.preference=presentationPreference();this.current=this.preference.read();
     this.button=workspace.shadowRoot.querySelector('[data-settings]');
     this.dialog=document.createElement('dialog');this.dialog.className='settings-panel';this.dialog.setAttribute('aria-label',UI_LABELS.Settings);
@@ -122,6 +122,7 @@ export class SettingsPanel {
           <dl data-about-info class="settings-details"></dl><div data-about-links class="settings-links"></div><p data-about-disclaimer></p></div>
         </section>
         <section id="settings-boards" role="tabpanel" aria-labelledby="settings-tab-boards" hidden><div class="settings-section-heading"><h3>${UI_LABELS.SettingsVestaboards}</h3><button type="button" data-board-add>${S.addBoard}</button></div><div data-board-settings></div>
+          <button type="button" data-note-settings hidden>Playground Assistant Note settings</button>
           <p class="settings-accessible-help">${S.automaticReadsUseHomeAssistantListenersWith}</p>
         </section>
         <section id="settings-scheduling" role="tabpanel" aria-labelledby="settings-tab-scheduling" hidden><div class="settings-section-heading"><h3>${S.scheduling}</h3></div><div data-shared-quiet></div></section>
@@ -130,6 +131,8 @@ export class SettingsPanel {
       </div></div><p data-status role="status"></p><button data-close hidden>${UI_LABELS.Close}</button>`;
     workspace.shadowRoot.append(this.dialog);this.boards=new BoardSettingsPanel(this);this.categories=new ApplicationCategorySettings(this);this.information=new SettingsInformation(this);this.gateway=new GatewayManagementPanel(this);this.quiet=new SharedQuietHoursPanel(this);this.actions=new PublishActionsPanel(this);this.button.onclick=()=>this.open();
     this.homeAssistant=new HomeAssistantSettings(this);
+    const noteSettings=this.q('[data-note-settings]');
+    if(openNoteSettings){noteSettings.hidden=false;noteSettings.onclick=openNoteSettings;}
     this.q('[data-close]').onclick=()=>this.dialog.close();this.q('[data-cancel]').onclick=()=>this.dialog.close();
     this.q('form').onsubmit=event=>{event.preventDefault();this.save();};
     this.q('form').oninput=()=>{this.clearFeedback();this.syncEnabled();};

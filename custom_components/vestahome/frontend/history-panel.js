@@ -25,9 +25,27 @@ const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)
 const id=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)&&value!=='00000000-0000-0000-0000-000000000000';
 const revision=value=>typeof value==='string'&&/^(0|[1-9][0-9]{0,18})$/.test(value)&&BigInt(value)<2n**63n;
 const bytes=value=>new TextEncoder().encode(value).length;
+const NOTE_TARGET='urn:vestahome:assistant-playground:note:v1';
+const isNote=entry=>entry?.target_id===NOTE_TARGET;
+export const historyFrameCompatible=(entry,noteEditor)=>Boolean(entry)&&(Boolean(noteEditor)===isNote(entry))&&(!noteEditor||entry.kind!=='rotation');
+function validateHistoryFrame(record,values) {
+  if(!isNote(record))return validateMessage(record.message,values);
+  const frame=record.message;
+  require(object(frame)&&Object.keys(frame).length===4&&frame.version===1&&frame.rows===3&&frame.columns===15&&
+    Array.isArray(frame.bits)&&frame.bits.length===3&&frame.bits.every(row=>Array.isArray(row)&&row.length===15&&row.every(bit=>bit!=='Degree'&&values.has(bit))));
+}
+function paintHistoryFrame(renderer,host,message,display) {
+  const note=message.rows===3&&message.columns===15;
+  if(!note){host.classList.remove('history-note-frame');return renderer(host,message.bits.flat(),display,-1,[],'History preview');}
+  host.classList.add('history-note-frame');
+  host.replaceChildren(...message.bits.flat().map(value=>{
+    const cell=document.createElement('span');cell.className='cell';cell.dataset.color=value;
+    cell.textContent=value==='Heart'?'♥':display[value]||'';return cell;
+  }));
+}
 const summaryKeys=['id','target_id','target_name','source','published_utc'];
 function summary(value) {
-  require(object(value)&&id(value.id)&&(value.target_id===null&&value.source==='unknown'||typeof value.target_id==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(value.target_id)));
+  require(object(value)&&id(value.id)&&(isNote(value)&&value.source==='playground'||value.target_id===null&&value.source==='unknown'||typeof value.target_id==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(value.target_id)));
   require(typeof value.target_name==='string'&&value.target_name.trim()===value.target_name&&value.target_name.length>0&&value.target_name.length<=80&&!/[\u0000-\u001f\u007f-\u009f\ud800-\udfff]/u.test(value.target_name));
   require(['physical','playground','observed','unknown'].includes(value.source)&&capturedTime(value.published_utc));
 }
@@ -67,7 +85,7 @@ export class HistoryClient {
       require([1,2,3,4,5].includes(result.schema_version));
       if(payload.op==='get') {
         require(result.store_id===payload.store_id&&result.revision===payload.revision);
-        summary(result.record);require(result.record.id===payload.identity);validateMessage(result.record.message,this.values);
+        summary(result.record);require(result.record.id===payload.identity);validateHistoryFrame(result.record,this.values);
         require(result.schema_version>=3||result.record.source!=='observed');
       } else {
         require(Array.isArray(result.entries)&&result.entries.length<=30);
@@ -117,7 +135,7 @@ export class HistoryPanel {
     this.q('[data-entries]').tabIndex=-1;
     this.detail=this.q('[data-detail]');this.previewElement=this.q('[data-preview]');this.q('[data-load]').hidden=true;
     trashButton(this.q('[data-delete-selected]'),UI_LABELS.DeleteSelectedHistoryEntries);
-    this.hover=new BoardHover(this.dialog,(board,message)=>renderer(board,message.bits.flat(),metadata.display,-1,[],'History preview'),{escapeThrough:()=>Boolean(this.manager?.dialog.open),settled:()=>this.manager?.historyWatch?.poke()});
+    this.hover=new BoardHover(this.dialog,(board,message)=>paintHistoryFrame(renderer,board,message,metadata.display),{escapeThrough:()=>Boolean(this.manager?.dialog.open),settled:()=>this.manager?.historyWatch?.poke()});
     this.confirm=document.createElement('dialog');this.confirm.setAttribute('aria-labelledby','history-initialize-title');
     this.confirm.innerHTML=`<h2 id="history-initialize-title"></h2><p data-confirm-description></p><footer><button data-cancel autofocus>${UI_LABELS.Cancel}</button><button data-confirm></button></footer>`;
     this.confirmRecords=document.createElement('ul');this.confirmRecords.className='record-review-list';this.confirmRecords.hidden=true;this.confirm.querySelector('[data-confirm-description]').after(this.confirmRecords);
@@ -137,26 +155,26 @@ export class HistoryPanel {
   refreshFocus() {return this.manager?.refreshFocus()||this.q('[data-refresh]');}
   disconnect() {this.epoch++;this.operation=null;this.working=false;this.client.disconnect();this.confirm.close();this.dialog.close();this.clear();}
   retirePreview(){this.previewVersion=(this.previewVersion||0)+1;this.previewRequest=null;}
-  clear() {this.retirePreview();this.historyCarousel?.dispose();this.historyCarousel=null;this.hover?.cancel();this.selected=null;this.preview=null;this.q('[data-preview]').replaceChildren();this.q('[data-preview]').classList.remove('rotation-history-preview');this.q('[data-preview]').setAttribute('role','img');this.q('[data-detail]').hidden=true;this.q('[data-load]').disabled=true;}
+  clear() {this.retirePreview();this.historyCarousel?.dispose();this.historyCarousel=null;this.hover?.cancel();this.selected=null;this.preview=null;this.q('[data-preview]').replaceChildren();this.q('[data-preview]').classList.remove('rotation-history-preview','history-note-frame');this.q('[data-preview]').setAttribute('role','img');this.q('[data-detail]').hidden=true;this.q('[data-load]').disabled=true;}
   async open(managed=false) {if(this.manager&&!managed)return this.manager.open('history');if(this.dialog.open)return this.refresh();this.epoch++;const epoch=this.epoch;this.loaded=false;this.rotationDestination=null;if(managed)this.dialog.show();else this.dialog.showModal();await this.workDrain;if(epoch!==this.epoch||!this.dialog.open||!this.workspace.isConnected)return;await this.refresh();if(this.dialog.open&&!this.working)(this.q('[data-entries]').children[0]?.querySelector('[data-history-select]')||this.refreshFocus()).focus();}
   valid(epoch) {if(epoch!==this.epoch||!this.dialog.open||!this.workspace.isConnected)throw failure('history_session_changed');}
   controls() {
     const count=this.selection?.size??0,pending=Boolean(this.client.pending);
     for(const button of this.dialog.querySelectorAll('footer button'))button.disabled=button.matches('[data-close]')?false:this.working;
-    this.q('[data-load]').disabled=this.working||!this.preview||count!==1;
-    const bulkDelete=count>1&&[2,3,4,5].includes(this.scope?.schema_version);
+    this.q('[data-load]').disabled=this.working||!this.preview||count!==1||!this.canLoad(this.preview.record);
+    const bulkDelete=!this.readOnlyNote&&count>1&&[2,3,4,5].includes(this.scope?.schema_version);
     this.q('[data-delete-selected]').hidden=!bulkDelete;
     this.q('[data-delete-selected]').disabled=this.working||pending||!bulkDelete;
-    this.q('[data-upgrade]').disabled=this.working||pending;this.q('[data-initialize]').disabled=this.working||pending;
-    this.q('[data-check]').hidden=!pending;this.q('[data-count]').textContent='';
+    this.q('[data-upgrade]').disabled=this.readOnlyNote||this.working||pending;this.q('[data-initialize]').disabled=this.readOnlyNote||this.working||pending;
+    this.q('[data-check]').hidden=this.readOnlyNote||!pending;this.q('[data-count]').textContent='';
     for(const row of this.q('[data-entries]').children) {
       row.querySelector('[data-history-select]').setAttribute('aria-selected',String(this.selection?.has(row.dataset.identity)));
-      for(const button of row.querySelectorAll('[data-row-action]')) {button.hidden=count>1;button.disabled=this.working||pending||(button.dataset.rowAction==='delete'&&!([2,3,4,5].includes(this.scope?.schema_version)));}
+      for(const button of row.querySelectorAll('[data-row-action]')) {const deleting=button.dataset.rowAction==='delete';button.hidden=count>1||Boolean(this.readOnlyNote&&deleting);button.disabled=this.working||pending||(deleting?this.readOnlyNote||!([2,3,4,5].includes(this.scope?.schema_version)):!this.canLoad(this.scope?.entries.find(entry=>entry.id===row.dataset.identity)));}
     }
     this.readRetry?.sync();this.manager?.syncRefresh?.();
   }
   ask(kind,entry=null,focus=null) {
-    if(this.working||this.client.pending)return;
+    if(this.readOnlyNote||this.working||this.client.pending)return;
     this.retirePreview();
     if(kind==='delete'&&entry){this.selection=new Set([entry.id]);this.anchor=entry.id;this.clear();this.controls();}
     const identities=this.scope?.entries.filter(value=>this.selection?.has(value.id)).map(value=>value.id)??[];
@@ -223,7 +241,7 @@ export class HistoryPanel {
       for(const [action,text] of [['delete',UI_LABELS.DeleteTitleCase],['load',entry.kind==='rotation'?ROTATION_LABELS.UseInLibrary:UI_LABELS.UseInPlayground]]) {
         const button=document.createElement('button');button.type='button';button.dataset.rowAction=action;button.textContent=text;button.setAttribute('aria-label',`${text}: ${entry.target_name}`);
         if(action==='delete')trashButton(button,`${text}: ${entry.target_name}`);else{button.className='primary';buttonFamily(button,'Primary');}
-        button.onclick=event=>{event.stopPropagation();if(!active())return;const current=binding.entry;if(action==='delete')this.ask('delete',current,button);else if(current.kind==='rotation')this.loadRotation(current);else this.select(current).then(()=>{if(active()&&this.selected===current&&this.preview)this.load();});};actions.append(button);
+        button.onclick=event=>{event.stopPropagation();if(!active())return;const current=binding.entry;if(action==='delete')this.ask('delete',current,button);else if(this.canLoad(current)){if(current.kind==='rotation')this.loadRotation(current);else return this.select(current).then(()=>{if(active()&&this.selected===current&&this.preview)return this.load();});}};actions.append(button);
       }
       choice.onclick=event=>{if(!active())return;for(const child of this.q('[data-entries]').children)child.querySelector('[data-history-select]').tabIndex=child===row?0:-1;return this.select(binding.entry,event);};choice.onkeydown=event=>{if(active())return this.key(event,binding.entry,binding.index);};
       row.onkeydown=event=>{if(active())return this.key(event,binding.entry,binding.index);};
@@ -232,7 +250,7 @@ export class HistoryPanel {
   }
   adopt(page,{retain=false}={}) {
     const host=this.q('[data-entries]'),focused=this.workspace?.shadowRoot?.activeElement,scrollTop=host.scrollTop,scrollLeft=host.scrollLeft;
-    const context=JSON.stringify([page.store_id,page.schema_version,page.collection,page.policy_revision,this.epoch,this.client.generation,this.metadata.display,[...this.workspace.values],this.workspace.specialBit,new Date().toDateString()]);
+    const context=JSON.stringify([page.store_id,page.schema_version,page.collection,page.policy_revision,this.epoch,this.client.generation,this.metadata.display,[...this.workspace.values],this.workspace.specialBit,Boolean(this.readOnlyNote),new Date().toDateString()]);
     const sameContext=retain&&this.historyContext===context&&this.historyConnection===this.workspace._hass?.connection&&this.historyRenderer===this.renderer;
     const focusedRow=retain?focused?.closest?.('.history-row'):null,focusId=focusedRow?.dataset.identity,focusAction=focused?.dataset?.rowAction;
     const selection=retainRecordSelection(page.entries,this.selection,sameContext);
@@ -243,7 +261,7 @@ export class HistoryPanel {
     this.hover?.cancel();this.scope=page;this.selection=selection;this.anchor=anchor;
     if(!selected){if(!sameContext||this.selected||this.preview)this.clear();}else this.selected=selected;
     boardFeedback(this.q('[data-notice]'),this.client.pending?'An original deletion needs its outcome checked.':'',this.client.pending?'error':'idle');
-    this.q('[data-initialize]').hidden=page.initialized!==false;this.q('[data-upgrade]').hidden=page.schema_version>=3;
+    this.q('[data-initialize]').hidden=this.readOnlyNote||page.initialized!==false;this.q('[data-upgrade]').hidden=this.readOnlyNote||page.schema_version>=3;
     const records=new Map();
     for(const [index,entry]of page.entries.entries()){
       const signature=JSON.stringify(entry),prior=retainedProjectionRow(this.historyRows,entry.id,host,sameContext);
@@ -266,7 +284,7 @@ export class HistoryPanel {
   key(event,entry,index) {
     if(event.target!==event.currentTarget&&event.target.closest?.('.history-row')!==event.currentTarget||event.defaultPrevented||event.isComposing||event.altKey||this.working||event.target.matches?.('input,textarea,select')||event.target.closest?.('[contenteditable]:not([contenteditable="false"])'))return;
     const entries=this.scope.entries;
-    if(event.key==='Delete'){if(event.repeat||event.ctrlKey||event.metaKey||event.shiftKey)return;event.preventDefault();event.stopPropagation?.();if(!this.selection?.has(entry.id))this.selection=new Set([entry.id]);this.ask('delete',null,event.currentTarget.querySelector?.('[data-history-select]')||event.currentTarget);return;}
+    if(event.key==='Delete'){if(this.readOnlyNote||event.repeat||event.ctrlKey||event.metaKey||event.shiftKey)return;event.preventDefault();event.stopPropagation?.();if(!this.selection?.has(entry.id))this.selection=new Set([entry.id]);this.ask('delete',null,event.currentTarget.querySelector?.('[data-history-select]')||event.currentTarget);return;}
     if(event.key===' '&&event.repeat)return;
     const modifier=Boolean(event.ctrlKey||event.metaKey);
     if(recordSelectAllKey(event)){event.preventDefault();event.stopPropagation?.();this.selection=new Set(entries.map(value=>value.id));this.anchor=entry.id;this.clear();this.controls();return;}
@@ -307,7 +325,7 @@ export class HistoryPanel {
           }else{
             const record=await this.client.get(next.scope,next.selected);valid();
             this.preview={record,draftRevision:this.workspace.draft.revision,session:this.workspace.session.generation};
-            this.renderer(this.q('[data-preview]'),record.message.bits.flat(),this.metadata.display,-1,[],'History preview');appendAuthorPreview(this.q('[data-preview]'),next.selected,{date:next.selected.published_utc});this.q('[data-detail]').hidden=false;
+            paintHistoryFrame(this.renderer,this.q('[data-preview]'),record.message,this.metadata.display);appendAuthorPreview(this.q('[data-preview]'),next.selected,{date:next.selected.published_utc});this.q('[data-detail]').hidden=false;
             const row=[...this.q('[data-entries]').children].find(row=>row.dataset?.identity===next.selected.id);if(row)row.append(this.q('[data-detail]'));
           }
           this.controls();
@@ -326,16 +344,19 @@ export class HistoryPanel {
     });
   }
   upgrade(scope) {if(this.working)return;return this.run(async valid=>{const page=await this.client.upgrade(scope);valid();this.adopt(page);this.focusAfter=this.refreshFocus();});}
+  canLoad(entry){return historyFrameCompatible(entry,this.readOnlyNote)&&(!this.readOnlyNote||typeof this.loadNoteFrame==='function');}
   load() {
-    if(this.working||!this.preview||this.selection?.size!==1)return;const capture=this.preview,entry=this.selected,scope=this.scope;
+    if(this.working||!this.preview||this.selection?.size!==1||!this.canLoad(this.preview.record))return;const capture=this.preview,entry=this.selected,scope=this.scope;
     return this.run(async valid=>{
       const record=await this.client.get(scope,entry);valid();
       if(this.preview!==capture||this.workspace.draft.revision!==capture.draftRevision||this.workspace.session.generation!==capture.session)throw failure('stale_history');
+      if(!this.canLoad(record))throw failure('stale_history');
+      if(isNote(record)){if(this.loadNoteFrame(record.message))this.dialog.close();return;}
       this.workspace.stopPreview();this.workspace.edit(()=>this.workspace.draft.load(record.message,this.workspace.values));this.loaded=true;this.dialog.close();this.workspace.input.focus();
     });
   }
   loadRotation(entry){
-    if(this.working||this.client.pending||this.scope?.schema_version!==5||entry.kind!=='rotation'||!this.scope.entries.includes(entry))return;
+    if(this.readOnlyNote||this.working||this.client.pending||this.scope?.schema_version!==5||entry.kind!=='rotation'||!this.scope.entries.includes(entry))return;
     const scope=this.scope,connection=this.workspace._hass.connection,editor=this.workspace.libraryPanel?.rotation;
     if(!editor)return;
     return this.run(async valid=>{
@@ -344,5 +365,5 @@ export class HistoryPanel {
       if(adopted){this.rotationDestination={editor,epoch:editor.epoch,connection};this.dialog.close();}
     });
   }
-  closeFocus(){const destination=this.rotationDestination;return destination&&destination.editor.active&&destination.editor.owner.library.open&&destination.epoch===destination.editor.epoch&&destination.connection===this.workspace._hass.connection?destination.editor.tab:this.loaded?this.workspace.input:this.button;}
+  closeFocus(){if(this.manager?.noteHistoryOpener)return this.manager.noteHistoryOpener;const destination=this.rotationDestination;return destination&&destination.editor.active&&destination.editor.owner.library.open&&destination.epoch===destination.editor.epoch&&destination.connection===this.workspace._hass.connection?destination.editor.tab:this.loaded?this.workspace.input:this.button;}
 }

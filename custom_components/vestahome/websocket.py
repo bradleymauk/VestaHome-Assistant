@@ -75,6 +75,7 @@ def websocket_capabilities(hass, connection, msg):
     """Supply logical typing/display metadata, never native protocol mappings."""
     entries = hass.config_entries.async_entries(DOMAIN)
     from .board_settings_host import DATA_KEY as SETTINGS_KEY
+    from .board_settings_host import board_visible
     from .library_host import DATA_KEY as LIBRARY_KEY
     from .playground_room_setup import required as room_setup_required
     from .workspace_status import workspace_status
@@ -132,9 +133,15 @@ def websocket_capabilities(hass, connection, msg):
                     ),
                 }
                 for entry in entries
-                if _loaded_board(hass, entry.entry_id)
+                if _loaded_board(hass, entry.entry_id) and board_visible(hass, entry.entry_id)
             ],
             **({"preferred_entry_id": settings.state.preferred} if admitted else {}),
+            **(
+                {"has_hidden_boards": True}
+                if admitted
+                and any(not settings.state.is_visible(entry.entry_id) for entry in entries)
+                else {}
+            ),
             **workspace_metadata(),
         },
     )
@@ -294,6 +301,11 @@ async def websocket_send(hass, connection, msg):
     if board is None:
         return
     entry, coordinator = board
+    from .board_settings_host import board_visible
+
+    if not board_visible(hass, entry_id):
+        connection.send_error(msg["id"], "target_unavailable", "This board is hidden.")
+        return
     options = {key: msg[key] for key in _OPTIONS if key in msg}
     admitted_user = connection.user
     from .activity import begin_request, end_request
@@ -325,6 +337,8 @@ async def websocket_send(hass, connection, msg):
 
         def admission():
             computer_check()
+            if not board_visible(hass, entry_id):
+                raise LibraryError("target_unavailable")
             if (
                 connection.user is not admitted_user
                 or admitted_user is None

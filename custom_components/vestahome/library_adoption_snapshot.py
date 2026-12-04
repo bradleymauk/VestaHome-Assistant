@@ -106,9 +106,9 @@ def snapshot(repository, store, *, check=None):
     _off_loop()
     if type(repository) is InstallationRepository:
         repository = repository.repository
-    from .connected_library_repository import ConnectedLibraryRepository
+    from .connected_library_repository import is_connected_repository
 
-    if type(repository) not in {CatalogRepository, ConnectedLibraryRepository}:
+    if type(repository) is not CatalogRepository and not is_connected_repository(repository):
         _fail()
     try:
         with store.participating():

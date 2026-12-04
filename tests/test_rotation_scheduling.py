@@ -12,6 +12,7 @@ from custom_components.vestahome.domain.rotations import BoardRotation, Rotation
 from custom_components.vestahome.domain.scheduling import ScheduleError
 from custom_components.vestahome.publication_author import ASSISTANT_ACTOR, assistant_group
 from tests.test_connected_rotation_host import ConnectedRotationTests
+from tests.test_scheduling import definition, request
 from tests.test_shared_settings import BOARD
 
 
@@ -246,7 +247,7 @@ class RotationSchedulingTests(ConnectedRotationTests):
         await self.library.scheduler.tick()
         self.assertEqual(1, len(self.sends))
 
-    async def add_rotation(self, actor="alice", private_source=False, mixed=False):
+    async def add_rotation(self, actor="alice", private_source=False, mixed=False, *, local=None):
         self.library.connected_rotations.clock = lambda: self.now
         definition, _, _ = await self.rotation(actor, private=private_source)
         if mixed:
@@ -265,7 +266,7 @@ class RotationSchedulingTests(ConnectedRotationTests):
             id=identity,
             definition=dict(
                 target_id=BOARD,
-                local=(self.now + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M"),
+                local=local or (self.now + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M"),
                 repeat="once",
                 message=encode(definition),
                 options={},
@@ -412,6 +413,37 @@ class RotationSchedulingTests(ConnectedRotationTests):
         self.assertEqual(len(self.sends), 1)
         await self.library.scheduler.tick()
         self.assertEqual(len(self.sends), 1)
+
+    async def test_once_rotation_wins_when_a_daily_board_converges_on_its_target(self):
+        first_due = self.now + timedelta(minutes=1)
+        collision_due = first_due + timedelta(days=1)
+        state = await self.worker(self.store.snapshot)
+        await self.send(
+            "alice",
+            "schedule_change",
+            change=request(
+                state,
+                id=str(uuid4()),
+                definition=definition(
+                    target=BOARD, local=first_due.strftime("%Y-%m-%dT%H:%M"), repeat="daily"
+                ),
+            ),
+            private=False,
+            confirmed=False,
+        )
+        await self.add_rotation(local=collision_due.strftime("%Y-%m-%dT%H:%M"))
+        self.now = first_due
+        await self.library.scheduler.tick()
+        self.assertEqual(len(self.sends), 1)
+        self.now = collision_due
+        await self.library.scheduler.tick()
+        rows = (await self.worker(self.store.snapshot))["entries"]
+        missed = next(row for row in rows if row["state"] == "missed")
+        self.assertEqual(missed["reason"], "schedule_conflict")
+        self.assertEqual(missed["local"], collision_due.strftime("%Y-%m-%dT%H:%M"))
+        self.assertEqual(len(self.sends), 2)
+        host = self.library.connected_rotations
+        self.assertEqual(len(await host.call(host.store.history, 1)), 1)
 
     async def test_assistant_schedule_has_fixed_private_owner_and_author(self):
         identity, page, _ = await self.add_rotation("controller")

@@ -1,4 +1,5 @@
 import {RotationDraftReview} from './rotation-draft-review.js';
+import {validateMessage} from './editor.js';
 import {measureLibraryWork} from './library-timing.js';
 import {RotationHistoryTransfer} from './rotation-history-transfer.js';
 import {validateOccurrencePresentation} from './rotation-preview-reader.js';
@@ -559,8 +560,12 @@ export class RotationEditor{
   }
   async review(prepared,entries=this.entries){
     const dialog=document.createElement('dialog'),help=document.createElement('p'),cards=document.createElement('div'),footer=document.createElement('footer'),cancel=document.createElement('button'),approve=document.createElement('button');
-    help.textContent=(prepared.active_run?'Another user has a rotation running. ':'')+(prepared.quiet_blocked?'Quiet Hours are active. ':'')+'Approve this captured rotation and target: '+prepared.name;
-    cancel.textContent='cancel';cancel.dataset.close='';approve.textContent=prepared.acknowledge?'acknowledge uncertainty':prepared.active_run?'override':'publish rotation';approve.className='primary';footer.append(cancel,approve);dialog.append(help,cards,footer);this.owner.workspace.shadowRoot.append(dialog);new RotationCarousel(cards,(host,message)=>this.owner.board(host,message)).render(prepared.acknowledge?[]:entries);dialogChrome(dialog);dialog.showModal();
+    help.textContent=prepared.acknowledge?'Review the current board before acknowledging the uncertain publication. This sends nothing.':
+      (prepared.active_run?'Another user has a rotation running. ':'')+(prepared.quiet_blocked?'Quiet Hours are active. ':'')+'Approve this captured rotation and target: '+prepared.name;
+    cancel.textContent='cancel';cancel.dataset.close='';approve.textContent=prepared.acknowledge?'acknowledge uncertainty':prepared.active_run?'override':'publish rotation';approve.className='primary';footer.append(cancel,approve);dialog.append(help,cards,footer);this.owner.workspace.shadowRoot.append(dialog);
+    if(prepared.acknowledge)this.owner.board(cards,prepared.current);
+    else new RotationCarousel(cards,(host,message)=>this.owner.board(host,message)).render(entries);
+    dialogChrome(dialog);dialog.showModal();
     return new Promise(resolve=>{let done=false;const finish=value=>{if(done)return;done=true;dialog.close();dialog.remove();if(this.reviewDialog===dialog)this.reviewDialog=null;resolve(value);};this.reviewDialog=dialog;cancel.onclick=()=>finish(false);approve.onclick=()=>finish(true);dialog.oncancel=event=>{event.preventDefault();finish(false);};dialog.onclose=()=>finish(false);});
   }
   async publish(capture=null){
@@ -575,7 +580,7 @@ export class RotationEditor{
     const target=page.targets?.find(row=>row.id===this.target.value);if(!target)throw new Error('Choose a board.');
     const operation=uid(),prepared=await this.request('rotation_publish_prepare',{operation,target:target.id,name:captured?.name??(rotationControl(this,'[data-name]').value.trim()||'Rotation'),definition});check();
     const confirmed=prepared.quiet_blocked||prepared.active_run?await this.review(prepared,definition.entries):false;check();if((prepared.quiet_blocked||prepared.active_run)&&!confirmed)return;
-    this.pending={collection:page.collection,operation};this.sync();
+    this.pending={collection:page.collection,operation,target:target.id};this.sync();
     const result=await this.request('rotation_publish_execute',{operation,permit:prepared.permit,confirmed});check();
     if(!['uncertain','publishing'].includes(result.state))this.pending=null;
     boardFeedback(rotationControl(this,'[data-rotation-status]'),result.state==='running'?'':'Publication is not confirmed. Check the original result.',result.state==='running'?'idle':'error');if(result.state==='running')savedFeedback(rotationControl(this,'[data-now]'));this.sync();
@@ -600,7 +605,32 @@ export class RotationEditor{
     const native=this.targetPreview?.native();if(native&&!native.shared_board)return;
     const target=this.target.value,result=await this.request('rotation_publish_pending',{target});check();
     if(target!==this.target.value)throw new Error('Board changed.');
-    if(result!==null){if(result?.target!==target||result.state!=='uncertain'||typeof result.operation!=='string'||result.archived!==false||Object.hasOwn(result,'definition')||Object.hasOwn(result,'permit'))throw new Error('Original unavailable.');this.pending={collection:result.collection,operation:result.operation};rotationControl(this,'[data-rotation-status]').textContent='An original rotation remains uncertain. Check or acknowledge it before publishing.';}
+    if(result!==null){if(result?.target!==target||result.state!=='uncertain'||typeof result.operation!=='string'||result.archived!==false||Object.hasOwn(result,'definition')||Object.hasOwn(result,'permit'))throw new Error('Original unavailable.');this.pending={collection:result.collection,operation:result.operation,target};rotationControl(this,'[data-rotation-status]').textContent='An original rotation remains uncertain. Check or acknowledge it before publishing.';}
   }
-  async acknowledge(){if(!this.pending)return;await this.run(async check=>{const result=await this.request('rotation_publish_original',{operation:this.pending.operation});check();if(!await this.review({name:'Acknowledge uncertainty. This sends nothing.',acknowledge:true}))return;check();if(result?.state==='uncertain')await this.request('rotation_publish_acknowledge',{operation:this.pending.operation,revision:result.revision,confirmed:true});check();this.pending=null;boardFeedback(rotationControl(this,'[data-rotation-status]'));this.sync();});}
+  async acknowledge(){
+    if(!this.pending)return;
+    await this.run(async check=>{
+      const pending=this.pending;
+      const capture=async()=>{
+        const original=await this.request('rotation_publish_original',{operation:pending.operation});check();
+        if(this.pending!==pending||original&&(original.target!==pending.target||original.operation!==pending.operation))
+          throw libraryError('library_session_changed');
+        const observed=await this.request('target_observed',{target:pending.target});check();
+        if(this.pending!==pending||observed?.format!==1||observed.collection!==pending.collection||observed.target!==pending.target)
+          throw libraryError('library_session_changed');
+        validateMessage(observed.message,this.owner.workspace.values);
+        return {original,current:observed.message};
+      };
+      const reviewed=await capture();
+      if(!await this.review({current:reviewed.current,acknowledge:true}))return;
+      check();
+      const fresh=await capture();
+      if(JSON.stringify(fresh)!==JSON.stringify(reviewed)){
+        boardFeedback(rotationControl(this,'[data-rotation-status]'),'The current board or original outcome changed. Review it again before acknowledging.','error');
+        return;
+      }
+      if(reviewed.original?.state==='uncertain')await this.request('rotation_publish_acknowledge',{operation:pending.operation,revision:reviewed.original.revision,confirmed:true});
+      check();this.pending=null;boardFeedback(rotationControl(this,'[data-rotation-status]'));this.sync();
+    });
+  }
 }

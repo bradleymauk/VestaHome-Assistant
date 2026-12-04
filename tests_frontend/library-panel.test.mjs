@@ -2,6 +2,41 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {LibraryPanel,libraryOrder,moveLibraryIdentity,insertLibraryIdentity,libraryThumbnails,LIBRARY_THUMBNAILS,libraryCategoryRows,libraryItemCommand,libraryTrashed,libraryDeletedSelection,LIBRARY_RECOVERY_LIMIT} from '../custom_components/vestahome/frontend/library-panel.js';
 import {navigationRoot} from './library-test-dom.mjs';
+import {recordNode,withRecordDom} from './record-test-dom.mjs';
+
+test('Note Library shows empty compatible tabs and returns to the Flagship read path on close',()=>withRecordDom(async()=>{
+  const library=recordNode('dialog'),noteCatalog=recordNode('section'),status=recordNode('p'),trigger=recordNode('button');
+  status.setAttribute('role','status');noteCatalog.append(status);
+  const rotation=recordNode('button'),advanced=recordNode('button'),boards=recordNode('button'),empty=recordNode('p'),category=recordNode('select');
+  rotation.hidden=false;advanced.hidden=false;
+  boards.dataset.view='graphics';empty.dataset.empty='';category.dataset.category='';
+  library.append(boards,empty,category,noteCatalog);
+  const calls=[];
+  const panel=Object.assign(Object.create(LibraryPanel.prototype),{
+    library,noteCatalog,rotation:{tab:rotation},advanced:{tab:advanced},workspace:{isConnected:true},
+    client:{owned:true},tabNavigation:{sync(){}},
+    show(dialog){dialog.showModal();},run(_dialog,action){return action(()=>{});},
+    admitted:async()=>calls.push('admission'),items:async()=>calls.push('items'),selectInitialLibraryItem:async()=>calls.push('selection'),
+  });
+  library.onclose=()=>panel.retireLibraryDialog(library)?.focus();
+  panel.openLibraryForNote(trigger);
+  assert.equal(noteCatalog.hidden,false);
+  assert.equal(status.textContent,'No compatible Note boards');
+  assert.equal(rotation.hidden,true);
+  assert.equal(advanced.hidden,true);
+  panel.switchLibraryView('saved');
+  assert.equal(status.textContent,'No saved Note boards');
+  panel.switchLibraryView('deleted');
+  assert.equal(status.textContent,'No deleted Note boards');
+  assert.deepEqual(calls,[]);
+  panel.closeNoteLibrary();
+  assert.equal(trigger.focused,true);
+  assert.equal(noteCatalog.hidden,true);
+  assert.equal(rotation.hidden,false);
+  await panel.openLibrary();
+  assert.equal(panel.view,'graphics');
+  assert.deepEqual(calls,['admission','items','selection']);
+}));
 
 test('Deleted selection follows Ctrl toggle and Shift ranges in visible order, never off-page identities',()=>{
   const entries=['a','b','c','d'].map(id=>({id}));assert.equal(LIBRARY_RECOVERY_LIMIT,64);

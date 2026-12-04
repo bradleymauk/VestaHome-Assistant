@@ -10,7 +10,7 @@ def validate_references(connection, references, version, check):
         raise LibraryStorageError("invalid_library_store")
     identities = tuple(identity for identity, _revision in references)
     tables = ("categories", "items", "markers", "rotations", "rotation_categories")
-    if version >= 5:
+    if version in (5, 6, 7, 9):
         tables += ("catalog_overlays",)
     marks = ",".join("?" for _ in identities)
     cursor = connection.execute(

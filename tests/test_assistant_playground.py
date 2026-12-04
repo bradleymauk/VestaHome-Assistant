@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID
 
+from custom_components.vestahome.board_settings_host import board_visible
 from custom_components.vestahome.const import CONF_PLAYGROUND
 from custom_components.vestahome.domain.assistant_playground import (
     assistant_playground_identity,
@@ -205,6 +206,7 @@ class AssistantPlaygroundTests(unittest.TestCase):
             SETTINGS_KEY="absent-settings",
             LIBRARY_KEY=LIBRARY_KEY,
             native_target_identities=lambda owner: {},
+            board_visible=board_visible,
             board_display_name=board_display_name,
             _loaded_board=lambda owner, native: (virtual, object()),
             CONF_PLAYGROUND=CONF_PLAYGROUND,

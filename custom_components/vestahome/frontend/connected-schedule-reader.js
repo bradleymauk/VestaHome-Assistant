@@ -10,7 +10,7 @@ const text=(value,max,empty=false)=>typeof value==='string'&&value.length>=(empt
 const optional=(value,max)=>value===null||text(value,max);
 const immutable=value=>{if(value&&typeof value==='object'){Object.values(value).forEach(immutable);Object.freeze(value);}return value;};
 export function connectedScheduleRow(row,{payload=false}={}){
-  require(object(row)&&id(row.id)&&id(row.series_id)&&Number.isSafeInteger(row.revision)&&row.revision>0&&text(row.target_id,64)&&text(row.zone,80)&&text(row.reason,80,true)&&['active','claimed','missed','uncertain'].includes(row.state)&&['once','daily','weekly'].includes(row.repeat));
+  require(object(row)&&id(row.id)&&id(row.series_id)&&Number.isSafeInteger(row.revision)&&row.revision>0&&text(row.target_id,64)&&text(row.zone,80)&&text(row.reason,80,true)&&['active','paused','claimed','missed','uncertain'].includes(row.state)&&['once','daily','weekly'].includes(row.repeat));
   require(typeof row.local==='string'&&/^(?!0000)\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(row.local)&&!Number.isNaN(Date.parse(row.local+'Z'))&&new Date(row.local+'Z').toISOString().slice(0,16)===row.local);
   for(const key of ['private','redacted','own_group','can_edit','can_cancel','quiet_conflict','quiet_approved'])require(typeof row[key]==='boolean');
   require(!row.redacted||row.private);

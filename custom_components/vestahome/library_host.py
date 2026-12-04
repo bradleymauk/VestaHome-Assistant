@@ -76,7 +76,7 @@ class LibraryHost:
         self.service.refresh_changes = self.refresh_changes
 
     async def async_attach_connected_library(self, store, admission):
-        """Attach existing schema-seven content and group policy; never create/upgrade."""
+        """Attach an existing connected store and its policy; never create or upgrade either."""
         from functools import partial
 
         from .connected_library_host import ConnectedLibraryHost, attach
@@ -101,14 +101,14 @@ class LibraryHost:
 
     async def async_attach_existing_connected(self, admission):
         """Normal startup reopens existing role-bound content without creating policy."""
-        from .connected_library_repository import ConnectedLibraryRepository
+        from .connected_library_repository import is_connected_repository
         from .connected_role_store import ConnectedRoleStore
 
         def select():
             repository = self.service._repository
             if type(repository) is InstallationRepository:
                 repository = repository.repository
-            if type(repository) is not ConnectedLibraryRepository:
+            if not is_connected_repository(repository):
                 return None
             return ConnectedRoleStore(repository.database._path.with_name("roles.json"))
 

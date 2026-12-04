@@ -26,6 +26,22 @@ def intent():
 
 
 class DomainTests(unittest.TestCase):
+    def test_hide_clears_favorite_and_show_does_not_restore_it(self):
+        initial = intent()
+        visible = initial.after
+        self.assertTrue(visible.is_visible("board-a"))
+        hidden = visible.edit(draft(visible), {"board-a"}, hidden_entry_ids=["board-a"])
+        self.assertFalse(hidden.is_visible("board-a"))
+        self.assertIsNone(hidden.preferred)
+        change = replace(initial, before=visible, after=hidden, native_before=initial.native_after)
+        restored = BoardSaveIntent.from_document(change.document()).after
+        self.assertEqual(restored, hidden)
+        with self.assertRaises(BoardSettingsError):
+            restored.edit(draft(restored), {"board-a"})
+        shown = restored.edit(draft(restored, preferred=None), {"board-a"}, hidden_entry_ids=[])
+        self.assertTrue(shown.is_visible("board-a"))
+        self.assertIsNone(shown.preferred)
+
     def test_special_bit_survives_journal_roundtrip_and_defaults_legacy_to_heart(self):
         value = intent()
         updated = replace(
@@ -287,6 +303,40 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
             return call()
 
         self.owner = CombinedBoardSave(self.store, self.journal, execute, self.native)
+
+    async def test_visibility_recovery_requires_schedule_pause_before_settings_commit(self):
+        initial = self.intent
+        change = replace(
+            initial,
+            after=initial.before.edit(
+                draft(preferred=None), {"board-a"}, hidden_entry_ids=["board-a"]
+            ),
+            native_after=initial.native_before,
+        )
+        with self.assertRaisesRegex(BoardSettingsError, "settings_unavailable"):
+            await self.owner.save(change)
+        self.assertIsNone(self.journal.value)
+
+        async def interrupted(_targets, _admission):
+            raise OSError("synthetic ledger interruption")
+
+        self.owner.pause_schedules = interrupted
+        with self.assertRaises(BoardSettingsError):
+            await self.owner.save(change)
+        self.assertEqual(self.store.state, change.before)
+        self.assertEqual(self.journal.value, change)
+        token = self.owner.review_token(change.before, change)
+        with self.assertRaisesRegex(BoardSettingsError, "board_save_recovery_required"):
+            await self.owner.recover(token=token, keep_current=True)
+
+        async def pause(targets, admission):
+            admission()
+            self.assertEqual(targets, {"board-a"})
+            self.assertEqual(self.store.state, change.before)
+
+        self.owner.pause_schedules = pause
+        self.assertEqual(await self.owner.recover(token=token), change.after)
+        self.assertEqual(self.journal.value, replace(change, completed=True))
 
     async def test_prepare_precedes_native_effect_and_completed_receipt_retains_recovery_evidence(
         self,

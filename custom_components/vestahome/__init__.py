@@ -27,6 +27,7 @@ async def async_setup(hass, config):
     from .library_adoption_websocket import setup_adoption_control
     from .library_host import async_setup_library
     from .library_websocket import websocket_library
+    from .note_playground_websocket import setup_note_playground
     from .playground_room_setup_websocket import websocket_playground_room_setup
     from .profile_websocket import websocket_profile
     from .publish_actions_host import setup_publish_actions
@@ -75,6 +76,7 @@ async def async_setup(hass, config):
     async_schedule_frontend(hass)
     setup_stage("library")
     library = await async_setup_library(hass)
+    library.note_playground = await setup_note_playground(hass, library.service)
     setup_schedules(hass, library)
     computers = hass.data[COMPUTER_KEY] = Computers(hass, library)
     library.service.computers = computers

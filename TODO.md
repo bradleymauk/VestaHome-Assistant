@@ -339,6 +339,102 @@ The parent VestaHome TODO BACK-121/130 and BACK-111/146 remain the status owners
 its CALENDAR_NAVIGATION_CLEANUP_2026-11-27 report owns local evidence and installed
 acceptance limits. This file does not create another cleanup queue.
 
+## Single Note development
+
+The separate Note branch follows the matching VestaHome branch's
+`spec/vestaboard-note.md` and `spec/scheduling.md` under RMAP-007, SPEC-007,
+and BACK-121. The 3 by 15 logical message and simulated Classic Local API
+read/send path are implemented. The independent admin Playground Assistant
+Note now has a separate editor and stored current frame, with offline
+publication, conflicting revision and reload coverage. Paired read, publish,
+and original-only recovery after a lost reply pass the disposable
+Windows/Python gateway scenario. Note visibility and favorite changes
+persist independently, and the paired scenario verifies WPF receives
+hidden state and can still recover an original receipt. Typed Assistant Note
+schedules and durable hidden-target pause and resume pass offline. The paired
+test reopens the Assistant schedule owner, verifies that showing the Note
+preserves its pause, and confirms that missed occurrences do not replay
+after reopening. Settings retains access to the hidden Note. The schedule
+picker keeps the captured target visible and tests exclude hidden or
+cross-product candidates. Installed editor and paired UI acceptance remain open.
+The Note fault fixture verifies a failed save and a lost result after commit,
+restart one second before, exactly at, and one second after the due time,
+and both commit orders of Hide racing dispatch. Repeated ticks leave a newer
+frame intact.
+The offline editor fixture verifies bounded arrow navigation, atomic paste
+with Heart, and focus returning to the editor or Settings launcher. Desktop
+layout and resizing still need installed acceptance.
+The simulated Note Local API adapter checks cover bare and wrapped readback,
+one exact Classic publish, geometry and encoding rejection, HTTP and
+transport failures, and uncertain acknowledgments without replay. Installed
+physical Note setup, publish, and readback remain open.
+The matching .NET Note adapter now follows the same publish acknowledgment
+rules. Offline tests exercise the 16 KiB boundary and a separate read after
+uncertain delivery without reposting.
+The offline paired receipt test fills the 256-entry window, verifies that an
+expired original returns no receipt, and confirms the latest frame is unchanged.
+Offline Note clock cases cover spring-gap skip, weekly wall-clock continuity,
+fall-fold single delivery, and direct catch-up to the next future occurrence.
+Skipped recurring Note occurrences now retain separately identified Missed
+snapshots linked to their series, with a spring clock-gap explanation. The
+latest 100 missed rows have a separate capacity from live schedules, and
+reopening never resends a missed row.
+Note and Flagship share the one-minute dispatch grace and collision priority.
+A one-time occurrence takes priority, then stable schedule ID breaks ties.
+For the same target and due instant, other occurrences are retained as Missed
+with a conflict explanation. Offline coverage includes one-time Rotation
+publication taking priority over a recurring Board. Rotation recovery also
+requires fresh review when the observed board or original outcome changes.
+Installed scheduling and recovery acceptance remains open.
+Note and Flagship now share portable JSON admission while keeping their exact
+dimensions and glyph rules. Offline checks cover malformed and other-product
+frames plus missing, unknown and Note product values in Flagship setup imports.
+The latest disposable Windows/Python run passed independent reopen, paired
+publication and original-only recovery, and hidden-schedule pause and Resume.
+The paired test retires the Windows lease after publish and lookup replies,
+reopens copies of both Note stores, and verifies original recovery without
+another send. The restored frame, visibility, paused schedules and missed
+records remain intact. The dedicated offline `backup-note` and `restore-note`
+commands cover this Store alongside the content-only bundle. Staging pauses
+active schedules, preserves receipts, and refuses an existing destination.
+The Note tools verify staged data before publishing the final path. Abrupt
+exit tests cover both backup and restore, with the original file intact and
+a successful retry. The HA host filesystem path remains to be verified.
+Both recovery tools passed the paired offline rehearsal. The original
+pairing recovered the receipt without replay, another pairing left the
+checkpoint intact, and explicit Resume applied the next future frame once.
+Installed backup and recovery remain open.
+Selecting a Note schedule now reads only its captured preview at the reviewed
+revision. The list remains metadata-only. Stale actions refresh the list for
+review without replaying the requested change.
+Paired Note recovery validates stored receipt identities, commit revisions and
+the current-frame fingerprint before returning an outcome. Invalid records
+stay in storage for investigation.
+The browser Note editor clears its draft, published frame and schedule preview
+when the connection, signed-in user or administrator access changes. Offline
+tests cover old replies and scheduled follow-up requests across that change.
+Note Library saves and lifecycle changes use the displayed generation. Newly
+persisted browser receipts carry exact verification evidence across reloads.
+If the original receipt is unavailable, an explicit current-generation review
+can clear the checkpoint without replay. An intervening write requires another
+review. Paired Note pages now admit atomic Delete, Restore, and permanent
+purge selections through the shared Library commands. Confirmed purge requires
+a Note-only Deleted selection and its receipt binds the captured generation
+and exact affected count. A verified mutation patches a complete paired Note
+first page when fresh metadata proves the next generation and unchanged
+policy, preserving untouched DOM rows. A save reads only the newest metadata
+row and a removal reads category counts without an item page. Paginated or
+unverified views reload normally. The Windows gateway rehearsal covers a dropped
+purge reply and a restarted Assistant owner with zero resends.
+Saved Note rows use the shared rename and move commands for inline rename
+and single-row category drops. They carry the reviewed product, revision,
+collection, generation, and policy. The original-outcome path stays shared
+with the other Note Library commands.
+For typed paired Note publication, authority loss immediately before
+commit rolls back the frame, receipt and History together.
+Physical Note qualification waits for hardware. Note Array and Cloud API
+remain deferred.
+
 ## Current delivery reconciliation — 2026-11-26
 
 The owner has explicitly resumed commit/push, main-branch integration, remote CI,

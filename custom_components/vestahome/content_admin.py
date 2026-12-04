@@ -13,6 +13,9 @@ from .attribution_retention import apply_retention, plan_retention
 from .domain.library import LibraryError
 from .library_catalog_upgrade import inspect_catalog, maintain_catalog
 from .library_database import LibraryStorageError
+from .note_backup import backup_note, restore_note
+from .note_library_upgrade import cutover as cutover_note_library
+from .note_library_upgrade import stage as stage_note_library
 from .schedule_store import ScheduleStore
 
 
@@ -65,6 +68,22 @@ def _parser():
             command.add_argument("--host-stopped", action="store_true")
             command.add_argument("--clients-closed", action="store_true")
             command.add_argument("--confirm", action="store_true")
+    for name in ("backup-note", "restore-note"):
+        command = commands.add_parser(name, allow_abbrev=False)
+        command.add_argument("--source", required=True)
+        command.add_argument("--destination", required=True)
+        command.add_argument("--host-stopped", action="store_true")
+        command.add_argument("--clients-closed", action="store_true")
+    for name in ("stage-note-library", "upgrade-note-library", "rollback-note-library"):
+        command = commands.add_parser(name, allow_abbrev=False)
+        command.add_argument("--directory", required=True)
+        command.add_argument("--workspace", required=True)
+        command.add_argument("--timeout", type=int, default=30)
+        command.add_argument("--host-stopped", action="store_true")
+        command.add_argument("--clients-closed", action="store_true")
+        if name != "stage-note-library":
+            command.add_argument("--plan-id", required=True)
+            command.add_argument("--confirm", action="store_true")
     for name in ("review-attribution", "retain-attribution"):
         command = commands.add_parser(name, allow_abbrev=False)
         command.add_argument("--directory", required=True)
@@ -89,6 +108,16 @@ def _schedule_review(directory):
         "store_id": value["store_id"],
         "generation": str(value["generation"]),
         "execution_held": hold.exists() or hold.is_symlink(),
+        **(
+            {
+                "note_counts": {
+                    state: sum(entry["state"] == state for entry in value["note_entries"])
+                    for state in ("active", "paused", "missed")
+                },
+            }
+            if "note_entries" in value
+            else {}
+        ),
         "counts": {
             state: sum(entry["state"] == state for entry in value["entries"])
             for state in ("active", "claimed", "missed", "uncertain")
@@ -103,6 +132,23 @@ def _dispatch(args):
         raise content_backup.BackupError("content_maintenance_stop_required")
     if args.action == "inspect-catalog":
         return inspect_catalog(args.database, timeout=args.timeout)
+    if args.action == "backup-note":
+        backup_note(args.source, args.destination)
+        return {"result": "note_backup_verified"}
+    if args.action == "restore-note":
+        paused = restore_note(args.source, args.destination)
+        return {"result": "note_restore_staged", "newly_paused": paused}
+    if args.action == "stage-note-library":
+        return stage_note_library(args.directory, args.workspace, timeout=args.timeout)
+    if args.action in ("upgrade-note-library", "rollback-note-library"):
+        return cutover_note_library(
+            args.directory,
+            args.workspace,
+            args.plan_id,
+            rollback=args.action == "rollback-note-library",
+            confirm=args.confirm,
+            timeout=args.timeout,
+        )
     if args.action in ("upgrade-catalog", "rollback-catalog"):
         return _catalog_change(args)
     if args.action in ("review-attribution", "retain-attribution"):

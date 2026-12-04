@@ -27,6 +27,11 @@ class BoardManagement:
     def needs_recovery(self, state, receipt, rows):
         # A completed Save is evidence of that operation, not a permanent lock
         # on HA's native registry membership. Surviving settings remain fenced.
+        self.transaction.hiding = (
+            frozenset(receipt.after.hidden) - frozenset(receipt.before.hidden)
+            if receipt is not None and not receipt.completed
+            else frozenset()
+        )
         return receipt is not None and (
             not receipt.completed
             or state != receipt.after
@@ -85,6 +90,7 @@ class BoardManagement:
             "boards": [
                 {
                     **row.document(),
+                    **({"visible": False} if not state.is_visible(row.entry_id) else {}),
                     "available": self.native.available(row.entry_id),
                     "appearance": profiles.get(
                         row.entry_id,
@@ -135,7 +141,7 @@ class BoardManagement:
             self.native.check_fence()
             return await self.snapshot(admission)
         if action == "save":
-            if type(request) is not dict or set(request) != {
+            if type(request) is not dict or set(request) - {"hidden_entry_ids"} != {
                 "revision",
                 "preferred_entry_id",
                 "appearances",
@@ -155,6 +161,7 @@ class BoardManagement:
             proposed = state.edit(
                 {key: request[key] for key in ("revision", "preferred_entry_id", "appearances")},
                 {row.entry_id for row in before},
+                hidden_entry_ids=request.get("hidden_entry_ids"),
             )
             await self.transaction.save(self.intent(state, proposed, before, after), admission)
         elif action in ("finish", "keep_current"):

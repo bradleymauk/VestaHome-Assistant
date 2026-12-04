@@ -9,7 +9,11 @@ from uuid import uuid4
 
 from custom_components.vestahome.board_management import BoardManagement
 from custom_components.vestahome.board_save_transaction import CombinedBoardSave
-from custom_components.vestahome.board_settings_host import DATA_KEY, BoardSettingsHost
+from custom_components.vestahome.board_settings_host import (
+    DATA_KEY,
+    BoardSettingsHost,
+    board_visible,
+)
 from custom_components.vestahome.domain.library import LibraryError
 from custom_components.vestahome.domain.shared_settings import SharedSettingsError
 from custom_components.vestahome.native_board_edit import OPTION, NativeBoardEdit
@@ -101,6 +105,49 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
         self.assertEqual(self.entries.reloads, ["board-a"])
         self.assertIsNone(self.library.board_configuration.pending)
 
+    async def test_paired_visibility_uses_admin_review_and_exact_retained_original(self):
+        await self.setup_edit()
+        manager = self.native_owner.management
+        manager.transaction.execute = self.worker
+        manager.transaction.pause_schedules = AsyncMock()
+        target = self.page["snapshot"]["boards"][0]["board"]
+        scope = dict(collection=self.collection, target=target, operation=str(uuid4()))
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await self.send("alice", "native_board_edit_visibility_review", **scope)
+        review = await self.send("admin", "native_board_edit_visibility_review", **scope)
+        result = await self.send(
+            "admin",
+            "native_board_edit_visibility_commit",
+            **scope,
+            baseline=review["baseline"],
+            visible=False,
+        )
+        self.assertEqual((result["outcome"], result["visible"]), ("committed", False))
+        self.assertEqual(manager.transaction.pause_schedules.await_args.args[0], {"board-a"})
+        original = await self.send("admin", "native_board_edit_visibility_original", **scope)
+        self.assertEqual(original, result)
+        self.assertFalse(self.native_store.state.is_visible("board-a"))
+
+        scope["operation"] = str(uuid4())
+        with self.assertRaisesRegex(LibraryError, "board_settings_changed"):
+            await self.send(
+                "admin",
+                "native_board_edit_visibility_commit",
+                **scope,
+                baseline=review["baseline"],
+                visible=True,
+            )
+        review = await self.send("admin", "native_board_edit_visibility_review", **scope)
+        shown = await self.send(
+            "admin",
+            "native_board_edit_visibility_commit",
+            **scope,
+            baseline=review["baseline"],
+            visible=True,
+        )
+        self.assertEqual((shown["outcome"], shown["visible"]), ("committed", True))
+        manager.transaction.pause_schedules.assert_awaited_once()
+
     async def test_selected_room_assigns_native_device_and_canonical_shared_label(self):
         await self.setup_edit()
         rooms = await self.send("admin", "board_settings_rooms", collection=self.collection)
@@ -110,6 +157,39 @@ class NativeBoardEditTests(PhysicalImportFixture, unittest.IsolatedAsyncioTestCa
         self.assertEqual(result["status"], "ready")
         self.assertEqual(self.devices.device.area_id, "area-b")
         self.assertEqual(result["settings"]["snapshot"]["boards"][0]["location"], "Office")
+
+    async def test_paired_hide_revocation_at_prepare_keeps_board_visible(self):
+        await self.setup_edit()
+        manager = self.native_owner.management
+        pause = manager.transaction.pause_schedules = AsyncMock()
+        target = self.page["snapshot"]["boards"][0]["board"]
+        scope = dict(collection=self.collection, target=target, operation=str(uuid4()))
+        review = await self.send("admin", "native_board_edit_visibility_review", **scope)
+
+        async def revoke_before_prepare(call):
+            if call.__name__ == "prepare":
+                await self.worker(
+                    lambda: self.roles.change(
+                        self.roles.read()["revision"],
+                        lambda value: value["computers"]["admin"].update(approved=False),
+                        lambda: None,
+                    )
+                )
+            return await self.worker(call)
+
+        manager.transaction.execute = revoke_before_prepare
+        with self.assertRaises(LibraryError):
+            await self.send(
+                "admin",
+                "native_board_edit_visibility_commit",
+                **scope,
+                baseline=review["baseline"],
+                visible=False,
+            )
+        self.assertIsNone(self.native_journal.value)
+        self.assertTrue(self.native_store.state.is_visible("board-a"))
+        self.assertTrue(board_visible(self.hardware.hass, "board-a"))
+        pause.assert_not_awaited()
 
     def use_live_rooms(self):
         self.library.connected_board_settings.rooms = lambda: dict(

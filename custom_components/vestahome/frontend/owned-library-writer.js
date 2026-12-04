@@ -1,11 +1,15 @@
 // Native HA UI writes on the existing authenticated carrier. Reload recovery
-// retains a receipt token only. Authority and outcome remain server-owned.
+// retains the reservation and Note receipt expectations. Authority and outcome remain server-owned.
 import {beginLibraryTiming} from './library-timing.js';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const COUNTER=/^(0|[1-9][0-9]{0,18})$/;
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const id=value=>typeof value==='string'&&UUID.test(value)&&value!=='00000000-0000-0000-0000-000000000000';
 const count=value=>typeof value==='string'&&COUNTER.test(value)&&BigInt(value)<=9223372036854775807n;
+const validNoteExpectation=value=>object(value)&&count(value.generation)&&(
+  Object.keys(value).length===2&&Number.isInteger(value.affected)&&value.affected>=1&&value.affected<=64
+  ||Object.keys(value).length===3&&count(value.revision)
+    &&(value.identity===null?value.revision==='0':id(value.identity)&&value.revision!=='0'));
 const freeze=value=>{if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;};
 
 export class OwnedLibraryWriter {
@@ -14,9 +18,11 @@ export class OwnedLibraryWriter {
   require(value){if(!value)throw this.error('invalid_library_response');}
   current(generation){if(!this.client.owned||this.client.generation!==generation||this.client.hass?.connection?.connected===false)throw this.error('library_session_changed');}
   currentOriginal(pending,phase){if(this.client.pending!==pending||pending.phase!==phase)throw this.error('library_action_pending');}
+  wireProduct(){return this.client.product==='Note'?{version:3,product:'Note'}:{version:2};}
   receiptKey(collection){
     const user=this.client.hass?.user?.id;
-    return typeof user==='string'&&user.length>0?`vestahome.library.original.v1:${encodeURIComponent(user)}:${collection}`:null;
+    const namespace=this.client.product==='Note'?'vestahome.library.note.original.v1':'vestahome.library.original.v1';
+    return typeof user==='string'&&user.length>0?`${namespace}:${encodeURIComponent(user)}:${collection}`:null;
   }
   restoreOriginal(policy){
     if(this.client.pending)return;
@@ -24,19 +30,24 @@ export class OwnedLibraryWriter {
     if(!key)return;
     try{
       const stored=globalThis.sessionStorage?.getItem(key);
-      if(!stored||stored.length>256)return;
-      const reserved=JSON.parse(stored);
+      const note=this.client.product==='Note';
+      if(!stored||stored.length>(note?512:256))return;
+      const original=JSON.parse(stored);
+      const hasExpectation=note&&object(original)&&Object.hasOwn(original,'reserved');
+      const reserved=hasExpectation?original.reserved:original;
       if(!object(reserved)||Object.keys(reserved).length!==3||reserved.collection_id!==policy.collection
         ||!id(reserved.nonce)||!count(reserved.sequence)||reserved.sequence==='0')return;
       this.client.pending={owned:true,descriptor:{command:'recovered_original',arguments:{}},reserved:freeze(reserved),
-        phase:'unknown',outcome:null,receiptKey:key};
+        phase:'unknown',outcome:null,receiptKey:key,noteExpectation:hasExpectation?freeze(validNoteExpectation(original.expectation)?original.expectation:{}):null};
     }catch{/* Storage may be unavailable in a restricted browser. */}
   }
   persistOriginal(pending){
     const key=this.receiptKey(pending.reserved.collection_id);
     if(!key)return;
     try{
-      globalThis.sessionStorage?.setItem(key,JSON.stringify(pending.reserved));
+      const original=pending.noteExpectation
+        ?{reserved:pending.reserved,expectation:pending.noteExpectation}:pending.reserved;
+      globalThis.sessionStorage?.setItem(key,JSON.stringify(original));
       pending.receiptKey=key;
     }catch{/* Keep in-memory recovery available. */}
   }
@@ -44,7 +55,8 @@ export class OwnedLibraryWriter {
     if(!pending.receiptKey)return;
     try{
       const stored=globalThis.sessionStorage?.getItem(pending.receiptKey);
-      if(stored&&JSON.parse(stored)?.nonce===pending.reserved.nonce)globalThis.sessionStorage.removeItem(pending.receiptKey);
+      const original=stored&&JSON.parse(stored);
+      if((original?.reserved??original)?.nonce===pending.reserved.nonce)globalThis.sessionStorage.removeItem(pending.receiptKey);
     }catch{/* Reopening can safely check the same receipt again. */}
   }
   outcome(value){
@@ -76,18 +88,26 @@ export class OwnedLibraryWriter {
     const matchingFence=expectedGeneration===policy.generation&&expectedCollection===policy.collection&&expectedPolicyRevision===policy.policy_revision;
     const validMove=object(move)&&id(move.identity)&&count(move.revision)&&move.revision!=='0'&&id(move.category_id);
     const boundedMove=savedMove&&['move','rotation_move'].includes(command)&&typeof checkCurrent==='function'&&matchingFence&&validMove;
-    const request=freeze({version:2,op:'prepare',collection:policy.collection,generation:policy.generation,...descriptor,
-      ...(boundedMove?{policy_revision:expectedPolicyRevision}:{})});
+    const request=freeze({...this.wireProduct(),op:'prepare',collection:policy.collection,generation:policy.generation,...descriptor,
+      ...(boundedMove||this.client.product==='Note'&&matchingFence&&['rename','move'].includes(command)
+        ?{policy_revision:expectedPolicyRevision}:{})});
     const finishPrepare=beginLibraryTiming('prepare');let prepared;
     try{prepared=await transport(request);}finally{finishPrepare();}
     this.current(generation);
     checkCurrent?.();
     this.require(object(prepared)&&Object.keys(prepared).length===2&&typeof prepared.confirmation_required==='boolean'&&object(prepared.token)&&Object.keys(prepared.token).length===3);
     const reserved=freeze({...prepared.token});this.require(reserved.collection_id===policy.collection&&id(reserved.nonce)&&count(reserved.sequence)&&reserved.sequence!=='0');
-    const pending={owned:true,descriptor,reserved,policy,generation,request,phase:'prepared',outcome:null};this.client.pending=pending;
+    const note=this.client.product==='Note';
+    const noteBatch=note&&['delete_selected','restore_selected','purge_selected'].includes(command);
+    const noteExpectation=note?freeze(noteBatch
+      ?{generation:policy.generation,affected:descriptor.arguments.identities.length}
+      :{generation:policy.generation,identity:command==='create'?null:descriptor.arguments.identity,
+        revision:command==='create'?'0':descriptor.arguments.revision}):null;
+    if(noteExpectation)this.require(validNoteExpectation(noteExpectation));
+    const pending={owned:true,descriptor,reserved,policy,generation,request,phase:'prepared',outcome:null,noteExpectation};this.client.pending=pending;
     let immediateIntent=false;
     try{
-      if(prepared.confirmation_required){
+      if(prepared.confirmation_required||noteBatch&&command!=='restore_selected'){
         // Only the current synchronous prepared-intent owner can mark this handoff.
         // A dialog or delayed callback retains the additional client policy read.
         let accepting=true,review;
@@ -135,7 +155,7 @@ export class OwnedLibraryWriter {
     const finishExecute=beginLibraryTiming('execute-receipt');
     try{
       let value;const finishWire=beginLibraryTiming('execute-wire');
-      try{value=await transport({version:2,op:'execute',collection:policy.collection,generation:policy.generation,
+      try{value=await transport({...this.wireProduct(),op:'execute',collection:policy.collection,generation:policy.generation,
         ...descriptor,token:reserved,confirmed:prepared.confirmation_required,...(requestDelta?{delta:1}:{})});}
       finally{finishWire();}
       const finishVerify=beginLibraryTiming('receipt-verify');
@@ -165,13 +185,25 @@ export class OwnedLibraryWriter {
     const generation=this.client.generation,policy=await this.client.ownedPolicy();this.current(generation);
     this.currentOriginal(pending,phase);
     if(policy.collection!==pending.reserved.collection_id)throw this.error('library_session_changed');
-    const value=await this.client.transport('request',{version:2,op:'reconcile',token:pending.reserved});this.current(generation);
+    const value=await this.client.transport('request',{...this.wireProduct(),op:'reconcile',token:pending.reserved});this.current(generation);
     this.currentOriginal(pending,phase);
     if(value===null){pending.phase='unknown';return Object.freeze({status:'pending'});}
     const result=this.verifyOutcome(this.outcome(value),pending);pending.phase='committed';pending.outcome=result;this.forgetOriginal(pending);return result;
   }
   verifyOutcome(result,pending){
     const {command,arguments:args}=pending.descriptor;
+    if(this.client.product==='Note'){
+      const expected=pending.noteExpectation;
+      if(expected)this.require(validNoteExpectation(expected)&&BigInt(result.generation)===BigInt(expected.generation)+1n);
+      if(expected?.affected!==undefined){
+        this.require(result.references.length===0&&result.affected===String(expected.affected));
+      }else{
+        this.require(result.references.length===1&&result.affected===null);
+        const reference=result.references[0];
+        if(expected)this.require(BigInt(reference.revision)===BigInt(expected.revision)+1n
+          &&(expected.identity===null||reference.id===expected.identity));
+      }
+    }
     if(command==='rotation_save')this.require(result.references[0]?.id===args.identity&&result.references.length<=2&&result.references[1]?.id!==args.identity);
     if(command==='rotation_move')this.require(result.references.length===1&&result.references[0].id===args.identity
       &&BigInt(result.references[0].revision)===BigInt(args.revision)+1n&&result.affected===null

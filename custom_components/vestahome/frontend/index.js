@@ -26,6 +26,7 @@ export {renderBoard} from './board-renderer.js';
 
 import {transitionPicker,wireTransitionTuning,syncTransitionTuning} from './transition-controls.js';
 import {publicationControls} from './publication-controls.js';
+import {attachNotePlayground, NOTE_PLAYGROUND_TITLE} from './note-playground.js';
 class VestaHomeWorkspace extends VestaHomeView {
   restoreReconnectDraft(){restoreReconnectDraft(this);}
   syncWorkspaceError(){this.errorOverlay ||= new WorkspaceErrorOverlay(this,()=>this.load());this.errorOverlay.sync(this.workspaceFailure||(this.session.reconnecting?'reconnecting':null),this.loading);}
@@ -58,7 +59,7 @@ class VestaHomeWorkspace extends VestaHomeView {
       <div class="workspace-board"><div class="edit"><div class="board" data-draft aria-hidden="true"></div><textarea class="capture" data-input aria-label="Editable preview board. Tap a cell and type. Arrow keys move; Backspace and Delete erase." aria-describedby="position" spellcheck="false" autocapitalize="characters" autocomplete="off"></textarea></div><nav class="board-action-rail" data-guide-host aria-label="Playground help"></nav></div>
       <div id="position" class="sr-only" aria-live="polite"></div>
       <div class="actions command-bar" aria-label="Board commands">
-        <div class="library-actions" aria-label="Draft and Library actions"><button data-clear>${UI_LABELS.ClearPlayground}</button><button data-copy-live title="${UI_LABELS.CopyLiveHelp}">${UI_LABELS.CopyLive}</button><button data-library disabled title="${UI_LABELS.OpenLibraryTooltip}">${UI_LABELS.GraphicButton}</button></div>
+        <div class="library-actions" aria-label="Draft and Library actions"><button data-clear>${UI_LABELS.ClearPlayground}</button><button data-copy-live title="${UI_LABELS.CopyLiveHelp}">${UI_LABELS.CopyLive}</button><button data-library disabled title="${UI_LABELS.OpenLibraryTooltip}">${UI_LABELS.GraphicButton}</button><button data-note>${NOTE_PLAYGROUND_TITLE}</button></div>
         <section class="command-group" data-alignment-group aria-labelledby="alignment-heading"><h3 id="alignment-heading">${UI_LABELS.AlignmentLabel}</h3><div data-alignment-host></div></section>
         <section class="command-group transition-group" aria-labelledby="transition-heading"><h3 id="transition-heading">${UI_LABELS.TransitionsHeading}</h3><div class="transition-body"><div data-transition-host></div><div data-tuning-host></div></div><div data-transition-footer></div></section>
         <section class="command-group publish-group" aria-labelledby="publish-heading"><h3 id="publish-heading">${UI_LABELS.PublishHeading}</h3>${publicationControls()}</section>
@@ -71,6 +72,13 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.buildTransitionControls();
     this.buildAlignmentControls();
     this.shadowRoot.querySelector('[data-brand]').replaceWith(brandMark('workspace-brand'));
+    this.notePlayground?.reset();
+    this.notePlayground = attachNotePlayground(this.shadowRoot, this.shadowRoot.querySelector('[data-note]'),
+      request => this._hass.callWS(request), this.capabilities, () => this._hass?.user?.is_admin === true, {
+        openLibrary: (trigger,draft) => this.libraryPanel.openLibraryForNote(trigger,draft),
+        openHistory: (trigger,load) => this.managePanel.openHistoryForNote(trigger,load),
+        close: () => { this.libraryPanel?.closeNoteLibrary(); this.managePanel?.closeNoteHistory(); }
+      });
     this.tooltips=new ThemedTitles(this.shadowRoot);
     this.picker = this.shadowRoot.querySelector('[data-picker]');
     this.updatePicker();
@@ -134,7 +142,7 @@ class VestaHomeWorkspace extends VestaHomeView {
     this.guide=new PlaygroundGuide(this);
     this.schedulePanel=new SchedulePanel(this,this.paintBoard.bind(this));
     this.managePanel=new ManagePanel(this,this.historyPanel,this.schedulePanel);
-    this.settingsPanel=new SettingsPanel(this);
+    this.settingsPanel=new SettingsPanel(this, this.notePlayground.openSettings);
     this.liveFavorite=new LiveBoardFavorite(this);
     this.update();
   }

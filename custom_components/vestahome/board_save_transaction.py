@@ -12,8 +12,13 @@ from .domain.board_settings import BoardSettingsError
 class CombinedBoardSave:
     """Explicit recovery only; there is no startup replay or implicit overwrite."""
 
-    def __init__(self, store, journal, execute, native, record_attribution=None):
+    def __init__(
+        self, store, journal, execute, native, record_attribution=None, pause_schedules=None
+    ):
         self.store, self.journal, self.execute, self.native = store, journal, execute, native
+        self.pause_schedules = pause_schedules
+        self.hiding = frozenset()
+        self.visibility_generation = {}
         self.record_attribution = record_attribution
         self._pending = None
         self._loop = None
@@ -126,7 +131,7 @@ class CombinedBoardSave:
 
         return await self._run(operation, admission)
 
-    async def save(self, intent, admission=lambda: None):
+    async def save(self, intent, admission=lambda: None, *, before_prepare=None):
         """Validate every owner before the durable prepare record and first effect."""
 
         async def operation():
@@ -145,7 +150,32 @@ class CombinedBoardSave:
                 raise BoardSettingsError("board_save_recovery_required")
             if state != admitted.before or tuple(current) != admitted.native_before:
                 raise BoardSettingsError("board_settings_changed")
-            await self.execute(lambda: self.journal.replace(previous, admitted))
+            if (
+                set(admitted.after.hidden) - set(admitted.before.hidden)
+                and self.pause_schedules is None
+            ):
+                raise BoardSettingsError("settings_unavailable")
+            self.hiding = frozenset(admitted.after.hidden) - frozenset(admitted.before.hidden)
+            for target in self.hiding:
+                self.visibility_generation[target] = self.visibility_generation.get(target, 0) + 1
+
+            if before_prepare is None:
+                await self.execute(lambda: self.journal.replace(previous, admitted))
+            else:
+                writing = False
+
+                def prepare():
+                    nonlocal writing
+                    before_prepare()
+                    writing = True
+                    self.journal.replace(previous, admitted)
+
+                try:
+                    await self.execute(prepare)
+                except Exception:
+                    if not writing:
+                        self.hiding = frozenset()
+                    raise
             return await self._finish(admitted, admission)
 
         return await self._run(operation, admission)
@@ -178,6 +208,8 @@ class CombinedBoardSave:
             if keep_current:
                 if token is None:
                     raise BoardSettingsError("invalid_board_settings")
+                if not intent.completed and intent.before.hidden != intent.after.hidden:
+                    raise BoardSettingsError("board_save_recovery_required")
                 await self.execute(lambda: self.journal.replace(intent, None))
                 from .refresh_changes import changed
 
@@ -206,6 +238,11 @@ class CombinedBoardSave:
             # The adapter must recheck the same old/new field fence immediately
             # before each synchronous registry/config-entry mutation.
             self.native.apply(old, new)
+        hidden = frozenset(intent.after.hidden) - frozenset(intent.before.hidden)
+        if hidden:
+            if self.pause_schedules is None:
+                raise BoardSettingsError("board_save_recovery_required")
+            await self.pause_schedules(hidden, admission)
         state = await check()
         await self.execute(lambda: self.store.save(state, intent.after))
         for old, new in zip(intent.native_before, intent.native_after, strict=True):

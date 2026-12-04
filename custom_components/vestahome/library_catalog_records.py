@@ -230,7 +230,7 @@ class CatalogRecords:
             else:
                 state = self.linked(identity)
                 self.connection.execute(
-                    "UPDATE items SET rank=?,revision=revision+1 WHERE id=?", (rank, identity)
+                    "UPDATE main.items SET rank=?,revision=revision+1 WHERE id=?", (rank, identity)
                 )
                 if state is not None:
                     self.update(state)

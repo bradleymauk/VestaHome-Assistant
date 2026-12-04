@@ -4,8 +4,17 @@ import json
 import unittest
 from pathlib import Path
 
-from custom_components.vestahome._protocol import decode_message, encode_message
-from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome._protocol import (
+    decode_message,
+    decode_note_message,
+    encode_message,
+    encode_note_message,
+)
+from custom_components.vestahome.domain.message import (
+    LogicalMessage,
+    NoteMessage,
+    NoteMessageFormatError,
+)
 from custom_components.vestahome.errors import (
     BoardTypeMismatch,
     InvalidPublishMessage,
@@ -20,6 +29,32 @@ def matrix(code=0, rows=6, columns=22):
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_note_reads_and_round_trips_exact_heart_frame(self):
+        native = matrix(rows=3, columns=15)
+        native[0][0] = 62
+        for payload in (native, {"message": native}):
+            with self.subTest(wrapped=type(payload) is dict):
+                note = decode_note_message(json.dumps(payload).encode())
+                self.assertEqual(note.bits[0][0], "Heart")
+                self.assertEqual(note.bits[2][14], "Blank")
+                self.assertEqual(json.loads(encode_note_message(note)), native)
+
+    def test_note_rejects_cross_product_and_unsupported_values(self):
+        with self.assertRaises(BoardTypeMismatch):
+            decode_note_message(json.dumps(matrix(62)).encode())
+        for code in (True, None, 43, 71):
+            with self.subTest(code=code), self.assertRaises(LocalApiError) as caught:
+                decode_note_message(json.dumps(matrix(code, rows=3, columns=15)).encode())
+            self.assertIs(type(caught.exception), LocalApiError)
+        with self.assertRaises(NoteMessageFormatError):
+            NoteMessage([["Degree"] * 15 for _ in range(3)])
+        with self.assertRaises(NoteMessageFormatError):
+            NoteMessage([["Blank"] * 14 for _ in range(3)])
+        with self.assertRaises(InvalidPublishMessage):
+            encode_note_message(NoteMessage([["Filled"] * 15 for _ in range(3)]))
+        with self.assertRaises(InvalidPublishMessage):
+            encode_note_message(LogicalMessage.blank())
+
     def test_pinned_shared_layout_recipes_match_admission_and_ha_error_boundary(self):
         document = json.loads(
             (

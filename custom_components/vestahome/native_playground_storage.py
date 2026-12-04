@@ -6,7 +6,7 @@ browser/computer content grant or an alternate Library command dispatcher.
 
 from . import library_playground
 from .connected_library_authority import ConnectedAuthority, ServerActor
-from .connected_library_repository import ConnectedLibraryRepository
+from .connected_library_repository import is_connected_repository
 from .connected_role_store import ConnectedRoleStore
 from .domain.library import LibraryError
 from .publication_author import ASSISTANT_ACTOR
@@ -14,7 +14,7 @@ from .publication_author import ASSISTANT_ACTOR
 
 def access(repository):
     """Capture existing authority; missing/corrupt/restore-pending policy denies."""
-    if type(repository) is not ConnectedLibraryRepository:
+    if not is_connected_repository(repository):
         raise LibraryError("connected_unauthorized")
     authority = ConnectedAuthority(
         ConnectedRoleStore(repository.database._path.with_name("roles.json"))

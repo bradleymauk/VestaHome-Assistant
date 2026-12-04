@@ -13,7 +13,7 @@ from .library_names import (
     restored_name,
     saved_board_name,
 )
-from .message import LogicalMessage
+from .message import LogicalMessage, NoteMessage
 
 
 class LibraryError(ValueError):
@@ -40,7 +40,7 @@ class LibraryItem:
     id: str
     name: str
     category_id: str
-    message: LogicalMessage
+    message: LogicalMessage | NoteMessage
     captured_utc: str
     order: int
     revision: int = 1

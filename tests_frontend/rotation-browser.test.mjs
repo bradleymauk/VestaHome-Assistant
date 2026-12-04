@@ -108,27 +108,40 @@ test('Browse leaves original recovery and its announcement to the Library overla
 }));
 
 test('Rotation publication review leaves the overlay warning until acknowledgment completes',()=>withRecordDom(async()=>{
-  const {editor}=fixture(1),status=recordNode('p'),requests=[];
+  const {editor,items}=fixture(1),status=recordNode('p'),requests=[];
   editor.host=recordNode();editor.notice=recordNode();
   status.dataset.rotationStatus='';status.textContent='Publication is not confirmed.';
   editor.notice.append(status);
-  editor.pending={operation:'original'};
+  editor.pending={operation:'original',collection:'library',target:'board'};
+  let board=items[0].definition.entries[0].message;
+  editor.owner.workspace.values.add('A');
   editor.request=async(op,args)=>{
     requests.push([op,args]);
-    return {state:'uncertain',revision:'4'};
+    if(op==='target_observed')return {format:1,collection:'library',target:'board',message:structuredClone(board)};
+    return {state:'uncertain',revision:'4',target:'board',operation:'original'};
   };
   editor.sync=()=>{};
   editor.review=async()=>false;
   await RotationEditor.prototype.acknowledge.call(editor);
   assert.equal(editor.pending.operation,'original');
   assert.equal(status.textContent,'Publication is not confirmed.');
+  editor.review=async()=>{
+    board=structuredClone(board);board.bits[0][0]='A';return true;
+  };
+  await RotationEditor.prototype.acknowledge.call(editor);
+  assert.equal(editor.pending.operation,'original');
+  assert.match(status.textContent,/Review it again/);
+  assert.ok(requests.every(([operation])=>operation!=='rotation_publish_acknowledge'));
+  requests.length=0;
   editor.review=async()=>true;
   await RotationEditor.prototype.acknowledge.call(editor);
   assert.equal(editor.pending,null);
   assert.equal(status.textContent,'');
   assert.deepEqual(requests,[
     ['rotation_publish_original',{operation:'original'}],
+    ['target_observed',{target:'board'}],
     ['rotation_publish_original',{operation:'original'}],
+    ['target_observed',{target:'board'}],
     ['rotation_publish_acknowledge',{operation:'original',revision:'4',confirmed:true}],
   ]);
 }));

@@ -16,6 +16,8 @@ from custom_components.vestahome.domain.saved_rotation import ROOT_ID
 from custom_components.vestahome.domain.values import LOGICAL_VALUES
 from custom_components.vestahome.library_host import DATA_KEY, LibraryHost
 from custom_components.vestahome.library_installation import InstallationRepository
+from custom_components.vestahome.note_playground import NotePlayground
+from tests.test_note_playground import FileStore
 
 
 def current():
@@ -195,6 +197,7 @@ async def setup(peer, delta_boards=None, metadata_rotations=0):
     if peer.library.error is not None:
         raise ValueError("fixture_connected_unavailable")
     await peer.library.async_attach_connected_library(roles, current)
+    peer.library.note_playground = NotePlayground(FileStore(fixture.root / "assistant-note.json"))
     if delta_boards is not None:
         live_repository = peer.library.connected_library.repository
         peer.peer_library_write = execute

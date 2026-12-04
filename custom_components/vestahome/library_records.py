@@ -10,7 +10,7 @@ from .domain.library_names import (
     mutable_board_identity,
     normalize_name,
 )
-from .domain.message import LogicalMessage
+from .domain.message import decode_board_frame
 from .domain.rotation_sources import BLANK_SOURCE_ID, is_blank_source
 from .library_database import LibraryStorageError
 
@@ -30,12 +30,13 @@ def _name_probe_keys(keys):
         raise LibraryError("invalid_library_name") from None
 
 
-def item_metadata_fields(row):
+def item_metadata_fields(row, *, products=False):
     """Validate projected item metadata; content decoding belongs to full reads."""
     try:
         if normalize_name(row[1]) != row[1] or row[10] != comparison_key(row[1]).encode("utf-8"):
             raise ValueError()
-        if row[4] < 1 or row[5] < 1 or row[6] not in (0, 1) or row[8] != "Flagship":
+        admitted = ("Flagship", "Note") if products else ("Flagship",)
+        if row[4] < 1 or row[5] < 1 or row[6] not in (0, 1) or row[8] not in admitted:
             raise ValueError()
         _timestamp(row[3])
         if row[6]:
@@ -86,8 +87,9 @@ def _timestamp(value):
 class LibraryRecords:
     """Indexed primitives used only inside the caller's one explicit transaction."""
 
-    def __init__(self, connection, generation):
+    def __init__(self, connection, generation, *, products=False):
         self.connection, self.generation = connection, generation
+        self.products = products
         self.changed = False
         # Only immutable decoded payloads, scoped to this owned transaction.
         # Every item still rereads and validates its SQL metadata and tags.
@@ -140,25 +142,25 @@ class LibraryRecords:
 
     def _item_fields(self, row):
         """Shared full payload/metadata admission for point reads and startup scans."""
-        metadata = item_metadata_fields(row[:3] + row[4:])
+        metadata = item_metadata_fields(row[:3] + row[4:], products=self.products)
         payload = row[3]
-        message = self._decoded_messages.get(payload)
+        key = metadata["device_type"], payload
+        message = self._decoded_messages.get(key)
         if message is None:
-            message = LogicalMessage.from_json(payload)
+            message = decode_board_frame(*key)
             if len(self._decoded_messages) >= 8:
                 self._decoded_messages.pop(next(iter(self._decoded_messages)))
-            self._decoded_messages[payload] = message
+            self._decoded_messages[key] = message
         return dict(metadata, message=message)
 
-    def name_exists(self, key, *, category=False, excluding=None):
+    def name_exists(self, key, *, category=False, excluding=None, product="Flagship"):
+        parameters = (key.encode("utf-8"), excluding or "")
         if category:
             statement = "SELECT 1 FROM categories WHERE active=1 AND name_key=? AND id!=? LIMIT 1"
         else:
-            statement = "SELECT 1 FROM items WHERE trashed=0 AND device_type='Flagship' AND name_key=? AND id!=? LIMIT 1"
-        return (
-            self.connection.execute(statement, (key.encode("utf-8"), excluding or "")).fetchone()
-            is not None
-        )
+            statement = "SELECT 1 FROM items WHERE trashed=0 AND device_type=? AND name_key=? AND id!=? LIMIT 1"
+            parameters = (product, *parameters)
+        return self.connection.execute(statement, parameters).fetchone() is not None
 
     @property
     def name_namespace(self):
@@ -193,7 +195,7 @@ class LibraryRecords:
         from .library_tag_records import write as write_tags
 
         self.connection.execute(
-            "INSERT INTO items (id,name,category_id,payload,captured_utc,rank,revision,trashed,deleted_utc,device_type,deleted_category_name,name_key) "
+            "INSERT INTO main.items (id,name,category_id,payload,captured_utc,rank,revision,trashed,deleted_utc,device_type,deleted_category_name,name_key) "
             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
             "name=excluded.name,category_id=excluded.category_id,payload=excluded.payload,"
             "captured_utc=excluded.captured_utc,rank=excluded.rank,revision=excluded.revision,"
@@ -284,7 +286,7 @@ class LibraryRecords:
                 mutable_board_identity(identity)
         if disposition == "keep":
             self.connection.execute(
-                "UPDATE items SET category_id=?,revision=revision+1 WHERE category_id=? AND trashed=0",
+                "UPDATE main.items SET category_id=?,revision=revision+1 WHERE category_id=? AND trashed=0",
                 (SAVED_CATEGORY_ID, category.id),
             )
         elif disposition == "delete":
@@ -295,7 +297,7 @@ class LibraryRecords:
             ).fetchall():
                 remove_source(self, identity)
             self.connection.execute(
-                "UPDATE items SET trashed=1,revision=revision+1,deleted_utc=?,deleted_category_name=? WHERE category_id=? AND trashed=0",
+                "UPDATE main.items SET trashed=1,revision=revision+1,deleted_utc=?,deleted_category_name=? WHERE category_id=? AND trashed=0",
                 (timestamp, category.name, category.id),
             )
 
@@ -318,7 +320,7 @@ class LibraryRecords:
         from .rotation_records import remove_source
 
         remove_source(self, identity)
-        self.connection.execute("DELETE FROM items WHERE id=?", (identity,))
+        self.connection.execute("DELETE FROM main.items WHERE id=?", (identity,))
         self.connection.execute("INSERT INTO markers VALUES (?,?)", (identity, revision))
         retire_purged_record(self.connection, identity, revision)
         self.changed = True
@@ -352,7 +354,7 @@ class LibraryRecords:
         ).fetchone()[0]
         for index, identity in enumerate(order):
             self.connection.execute(
-                "UPDATE items SET rank=?,revision=revision+1 WHERE id=?",
+                "UPDATE main.items SET rank=?,revision=revision+1 WHERE id=?",
                 (highest - index, identity),
             )
         self.changed = True

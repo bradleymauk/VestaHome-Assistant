@@ -73,6 +73,16 @@ def appearances(value):
     return tuple(sorted(result.items()))
 
 
+def hidden_entries(value):
+    """Read the bounded set of targets hidden by the authoritative owner."""
+    if type(value) is not list or len(value) > MAX_PROFILES:
+        raise BoardSettingsError("invalid_board_settings")
+    entries = tuple(sorted(identity(entry) for entry in value))
+    if len(set(entries)) != len(entries):
+        raise BoardSettingsError("invalid_board_settings")
+    return entries
+
+
 @dataclass(frozen=True)
 class BoardSettings:
     """One coherent generation; removed-board references remain recoverable."""
@@ -80,13 +90,18 @@ class BoardSettings:
     revision: int = 0
     profiles: tuple[tuple[str, str], ...] = ()
     preferred: str | None = None
+    hidden: tuple[str, ...] = ()
+
+    def is_visible(self, entry_id):
+        return entry_id not in self.hidden
 
     @classmethod
     def from_document(cls, value):
         """Unknown schemas/fields are errors, never first-run defaults."""
         if (
             type(value) is not dict
-            or set(value) != {"version", "revision", "appearances", "preferred_entry_id"}
+            or set(value) - {"hidden_entry_ids"}
+            != {"version", "revision", "appearances", "preferred_entry_id"}
             or type(value["version"]) is not int
             or value["version"] != 1
         ):
@@ -95,9 +110,12 @@ class BoardSettings:
         if preferred is not None:
             identity(preferred)
         profiles = appearances(value["appearances"])
-        if preferred is not None and preferred not in dict(profiles):
+        hidden = hidden_entries(value.get("hidden_entry_ids", []))
+        if not set(hidden).issubset(dict(profiles)) or (
+            preferred is not None and (preferred not in dict(profiles) or preferred in hidden)
+        ):
             raise BoardSettingsError("invalid_board_settings")
-        return cls(revision(value["revision"]), profiles, preferred)
+        return cls(revision(value["revision"]), profiles, preferred, hidden)
 
     def document(self):
         return {
@@ -105,9 +123,10 @@ class BoardSettings:
             "revision": str(self.revision),
             "appearances": [{"entry_id": key, "appearance": value} for key, value in self.profiles],
             "preferred_entry_id": self.preferred,
+            **({"hidden_entry_ids": list(self.hidden)} if self.hidden else {}),
         }
 
-    def edit(self, request, configured):
+    def edit(self, request, configured, *, hidden_entry_ids=None):
         """Validate the whole draft before replacing any preference."""
         if type(request) is not dict or set(request) != {
             "revision",
@@ -121,17 +140,28 @@ class BoardSettings:
         incoming = dict(appearances(request["appearances"]))
         if len(known) > MAX_BOARDS or set(incoming) != known:
             raise BoardSettingsError("board_settings_changed")
+        hidden = self.hidden
+        if hidden_entry_ids is not None:
+            incoming_hidden = set(hidden_entries(hidden_entry_ids))
+            if not incoming_hidden.issubset(known | set(self.hidden)):
+                raise BoardSettingsError("board_settings_changed")
+            hidden = tuple(sorted((set(self.hidden) - known) | incoming_hidden))
         preferred = request["preferred_entry_id"]
         if preferred is not None:
             identity(preferred)
             if preferred not in known and preferred != self.preferred:
                 raise BoardSettingsError("board_settings_changed")
+            if preferred in hidden:
+                if preferred not in self.hidden and preferred == self.preferred:
+                    preferred = None
+                else:
+                    raise BoardSettingsError("invalid_board_settings")
         merged = dict(self.profiles) | incoming
         if len(merged) > MAX_PROFILES:
             raise BoardSettingsError("board_settings_limit")
         profiles = tuple(sorted(merged.items()))
-        if profiles == self.profiles and preferred == self.preferred:
+        if profiles == self.profiles and preferred == self.preferred and hidden == self.hidden:
             return self
         if self.revision == MAX_REVISION:
             raise BoardSettingsError("board_settings_limit")
-        return BoardSettings(self.revision + 1, profiles, preferred)
+        return BoardSettings(self.revision + 1, profiles, preferred, hidden)

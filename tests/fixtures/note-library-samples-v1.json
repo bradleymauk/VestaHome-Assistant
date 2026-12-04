@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "boards": [
+    {"name": "Good Morning", "device_type": "Note", "frame": {"version": 1, "rows": 3, "columns": 15, "bits": [
+      ["Blank","G","O","O","D","Blank","M","O","R","N","I","N","G","Blank","Blank"],
+      ["Blank","Blank","Blank","H","A","V","E","Blank","F","U","N","Blank","Blank","Blank","Blank"],
+      ["Blank","Blank","Blank","Blank","Blank","Blank","Heart","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+    ]}},
+    {"name": "Focus Time", "device_type": "Note", "frame": {"version": 1, "rows": 3, "columns": 15, "bits": [
+      ["Blank","Blank","F","O","C","U","S","Blank","T","I","M","E","Blank","Blank","Blank"],
+      ["Blank","Blank","P","L","E","A","S","E","Blank","W","A","I","T","Blank","Blank"],
+      ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+    ]}},
+    {"name": "Welcome Home", "device_type": "Note", "frame": {"version": 1, "rows": 3, "columns": 15, "bits": [
+      ["Blank","W","E","L","C","O","M","E","Blank","H","O","M","E","Blank","Blank"],
+      ["Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"],
+      ["Blank","Blank","Blank","Blank","Blank","Blank","Heart","Blank","Blank","Blank","Blank","Blank","Blank","Blank","Blank"]
+    ]}}
+  ]
+}

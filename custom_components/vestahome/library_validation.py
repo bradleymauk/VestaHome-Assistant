@@ -8,7 +8,7 @@ from .domain.library import _identity
 from .library_database import LibraryDatabase, LibraryMetadata, LibraryStorageError
 from .library_playground import read as read_playground
 from .library_receipts import RECEIPT_WINDOW, decode_result
-from .library_schema import SCHEMA_VERSION, schema_statements
+from .library_schema import PRODUCT_SCHEMA_VERSION, SCHEMA_VERSION, schema_statements
 from .library_validation_receipts import REFERENCE_BATCH, validate_references
 from .setup_work import validation_section
 
@@ -44,13 +44,30 @@ def validate(records, *, catalog_text=None, catalog_version=None):
     try:
         from .library_tag_records import schema_statements as tag_schema
 
-        expected, version = schema_statements() + tag_schema(), SCHEMA_VERSION
+        products = records.products
+        expected = schema_statements(products=products) + tag_schema()
+        version = PRODUCT_SCHEMA_VERSION if products else SCHEMA_VERSION
         if catalog_text is not None:
+            from .connected_library_schema import (
+                PRODUCT_SCHEMA_VERSION as CONNECTED_PRODUCT_VERSION,
+            )
             from .library_catalog_schema import CATALOG_SCHEMA_VERSION, catalog_statements
 
             version = CATALOG_SCHEMA_VERSION if catalog_version is None else catalog_version
-            expected += catalog_statements(version=version)
-            if version == 7:
+            product_connected = version == CONNECTED_PRODUCT_VERSION
+            expected += catalog_statements(
+                version=CATALOG_SCHEMA_VERSION if product_connected else version
+            )
+            if product_connected:
+                from .connected_library_schema import NOTE_OPERATION_TABLE, product_items_statement
+
+                expected = tuple(
+                    product_items_statement()
+                    if statement.startswith("CREATE TABLE items ")
+                    else statement
+                    for statement in expected
+                ) + (NOTE_OPERATION_TABLE,)
+            if version == 7 or product_connected:
                 from .connected_library_schema import connected_statements, scoped_name_index
 
                 expected = (
@@ -64,7 +81,9 @@ def validate(records, *, catalog_text=None, catalog_version=None):
                 )
         elif catalog_version is not None:
             raise LibraryStorageError("unsupported_library_schema")
-        if version == 7:
+        else:
+            product_connected = False
+        if version == 7 or product_connected:
             from .owned_merge_schema import STATEMENTS, present
             from .owned_merge_schema import validate as validate_merge
 
@@ -77,7 +96,7 @@ def validate(records, *, catalog_text=None, catalog_version=None):
         if rotation_delivery_feed.present(connection):
             rotation_delivery_feed.validate(connection)
             expected += (rotation_delivery_feed.STATEMENT,)
-        if version == 7:
+        if version == 7 or product_connected:
             from . import connected_board_savers
 
             if connected_board_savers.present(connection):
@@ -102,7 +121,7 @@ def validate(records, *, catalog_text=None, catalog_version=None):
 
             with validation_section("catalog"):
                 validate_catalog_records(records, catalog_text, check_deadline, version=version)
-            if version == 7:
+            if version == 7 or product_connected:
                 from .connected_library_schema import validate_connected
 
                 with validation_section("connected"):

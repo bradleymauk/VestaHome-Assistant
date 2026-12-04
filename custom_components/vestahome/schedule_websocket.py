@@ -23,6 +23,8 @@ LEASE = "vestahome_schedule_request"
 
 
 def setup_schedules(hass, owner):
+    from .board_settings_host import board_visibility_stamp, board_visible
+
     def resolve(identity):
         target = _loaded_board(hass, identity)
         return target[1] if target else None
@@ -41,6 +43,8 @@ def setup_schedules(hass, owner):
             lambda: hass.config.time_zone,
             shared_settings=lambda: owner.shared_settings,
             prepare_shared_settings=prepare_settings,
+            target_visible=lambda identity: board_visible(hass, identity),
+            target_visibility_stamp=lambda identity: board_visibility_stamp(hass, identity),
         )
 
 
@@ -83,6 +87,8 @@ async def websocket_schedules(hass, connection, msg):
             raise ScheduleError("blocked")
 
     try:
+        from .board_settings_host import board_visible
+
         result, failure = None, None
         try:
             request = parse(msg["payload"])
@@ -100,7 +106,7 @@ async def websocket_schedules(hass, connection, msg):
             if request["op"] in ("create", "edit"):
                 fields = definition(request["definition"])
                 board = _loaded_board(hass, fields["target_id"])
-                if board is None:
+                if board is None or not board_visible(hass, fields["target_id"]):
                     raise LibraryError("target_unavailable")
                 if getattr(board[1], "virtual", False):
                     try:
@@ -130,6 +136,8 @@ async def websocket_schedules(hass, connection, msg):
                     if hass.auth.async_get_refresh_token(connection.refresh_token_id).token_type
                     != "normal"
                     else None,
+                    is_visible=lambda identity: board_visible(hass, identity),
+                    before_commit=admission,
                 )
                 if request["op"] == "quiet":
                     owner.scheduler.invalidate()

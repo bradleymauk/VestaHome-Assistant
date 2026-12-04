@@ -15,7 +15,7 @@ from uuid import UUID
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.library import LibraryError, MemoryLibrary
 from custom_components.vestahome.domain.library_names import LibraryNameError
-from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from custom_components.vestahome.library_database import LibraryDatabase, LibraryStorageError
 from custom_components.vestahome.library_records import LibraryRecords
 from custom_components.vestahome.library_repository import SqliteLibrary
@@ -60,6 +60,60 @@ class LibraryRepositoryTests(unittest.TestCase):
             reopened.create("CANDLE", SAVED_CATEGORY_ID, self.blank)
         self.assertEqual(self.snapshot(), before)
         LibraryDatabase(self.path).inspect()
+
+    def test_explicit_product_library_stores_note_samples_and_recovers_the_original(self):
+        path = self.path.with_name("product-library.sqlite3")
+        LibraryDatabase(path).create(products=True)
+        store = SqliteLibrary(path, products=True)
+        sample_path = ROOT / "tests/fixtures/note-library-samples-v1.json"
+        samples = json.loads(sample_path.read_text(encoding="utf-8"))["boards"]
+        arguments = [
+            (sample["name"], SAVED_CATEGORY_ID, NoteMessage.from_data(sample["frame"]))
+            for sample in samples
+        ]
+        generation = self.store.generation
+        with self.assertRaisesRegex(LibraryError, "invalid_operation"):
+            self.store.prepare("create", *arguments[0])
+        self.assertEqual(self.store.generation, generation)
+        for name, category, frame in arguments:
+            token = store.prepare("create", name, category, frame)
+            committed = store.execute(token, "create", name, category, frame)
+            self.assertEqual(store.reconcile(token), committed)
+            self.assertEqual(store.execute(token, "create", name, category, frame), committed)
+        flagship = store.create(samples[0]["name"], SAVED_CATEGORY_ID, self.blank)
+
+        reopened = SqliteLibrary(path, products=True)
+        reopened.validate_startup()
+        self.assertEqual(len(reopened.page_items().entries), 1)
+        self.assertEqual(len(reopened.page_items(product="Note").entries), 3)
+        self.assertEqual(reopened.page_categories(include_counts=True).counts.active, 1)
+        self.assertEqual(
+            reopened.page_categories(include_counts=True, product="Note").counts.active, 3
+        )
+        cursor = reopened.page_items(product="Note", limit=1).next_cursor
+        with self.assertRaisesRegex(LibraryError, "invalid_page_cursor"):
+            reopened.page_items(cursor=cursor)
+        with self.assertRaisesRegex(LibraryError, "invalid_product"):
+            reopened.page_items(product="NoteArray")
+        with self.assertRaisesRegex(LibraryStorageError, "unsupported_library_schema"):
+            SqliteLibrary(path).validate_startup()
+
+        note = reopened.find_name(samples[0]["name"], product="Note")
+        self.assertEqual(note.message, arguments[0][2])
+        with self.assertRaisesRegex(LibraryError, "duplicate_name"):
+            reopened.create(*arguments[0])
+        with self.assertRaisesRegex(LibraryError, "invalid_message"):
+            reopened.overwrite(note.id, note.revision, self.blank)
+        trashed = reopened.delete(note.id, note.revision)
+        self.assertEqual(reopened.page_items(product="Note", trashed=True).entries[0].id, note.id)
+        self.assertEqual(
+            reopened.page_categories(include_counts=True, product="Note").counts.deleted, 1
+        )
+        recovered = reopened.restore(trashed.id, trashed.revision)
+        self.assertEqual(
+            (recovered.id, recovered.name, recovered.message), (note.id, note.name, note.message)
+        )
+        self.assertEqual(reopened.find_name(note.name).id, flagship.id)
 
     def test_overwrite_preserves_target_and_archives_full_prior_record_atomically(self):
         item = self.store.create("Candle", SAVED_CATEGORY_ID, self.red)

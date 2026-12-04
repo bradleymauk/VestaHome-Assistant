@@ -363,3 +363,25 @@ test('Confirmed deletion clears the old preview and focuses the adjacent survivo
     if(survivors.length)assert.equal(value.q('[data-entries]').children[0].querySelector('[data-history-select]').focused,true);else assert.equal(value.q('[data-refresh]').focused,true);
   }
 }));
+
+test('A held Flagship History preview becomes read-only after switching to Note',()=>historyDocument(async()=>{
+  const {value}=panel(),started=Promise.withResolvers(),held=Promise.withResolvers();
+  value.scope=scope;
+  const get=value.client.get.bind(value.client);
+  value.client.get=async(...args)=>{started.resolve();await held.promise;return get(...args);};
+  value.dialog.querySelectorAll=()=>[];value.controls=HistoryPanel.prototype.controls;
+  const read=value.select(entry);
+  await started.promise;
+  value.readOnlyNote=true;
+  let used=false;
+  value.loadNoteFrame=()=>{used=true;return true;};
+  held.resolve();
+  await read;
+  assert.ok(value.preview);
+  assert.equal(value.q('[data-load]').disabled,true);
+  await value.load();
+  assert.equal(used,false);
+  value.readOnlyNote=false;
+  value.controls();
+  assert.equal(value.q('[data-load]').disabled,false);
+}));

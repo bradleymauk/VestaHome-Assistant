@@ -10,13 +10,18 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from custom_components.vestahome.connected_library_authority import ConnectedAuthority, ServerActor
+from custom_components.vestahome.connected_library_product_upgrade import (
+    ProductConnectedLibraryCandidate,
+    copy_product_candidate,
+)
 from custom_components.vestahome.connected_library_repository import ConnectedLibraryRepository
 from custom_components.vestahome.connected_library_wire import dispatch
 from custom_components.vestahome.connected_role_store import ConnectedRoleStore
 from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
 from custom_components.vestahome.domain.connected_access import COLOR_FIELD
 from custom_components.vestahome.domain.library import LibraryError
-from custom_components.vestahome.domain.message import LogicalMessage
+from custom_components.vestahome.domain.library_mutations import LibraryMutations
+from custom_components.vestahome.domain.message import LogicalMessage, NoteMessage
 from custom_components.vestahome.library_catalog_repository import CatalogRepository
 from custom_components.vestahome.library_database import LibraryStorageError
 from custom_components.vestahome.library_installation import InstallationRepository
@@ -201,6 +206,386 @@ class ConnectedLibraryTests(ConnectedLibraryFixture, unittest.TestCase):
         self.assertEqual(
             self.request("alice", "get", identity=item["id"])["revision"], item["revision"]
         )
+
+    def test_mixed_note_paging_counts_and_stale_cursor_baseline(self):
+        from time import perf_counter
+
+        from tests.test_note_playground import frame_with
+
+        for index in range(36):
+            item = self.create("alice", f"Paging Flagship {index:02}")
+            if index % 2:
+                self.execute("alice", "delete", self.item_arguments(item))
+        source = self.directory / "library.sqlite3"
+        destination = self.directory / "paged-library.sqlite3"
+        copy_product_candidate(source, destination, self.text)
+        self.repository = ProductConnectedLibraryCandidate(destination, self.text)
+        self.repository.validate_startup()
+
+        def note(op, **fields):
+            payload = json.dumps(dict(version=3, product="Note", op=op, **fields))
+            return json.loads(
+                dispatch(self.repository, self.authority, self.actors["alice"], payload, Fence())
+            )["result"]
+
+        def change(command, arguments):
+            policy = self.request("alice", "policy")
+            request = dict(
+                command=command,
+                arguments=arguments,
+                generation=policy["generation"],
+                collection=policy["collection"],
+            )
+            token = note("prepare", **request)["token"]
+            return note("execute", **request, token=token, confirmed=True)
+
+        expected = {False: set(), True: set()}
+        for index in range(70):
+            identity, revision = change(
+                "create",
+                dict(
+                    name=f"Paging Note {index:02}",
+                    category_id=SAVED_CATEGORY_ID,
+                    message=frame_with("Heart").to_data(),
+                ),
+            )["references"][0]
+            deleted = bool(index % 2)
+            if deleted:
+                change("delete", dict(identity=identity, revision=revision))
+            expected[deleted].add(identity)
+
+        started = perf_counter()
+        categories = note("categories")
+        elapsed_categories = 1000 * (perf_counter() - started)
+        self.assertEqual(
+            (categories["counts"]["active"], categories["counts"]["deleted"]), ("35", "35")
+        )
+        category = next(row for row in categories["entries"] if row["id"] == SAVED_CATEGORY_ID)
+        self.assertEqual((category["active_count"], category["deleted_count"]), ("35", "35"))
+        elapsed_pages = []
+        for deleted in (False, True):
+            options = dict(trashed=deleted, category_id=SAVED_CATEGORY_ID, limit=32)
+            started = perf_counter()
+            first = note("items", **options)
+            second = note("items", **options, cursor=first["next_cursor"])
+            elapsed_pages.append(1000 * (perf_counter() - started))
+            self.assertEqual((len(first["entries"]), len(second["entries"])), (32, 3))
+            self.assertIsNone(second["next_cursor"])
+            found = [row["id"] for page in (first, second) for row in page["entries"]]
+            self.assertEqual(len(set(found)), 35)
+            self.assertEqual(set(found), expected[deleted])
+            flagship = self.request(
+                "alice", "items", trashed=deleted, category_id=SAVED_CATEGORY_ID
+            )
+            self.assertFalse(expected[deleted] & {row["id"] for row in flagship["entries"]})
+
+        self.create("bob", "Flagship changed between Note pages")
+        stale = note("items", **options, cursor=first["next_cursor"])
+        self.assertEqual(stale, {"product": "Note", "status": "stale"})
+        self.assertEqual(len(note("items", **options)["entries"]), 32)
+        print(
+            f"Mixed Library offline baseline: categories {elapsed_categories:.1f} ms, "
+            f"Saved two pages {elapsed_pages[0]:.1f} ms, Deleted two pages {elapsed_pages[1]:.1f} ms."
+        )
+
+    def test_note_write_receipts_are_bound_to_product_and_original_operation(self):
+        source = self.directory / "library.sqlite3"
+        destination = self.directory / "product-library.sqlite3"
+        flagship = self.prepare(
+            "alice",
+            "create",
+            dict(name="Pending Flagship", category_id=SAVED_CATEGORY_ID, message=self.message),
+        )[0]["token"]
+        flagship_row = self.create("alice", "Flagship outside the batch")["id"]
+        copy_product_candidate(source, destination, self.text)
+        self.repository = ProductConnectedLibraryCandidate(destination, self.text)
+        self.repository.validate_startup()
+
+        def note(op, *, actor="alice", **fields):
+            payload = json.dumps(dict(version=3, op=op, product="Note", **fields))
+            return json.loads(
+                dispatch(self.repository, self.authority, self.actors[actor], payload, Fence())
+            )["result"]
+
+        samples = json.loads(
+            (ROOT / "tests/fixtures/note-library-samples-v1.json").read_text(encoding="utf-8")
+        )["boards"]
+        with self.assertRaisesRegex(LibraryError, "operation_mismatch"):
+            note("reconcile", token=flagship)
+        for sample in samples:
+            policy = self.request("alice", "policy")
+            args = dict(
+                command="create",
+                generation=policy["generation"],
+                collection=policy["collection"],
+                arguments=dict(
+                    name=sample["name"], category_id=SAVED_CATEGORY_ID, message=sample["frame"]
+                ),
+            )
+            prepared = note("prepare", **args)
+            token = prepared["token"]
+            with self.assertRaisesRegex(LibraryError, "operation_mismatch"):
+                self.request("alice", "reconcile", token=token)
+            committed = note(
+                "execute", **args, token=token, confirmed=prepared["confirmation_required"]
+            )
+            self.assertEqual(note("execute", **args, token=token, confirmed=False), committed)
+            self.assertEqual(note("reconcile", token=token), committed)
+            with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+                note("reconcile", actor="bob", token=token)
+        self.assertEqual(note("categories")["counts"]["active"], "3")
+        item = note("items")["entries"][0]
+        for command, deleted in (("delete", True), ("restore", False)):
+            policy = self.request("alice", "policy")
+            args = dict(
+                command=command,
+                generation=policy["generation"],
+                collection=policy["collection"],
+                arguments=self.item_arguments(item),
+            )
+            prepared = note("prepare", **args)
+            execute = args | dict(
+                token=prepared["token"], confirmed=prepared["confirmation_required"]
+            )
+            with patch.object(
+                self.repository, "_after_commit", side_effect=OSError("synthetic reply loss")
+            ):
+                with self.assertRaises(LibraryStorageError):
+                    note("execute", **execute)
+            self.repository = ProductConnectedLibraryCandidate(destination, self.text)
+            self.repository.validate_startup()
+            receipt = note("reconcile", token=prepared["token"])
+            self.assertEqual(note("execute", **execute), receipt)
+            item = note("get", identity=item["id"])
+            self.assertEqual(item["trashed"], deleted)
+        with self.assertRaisesRegex(LibraryError, "operation_mismatch"):
+            self.request("alice", "reconcile", token=token)
+        ids = [row["id"] for row in note("items")["entries"]][:2]
+
+        def batch(command, identities):
+            policy = self.request("alice", "policy")
+            return dict(
+                command=command,
+                generation=policy["generation"],
+                collection=policy["collection"],
+                arguments=dict(identities=identities, generation=policy["generation"]),
+            )
+
+        for foreign in (flagship_row, CANDLE):
+            with self.assertRaisesRegex(LibraryError, "item_missing"):
+                note("prepare", **batch("delete_selected", [ids[0], foreign]))
+        self.assertEqual(note("categories")["counts"]["active"], "3")
+
+        for command in ("delete_selected", "restore_selected", "delete_selected", "purge_selected"):
+            args = batch(command, ids)
+            prepared = note("prepare", **args)
+            if command == "purge_selected":
+                self.assertTrue(prepared["confirmation_required"])
+                with self.assertRaisesRegex(LibraryError, "connected_confirmation_required"):
+                    note("execute", **args, token=prepared["token"], confirmed=False)
+            receipt = note("execute", **args, token=prepared["token"], confirmed=True)
+            self.assertEqual(
+                receipt,
+                dict(generation=str(int(args["generation"]) + 1), references=[], affected=2),
+            )
+            self.assertEqual(note("reconcile", token=prepared["token"]), receipt)
+        counts = note("categories")["counts"]
+        self.assertEqual((counts["active"], counts["deleted"]), ("1", "0"))
+        self.assertEqual(self.request("alice", "get", identity=flagship_row)["id"], flagship_row)
+        self.repository.validate_startup()
+
+    def test_legacy_wire_reads_and_writes_are_flagship_scoped_in_a_mixed_library(self):
+        source = self.directory / "library.sqlite3"
+        destination = self.directory / "product-library.sqlite3"
+        outcome = self.execute("alice", "add_category", {"name": "Mixed boards"})
+        category_id = outcome["references"][0][0]
+        outcome = self.execute(
+            "alice",
+            "create",
+            dict(name="Flagship record", category_id=category_id, message=self.message),
+        )
+        flagship_id = outcome["references"][0][0]
+
+        def note_request(op, *, actor="alice", **fields):
+            payload = json.dumps(dict(version=3, op=op, product="Note", **fields))
+            return json.loads(
+                dispatch(self.repository, self.authority, self.actors[actor], payload, Fence())
+            )["result"]
+
+        with self.assertRaisesRegex(LibraryError, "unsupported_connected_library"):
+            note_request("items")
+        copy_product_candidate(source, destination, self.text)
+        self.repository = ProductConnectedLibraryCandidate(destination, self.text)
+        with closing(self.repository.database._connect(readonly=False)) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            generation = connection.execute("SELECT generation FROM collection").fetchone()[0]
+            records = self.repository._records(connection, generation)
+            commands = LibraryMutations(
+                records, new_id=self.repository.new_id, now=self.repository.now
+            )
+            note = commands.create("Note record", category_id, NoteMessage.blank())
+            records.assign(note, None, None, False)
+            next_note = commands.create("Another Note", category_id, NoteMessage.blank())
+            owner, creator, _, _ = records.ownership(flagship_id)
+            records.assign(next_note, owner, creator, True)
+            archived = commands.create("Archived Note", category_id, NoteMessage.blank())
+            records.assign(archived, owner, creator, False)
+            commands.delete(archived.id, archived.revision)
+            connection.execute("UPDATE collection SET generation=generation+1 WHERE singleton=1")
+            connection.execute("COMMIT")
+        self.repository.validate_startup()
+        collection = self.request("alice", "policy")["collection"]
+        page = self.request(
+            "alice", "items", category_id=category_id, presentation=True, include_categories=True
+        )
+        self.assertEqual([row["id"] for row in page["entries"]], [flagship_id])
+        categories = {row["id"]: row for row in page["category_page"]["entries"]}
+        self.assertEqual(categories[category_id]["active_count"], "1")
+        note_page = note_request("items", category_id=category_id, limit=1)
+        self.assertEqual(note_page["product"], "Note")
+        self.assertEqual(note_page["entries"][0]["id"], next_note.id)
+        cursor = note_page["next_cursor"]
+        self.assertEqual(cursor["scope"][-1], "Note")
+        self.assertEqual(
+            note_request("items", category_id=category_id, limit=1, cursor=cursor)["entries"][0][
+                "id"
+            ],
+            note.id,
+        )
+        self.assertEqual(note_request("categories")["counts"]["active"], "2")
+        self.assertEqual(note_request("categories", actor="bob")["counts"]["active"], "1")
+        self.assertEqual(note_request("categories")["counts"]["deleted"], "1")
+        self.assertEqual(note_request("items", trashed=True)["entries"][0]["id"], archived.id)
+        self.assertEqual(self.request("alice", "items", trashed=True)["entries"], [])
+        self.assertEqual(note_request("get", identity=note.id)["device_type"], "Note")
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            note_request("get", actor="bob", identity=next_note.id)
+        with self.assertRaisesRegex(LibraryError, "item_missing"):
+            note_request("get", identity=flagship_id)
+        with self.assertRaisesRegex(LibraryError, "invalid_page_cursor"):
+            self.request("alice", "items", category_id=category_id, cursor=cursor)
+        metadata = self.request(
+            "alice",
+            "metadata_items",
+            collection=collection,
+            trashed=False,
+            limit=64,
+            cursor=None,
+            tags=[],
+            match_all=True,
+        )
+        self.assertNotIn(note.id, [row["id"] for row in metadata["items"]])
+        for op, args in (
+            ("get", {"identity": note.id}),
+            ("get_boards", {"identities": [flagship_id, note.id], "generation": self.generation()}),
+        ):
+            with self.subTest(op=op), self.assertRaisesRegex(LibraryError, "item_missing"):
+                self.request("alice", op, **args)
+        with self.assertRaisesRegex(LibraryError, "item_missing"):
+            self.prepare("alice", "delete", dict(identity=note.id, revision=str(note.revision)))
+
+        flagship = self.request("alice", "get", identity=flagship_id)
+        self.execute("alice", "delete", self.item_arguments(flagship))
+        deleted = self.request("alice", "get", identity=flagship_id)
+        self.assertTrue(deleted["trashed"])
+        self.execute("alice", "restore", self.item_arguments(deleted))
+        self.assertFalse(self.request("alice", "get", identity=flagship_id)["trashed"])
+        category = self.request("alice", "get_category", identity=category_id)
+        with self.assertRaisesRegex(LibraryError, "invalid_operation"):
+            self.execute(
+                "controller",
+                "delete_category",
+                dict(
+                    identity=category_id,
+                    revision=category["revision"],
+                    generation=self.generation(),
+                    disposition="delete",
+                ),
+                confirmed=True,
+            )
+        self.assertFalse(self.request("alice", "get", identity=flagship_id)["trashed"])
+        with closing(self.repository.database._connect(readonly=True)) as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT revision,trashed FROM items WHERE id=?", (note.id,)
+                ).fetchone(),
+                (note.revision, 0),
+            )
+
+    def test_product_copy_preserves_flagship_ownership_and_receipts_across_failed_attempt(self):
+        source = self.directory / "library.sqlite3"
+        destination = self.directory / "product-library.sqlite3"
+        args = dict(
+            name="Private board",
+            category_id=SAVED_CATEGORY_ID,
+            message=self.message,
+            private=True,
+        )
+        prepared, generation = self.prepare("alice", "create", args)
+        committed = self.request(
+            "alice",
+            "execute",
+            command="create",
+            arguments=args,
+            generation=generation,
+            token=prepared["token"],
+            confirmed=False,
+        )
+        item_id = committed["references"][0][0]
+        original = self.request("alice", "get", identity=item_id)
+        peer_view = self.request("bob", "get", identity=item_id)
+        outcome = self.request("alice", "reconcile", token=prepared["token"])
+        pending, _ = self.prepare("alice", "create", args | {"name": "Pending board"})
+        before = source.read_bytes()
+
+        def interrupt():
+            raise RuntimeError("synthetic interruption")
+
+        with self.assertRaisesRegex(RuntimeError, "synthetic interruption"):
+            copy_product_candidate(source, destination, self.text, _before_commit=interrupt)
+        self.assertFalse(destination.exists())
+        self.assertEqual(source.read_bytes(), before)
+
+        self.assertEqual(copy_product_candidate(source, destination, self.text), destination)
+        with self.assertRaisesRegex(LibraryStorageError, "library_already_exists"):
+            copy_product_candidate(source, destination, self.text)
+        self.assertEqual(source.read_bytes(), before)
+        prior_generation = self.generation()
+        with closing(sqlite3.connect(source)) as old, closing(sqlite3.connect(destination)) as new:
+            for table in (
+                "items",
+                "item_ownership",
+                "connected_operations",
+                "receipts",
+                "catalog_overlays",
+                "connected_board_savers",
+            ):
+                self.assertEqual(
+                    old.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall(),
+                    new.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall(),
+                    table,
+                )
+        self.repository = ProductConnectedLibraryCandidate(destination, self.text)
+        self.repository.validate_startup()
+        self.assertEqual(int(self.generation()), int(prior_generation) + 1)
+        self.assertEqual(self.request("alice", "get", identity=item_id), original)
+        self.assertEqual(self.request("alice", "reconcile", token=prepared["token"]), outcome)
+        self.assertIsNone(self.request("alice", "reconcile", token=pending["token"]))
+        self.assertEqual(self.request("bob", "get", identity=item_id), peer_view)
+        with closing(self.repository.database._connect(readonly=False)) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("UPDATE items SET device_type='Note' WHERE id=?", (item_id,))
+            with self.assertRaisesRegex(LibraryStorageError, "invalid_library_store"):
+                self.repository._validate_connection(connection)
+            connection.execute(
+                "UPDATE items SET payload=? WHERE id=?", (NoteMessage.blank().to_json(), item_id)
+            )
+            self.repository._validate_connection(connection)
+            with self.assertRaises(sqlite3.IntegrityError):
+                connection.execute(
+                    "UPDATE items SET device_type='NoteArray' WHERE id=?", (item_id,)
+                )
+            connection.execute("ROLLBACK")
 
     def test_saved_board_batch_soft_delete_projects_55_compact_rows_and_preserves_survivor(self):
         survivor = self.create(name="Keep me")

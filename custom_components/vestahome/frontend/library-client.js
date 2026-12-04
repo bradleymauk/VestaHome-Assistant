@@ -14,6 +14,7 @@ const CATALOG_COLORS=['Red','Orange','Yellow','Green','Blue','Violet','White','B
 const ROLLED_BACK=new Set(['invalid_library_request','invalid_operation','operation_too_large','invalid_identity','invalid_message','invalid_library_name','duplicate_name','duplicate_category','stale_revision','stale_generation','protected_category','category_not_empty','invalid_disposition','invalid_order','item_missing','item_gone','category_missing']);
 const CODES=new Set([...ROLLED_BACK,'operation_mismatch','invalid_operation_token','library_busy','library_not_ready','library_closed','library_unavailable','invalid_library_store','unsupported_library_schema','operation_expired','stale_page','invalid_page_cursor','unauthorized','library_session_changed','library_action_pending','invalid_library_response','library_prepare_unconfirmed']);
 CODES.add('owned_read_only');
+CODES.add('unsupported_connected_library');
 for(const code of ['owned_cancelled','connected_unauthorized','stale_policy','stale_collection','connected_warning_required'])CODES.add(code);
 for(const code of ['protected_name','catalog_confirmation_required','catalog_reconciliation_required','stale_catalog_review','invalid_catalog_review','original_missing','original_gone','invalid_lifecycle','invalid_recovery_selection','invalid_deleted_selection','invalid_saved_selection']){ROLLED_BACK.add(code);CODES.add(code);}
 export function libraryError(code) {const error=new Error(CODES.has(code)?code:'library_unavailable');error.code=error.message;return error;}
@@ -61,7 +62,7 @@ export function ownedLibraryRead(request){
 }
 
 export class LibraryClient {
-  constructor(values) {this.values=values;this.hass=null;this.generation=0;this.busy=false;this.pending=null;this.catalog=false;this.owned=false;this.reads=new Map();this.readEpoch=0;this.cancelReads();this.ownedWriter=new OwnedLibraryWriter(this,libraryError,code=>ROLLED_BACK.has(code));}
+  constructor(values,product=null) {this.values=values;this.product=product;this.hass=null;this.generation=0;this.busy=false;this.pending=null;this.catalog=false;this.owned=false;this.reads=new Map();this.readEpoch=0;this.cancelReads();this.ownedWriter=new OwnedLibraryWriter(this,libraryError,code=>ROLLED_BACK.has(code));}
   cancelReads(){this.readEpoch++;this.retireRead?.();this.reads.clear();this.readRetirement=new Promise(resolve=>{this.retireRead=resolve;});}
   retire(){this.generation++;}
   connect(hass) {if(this.hass?.connection!==hass?.connection){this.generation++;this.cancelReads();this.catalog=false;this.owned=false;}this.hass=hass;}
@@ -92,7 +93,7 @@ export class LibraryClient {
     if(!concurrent){this.busy=true;this.idleTask=idleTask;}
     try {
       const request={type:'vestahome/library',action};
-      if(payload!==undefined){request.payload=JSON.stringify(this.owned&&payload.version!==2?ownedLibraryRead(payload):payload);if(bytes(request.payload)>MAX_BYTES)throw libraryError('operation_too_large');}
+      if(payload!==undefined){const typed=this.product==='Note'&&payload.version===3&&payload.product==='Note';request.payload=JSON.stringify(this.owned&&payload.version!==2&&!typed?ownedLibraryRead(payload):payload);if(bytes(request.payload)>MAX_BYTES)throw libraryError('operation_too_large');}
       const stage=payload?.command==='delete'&&['prepare','execute'].includes(payload.op)?`delete-${payload.op}-wire`:null;
       const finishWire=stage?beginLibraryTiming(stage):beginLibraryReadTiming(payload?.op);
       if(stage||payload?.op==='policy')libraryTurnTiming();

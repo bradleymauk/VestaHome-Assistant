@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from .domain.library import LibraryCategory, LibraryError, LibraryItem, _identity
 from .domain.library_mutations import LibraryMutations
-from .domain.message import LogicalMessage
+from .domain.message import LogicalMessage, NoteMessage
 from .library_database import LibraryStorageError
 
 RECEIPT_WINDOW = 256
@@ -57,12 +57,12 @@ class OperationResult:
     affected: int | None = None
 
 
-def request(command, args, kwargs):
+def request(command, args, kwargs, *, products=False):
     """Freeze a bounded request before I/O and bind it to an explicit command."""
-    return _request(command, args, kwargs, COMMANDS)
+    return _request(command, args, kwargs, COMMANDS, products=products)
 
 
-def _request(command, args, kwargs, commands):
+def _request(command, args, kwargs, commands, *, products=False):
     """Shared scalar/order freezing; only internal owners provide an allowlist."""
     from .domain.hashtags import HashtagSet
 
@@ -78,7 +78,7 @@ def _request(command, args, kwargs, commands):
     for key, value in bound.arguments.items():
         if key == "self":
             continue
-        if isinstance(value, LogicalMessage):
+        if isinstance(value, LogicalMessage) or (products and isinstance(value, NoteMessage)):
             frozen[key], encoded[key] = value, {"message": value.to_json()}
         elif type(value) is HashtagSet:
             frozen[key], encoded[key] = value, {"tags": list(value.display)}

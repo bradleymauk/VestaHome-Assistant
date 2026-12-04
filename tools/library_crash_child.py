@@ -34,8 +34,8 @@ def main():
     if phase == "initialization":
         original = library_database.create_schema
 
-        def create(connection, identity):
-            original(connection, identity)
+        def create(connection, identity, *, products=False):
+            original(connection, identity, products=products)
             crash()
 
         library_database.create_schema = create

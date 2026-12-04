@@ -190,6 +190,47 @@ builder as Advanced official references and Settings About: plain text,
 the helper owns DOM construction only. Calendar navigation retains the current
 panel, drafts, selection and recovery owners instead of closing the workspace.
 
+Playground Assistant Note opens the shared Library shell and History owner
+from its editor. With the offline connected candidate, the Library reads
+Note categories, counts, and previews and can save a draft, move a Note to
+Deleted, and restore it. Returning to Flagship restores the Flagship view.
+
+The offline SQLite Library candidate can opt in to product-aware rows in a
+fresh store. It uses the existing receipt and lifecycle transactions and binds
+paging and counts to the requested product. It is exercised with disposable
+Note samples. The connected Library protocol and existing store formats do
+not select this candidate.
+
+A separate offline connected Library upgrade verifies a schema-seven source
+read-only, upgrades a temporary native copy, and publishes a schema-nine
+file only after validation. It preserves connected ownership, receipts
+and saved attribution. It advances the copied collection generation once
+to retire earlier paging and review state. Installed admission continues
+to use schema seven. On the offline candidate, version-two transactions see
+only Flagship boards and ownership. The database prevents legacy bulk
+writes from crossing that boundary. Version-three Note requests admit
+item pages, category counts, exact board detail, and the Save, Delete and
+Restore lifecycle. Those requests use the same role checks, product-bound
+cursors, and prepare, execute, and reconcile flow. The original receipt is
+bound to the actor and product. After a lost response the client checks the
+original outcome without submitting a second write.
+
+Note History keeps both products readable and previewable. Use in Playground
+requires a compatible frame and the editor that opened History. Closing
+either surface returns focus to the Note opener.
+
+The offline schema-five History candidate commits the exact Note frame,
+publication time, target, and known publisher with the Note snapshot. Paired
+receipts and scheduled occurrences settle in that same transaction. The
+offline migration moves Note schedules into a typed partition in the
+existing ScheduleStore ledger. It preserves paused schedules from the legacy
+Note snapshot and commits the occurrence, frame, and History across the two
+registered SQLite stores in one rollback-journal transaction.
+Existing receipts lack captured frames for a History backfill. Installed
+admission still uses the existing Note owner and the version-two computer
+History carrier remains Flagship-only. Paired Note uses separate read-only
+list and point operations with collection, store, revision, and product checks.
+
 All thirty bundled board captions and seven category captions use authenticated
 shared AppText through catalog-display-text. Stable original IDs select labels;
 category mapping also requires the unchanged logical name. Renamed categories,

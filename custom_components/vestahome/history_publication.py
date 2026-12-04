@@ -9,7 +9,7 @@ from datetime import datetime
 
 from . import library_playground
 from .connected_library_authority import AccessContext
-from .connected_library_repository import ConnectedLibraryRepository
+from .connected_library_repository import is_connected_repository
 from .domain.history import HistoryError, HistoryRecord
 from .history_repository import HistoryRepository, _off_loop
 from .library_catalog_repository import CatalogRepository
@@ -26,6 +26,7 @@ def publish_playground(
 ):
     """Commit both stores or neither; exact retained retry never republishes."""
     _off_loop()
+    connected = is_connected_repository(library)
     if (
         type(record) is not HistoryRecord
         or type(history) is not HistoryRepository
@@ -34,10 +35,9 @@ def publish_playground(
         or not 0 <= current_revision < 2**63 - 1
         or type(history_revision) is not int
         or not 0 <= history_revision < 2**63 - 1
-        or type(library) not in (SqliteLibrary, CatalogRepository, ConnectedLibraryRepository)
+        or (not connected and type(library) not in (SqliteLibrary, CatalogRepository))
     ):
         raise HistoryError("invalid_history_publication")
-    connected = type(library) is ConnectedLibraryRepository
     if connected:
         if (
             type(access) is not AccessContext

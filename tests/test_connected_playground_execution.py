@@ -6,16 +6,18 @@ from datetime import timedelta
 from uuid import UUID, uuid4
 
 from custom_components.vestahome.domain.library import LibraryError
-from custom_components.vestahome.domain.rotation_execution import SlotOutcome
+from custom_components.vestahome.domain.rotation_execution import RunStatus, SlotOutcome
 from custom_components.vestahome.domain.rotation_json import to_data
 from custom_components.vestahome.domain.rotations import TICKS_PER_MINUTE
 from custom_components.vestahome.domain.scheduling import ScheduleError
+from custom_components.vestahome.gateway_shared_settings import BoardBindings
 from tests import test_connected_playground_publication as virtual_tests
 from tests import test_connected_rotation_host as rotation_tests
 from tests import test_connected_scheduling as schedule_tests
-from tests.test_connected_library import ConnectedLibraryFixture
+from tests.test_connected_library import ConnectedLibraryFixture, live
 from tests.test_gateway_guarded_ledger import PollingWorkerLoop
 from tests.test_scheduling import definition, request
+from tests.test_shared_settings import BOARD
 
 
 class ConnectedPlaygroundExecutionTests(ConnectedLibraryFixture, unittest.IsolatedAsyncioTestCase):
@@ -153,6 +155,81 @@ class ConnectedPlaygroundExecutionTests(ConnectedLibraryFixture, unittest.Isolat
         self.assertEqual(str(original.target), self.descriptor.identity)
         await rotations.tick()
         self.assertEqual((await self.library.service.async_get_playground()).revision, 2)
+
+    async def test_hide_retires_prepared_and_running_rotations_on_only_one_target(self):
+        await self.virtual()
+        rotations = self.library.connected_rotations
+        ticks = [0]
+        rotations.runtime.clock = lambda: ticks[0]
+        self.binding = BoardBindings({BOARD: "synthetic"}, frozenset({BOARD}))
+        virtual_resolve = rotations.resolve
+        rotations.resolve = lambda native: (
+            self.target if native == "synthetic" else virtual_resolve(native)
+        )
+        scheduler = self.library.scheduler
+        visible, generation = True, 0
+        scheduler.target_visible = lambda native: native != "native_virtual" or visible
+        scheduler.target_visibility_stamp = lambda native: (
+            generation if native == "native_virtual" else 0
+        )
+        rotation, access, _ = await self.rotation()
+        collection = (await self.send("alice", "policy"))["collection"]
+
+        async def prepare():
+            return await self.send(
+                "alice",
+                "rotation_publish_prepare",
+                collection=collection,
+                operation=str(uuid4()),
+                target=self.descriptor.identity,
+                name="Virtual rotation",
+                definition=to_data(rotation),
+            )
+
+        async def execute(receipt):
+            return await self.send(
+                "alice",
+                "rotation_publish_execute",
+                collection=collection,
+                operation=receipt["operation"],
+                permit=receipt["permit"],
+                confirmed=False,
+            )
+
+        stale = await prepare()
+        visible = False
+        generation += 1
+        visible = True
+        with self.assertRaisesRegex(LibraryError, "publication_changed"):
+            await execute(stale)
+        self.assertIsNone(
+            await self.send(
+                "alice",
+                "rotation_publish_original",
+                collection=collection,
+                operation=stale["operation"],
+            )
+        )
+        self.assertEqual((await self.library.service.async_get_playground()).revision, 0)
+
+        fresh = await prepare()
+        self.assertEqual((await execute(fresh))["state"], "running")
+        other = await rotations.start(access, BOARD, rotation, "Other rotation", str(uuid4()), live)
+        self.assertEqual(other.last.outcome, SlotOutcome.PUBLISHED)
+        self.assertEqual((await self.library.service.async_get_playground()).revision, 1)
+
+        visible = False
+        generation += 1
+        ticks[0] = 5 * TICKS_PER_MINUTE
+        await rotations.tick()
+        self.assertEqual(len(self.sends), 2)
+        self.assertEqual((await self.library.service.async_get_playground()).revision, 1)
+        visible = True
+        ticks[0] = 10 * TICKS_PER_MINUTE
+        await rotations.tick()
+        stopped = await rotations.call(rotations.store.original, UUID(fresh["operation"]))
+        self.assertEqual(stopped.status, RunStatus.BLOCKED)
+        self.assertEqual((await self.library.service.async_get_playground()).revision, 1)
 
     async def test_scheduled_rotation_retains_the_shared_virtual_target(self):
         await self.virtual()

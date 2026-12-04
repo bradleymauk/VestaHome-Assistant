@@ -9,6 +9,12 @@ from .rotations import BoardRotation
 
 LIMIT = 100
 REPEAT = ("once", "daily", "weekly")
+DISPATCH_GRACE = timedelta(minutes=1)
+
+
+def collision_priority(entry):
+    """Give a one-time occurrence priority, then compare stable schedule identities."""
+    return entry["repeat"] != "once", entry["id"]
 
 
 class ScheduleError(LibraryError):
@@ -121,6 +127,36 @@ def next_local(item, now):
         # failed/unknown delivery retains a resolvable missed/uncertain entry.
         return None
     return candidate.isoformat(timespec="minutes")
+
+
+def next_occurrence(item, now):
+    """Advance beyond an elapsed first instant in the repeated fall clock."""
+    candidate = next_local(item, now)
+    if candidate is not None:
+        when = instant(candidate, item["zone"])
+        if when is not None and when <= now:
+            return next_local(item | {"local": candidate}, now)
+    return candidate
+
+
+def resume_local(item, replacement, now):
+    """Select a future occurrence for explicit Resume, preserving recurring clocks."""
+    if item["repeat"] == "once":
+        local = replacement if replacement is not None else item["local"]
+        when = instant(local, item["zone"])
+        return local if when is not None and when > now else None
+    if replacement is not None:
+        return None
+    when = instant(item["local"], item["zone"])
+    return item["local"] if when is not None and when > now else next_occurrence(item, now)
+
+
+def pause_active(rows, matches):
+    """Pause only selected active work; leave claimed and terminal evidence intact."""
+    return [
+        row | {"state": "paused"} if row["state"] == "active" and matches(row) else row
+        for row in rows
+    ]
 
 
 def missed_locals(item, now):

@@ -1,4 +1,5 @@
 import {UI_LABELS as SHARED_UI_LABELS} from './shared-labels.js';
+export const SCHEDULE_CONFLICT_MESSAGE = 'Another schedule used this time.';
 // Reviewed common copy is imported. Platform-specific next steps stay local.
 export const ADVANCED_LABELS=Object.freeze({
   Tab:'Advanced',Heading:'Vestaboard references:',Help:'Advanced edits remain local until applied.',

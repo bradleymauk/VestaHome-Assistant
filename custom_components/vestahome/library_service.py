@@ -90,9 +90,9 @@ class _Outcome:
 def _dispatch(repository, payload):
     if isinstance(repository, InstallationRepository):
         repository = repository.repository
-    from .connected_library_repository import ConnectedLibraryRepository
+    from .connected_library_repository import is_connected_repository
 
-    if type(repository) is ConnectedLibraryRepository:
+    if is_connected_repository(repository):
         raise LibraryError("unsupported_connected_library")
     if isinstance(repository, CatalogRepository):
         from .library_catalog_wire import dispatch
@@ -106,10 +106,10 @@ def _publish_with_history(repository, history, record, current_revision, history
         repository = repository.repository
     if isinstance(history, HistoryInstallation):
         history = history.repository
-    from .connected_library_repository import ConnectedLibraryRepository
+    from .connected_library_repository import is_connected_repository
     from .native_playground_storage import access
 
-    current = access(repository) if type(repository) is ConnectedLibraryRepository else None
+    current = access(repository) if is_connected_repository(repository) else None
     return publish_with_history(
         history, repository, record, current_revision, history_revision, access=current
     )
@@ -729,10 +729,10 @@ class LibraryService:
             repository = self._repository
             if type(repository) is InstallationRepository:
                 repository = repository.repository
-            from .connected_library_repository import ConnectedLibraryRepository
+            from .connected_library_repository import is_connected_repository
             from .native_playground_storage import access
 
-            if type(repository) is ConnectedLibraryRepository:
+            if is_connected_repository(repository):
                 access(repository).check()
             if type(history) is HistoryInstallation:
                 history.prepare_capture()
@@ -794,7 +794,9 @@ class LibraryService:
             )
         )
 
-    async def async_schedule_request(self, payload, timezone, *, actor=None, computer=None):
+    async def async_schedule_request(
+        self, payload, timezone, *, actor=None, computer=None, is_visible=None, before_commit=None
+    ):
         """Strict scheduling codecs and SQL stay on the existing retained worker."""
         from .schedule_wire import dispatch
 
@@ -805,7 +807,14 @@ class LibraryService:
         return await self._call(
             partial(
                 request,
-                partial(dispatch, self._schedules, payload, timezone),
+                partial(
+                    dispatch,
+                    self._schedules,
+                    payload,
+                    timezone,
+                    is_visible=is_visible,
+                    before_commit=before_commit,
+                ),
                 self.attribution_store,
                 actor,
                 payload,

@@ -131,7 +131,7 @@ def arguments(command, value):
     return _arguments(command, value, MUTATIONS)
 
 
-def _arguments(command, value, mutations):
+def _arguments(command, value, mutations, *, frame_reader=LogicalMessage.from_json):
     if type(command) is not str or command not in mutations:
         raise LibraryError("invalid_operation")
     fields(value, *mutations[command])
@@ -158,7 +158,7 @@ def _arguments(command, value, mutations):
             part = tuple(_identity(identity) for identity in part)
         elif key == "message":
             try:
-                part = LogicalMessage.from_json(json.dumps(part, ensure_ascii=False))
+                part = frame_reader(json.dumps(part, ensure_ascii=False))
             except MessageFormatError, ValueError, UnicodeError, RecursionError:
                 raise LibraryError("invalid_message") from None
         elif type(part) is not str or len(part) > 320:

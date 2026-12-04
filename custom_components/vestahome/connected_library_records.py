@@ -12,8 +12,9 @@ from .library_records import LibraryRecords, _name_probe_keys
 
 
 class ConnectedRecords(LibraryRecords):
-    def __init__(self, connection, generation):
-        super().__init__(connection, generation)
+    def __init__(self, connection, generation, *, products=False):
+        super().__init__(connection, generation, products=products)
+        self.product_scope = "Flagship"
         self.name_owner = None
         self.resolve_owner = lambda group: group
         self.owner_scope = lambda group: (group,)
@@ -97,14 +98,14 @@ class ConnectedRecords(LibraryRecords):
 
     def assign(self, item, owner, creator, private, lineage=None):
         self.connection.execute(
-            "INSERT INTO item_ownership VALUES (?,?,?,?,?)",
+            "INSERT INTO main.item_ownership VALUES (?,?,?,?,?)",
             (item.id, owner, creator, int(private), lineage or item.id),
         )
 
     def transfer(self, item, owner, creator, lineage):
         """Start a new lineage while the original group retains its recovery archive."""
         self.connection.execute(
-            "UPDATE item_ownership SET owner_group=?,creator_computer=?,lineage=? WHERE id=?",
+            "UPDATE main.item_ownership SET owner_group=?,creator_computer=?,lineage=? WHERE id=?",
             (owner, creator, lineage, item.id),
         )
 
@@ -123,7 +124,9 @@ class ConnectedRecords(LibraryRecords):
             linked.original_id if linked else None,
         )
 
-    def name_exists(self, key, *, category=False, excluding=None):
+    def name_exists(self, key, *, category=False, excluding=None, product="Flagship"):
+        if product != "Flagship" and not (self.products and product == "Note"):
+            raise LibraryError("invalid_product")
         if category:
             return super().name_exists(key, category=True, excluding=excluding)
         if excluding is not None:
@@ -139,10 +142,10 @@ class ConnectedRecords(LibraryRecords):
         return (
             self.connection.execute(
                 "SELECT 1 FROM items i JOIN item_ownership o ON o.id=i.id "
-                "WHERE i.device_type='Flagship' AND i.trashed=0 AND i.name_key=? AND ("
+                "WHERE i.device_type=? AND i.trashed=0 AND i.name_key=? AND ("
                 + clauses
                 + ") AND i.id!=? LIMIT 1",
-                (key.encode("utf-8"), *scope, excluding or ""),
+                (product, key.encode("utf-8"), *scope, excluding or ""),
             ).fetchone()
             is not None
         )
@@ -196,18 +199,18 @@ class ConnectedRecords(LibraryRecords):
             # Sticky archive privacy: publication of the current version later
             # never declassifies these versions. Explicit release targets one ID.
             self.connection.execute(
-                "UPDATE items SET revision=revision+1 WHERE id IN "
+                "UPDATE main.items SET revision=revision+1 WHERE id IN "
                 "(SELECT o.id FROM item_ownership o JOIN items i ON i.id=o.id "
                 "WHERE o.lineage=? AND o.private=0 AND i.trashed=1 AND i.id!=?)",
                 (lineage, identity),
             )
             self.connection.execute(
-                "UPDATE item_ownership SET private=1 WHERE lineage=? AND id IN (SELECT id FROM items WHERE trashed=1)",
+                "UPDATE main.item_ownership SET private=1 WHERE lineage=? AND id IN (SELECT id FROM items WHERE trashed=1)",
                 (lineage,),
             )
-        self.connection.execute("UPDATE items SET revision=revision+1 WHERE id=?", (identity,))
+        self.connection.execute("UPDATE main.items SET revision=revision+1 WHERE id=?", (identity,))
         self.connection.execute(
-            "UPDATE item_ownership SET private=? WHERE id=?", (int(private), identity)
+            "UPDATE main.item_ownership SET private=? WHERE id=?", (int(private), identity)
         )
         if private:
             from .rotation_records import source_became_private

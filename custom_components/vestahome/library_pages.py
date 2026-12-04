@@ -79,6 +79,7 @@ def page(
     backwards=False,
     recent=False,
     visibility=None,
+    product=None,
 ):
     if type(recent) is not bool or (recent and categories):
         raise LibraryError("invalid_page")
@@ -98,6 +99,10 @@ def page(
         category_id,
         trashed,
     )
+    if product is not None:
+        if product not in ("Flagship", "Note"):
+            raise LibraryError("invalid_product")
+        scope = (*scope, product)
     collection = records.connection.execute(
         "SELECT collection_id FROM collection WHERE singleton=1"
     ).fetchone()[0]
@@ -116,6 +121,9 @@ def page(
         if cursor.generation != records.generation:
             raise LibraryError("stale_page")
     condition, visibility_parameters = visibility or ("1", ())
+    if product is not None:
+        condition = f"({condition}) AND device_type=?"
+        visibility_parameters = (*visibility_parameters, product)
     if categories:
         count_columns = (
             f", (SELECT count(*) FROM items WHERE category_id=categories.id AND trashed=0 AND ({condition})),"

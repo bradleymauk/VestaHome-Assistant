@@ -7,6 +7,22 @@ from .library_database import LibraryStorageError
 from .library_records import _timestamp
 
 SCHEMA_VERSION = 7
+PRODUCT_SCHEMA_VERSION = 9
+NOTE_OPERATION_TABLE = (
+    "CREATE TABLE note_library_operations (sequence INTEGER PRIMARY KEY "
+    "REFERENCES connected_operations(sequence) ON DELETE CASCADE) STRICT"
+)
+
+
+def product_items_statement():
+    """Match SQLite's canonical spelling after the checked table rename."""
+    from .library_schema import schema_statements
+
+    return next(
+        statement.replace("CREATE TABLE items ", 'CREATE TABLE "items" ', 1)
+        for statement in schema_statements(products=True)
+        if statement.startswith("CREATE TABLE items ")
+    )
 
 
 def scoped_name_index():

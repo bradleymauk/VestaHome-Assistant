@@ -4,6 +4,53 @@ import {withRecordDom} from './record-test-dom.mjs';
 import {historyRenderFixture,historyRenderId} from './history-render-fixture.mjs';
 const fixture=action=>withRecordDom(async document=>{const f=historyRenderFixture(document);try{await action(f);}finally{f.cleanup();}});
 
+test('typed Note History previews in both editors and loads only into Note',()=>fixture(async f=>{
+  const {panel,host}=f;
+  const frame={version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('A'))};
+  f.adopt(page=>{page.entries[0].target_id='urn:vestahome:assistant-playground:note:v1';});
+  panel.client.get=async (_scope,entry)=>({...entry,message:frame});
+  await panel.select(panel.scope.entries[0]);
+  assert.match(panel.q('[data-preview]').className,/history-note-frame/);
+  assert.equal(host.children[0].querySelector('[data-row-action="load"]').disabled,true);
+  let loaded;
+  panel.readOnlyNote=true;
+  panel.loadNoteFrame=value=>{loaded=value;return true;};
+  panel.dialog.close=()=>{panel.dialog.open=false;};
+  f.adopt();
+  await panel.select(panel.scope.entries[0]);
+  assert.equal(panel.q('[data-load]').disabled,false);
+  panel.run=operation=>operation(()=>{});
+  await panel.load();
+  assert.equal(loaded,frame);
+}));
+
+test('Note History preserves Flagship previews, blocks use and clears the preview on product change',()=>fixture(async f=>{
+  const {panel,host}=f;
+  await panel.select(panel.scope.entries[0]);
+  const flagshipRow=host.children[0];
+  assert.equal(flagshipRow.querySelector('[data-row-action="load"]').disabled,false);
+  panel.readOnlyNote=true;
+  f.adopt();
+  assert.equal(host.children.length,f.page.entries.length);
+  assert.notEqual(host.children[0],flagshipRow);
+  assert.equal(panel.preview,null);
+  const noteRow=host.children[0];
+  const load=noteRow.querySelector('[data-row-action="load"]');
+  assert.equal(load.disabled,true);
+  await panel.select(panel.scope.entries[0]);
+  assert.equal(panel.q('[data-detail]').hidden,false);
+  assert.equal(panel.q('[data-load]').disabled,true);
+  const before=f.reads.length;
+  await panel.load();
+  await load.onclick({stopPropagation(){}});
+  assert.equal(f.reads.length,before);
+  assert.equal(f.writes.length,0);
+  panel.readOnlyNote=false;
+  f.adopt();
+  assert.equal(panel.preview,null);
+  assert.equal(host.children[0].querySelector('[data-row-action="load"]').disabled,false);
+}));
+
 test('History Ctrl-toggle back to one record shows that remaining record author and capture date',()=>fixture(async f=>{
   f.adopt(page=>{page.entries[0].author='First author';page.entries[1].author='Second author';});
   const [first,second]=f.panel.scope.entries;await f.panel.select(first);await f.panel.select(second,{ctrlKey:true});await f.panel.select(second,{ctrlKey:true});

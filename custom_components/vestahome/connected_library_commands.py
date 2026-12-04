@@ -51,6 +51,8 @@ class ConnectedCommands:
 
     def item(self, identity, action, revision=None):
         mutable_board_identity(identity)
+        if self.records.product_scope == "Note" and identity in self.catalog._ranks:
+            raise LibraryError("item_missing")
         resource = self.records.resource(self.catalog, identity)
         if (
             action == "Overwrite"
@@ -137,7 +139,13 @@ class ConnectedCommands:
             # delta capture or mutation so execution always observes fresh data.
             with self.records.board_detail_read_scope():
                 for identity in arguments["identities"]:
-                    self.item(identity, BATCH_ACTIONS[command])
+                    resource = self.item(identity, BATCH_ACTIONS[command])
+                    if self.records.product_scope == "Note" and resource.deleted != (
+                        command != "delete_selected"
+                    ):
+                        raise LibraryError("invalid_lifecycle")
+            if self.records.product_scope == "Note" and command == "purge_selected":
+                self.warning = True
         elif command == "add_category":
             self.require("CreateCategory", Resource("SharedSettings"))
         elif command in {

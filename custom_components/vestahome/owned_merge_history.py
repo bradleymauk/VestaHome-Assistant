@@ -36,23 +36,42 @@ def metadata(connection):
     ]
 
 
+def promote(connection, state):
+    """Add historical import metadata without discarding prior entries."""
+    from .history_repository import SCHEMA
+
+    if state.schema_version >= 4:
+        return state
+    if state.schema_version != 3:
+        raise LibraryError("unsupported_history_schema")
+    connection.execute("ALTER TABLE entries RENAME TO old_entries")
+    connection.execute(schema(SCHEMA)[1])
+    connection.execute("INSERT INTO entries SELECT * FROM old_entries")
+    connection.execute("DROP TABLE old_entries")
+    initialize(connection)
+    connection.execute("PRAGMA user_version=4")
+    return replace(state, schema_version=4)
+
+
 def capture_key(text):
     head, _, fraction = text.removesuffix("Z").partition(".")
     return head + "." + fraction.ljust(7, "0")
 
 
 def authors(repository):
-    return repository._run(
-        lambda connection, state: (
-            {}
-            if state.schema_version < 4
-            else dict(
-                connection.execute(
-                    "SELECT canonical,author FROM owned_merge_origins WHERE kind='history'"
-                )
+    def read(connection, state):
+        if state.schema_version < 4:
+            return {}
+        recorded = dict(
+            connection.execute(
+                "SELECT canonical,author FROM owned_merge_origins WHERE kind='history'"
             )
         )
-    )
+        if state.schema_version >= 5:
+            recorded.update(connection.execute("SELECT id,actor FROM note_publishers"))
+        return recorded
+
+    return repository._run(read)
 
 
 def _read_origin(connection, state, access, request):
@@ -85,8 +104,6 @@ def _read(connection, state, access, request):
 
 
 def execute(host, access, request, before_commit, *, legacy=False):
-    from .history_repository import SCHEMA
-
     write = request["op"] in {"merge_apply", "merge_resolve"}
 
     try:
@@ -101,16 +118,7 @@ def execute(host, access, request, before_commit, *, legacy=False):
     def operation(connection, state):
         if not write:
             return _read(connection, state, access, request)
-        if state.schema_version < 4:
-            if state.schema_version != 3:
-                raise LibraryError("unsupported_history_schema")
-            connection.execute("ALTER TABLE entries RENAME TO old_entries")
-            connection.execute(schema(SCHEMA)[1])
-            connection.execute("INSERT INTO entries SELECT * FROM old_entries")
-            connection.execute("DROP TABLE old_entries")
-            initialize(connection)
-            connection.execute("PRAGMA user_version=4")
-            state = replace(state, schema_version=4)
+        state = promote(connection, state)
 
         if request["op"] == "merge_resolve":
             result = resolve_original(connection, access, request, legacy=legacy)

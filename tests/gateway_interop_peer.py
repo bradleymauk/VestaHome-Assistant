@@ -92,6 +92,19 @@ class Peer:
 
     async def command(self, value):
         operation = value["op"]
+        if value == {"op": "flagship-setup"}:
+            from tests.gateway_interop_flagship import FlagshipFixture
+
+            self.flagship = FlagshipFixture()
+            return await self.flagship.start(self.fixture.execute)
+        if operation == "flagship-reopen":
+            await self.flagship.reopen()
+            return {"reopened": True}
+        if operation == "flagship-show":
+            await self.flagship.show(value["target"])
+            return {"shown": True}
+        if operation == "flagship-state":
+            return await self.flagship.state(value["minutes"])
         if (
             value == {"op": "connected-setup"}
             or (
@@ -111,6 +124,31 @@ class Peer:
 
             return await setup(self, value.get("delta_boards"), value.get("metadata_rotations", 0))
         fixture = self.fixture
+        if value == {"op": "note-hide"}:
+            note = self.library.note_playground
+            current = await note.snapshot()
+            favorite = await note.set_preferences(current["revision"], favorite=True)
+            return await note.set_preferences(favorite["revision"], visible=False)
+        if set(value) == {"op"} and operation in {
+            "note-schedule-seed",
+            "note-schedule-restart",
+            "note-schedule-show",
+            "note-schedule-resume",
+            "note-schedule-due",
+            "note-snapshot-restore",
+            "note-snapshot-resume",
+            "note-history-enable",
+            "note-mixed-restore",
+            "note-product-library-failed-cutover",
+            "note-product-library-rollback",
+            "note-product-library",
+            "note-product-library-reopen",
+            "note-page-seed",
+            "note-page-peer-write",
+        }:
+            from tests.gateway_interop_note import step
+
+            return await step(self, operation)
         if operation == "peer-library-hide" and self.peer_library_write is not None:
             if set(value) != {"op", "identity"} or type(value["identity"]) is not str:
                 raise ValueError("fixture_peer_edit")
@@ -189,6 +227,14 @@ class Peer:
             if len(raw) > 384 * 1024:
                 raise ValueError("fixture_frame_limit")
             request = json.loads(raw)
+            if hasattr(self, "flagship") and (
+                request.get("op", "").startswith("native_board_edit_visibility_")
+                or request.get("op", "").startswith("publish_")
+                or request.get("op") in {"schedule_change", "schedule_original", "schedules"}
+            ):
+                result = await self.flagship.request(raw)
+                payload = json.dumps({"version": 2, "result": result}, separators=(",", ":"))
+                return {"payload": base64.b64encode(payload.encode()).decode("ascii")}
             key = request.get("phase", request.get("kind", "invalid"))
             if request.get("kind") == "shared-settings-request":
                 key = "settings-" + request["command"]
@@ -393,6 +439,8 @@ class Peer:
             if hasattr(self, "library"):
                 await self.library.async_stop(None)
         finally:
+            if hasattr(self, "flagship"):
+                await self.flagship.close()
             await self.fixture.asyncTearDown()
 
 

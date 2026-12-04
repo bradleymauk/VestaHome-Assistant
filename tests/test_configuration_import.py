@@ -55,6 +55,8 @@ class ConfigurationImportTests(unittest.IsolatedAsyncioTestCase):
         for old, new in (
             ("Version: 1", "Version: 2"),
             ("Product: Flagship", "Product: Note"),
+            ("Product: Flagship", "Product: Unknown"),
+            ("Product: Flagship\r\n", ""),
             ("API: Local", "API: Cloud"),
             ("Name: Studio", "Location: Studio"),
             ("Enablement Token: synthetic-token", "Enablement Token: "),

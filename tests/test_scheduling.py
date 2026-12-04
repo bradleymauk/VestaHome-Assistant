@@ -62,16 +62,21 @@ def definition(local="2026-10-19T12:01", repeat="once", target="synthetic"):
     }
 
 
+def synthetic_clock():
+    # A deliberately fictional two-transition zone, independent of host timezone data.
+    spring = int(datetime(2026, 3, 29, 1, tzinfo=UTC).timestamp())
+    autumn = int(datetime(2026, 10, 25, 1, tzinfo=UTC).timestamp())
+    data = b"TZif\0" + b"\0" * 15 + struct.pack(">6l", 0, 0, 0, 2, 2, 8)
+    data += struct.pack(">2l", spring, autumn) + bytes((1, 0))
+    data += struct.pack(">lbb", 0, 0, 0) + struct.pack(">lbb", 3600, 1, 4) + b"STD\0DST\0"
+    return ZoneInfo.from_file(io.BytesIO(data), key="Synthetic/Clock")
+
+
 class ClockTests(unittest.TestCase):
     def test_roundtrip_rejects_gap_and_chooses_first_fold_with_inert_synthetic_tzif(self):
-        # A deliberately fictional two-transition zone, not copied IANA data.
-        spring = int(datetime(2026, 3, 29, 1, tzinfo=UTC).timestamp())
-        autumn = int(datetime(2026, 10, 25, 1, tzinfo=UTC).timestamp())
-        data = b"TZif\0" + b"\0" * 15 + struct.pack(">6l", 0, 0, 0, 2, 2, 8)
-        data += struct.pack(">2l", spring, autumn) + bytes((1, 0))
-        data += struct.pack(">lbb", 0, 0, 0) + struct.pack(">lbb", 3600, 1, 4) + b"STD\0DST\0"
-        synthetic = ZoneInfo.from_file(io.BytesIO(data), key="Synthetic/Clock")
-        with patch("custom_components.vestahome.domain.scheduling.zone", return_value=synthetic):
+        with patch(
+            "custom_components.vestahome.domain.scheduling.zone", return_value=synthetic_clock()
+        ):
             self.assertIsNone(instant("2026-03-29T01:30", "Synthetic/Clock"))
             self.assertEqual(
                 instant("2026-10-25T01:30", "Synthetic/Clock"),
@@ -120,6 +125,46 @@ class ScheduleStoreTests(unittest.TestCase):
         altered = {**payload, "definition": definition(target="other")}
         with self.assertRaisesRegex(ScheduleError, "schedule_operation_reused"):
             self.store.mutate(altered, NOW, "UTC")
+
+    def test_pause_target_survives_reopen_until_explicit_future_resume(self):
+        hidden = self.create(repeat="daily")
+        other = self.create(target="other")
+        self.assertEqual(self.store.pause_target("synthetic"), 1)
+        reopened = ScheduleStore(self.path)
+        rows = {row["id"]: row for row in reopened.snapshot()["entries"]}
+        self.assertEqual(rows[hidden["id"]]["state"], "paused")
+        self.assertEqual(rows[other["id"]]["state"], "active")
+        revision = rows[hidden["id"]]["revision"]
+        with self.assertRaisesRegex(ScheduleError, "stale_schedules"):
+            reopened.claim(hidden["id"], revision, manual=True)
+        after_due = NOW + timedelta(days=1, minutes=1)
+        with self.assertRaisesRegex(ScheduleError, "target_unavailable"):
+            reopened.resume_paused(hidden["id"], revision, after_due, is_visible=lambda _: False)
+        reopened.resume_paused(hidden["id"], revision, after_due, is_visible=lambda _: True)
+        row = next(row for row in reopened.snapshot()["entries"] if row["id"] == hidden["id"])
+        self.assertEqual((row["state"], row["local"]), ("active", "2026-10-21T12:01"))
+
+    def test_resume_wire_checks_visibility_and_preserves_original_receipt(self):
+        created = self.create(repeat="daily")
+        self.store.pause_target("synthetic")
+        snapshot = self.store.snapshot()
+        row = snapshot["entries"][0]
+        payload = json.dumps(
+            request(snapshot, "resume", id=created["id"], revision=row["revision"])
+        )
+        after_due = NOW + timedelta(days=1, minutes=1)
+        with self.assertRaisesRegex(ScheduleError, "target_unavailable"):
+            dispatch(self.store, payload, "UTC", now=after_due, is_visible=lambda _: False)
+        result = json.loads(
+            dispatch(self.store, payload, "UTC", now=after_due, is_visible=lambda _: True)
+        )
+        self.assertEqual(result["entries"][0]["local"], "2026-10-21T12:01")
+        self.assertEqual(result["entries"][0]["state"], "active")
+        self.assertEqual(result["operation_id"], json.loads(payload)["request_id"])
+        original = json.loads(
+            dispatch(self.store, payload, "UTC", now=after_due, is_visible=lambda _: False)
+        )
+        self.assertEqual(original, result)
 
     def test_invalid_conflicting_stale_and_duplicate_identity_changes_are_atomic(self):
         first = self.create()
@@ -379,6 +424,74 @@ class ScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.runtime.tick()
         self.assertEqual(len(self.sends), 1)
         self.assertEqual((await self.worker(self.store.snapshot))["entries"], [])
+
+    async def test_visibility_pause_does_not_replay_after_show(self):
+        hidden = await self.create(repeat="daily")
+        await self.create(target="other")
+        self.runtime.target_visible = lambda target: target != "synthetic"
+        await self.runtime.pause_for_visibility({"synthetic"})
+        self.runtime.startup = False
+        self.now += timedelta(minutes=1)
+        await self.runtime.tick()
+        self.assertEqual(len(self.sends), 1)
+        self.runtime.target_visible = lambda _target: True
+        await self.runtime.tick()
+        self.assertEqual(len(self.sends), 1)
+        row = (await self.worker(self.store.snapshot))["entries"][0]
+        self.assertEqual((row["id"], row["state"]), (hidden["id"], "paused"))
+
+    async def test_hide_retires_admitted_manual_publication_guard(self):
+        guard = await self.runtime.publication_guard("synthetic")
+        guard()
+        self.runtime.target_visible = lambda identity: identity != "synthetic"
+        with self.assertRaisesRegex(ScheduleError, "target_unavailable"):
+            guard()
+        with self.assertRaisesRegex(ScheduleError, "target_unavailable"):
+            await self.runtime.publication_guard("synthetic")
+        (await self.runtime.publication_guard("other"))()
+
+    async def test_hide_waits_for_an_already_claimed_schedule_before_pausing(self):
+        created = await self.create(repeat="daily")
+        original = (await self.worker(self.store.snapshot))["entries"][0]
+        claimed, _quiet = await self.worker(
+            lambda: self.store.claim(created["id"], original["revision"])
+        )
+        with self.assertRaisesRegex(LibraryError, "schedule_running"):
+            await self.runtime.pause_for_visibility({"synthetic"})
+        row = (await self.worker(self.store.snapshot))["entries"][0]
+        self.assertEqual(row["state"], "claimed")
+        await self.worker(
+            lambda: self.store.finish(claimed, "published", NOW + timedelta(minutes=1))
+        )
+        await self.runtime.pause_for_visibility({"synthetic"})
+        row = (await self.worker(self.store.snapshot))["entries"][0]
+        self.assertEqual((row["state"], row["local"]), ("paused", "2026-10-20T12:01"))
+
+    async def test_converging_schedules_persist_conflict_before_publishing_once_per_target(self):
+        await self.create(repeat="daily")
+        await self.create(local="2026-10-20T12:01")
+        await self.create(local="2026-10-20T12:01", target="other")
+        await self.runtime.tick()
+        self.now = NOW + timedelta(minutes=1)
+        await self.runtime.tick()
+        self.sends.clear()
+        self.now += timedelta(days=1)
+        await self.runtime.tick()
+        self.assertEqual(len(self.sends), 2)
+        rows = (await self.worker(self.store.snapshot))["entries"]
+        self.assertEqual(
+            [
+                (row["state"], row["reason"], row["local"])
+                for row in rows
+                if row["repeat"] == "once"
+            ],
+            [("missed", "schedule_conflict", "2026-10-20T12:01")],
+        )
+        self.assertEqual(
+            next(row["local"] for row in rows if row["repeat"] == "daily"), "2026-10-21T12:01"
+        )
+        await self.runtime.tick()
+        self.assertEqual(len(self.sends), 2)
 
     async def test_startup_overdue_and_interrupted_claim_never_send(self):
         await self.create()

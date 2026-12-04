@@ -5,7 +5,13 @@ import unittest
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 
-from custom_components.vestahome.domain.message import LogicalMessage, MessageFormatError
+from custom_components.vestahome.domain.message import (
+    LogicalMessage,
+    MessageFormatError,
+    NoteMessage,
+    NoteMessageFormatError,
+    decode_board_frame,
+)
 from custom_components.vestahome.domain.values import COLUMNS, LOGICAL_VALUES, ROWS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,6 +53,42 @@ def mutate(document, case):
 
 
 class LogicalMessageTests(unittest.TestCase):
+    def test_stored_note_samples_only_admit_the_explicit_note_product(self):
+        corpus = json.loads(
+            (ROOT / "tests/fixtures/note-library-samples-v1.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(corpus["version"], 1)
+        self.assertEqual(len(corpus["boards"]), 3)
+        for sample in corpus["boards"]:
+            text = json.dumps(sample["frame"])
+            self.assertEqual(sample["device_type"], "Note")
+            self.assertEqual(decode_board_frame("Note", text), NoteMessage.from_json(text))
+            with self.assertRaises(MessageFormatError):
+                decode_board_frame("Flagship", text)
+            with self.assertRaisesRegex(ValueError, "Unsupported board product"):
+                decode_board_frame("NoteArray", text)
+        flagship = LogicalMessage.blank()
+        self.assertEqual(decode_board_frame("Flagship", flagship.to_json()), flagship)
+
+    def test_both_products_reject_wrong_geometry_and_ambiguous_document_metadata(self):
+        note = NoteMessage.blank()
+        flagship = LogicalMessage.blank()
+        for owner, other, error in (
+            (note, flagship, NoteMessageFormatError),
+            (flagship, note, MessageFormatError),
+        ):
+            raw = owner.to_json()
+            valid = owner.to_data()
+            missing_version = {key: value for key, value in valid.items() if key != "version"}
+            for invalid in (
+                other.to_json(),
+                raw[:-1] + ',"rows":3}',
+                json.dumps(missing_version),
+                json.dumps({**valid, "columns": str(valid["columns"])}),
+            ):
+                with self.subTest(product=type(owner).__name__), self.assertRaises(error):
+                    type(owner).from_json(invalid)
+
     def test_all_shared_negative_vectors(self):
         source = json.loads(
             (VECTORS / "portable-message-invalid-v1.json").read_text(encoding="utf-8")

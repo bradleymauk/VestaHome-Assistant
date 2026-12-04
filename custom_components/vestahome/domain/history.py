@@ -4,9 +4,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from uuid import UUID
 
-from .message import LogicalMessage
+from .message import LogicalMessage, NoteMessage
 
 HISTORY_LIMIT = 30
+NOTE_HISTORY_TARGET = "urn:vestahome:assistant-playground:note:v1"
 
 
 class HistoryError(ValueError):
@@ -45,7 +46,12 @@ class HistorySummary:
     def __post_init__(self):
         identity(self.identity)
         if (
-            not (self.source == "unknown" and self.target_id is None)
+            not (
+                self.source == "unknown"
+                and self.target_id is None
+                or self.source == "playground"
+                and self.target_id == NOTE_HISTORY_TARGET
+            )
             and (
                 type(self.target_id) is not str
                 or not 1 <= len(self.target_id) <= 64
@@ -88,7 +94,7 @@ class HistoryRecord:
     """Immutable submitted message captured once by its publication owner."""
 
     summary: HistorySummary
-    message: LogicalMessage
+    message: LogicalMessage | NoteMessage
     actor_id: str | None = field(default=None, compare=False)
     saver: tuple[str, str] | None = field(default=None, compare=False)
 
@@ -99,5 +105,7 @@ class HistoryRecord:
             or not all(c.isascii() and (c.isalnum() or c in "_-") for c in self.actor_id)
         ):
             raise HistoryError("invalid_history_record")
-        if type(self.summary) is not HistorySummary or type(self.message) is not LogicalMessage:
+        if type(self.summary) is not HistorySummary or type(self.message) is not (
+            NoteMessage if self.summary.target_id == NOTE_HISTORY_TARGET else LogicalMessage
+        ):
             raise HistoryError("invalid_history_record")

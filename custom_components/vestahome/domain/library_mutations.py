@@ -16,7 +16,7 @@ from .library_names import (
     recovery_name,
     saved_board_name,
 )
-from .message import LogicalMessage
+from .message import LogicalMessage, NoteMessage
 
 MAX_RECOVERY_SELECTION = 64
 
@@ -50,10 +50,12 @@ class LibraryMutations:
             raise LibraryError("invalid_clock")
         return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
-    @staticmethod
-    def _message(message):
-        if not isinstance(message, LogicalMessage):
-            raise LibraryError("invalid_message")
+    def _message(self, message):
+        if isinstance(message, LogicalMessage):
+            return "Flagship"
+        if self.records.products and isinstance(message, NoteMessage):
+            return "Note"
+        raise LibraryError("invalid_message")
 
     def _expected(self, identity, revision, *, trashed):
         mutable_board_identity(identity)
@@ -71,10 +73,10 @@ class LibraryMutations:
                 raise LibraryError("protected_category")
         return category
 
-    def _free_name(self, name, *, category=False, excluding=None):
+    def _free_name(self, name, *, category=False, excluding=None, product="Flagship"):
         normalized = normalize_name(name) if category else saved_board_name(name)
         if self.records.name_exists(
-            comparison_key(normalized), category=category, excluding=excluding
+            comparison_key(normalized), category=category, excluding=excluding, product=product
         ):
             raise LibraryError("duplicate_category" if category else "duplicate_name")
         return normalized
@@ -97,10 +99,16 @@ class LibraryMutations:
     def create(self, name, category_id, message):
         name = saved_board_name(name)
         category = self._category(category_id)
-        self._message(message)
-        name = self._free_name(name)
+        product = self._message(message)
+        name = self._free_name(name, product=product)
         item = LibraryItem(
-            self._allocate(), name, category.id, message, self._timestamp(), self.records.new_rank()
+            self._allocate(),
+            name,
+            category.id,
+            message,
+            self._timestamp(),
+            self.records.new_rank(),
+            device_type=product,
         )
         self.records.write_item(item)
         return item
@@ -108,7 +116,8 @@ class LibraryMutations:
     def overwrite(self, identity, revision, message):
         item = self._expected(identity, revision, trashed=False)
         saved_board_name(item.name)
-        self._message(message)
+        if self._message(message) != item.device_type:
+            raise LibraryError("invalid_message")
         timestamp, recovery_id = self._timestamp(), self._allocate()
         recovery = replace(
             item,
@@ -127,7 +136,7 @@ class LibraryMutations:
 
     def rename(self, identity, revision, name):
         item = self._expected(identity, revision, trashed=False)
-        normalized = self._free_name(name, excluding=identity)
+        normalized = self._free_name(name, excluding=identity, product=item.device_type)
         if normalized == item.name:
             return item
         return self._write(replace(item, name=normalized, revision=item.revision + 1))
@@ -146,7 +155,7 @@ class LibraryMutations:
     def _edit(self, identity, revision, name, category_id, *, recapture):
         item = self._expected(identity, revision, trashed=False)
         category = self._category(category_id)
-        normalized = self._free_name(name, excluding=identity)
+        normalized = self._free_name(name, excluding=identity, product=item.device_type)
         timestamp = self._timestamp() if recapture else item.captured_utc
         if (normalized, category.id, timestamp) == (item.name, item.category_id, item.captured_utc):
             return item
@@ -179,10 +188,10 @@ class LibraryMutations:
         moved = self._write(replace(item, category_id=category.id, revision=item.revision + 1))
         return category, moved
 
-    def _recovered_name(self, name, *, category=False):
+    def _recovered_name(self, name, *, category=False, product="Flagship"):
         return recovery_name(
             name,
-            lambda key: self.records.name_exists(key, category=category),
+            lambda key: self.records.name_exists(key, category=category, product=product),
             self.records.namespace_count(category=category),
         )
 
@@ -199,7 +208,7 @@ class LibraryMutations:
             self.records.activate_category(category, position=position)
         restored = replace(
             item,
-            name=self._recovered_name(item.name),
+            name=self._recovered_name(item.name, product=item.device_type),
             trashed=False,
             deleted_utc=None,
             deleted_category_name=None,

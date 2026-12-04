@@ -28,6 +28,103 @@ class ConnectedIntegrationTests(ConnectedLibraryFixture, unittest.IsolatedAsynci
     worker = host_tests.ConnectedLibraryHostTests.worker
     send = host_tests.ConnectedLibraryHostTests.send
 
+    async def test_prepared_note_library_admits_only_with_roles_and_restores_under_hold(self):
+        from shutil import copyfile
+
+        from custom_components.vestahome.connected_library_product_upgrade import (
+            ProductConnectedLibraryCandidate,
+            copy_product_candidate,
+        )
+        from custom_components.vestahome.domain._library_names import SAVED_CATEGORY_ID
+        from tests.test_note_playground import frame_with
+
+        source = self.directory / "library.sqlite3"
+        staged = self.directory / "staged-product"
+        restored = self.directory / "restored-product"
+        archive = self.directory / "product-archive"
+        legacy = await self.worker(partial(self.create, "alice", "Retained Flagship", False))
+
+        def prepare():
+            staged.mkdir()
+            copy_product_candidate(source, staged / "library.sqlite3", self.text)
+
+        await self.worker(prepare)
+
+        async def reopen(directory):
+            host = LibraryHost(InstallationRepository(directory / "library.sqlite3"), self.worker)
+            await host.async_start()
+            self.addAsyncCleanup(host.async_stop, None)
+            return host
+
+        host = await reopen(staged)
+        with self.assertRaises(LibraryError):
+            await host.async_attach_existing_connected(live)
+        self.assertTrue(host.connected_required)
+        self.assertIsNone(host.connected_library)
+        self.assertFalse((staged / "roles.json").exists())
+
+        def copy_roles():
+            for member in (self.roles.path, self.roles.marker):
+                copyfile(member, staged / member.name)
+
+        await self.worker(copy_roles)
+        await host.async_stop(None)
+        host = await reopen(staged)
+        await host.async_attach_existing_connected(live)
+        self.assertIs(type(host.connected_library.repository), ProductConnectedLibraryCandidate)
+        self.library, self.roles = host, host.connected_library.authority.store
+        policy = await self.send("alice", "policy")
+        self.assertEqual(
+            (await self.send("alice", "get", identity=legacy["id"]))["id"], legacy["id"]
+        )
+        before = await host.service.async_get_playground()
+        self.assertEqual(
+            (await host.service.async_publish_playground(before.message, before.revision)).message,
+            before.message,
+        )
+
+        async def note(op, **fields):
+            raw = json.dumps(dict(version=3, op=op, product="Note", **fields))
+            reply = await self.library.connected_library.request(self.actors["alice"], raw, live)
+            return json.loads(reply)["result"]
+
+        policy = await self.send("alice", "policy")
+        args = dict(
+            command="create",
+            generation=policy["generation"],
+            collection=policy["collection"],
+            arguments=dict(
+                name="Retained Note",
+                category_id=SAVED_CATEGORY_ID,
+                message=frame_with("Heart").to_data(),
+            ),
+        )
+        prepared = await note("prepare", **args)
+        token = prepared["token"]
+        committed = await note("execute", **args, token=token, confirmed=True)
+        await host.async_stop(None)
+
+        def restore():
+            content_backup.backup(staged, archive)
+            identity = content_backup.restore_backup(archive, restored)
+            content_backup.activate_restore(restored, identity, confirm=True)
+
+        await self.worker(restore)
+        self.library = await reopen(restored)
+        await self.library.async_attach_existing_connected(live)
+        self.roles = self.library.connected_library.authority.store
+        with self.assertRaisesRegex(LibraryError, "connected_unauthorized"):
+            await note("reconcile", token=token)
+        roles = await self.worker(self.roles.read)
+        await self.send(
+            "controller", "computer_restore_review", revision=str(roles["revision"]), confirmed=True
+        )
+        await self.manage("approve", "alice", "alice")
+        self.assertEqual(await note("reconcile", token=token), committed)
+        self.assertEqual((await note("categories"))["counts"]["active"], "1")
+        with self.assertRaises(LibraryError):
+            await self.send("alice", "get", identity=committed["references"][0][0])
+
     async def test_forget_revoked_computer_hides_it_and_preserves_content_and_originals(self):
         await self.send(
             "alice",

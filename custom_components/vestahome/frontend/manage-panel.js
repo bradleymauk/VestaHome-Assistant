@@ -44,7 +44,7 @@ export class ManagePanel {
     this.dialog.querySelector(':scope > [data-close]').onclick=()=>this.dismiss();
     this.dialog.oncancel=event=>{event.preventDefault();this.dismiss();};
     this.dialog.addEventListener('keydown',event=>this.cancelKey(event));
-    this.dialog.onclose=()=>{if(this.dialog.open)return;this.stopHistoryWatch();for(const panel of [history,scheduled])if(panel.dialog.open)panel.dialog.close();if(workspace.isConnected)history.closeFocus().focus();};
+    this.dialog.onclose=()=>{if(this.dialog.open)return;this.stopHistoryWatch();const target=this.noteHistoryOpener||history.closeFocus();this.endNoteHistory();for(const panel of [history,scheduled])if(panel.dialog.open)panel.dialog.close();if(workspace.isConnected&&target?.isConnected!==false)target?.focus();};
     workspace.shadowRoot.append(this.dialog);dialogChrome(this.dialog);
     this.refreshAction=document.createElement('button');this.refreshAction.type='button';this.refreshAction.onclick=()=>this[this.active]?.q('[data-refresh]').click();
     this.refreshFooter=document.createElement('footer');this.refreshFooter.className='manage-recovery-footer';this.dialog.append(this.refreshFooter);
@@ -64,6 +64,28 @@ export class ManagePanel {
       read:()=>this.history.scope?this.history.observe():this.history.refresh(),closed:()=>{this.history.epoch++;this.history.client.retire();this.history.confirm.close();this.history.readFailed();this.history.controls();}});
   }
   stopHistoryWatch(){this.historyWatch?.stop();this.historyWatch=null;}
+  async openHistoryForNote(trigger,load) {
+    if(this.dialog.open||this.noteHistoryOpener||!this.workspace.isConnected)return;
+    this.noteHistoryOpener=trigger;
+    this.history.readOnlyNote=true;
+    this.history.loadNoteFrame=load;
+    this.dialog.querySelector('[data-manage-tab="scheduled"]').hidden=true;
+    try{await this.open('history');}
+    finally{if(this.noteHistoryOpener===trigger&&!this.dialog.open)this.endNoteHistory();}
+  }
+  endNoteHistory() {
+    if(!this.noteHistoryOpener)return;
+    this.noteHistoryOpener=null;
+    this.history.readOnlyNote=false;
+    this.history.loadNoteFrame=null;
+    this.dialog.querySelector('[data-manage-tab="scheduled"]').hidden=false;
+  }
+  closeNoteHistory() {
+    if(!this.noteHistoryOpener)return;
+    this.openRequest=(this.openRequest||0)+1;
+    if(this.dialog.open)this.dialog.close();
+    else this.endNoteHistory();
+  }
   cancelKey(event){if(event.key!=='Escape'||event.defaultPrevented||event.isComposing)return false;event.preventDefault();event.stopPropagation();this.dismiss();return true;}
   dismiss(){const owner=this[this.active];const inner=owner?.confirm?.open?owner.confirm:owner?.edit?.open?owner.edit:null;if(inner){inner.querySelector('[data-cancel]').click();return;}if(owner?.dialog.open)owner.q('[data-close]').click();else this.dialog.close();}
   async openCapturedSchedule(identity,current){
@@ -73,6 +95,7 @@ export class ManagePanel {
       await this.scheduled.selectCapturedSchedule(identity);
   }
   async open(view) {
+    if(this.noteHistoryOpener&&view!=='history')return;
     const request=this.openRequest=(this.openRequest||0)+1,connection=this.workspace?._hass?.connection;
     if(!this.dialog.open){await Promise.all([this.history.workDrain,this.scheduled.workDrain]);if(request!==this.openRequest||this.workspace?.isConnected===false||connection!==this.workspace?._hass?.connection)return;}
     if(!['history','scheduled'].includes(view)||this.history.working||this.scheduled.working)return;

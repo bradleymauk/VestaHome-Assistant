@@ -60,6 +60,12 @@ class TargetRequest:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class NoteRequest:
+    access: AccessContext
+    request: dict
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class HistoryRequest:
     access: AccessContext
     request: dict
@@ -99,7 +105,9 @@ def _request_object(payload):
         if (
             type(value) is dict
             and type(value.get("version")) is int
-            and value["version"] == 2
+            and (
+                value["version"] == 2 or (value["version"] == 3 and value.get("product") == "Note")
+            )
             and "op" in value
         ):
             return value
@@ -152,6 +160,10 @@ def arguments(command, value):
 
 def parse(payload):
     value = wire.parse(payload)
+    if type(value) is dict and type(value.get("version")) is int and value["version"] == 3:
+        from .connected_library_product_reads import parse as parse_product_read
+
+        return parse_product_read(value)
     if type(value) is not dict or type(value.get("version")) is not int or value["version"] != 2:
         raise LibraryError("unsupported_connected_library")
     op = value.get("op")
@@ -176,6 +188,38 @@ def parse(payload):
         from .library_tag_queries import parse as parse_metadata
 
         return parse_metadata(value)
+
+    if op in {"note_history_list", "note_history_get"}:
+        point = op == "note_history_get"
+        wire.fields(
+            value,
+            {"version", "op", "collection"}
+            | ({"store_id", "revision", "identity"} if point else set()),
+        )
+        request = dict(op=op, collection=_identity(value["collection"]))
+        if point:
+            request.update(
+                store_id=_identity(value["store_id"]),
+                revision=wire.counter(value["revision"]),
+                identity=_identity(value["identity"]),
+            )
+        return request
+    if op in {"note_pair_current", "note_pair_publish", "note_pair_original"}:
+        from .domain.message import NoteMessage
+
+        fields = {"version", "op", "collection"}
+        if op != "note_pair_current":
+            fields.add("operation")
+        if op == "note_pair_publish":
+            fields.update(("revision", "frame"))
+        wire.fields(value, fields)
+        request = dict(op=op, collection=_identity(value["collection"]))
+        if "operation" in value:
+            request["operation"] = _identity(value["operation"])
+        if op == "note_pair_publish":
+            request["revision"] = wire.counter(value["revision"])
+            request["frame"] = NoteMessage.from_data(value["frame"])
+        return request
     if op in {"targets", "targets_activate", "target_current", "target_observed"}:
         current = op in {"target_current", "target_observed"}
         wire.fields(
@@ -591,7 +635,14 @@ def parse(payload):
         if type(value["private"]) is not bool or type(value["confirmed"]) is not bool:
             raise LibraryError("invalid_operation")
         change = schedule_parse(json.dumps(value["change"]), allow_batch=True)
-        if change["op"] not in {"create", "edit", "delete", "delete_selected", "publish_now"}:
+        if change["op"] not in {
+            "create",
+            "edit",
+            "delete",
+            "delete_selected",
+            "publish_now",
+            "resume",
+        }:
             raise LibraryError("invalid_operation")
         result.update(change=change, private=value["private"], confirmed=value["confirmed"])
         if "source_id" in value:
@@ -599,11 +650,12 @@ def parse(payload):
                 raise LibraryError("invalid_operation")
             result["source_id"] = _identity(value["source_id"])
     elif op == "policy":
-        wire.fields(value, {"version", "op"}, {"category_permissions"})
-        if "category_permissions" in value:
-            if type(value["category_permissions"]) is not int or value["category_permissions"] != 1:
-                raise LibraryError("invalid_operation")
-            result["category_permissions"] = 1
+        wire.fields(value, {"version", "op"}, {"category_permissions", "note_library"})
+        for field in ("category_permissions", "note_library"):
+            if field in value:
+                if type(value[field]) is not int or value[field] != 1:
+                    raise LibraryError("invalid_operation")
+                result[field] = 1
     elif op == "board_category_counts":
         wire.fields(value, {"version", "op", "collection", "policy_revision"})
         result.update(
@@ -741,6 +793,58 @@ def verified_rejection(error, requested, token=None, *, command=None, bound_prep
 def dispatch(repository, authority, actor, payload, fence, attribution=None):
     request = parse(payload)
     op = request.pop("op")
+    if "product" in request:
+        from .library_read_timing import encode
+
+        if op in {"prepare", "execute", "reconcile"}:
+            mutate = getattr(repository, "mutate_note", None)
+            if not callable(mutate):
+                raise LibraryError("unsupported_connected_library")
+            request.pop("product")
+            rejections = request.pop("rejections", 0)
+            try:
+                if op == "execute":
+                    with attributed(
+                        attribution,
+                        ASSISTANT_ACTOR if actor.controller else actor.client,
+                        request["command"],
+                        request["token"].nonce,
+                    ):
+                        return encode(
+                            op, outcome(mutate(authority, actor, op, request, fence.claim))
+                        )
+                result = mutate(authority, actor, op, request, fence.claim)
+            except LibraryError as error:
+                return encode(
+                    op,
+                    verified_rejection(
+                        error,
+                        rejections,
+                        request.get("token"),
+                        command=request.get("command"),
+                        bound_prepare=op == "prepare" and "policy_revision" in request,
+                    ),
+                )
+            if op == "prepare":
+                token, warning = result
+                return encode(op, dict(token=token_data(token), confirmation_required=warning))
+            return encode(op, outcome(result))
+        query_product = getattr(repository, "query_product", None)
+        if not callable(query_product):
+            raise LibraryError("unsupported_connected_library")
+        access = authority.capture(actor)
+        try:
+            product_result = query_product(access, request | {"op": op})
+        except LibraryError as error:
+            if op not in {"items", "categories"} or error.code != "stale_page":
+                raise
+            access.check()
+            return encode(op, {"product": "Note", "status": "stale"})
+        if op == "get":
+            from .connected_customization import decorate
+
+            decorate(product_result, authority.store.read())
+        return encode(op, product_result)
     if op == "policy":
         from .library_read_timing import current_policy, encode
 
@@ -785,6 +889,30 @@ def dispatch(repository, authority, actor, payload, fence, attribution=None):
         ):
             raise LibraryError("connected_unauthorized")
         return NativeBoardEditRequest(access, request | {"op": op})
+    if op in {
+        "note_pair_current",
+        "note_pair_publish",
+        "note_pair_original",
+        "note_history_list",
+        "note_history_get",
+    }:
+        if access.actor.controller:
+            raise LibraryError("connected_unauthorized")
+        if (
+            op.startswith("note_history_")
+            and evaluate(access.principal, "View", Resource("LibraryItem", access.principal.group))
+            != "Allowed"
+        ):
+            raise LibraryError("connected_unauthorized")
+        if (
+            op == "note_pair_publish"
+            and evaluate(
+                access.principal, "Publish", Resource("LibraryItem", access.principal.group)
+            )
+            != "Allowed"
+        ):
+            raise LibraryError("connected_unauthorized")
+        return NoteRequest(access, request | {"op": op})
     if op in {"targets", "targets_activate", "target_current", "target_observed"}:
         return TargetRequest(access, request | {"op": op})
     if op in {

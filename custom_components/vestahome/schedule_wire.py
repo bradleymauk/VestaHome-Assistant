@@ -4,10 +4,10 @@ import json
 from datetime import UTC, datetime
 
 from .domain.history import identity
-from .domain.scheduling import LIMIT, ScheduleError
+from .domain.scheduling import LIMIT, ScheduleError, local_time
 from .schedule_store import encode, pairs
 
-MUTATIONS = ("create", "edit", "delete", "quiet", "publish_now")
+MUTATIONS = ("create", "edit", "delete", "quiet", "publish_now", "resume")
 
 
 def parse(payload, *, maximum_bytes=16384, allow_batch=False):
@@ -55,6 +55,8 @@ def parse(payload, *, maximum_bytes=16384, allow_batch=False):
                 if op == "publish_now"
                 else {"confirm"}
                 if op == "delete"
+                else {"revision"} | ({"local"} if "local" in request else set())
+                if op == "resume"
                 else set()
             )
             identity(request["request_id"])
@@ -78,12 +80,14 @@ def parse(payload, *, maximum_bytes=16384, allow_batch=False):
                 raise ValueError()
         if "id" in request:
             identity(request["id"])
-        if op == "publish_now" and (
-            type(request["revision"]) is not int
-            or not 1 <= request["revision"] < 2**63
-            or type(request["override_quiet"]) is not bool
+        if op in ("publish_now", "resume") and (
+            type(request["revision"]) is not int or not 1 <= request["revision"] < 2**63
         ):
             raise ValueError()
+        if op == "publish_now" and type(request["override_quiet"]) is not bool:
+            raise ValueError()
+        if op == "resume" and "local" in request:
+            local_time(request["local"])
         return request
     except ValueError, KeyError, TypeError, UnicodeError, RecursionError:
         raise ScheduleError("invalid_schedule_request") from None
@@ -117,7 +121,7 @@ def public(value):
     }
 
 
-def dispatch(store, payload, timezone, *, now=None):
+def dispatch(store, payload, timezone, *, now=None, is_visible=None, before_commit=None):
     request = parse(payload)
     if "connected" in store.snapshot():
         raise ScheduleError("connected_policy_required")
@@ -145,7 +149,14 @@ def dispatch(store, payload, timezone, *, now=None):
             }
         )
     elif op in MUTATIONS and op != "publish_now":
-        value = store.mutate(request, now or datetime.now(UTC), timezone)
+        value = store.mutate(
+            request,
+            now or datetime.now(UTC),
+            timezone,
+            **(
+                {"is_visible": is_visible, "before_commit": before_commit} if op == "resume" else {}
+            ),
+        )
     else:
         raise ScheduleError("invalid_schedule_request")
     result = public(value)

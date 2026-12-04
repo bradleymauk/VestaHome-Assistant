@@ -11,8 +11,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
-from .domain.history import HISTORY_LIMIT, HistoryError, HistoryRecord, HistorySummary, identity
-from .domain.message import LogicalMessage
+from .domain.history import (
+    HISTORY_LIMIT,
+    NOTE_HISTORY_TARGET,
+    HistoryError,
+    HistoryRecord,
+    HistorySummary,
+    identity,
+)
+from .domain.message import decode_board_frame
 from .domain.publication import PublishStatus
 
 APPLICATION_ID = 0x56484853
@@ -42,6 +49,12 @@ SCHEMA = (
     SCHEMA_V2[0],
     SCHEMA_V1[1].replace("'physical','playground'", "'physical','playground','observed'"),
     SCHEMA_V2[2],
+)
+NOTE_SCHEMA = (
+    "CREATE TABLE note_state (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+    "payload TEXT NOT NULL CHECK(length(payload)<=524288), "
+    "payload_hash TEXT NOT NULL CHECK(length(payload_hash)=64)) STRICT",
+    "CREATE TABLE note_publishers (id TEXT PRIMARY KEY, actor TEXT NOT NULL) STRICT",
 )
 METADATA = "sequence," + ",".join(
     f"CASE WHEN length(CAST({column} AS BLOB))<={limit} THEN {column} END"
@@ -144,14 +157,20 @@ class HistoryRepository:
         if connection.execute("PRAGMA application_id").fetchone() != (APPLICATION_ID,):
             raise HistoryError("invalid_history_store")
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (1, 2, 3, 4):
+        if version not in (1, 2, 3, 4, 5):
             raise HistoryError("unsupported_history_schema")
         actual = dict(
             connection.execute("SELECT name,sql FROM sqlite_master WHERE sql IS NOT NULL")
         )
         from .owned_merge_history import schema as import_schema
 
-        schema = {1: SCHEMA_V1, 2: SCHEMA_V2, 3: SCHEMA, 4: import_schema(SCHEMA)}[version]
+        schema = {
+            1: SCHEMA_V1,
+            2: SCHEMA_V2,
+            3: SCHEMA,
+            4: import_schema(SCHEMA),
+            5: (*import_schema(SCHEMA), *NOTE_SCHEMA),
+        }[version]
         names = (
             "state",
             "entries",
@@ -159,6 +178,8 @@ class HistoryRepository:
             "owned_merge_sources",
             "owned_merge_origins",
             "owned_merge_operations",
+            "note_state",
+            "note_publishers",
         )
         expected_schema = dict(zip(names, schema, strict=False))
         if actual != expected_schema:
@@ -251,6 +272,13 @@ class HistoryRepository:
             from .owned_merge_history import metadata
 
             data.append(metadata(connection))
+        if state.schema_version >= 5:
+            data.extend(
+                (
+                    list(connection.execute("SELECT payload_hash FROM note_state")),
+                    list(connection.execute("SELECT * FROM note_publishers ORDER BY id")),
+                )
+            )
         return data
 
     @staticmethod
@@ -258,6 +286,10 @@ class HistoryRepository:
         if state.schema_version == 1:
             connection.execute("UPDATE state SET revision=? WHERE singleton=1", (revision,))
             return HistoryState(state.store_id, revision, 1)
+        if state.schema_version >= 5:
+            connection.execute(
+                "DELETE FROM note_publishers WHERE id NOT IN (SELECT id FROM entries)"
+            )
         rows = connection.execute(
             f"SELECT {METADATA} FROM entries ORDER BY sequence DESC LIMIT 31"
         ).fetchall()
@@ -280,7 +312,17 @@ class HistoryRepository:
         if row is None:
             raise HistoryError("history_missing")
         try:
-            return HistoryRecord(HistorySummary(*row[1:-1]), LogicalMessage.from_json(row[-1]))
+            summary = HistorySummary(*row[1:-1])
+            note = summary.target_id == NOTE_HISTORY_TARGET
+            actor = None
+            if note:
+                publisher = connection.execute(
+                    "SELECT actor FROM note_publishers WHERE id=?", (record_id,)
+                ).fetchone()
+                actor = publisher[0] if publisher else None
+            return HistoryRecord(
+                summary, decode_board_frame("Note" if note else "Flagship", row[-1]), actor
+            )
         except ValueError, TypeError, RecursionError:
             raise HistoryError("invalid_history_store") from None
 
@@ -296,6 +338,10 @@ class HistoryRepository:
                 raise HistoryError("invalid_history_store")
             for summary in self._summaries(connection, state):
                 self._record(connection, summary.identity)
+            if state.schema_version >= 5:
+                from .note_history_candidate import read_note_state
+
+                read_note_state(connection, state)
             connection.execute("COMMIT")
             return state
 
@@ -312,7 +358,7 @@ class HistoryRepository:
             or int.from_bytes(header[68:72], "big") != APPLICATION_ID
         ):
             raise HistoryError("invalid_history_store")
-        if int.from_bytes(header[60:64], "big") not in (1, 2, 3, 4):
+        if int.from_bytes(header[60:64], "big") not in (1, 2, 3, 4, 5):
             raise HistoryError("unsupported_history_schema")
 
     def validate_startup(self):
@@ -425,6 +471,9 @@ class HistoryRepository:
         """Transaction-local write shared with the atomic virtual publisher."""
         from .attribution_store import retire_history_records
 
+        note = record.summary.target_id == NOTE_HISTORY_TARGET
+        if note and state.schema_version < 5:
+            raise HistoryError("history_upgrade_required")
         if record.summary.source == "observed" and state.schema_version < 3:
             raise HistoryError("history_upgrade_required")
         record_id = record.summary.identity
@@ -469,6 +518,10 @@ class HistoryRepository:
                 record.message.to_json(),
             ),
         )
+        if note and record.actor_id is not None:
+            connection.execute(
+                "INSERT INTO note_publishers VALUES(?,?)", (record_id, record.actor_id)
+            )
         if state.schema_version >= 4:
             from .owned_merge_history import capture_key
 

@@ -235,6 +235,10 @@ class NativeBoardEdit:
 
     async def request(self, access, request, admission, fence, register_check):
         admission = configuration_admission(self.library, access, admission, register_check)
+        if request["op"].startswith("native_board_edit_visibility_"):
+            from .connected_board_visibility import request_visibility
+
+            return await request_visibility(self, access, request, admission, fence, register_check)
         shared, rooms = await self.state(access, request, admission)
         if request["op"] == "native_board_edit_original":
             result = await self.original(access, request, admission)

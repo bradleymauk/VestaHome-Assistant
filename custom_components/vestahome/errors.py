@@ -23,7 +23,7 @@ class BoardTypeMismatch(LocalApiError):
 
 
 class InvalidPublishMessage(LocalApiError):
-    """A logical message cannot be encoded for the Flagship Local API."""
+    """A logical message cannot be encoded for the selected Local API target."""
 
     code = "invalid_publish_message"
 

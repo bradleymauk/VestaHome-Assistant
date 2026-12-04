@@ -83,6 +83,8 @@ class ConnectedPublication:
     def check(self, row, admission):
         admission()
         library = self.connected.library
+        from .execution_targets import publication_visibility_stamp, publication_visible
+
         if (
             self.closed
             or library.connected_library is not self.connected
@@ -101,6 +103,8 @@ class ConnectedPublication:
             or self.resolve is None
             or self.resolve(row["native"]) is not row["coordinator"]
             or row["coordinator"].closed
+            or not publication_visible(library, row["native"])
+            or publication_visibility_stamp(library, row["native"]) != row["visibility_stamp"]
             or is_quiet(row["quiet"], self.clock(), row["receipt"]["zone"])
             != row["receipt"]["quiet_blocked"]
         ):
@@ -224,10 +228,13 @@ class ConnectedPublication:
         binding = private.host.current_bindings()
         target = request["target"]
         document = value.document()
-        from .execution_targets import capture
+        from .execution_targets import capture, publication_visibility_stamp, publication_visible
 
         target_binding = capture(library, document, binding, target, self.resolve)
         native, coordinator = target_binding.native, target_binding.coordinator
+        if not publication_visible(library, native):
+            raise LibraryError("publication_target_unavailable")
+        visibility_stamp = publication_visibility_stamp(library, native)
         quiet = quiet_from_shared(document["quiet_hours"])
         zone = document["quiet_hours"]["time_zone"]
         blocked = is_quiet(quiet, self.clock(), zone)
@@ -312,6 +319,7 @@ class ConnectedPublication:
             private=private,
             binding=binding,
             native=native,
+            visibility_stamp=visibility_stamp,
             coordinator=coordinator,
             quiet=quiet,
             message=request["message"],
