@@ -315,7 +315,13 @@ async def test_history_lost_committed_reply_checks_exact_original_without_redele
     await expect(history.get_by_role("option")).to_have_count(0)
     await expect(workspace.locator('[data-manage-tab="history"]')).to_be_focused()
     assert await workspace.evaluate(
-        "element=>element.reviewHistoryDeletes.length===2&&JSON.stringify(element.reviewHistoryDeletes[0])===JSON.stringify(element.reviewHistoryDeletes[1])"
+        """element=>{
+          const requests=element.reviewHistoryDeletes;
+          if(requests.length!==2)return false;
+          const [submitted,{original_only,...reviewed}]=requests;
+          return original_only===true&&!Object.hasOwn(submitted,'original_only')
+            &&JSON.stringify(submitted)===JSON.stringify(reviewed);
+        }"""
     )
     assert (
         await workspace.evaluate(
