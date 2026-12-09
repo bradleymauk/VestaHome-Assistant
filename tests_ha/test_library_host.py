@@ -87,11 +87,13 @@ async def test_fresh_catalog_execution_is_native_until_roles_are_provisioned(has
     assert await async_setup(hass, {})
     owner = hass.data[DATA_KEY]
     assert owner.connected_library is not None
-    assert not shared_execution_required(owner)
+    assert owner.native_execution_unprovisioned
     roles = owner.connected_library.authority.store
+    assert roles.snapshot["revision"] == 1
+    assert not shared_execution_required(owner)
     await owner.connected_library._call(
         lambda: roles.change(
-            0, lambda value: value["groups"].update({str(uuid4()): "Admin"}), lambda: None
+            1, lambda value: value["groups"].update({str(uuid4()): "Admin"}), lambda: None
         )
     )
     assert shared_execution_required(owner)

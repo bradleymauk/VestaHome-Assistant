@@ -12,7 +12,8 @@ def shared_execution_required(owner):
         policy = library.authority.store.snapshot
         if (
             policy is not None
-            and policy["revision"] == 0
+            # Provisioning writes the empty role store as revision 1.
+            and policy["revision"] == 1
             and not policy["restore_pending"]
             and not policy["computers"]
             and not policy["groups"]
