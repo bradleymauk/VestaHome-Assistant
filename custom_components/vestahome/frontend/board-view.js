@@ -88,11 +88,19 @@ export class VestaHomeView extends HTMLElement {
       this.build();
       this.startCurrentMotion();
       const query=new URLSearchParams(location.search).get('entry_id');
-      const openNote=!this.config?.entry_id&&query===VIRTUAL_NOTE_WORKSPACE_TARGET_ID
-        &&this.hasAttribute('workspace')&&!this.noteLinkHandled;
       const requested=requestedStartupBoard(this.config?.entry_id,this.hasAttribute('workspace')?query:null,
         this.notePlayground?.physicalTarget?.entry_id||this.entryId,capabilities.preferred_entry_id);
       const entry=this.resolveStartupTarget(capabilities,requested);
+      const note=this.notePlayground;
+      const noteLink=!this.config?.entry_id&&query===VIRTUAL_NOTE_WORKSPACE_TARGET_ID&&!this.noteLinkHandled;
+      const canOpenVirtualNote=this.hasAttribute('workspace')&&note?.available&&!note.active;
+      const beforeNoteStartup=this.entryId,connection=this._hass.connection,user=this._hass.user;
+      const implicitNote=canOpenVirtualNote&&!this.config?.entry_id&&!query&&!requested
+        &&await this.startupRecovery.preferredVirtualNote(this._hass,note.values);
+      if(!current())return;
+      if(this._hass.connection!==connection||this._hass.user?.id!==user?.id||this._hass.user?.is_admin!==user?.is_admin
+        ||this.entryId!==beforeNoteStartup||this.notePlayground!==note
+        ||new URLSearchParams(location.search).get('entry_id')!==query)return;
       const physical=this.hasAttribute('workspace')&&entry?.product==='Note';
       if (entry&&!physical) {
         this.entryId = entry.entry_id;
@@ -100,8 +108,8 @@ export class VestaHomeView extends HTMLElement {
         this.syncEditorTarget?.();
         this.syncBoardHeading();
       }
-      if(openNote&&this.notePlayground?.available){
-        this.noteLinkHandled=true;
+      if(canOpenVirtualNote&&note.available&&!note.active&&(noteLink||implicitNote)){
+        if(noteLink)this.noteLinkHandled=true;
         await this.openNotePlayground?.();
       }
       if(!current())return;

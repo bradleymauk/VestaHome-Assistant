@@ -1,5 +1,5 @@
 // Read-only native startup discovery. No command, original or publication is retried.
-import {VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from './note-board-settings.js';
+import {VIRTUAL_NOTE_WORKSPACE_TARGET_ID,readCurrentNote,readNoteSnapshot} from './note-board-settings.js';
 
 // Keep a startup check close to readiness, even on slower Core boots.
 const DELAYS=[1000,2000,4000,8000,...Array(8).fill(10000)];
@@ -15,14 +15,22 @@ export class WorkspaceStartupRecovery{
     try{return await this.read(owner,hass);}
     finally{if(this.initialRead===owner)this.initialRead=null;}
   }
-  async read(owner,hass){
+  async preferredVirtualNote(hass, values){
+    const owner={};this.initialRead=owner;
+    try{
+      const note=readNoteSnapshot(await this.read(owner,hass,readCurrentNote),values);
+      return note?.visible===true&&note.favorite===true;
+    }catch{return false;}
+    finally{if(this.initialRead===owner)this.initialRead=null;}
+  }
+  async read(owner,hass,read=hass=>hass.callWS({type:'vestahome/capabilities'})){
     let timer;
     try{
       const timeout=new Promise((_,reject)=>{
         owner.cancelRead=()=>{this.clock.clear(timer);reject(new Error('Workspace discovery interrupted.'));};
         timer=this.clock.set(owner.cancelRead,15000);
       });
-      return await Promise.race([hass.callWS({type:'vestahome/capabilities'}),timeout]);
+      return await Promise.race([read(hass),timeout]);
     }finally{this.clock.clear(timer);owner.cancelRead=null;}
   }
   start(){

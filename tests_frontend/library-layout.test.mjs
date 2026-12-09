@@ -187,7 +187,7 @@ test('Category scrolling does not reserve duplicate gutters between counts and d
 test('Busy-control rule outranks the carousel disabled opacity without brightening all disabled buttons',()=>shell(async({root,layout,sidebar,content})=>{
   installLibraryLayout(root,layout,sidebar,content,{preference:{read:()=>170,write(){}}});
   const css=root.children.find(child=>child.textContent?.includes('data-library-busy'))?.textContent;
-  assert.match(css,/\.desktop-library\[data-library-view\] button\[data-library-busy\]:disabled\{opacity:1;cursor:progress\}/);
+  assert.match(css,/\.desktop-library\[data-library-view\] button\[data-library-busy\]:disabled,\s*\.desktop-library\[data-library-switching\] \.deleted-section-header:disabled\{opacity:1;cursor:progress\}/);
   assert.doesNotMatch(css,/data-library-loading="true"\] button:disabled/);
 }));
 test('Empty Graphics preview is a complete independent 132-bit logical board',()=>{
@@ -275,6 +275,7 @@ test('Dragging exposes new-category utilities and restores their state on drop/c
 }));
 test('Shared shell keeps fixed geometry, scopes it to the main Library, and keeps secondary category dialogs compact',()=>shell(async value=>{
   const controller=installLibraryLayout(value.root,value.layout,value.sidebar,value.content);const css=value.root.children.at(-1).textContent;
+  assert.match(css,/\.dialog-titlebar>\[data-library-product-title\]\{[^}]*inset-inline:0[^}]*text-align:center[^}]*pointer-events:none[^}]*color:var\(--vh-text-primary\)/);
   assert.match(css,/--library-start-width:min\(1175px,calc\(100% - 40px\)\);width:var\(--library-start-width\)/);assert.match(css,/height:min\(900px,calc\(100dvh - 48px\)\)/);assert.match(css,/height:fit-content/);assert.match(css,/data-library-detail/);
   assert.match(css,/data-category-id\]\{[^}]*justify-content:space-between[^}]*text-align:left/);assert.match(css,/category-count\{[^}]*flex:none[^}]*margin-left:auto[^}]*text-align:right[^}]*tabular-nums/);assert.match(css,/span:first-child\{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
   controller.view('saved');assert(value.layout.classList.contains('flat'));controller.view('boards');assert.equal(value.layout.classList.contains('flat'),false);

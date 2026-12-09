@@ -16,6 +16,26 @@ test('Startup discovery repairs only exact fresh target without rebuilding the e
   for(const status of ['ready','setup_error','not_configured']){const g=fixture();g.w.capabilities.setup_status=status;g.recovery.start();assert.equal(g.timers.size,0);}
   const g=fixture();g.w.config={entry_id:'missing'};g.recovery.start();await g.step();assert.deepEqual(g.adopted,[]);assert.equal(g.timers.size,0);
 });
+test('Virtual Note startup reads only a visible, verified favorite and retires a held read',async()=>{
+  const f=fixture(),hass=f.w._hass,values=new Set(['Blank']);
+  hass.user={id:'synthetic-admin',is_admin:true};
+  const bits=Array.from({length:3},()=>Array(15).fill('Blank'));
+  const response={target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:1,visible:true,favorite:true,frame:{version:1,rows:3,columns:15,bits}};
+  hass.callWS=async request=>{
+    assert.deepEqual(request,{type:'vestahome/current',product:'Note',entry_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID});
+    return response;
+  };
+  assert.equal(await f.recovery.preferredVirtualNote(hass,values),true);
+  response.visible=false;response.favorite=false;
+  assert.equal(await f.recovery.preferredVirtualNote(hass,values),false);
+  let release;
+  hass.callWS=()=>new Promise(resolve=>release=resolve);
+  const held=f.recovery.preferredVirtualNote(hass,values);
+  f.recovery.stop();
+  release({...response,visible:true,favorite:true});
+  assert.equal(await held,false);
+  assert.equal(f.timers.size,0);
+});
 test('Recovery follows the explicit workspace link before the cached target',async()=>{
   const original=Object.getOwnPropertyDescriptor(globalThis,'location');
   try{

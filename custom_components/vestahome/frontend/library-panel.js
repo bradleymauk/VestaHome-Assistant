@@ -175,6 +175,10 @@ export class LibraryPanel {
     this.overwrite=this.dialog(BOARD_LABELS.OverwriteExistingBoardHeading,`<h3 data-existing-name></h3><div class="board" data-existing></div><p>${UI_LABELS.OverwriteRecoveryHelp}</p><footer><button data-close>${UI_LABELS.Cancel}</button><button data-submit class="primary">${BOARD_LABELS.Overwrite}</button></footer>`);
     this.overwrite.dataset.overwriteReview='';
     this.library=this.dialog('Library',`<div class="library-tabs"><button data-view="deleted">${UI_LABELS.DeletedHeading}</button><button data-refresh-library>${UI_LABELS.DiagnosticsRefresh}</button></div>${category}<div data-items tabindex="-1" class="saved-list" aria-label="Library boards"></div><p data-empty></p><div class="library-detail"><div class="board" data-detail></div><p>${UI_LABELS.LibraryPreviewLabel}</p></div><label>New category<input data-category-name maxlength="80" aria-label="New category name"></label><button data-add-category>Add category</button><footer><button data-rename>Rename</button><button data-move>Move</button><button data-delete>Delete</button><button data-restore>${UI_LABELS.RestoreMessage}</button><button data-purge>${UI_LABELS.OwnedLibraryPurge}</button><button data-close>Close</button><button data-load class="primary">${UI_LABELS.UseInPlayground}</button></footer>`,'data-permanent-library');
+    this.libraryProductTitle=document.createElement('span');
+    this.libraryProductTitle.dataset.dialogHeaderMeta='';
+    this.libraryProductTitle.dataset.libraryProductTitle='';
+    q(this.library,'h2').after(this.libraryProductTitle);
     this.purge=this.dialog(UI_LABELS.DeleteManageItemsConfirmationTitle,`<p>The selected item cannot be recovered after this deletion.</p><footer><button data-close>Cancel</button><button data-submit>${UI_LABELS.OwnedLibraryPurge}</button></footer>`);
     this.purge.dataset.confirmation='';
     confirmDialogOnEnter(this.purge,'[data-submit]');
@@ -1104,7 +1108,13 @@ export class LibraryPanel {
       case 'purge_selected':return this.openBulkPurge();
     }
   }
-  show(dialog) {if(dialog===this.library&&!dialog.open)this.libraryLayout?.retire();this.client.cancelReads?.();this.listTypeAhead=null;this.cancelLibraryHover();this.closeLibraryContext(false);this.closeInlineCategory(false);this.closeInlineSaved(false);this.epoch++;q(dialog,'[data-error]').textContent=q(dialog,'[data-status]').textContent='';delete dialog.dataset.validationError;for(const input of dialog.querySelectorAll('input[aria-invalid]'))setFieldError(input);if(dialog===this.overwrite&&this.save?.open){q(this.save,'[data-error]').textContent=BOARD_LABELS.SaveMessageNameExists;this.save.dataset.validationError='duplicate-name';this.markNameError(this.save,'duplicate_name');}this.getDialogLifecycle().present(dialog);this.focusAfter=dialog;if(this.workOwner)this.workOwner.focusEpoch=this.epoch;this.buttons();}
+  show(dialog) {
+    if(dialog===this.library){
+      if(!dialog.open)this.libraryLayout?.retire();
+      if(this.libraryProductTitle)this.libraryProductTitle.textContent=this.noteLibraryOpener?'Note':'Flagship';
+    }
+    this.client.cancelReads?.();this.listTypeAhead=null;this.cancelLibraryHover();this.closeLibraryContext(false);this.closeInlineCategory(false);this.closeInlineSaved(false);this.epoch++;q(dialog,'[data-error]').textContent=q(dialog,'[data-status]').textContent='';delete dialog.dataset.validationError;for(const input of dialog.querySelectorAll('input[aria-invalid]'))setFieldError(input);if(dialog===this.overwrite&&this.save?.open){q(this.save,'[data-error]').textContent=BOARD_LABELS.SaveMessageNameExists;this.save.dataset.validationError='duplicate-name';this.markNameError(this.save,'duplicate_name');}this.getDialogLifecycle().present(dialog);this.focusAfter=dialog;if(this.workOwner)this.workOwner.focusEpoch=this.epoch;this.buttons();
+  }
   async run(dialog,operation,{readOnly=false}={}) {
     if(this.working)return;
     // Capture before controls notify their observers. Foreground intent retires
@@ -2101,6 +2111,7 @@ export class LibraryPanel {
       this.advanced?.leave?.();
       const viewChanged=view!==this.view;
       this.view=view;
+      if(viewChanged)this.categoryRail?.beginView?.(view);
       // Reset the record rail under its destination view so it can return
       // the Board list before the first layout pass for the Rotation editor.
       if(viewChanged)this.recordRotations?.resetNavigation();
@@ -2549,8 +2560,11 @@ export class LibraryPanel {
     this.tabNavigation?.sync();
   }
   async publishBoardWindow(valid,retainedBoards,thumbnails,metadataOnly=false){
+    const records=['saved','deleted'].includes(this.view);
+    if(records){valid();this.drawCategoryRail(true);}
     await this.drawItems(valid,retainedBoards,thumbnails,metadataOnly);valid();
-    this.drawCategoryRail(true);q(this.library,'[data-empty]').textContent=this.pageEntries.length?'':libraryEmptyText(this.view,{category:this.pageScope.category_id});this.focusAfter=this.library;
+    if(!records)this.drawCategoryRail(true);
+    q(this.library,'[data-empty]').textContent=this.pageEntries.length?'':libraryEmptyText(this.view,{category:this.pageScope.category_id});this.focusAfter=this.library;
   }
   clearSelection() {this.closeInlineSaved(false);this.savedSelection=new Set();this.savedAnchor=null;this.deletedSelection=new Set();this.deletedAnchor=null;this.selected=null;this.drawGraphicColors();for(const row of this.library.querySelectorAll('[data-item]'))row.setAttribute('aria-pressed','false');if(this.view==='boards')this.board(q(this.library,'[data-detail]'),blankLibraryMessage());else q(this.library,'[data-detail]').replaceChildren();}
   itemButton(item,button=document.createElement('button'),preserveContent=false) {

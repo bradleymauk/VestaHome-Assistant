@@ -738,11 +738,13 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
             SensorDeviceClass=NS(TIMESTAMP="timestamp", ENUM="enum"),
             EntityCategory=NS(DIAGNOSTIC="diagnostic"),
             device_info=lambda _: {},
+            note_device_info=lambda: {"model": "Playground Note"},
         )
         sensor = production_body(ROOT / "native_status.py", "BoardStatusSensor", namespace)
         observed = datetime(2026, 11, 25, tzinfo=UTC)
         status = NS(
             entry=NS(entry_id="board"),
+            note=False,
             current=lambda: True,
             board=NS(last_update_success=True, last_observed_at=observed),
             published=None,
@@ -769,6 +771,30 @@ class NativeDeviceTriggerTests(unittest.IsolatedAsyncioTestCase):
         )
         status.current = lambda: False
         self.assertTrue(all(not row.available for row in values.values()))
+
+        note = NS(visibility_epoch=1)
+        status.note = True
+        status.current = lambda: True
+        status.published = observed
+        status.data = {
+            "visible": True,
+            "visibility_stamp": (note, 1),
+            "observed": observed,
+            "rotation": "idle",
+            "next_publication": observed,
+        }
+        note_values = {key: sensor(status, key) for key in values}
+        self.assertTrue(
+            all(row._attr_unique_id.startswith("board_note_") for row in note_values.values())
+        )
+        self.assertEqual(note_values["connection_status"].native_value, "ready")
+        self.assertIs(note_values["last_observation"].native_value, observed)
+        self.assertIs(note_values["last_publication"].native_value, observed)
+        self.assertEqual(note_values["rotation"].native_value, "idle")
+        self.assertIs(note_values["next_publication"].native_value, observed)
+        note.visibility_epoch += 1
+        self.assertEqual(note_values["connection_status"].native_value, "unavailable")
+        self.assertIsNone(note_values["next_publication"].native_value)
 
     async def test_connection_sensor_updates_card_visibility_without_changing_health(self):
         settings = BoardSettingsHost(None, None)

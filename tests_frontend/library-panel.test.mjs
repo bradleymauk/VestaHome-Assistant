@@ -329,7 +329,11 @@ test('Item refresh never admits rail counts or destructive targets from a differ
     if(mode==='stale'||mode==='detached'){
       await assert.rejects(value.items(null,valid),mode==='stale'?{code:'stale_page'}:/detached/);
       assert.deepEqual(value.pageEntries,[]);assert.equal(value.selected,null);assert.equal(value.pageScope,null);assert.equal(value.railReady,false);assert.deepEqual(events,mode==='stale'?[['categories'],['rail',false]]:[['rail',false]]);
-    }else{await value.items(null,valid);assert.equal(value.pageScope.generation,'4');assert.deepEqual(events.at(-1),['rail',true]);assert.equal(events.some(event=>event[0]==='categories'),mode==='refresh');}
+    }else{
+      await value.items(null,valid);
+      assert.equal(value.pageScope.generation,'4');
+      assert.deepEqual(events,mode==='refresh'?[['categories'],['rail',true],['draw']]:[['rail',true],['draw']]);
+    }
   }
 });
 

@@ -286,11 +286,13 @@ test('Note settings select the authorized card after reads and retire delayed fo
     const view={activeElement:{}};
     const card={dataset:{boardId:VIRTUAL_NOTE_WORKSPACE_TARGET_ID},focus(){focused++;}};
     const selected=[];
+    const tabs=[];
     const note=new NoteBoardSettings(()=>hass,()=>active,()=>{});
     const panel={
       note,readWork:note.refresh(new Set(['Blank'])),
       q:()=>({children:[card],getRootNode:()=>view}),
       selectBoard:id=>selected.push(id),
+      showBoardKind:kind=>tabs.push(kind),
     };
     const navigation=BoardSettingsPanel.prototype.focusNoteCard.call(panel);
     assert.equal(focused,0);
@@ -302,5 +304,6 @@ test('Note settings select the authorized card after reads and retire delayed fo
     assert.equal(await navigation,action==='stay',action);
     assert.deepEqual(selected,action==='stay'?[VIRTUAL_NOTE_WORKSPACE_TARGET_ID]:[],action);
     assert.equal(focused,action==='stay'?1:0,action);
+    assert.deepEqual(tabs,action==='stay'?['virtual']:[],action);
   }
 });

@@ -49,6 +49,8 @@ export const tabThemeStyles = `
   .manage-panel .manage-tabs>button[aria-selected="true"]{background:var(--vh-surface-inset);border-bottom-color:var(--vh-text-accent);}
   .advanced-workbench .advanced-modes>button:focus:not(:focus-visible){outline:none;}
   .settings-layout [role=tab]{justify-content:flex-start;text-align:left;border:1px solid transparent;border-radius:6px;min-height:36px}
+  .settings-board-tabs{display:flex;gap:8px;flex:none;}
+  .settings-board-tabs>button[aria-selected="true"]{border-color:var(--vh-text-accent);background:var(--vh-surface-selected);}
   .settings-layout [aria-selected=true]{border-color:var(--vh-text-accent);background:var(--divider-color)}
   .settings-layout [aria-selected=true],.guide-tabs [aria-selected="true"],.manage-tabs [aria-selected="true"]{background:var(--vh-surface-selected);}
   .settings-panel .sharing-tabs>button{border:0;border-bottom:2px solid transparent;background:transparent;border-radius:0;box-shadow:none;color:var(--vh-text-secondary);}

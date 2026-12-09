@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 with measure("native_status_import"):
     from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
     from homeassistant.core import callback
-    from homeassistant.helpers.device_registry import DeviceInfo
+    from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
     from homeassistant.helpers.entity import EntityCategory
     from homeassistant.helpers.update_coordinator import (
         CoordinatorEntity,
@@ -41,6 +41,7 @@ class StatusProjection(TypedDict, total=False):
     rotation: str | None
     visibility_stamp: tuple[object, int] | None
     visible: bool
+    observed: datetime | None
 
 
 class NativeStatus(DataUpdateCoordinator[StatusProjection]):
@@ -89,10 +90,25 @@ class NativeStatus(DataUpdateCoordinator[StatusProjection]):
             self.published = event.time_fired
             self.push()
 
+    @callback
+    def note_publication(self) -> None:
+        if self.note and self.current():
+            self.published = datetime.now(UTC)
+            self.push()
+
     async def _async_update_data(self) -> StatusProjection:
         try:
             return await self.read()
-        except Exception:
+        except Exception as error:
+            from logging import getLogger
+
+            trace, site = error.__traceback__, None
+            while trace is not None:
+                module = trace.tb_frame.f_globals.get("__name__", "")
+                if module.startswith("custom_components.vestahome."):
+                    site = f"{module}.{trace.tb_frame.f_code.co_name}:{trace.tb_lineno}"
+                trace = trace.tb_next
+            getLogger(__name__).debug("Native metadata read failed at %s.", site or "unknown")
             raise UpdateFailed(
                 "VestaHome status is unavailable.",
                 translation_domain=DOMAIN,
@@ -110,6 +126,8 @@ class NativeStatus(DataUpdateCoordinator[StatusProjection]):
                     from .native_projection import next_scheduled_publication
 
                     visible, stamp, rows, targets = await read.note_schedules()
+                    rotation = await read.rotation_status(NOTE_HISTORY_TARGET) if visible else None
+                    note, epoch = stamp
                     return (
                         {
                             "next_publication": next_scheduled_publication(
@@ -120,8 +138,10 @@ class NativeStatus(DataUpdateCoordinator[StatusProjection]):
                             ),
                             "visibility_stamp": stamp,
                             "visible": visible,
+                            "observed": datetime.now(UTC) if visible else None,
+                            "rotation": rotation,
                         }
-                        if self.current()
+                        if self.current() and note.visibility_epoch == epoch
                         else {}
                     )
                 stamp = board_visibility_stamp(self.hass, self.entry.entry_id)
@@ -149,8 +169,9 @@ def owner(hass: HomeAssistant, entry: VestaHomeConfigEntry, *, note=False) -> Na
     if (status := owners.get(key)) is not None and status.current():
         return status
     status = owners[key] = NativeStatus(hass, entry, note=note)
-    entry.async_on_unload(hass.bus.async_listen("vestahome_published", status.publication))
-    entry.async_on_unload(status.board.async_add_metadata_listener(status.push, status.push))
+    if not note:
+        entry.async_on_unload(hass.bus.async_listen("vestahome_published", status.publication))
+        entry.async_on_unload(status.board.async_add_metadata_listener(status.push, status.push))
 
     @callback
     def retire() -> None:
@@ -181,6 +202,7 @@ def note_device_info() -> DeviceInfo:
         name="Playground Assistant Note",
         manufacturer="VestaHome",
         model="Playground Note",
+        entry_type=DeviceEntryType.SERVICE,
     )
 
 
@@ -193,9 +215,10 @@ class BoardStatusSensor(CoordinatorEntity[NativeStatus], SensorEntity):
         self.key = key
         if key in {"connection_status", "last_observation", "last_publication"}:
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
-        self._attr_unique_id = f"{status.entry.entry_id}_{key}"
+        qualifier = "note_" if status.note else ""
+        self._attr_unique_id = f"{status.entry.entry_id}_{qualifier}{key}"
         self._attr_translation_key = key
-        self._attr_device_info = device_info(status.entry)
+        self._attr_device_info = note_device_info() if status.note else device_info(status.entry)
         if key in {"last_observation", "last_publication", "next_publication"}:
             self._attr_device_class = SensorDeviceClass.TIMESTAMP
         elif key == "rotation":
@@ -215,6 +238,21 @@ class BoardStatusSensor(CoordinatorEntity[NativeStatus], SensorEntity):
     @property
     def native_value(self) -> str | datetime | None:
         status = self.coordinator
+        if status.note:
+            data = status.data or {}
+            stamp = data.get("visibility_stamp")
+            visible = (
+                status.last_update_success
+                and data.get("visible")
+                and stamp is not None
+                and stamp[0].visibility_epoch == stamp[1]
+            )
+            if self.key == "connection_status":
+                return "ready" if visible else "unavailable"
+            if not visible:
+                return None
+            if self.key == "last_observation":
+                return data.get("observed")
         if self.key == "connection_status":
             return "ready" if status.board.last_update_success else "unavailable"
         if self.key == "last_observation":
@@ -226,8 +264,10 @@ class BoardStatusSensor(CoordinatorEntity[NativeStatus], SensorEntity):
         return (status.data or {}).get("next_publication")
 
 
-def sensors(hass: HomeAssistant, entry: VestaHomeConfigEntry) -> list[BoardStatusSensor]:
-    status = owner(hass, entry)
+def sensors(
+    hass: HomeAssistant, entry: VestaHomeConfigEntry, *, note=False
+) -> list[BoardStatusSensor]:
+    status = owner(hass, entry, note=note)
     keys: tuple[StatusKey, ...] = (
         "connection_status",
         "last_observation",

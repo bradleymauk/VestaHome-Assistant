@@ -49,14 +49,16 @@ test('Returning from Rotations rebuilds a Color Field-only Boards carousel',asyn
 
 test('A held tab read cannot own layout after a newer view starts',async()=>{
   const {value,library}=fixture();
-  const reads=new Map(),resets=[],layouts=[];
+  const reads=new Map(),resets=[],layouts=[],railStages=[];
   value.view='boards';
   value.boardNavigation={refresh:view=>new Promise(resolve=>reads.set(view,resolve))};
   value.recordRotations={resetNavigation:()=>resets.push(value.view),active:()=>false};
   value.libraryLayout={view:view=>layouts.push(view)};
+  value.categoryRail={beginView:view=>railStages.push(view)};
   const saved=value.switchLibraryView('saved'),deleted=value.switchLibraryView('deleted');
   assert.deepEqual(resets,['saved','deleted']);
   assert.deepEqual(layouts,['saved','deleted']);
+  assert.deepEqual(railStages,['saved','deleted']);
   reads.get('saved')();
   await saved;
   assert.equal(value.view,'deleted');
@@ -64,6 +66,32 @@ test('A held tab read cannot own layout after a newer view starts',async()=>{
   reads.get('deleted')();
   await deleted;
   assert.equal(library.dataset.librarySwitching,undefined);
+});
+
+test('The Library presents the active product title on every opening',()=>{
+  const {value,library}=fixture();
+  const shown=[];
+  Object.assign(value,{libraryProductTitle:{},epoch:0,cancelLibraryHover(){},closeLibraryContext(){},closeInlineCategory(){},closeInlineSaved(){},buttons(){},
+    getDialogLifecycle(){return {present:dialog=>{assert.equal(dialog,library);shown.push(this.libraryProductTitle.textContent);}};}});
+  library.querySelectorAll=()=>[];
+  for(const opener of [null,{},null]){
+    value.noteLibraryOpener=opener;
+    value.show(library);
+  }
+  assert.deepEqual(shown,['Flagship','Note','Flagship']);
+});
+
+for(const view of ['saved','deleted'])test(`${view} publishes its verified category rail without waiting for the rows`,async()=>{
+  const {value}=fixture();value.view=view;
+  const held=Promise.withResolvers(),events=[];
+  value.pageScope={category_id:null};value.pageEntries=[];
+  value.drawCategoryRail=ready=>events.push(ready?'rail':'pending');
+  value.drawItems=()=>{events.push('rows');return held.promise;};
+  const pending=value.publishBoardWindow(()=>{});
+  assert.deepEqual(events,['rail','rows']);
+  held.resolve();
+  await pending;
+  assert.deepEqual(events,['rail','rows']);
 });
 
 test('Note Save continues only for the original tab intent',async()=>{

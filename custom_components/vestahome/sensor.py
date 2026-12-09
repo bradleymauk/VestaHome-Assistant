@@ -29,6 +29,7 @@ async def async_setup_entry(
         sources = [BoardActivitySource(entry), *sensors(hass, entry)]
         if entry is note_activity_entry(hass):
             sources.append(BoardActivitySource(entry, note=True))
+            sources.extend(sensors(hass, entry, note=True))
         async_add_entities(sources)
 
 

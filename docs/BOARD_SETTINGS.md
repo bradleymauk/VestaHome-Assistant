@@ -193,10 +193,16 @@ The card list presents Playground and physical boards with
 the same identity/appearance-preview/divider layout. Edit opens the existing
 name, native Area and appearance draft inline, plus physical automatic reads;
 cancelling it restores that board's admitted values.
+Physical and Virtual tabs filter this list for both products. Switching tabs
+preserves pending Settings edits.
 Visible physical Notes and Flagships can be the startup default. The Settings
 star changes only the draft. Explicit Save still commits
 the complete generation through the combined journal. Removed default references
 stay explicit. The decorative blank thumbnail is not an observed board read.
+When no configured, linked, active or explicitly preferred board takes
+precedence, a fresh workspace opens Playground Assistant Note if its verified
+preference marks it as a visible favorite. Authorization loss or an unavailable
+Note read falls back to normal board discovery.
 
 The owner selected **native Home Assistant Areas** for Location on 2026-10-22,
 not a VestaHome-only room-label store. Playground registers a native virtual

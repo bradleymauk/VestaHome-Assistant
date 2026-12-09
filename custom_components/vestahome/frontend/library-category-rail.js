@@ -50,7 +50,17 @@ export class LibraryCategoryRail {
     if(this.api!==api)return;
     this.host.replaceChildren();
     this.view=this.verifiedPage=this.projection=null;
+    this.setPendingView(null);
     if(api)api.ready=false;
+  }
+  beginView(view) {
+    this.setPendingView(['saved','deleted'].includes(view)&&this.view!==view?view:null);
+  }
+  setPendingView(view) {
+    this.pendingView=view;
+    this.host.inert=Boolean(view);
+    if(view)this.host.dataset.categoryPending='';
+    else delete this.host.dataset.categoryPending;
   }
   retire(api) {
     if(this.api!==api)return;
@@ -85,8 +95,9 @@ export class LibraryCategoryRail {
   draw(ready=false,activeCounts=null,pending=false) {
     const api=this.api,host=this.host;
     if(!api)return;
-    api.closeEditor();api.ready=ready;
     const projection=this.projection,page=projection?.page??api.page,view=projection?.view??api.view;
+    if(this.pendingView&&(!ready||this.pendingView!==view))return;
+    api.closeEditor();api.ready=ready;
     if(!page){this.clear(api);return;}
     // Retain row identity through selection/count refresh so the browser can
     // deliver a native double-click and restore focus to the same category.
@@ -109,6 +120,6 @@ export class LibraryCategoryRail {
         &&button.isConnected!==false&&!button.disabled&&host.contains(button);
       button.onclick=event=>{if(current())return api.select(row,button,event);};button.ondblclick=()=>{if(current())return api.doubleClick(button);};const container=retained.has(row.id)?button.parentElement:document.createElement('div');container.className='category-row';if(!retained.has(row.id))container.append(button);containers.push(container);
     }
-    reconcileCategoryRows(host,containers,{horizontal:host.ownerDocument?.defaultView?.getComputedStyle(host).display==='flex',animate});this.view=view;if(ready)this.verifiedPage=page;api.syncInsets();
+    reconcileCategoryRows(host,containers,{horizontal:host.ownerDocument?.defaultView?.getComputedStyle(host).display==='flex',animate});this.view=view;if(ready){this.verifiedPage=page;this.setPendingView(null);}api.syncInsets();
   }
 }

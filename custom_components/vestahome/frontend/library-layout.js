@@ -253,7 +253,8 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .desktop-library [data-library-recovery]>.rotation-notice{position:static;inset:auto;z-index:auto;width:auto;max-width:none;margin:0;padding:0;border:0;background:transparent;}
     .desktop-library{--library-record-category-width:var(--record-list-category-width,175px);--library-start-width:min(1175px,calc(100% - 40px));width:var(--library-start-width);height:min(900px,calc(100dvh - 48px));min-width:var(--library-start-width);max-width:calc(100% - 40px);min-height:min(600px,calc(100dvh - 48px));max-height:calc(100dvh - 48px);resize:both;display:flex;flex-direction:column;gap:10px;overflow:hidden}
     .desktop-library:not([open]){display:none}.desktop-library>h2,.desktop-library>p,.desktop-library>footer,.desktop-library>.library-tabs,.desktop-library>.tabs{flex:none;margin:0}
-    .desktop-library>.dialog-titlebar{flex:none}
+    .desktop-library>.dialog-titlebar{flex:none;position:relative}
+    .desktop-library>.dialog-titlebar>[data-library-product-title]{position:absolute;inset-inline:0;inset-block-start:50%;transform:translateY(-50%);text-align:center;pointer-events:none;color:var(--vh-text-primary)}
     .desktop-library [data-library-layout]{border:1px solid var(--divider-color);border-radius:12px;padding:4px 8px;background:var(--vh-surface-card)}
     .library-thumbnail-visual{display:block;position:relative;min-width:0;width:max-content;justify-self:center}.bundled-badge{position:absolute;left:-4px;bottom:-4px;display:grid;place-items:center;box-sizing:border-box;width:20px;height:20px;border-radius:3px;border:0;background:transparent;color:var(--vh-text-primary);font:bold 14px/1 system-ui;pointer-events:auto}
     .library-thumbnail-visual>.author-preview{right:-4px;bottom:-4px;width:20px;height:20px;font-size:12px}
@@ -277,6 +278,7 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .desktop-library [data-library-sidebar]>details[open]::details-content{display:flex;flex-direction:column;flex:1;min-height:0}
     .desktop-library [data-categories],.desktop-library [data-category-rail]{flex:1;min-height:0;overflow:auto;max-height:none;align-content:start}
     .desktop-library [data-category-rail]{box-sizing:border-box;grid-template-columns:minmax(0,1fr);overflow-x:hidden}
+    .desktop-library [data-category-rail][data-category-pending]{visibility:hidden}
     .desktop-library [data-library-sidebar] :is([data-category-rail],.rotation-categories){padding-inline-end:8px;scrollbar-gutter:stable}
     .desktop-library .category-row{min-width:0}
     .desktop-library [data-library-sidebar] [data-category-id]{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-width:0;box-sizing:border-box;text-align:left}
@@ -296,7 +298,8 @@ export function installLibraryLayout(root,layout,sidebar,content,{categoryTabs=f
     .desktop-library[data-rotation-active="true"] .category-sidebar>details>[data-add-category]{display:none}
     .desktop-library [data-library-content]{position:relative;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:auto;padding-inline-start:var(--library-content-inset,8px)}
     .desktop-library [data-library-layout].flat [data-library-content]{padding-inline-start:0}
-    .desktop-library[data-library-view] button[data-library-busy]:disabled{opacity:1;cursor:progress}
+    .desktop-library[data-library-view] button[data-library-busy]:disabled,
+    .desktop-library[data-library-switching] .deleted-section-header:disabled{opacity:1;cursor:progress}
     .desktop-library [data-library-splitter]{display:flex;align-items:center;justify-content:center;cursor:col-resize;border-inline:1px solid var(--divider-color);border-radius:4px;touch-action:none;min-height:100%}
     .desktop-library [data-library-splitter]::after{content:"";width:4px;height:40px;border-radius:2px;background:var(--vh-text-secondary)}
     .desktop-library [data-library-splitter]:hover{background:var(--secondary-background-color)}

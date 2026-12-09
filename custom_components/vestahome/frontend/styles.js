@@ -695,6 +695,7 @@ export const styles = `
   .settings-body #settings-boards:not([hidden]){height:100%;min-height:0;display:flex;flex-direction:column;}
   [data-board-settings],[data-board-settings]>form{display:flex;flex-direction:column;flex:1;min-height:0;}
   .settings-body .settings-board-list{flex:1;min-height:0;max-height:none;}
+  .settings-board-list>.settings-board-card[hidden]{display:none}
   .settings-board-card{display:grid;grid-template-columns:minmax(0,2.5fr) minmax(120px,1fr);gap:12px;align-items:start;padding:16px 12px;border-bottom:1px solid var(--divider-color);border-radius:6px;}
   .settings-board-card[data-editing="true"]{outline:1px solid var(--vh-text-accent);outline-offset:-1px;border-radius:8px;}
   .settings-board-identity{grid-column:1/-1;display:flex;gap:12px;align-items:center;justify-content:space-between;overflow-wrap:anywhere;}

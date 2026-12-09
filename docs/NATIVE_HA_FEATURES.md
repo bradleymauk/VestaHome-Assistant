@@ -152,6 +152,11 @@ reads the admitted active-status scalar without loading its member definitions.
 Each board/Playground creates its own read-only Publication schedule calendar.
 Playground Assistant Note has a separate calendar. It combines that virtual
 target's Board and Rotation schedules and uses the same private-event redaction.
+Both virtual Playground targets use the native service device type and keep
+their existing device and entity identities. Both expose readiness, last
+observation, last confirmed publication, Rotation status, and next publication.
+The Note reads its own state and never queries the Flagship coordinator for its
+observations or publication timestamps.
 VestaHome Settings → Home Assistant → Calendars explains the projection and
 links directly to Home Assistant's Calendar view.
 Enable it in HA's Calendar view alongside your other calendars. Existing Google,

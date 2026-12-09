@@ -65,7 +65,8 @@ Library, History, and Schedule even when Home Assistant reuses the socket.
 An original outcome remains associated with the authority that started it.
 
 The Library dialog owns one active tab and one navigation intent for Note and
-Flagship. Its carousel owns wheel, button, and keyboard navigation. The active
+Flagship. Its title bar centers the active product name in the primary text
+color. Its carousel owns wheel, button, and keyboard navigation. The active
 Board projection supplies its verified page window and record actions. A delayed
 Save launcher can open only for the intent that requested it.
 One Board presentation owner drives preparation, admission, and publication

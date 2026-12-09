@@ -58,6 +58,24 @@ test('Deleted to Boards expansion cannot change the category beneath a resolved 
   recipient.onclick({detail:1});assert.deepEqual(value.selected,['restore']);
 }));
 
+for(const view of ['saved','deleted'])test(`Entering ${view} hides outgoing counts until its verified rows are ready`,()=>withDOM(({rail,host,api,row,animations})=>{
+  api.view='boards';rail.draw(true);
+  const previous=row('restore');
+  assert.equal(previous.children[1].textContent,'59');
+  rail.beginView(view);
+  api.view=view;rail.draw(false,null,true);
+  assert.equal(host.inert,true);
+  assert.equal(host.dataset.categoryPending,'');
+  assert.equal(previous.children[1].textContent,'59');
+  api.page={...api.page,entries:api.page.entries.map(entry=>entry.id==='restore'?{...entry,active_count:'3',deleted_count:'3'}:entry)};
+  rail.draw(true);
+  assert.equal(host.inert,false);
+  assert.equal(host.dataset.categoryPending,undefined);
+  assert.equal(row('restore'),previous);
+  assert.equal(previous.children[1].textContent,'3');
+  assert.equal(animations.length,0);
+}));
+
 test('View transition cancels a retained reorder animation instead of replaying its old hit region',()=>withDOM(value=>{
   value.api.view='boards';value.rail.draw(true);
   const entries=value.api.page.entries;

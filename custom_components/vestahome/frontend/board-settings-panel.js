@@ -14,6 +14,7 @@ import {buttonFamily} from './button-families.js';
 import {VIRTUAL_NOTE_DISPLAY_NAME,VIRTUAL_NOTE_WORKSPACE_TARGET_ID,NoteBoardSettings} from './note-board-settings.js';
 import {renderNotePreview} from './board-renderer.js';
 import {ROWS,COLUMNS,NOTE_ROWS,NOTE_COLUMNS} from './editor.js';
+import {installTabNavigation} from './tab-theme.js';
 
 const NOT_CONFIRMED=B.boardSettingsWereNotConfirmedRefreshBoard;
 // Decorative identity only, never an outbound draft. Match WPF's explicit overflow marker.
@@ -36,10 +37,14 @@ export class BoardSettingsPanel {
     this.host=settings.q('[data-board-settings]');this.generation=0;this.busy=false;this.snapshot=null;this.inputs=new Map();
     this.note=new NoteBoardSettings(()=>this.workspace.hass,
       ()=>this.settings.dialog.open&&this.settings.pageName==='boards'&&this.workspace.isConnected,()=>this.syncNoteCard());
-    this.host.innerHTML=`<form><div data-board-recovery></div><div data-board-rows class="settings-board-list"></div><label class="settings-accessible-help">${UI_LABELS.StartupBoard}<select data-preferred tabindex="-1"></select></label><p data-board-missing-default class="muted" hidden></p>
+    this.host.innerHTML=`<form><div class="settings-board-tabs" data-board-tabs><button type="button" data-board-kind="physical">Physical</button><button type="button" data-board-kind="virtual">Virtual</button></div><div data-board-recovery></div><div data-board-rows class="settings-board-list"></div><label class="settings-accessible-help">${UI_LABELS.StartupBoard}<select data-preferred tabindex="-1"></select></label><p data-board-missing-default class="muted" hidden></p>
       <p data-board-error class="error" role="alert"></p><p data-board-status role="status"></p>
       <footer><button type="button" data-board-refresh>${UI_LABELS.DiagnosticsRefresh}</button><button type="button" data-board-cancel>${UI_LABELS.Cancel}</button><button type="submit" data-board-save class="primary">${UI_LABELS.Save}</button></footer></form>`;
     this.q('form').onsubmit=event=>{event.preventDefault();this.save();};
+    this.boardKind='physical';
+    const tabs=this.q('[data-board-tabs]');
+    this.boardTabs=installTabNavigation(tabs,'button',tab=>tab.dataset.boardKind===this.boardKind,UI_LABELS.SettingsVestaboards,()=>this.q('[data-board-rows]'));
+    for(const tab of tabs.querySelectorAll('button'))tab.onclick=()=>this.showBoardKind(tab.dataset.boardKind);
     this.q('form').oninput=()=>{this.q('[data-board-status]').textContent='';this.q('[data-board-error]').textContent=this.client.uncertain?NOT_CONFIRMED:'';};
     this.q('[data-board-refresh]').onclick=()=>this.open();this.q('[data-board-cancel]').onclick=()=>settings.close();
     this.q('[data-board-add]').onclick=()=>this.native.begin();
@@ -48,6 +53,18 @@ export class BoardSettingsPanel {
     this.metadata=new NativeBoardMetadataSync(()=>this.workspace.hass);this.lock();
   }
   q(selector){return this.host.querySelector(selector)||this.settings.q(selector);}
+  showBoardKind(kind){
+    if(this.boardKind!==kind){
+      this.boardKind=kind;
+      this.q('[data-board-rows]').scrollTop=0;
+    }
+    this.syncBoardKind();
+  }
+  syncBoardKind(){
+    for(const row of this.q('[data-board-rows]').children)
+      if(row.dataset.boardKind)row.hidden=row.dataset.boardKind!==(this.boardKind??'physical');
+    this.boardTabs?.sync();
+  }
   active(generation,connection){return generation===this.generation&&this.settings.dialog.open&&this.workspace.isConnected&&connection===this.workspace.hass?.connection;}
   close(){this.note?.close();this.workspace.initialRoomSetup?.unmount();this.metadata?.close();this.generation++;this.client.invalidate();this.native?.close();this.editorDialog?.close();this.editorDialog?.remove();this.editorDialog=null;this.confirmDialog?.close();this.confirmDialog?.remove();this.confirmDialog=null;this.snapshot=null;this.editing=null;this.inputs.clear();this.fields?.clear();this.q('[data-board-recovery]')?.replaceChildren();this.q('[data-board-rows]').replaceChildren();this.q('[data-preferred]').replaceChildren();this.q('[data-board-error]').textContent='';this.q('[data-board-status]').textContent='';}
   lock(){
@@ -84,6 +101,7 @@ export class BoardSettingsPanel {
     if(read!==this.readWork||!this.note.current(this.note.owner)||!this.note.snapshot||root.activeElement!==focus)return false;
     const card=[...host.children].find(row=>row.dataset.boardId===VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
     if(!card)return false;
+    this.showBoardKind('virtual');
     this.selectBoard(VIRTUAL_NOTE_WORKSPACE_TARGET_ID);
     card.focus();
     return true;
@@ -227,6 +245,7 @@ export class BoardSettingsPanel {
     const note=this.note?.snapshot;
     if(!note)return null;
     const {row,identity,actions,action}=this.boardCard(VIRTUAL_NOTE_WORKSPACE_TARGET_ID,VIRTUAL_NOTE_DISPLAY_NAME);
+    row.dataset.boardKind='virtual';
     if(note.profile?.area_id){const room=boardRoom({area_id:note.profile.area_id},this.workspace.hass);room.classList.add('settings-board-location');identity.append(room);}
     const visual=document.createElement('div');visual.className='board settings-board-thumbnail';visual.dataset.finish=note.profile?.appearance??'Black';
     visual.setAttribute('aria-hidden','true');
@@ -268,6 +287,7 @@ export class BoardSettingsPanel {
       else{host.querySelector('[data-no-board-cards]')?.remove();host.append(card);}
       if(old?.contains(focused))card.querySelector(`[data-note-setting="${focused.dataset.noteSetting}"]`)?.focus({preventScroll:true});
     }else old?.remove();
+    this.syncBoardKind();
     this.lock();
   }
   draw(){
@@ -279,6 +299,7 @@ export class BoardSettingsPanel {
     if(!(this.selectedBoardId===VIRTUAL_NOTE_WORKSPACE_TARGET_ID&&this.note?.snapshot)&&!this.snapshot?.boards.some(board=>board.entry_id===this.selectedBoardId))this.selectedBoardId=this.snapshot?.boards[0]?.entry_id??null;
     for(const board of this.snapshot?.boards||[]){
       const {row,identity,actions,action}=this.boardCard(board.entry_id,boardDisplayName(board));
+      row.dataset.boardKind=board.virtual?'virtual':'physical';
       row.dataset.editing=String(this.editing===board.entry_id);
       if(board.area_id){const location=document.createElement('span'),label=document.createElement('span'),icon=document.createElement('ha-icon');location.className='settings-board-location muted';const area=this.snapshot.areas?.find(area=>area.area_id===board.area_id)?.name||B.unavailableArea;icon.setAttribute('icon',this.workspace.hass?.areas?.[board.area_id]?.icon||'mdi:map-marker-outline');icon.setAttribute('aria-hidden','true');label.textContent=area;location.append(icon,label);identity.append(location);}
       const input=this.inputs.get(board.entry_id),visual=this.thumbnail(input.value,board);
@@ -311,6 +332,7 @@ export class BoardSettingsPanel {
       if(!rows.length){const empty=document.createElement('p');empty.dataset.noBoardCards='';empty.className='muted';empty.textContent=B.noConfiguredBoards;rows.push(empty);}
       host.replaceChildren(...rows);
     }
+    this.syncBoardKind();
     this.workspace.initialRoomSetup?.mount(this.q('form'));
     if(this.editorDialog&&!this.editorDialog.open){dialogChrome(this.editorDialog,'[data-editor-cancel]');this.editorDialog.showModal();(this.snapshot.boards.find(board=>board.entry_id===this.editing)?.virtual?this.fields?.get(this.editing)?.name:this.fields?.get(this.editing)?.origin||this.fields?.get(this.editing)?.name)?.focus();}
     const missing=this.q('[data-board-missing-default]');missing.hidden=!preferred||this.snapshot.boards.some(board=>board.entry_id===preferred);missing.textContent=missing.hidden?'':B.startupDefaultUnavailableBoardNotConfigured;

@@ -2,11 +2,43 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {BoardSession} from '../custom_components/vestahome/frontend/session.js';
 import {NotePlayground} from '../custom_components/vestahome/frontend/note-playground.js';
+import {VIRTUAL_NOTE_WORKSPACE_TARGET_ID} from '../custom_components/vestahome/frontend/note-board-settings.js';
 
 const HTMLElementBefore=globalThis.HTMLElement;
 globalThis.HTMLElement??=class {};
 const {VestaHomeView}=await import('../custom_components/vestahome/frontend/board-view.js');
 if(HTMLElementBefore===undefined)delete globalThis.HTMLElement;
+
+test('HA workspace opens the visible virtual Note favorite only when there is no explicit startup target',async()=>{
+  const prior=Object.getOwnPropertyDescriptor(globalThis,'location');
+  globalThis.location={search:''};
+  try{
+    for(const [favorite,preferred,expected] of [[true,null,'virtual Note'],[false,null,'playground'],[true,'playground','playground']]){
+      const selected=[],requests=[];
+      const view=Object.create(VestaHomeView.prototype);
+      view._hass={connection:{connected:true},user:{id:'synthetic',is_admin:true},async callWS(request){
+        requests.push(request.entry_id);
+        return {target_id:VIRTUAL_NOTE_WORKSPACE_TARGET_ID,revision:0,visible:true,favorite,
+          frame:{version:1,rows:3,columns:15,bits:Array.from({length:3},()=>Array(15).fill('Blank'))}};
+      }};
+      view.notePlayground={available:true,active:false,values:new Set(['Blank'])};
+      Object.defineProperty(view,'isConnected',{value:true});
+      view.hasAttribute=name=>name==='workspace';
+      view.loadGeneration=0;view.draft={};view.session={ready:true};
+      view.build=view.update=view.updateLiveBoardAction=view.applyBoardAppearance=view.startCurrentMotion=view.settingsLinkHandler=view.syncBoardHeading=()=>{};
+      view.nativeRoomRefresh={refresh:async()=>{}};view.initialRoomSetup={check(){}};
+      view.metadataWatch={resume(){}};
+      view.openNotePlayground=async()=>{view.notePlayground.active=true;selected.push('virtual Note');};
+      view.connectStartupBoard=async entry=>selected.push(entry.entry_id);
+      await view.load({boards:[{entry_id:'playground',virtual:true}],note_boards:[],preferred_entry_id:preferred,logical_values:['Blank']});
+      assert.deepEqual(selected,[expected]);
+      assert.deepEqual(requests,preferred?[]:[VIRTUAL_NOTE_WORKSPACE_TARGET_ID]);
+    }
+  }finally{
+    if(prior)Object.defineProperty(globalThis,'location',prior);
+    else delete globalThis.location;
+  }
+});
 
 for(const product of ['Flagship','Note'])test(`${product} startup preference and return ignore the retired stream`,async()=>{
   const first={entry_id:'startup',product},alternate={entry_id:'alternate',product};

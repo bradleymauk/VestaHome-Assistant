@@ -213,15 +213,33 @@ class NativeRead:
     async def rotation_status(self, entry_id):
         self.check()
         host = self.rotations
-        if host is None or self.connected is None or not host.runtime.initialized:
+        if self.connected is None:
+            scheduler = getattr(self.owner, "scheduler", None)
+            native = getattr(scheduler, "native_rotations", None)
+            if native is None or not native.runtime.initialized:
+                return None
+            state = await self.service._read(
+                partial(native.store.active_status, native.target_key(entry_id))
+            )
+            self.check()
+            return self._run_status(state)
+        if host is None or not host.runtime.initialized:
             return None
-        target = next((key for key, native in self.targets.items() if native == entry_id), None)
+        target = (
+            VIRTUAL_NOTE_PLAYBACK_TARGET_ID
+            if entry_id == NOTE_HISTORY_TARGET
+            else next((key for key, native in self.targets.items() if native == entry_id), None)
+        )
         if target is None:
             return None
         state = await host.connected._call(
             partial(host.store.active_status, UUID(target)), read=True
         )
         self.check()
+        return self._run_status(state)
+
+    @staticmethod
+    def _run_status(state):
         return "idle" if state is None else "uncertain" if str(state) == "uncertain" else "running"
 
     async def next_publication(self, entry_id):

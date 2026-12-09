@@ -194,6 +194,14 @@ def emit(
             entry = note_activity_entry(hass)
             if entry_id != TARGET_ID or entry is None:
                 return
+            if kind in {"published", "rotation_member"}:
+                status = (
+                    getattr(hass, "data", {})
+                    .get("vestahome_native_status", {})
+                    .get((entry.entry_id, "Note"))
+                )
+                if status is not None:
+                    status.note_publication()
             from homeassistant.helpers import device_registry
 
             device = device_registry.async_get(hass).async_get_device_by_identifier(
