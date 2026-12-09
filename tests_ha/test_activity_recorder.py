@@ -34,10 +34,9 @@ def read_publication_activity(hass):
         return [event for payload in rows if (event := json.loads(payload))["kind"] == "published"]
 
 
-async def test_recorder_persists_only_typed_activity_metadata(
-    hass, async_setup_recorder_instance, playground
-):
-    recorder = await async_setup_recorder_instance(hass)
+async def test_recorder_persists_only_typed_activity_metadata(hass, recorder_mock, playground):
+    # HA requires Recorder's registry listener before any integration listener.
+    recorder = recorder_mock
     registry = entity_registry.async_get(hass)
     expected = {}
     for note, target in ((False, playground.entry_id), (True, TARGET_ID)):
