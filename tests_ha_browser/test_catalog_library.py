@@ -786,8 +786,10 @@ async def test_catalog_preview_save_cancel_replacement_reload_and_original_resto
         before = await preview_colors(library)
         await library.locator("[data-close]").click()
 
-        await workspace.locator("[data-input]").focus()
+        await workspace.locator("[data-clear]").click()
+        await workspace.locator("[data-input]").press("Home")
         await page.keyboard.insert_text("NEW")
+        await expect(workspace.locator("[data-draft] .cell").first).to_have_text("N")
         save = await save_dialog(workspace)
         await save.locator("[data-library-name]").fill("Candle")
         await save.locator("[data-close]").click()
@@ -799,7 +801,13 @@ async def test_catalog_preview_save_cancel_replacement_reload_and_original_resto
         save = await save_dialog(workspace)
         await save.locator("[data-library-name]").fill("Candle")
         await save.locator("[data-submit]").click()
-        await confirm_shared_change(workspace)
+        overwrite = workspace.get_by_role("dialog", name="Overwrite existing board", exact=True)
+        await expect(overwrite.locator("[data-existing-name]")).to_have_text(
+            "Candle · bundled board / current replacement"
+        )
+        await expect(overwrite.locator("[data-close]")).to_be_focused()
+        await overwrite.locator("[data-submit]").click()
+        await expect(overwrite).not_to_be_visible()
         await expect(save).not_to_be_visible()
         await page.reload()
         await expect(workspace.locator("[data-library]")).to_be_enabled()

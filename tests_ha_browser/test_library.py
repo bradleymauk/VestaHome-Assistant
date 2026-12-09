@@ -779,7 +779,7 @@ async def test_permanent_dialog_bounds_cancel_and_missing_board_recovery(
     await expect(save).not_to_be_visible()
     library = await library_dialog(workspace)
     await expect(library.locator("[data-empty]")).to_have_text(
-        "no boards are available in this category"
+        "no Flagship boards in this category"
     )
     box = await library.bounding_box()
     viewport = page.viewport_size
